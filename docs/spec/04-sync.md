@@ -1,0 +1,115 @@
+# 04 — Sync
+
+## Goals
+
+- Full offline use on every client, with any amount of divergence.
+- Multiple users and agents writing to the same vault.
+- Works when files are edited by tools that know nothing about the app (`sed`, editors, agents).
+- Never silently lose an edit. Keep history.
+
+## Why not a CRDT as the source of truth
+
+A CRDT (Yjs, Automerge, Loro) only works if every edit goes through it. Agents and
+editors that write files directly bypass it, after which the CRDT state and the file
+disagree. We treat files as the truth and merge text, as git does, but with merging
+that understands tasks. Live co-editing sessions can be added later as an overlay
+(see the end of this doc).
+
+## Model
+
+- The server keeps, for each vault, a **head revision** `R` (a monotonic integer), a
+  **manifest** at each revision (`path → blob hash`), and an append-only **change log**.
+- A **blob** is file content addressed by SHA-256. Blobs are immutable.
+- A **change** is `{rev, actor, device, timestamp, ops: [put(path, hash, base_hash) | delete(path, base_hash) | rename(from, to, base_hash)]}`.
+- Each client stores, for every file, the **base**: the blob hash it last synced, plus a
+  local copy of that content (needed for 3-way merge).
+
+## Protocol
+
+1. **Detect local changes:** compare working files with their bases (the file watcher,
+   plus a full scan on start).
+2. **Pull:** `GET /vaults/:id/changes?since=<rev>` returns changes and missing blobs.
+   For each remote change to a file:
+   - Not changed locally: write the remote content and update the base.
+   - Changed locally: **3-way merge** (base, local, remote), write the result, and set
+     the base to the remote version. The merged result is now a local change.
+3. **Push:** upload missing blobs (`PUT /blobs/:hash`, idempotent), then
+   `POST /vaults/:id/changes` with ops that each carry their `base_hash`.
+   - The server applies the change in one transaction, per file: an op is accepted only
+     if its `base_hash` matches the head content for that path (**per-file CAS**).
+   - If every op is accepted, the server writes a new rev. If any op is rejected, the
+     whole change is rejected with the conflicting paths. The client pulls those paths,
+     merges, and retries.
+   - Per-file CAS means two writers only contend when they touch the same file.
+4. **Notify:** clients keep a WebSocket or SSE connection open for `rev` announcements
+   and pull on each. Local edits are pushed after a short debounce (~1s).
+
+Remote MCP writes run on the server as a client with no local divergence: read the
+head, apply the edit, push with CAS, and retry on conflict.
+
+## Merge algorithm (in the core, shared by all clients)
+
+1. Parse base, local and remote into **blocks**: frontmatter, headings, paragraphs,
+   list items, and task items with their indented subtree.
+2. **Match tasks by `@id`** across the three versions. A task without an id is matched
+   by text similarity within the same position region.
+3. **Merge each matched task by field:** title, status and each token separately. If one
+   side changed a field, take it. If both changed it to different values, apply:
+   - status: completion wins over reopen, and the later `@done` wins;
+   - dates and priority: the change with the later timestamp wins, and the losing value
+     is recorded in history;
+   - title: 3-way merge the text, and fall back to a conflict block.
+4. **Move and delete:** if a task was deleted on one side and edited on the other, keep
+   the edited version. Moves within a file follow the side that moved it.
+5. **Everything that is not a task:** line-based diff3.
+6. **Frontmatter:** merge by key.
+7. **Recurrence dedup:** if two open tasks carry the same `@prev(id)`, keep the one with
+   the lowest id and drop the other.
+8. **Unresolvable hunks** become a conflict callout, and nothing is lost:
+
+```markdown
+> [!conflict] Remote version — Sam's phone, 2026-11-25 14:02
+> Original paragraph as Sam wrote it…
+```
+
+The UI shows conflict callouts with "keep mine", "keep theirs" and "keep both". `vault
+lint` lists them.
+
+## Renames and deletes
+
+- Renames are explicit ops when the app or CLI does them. When an external `mv` is
+  seen, the client infers a rename from an identical blob hash or the same note `id`.
+- A delete that conflicts with a remote edit is turned into "keep the edited file".
+
+## Attachments and binaries
+
+Whole-file: last writer wins, and the losing version is kept in history and surfaced
+as `name (conflict 2026-11-25).ext`.
+
+## History and undo
+
+- The server keeps every change and blob, subject to retention: everything for 30 days,
+  then daily snapshots. Configurable for self-hosting.
+- **Undo a change** = compute the inverse ops against the current head, using the same
+  merge machinery, and push it as a new change by the undoing actor. This is what the
+  agent change feed uses.
+- Local-only vaults keep a lighter local history in `.vault/local/`.
+
+## Local-only mode
+
+A vault with no server configured never syncs. Everything else works, including CLI
+and stdio MCP. A local vault can later be attached to a server with `vault remote add`.
+
+## Clients' local storage
+
+| Platform | Files | Sync state and index |
+|----------|-------|----------------------|
+| Desktop | a real folder the user picks | `.vault/local/` (SQLite) |
+| iOS / Android | the app container (on iOS, visible in the Files app) | SQLite in the app data directory |
+| Web | OPFS | SQLite (WASM) on OPFS |
+
+## Later: live co-editing
+
+When two people have the same note open, the app can start a short-lived CRDT session
+(Yjs) for character-level real-time editing and cursors. It writes the resulting
+markdown through the normal sync path. The CRDT state is temporary and never the truth.

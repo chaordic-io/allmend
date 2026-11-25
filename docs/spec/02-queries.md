@@ -1,0 +1,50 @@
+# 02 — Queries and views
+
+One filter language is used by saved views, the search bar, the CLI and MCP.
+
+## Grammar (informal)
+
+- Terms separated by spaces are ANDed. `or` combines terms; `-` negates one; parentheses group.
+- Bare words and `"quoted phrases"` match task title and description text.
+
+| Term | Matches |
+|------|---------|
+| `is:open` / `is:done` / `is:cancelled` | status (default for task views: `is:open`) |
+| `due:today` / `due:overdue` / `due:tomorrow` / `due:none` | due date buckets |
+| `due:<=2026-12-01`, `due:>=today`, `due:next7d`, `due:this-week` | ranges |
+| `start:<=today` | actionable (the default for Today, Upcoming and Inbox) |
+| `done:last7d` | completed in the last 7 days |
+| `p:1`, `p:<=2` | priority |
+| `#writing` | tag, including nested tags (`#work` matches `#work/client`) |
+| `in:projects/` | path prefix |
+| `note:"Website relaunch"` | tasks in that note |
+| `project:website` | tasks in that project (by key or title) per the rules in 01, including sub-projects |
+| `project:none` | tasks with no project (this is the Inbox) |
+| `links:[[Landing page]]` | tasks that link to a note |
+| `assign:me`, `assign:sam`, `assign:none` | assignee |
+| `vault:Personal` | limit to one vault when several are mounted |
+| `has:due`, `has:remind`, `has:every` | the token is present |
+| `field:est>1h` | custom or built-in fields |
+
+Sorting and grouping are separate parameters (`sort: due, p`; `group: project | due | none`).
+
+## Saved views are markdown files
+
+A view is a note containing a `query` block, so views stay markdown-native, sync like
+everything else, and agents can create them:
+
+````markdown
+# Today
+
+```query
+(due:<=today or start:today) is:open
+sort: p, due
+group: project
+```
+````
+
+- Any note may contain `query` blocks. They render as live task lists, and checking a
+  box in one updates the source line in the task's own file.
+- Notes under `views/` (configurable) appear in the sidebar as views.
+- Built-in views (Inbox, Today, Upcoming) are defaults that can be overridden by
+  creating a file with the same name.
