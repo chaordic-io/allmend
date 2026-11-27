@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../core/errors";
 import type { NotePath, VaultId } from "../core/types";
 import fixture from "./fixtures/app-info.json";
-import { createTauriPlatform, QUICK_CAPTURE_EVENT, SHELL_COMMANDS } from "./tauri";
+import { createTauriPlatform, QUICK_CAPTURE_EVENT, remoteImageBlob, SHELL_COMMANDS } from "./tauri";
 import { createWebPlatform } from "./web";
 
 afterEach(() => {
@@ -128,5 +128,49 @@ describe("the web platform", () => {
     const web = createWebPlatform(false, { can: () => false, pick: () => Promise.reject(new Error("none")) });
     expect(web.browserStorage).toBe(false);
     expect(web.privateWindow).toBe(true);
+  });
+});
+
+describe("R-3.6.36: remote images through the shell", () => {
+  const body = (text: string, bytes: number[]) => new Uint8Array([...new TextEncoder().encode(text), ...bytes]).buffer;
+
+  it("asks the shell for the address and makes a blob of the type it answers", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      return body("image/svg+xml\n", [0x3c, 0x73]);
+    });
+    const blob = await createTauriPlatform().loadRemoteImage?.("https://example.com/a.svg");
+    expect(calls).toEqual([{ cmd: SHELL_COMMANDS.loadRemoteImage, args: { url: "https://example.com/a.svg" } }]);
+    expect(blob?.type).toBe("image/svg+xml");
+    expect([...new Uint8Array((await blob?.arrayBuffer()) ?? new ArrayBuffer(0))]).toEqual([0x3c, 0x73]);
+  });
+
+  it("refuses an answer without an image type", () => {
+    expect(() => remoteImageBlob(body("", [1]))).toThrow(TypeError);
+    expect(() => remoteImageBlob(body("text/html\n", [1]))).toThrow(TypeError);
+    expect(remoteImageBlob(body("image/png\n", [])).size).toBe(0);
+  });
+
+  it("rejects as the shell does, and reports only an internal failure", async () => {
+    const calls: string[] = [];
+    let refuse: unknown = { code: "unavailable", message: "status 404" };
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      if (cmd === SHELL_COMMANDS.loadRemoteImage) throw refuse;
+      return null;
+    });
+    const platform = createTauriPlatform();
+    await expect(platform.loadRemoteImage?.("https://example.com/a.png")).rejects.toMatchObject({ code: "unavailable" });
+    expect(calls).toEqual([SHELL_COMMANDS.loadRemoteImage]);
+    refuse = { code: "internal", message: "no TLS" };
+    await expect(platform.loadRemoteImage?.("https://example.com/a.png")).rejects.toMatchObject({ code: "internal" });
+    await vi.waitFor(() => {
+      expect(calls).toEqual([SHELL_COMMANDS.loadRemoteImage, SHELL_COMMANDS.loadRemoteImage, SHELL_COMMANDS.reportError]);
+    });
+  });
+
+  it("is absent on the web, which shows the address itself", () => {
+    expect(createWebPlatform(true, { can: () => false, pick: () => Promise.reject(new Error("none")) }).loadRemoteImage).toBeUndefined();
   });
 });

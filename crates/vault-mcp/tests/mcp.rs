@@ -329,10 +329,11 @@ async fn r_3_3_40_every_tool_through_mcp() {
             .contains("- [ ] Pick a CMS @due(2026-11-26) @p(1) @id(t-1a2b)")
     );
 
-    // complete_task with recurrence.
+    // complete_task with recurrence: stamped with the moment of the call in UTC (R-3.1.46 as
+    // decided 2026-11-27, docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md).
     let v = ok(&client, "complete_task", json!({"id": "t-0002"})).await;
     let next = v["created_id"].as_str().unwrap();
-    assert!(read(dir, "daily/2026-11-25.md").contains(&format!("- [ ] Weekly sync @due(2026-11-30) @every(monday) @prev(t-0002) @id({next})\n- [x] Weekly sync @every(monday) @due(2026-11-23) @done(2026-11-25) @id(t-0002)\n")));
+    assert!(read(dir, "daily/2026-11-25.md").contains(&format!("- [ ] Weekly sync @due(2026-11-30) @every(monday) @prev(t-0002) @id({next})\n- [x] Weekly sync @every(monday) @due(2026-11-23) @done(2026-11-25T10:00Z) @id(t-0002)\n")));
     ok(
         &client,
         "complete_task",
@@ -721,7 +722,10 @@ async fn r_3_3_46_resources_and_r_3_3_47_prompts() {
             .is_err()
     );
     let info = client.peer_info().unwrap();
-    assert_eq!(info.server_info.as_ref().unwrap().name, "vault-mcp");
+    // The product name (docs/decisions/2026-11-27-the-product-is-named-mimirbase.md).
+    let server = info.server_info.as_ref().unwrap();
+    assert_eq!(server.name, "mimirbase");
+    assert_eq!(server.title.as_deref(), Some("Mimirbase"));
     client.cancel().await.unwrap();
 }
 
@@ -832,7 +836,7 @@ async fn r_3_3_49_a_configured_attachments_folder_is_where_files_go() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     vault(dir);
-    let config = dir.join(".vault/config.toml");
+    let config = dir.join(".mimirbase/config.toml");
     let text = std::fs::read_to_string(&config).unwrap();
     let text: String = text
         .lines()
@@ -961,7 +965,7 @@ async fn r_3_3_49_attachments_are_added_and_listed_without_bytes() {
     for args in [
         json!({"note": "Inbox.md", "file_name": "x.png", "content_base64": "not base64!"}),
         json!({"note": "x.png", "file_name": "x.png", "content_base64": "AA=="}),
-        json!({"note": ".vault/x.md", "file_name": "x.png", "content_base64": "AA=="}),
+        json!({"note": ".mimirbase/x.md", "file_name": "x.png", "content_base64": "AA=="}),
     ] {
         assert_eq!(
             err(&client, "add_attachment", args).await["code"],
@@ -1114,4 +1118,39 @@ fn r_3_3_45_get_task_names_the_zone_it_used_when_the_session_zone_has_no_name() 
         assert_eq!(v["timezone"], "Europe/London");
         assert_eq!(v["local"]["due"], "2026-07-01T09:00");
     }
+}
+
+#[test]
+fn r_3_1_46_complete_task_stamps_utc_and_counts_the_next_day_in_the_session_zone() {
+    // R-3.1.46, R-3.1.47, R-3.1.62: at 23:30Z on Monday 23 November it is already Tuesday in
+    // Berlin (the session's zone; the vault's is Europe/London). The stamp is the UTC instant;
+    // `@every(day)` counts from the local Tuesday, so the next one is due Wednesday 25th.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Water @every(day) @id(t-7a1e)\n",
+    )
+    .unwrap();
+    let late = VaultEnv {
+        clock: Arc::new(ManualClock::new(
+            "2026-11-23T23:30:00Z".parse::<Timestamp>().unwrap(),
+        )),
+        id_gen: Box::new(SeededIdGen::new(11)),
+    };
+    let opened = Vault::open(Arc::new(NativeFs::new(dir)), late).unwrap();
+    let berlin = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+    let session = vault_core::session::Session::from_vault("Test vault", opened).with_zone(berlin);
+    let service = VaultService::from_session(session);
+    let v = service
+        .call("complete_task", json!({"id": "t-7a1e"}), &Actor::Cli, false)
+        .unwrap();
+    let next = v["created_id"].as_str().unwrap();
+    assert_eq!(
+        read(dir, "Inbox.md"),
+        format!(
+            "# Inbox\n- [ ] Water @due(2026-11-25) @every(day) @prev(t-7a1e) @id({next})\n- [x] Water @every(day) @done(2026-11-23T23:30Z) @id(t-7a1e)\n"
+        )
+    );
 }

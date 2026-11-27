@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
@@ -11,7 +11,7 @@ import { createFakeCore, type FakeCore } from "../../test/fakeCore";
 import { createFakePlatform, present } from "../../test/render";
 import { blobUrls } from "../../test/setup";
 import { ToastProvider } from "../Toast";
-import { AttachmentEmbed, AttachmentList, DOWNLOAD_URL_MS, FileCard, PdfCard, PdfViewer } from "./Attachments";
+import { AttachmentEmbed, AttachmentList, DOWNLOAD_URL_MS, FileCard, PdfCard, PdfViewer, type RemoteLoads } from "./Attachments";
 import type { PdfDocument } from "./pdf";
 
 /** pdf.js needs a worker and a canvas, which jsdom lacks: a stand-in records what is drawn. */
@@ -429,5 +429,74 @@ describe("R-3.6.39: a task's attachments", () => {
     expect(onOpenPdf).toHaveBeenCalledWith("attachments/r.pdf");
     await userEvent.click(screen.getByRole("button", { name: "Open cat.png" }));
     expect(opened).toEqual(["attachments/cat.png"]);
+  });
+});
+
+describe("R-3.6.36: remote images, loaded only when asked", () => {
+  const remote = (target: string) => ({ kind: "external", syntax: "markdown", target }) as const;
+  const loadButton = () => screen.getByRole("button", { name: "Load image from example.com" });
+
+  it("on desktop, loads the image through the shell on the click, shows it from a blob: URL and keeps it while the note is open", async () => {
+    const { platform, wrap } = setup("desktop");
+    const asked: string[] = [];
+    platform.loadRemoteImage = (url) => {
+      asked.push(url);
+      return Promise.resolve(new Blob([PNG], { type: "image/png" }));
+    };
+    const loads: RemoteLoads = new Map();
+    const view = render(wrap(<AttachmentEmbed vault={vault} from={note} link={remote("https://example.com/r.png")} alt="Route" onOpenPdf={() => undefined} remote={loads} />));
+    expect(screen.getByRole("link", { name: "Image from example.com (not loaded)" })).toHaveAttribute("href", "https://example.com/r.png");
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(asked).toEqual([]);
+    await userEvent.click(loadButton());
+    const img = await screen.findByRole("img", { name: "Route" });
+    expect(img.getAttribute("src")).toMatch(/^blob:/);
+    expect(img).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(asked).toEqual(["https://example.com/r.png"]);
+    // Drawn again (the cursor passed its line): still loaded, not fetched again.
+    const url = img.getAttribute("src") ?? "";
+    view.unmount();
+    await waitFor(() => {
+      expect(blobUrls.revoked.has(url)).toBe(true);
+    });
+    render(wrap(<AttachmentEmbed vault={vault} from={note} link={remote("https://example.com/r.png")} alt="Route" onOpenPdf={() => undefined} remote={loads} />));
+    expect((await screen.findByRole("img", { name: "Route" })).getAttribute("src")).toMatch(/^blob:/);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("on the web, shows the address itself only after the click", async () => {
+    const { wrap } = setup("web");
+    render(wrap(<AttachmentEmbed vault={vault} from={note} link={remote("https://example.com/r.png")} alt="Route" onOpenPdf={() => undefined} />));
+    expect(screen.queryByRole("img")).toBeNull();
+    await userEvent.click(loadButton());
+    expect(await screen.findByRole("img", { name: "Route" })).toHaveAttribute("src", "https://example.com/r.png");
+  });
+
+  it("says when the image couldn't be loaded, and offers the button again", async () => {
+    const { platform, wrap } = setup("desktop");
+    platform.loadRemoteImage = () => Promise.reject(new Error("unavailable"));
+    render(wrap(<AttachmentEmbed vault={vault} from={note} link={remote("https://example.com/r.png")} alt="Route" onOpenPdf={() => undefined} />));
+    await userEvent.click(loadButton());
+    expect(await screen.findByRole("link", { name: "Couldn’t load the image from example.com" })).toBeInTheDocument();
+    expect(loadButton()).toBeEnabled();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("on the web, loads the image again when the button is clicked after a failure", async () => {
+    const { wrap } = setup("web");
+    render(wrap(<AttachmentEmbed vault={vault} from={note} link={remote("https://example.com/r.png")} alt="Route" onOpenPdf={() => undefined} />));
+    await userEvent.click(loadButton());
+    fireEvent.error(await screen.findByRole("img", { name: "Route" }));
+    expect(await screen.findByRole("link", { name: "Couldn’t load the image from example.com" })).toBeInTheDocument();
+    expect(screen.queryByRole("img")).toBeNull();
+    await userEvent.click(loadButton());
+    expect(await screen.findByRole("img", { name: "Route" })).toHaveAttribute("src", "https://example.com/r.png");
+  });
+
+  it("offers no button for an http or other address", () => {
+    const { wrap } = setup("web");
+    render(wrap(<AttachmentEmbed vault={vault} from={note} link={remote("http://example.com/r.png")} alt="r" onOpenPdf={() => undefined} />));
+    expect(screen.getByRole("link", { name: "Image from example.com (not loaded)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

@@ -23,6 +23,7 @@ export const CORE_COMMANDS = {
   listViews: "core_list_views",
   listAssignees: "core_list_assignees",
   readNote: "core_read_note",
+  parseNote: "core_parse_note",
   backlinks: "core_backlinks",
   resolveLink: "core_resolve_link",
   addAttachment: "core_add_attachment",
@@ -32,6 +33,7 @@ export const CORE_COMMANDS = {
   applyOps: "core_apply_ops",
   undo: "core_undo",
   capturePreview: "core_capture_preview",
+  captureDateOrder: "core_capture_date_order",
   capture: "core_capture",
   history: "core_history",
   acknowledge: "core_acknowledge",
@@ -68,6 +70,7 @@ export function createTauriCore(): CoreApi {
     listViews: (scope) => call(c.listViews, { scope }),
     listAssignees: (scope) => call(c.listAssignees, { scope }),
     readNote: (vault, path) => call(c.readNote, { vault, path }),
+    parseNote: (path, text) => call(c.parseNote, { path, text }),
     backlinks: (vault, path) => call(c.backlinks, { vault, path }),
     resolveLink: (vault, from, link) => call(c.resolveLink, { vault, from, link }),
     // The file crosses as the raw request body (tauri::ipc::Request), its other arguments as
@@ -83,7 +86,9 @@ export function createTauriCore(): CoreApi {
     applyOps: (vault, ops) => call(c.applyOps, { vault, ops }),
     undo: (vault, change) => call(c.undo, { vault, change }),
     // `vault`: whose projects a `#Name` matches (R-3.7.15); null for the first open vault's.
-    capturePreview: (text, ignored, locale, vault) => call(c.capturePreview, { text, ignored, locale, vault: vault ?? null }),
+    // `dateOrder`: the command's `date_order` (R-3.7.12).
+    capturePreview: (text, ignored, locale, vault, dateOrder) => call(c.capturePreview, { text, ignored, locale, vault: vault ?? null, dateOrder: dateOrder ?? null }),
+    captureDateOrder: (locale) => call(c.captureDateOrder, { locale }),
     capture: (request) => call(c.capture, { request }),
     history: (scope, filter) => call(c.history, { scope, filter }),
     acknowledge: (vault, changes) => call(c.acknowledge, { vault, changes }),

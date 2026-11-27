@@ -441,5 +441,22 @@ expression: json
       "start": 84,
       "end": 85
     }
+  ],
+  "inline_styles": [
+    {
+      "kind": "code",
+      "span": {
+        "start": 359,
+        "end": 365
+      },
+      "open_span": {
+        "start": 359,
+        "end": 360
+      },
+      "close_span": {
+        "start": 364,
+        "end": 365
+      }
+    }
   ]
 }

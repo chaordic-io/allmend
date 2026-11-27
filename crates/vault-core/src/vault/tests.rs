@@ -62,7 +62,7 @@ fn r_3_3_3_init_creates_the_layout() {
     assert_eq!(
         files,
         [
-            ".vault/config.toml",
+            ".mimirbase/config.toml",
             "AGENTS.md",
             "Inbox.md",
             "views/By project.md",
@@ -143,11 +143,11 @@ fn r_3_3_3_default_views_are_valid_queries() {
     }
     for needle in [
         "@id",
-        "vault lint",
+        "mimirbase lint",
         "Inbox.md",
         "@every",
         "@prev",
-        ".vault/local",
+        ".mimirbase/local",
         // R-3.1.59 (proposal attachments step 6).
         "![[attachments/",
     ] {
@@ -252,7 +252,7 @@ fn r_3_3_5_cas_write_create_modify_delete() {
 fn r_3_3_5_write_errors() {
     // R-3.3.5
     let (fs, vault) = new_vault();
-    let local = p(".vault/local/x.md");
+    let local = p(".mimirbase/local/x.md");
     assert_eq!(
         vault
             .write(&local, None, &text("x"), &Actor::Cli)
@@ -418,9 +418,14 @@ fn r_3_3_5_rename() {
     );
     assert_eq!(
         vault
-            .rename(&p(".vault/local/a"), &p("b.md"), &inbox.hash, &Actor::Cli)
+            .rename(
+                &p(".mimirbase/local/a"),
+                &p("b.md"),
+                &inbox.hash,
+                &Actor::Cli
+            )
             .unwrap_err(),
-        VaultError::LocalPath(p(".vault/local/a"))
+        VaultError::LocalPath(p(".mimirbase/local/a"))
     );
 }
 
@@ -548,14 +553,7 @@ fn r_3_3_5_a_case_only_rename_stopped_half_way_is_put_back_at_open() {
     let vault = Vault::init(fs.clone(), VaultConfig::default(), &Actor::System, env()).unwrap();
     let plan = p("notes/plan.md");
     let interrupt = |vault: &Vault| {
-        let hash = vault.read(&plan).unwrap().unwrap().hash;
-        fs.fail_temp_renames
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        vault
-            .rename(&plan, &p("notes/Plan.md"), &hash, &claude())
-            .unwrap_err();
-        fs.fail_temp_renames
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+        interrupt_case_rename(&fs, vault, &plan);
         let listed = fs.list().unwrap().files;
         assert!(
             !listed.iter().any(|f| f.as_str().starts_with("notes/")),
@@ -592,6 +590,61 @@ fn r_3_3_5_a_case_only_rename_stopped_half_way_is_put_back_at_open() {
         .unwrap();
     assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
     assert!(vault.read(&p("notes/Plan.md")).unwrap().is_some());
+}
+
+#[test]
+fn r_3_3_5_a_record_of_one_file_from_an_earlier_version_is_still_put_back() {
+    // R-3.3.5: the record now lists every file under a temporary name (a folder's); one left by
+    // an earlier version names a single file, and is read too.
+    let (fs, vault, plan) = case_vault();
+    let temp = p(&format!("notes/{TEMP_MARKER}rename-plan.md"));
+    drop(vault);
+    fs.inner.rename(&plan, &temp).unwrap();
+    let record = format!(r#"{{"from":"notes/plan.md","temp":"{temp}"}}"#);
+    fs.write_atomic(&p(CASE_RENAME_RECORD), record.as_bytes())
+        .unwrap();
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    assert_eq!(vault.read(&plan).unwrap().unwrap().content, "# Plan\n");
+    assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
+}
+
+#[test]
+fn r_3_3_5_a_failed_case_rename_recovery_never_stops_the_vault_opening() {
+    // Regression (review question, "yes on all", product owner, 2026-11-27): a recovery that
+    // failed (here read-only storage, as a backup or snapshot mounted read-only) made
+    // `Vault::open` fail, so nothing in the vault could be read. It opens anyway: the note
+    // stays under its temporary name, the record stays for the next open, and the error is kept
+    // for the caller to report, as a failed compaction's is (R-3.3.5, R-3.3.12, E9).
+    let (fs, vault, plan) = case_vault();
+    interrupt_case_rename(&fs, &vault, &plan);
+    let record = fs.read(&p(CASE_RENAME_RECORD)).unwrap();
+    assert!(record.is_some());
+    fs.read_only
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    assert!(
+        matches!(vault.case_rename_error(), Some(VaultError::Fs(_))),
+        "{:?}",
+        vault.case_rename_error()
+    );
+    // The warning every shell logs for it (E9), after the compaction's: read-only storage
+    // fails that too.
+    let warning = format!(
+        "case-only rename recovery failed; files keep temporary names until the next open: {}",
+        vault.case_rename_error().unwrap()
+    );
+    assert_eq!(vault.open_warnings().last(), Some(&warning));
+    assert!(vault.read(&p("Inbox.md")).unwrap().is_some());
+    assert!(vault.read(&plan).unwrap().is_none());
+    assert_eq!(fs.read(&p(CASE_RENAME_RECORD)).unwrap(), record);
+    // Once the storage is writable, the next open puts the note back and reports nothing.
+    fs.read_only
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    assert!(vault.case_rename_error().is_none());
+    assert_eq!(vault.open_warnings(), Vec::<String>::new());
+    assert_eq!(vault.read(&plan).unwrap().unwrap().content, "# Plan\n");
+    assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
 }
 
 #[test]
@@ -825,7 +878,7 @@ fn r_3_3_13_record_external_and_reconcile() {
     );
     assert_eq!(
         vault
-            .record_external(&p(".vault/local/x"), &watcher_actor)
+            .record_external(&p(".mimirbase/local/x"), &watcher_actor)
             .unwrap(),
         None
     );
@@ -835,12 +888,12 @@ fn r_3_3_13_record_external_and_reconcile() {
 #[test]
 fn r_3_3_13_a_path_that_is_a_folder_now_records_no_file() {
     // R-3.3.13, R-3.10.1: a watcher reports a path as gone and a folder of that name appears
-    // before it is checked (`.vault`, when history's appends recreate it after the vault folder
+    // before it is checked (`.mimirbase`, when history's appends recreate it after the vault folder
     // was removed): not a failure of the check. A file history knew there is recorded removed.
     let (fs, vault) = new_vault();
     assert_eq!(
         vault
-            .record_external(&p(".vault"), &Actor::External)
+            .record_external(&p(".mimirbase"), &Actor::External)
             .unwrap(),
         None
     );
@@ -860,20 +913,20 @@ fn r_3_3_13_a_path_that_is_a_folder_now_records_no_file() {
 fn r_3_3_13_watch_ignore_rules() {
     // R-3.3.13
     for ignored in [
-        ".vault/local/history/log.jsonl",
+        ".mimirbase/local/history/log.jsonl",
         ".git/HEAD",
         ".DS_Store",
         "notes/.a.md.swp",
         "notes/a.md~",
-        "notes/.vault-tmp-1-2",
-        ".vault/.hidden",
+        "notes/.mimirbase-tmp-1-2",
+        ".mimirbase/.hidden",
         "a/.obsidian/x.json",
     ] {
         assert!(is_watch_ignored(ignored), "{ignored}");
     }
     for watched in [
-        ".vault/config.toml",
-        ".vault/templates/t.md",
+        ".mimirbase/config.toml",
+        ".mimirbase/templates/t.md",
         "Inbox.md",
         "a/b.md",
         "a.b/c.md",
@@ -1029,16 +1082,23 @@ fn r_3_3_12_a_failed_compaction_at_open_is_kept_for_the_caller() {
         "{:?}",
         vault.compaction_error()
     );
-    // The next open tries again, and has nothing to report.
+    // The one warning every shell logs for it (E9).
     assert_eq!(
-        Vault::open(test_fs, env()).unwrap().compaction_error(),
-        None
+        vault.open_warnings(),
+        [format!(
+            "history compaction failed, history was left as it was: {}",
+            vault.compaction_error().unwrap()
+        )]
     );
+    // The next open tries again, and has nothing to report.
+    let vault = Vault::open(test_fs, env()).unwrap();
+    assert_eq!(vault.compaction_error(), None);
+    assert_eq!(vault.open_warnings(), Vec::<String>::new());
 }
 
 #[test]
 fn r_3_3_60_opening_without_compaction_leaves_history_as_it_is() {
-    // R-3.3.60: `vault history compact` opens without the daily compaction, so it reports what
+    // R-3.3.60: `mimirbase history compact` opens without the daily compaction, so it reports what
     // it compacted itself.
     let (fs, vault) = new_vault();
     let note = p("notes/a.md");
@@ -1058,5 +1118,168 @@ fn r_3_3_60_opening_without_compaction_leaves_history_as_it_is() {
     assert!(
         reopened.compact_history_if_due().unwrap().is_some(),
         "still due"
+    );
+}
+
+/// Starts renaming `plan` to `notes/Plan.md` with every rename from a temporary name failing, so
+/// the case-only rename stops half way, as a crash between its two steps would leave it.
+fn interrupt_case_rename(fs: &super::TestFs, vault: &Vault, plan: &VaultPath) {
+    let hash = vault.read(plan).unwrap().unwrap().hash;
+    fs.fail_temp_renames
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    vault
+        .rename(plan, &p("notes/Plan.md"), &hash, &claude())
+        .unwrap_err();
+    fs.fail_temp_renames
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// A `TestFs` vault with `Work/a.md`, `Work/b.md` and `Work/c.md`, and the moves that rename
+/// `Work` to `work` with [`Vault::rename_folder_case_only`] (R-3.10.16).
+type FolderMoves = Vec<(VaultPath, VaultPath, ContentHash)>;
+fn folder_case_vault() -> (Arc<super::TestFs>, Vault, FolderMoves) {
+    let fs = Arc::new(super::TestFs::default());
+    let vault = Vault::init(fs.clone(), VaultConfig::default(), &Actor::System, env()).unwrap();
+    let mut moves = Vec::new();
+    for name in ["a", "b", "c"] {
+        let (from, content) = (p(&format!("Work/{name}.md")), format!("# {name}\n"));
+        vault
+            .write(&from, None, &text(&content), &claude())
+            .unwrap();
+        moves.push((from, p(&format!("work/{name}.md")), h(&content)));
+    }
+    (fs, vault, moves)
+}
+
+/// The temporary name the `k`th file of a rename of the root folder `Work` gets.
+fn folder_temp(k: usize, name: &str) -> VaultPath {
+    p(&format!("{TEMP_MARKER}rename-{k}-{name}"))
+}
+
+/// Asserts that every file of `moves` is back at its old path with its content, nothing is
+/// under its new path or a temporary name, the record is gone and history has `changes`.
+fn folder_put_back(fs: &super::TestFs, vault: &Vault, moves: &FolderMoves, changes: usize) {
+    for (k, (from, to, hash)) in moves.iter().enumerate() {
+        assert_eq!(vault.read(from).unwrap().unwrap().hash, *hash, "{from}");
+        assert!(fs.inner.read(to).unwrap().is_none(), "{to}");
+        let temp = folder_temp(k, from.file_name());
+        assert!(fs.inner.read(&temp).unwrap().is_none(), "{temp}");
+    }
+    assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
+    assert_eq!(vault.history().records().unwrap().len(), changes);
+}
+
+/// Renames `Work` to `work` after `fail` has set up a storage failure, and asserts that it is
+/// the storage's error and every file is back where it was, with nothing recorded (E13).
+fn folder_case_fails(fail: impl FnOnce(&super::TestFs)) {
+    let (fs, vault, moves) = folder_case_vault();
+    let changes = vault.history().records().unwrap().len();
+    fail(&fs);
+    let e = vault.rename_folder_case_only(&p("Work"), &p("work"), &moves, &claude());
+    assert!(matches!(e, Err(VaultError::Fs(_))), "{e:?}");
+    folder_put_back(&fs, &vault, &moves, changes);
+}
+
+#[test]
+fn r_3_10_16_a_folder_case_rename_whose_second_step_fails_part_way_puts_every_file_back() {
+    // R-3.10.16: the second file cannot leave its temporary name, after the first has arrived
+    // under `work/`: the first goes back to its temporary name, then all three back to `Work/`.
+    folder_case_fails(|fs| *fs.fail_rename.lock().unwrap() = Some(folder_temp(1, "b.md")));
+}
+
+#[test]
+fn r_3_10_16_a_folder_case_rename_whose_first_step_fails_part_way_puts_every_file_back() {
+    // R-3.10.16: the second file cannot move out to its temporary name: the first, which did,
+    // goes back to `Work/`, and the third never moved.
+    folder_case_fails(|fs| *fs.fail_rename.lock().unwrap() = Some(p("Work/b.md")));
+}
+
+#[test]
+fn r_3_10_16_a_folder_case_rename_whose_check_cannot_list_puts_every_file_back() {
+    // R-3.10.16: every file arrived, but the listing that checks the new spelling fails: the
+    // rename cannot be confirmed, so every file goes back.
+    folder_case_fails(|fs| {
+        fs.fail_list
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
+#[test]
+fn r_3_10_16_a_folder_case_rename_with_a_stale_hash_is_a_conflict_and_moves_nothing() {
+    // R-3.10.16: a file changed since the caller read it is a conflict on that file; no file
+    // moves and nothing is recorded.
+    let (fs, vault, mut moves) = folder_case_vault();
+    let changes = vault.history().records().unwrap().len();
+    moves[1].2 = h("# not b\n");
+    let r = vault
+        .rename_folder_case_only(&p("Work"), &p("work"), &moves, &claude())
+        .unwrap();
+    assert!(
+        matches!(&r, FolderCaseRename::Conflict(f) if *f == p("Work/b.md")),
+        "{r:?}"
+    );
+    moves[1].2 = h("# b\n");
+    folder_put_back(&fs, &vault, &moves, changes);
+}
+
+#[test]
+fn r_3_10_16_a_folder_case_rename_never_touches_local_paths() {
+    // R-3.3.1: `.mimirbase/local/` is not written through the vault's paths, either side of
+    // a move.
+    let (fs, vault, moves) = folder_case_vault();
+    let changes = vault.history().records().unwrap().len();
+    let local = p(".mimirbase/local/x.md");
+    for bad in [
+        (local.clone(), p("work/x.md"), h("x")),
+        (p("Work/x.md"), local.clone(), h("x")),
+    ] {
+        let mut with = moves.clone();
+        with.push(bad);
+        assert_eq!(
+            vault
+                .rename_folder_case_only(&p("Work"), &p("work"), &with, &claude())
+                .unwrap_err(),
+            VaultError::LocalPath(local.clone())
+        );
+    }
+    folder_put_back(&fs, &vault, &moves, changes);
+}
+
+#[test]
+fn r_3_3_7_a_folder_case_rename_first_records_an_unrecorded_outside_edit() {
+    // R-3.3.7, as for `Vault::rename`: a file another program changed and nobody recorded gets
+    // an `External` change, with its blob, before the folder's renames.
+    let (fs, vault, mut moves) = folder_case_vault();
+    let before = vault.history().records().unwrap().len();
+    fs.write_atomic(&moves[0].0, b"# a, edited\n").unwrap();
+    moves[0].2 = h("# a, edited\n");
+    let r = vault
+        .rename_folder_case_only(&p("Work"), &p("work"), &moves, &claude())
+        .unwrap();
+    let FolderCaseRename::Renamed(renamed) = r else {
+        panic!("{r:?}")
+    };
+    let records = vault.history().records().unwrap();
+    let external = &records[before];
+    assert_eq!(
+        (&external.path, external.op, &external.actor),
+        (&moves[0].0, ChangeOp::Modify, &Actor::External)
+    );
+    assert_eq!(external.after, Some(h("# a, edited\n")));
+    assert_eq!(
+        vault
+            .history()
+            .blob(&h("# a, edited\n"))
+            .unwrap()
+            .as_deref(),
+        Some(&b"# a, edited\n"[..])
+    );
+    let ids: Vec<_> = records[before + 1..].iter().map(|r| &r.id).collect();
+    assert_eq!(ids, renamed.iter().map(|r| &r.id).collect::<Vec<_>>());
+    assert!(renamed.iter().all(|r| r.op == ChangeOp::Rename));
+    assert_eq!(renamed[0].before, external.after);
+    assert_eq!(
+        vault.read(&p("work/a.md")).unwrap().unwrap().content,
+        "# a, edited\n"
     );
 }

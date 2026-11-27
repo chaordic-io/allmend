@@ -2,7 +2,7 @@
 branch: main
 started: 2026-11-25
 who: product owner, with Claude Code
-roadmap: "Phases 1–2 built; MVP round (projects/tasks/notes UX, language setting); then rename to Mimirbase, commit, version history"
+roadmap: "MVP committed (62f80ec); MVP+ round on main: editor round, review, verified Mimirbase AppImage; then LikeC4, version history"
 owns: []
 ---
 
@@ -10,78 +10,71 @@ owns: []
 
 ## Continuation point (start here)
 
-Phases 1 and 2 are built and reviewed (product owner, 2026-11-25: "do phase 1 and phase 2 in full now").
-Report doc: https://claude.ai/artifact/88wegWcSanHSqHt3ieU7EN (Claude Docs project 39cbdb27-…).
+Phases 1–2 built; the MVP (local desktop app) committed by the product owner as 62f80ec. The product
+is **Mimirbase** (decision 2026-11-27-the-product-is-named-mimirbase; CLI `mimirbase`, server
+`mimirbased`, folder `.mimirbase/`, identifier `app.mimirbase`; crate `vaultd` renamed `mimirbased`,
+other crate names kept). The product owner commits on main; I never commit.
 
-Done 2026-11-27 (all in docs/decisions/2026-11-27-*):
-- The report's 45 questions and 103 assumptions applied (all "Take the recommendation", Q5 own answer:
-  vault in UTC, display in the device zone); review runs 6–8 brought 173/173 pairs current; gate, e2e
-  and smoke green at 10:47; a verified AppImage at 10:52 (target/release/bundle/appimage/).
-- Attachments (docs/proposals/attachments.md); projects/tasks/notes UX built after that verified run
-  (docs/proposals/projects-tasks-notes-ux.md + its Q-a additions: To do·Done·All, drag to reschedule,
-  recurring chip, index.md first); the 5 run-6 answers; compaction keeps merge notes (answered, closed).
-  Version history accepted (docs/proposals/version-history.md), not built. Product name **Mimirbase**
-  (decision 2026-11-27-the-product-is-named-mimirbase; domains mimirbasehq.com, mimirbase.app,
-  mimirbase.dev bought).
-- Backlog proposals: calendar.md (dateless passed time -> tomorrow, as built), web-clipper.md
-  (answered), business-model.md (clipper option 2; licences, CLA, paid features open).
+Done since the MVP commit (all with spec, decisions dated 2026-11-27, tests):
+- 4 review answers; UX feedback (Tasks · Notes tabs, date picker + Date format, one "+" control,
+  project folders in the tree, empty folders, capture date order, week_start); the Mimirbase rename;
+  deploy/.env.example tracked again (`!deploy/.env.example`, MIMIRBASED_* names, smoke checks it).
+
+- The editor round (toolbar, styling per keystroke, lists, Mermaid), CRLF kept, Mermaid CSP errors
+  gone, the 8 editor answers, the Swedish date order.
 
 Next, in order:
-1. The review loop over everything since
-   10:52, gate, e2e (desktop + web), smoke, verified AppImage: the MVP (product owner: "Let's do a
-   verified one").
-2. Rename to Mimirbase (`mimirbase` CLI, `mimirbased`, `.mimirbase/`, identifier, docs, catalogues),
-   gate + e2e, verified Mimirbase AppImage.
-3. MVP reached: tell the product owner; they commit on main themselves.
-4. Version history (5 steps), review, gate.
+1. The product owner commits (verified build ready). 2. Next round, all ACCEPTED: Print and Save as PDF (system dialog, own print layout, Mod+P); the agent
+   guide (AGENTS.md managed section, `mimirbase help agents`, MCP instructions/guide, optional
+   CLAUDE.md, verify Claude Code); file name and title independent after creation (Rename stops
+   rewriting the heading, superseding 2026-11-27-renames-keep-project-keys-…; tree shows file names);
+   clicking a highlighted capture phrase turns it back into text (tooltip "Keep as text").
+3. Search step 1 (docs/proposals/search-and-rag.md, accepted): Tantivy full text, Mod+O, Mod+Shift+F,
+   Mod+F, Save as view, MCP `search`, `mimirbase search`; before LikeC4. Steps 2–4: LATER (product
+   owner: "stop at regular search first").
+3b. Statuses + priority (ACCEPTED 2026-11-27, "priority: keep as is, but make it into high, medium low,
+   instead of 1-4. Otherwise, take your recommendations."): in-between statuses only (`@status(name)`;
+   [ ] to do, [x] done, [-] cancelled stay the checkbox), vault-defined in config.toml (defaults In
+   progress, Blocked, Waiting), one status menu (To do · statuses · Done · Cancelled; `s` key), the
+   checkbox tick unchanged, cancelled greyed+struck with a chip in All/Done, status in Add task/capture/
+   rows/panel/markdown, `status:` queries, `group: status`, board view later; priority `@p(high|medium|
+   low)` (no priority = absent; capture p1/p2/p3 and !1–!3 map to high/medium/low; keys 1–3).
+   After search step 1, before LikeC4.
+4. LikeC4 (spike, then self-contained blocks). 5. Version history + retention settings (accepted:
+   config.toml history_full_days 30, history_keep_days unset = forever; R-3.3.12 "configurable" is
+   not built yet). 6. Later: app sync, calendar view, mobile, sharing (STATUS.md).
 
-UTC at rest: product owner "Yes, we should do the UTC work for at-rest storage now" (four points
-agreed). Brief: scratchpad utc-brief.md; an agent starts when review run 9 ends (same files), then
-runs 10+ cover it. App sync comes after the MVP. Positioning written into SPEC §0 ("yes", 2026-11-27).
-
-For the next report: Q8 vs Q15 (exact spelling breaks ties); typed `@id` passes through in capture;
-`query` blocks over their own vault?; cli-windows CI is the first Windows build; check the webview
-follows a zone change and the pdf.js worker under the Tauri CSP; assumptions dated 2026-11-27
-(`discipline assumptions`), incl. the projects round's (no "None" project in the panel; create_folder
-writes index.md; `>Note` + `#Name` -> note + @project; `#2027` is a project).
+For the next report (confirm with the product owner; `discipline assumptions` lists the markers):
+Q8 vs Q15 exact-spelling tie-break; typed `@id` passes through capture; `query` blocks over their own
+vault?; MCP stdio uses the vault's zone; rescheduling an offset time rewrites it as `Z`; undoing one
+file of a folder case rename on case-folding storage refused while others remain; a typed `#tag`
+matching the list's own tag counts as it; moving a project's index.md into a non-project folder is
+allowed; fixed-format date chips show weekday + full date; remote images not remembered after load;
+bare `3/4` is text in capture but a date in the field, and the year rule differs; cli-windows CI is
+the first Windows build; check the webview follows a zone change and the pdf.js worker under CSP.
 
 ## In progress
 
-- MVP round: projects/tasks/notes UX, language setting, UTC at rest (decision 2026-11-27-task-times-
-  are-stored-in-utc-and-shown-in-the-viewer-s-zone; R-3.1.62), run 9's open findings and questions
-  (decisions 2026-11-27-case-only-renames-…, 2026-11-27-renames-keep-project-keys-…) all built; no
-  questions open. Added: `make clippy` also lints vault-wasm for wasm32; a wasm JS test for the
-  browser zone. Run 10 wf_d8aa0908-a70 done (19 found, 16 fixed; 2 questions asked: case-only
-  folder rename, renaming a project index.md). Run 11 wf_9e0f13b8-bb9 done 14:51: 173/173 current
-  (24 found, 19 fixed; 2 more questions: a second #word in capture, failed case-rename recovery at
-  open). 4 questions open for the product owner. Verify 15:01: make check green (496 app + 39 wasm
-  tests, 0 clones, 0 vulns), smoke passed; e2e web 12 failed / desktop 6 failed (today's new journeys,
-  never run before): fixed (mostly the e2e driver: accessible names, reload/hover/F2/F10 steps,
-  isolated desktop profiles; one app bug: Undo of a move left the editor on the moved path), web
-  green 5x, desktop 4x. Review run 12 wf_05a7b7e1-3be done (173/173). VERIFIED MVP 15:50 UTC:
-  check green (500 app + 39 wasm tests), e2e web 43/3 skipped, desktop 21/2 skipped, smoke passed,
-  AppImage built 15:50 (Vault_0.1.0_amd64.AppImage). The 4 open questions answered "yes on all"
-  (= recommended; 2026-11-27): apply after the product owner's commit, then the rename, then
-  AppImage; then
-  verified AppImage (MVP), then the Mimirbase rename, then the product owner commits on main.
-- For the report: MCP over stdio uses the vault's zone; rescheduling an offset value rewrites it as
-  `Z`; case-only folder renames refused on case-folding storage (assumed).
+- Nothing running. Verified Mimirbase build 22:00 UTC (check 686 app + 51 wasm tests; e2e web 57,
+  desktop 28; smoke; review 173/173): target/release/bundle/appimage/Mimirbase_0.1.0_amd64.AppImage.
+  Waiting for the product owner's commit (it must include deploy/.env.example, which my `.env.*`
+  .gitignore rule left out of 62f80ec), then the next round.
 
 ## Earlier, kept for reference
 
-- Gotchas (in .agents/ENVIRONMENT.md): stale llvm-cov binaries; smoke binds 0.0.0.0 in a container;
+- Gotchas (.agents/ENVIRONMENT.md): stale llvm-cov binaries (after a crate rename: delete
+  target/llvm-cov-target and target/coverage-app/llvm-cov-target); smoke binds 0.0.0.0 in a container;
   `discipline review answer N` renumbers (answer 1 by title); a `pgrep -f "make check"` waiter matches
-  itself (wait on an `EXIT` line); the web e2e driver retries a search or click across a reload.
-- Review runs: wf_62602d81-e9f (1), wf_b2a98a3d-a3f (3), wf_43da39e8-992 (4), wf_c2a1ad85-5e8 (5),
-  wf_149d4088-73c (6), wf_9d78a90b-9ce (7), wf_cd34362c-124 (8).
+  itself; the e2e drivers give each desktop journey its own tauri-driver profile.
 
 ## State
 
-- **Done on this branch:** discipline setup, spec and decisions, phases 1 and 2, gate, CI, image, smoke,
-  e2e suites, review passes 1–8, the 2026-11-27 answers, attachments, projects/tasks/notes UX.
-- **Uncommitted:** everything since the initial commit; the product owner commits on main at MVP.
-- **Open questions (this branch only):** the report points above.
+- **Done on this branch:** phases 1–2, the MVP (62f80ec) and the MVP+ work listed above.
+- **Uncommitted:** everything since 62f80ec; the product owner commits.
+- **Open questions (this branch only):** the report points above; the npm licence exception below.
 
 ## Assumptions to confirm
 
-`discipline assumptions` lists the spec markers (R-3.8.12 dated 2026-11-25; the rest 2026-11-27).
+- npm licence check (`make app-licences`, decision 2026-11-27-npm-licences-are-checked-against-deny-toml-s-allow-list):
+  robust-predicates 3.0.3 (Unlicense, via mermaid) is let through as an exception, assumed
+  2026-11-27, not confirmed; the product owner's licence call, as for MPL-2.0 in deny.toml.

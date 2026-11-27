@@ -2,7 +2,7 @@
 //!
 //! [`VaultService`] holds the tools over one open vault and knows nothing of MCP; [`McpServer`]
 //! is the rmcp `ServerHandler` that exposes them, with resources and prompts, over any rmcp
-//! transport: stdio here ([`serve_stdio`]), streamable HTTP when `vaultd` mounts it. Every write
+//! transport: stdio here ([`serve_stdio`]), streamable HTTP when `mimirbased` mounts it. Every write
 //! is attributed to `agent:<clientInfo.name>` (R-3.3.41).
 
 mod args;

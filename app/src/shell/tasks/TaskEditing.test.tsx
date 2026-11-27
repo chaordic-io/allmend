@@ -11,10 +11,18 @@ import { createDemoCore } from "../../test/demoData";
 import { keyOf, okResult, refOf, task, type FakeCore } from "../../test/fakeCore";
 import { present, renderApp } from "../../test/render";
 import { restoreZoneAfterEach } from "../../test/zone";
+import { formatNumericDate } from "../../i18n/dateFormat";
 import { formatDue } from "../format";
 import { addDays, localDate } from "./dates";
 
 const today = () => localDate(new Date());
+/** A date as the app's date field shows it in en-US, following the language (R-3.6.7). */
+const shown = (date: string) => (date === "" ? "" : formatNumericDate("en-US", "language", date));
+/** Types a date into the app's own date field and leaves it, which saves it (R-3.6.17, docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md). */
+const typeDate = (field: HTMLElement, date: string) => {
+  fireEvent.change(field, { target: { value: shown(date) } });
+  fireEvent.blur(field);
+};
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 const rowLine = (core: FakeCore, title: string) => core.data.tasks["upcoming"]?.find((r) => r.title === title)?.line;
 const lastOps = (core: FakeCore): readonly Op[] => core.applied.at(-1)?.ops ?? [];
@@ -53,7 +61,8 @@ describe("06 \"Add task\": a capture row in every list, with the list's defaults
     await waitFor(() => {
       expect(core.captured).toHaveLength(1);
     });
-    expect(core.captured[0]).toEqual({ vault: "v-personal", text: "Buy milk", ignored: [], locale: "en-US", defaults: { due: today() } });
+    // With the date order the setting gives (null: follow the language; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+    expect(core.captured[0]).toEqual({ vault: "v-personal", text: "Buy milk", ignored: [], locale: "en-US", date_order: null, defaults: { due: today() } });
     // The row stays open and empty for the next task.
     expect(screen.getByRole("combobox", { name: en["addTask.label"] })).toHaveValue("");
     await userEvent.keyboard("{Escape}");
@@ -68,7 +77,8 @@ describe("06 \"Add task\": a capture row in every list, with the list's defaults
     await waitFor(() => {
       expect(core.captured).toHaveLength(1);
     });
-    expect(core.captured[0]).toEqual({ vault: "v-personal", text: "Call the bank", ignored: [], locale: "en-US" });
+    // With the date order the setting gives (null: follow the language; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+    expect(core.captured[0]).toEqual({ vault: "v-personal", text: "Call the bank", ignored: [], locale: "en-US", date_order: null });
   });
 
   it("adds to a day in Upcoming with that day, and offers no row under Overdue", async () => {
@@ -155,7 +165,10 @@ describe("R-3.6.45: the status toggle", () => {
     const headings = [...document.querySelectorAll(".task-group__title")].map((el) => el.textContent);
     expect(headings).toEqual([en["tasks.group.today"], en["tasks.group.yesterday"]]);
     const cancelled = present(screen.getByText("Order business cards").closest("[role=option]"));
-    expect(within(cancelled as HTMLElement).getByText(en["task.cancelled"])).toBeInTheDocument();
+    // When each was closed, on the device's clock (R-3.1.46): a stamped time with it.
+    expect(within(cancelled as HTMLElement).getByText("Canceled yesterday")).toBeInTheDocument();
+    const done = present(screen.getByText("Send the newsletter").closest("[role=option]"));
+    expect(within(done as HTMLElement).getByText("Done today 5:52 PM")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: en["addTask.open"] })).toBeNull();
     // Done rows are never dragged (R-3.6.46 applies to To do only).
     for (const row of screen.getAllByRole("option")) expect(row).toHaveAttribute("draggable", "false");
@@ -344,7 +357,7 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
   it("saves the dates, time and priority", async () => {
     const { core, panel, update } = await panelFor("Pick a CMS #web");
     const next = addDays(today(), 2);
-    fireEvent.change(within(panel).getByLabelText(en["task.due"]), { target: { value: next } });
+    typeDate(within(panel).getByLabelText(en["task.due"]), next);
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: next });
     const time = within(panel).getByLabelText(en["detail.time"]);
     fireEvent.change(time, { target: { value: "09:30" } });
@@ -352,7 +365,7 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     // The core sets the time, keeping the date and an offset (R-3.6.17,
     // docs/decisions/2026-11-27-the-detail-panel-sets-a-due-time-through-set-due-time-which-.md).
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due_time", time: "09:30" });
-    fireEvent.change(within(panel).getByLabelText(en["detail.start"]), { target: { value: today() } });
+    typeDate(within(panel).getByLabelText(en["detail.start"]), today());
     expect(update()).toEqual([{ kind: "set", key: "start", value: today() }]);
     await userEvent.selectOptions(within(panel).getByLabelText(en["detail.priority"]), "3");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: 3 });
@@ -387,9 +400,32 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
       { kind: "remove", key: "remind" },
       { kind: "add", key: "remind", value: "2026-12-02T10:00" },
     ]);
-    fireEvent.change(within(panel).getByLabelText(en["detail.reminders"]), { target: { value: "2026-12-05T08:15" } });
+    // A date in the app's own date field and a time beside it (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+    typeDate(within(panel).getByLabelText(en["detail.reminders"]), "2026-12-05");
+    fireEvent.change(within(panel).getByLabelText(en["detail.reminderTime"]), { target: { value: "08:15" } });
     await userEvent.click(within(panel).getByRole("button", { name: en["detail.addReminder"] }));
     expect(update()).toEqual([{ kind: "add", key: "remind", value: "2026-12-05T08:15" }]);
+  });
+
+  it("adds no reminder while its date field holds text that isn't a date", async () => {
+    // Regression: Add stayed on and added the last date read, next to the hint that the text
+    // isn't a date (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+    const { core, panel } = await panelFor("Call Bob about the invoice");
+    const field = within(panel).getByLabelText(en["detail.reminders"]);
+    fireEvent.change(within(panel).getByLabelText(en["detail.reminderTime"]), { target: { value: "08:15" } });
+    typeDate(field, "2026-12-05");
+    const add = within(panel).getByRole("button", { name: en["detail.addReminder"] });
+    expect(add).toBeEnabled();
+    fireEvent.change(field, { target: { value: "12/45/2026" } });
+    fireEvent.blur(field);
+    expect(within(panel).getByRole("alert")).toBeInTheDocument();
+    expect(add).toBeDisabled();
+    const before = core.applied.length;
+    await userEvent.click(add);
+    expect(core.applied).toHaveLength(before);
+    // A date again, and Add is on.
+    typeDate(field, "2026-12-06");
+    expect(add).toBeEnabled();
   });
 
   describe("R-3.1.62: a reminder in UTC shows on the device's clock", () => {
@@ -459,7 +495,7 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     expect(monthly.repeat()).toEqual({ repeat: { kind: "month_on", day: 12 }, from_completion: false });
     monthly.unmount();
     const yearly = await panelFor("Water the plants", withRule({ kind: "year_on", month: 3, day: 1 }));
-    fireEvent.change(within(yearly.panel).getByLabelText(en["detail.repeat.yearDate"]), { target: { value: "2024-12-24" } });
+    typeDate(within(yearly.panel).getByLabelText(en["detail.repeat.yearDate"]), "2024-12-24");
     expect(yearly.repeat()).toEqual({ repeat: { kind: "year_on", month: 12, day: 24 }, from_completion: false });
     yearly.unmount();
     const every = await panelFor("Water the plants", withRule({ kind: "interval", n: 2, unit: "week" }));
@@ -473,32 +509,45 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     expect(every.repeat()).toEqual({ repeat: { kind: "interval", n: 3, unit: "month" }, from_completion: false });
   });
 
-  it("saves a typed date once, not for every digit of its year", async () => {
+  // Was "once, not for every digit of its year" with the browser's date input, which reports each
+  // year typed so far as a date; the app's own field reads what was typed when it is left (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+  it("saves a typed date once, when the field is left, and an emptied field as no date", async () => {
     const { core, panel } = await panelFor("Pick a CMS #web");
     const before = core.applied.length;
     const due = within(panel).getByLabelText(en["task.due"]);
-    const start = within(panel).getByLabelText(en["detail.start"]);
     await act(async () => {
-      // Chromium reports each year typed so far as a date.
-      for (const value of ["0002-11-28", "0020-11-28", "0202-11-28", "2027-11-28"]) fireEvent.change(due, { target: { value } });
+      for (const value of ["11/28/2", "11/28/20", "11/28/202", "11/28/2027"]) fireEvent.change(due, { target: { value } });
+      await Promise.resolve();
+    });
+    expect(core.applied.length).toBe(before);
+    await act(async () => {
       fireEvent.blur(due);
       await Promise.resolve();
     });
     expect(core.applied.length).toBe(before + 1);
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: "2027-11-28" });
     await act(async () => {
-      for (const value of ["0002-12-01", "2026-12-01"]) fireEvent.change(start, { target: { value } });
-      // An emptied field saves only when it is left.
       fireEvent.change(due, { target: { value: "" } });
       await Promise.resolve();
     });
-    expect(core.applied.length).toBe(before + 2);
+    expect(core.applied.length).toBe(before + 1);
     await act(async () => {
       fireEvent.blur(due);
       await Promise.resolve();
     });
-    expect(core.applied.length).toBe(before + 3);
+    expect(core.applied.length).toBe(before + 2);
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: null });
+  });
+
+  it("says how to write a date when the typed text isn't one, and saves nothing", async () => {
+    const { core, panel } = await panelFor("Pick a CMS #web");
+    const before = core.applied.length;
+    const due = within(panel).getByLabelText(en["task.due"]);
+    fireEvent.change(due, { target: { value: "13/45/2026" } });
+    fireEvent.blur(due);
+    expect(due).toHaveAttribute("aria-invalid", "true");
+    expect(within(panel).getByRole("alert")).toHaveTextContent(shown(today()));
+    expect(core.applied.length).toBe(before);
   });
 
   it("saves a date picked again after the due date was changed back elsewhere (undo, an agent)", async () => {
@@ -506,12 +555,11 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     const row = present(core.data.tasks["today"]?.find((r) => r.title === "Pick a CMS #web"));
     const key = keyOf(refOf(row));
     const due = within(panel).getByLabelText(en["task.due"]);
-    const original = (due as HTMLInputElement).value;
+    const original: string = row.due ?? "";
     const next = addDays(today(), 3);
     // Picks a date (or empties the field and leaves it), letting the save settle.
     const pick = async (value: string) => {
-      fireEvent.change(due, { target: { value } });
-      if (value === "") fireEvent.blur(due);
+      typeDate(due, value);
       await act(async () => {
         await Promise.resolve();
       });
@@ -524,7 +572,7 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
         core.emit({ kind: "vaultChanged", vault: row.vault, paths: [row.path] });
       });
       await waitFor(() => {
-        expect(due).toHaveValue(value);
+        expect(due).toHaveValue(shown(value));
       });
     };
     await pick(next);

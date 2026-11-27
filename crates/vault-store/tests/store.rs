@@ -229,7 +229,7 @@ async fn racing_commits_have_exactly_one_winner() {
     assert_no_error_logs();
 }
 
-/// R-3.5.3, R-3.5.4: N writers each commit K changes, retrying on conflict as `vaultd` does
+/// R-3.5.3, R-3.5.4: N writers each commit K changes, retrying on conflict as `mimirbased` does
 /// (re-read the head, re-check, retry at the next revision). The log is gap-free and every
 /// acknowledged change is in it exactly once.
 #[tokio::test(flavor = "multi_thread")]

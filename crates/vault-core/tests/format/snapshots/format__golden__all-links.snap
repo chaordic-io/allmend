@@ -242,7 +242,8 @@ expression: json
       "span": {
         "start": 291,
         "end": 327
-      }
+      },
+      "image": true
     },
     {
       "kind": "external",
@@ -339,6 +340,23 @@ expression: json
       "span": {
         "start": 531,
         "end": 544
+      }
+    }
+  ],
+  "inline_styles": [
+    {
+      "kind": "code",
+      "span": {
+        "start": 586,
+        "end": 596
+      },
+      "open_span": {
+        "start": 586,
+        "end": 587
+      },
+      "close_span": {
+        "start": 595,
+        "end": 596
       }
     }
   ]

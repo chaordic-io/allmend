@@ -1,4 +1,4 @@
-//! End-to-end tests of the `vault` binary in temporary folders. Each test names the
+//! End-to-end tests of the `mimirbase` binary in temporary folders. Each test names the
 //! `docs/SPEC.md` 3.3 rules it pins.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
@@ -8,7 +8,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-const BIN: &str = env!("CARGO_BIN_EXE_vault");
+const BIN: &str = env!("CARGO_BIN_EXE_mimirbase");
 
 struct Run {
     code: i32,
@@ -24,7 +24,7 @@ fn run_in(cwd: &Path, args: &[&str]) -> Run {
 fn run_in_zone(cwd: &Path, args: &[&str], zone: &str) -> Run {
     let o = Command::new(BIN)
         .current_dir(cwd)
-        .env("VAULT_LOG", "error")
+        .env("MIMIRBASE_LOG", "error")
         .env("TZ", zone)
         .args(args)
         .output()
@@ -78,7 +78,7 @@ fn r_3_3_56_init_creates_a_vault_once() {
     let tmp = init();
     let dir = tmp.path();
     for f in [
-        ".vault/config.toml",
+        ".mimirbase/config.toml",
         "AGENTS.md",
         "Inbox.md",
         "views/Today.md",
@@ -88,7 +88,7 @@ fn r_3_3_56_init_creates_a_vault_once() {
     ] {
         assert!(dir.join(f).is_file(), "{f}");
     }
-    assert!(read(dir, ".vault/config.toml").contains("name = \"Test\""));
+    assert!(read(dir, ".mimirbase/config.toml").contains("name = \"Test\""));
     let again = vault(dir, &["init"]);
     assert_eq!(again.code, 1);
     assert!(again.err.contains("already a vault"));
@@ -133,7 +133,7 @@ fn r_3_3_53_exit_codes_and_r_3_3_54_finding_the_vault() {
     assert_eq!(vault(dir, &["show", "t-zzzz"]).code, 1);
     assert_eq!(vault(dir, &["edit", "t-zzzz"]).code, 2);
     assert_eq!(vault(dir, &["ls", "due:<<"]).code, 1);
-    std::fs::write(dir.join(".vault/config.toml"), "name = [").unwrap();
+    std::fs::write(dir.join(".mimirbase/config.toml"), "name = [").unwrap();
     assert_eq!(vault(dir, &["ls"]).code, 3);
 }
 
@@ -531,7 +531,7 @@ fn r_3_3_67_logs_go_to_stderr_only() {
     ok(dir, &["add", "Logged"]);
     let o = Command::new(BIN)
         .current_dir(dir)
-        .env("VAULT_LOG", "trace")
+        .env("MIMIRBASE_LOG", "trace")
         .args(["--json", "ls"])
         .output()
         .unwrap();
@@ -542,23 +542,23 @@ fn r_3_3_67_logs_go_to_stderr_only() {
 
 // R-3.3.12, E9: a history compaction that fails while a command opens the vault never stops
 // the command, and is one warning on stderr, no error: for a local command and for one that
-// opens the vault to sync (`vault sync`, which then fails on the unreachable server). A
+// opens the vault to sync (`mimirbase sync`, which then fails on the unreachable server). A
 // compaction marker that is a directory stands in for storage that fails.
 #[test]
 fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
     let tmp = init();
     let dir = tmp.path();
-    let marker = dir.join(".vault/local/history/compacted");
+    let marker = dir.join(".mimirbase/local/history/compacted");
     let _ = std::fs::remove_file(&marker);
     std::fs::create_dir_all(&marker).unwrap();
     let server = "http://127.0.0.1:9";
     std::fs::write(
-        dir.join(".vault/local/remote.json"),
+        dir.join(".mimirbase/local/remote.json"),
         serde_json::json!({ "server": server, "vault_id": "v" }).to_string(),
     )
     .unwrap();
     std::fs::write(
-        dir.join(".vault/local/credentials"),
+        dir.join(".mimirbase/local/credentials"),
         serde_json::json!({ server: { "token": "t", "device_id": "d", "device_name": "n" } })
             .to_string(),
     )
@@ -566,8 +566,8 @@ fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
     for (args, code) in [(&["ls"][..], 0), (&["sync"][..], 6)] {
         let o = Command::new(BIN)
             .current_dir(dir)
-            .env("VAULT_LOG", "warn")
-            .env("VAULT_KEYRING", "off")
+            .env("MIMIRBASE_LOG", "warn")
+            .env("MIMIRBASE_KEYRING", "off")
             .env("XDG_CONFIG_HOME", dir)
             .args(args)
             .output()
@@ -579,11 +579,11 @@ fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
             "history compaction failed, history was left as it was: ",
         );
     }
-    // `vault watch` without a remote opens the vault itself: it warns before it watches.
-    std::fs::remove_file(dir.join(".vault/local/remote.json")).unwrap();
+    // `mimirbase watch` without a remote opens the vault itself: it warns before it watches.
+    std::fs::remove_file(dir.join(".mimirbase/local/remote.json")).unwrap();
     let mut watch = Command::new(BIN)
         .current_dir(dir)
-        .env("VAULT_LOG", "warn")
+        .env("MIMIRBASE_LOG", "warn")
         .arg("watch")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -607,13 +607,17 @@ fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
 #[test]
 fn r_3_3_12_history_compact() {
     // R-3.3.12, R-3.3.60, docs/decisions/2026-11-27-history-compaction-runs-at-vault-open-at-most-once-a-day.md:
-    // `vault history compact` applies the retention rules now, keeping lines it cannot read.
+    // `mimirbase history compact` applies the retention rules now, keeping lines it cannot read.
     let tmp = init();
     let dir = tmp.path();
-    let log = dir.join(".vault/local/history/log.jsonl");
+    let log = dir.join(".mimirbase/local/history/log.jsonl");
     let now = jiff::Timestamp::now();
     // Opening looked a moment ago, so only the command compacts.
-    std::fs::write(dir.join(".vault/local/history/compacted"), now.to_string()).unwrap();
+    std::fs::write(
+        dir.join(".mimirbase/local/history/compacted"),
+        now.to_string(),
+    )
+    .unwrap();
     let old = (now - jiff::SignedDuration::from_hours(40 * 24)).to_string();
     let sha = |s: &str| vault_core::vault::ContentHash::of(s.as_bytes()).to_string();
     let future = r#"{"id":"c-000000000000000000000a","op":"copy","from_a_newer":"version"}"#;
@@ -655,7 +659,7 @@ fn r_3_3_60_history_compact_reports_what_the_daily_compaction_would_have_done() 
     // reported "N change(s) to N, 0 stored version(s) removed".
     let tmp = init();
     let dir = tmp.path();
-    let history = dir.join(".vault/local/history");
+    let history = dir.join(".mimirbase/local/history");
     let _ = std::fs::remove_file(history.join("compacted"));
     let old = (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(40 * 24)).to_string();
     let sha = |s: &str| vault_core::vault::ContentHash::of(s.as_bytes()).to_string();
@@ -774,16 +778,29 @@ fn r_3_3_69_note_new_and_r_3_3_70_folder_new() {
     let v = json(dir, &["note", "new", "plan: q1", "--folder", "work"]);
     assert_eq!(v["path"], "work/plan- q1 2.md");
     assert!(v["change"].as_str().unwrap().starts_with("c-"));
+    // A real, empty folder, no index.md (product owner, 2026-11-27; R-3.10.15).
     let v = json(dir, &["folder", "new", "Areas/Health"]);
-    assert_eq!(v["path"], "Areas/Health/index.md");
-    assert_eq!(read(dir, "Areas/Health/index.md"), "# Health\n");
-    // Taken: a conflict (R-3.3.53).
+    assert_eq!(v["path"], "Areas/Health");
+    assert_eq!(v["change"], serde_json::Value::Null);
+    assert!(dir.join("Areas/Health").is_dir());
+    assert_eq!(
+        std::fs::read_dir(dir.join("Areas/Health")).unwrap().count(),
+        0
+    );
+    assert_eq!(
+        ok(dir, &["folder", "new", "Areas/Run"]),
+        "Created Areas/Run\n"
+    );
+    // The help says what the command does: an empty folder, no index.md (claims match code).
+    let help = ok(dir, &["folder", "--help"]);
+    assert!(help.contains("Create an empty folder"), "{help}");
+    assert!(!help.contains("index.md"), "{help}");
+    // Taken, empty or not: a conflict (R-3.3.53).
     assert_eq!(vault(dir, &["folder", "new", "Areas/Health"]).code, 4);
-    // Each create is recorded as the CLI.
-    for path in ["work/Plan- Q1.md", "Areas/Health/index.md"] {
-        let v = json(dir, &["history", "--path", path]);
-        let changes = v["changes"].as_array().unwrap();
-        assert!(!changes.is_empty(), "{path}: {v}");
-        assert!(changes.iter().all(|c| c["actor"] == "cli"), "{path}: {v}");
-    }
+    assert_eq!(vault(dir, &["folder", "new", "work"]).code, 4);
+    // Each create of a file is recorded as the CLI.
+    let v = json(dir, &["history", "--path", "work/Plan- Q1.md"]);
+    let changes = v["changes"].as_array().unwrap();
+    assert!(!changes.is_empty(), "{v}");
+    assert!(changes.iter().all(|c| c["actor"] == "cli"), "{v}");
 }

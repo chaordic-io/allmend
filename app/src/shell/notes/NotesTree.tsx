@@ -15,6 +15,7 @@ import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
 import { openEditorPaths, saveOpenEditor } from "../editor/openEditor";
 import { MenuList } from "../Menu";
+import { AddButton } from "../AddButton";
 import { DeleteDialog, MoveDialog, NameDialog } from "./NotesDialogs";
 import { canMove, fileStem, folderPaths, isWithin, joinPath, loadExpanded, parentOf, renameExpanded, saveExpanded, treeRows, type TreeRow } from "./tree";
 
@@ -79,6 +80,29 @@ function Chevron({ open }: { readonly open: boolean }) {
   );
 }
 
+/** A project folder's mark (R-3.6.41): opens the project's page. */
+function ProjectMark({ name, href, onNavigate }: { readonly name: string; readonly href: string; readonly onNavigate?: (() => void) | undefined }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      className="tree__project"
+      tabIndex={-1}
+      aria-label={t("notes.openProject", { name })}
+      title={t("notes.openProject", { name })}
+      onClick={(event) => {
+        event.stopPropagation();
+        go(href);
+        onNavigate?.();
+      }}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7h16v12H4zM9 7V5h6v2" />
+      </svg>
+    </button>
+  );
+}
+
 function RowIcon({ kind }: { readonly kind: "folder" | "note" }) {
   return (
     <svg className="tree__icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -91,10 +115,16 @@ export function NotesTree({
   vault,
   root = "",
   label,
+  heading,
+  filter: shared,
   current,
   onNavigate,
 }: {
   readonly vault: VaultSummary;
+  /** The heading the "+" sits beside (the sidebar's Notes tab: "Notes", or the vault's name). */
+  readonly heading?: string;
+  /** The filter typed above every tree of the Notes tab; without it the tree has its own field. */
+  readonly filter?: string;
   /** The folder the tree starts at: the vault's root, or a project's folder (its Notes tab). */
   readonly root?: string;
   readonly label: string;
@@ -113,7 +143,15 @@ export function NotesTree({
   const storageId = `${vault.id}|${root}`;
   const folders = useLoad(() => core.listFolders(vault.id, root === "" ? undefined : (root as NotePath)), [core, vault.id, root, revision]);
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded(storageId));
-  const [filter, setFilter] = useState("");
+  const [ownFilter, setFilter] = useState("");
+  const filter = shared ?? ownFilter;
+  // Project folders carry a mark that opens the project (R-3.6.41), matched by folder.
+  const projects = useLoad(() => core.listProjects({ kind: "vault", vault: vault.id }), [core, vault.id, revision]);
+  const projectAt = useMemo(() => new Map((projects.status === "ready" ? projects.value : []).map((p) => [p.folder, p])), [projects]);
+  const projectHref = (folder: string) => {
+    const project = projectAt.get(folder);
+    return project === undefined ? null : formatHash({ section: "projects", key: project.key, ...inVault(vault.id) });
+  };
   const [focused, setFocused] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [dialog, setDialog] = useState<Dialogs | null>(null);
@@ -359,7 +397,9 @@ export function NotesTree({
     ];
     const target = m.target;
     if (target === null) return make;
+    const project = target.kind === "folder" ? projectHref(target.path) : null;
     const own: (readonly [string, () => void])[] = [
+      ...(project === null ? [] : ([[t("notes.openProjectItem"), () => { go(project); onNavigate?.(); }]] as const)),
       [t("notes.rename"), () => { setDialog({ kind: "rename", target }); }],
       [t("notes.moveTo"), () => { setDialog({ kind: "move", target }); }],
       [t("notes.delete"), () => { setDialog({ kind: "delete", target }); }],
@@ -369,31 +409,28 @@ export function NotesTree({
 
   return (
     <div className="tree" {...dropProps(root)}>
-      <div className="tree__bar">
-        <input
-          type="search"
-          className="tree__filter"
-          aria-label={t("notes.filter")}
-          placeholder={t("notes.filter")}
-          value={filter}
-          onChange={(event) => {
-            setFilter(event.target.value);
-          }}
-        />
-        <button
-          type="button"
-          className="icon-button tree__new"
-          aria-label={t("notes.new")}
-          aria-haspopup="menu"
+      <div className={heading === undefined ? "tree__bar" : "section-head"}>
+        {heading !== undefined && <h2 className="section-head__title">{heading}</h2>}
+        {shared === undefined && (
+          <input
+            type="search"
+            className="tree__filter"
+            aria-label={t("notes.filter")}
+            placeholder={t("notes.filter")}
+            value={filter}
+            onChange={(event) => {
+              setFilter(event.target.value);
+            }}
+          />
+        )}
+        <AddButton
+          label={t("notes.new")}
+          menu
           onClick={(event) => {
             event.stopPropagation();
             openMenu(null, root, menuAt(event.currentTarget));
           }}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-        </button>
+        />
       </div>
       {folders.status === "error" ? (
         <p className="tree__status">{t(ERROR_MESSAGES[folders.error.code])}</p>
@@ -455,6 +492,9 @@ export function NotesTree({
                 {row.kind === "folder" ? <Chevron open={row.expanded} /> : <span className="tree__spacer" />}
                 <RowIcon kind={row.kind} />
                 <span className="tree__name">{row.name}</span>
+                {row.kind === "folder" && projectAt.has(row.path) && (
+                  <ProjectMark name={projectAt.get(row.path)?.title ?? row.name} href={projectHref(row.path) ?? ""} onNavigate={onNavigate} />
+                )}
                 <button
                   type="button"
                   className="tree__more"

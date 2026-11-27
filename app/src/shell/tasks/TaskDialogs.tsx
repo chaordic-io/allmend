@@ -1,49 +1,65 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useCore } from "../../core/CoreProvider";
 import type { PlainDate, ProjectSummary } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { useAppState } from "../AppState";
+import { useAppState, useWeekStart } from "../AppState";
+import { DatePicker } from "../datepicker/DatePicker";
 import { Dialog } from "../Dialog";
 import { matchesWords } from "../commands";
 import { useLoad } from "../useLoad";
 import { useIntl } from "react-intl";
 
 /**
- * `d`: picks a due date, or clears it (R-3.6.14). The core keeps a time the task already has, so
- * only the date changes; Save with the date unchanged closes without a write.
+ * `d`: picks a due date, or clears it (R-3.6.14), in the app's own date picker: the date typed
+ * in the chosen format, or a day picked in the grid (which saves at once). The core keeps a time
+ * the task already has, so only the date changes; Save with the date unchanged closes without a write,
+ * and Save while the field holds text that isn't a date saves nothing and keeps the dialog open.
  */
 export function DueDialog({
   initial,
+  vault,
   onPick,
   onClose,
 }: {
   readonly initial: PlainDate | null;
+  /** The task's vault, whose `week_start` the grid starts its weeks on. */
+  readonly vault?: string;
   readonly onPick: (due: PlainDate | null) => void;
   readonly onClose: () => void;
 }) {
   const t = useT();
   const titleId = useId();
-  const [value, setValue] = useState<string>(initial ?? "");
+  const weekStart = useWeekStart(vault);
+  const [value, setValue] = useState<PlainDate | null>(initial);
+  // Set while the field holds text that isn't a date: read when Save is pressed, which leaves
+  // the field (and so reads it) just before.
+  const invalid = useRef(false);
+  const choose = (due: PlainDate | null) => {
+    if (due === initial) onClose();
+    else onPick(due);
+  };
   return (
-    <Dialog labelledBy={titleId} onClose={onClose}>
+    <Dialog labelledBy={titleId} onClose={onClose} className="dialog--date">
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          const due = value === "" ? null : (value as PlainDate);
-          if (due === initial) onClose();
-          else onPick(due);
+          if (!invalid.current) choose(value);
         }}
       >
         <h2 id={titleId} className="dialog__title">
           {t("task.dueTitle")}
         </h2>
-        <input
-          type="date"
-          className="capture__input"
-          aria-label={t("task.due")}
+        <DatePicker
+          inline
+          label={t("task.due")}
           value={value}
-          onChange={(event) => {
-            setValue(event.target.value);
+          weekStart={weekStart}
+          onChange={(due, how) => {
+            setValue(due);
+            if (how !== "typed") choose(due);
+          }}
+          onInvalidChange={(is) => {
+            invalid.current = is;
           }}
         />
         <div className="dialog__actions">

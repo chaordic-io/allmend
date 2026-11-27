@@ -34,6 +34,11 @@ pub(crate) struct TestFs {
     pub fail_swap: Mutex<Option<VaultPath>>,
     /// While set, every rename from a temporary name fails, as when the disk goes away.
     pub fail_temp_renames: std::sync::atomic::AtomicBool,
+    /// When set, the next listing fails (once), as a folder that cannot be read does.
+    pub fail_list: std::sync::atomic::AtomicBool,
+    /// While set, every write, append, rename, remove and swap fails, as on storage mounted
+    /// read-only.
+    pub read_only: std::sync::atomic::AtomicBool,
     pub swaps: Mutex<Vec<String>>,
     pub reads: AtomicUsize,
     pub read_paths: Mutex<Vec<VaultPath>>,
@@ -71,6 +76,15 @@ impl TestFs {
 
     fn wrote(&self, path: &VaultPath) {
         *self.writes.lock().unwrap().entry(path.clone()).or_default() += 1;
+    }
+
+    /// Fails when the storage is read-only ([`TestFs::read_only`]).
+    fn writable(&self, op: &'static str, path: &VaultPath) -> Result<(), FsError> {
+        if self.read_only.load(Ordering::SeqCst) {
+            let e = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "read-only");
+            return Err(FsError::io(op, path, &e));
+        }
+        Ok(())
     }
 }
 
@@ -113,14 +127,17 @@ impl Fs for TestFs {
         }))
     }
     fn write_atomic(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
+        self.writable("write", path)?;
         self.wrote(path);
         self.inner.write_atomic(path, data)
     }
     fn append(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
+        self.writable("append", path)?;
         self.wrote(path);
         self.inner.append(path, data)
     }
     fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError> {
+        self.writable("rename", from)?;
         if self
             .fail_rename
             .lock()
@@ -138,6 +155,7 @@ impl Fs for TestFs {
         self.inner.rename(from, to)
     }
     fn remove(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.writable("remove", path)?;
         if self
             .fail_remove
             .lock()
@@ -151,7 +169,21 @@ impl Fs for TestFs {
         self.inner.remove(path)
     }
     fn list(&self) -> Result<Listing, FsError> {
+        if self.fail_list.swap(false, Ordering::SeqCst) {
+            return Err(FsError::io("list", "", &std::io::Error::other("busy")));
+        }
         self.inner.list()
+    }
+    fn create_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.writable("create folder", path)?;
+        self.inner.create_folder(path)
+    }
+    fn remove_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.writable("remove folder", path)?;
+        self.inner.remove_folder(path)
+    }
+    fn empty_folders(&self) -> Result<Vec<VaultPath>, FsError> {
+        self.inner.empty_folders()
     }
     fn swap(
         &self,
@@ -159,6 +191,7 @@ impl Fs for TestFs {
         expected: Option<&ContentHash>,
         new: Option<&[u8]>,
     ) -> Result<SwapOutcome, FsError> {
+        self.writable("swap", path)?;
         if self
             .fail_swap
             .lock()
@@ -195,32 +228,45 @@ impl Fs for TestFs {
 /// whose spelling differs only in case, a new file keeps the spelling it was created with, and
 /// a rename to any spelling of an existing file fails, as the no-replace rename does there. A
 /// folder keeps the spelling it was created with while it holds a file (temporary files
-/// included): a file written or renamed into any spelling of it lands in it as it is spelt.
-/// Once it holds none it is gone, as [`super::NativeFs`] removes a folder it empties.
+/// included) or a folder, or while it is made empty: a file or folder written, made or renamed
+/// into any spelling of it lands in it as it is spelt. Once it holds nothing it is gone, as
+/// [`super::NativeFs`] removes a folder it empties.
 #[derive(Default)]
 pub(crate) struct FoldingFs {
     pub inner: MemoryFs,
+    /// While set, every rename from a temporary name fails, as when the disk goes away.
+    pub fail_temp_renames: std::sync::atomic::AtomicBool,
     /// Every file stored, as spelt.
     stored: Mutex<std::collections::BTreeSet<VaultPath>>,
 }
 
 impl FoldingFs {
     /// The spelling `path` has on this storage: an existing file's, else `path` in its folders
-    /// as they are spelt.
-    fn spelled(&self, path: &VaultPath) -> VaultPath {
+    /// as they are spelt (`path` itself too when it is a `folder`).
+    fn spelled_as(&self, path: &VaultPath, folder: bool) -> VaultPath {
         let stored = self.stored.lock().unwrap();
         let key = path.case_key();
         if let Some(file) = stored.iter().find(|f| f.case_key() == key) {
             return file.clone();
         }
+        // Every folder there is, as spelt: a file's folders, and the folders made empty.
+        let made = self.inner.made_folders();
+        let folders: Vec<Vec<&str>> = stored
+            .iter()
+            .map(|f| {
+                let mut s: Vec<&str> = f.segments().collect();
+                s.pop();
+                s
+            })
+            .chain(made.iter().map(|f| f.segments().collect()))
+            .collect();
         let segments: Vec<&str> = path.segments().collect();
         let mut out: Vec<String> = Vec::new();
         for (i, segment) in segments.iter().enumerate() {
-            let spelt = (i + 1 < segments.len())
+            let spelt = (folder || i + 1 < segments.len())
                 .then(|| {
-                    stored.iter().find_map(|f| {
-                        let theirs: Vec<&str> = f.segments().collect();
-                        let same = theirs.len() > i + 1
+                    folders.iter().find_map(|theirs| {
+                        let same = theirs.len() > i
                             && theirs[..i].iter().zip(&out).all(|(a, b)| a == b)
                             && theirs[i].to_lowercase() == segment.to_lowercase();
                         same.then(|| theirs[i].to_owned())
@@ -230,6 +276,11 @@ impl FoldingFs {
             out.push(spelt.unwrap_or_else(|| (*segment).to_owned()));
         }
         VaultPath::new(&out.join("/")).unwrap()
+    }
+
+    /// The spelling the file `path` has on this storage ([`Self::spelled_as`]).
+    fn spelled(&self, path: &VaultPath) -> VaultPath {
+        self.spelled_as(path, false)
     }
 
     /// Notes whether `path` is stored after an operation on it.
@@ -271,6 +322,9 @@ impl Fs for FoldingFs {
         self.track(&path)
     }
     fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError> {
+        if self.fail_temp_renames.load(Ordering::SeqCst) && super::is_temp_name(from.file_name()) {
+            return Err(FsError::io("rename", from, &std::io::Error::other("gone")));
+        }
         let (from, target) = (self.spelled(from), self.spelled(to));
         if self.inner.exists(&target)? {
             return Err(FsError::AlreadyExists(to.clone()));
@@ -286,6 +340,15 @@ impl Fs for FoldingFs {
     }
     fn list(&self) -> Result<Listing, FsError> {
         self.inner.list()
+    }
+    fn create_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.inner.create_folder(&self.spelled_as(path, true))
+    }
+    fn remove_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.inner.remove_folder(&self.spelled_as(path, true))
+    }
+    fn empty_folders(&self) -> Result<Vec<VaultPath>, FsError> {
+        self.inner.empty_folders()
     }
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError> {
         self.inner.with_lock(f)

@@ -1,4 +1,4 @@
-# Markdown-native tasks and notes (working name)
+# Mimirbase
 
 **Starting a new session?** Read `.agents/README.md` first. It covers the shared status, your branch's
 work file (`discipline work`: its continuation point), the team's preferences, how we work and
@@ -11,7 +11,7 @@ unfinished step, and asks for the work file to be updated when code changed afte
 A task manager and linked notebook (Todoist-style tasks plus Obsidian-style notes) over plain markdown
 files, on web, iOS, Android and desktop (Linux, macOS, Windows), offline-first, self-hosted or SaaS.
 Agents use it by editing the files directly or through MCP. First user: the product owner; shared
-vaults for teams follow. Nothing is built yet: phase 1 (local core) is next.
+vaults for teams follow. Phases 1 (local core) and 2 (sync server, web client) are built; the local desktop app is the MVP.
 Why it exists (the problem, the users, what success looks like, the non-goals) is section 0 of
 `docs/SPEC.md`; read it before any judgement call no rule settles. The specification is in `docs/SPEC.md`. Read the relevant section before you change behaviour, and
 update the spec when behaviour changes. When a change comes from user feedback or a product decision,
@@ -27,9 +27,9 @@ designing, check what was turned down already (`discipline decisions list --area
 - `docs/SPEC.md`: the spec; its section 3 links the detailed design in `docs/spec/` (01 format, 02
   queries, 03 MCP/CLI, 04 sync, 05 server, 06 UX). `docs/decisions/`: one file per decision.
 - `Makefile`: the gate. `mise.toml`: every tool version. `.github/workflows/check.yml`: CI runs the gate.
-- Planned (phase 1 onwards; each added to a review unit in the change that creates it): `crates/vault-core`
+- Built (each new directory is added to a review unit in the change that creates it): `crates/vault-core`
   (format, index, query, merge, sync client, MCP tools; pure logic plus IO adapters behind traits),
-  `crates/vault-cli` (`vault`), `crates/vaultd` (server), `app/` (React + TypeScript UI) with
+  `crates/vault-cli` (the `mimirbase` CLI), `crates/mimirbased` (the `mimirbased` server), `app/` (React + TypeScript UI) with
   `app/src-tauri/` (Tauri 2 shell), `app/src/i18n/locales/` (translation catalogues).
 - `.claude/settings.json`: enables the discipline plugin (marketplace `chaordic`), which brings the
   reviewer agents, the review loop (`/discipline:review-loop`), the guides (`/discipline:working`,
@@ -41,10 +41,10 @@ designing, check what was turned down already (`discipline decisions list --area
 - `mise install` once, then `make check`: the full gate. It must pass before you declare any work done.
   It runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo llvm-cov` (line floor in the Makefile),
   `cargo deny check` (licences, RustSec advisories, sources), jscpd, and `discipline check` (pinned).
-  The app's steps (tsc, eslint, vitest with coverage, npm audit, i18n completeness) are added with `app/`.
+  The app's steps (tsc, eslint, vitest with coverage, npm audit, npm licences against deny.toml (`make app-licences`), i18n completeness) are added with `app/`.
 - `make test`: the Rust tests without coverage. `cargo test -p <crate>` for one crate.
 - `make lint`: the fixer's quick check. Slow suites (Playwright end-to-end against the production build
-  on Linux, macOS and Windows; a `vaultd` image smoke test) are run by the main session after agents
+  on Linux, macOS and Windows; a `mimirbased` image smoke test) are run by the main session after agents
   finish; their make targets are added with the code.
 
 ## Non-negotiable rules
@@ -78,7 +78,7 @@ request loop, verification, delegation, handover) is /discipline:working.
   failures, not found, access denied, a retry that succeeds) are never logged as errors. No secrets or
   personal data in logs, traces or metric labels. Tests fail on error logs they did not expect, and a
   test of a failure path asserts the one error log it expects. Client errors are reported through our
-  own endpoint. (E9) `vaultd` and the CLI use `tracing` with OpenTelemetry export; a test helper captures logs (added in phase 1).
+  own endpoint. (E9) `mimirbased` and the CLI use `tracing` with OpenTelemetry export; a test helper captures logs (added in phase 1).
 - **Strict lint.** Don't add lint suppressions without a specific reason in a trailing comment. Never
   weaken the lint configs to make code pass.
 - **Generated code** is never edited by hand; regenerate it (E2). Commands are added with the first generated code.
@@ -103,7 +103,7 @@ request loop, verification, delegation, handover) is /discipline:working.
 - **Never lose an edit.** A merge that cannot reconcile keeps both versions (a conflict callout).
 - **Every write has an actor** (user, device, agent token or external), recorded in history.
 - **Portable paths** on Linux, macOS, Windows and mobile (docs/spec/01-vault-format.md).
-- **Tenant isolation in `vaultd`:** every query is scoped by vault and checked against the caller's
+- **Tenant isolation in `mimirbased`:** every query is scoped by vault and checked against the caller's
   role; each data-access path has a cross-vault isolation test.
 
 ## Review loop

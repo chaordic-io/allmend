@@ -31,7 +31,7 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.listVaults()).toEqual([]);
     const summary = await core.openVault(BROWSER_VAULT);
     expect(summary.id).toBe("browser");
-    // A new vault is in UTC, as `vault init` makes it (R-3.3.4; was the browser's zone before
+    // A new vault is in UTC, as `mimirbase init` makes it (R-3.3.4; was the browser's zone before
     // docs/decisions/2026-11-27-new-vaults-are-in-utc-and-the-app-shows-the-device-s-time-zo.md).
     expect(fake.opened[0]).toEqual({ id: "browser", storage: { opfs: "browser" }, init: { init: { name: "Vault", timezone: "UTC" } } });
     expect(window.localStorage.getItem("web-vault")).toBe("browser");
@@ -137,6 +137,10 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.listViews(all)).toEqual([]);
     expect(await core.listAssignees(all)).toEqual(["mia", "sam"]);
     expect(await core.readNote(v, "a.md" as NotePath)).toEqual({ text: "a.md" });
+    // R-3.6.49: the module's parse, which needs no vault.
+    expect(await core.parseNote("a.md" as NotePath, "# A\n")).toEqual({ path: "a.md", text: "# A\n" });
+    // R-3.7.12: the module's grammar order, which needs no vault either.
+    expect(await core.captureDateOrder("en-US")).toBe("mdy");
     expect(await core.backlinks(v, "a.md" as NotePath)).toEqual([]);
     expect(await core.resolveLink(v, "a.md" as NotePath, { kind: "note", syntax: "wiki", target: "b" })).toEqual({ note: "a.md>b" });
     expect(await core.search(all, "x", ["notes"])).toEqual([{ label: "x" }]);
@@ -191,6 +195,18 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect([previews(first), previews(other)]).toEqual([1, 1]);
     await expect(core.capturePreview("x", [], "en-US", "nope" as VaultId)).rejects.toMatchObject({ code: "notFound" });
     expect([previews(first), previews(other)]).toEqual([1, 1]);
+  });
+
+  it("passes the Date format's order to the capture preview, or none (R-3.7.12)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    await core.capturePreview("Call 3/4", [], "en-US", undefined, "dmy");
+    await core.capturePreview("Call 3/4", [], "en-US", v);
+    expect(fake.vaults[0]?.previews).toEqual([
+      ["Call 3/4", [], "en-US", "dmy"],
+      ["Call 3/4", [], "en-US", null],
+    ]);
   });
 
   it("keeps refreshing every vault when one of them fails (R-3.12.2)", async () => {
@@ -297,7 +313,7 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
       return new Promise((resolve) => {
         setTimeout(() => {
           running -= 1;
-          resolve({ changed: [] });
+          resolve({ changed: [], foldersChanged: false });
         }, 4 * REFRESH_MS);
       });
     };
@@ -315,6 +331,17 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     await vi.advanceTimersByTimeAsync(2 * REFRESH_MS);
     expect(started).toBe(2);
     expect(most).toBe(1);
+  });
+
+  it("R-3.10.15: tells the views when another tab made or removed folders, so the tree re-lists", async () => {
+    vi.useFakeTimers();
+    const fake = fakeModule({ foldersChanged: true });
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const events: CoreEvent[] = [];
+    core.subscribe((e) => events.push(e));
+    await core.openVault(BROWSER_VAULT);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    expect(events).toContainEqual({ kind: "vaultChanged", vault: "browser", paths: [] });
   });
 
   it("takes in changes from outside the tab on a timer", async () => {

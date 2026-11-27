@@ -87,8 +87,14 @@ export class FakeDir {
     return Promise.resolve(f);
   }
 
-  removeEntry(name: string): Promise<void> {
-    if (!this.children.delete(name)) return Promise.reject(notFound(name));
+  removeEntry(name: string, options?: { recursive?: boolean }): Promise<void> {
+    const e = this.children.get(name);
+    if (!e) return Promise.reject(notFound(name));
+    // Like the browsers: a folder that holds anything goes only with `recursive`.
+    if (e instanceof FakeDir && e.children.size > 0 && !options?.recursive) {
+      return Promise.reject(new DOMException(`${name} is not empty`, "InvalidModificationError"));
+    }
+    this.children.delete(name);
     return Promise.resolve();
   }
 

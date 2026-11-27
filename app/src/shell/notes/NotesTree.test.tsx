@@ -39,9 +39,10 @@ const item = (tree: HTMLElement, name: string) => within(tree).getByRole("treeit
 const names = (tree: HTMLElement) => within(tree).queryAllByRole("treeitem").map((r) => r.querySelector(".tree__name")?.textContent);
 
 describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
-  it("shows the vault's folders first, then its notes, without the projects folder or views/", async () => {
+  // The projects folder is listed like any folder now (it was left out; docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
+  it("shows the vault's folders first, then its notes, with the projects folder and without views/", async () => {
     const { tree } = await sidebarTree();
-    expect(names(tree)).toEqual(["daily", "Work", "Inbox", "Landing page", "Meeting notes"]);
+    expect(names(tree)).toEqual(["daily", "projects", "Work", "Inbox", "Landing page", "Meeting notes"]);
     expect(item(tree, "daily")).toHaveAttribute("aria-expanded", "false");
     // The Notes place points to the tree rather than listing notes again
     // (was a list of every note before the decision above).
@@ -75,7 +76,8 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     expect(item(tree, "daily")).toHaveFocus();
     await userEvent.keyboard("{ArrowLeft}");
     expect(item(tree, "daily")).toHaveAttribute("aria-expanded", "false");
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    // Past "projects", listed since docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(item(tree, "Inbox")).toHaveFocus();
     expect(item(tree, "Inbox")).toHaveAttribute("tabindex", "0");
     await userEvent.keyboard("{End}");
@@ -161,7 +163,7 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
   it("marks the open note only in its own vault's tree (R-3.6.41)", async () => {
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" } }];
+    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday" }];
     core.data.folders = [...core.data.folders, folder(team, "", ["Inbox"])];
     at("#/notes/Inbox.md?vault=v-personal");
     renderApp({ core });
@@ -415,12 +417,17 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
 });
 
 describe("R-3.6.1, R-3.6.43: projects in the sidebar and on their page", () => {
-  it("lists the project folders under Projects, and makes a new one that opens", async () => {
-    at("#/notes");
+  // In the Tasks tab, with "New project" as the "+" beside Projects rather than a row of the
+  // list (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
+  it("lists the project folders under Projects, and makes a new one with the + beside it", async () => {
+    at("#/projects");
     const { core } = renderApp({ core: createDemoCore({ conflicts: false }) });
     const list = await screen.findByRole("list", { name: en["nav.projects"] });
     expect(within(list).getAllByRole("link").map((l) => l.textContent)).toEqual(["Website relaunch", "Garden"]);
-    await userEvent.click(screen.getAllByRole("button", { name: en["project.new"] })[0] ?? list);
+    expect(within(list).queryByRole("button")).toBeNull();
+    const add = within(present(document.getElementById("sidebar"))).getByRole("button", { name: en["project.new"] });
+    expect(add).toHaveAttribute("title", en["project.new"]);
+    await userEvent.click(add);
     await userEvent.type(screen.getByRole("textbox", { name: en["notes.name"] }), "Kitchen{Enter}");
     expect(core.applied.at(-1)?.ops).toEqual([{ kind: "create_project", name: "Kitchen" }]);
     await waitFor(() => {

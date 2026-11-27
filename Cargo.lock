@@ -3033,6 +3033,45 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
+name = "mimirbased"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "axum",
+ "base64 0.22.1",
+ "clap",
+ "form_urlencoded",
+ "futures-util",
+ "hex",
+ "jiff 1.0.3",
+ "object_store",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "percent-encoding",
+ "proptest",
+ "rand 0.10.4",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "sqlx",
+ "tempfile",
+ "test-support",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "vault-core",
+ "vault-mcp",
+ "vault-store",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6555,6 +6594,7 @@ version = "0.1.0"
 dependencies = [
  "jiff 1.0.3",
  "open",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",
@@ -6673,45 +6713,6 @@ dependencies = [
  "vault-core",
  "wasm-bindgen",
  "wasm-bindgen-futures",
-]
-
-[[package]]
-name = "vaultd"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "axum",
- "base64 0.22.1",
- "clap",
- "form_urlencoded",
- "futures-util",
- "hex",
- "jiff 1.0.3",
- "object_store",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
- "percent-encoding",
- "proptest",
- "rand 0.10.4",
- "rmcp",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "sqlx",
- "tempfile",
- "test-support",
- "thiserror 2.0.21",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tower-http 0.7.1",
- "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
- "unicode-normalization",
- "vault-core",
- "vault-mcp",
- "vault-store",
 ]
 
 [[package]]

@@ -10,6 +10,7 @@ use jiff::civil::{DateTime, date};
 
 use super::api::*;
 use super::{Now, Session};
+use crate::capture::DateOrder;
 use crate::capture::Field;
 use crate::history::Actor;
 use crate::ids::SeededIdGen;
@@ -73,6 +74,17 @@ fn session_on<F: Fs + 'static>(fs: Arc<F>, files: &[(&str, &str)]) -> (Session, 
     }
     s.apply_ops(&ops, &APP).unwrap();
     (s, fs)
+}
+
+#[test]
+fn r_3_3_4_the_summary_carries_the_vault_week_start() {
+    // R-3.3.4: the app's date picker starts its weeks on the vault's `week_start`
+    // (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+    let fs = Arc::new(MemoryFs::new());
+    let mut config = VaultConfig::new("Personal", "UTC");
+    config.week_start = jiff::civil::Weekday::Sunday;
+    let s = Session::init("v1", fs, config, &APP, env()).unwrap();
+    assert_eq!(s.summary().week_start, "sunday");
 }
 
 fn titles(r: &TaskQueryResult) -> Vec<&str> {
@@ -148,11 +160,12 @@ fn init_writes_the_default_files_as_the_app() {
         VaultSummary {
             id: "v1".into(),
             name: "Personal".into(),
-            location: VaultLocation::Browser
+            location: VaultLocation::Browser,
+            week_start: "monday".into(),
         }
     );
     for p in [
-        ".vault/config.toml",
+        ".mimirbase/config.toml",
         "AGENTS.md",
         "Inbox.md",
         "views/Today.md",
@@ -161,7 +174,7 @@ fn init_writes_the_default_files_as_the_app() {
         assert!(fs.read(&vp(p)).unwrap().is_some(), "{p}");
     }
     assert!(
-        fs.read(&vp(".vault/local/history/log.jsonl"))
+        fs.read(&vp(".mimirbase/local/history/log.jsonl"))
             .unwrap()
             .is_some()
     );
@@ -415,6 +428,54 @@ fn lists_of_several_vaults_merge_into_one_order() {
             "Loose",
             "Team loose"
         ]
+    );
+}
+
+#[test]
+fn r_3_7_12_capture_date_order_is_the_grammars_own() {
+    // R-3.7.12, R-3.6.7: the order the date field follows with "Follow language" is the one
+    // capture reads numeric dates in without a `date_order`.
+    assert_eq!(super::capture_date_order("en-US").unwrap(), DateOrder::Mdy);
+    assert_eq!(super::capture_date_order("en-GB").unwrap(), DateOrder::Dmy);
+    assert_eq!(super::capture_date_order("EN_gb").unwrap(), DateOrder::Dmy);
+    assert_eq!(super::capture_date_order("sv").unwrap_err().code, "invalid");
+    let (s, _) = session(&[]);
+    for (locale, reading) in [("en-US", "2026-03-04"), ("en-GB", "2026-04-03")] {
+        let order = super::capture_date_order(locale).unwrap();
+        let preview = s
+            .capture_preview("Pay rent 3/4/2026", &[], locale, None)
+            .unwrap();
+        let same = s
+            .capture_preview("Pay rent 3/4/2026", &[], locale, Some(order))
+            .unwrap();
+        assert_eq!(json_of(&preview.due), json_of(&same.due), "{locale}");
+        assert!(json_of(&preview.due).contains(reading), "{locale}");
+    }
+}
+
+fn json_of<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string(value).unwrap()
+}
+
+#[test]
+fn r_3_6_49_parse_note_parses_unsaved_text_as_read_note_does() {
+    // R-3.6.49: the editor's parse of unsaved text is the one `read_note` gives.
+    let (s, _) = session(&[("notes/n.md", NOTE)]);
+    let read = s.read_note(&vp("notes/n.md")).unwrap().parsed;
+    assert_eq!(
+        super::parse_note("notes/n.md", NOTE.to_owned()).unwrap(),
+        read
+    );
+    let edited = super::parse_note("notes/n.md", format!("{NOTE}- [ ] **new**\n")).unwrap();
+    assert_eq!(edited.tasks.len(), read.tasks.len() + 1);
+    assert_eq!(edited.inline_styles.len(), read.inline_styles.len() + 1);
+    // Nothing was written.
+    assert_eq!(s.read_note(&vp("notes/n.md")).unwrap().text, NOTE);
+    assert_eq!(
+        super::parse_note("../x.md", String::new())
+            .unwrap_err()
+            .code,
+        "invalid"
     );
 }
 
@@ -812,7 +873,7 @@ fn capture_preview_and_commit() {
     // R-3.10.8
     let (mut s, _) = session(&[("projects/Web/index.md", WEB)]);
     let p = s
-        .capture_preview("Call Bob tomorrow p1 >web", &[], "en-GB")
+        .capture_preview("Call Bob tomorrow p1 >web", &[], "en-GB", None)
         .unwrap();
     assert_eq!(p.title, "Call Bob");
     assert_eq!(p.due.as_deref(), Some("2026-11-26"));
@@ -828,12 +889,12 @@ fn capture_preview_and_commit() {
             .clone(),
     );
     let plain = s
-        .capture_preview("Call Bob tomorrow p1 >web", &[ignored], "en-GB")
+        .capture_preview("Call Bob tomorrow p1 >web", &[ignored], "en-GB", None)
         .unwrap();
     assert_eq!(plain.due, None);
     assert_eq!(plain.ignored, [ignored.range()]);
     assert_eq!(
-        s.capture_preview("x", &[], "xx-XX").unwrap_err().code,
+        s.capture_preview("x", &[], "xx-XX", None).unwrap_err().code,
         "invalid"
     );
     let done = s
@@ -843,6 +904,7 @@ fn capture_preview_and_commit() {
                 text: "Call Bob tomorrow p1 >web".into(),
                 ignored: vec![],
                 locale: "en-GB".into(),
+                date_order: None,
                 defaults: None,
             },
             &APP,
@@ -861,6 +923,7 @@ fn capture_preview_and_commit() {
                 text: "Plain thing".into(),
                 ignored: vec![],
                 locale: "en-US".into(),
+                date_order: None,
                 defaults: None,
             },
             &APP,
@@ -873,6 +936,7 @@ fn capture_preview_and_commit() {
             text: "x >Nowhere".into(),
             ignored: vec![],
             locale: "en-US".into(),
+            date_order: None,
             defaults: None,
         },
         &APP,
@@ -884,11 +948,44 @@ fn capture_preview_and_commit() {
             text: "x".into(),
             ignored: vec![],
             locale: "en-US".into(),
+            date_order: None,
             defaults: None,
         },
         &APP,
     );
     assert_eq!(wrong.unwrap_err().code, "notFound");
+}
+
+#[test]
+fn r_3_7_12_capture_reads_numeric_dates_in_the_date_order_given() {
+    // R-3.7.4, R-3.7.12: the user's date format wins over the locale's order for numeric dates,
+    // in the preview and on save (product owner, 2026-11-27).
+    let (mut s, _) = session(&[]);
+    let due = |s: &Session, order| {
+        s.capture_preview("Pay rent 03/04", &[], "en-US", order)
+            .unwrap()
+            .due
+    };
+    assert_eq!(due(&s, None).as_deref(), Some("2027-03-04"));
+    assert_eq!(due(&s, Some(DateOrder::Dmy)).as_deref(), Some("2027-04-03"));
+    let request: CaptureRequest = serde_json::from_value(serde_json::json!({
+        "vault": "v1", "text": "Pay rent 3.4.", "ignored": [], "locale": "en-US",
+        "date_order": "dmy",
+    }))
+    .unwrap();
+    let done = s.capture(&request, &APP).unwrap();
+    let task = s.get_task(&done.task).unwrap().task;
+    assert_eq!(task.title, "Pay rent");
+    assert_eq!(
+        task.due.map(|d| d.to_string()).as_deref(),
+        Some("2027-04-03")
+    );
+    // Absent or null: the locale's order.
+    let request: CaptureRequest = serde_json::from_value(serde_json::json!({
+        "vault": "v1", "text": "x", "ignored": [], "locale": "en-US", "date_order": null,
+    }))
+    .unwrap();
+    assert_eq!(request.date_order, None);
 }
 
 #[test]
@@ -987,6 +1084,51 @@ fn op_json_matches_the_app_shapes() {
     assert_eq!(
         serde_json::to_value(&r).unwrap(),
         serde_json::json!({ "ok": true, "tasks": [], "status_fixed": false, "defaults": null })
+    );
+}
+
+#[test]
+fn r_3_1_4_an_lf_edit_of_a_crlf_note_keeps_its_line_endings() {
+    // R-3.1.4, R-3.6.20: the editor sends LF text; the lines it kept or edited keep CRLF, the
+    // line it added takes the note's ending, CRLF (LF until the product owner's answer of
+    // 2026-11-27 changed R-3.1.4).
+    let crlf = "# N\r\n\r\nalpha\r\n\r\nbeta\r\n";
+    let (mut s, fs) = session(&[("n.md", crlf)]);
+    let read = s.read_note(&vp("n.md")).unwrap();
+    write_n_from(&mut s, read.hash, "# N\n\nALPHA\n\nbeta\nadded\n");
+    let written = "# N\r\n\r\nALPHA\r\n\r\nbeta\r\nadded\r\n";
+    assert_eq!(fs.read(&vp("n.md")).unwrap().unwrap(), written.as_bytes());
+    // The same text again changes nothing.
+    let read = s.read_note(&vp("n.md")).unwrap();
+    let again = write_n_from(&mut s, read.hash, "# N\n\nALPHA\n\nbeta\nadded\n");
+    assert!(again.changes.is_empty(), "{again:?}");
+}
+
+#[test]
+fn r_3_1_4_an_lf_edit_of_a_mixed_note_keeps_each_line_s_ending() {
+    // R-3.1.4: LF, CRLF and lone CR lines each keep their own terminator.
+    let mixed = "# N\r\none\ntwo\rthree\r\n";
+    let (mut s, fs) = session(&[("n.md", mixed)]);
+    let read = s.read_note(&vp("n.md")).unwrap();
+    write_n_from(&mut s, read.hash, "# N\none\nTWO\nthree\n");
+    assert_eq!(
+        fs.read(&vp("n.md")).unwrap().unwrap(),
+        b"# N\r\none\nTWO\rthree\r\n"
+    );
+}
+
+#[test]
+fn r_3_1_4_a_stale_lf_edit_of_a_crlf_note_merges_line_by_line() {
+    // R-3.1.4, R-3.10.6: the edit is mapped onto its base's endings before the merge, so the
+    // merge sees one changed line, not every line, and the other writer's change is kept.
+    let (mut s, fs) = session(&[("n.md", "# N\r\n\r\nalpha\r\n\r\nbeta\r\n")]);
+    let read = s.read_note(&vp("n.md")).unwrap();
+    bot_replaces_in_n(&mut s, "beta", "BETA");
+    let r = write_n_from(&mut s, read.hash, "# N\n\nALPHA\n\nbeta\n");
+    assert_eq!(r.merges[0].conflicts.len(), 0);
+    assert_eq!(
+        fs.read(&vp("n.md")).unwrap().unwrap(),
+        b"# N\r\n\r\nALPHA\r\n\r\nBETA\r\n"
     );
 }
 
@@ -2221,6 +2363,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
                 text: text.into(),
                 ignored,
                 locale: "en-GB".into(),
+                date_order: None,
                 defaults: None,
             },
             &APP,
@@ -2249,6 +2392,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
 }
 
 mod files;
+mod line_endings;
 mod lists;
 mod times;
 
@@ -2263,6 +2407,7 @@ fn save(
             text: text.into(),
             ignored: vec![],
             locale: "en-GB".into(),
+            date_order: None,
             defaults,
         },
         &APP,
@@ -2279,7 +2424,7 @@ fn r_3_7_15_hash_name_previews_an_existing_or_new_project() {
     )]);
     for typed in ["#cafe", "#\"cafe plans\"", "#CAFE-X", "#Café"] {
         let p = s
-            .capture_preview(&format!("Order beans {typed}"), &[], "en-GB")
+            .capture_preview(&format!("Order beans {typed}"), &[], "en-GB", None)
             .unwrap();
         let project = p.project.unwrap();
         assert!(project.exists, "{typed}");
@@ -2287,7 +2432,7 @@ fn r_3_7_15_hash_name_previews_an_existing_or_new_project() {
         assert_eq!(p.title, "Order beans");
     }
     let p = s
-        .capture_preview("Buy domain #Website", &[], "en-GB")
+        .capture_preview("Buy domain #Website", &[], "en-GB", None)
         .unwrap();
     let project = p.project.unwrap();
     assert_eq!(

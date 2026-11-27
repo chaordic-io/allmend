@@ -13,8 +13,13 @@ const CSP = [
   // WebAssembly compilation only (the web core, crates/vault-wasm); no JavaScript eval.
   "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self'",
-  // blob: for attachments: an image embed is an <img> of the file's bytes (R-3.6.40).
-  "img-src 'self' data: blob:",
+  // blob: for attachments: an image embed is an <img> of the file's bytes (R-3.6.40). https: for
+  // a remote image the user chose to load ("Load image from <host>", R-3.6.36): the <img> is put
+  // in only after that click. A browser can't fetch the bytes itself (most image hosts send no
+  // CORS headers), so the address is the image's source; nothing else may load from it. The
+  // desktop shell's own policy (tauri.conf.json) keeps no remote source: there the shell fetches
+  // the image, and the stricter policy applies on top of this meta tag.
+  "img-src 'self' data: blob: https:",
   "font-src 'self'",
   "connect-src 'self' ipc: http://ipc.localhost",
   "object-src 'none'",
@@ -66,7 +71,13 @@ function pdfAssets(): Plugin {
 export default defineConfig({
   plugins: [react(), contentSecurityPolicy(), pdfAssets()],
   // The web core: vault-core's WASM build and its JS adapters (crates/vault-wasm; `make wasm`).
-  resolve: { alias: { "@vault-wasm": fileURLToPath(new URL("../crates/vault-wasm", import.meta.url)) } },
+  // Mermaid's optional ELK layout (elkjs, EPL-2.0 or GPL-3.0) is replaced by a stub, so it never ships (R-3.6.48).
+  resolve: {
+    alias: {
+      "@vault-wasm": fileURLToPath(new URL("../crates/vault-wasm", import.meta.url)),
+      "elkjs/lib/elk.bundled.js": fileURLToPath(new URL("./src/shell/editor/elkStub.ts", import.meta.url)),
+    },
+  },
   // Tauri: a fixed port the shell's devUrl points at, and keep Rust errors visible.
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] }, fs: { allow: [".", "../crates/vault-wasm"] } },
@@ -76,6 +87,9 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
+    // Mermaid goes through the app's own module graph, so the tests draw with what ships: its
+    // ELK layout replaced by the stub above (R-3.6.48), not the elkjs installed beside it.
+    server: { deps: { inline: ["mermaid"] } },
     restoreMocks: true,
     coverage: {
       provider: "v8",

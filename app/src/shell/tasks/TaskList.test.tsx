@@ -185,6 +185,78 @@ describe("R-3.6.14: keyboard", () => {
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: null });
   });
 
+  describe("the d dialog's date field and grid (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md)", () => {
+    const dueDialog = () => screen.getByRole("dialog", { name: en["task.dueTitle"] });
+    const dayLabel = (date: string) =>
+      new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(
+        new Date(`${date}T00:00:00Z`),
+      );
+
+    it("closes on Escape from the date field, writing nothing, and keeps Shift+Tab inside", async () => {
+      // Regression: the field kept Escape and Tab from the dialog, so it stayed open and the
+      // focus left it (R-3.6.14).
+      const { core, list } = await openToday();
+      list.focus();
+      await userEvent.keyboard("d");
+      const field = within(dueDialog()).getByLabelText(en["task.due"]);
+      expect(field).toHaveFocus();
+      await userEvent.tab({ shift: true });
+      expect(within(dueDialog()).getByRole("button", { name: en["task.dueSave"] })).toHaveFocus();
+      field.focus();
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog", { name: en["task.dueTitle"] })).toBeNull();
+      expect(core.applied).toHaveLength(0);
+    });
+
+    it("saves a day picked in the grid at once, and a typed date on Enter, once", async () => {
+      const { core, list } = await openToday();
+      list.focus();
+      await userEvent.keyboard("d");
+      const today = localDate(new Date());
+      const day = `${today.slice(0, 8)}${today.endsWith("-15") ? "16" : "15"}`;
+      await userEvent.click(within(dueDialog()).getByRole("gridcell", { name: dayLabel(day) }));
+      expect(screen.queryByRole("dialog", { name: en["task.dueTitle"] })).toBeNull();
+      expect(core.applied).toHaveLength(1);
+      expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: day });
+      list.focus();
+      await userEvent.keyboard("d");
+      const field = within(dueDialog()).getByLabelText(en["task.due"]);
+      fireEvent.change(field, { target: { value: "12/24/2026" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      await act(() => Promise.resolve());
+      expect(screen.queryByRole("dialog", { name: en["task.dueTitle"] })).toBeNull();
+      expect(core.applied).toHaveLength(2);
+      expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: "2026-12-24" });
+    });
+
+    it("saves nothing while the field holds text that isn't a date", async () => {
+      // Regression: Save closed the dialog, or wrote the last date read, beside the hint.
+      const { core, list } = await openToday();
+      list.focus();
+      await userEvent.keyboard("d");
+      const field = within(dueDialog()).getByLabelText(en["task.due"]);
+      fireEvent.change(field, { target: { value: "12/24/2026" } });
+      fireEvent.blur(field);
+      for (const text of ["31/11/2026", "soon"]) {
+        field.focus();
+        fireEvent.change(field, { target: { value: text } });
+        await userEvent.click(within(dueDialog()).getByRole("button", { name: en["task.dueSave"] }));
+        expect(within(dueDialog()).getByRole("alert")).toBeInTheDocument();
+      }
+      expect(core.applied).toHaveLength(0);
+    });
+
+    it("starts the grid's weeks on the task's vault's week_start (R-3.3.4)", async () => {
+      const core = createDemoCore({ conflicts: false });
+      core.data.vaults = core.data.vaults.map((v) => ({ ...v, week_start: "sunday" }));
+      renderApp({ core });
+      const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+      list.focus();
+      await userEvent.keyboard("d");
+      expect(within(dueDialog()).getAllByRole("columnheader")[0]).toHaveAttribute("abbr", "Sunday");
+    });
+  });
+
   it("Save with the date unchanged writes nothing, also for a task with a time or no date", async () => {
     // R-3.6.14 (docs/decisions/2026-11-27-rescheduling-a-task-keeps-its-due-time.md)
     const { core, list } = await openToday();
@@ -638,7 +710,7 @@ describe("06-ux All vaults: a task of the second open vault", () => {
   it("opens its source note in that vault, not in the first one", async () => {
     const core = createDemoCore({ conflicts: false });
     const [first] = core.data.vaults;
-    const team: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "browser" } };
+    const team: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "browser" }, week_start: "monday" };
     core.data.vaults.push(team);
     const today = core.data.tasks["today"] ?? [];
     core.data.tasks["today"] = today.map((row, i) => (i === 0 ? { ...row, vault: team.id } : row));
@@ -656,7 +728,7 @@ describe("06-ux All vaults: a task of the second open vault", () => {
 
   it("offers only that vault's projects when it is moved to a project", async () => {
     const core = createDemoCore({ conflicts: false });
-    core.data.vaults.push({ id: "v-team" as VaultId, name: "Team", location: { kind: "browser" } });
+    core.data.vaults.push({ id: "v-team" as VaultId, name: "Team", location: { kind: "browser" }, week_start: "monday" });
     core.data.projects.push({ vault: "v-team" as VaultId, key: "hiring", title: "Hiring", path: "projects/Hiring/index.md" as NotePath, open_tasks: 0, folder: "projects/Hiring", index: null });
     renderApp({ core });
     const list = await screen.findByRole("listbox", { name: en["nav.today"] });

@@ -48,6 +48,8 @@ fn perform(storage: &mut Storage, change: Pending) -> Result<(), String> {
                 .remove(&path)
                 .ok_or(format!("{path} does not exist"))?;
         }
+        // A map of files holds no folders; `r_3_10_15_*` drive folders into a `MemoryFs`.
+        Pending::CreateFolder { .. } | Pending::RemoveFolder { .. } => {}
     }
     Ok(())
 }
@@ -100,7 +102,7 @@ fn drive(mirror: &MirrorFs, storage: &mut Storage) -> Vec<VaultPath> {
 }
 
 fn mirror_of(storage: &Storage) -> MirrorFs {
-    MirrorFs::load(storage.iter().map(|(p, d)| (p.clone(), d.clone()))).unwrap()
+    MirrorFs::load(storage.iter().map(|(p, d)| (p.clone(), d.clone())), []).unwrap()
 }
 
 fn contents(m: &MirrorFs, paths: &[VaultPath]) -> Storage {
@@ -118,13 +120,16 @@ fn the_mirror_journals_every_change() {
     // R-3.12.1
     let m = mirror_of(&BTreeMap::from([
         (vp("a.md"), b"a".to_vec()),
-        (vp(".vault/local/x"), b"x".to_vec()),
+        (vp(".mimirbase/local/x"), b"x".to_vec()),
     ]));
     assert!(!m.has_pending());
-    assert_eq!(m.read(&vp(".vault/local/x")).unwrap(), Some(b"x".to_vec()));
+    assert_eq!(
+        m.read(&vp(".mimirbase/local/x")).unwrap(),
+        Some(b"x".to_vec())
+    );
     assert_eq!(m.list().unwrap().files, [vp("a.md")]);
     m.write_atomic(&vp("b.md"), b"b").unwrap();
-    m.append(&vp(".vault/local/log"), b"1").unwrap();
+    m.append(&vp(".mimirbase/local/log"), b"1").unwrap();
     m.rename(&vp("b.md"), &vp("c.md")).unwrap();
     m.remove(&vp("c.md")).unwrap();
     let h = ContentHash::of(b"a");
@@ -140,7 +145,7 @@ fn the_mirror_journals_every_change() {
         .unwrap();
     m.swap(&vp("zz.md"), None, None).unwrap();
     assert_eq!(
-        m.read_from(&vp(".vault/local/log"), 0).unwrap(),
+        m.read_from(&vp(".mimirbase/local/log"), 0).unwrap(),
         Some(b"1".to_vec())
     );
     let mut count = 0;
@@ -167,7 +172,7 @@ fn the_mirror_journals_every_change() {
                 data: b"b".to_vec()
             },
             Pending::Append {
-                path: vp(".vault/local/log"),
+                path: vp(".mimirbase/local/log"),
                 data: b"1".to_vec()
             },
             Pending::Rename {
@@ -192,14 +197,14 @@ fn flush_writes_in_order_and_checks_only_notes() {
     let m = mirror_of(&storage);
     m.write_atomic(&vp("a.md"), b"a2").unwrap();
     m.write_atomic(&vp("new.md"), b"n").unwrap();
-    m.append(&vp(".vault/local/history/log.jsonl"), b"l1\n")
+    m.append(&vp(".mimirbase/local/history/log.jsonl"), b"l1\n")
         .unwrap();
     m.rename(&vp("new.md"), &vp("moved.md")).unwrap();
     assert_eq!(drive(&m, &mut storage), Vec::<VaultPath>::new());
     assert_eq!(
         storage,
         BTreeMap::from([
-            (vp(".vault/local/history/log.jsonl"), b"l1\n".to_vec()),
+            (vp(".mimirbase/local/history/log.jsonl"), b"l1\n".to_vec()),
             (vp("a.md"), b"a2".to_vec()),
             (vp("moved.md"), b"n".to_vec()),
         ])
@@ -211,13 +216,13 @@ fn flush_writes_in_order_and_checks_only_notes() {
     assert_eq!(m.stored(&vp("new.md")), Some(None));
     assert_eq!(m.stored(&vp("moved.md")), Some(Some(ContentHash::of(b"n"))));
     let local = Pending::Append {
-        path: vp(".vault/local/a"),
+        path: vp(".mimirbase/local/a"),
         data: vec![],
     };
     assert_eq!(local.checked_path(), None);
     assert_eq!(
         Pending::Write {
-            path: vp(".vault/local/a"),
+            path: vp(".mimirbase/local/a"),
             data: vec![]
         }
         .checked_path(),
@@ -276,7 +281,14 @@ fn observe_adopts_only_real_changes() {
 }
 
 fn arb_path() -> impl Strategy<Value = VaultPath> {
-    prop::sample::select(vec!["a.md", "b.md", "c.md", "d/e.md", ".vault/local/log"]).prop_map(vp)
+    prop::sample::select(vec![
+        "a.md",
+        "b.md",
+        "c.md",
+        "d/e.md",
+        ".mimirbase/local/log",
+    ])
+    .prop_map(vp)
 }
 
 #[derive(Debug, Clone)]
@@ -317,7 +329,7 @@ fn two_notes_after(ops: &[FsOp]) -> (Storage, MirrorFs) {
     (storage, m)
 }
 
-const ALL: [&str; 5] = ["a.md", "b.md", "c.md", "d/e.md", ".vault/local/log"];
+const ALL: [&str; 5] = ["a.md", "b.md", "c.md", "d/e.md", ".mimirbase/local/log"];
 
 proptest! {
     /// R-3.12.2: with nothing changed outside the tab, a flush makes the storage equal the
@@ -402,13 +414,13 @@ fn conflicts_found_before_a_failing_step_are_still_reported() {
     // back.
     let mut storage = BTreeMap::from([
         (vp("a.md"), b"a".to_vec()),
-        (vp(".vault/local/x"), b"x".to_vec()),
+        (vp(".mimirbase/local/x"), b"x".to_vec()),
     ]);
     let m = mirror_of(&storage);
     m.write_atomic(&vp("a.md"), b"mine").unwrap();
-    m.remove(&vp(".vault/local/x")).unwrap();
+    m.remove(&vp(".mimirbase/local/x")).unwrap();
     storage.insert(vp("a.md"), b"theirs".to_vec());
-    storage.remove(&vp(".vault/local/x"));
+    storage.remove(&vp(".mimirbase/local/x"));
     let (conflicts, result) = try_drive(&m, &mut storage);
     assert!(result.is_err());
     assert_eq!(conflicts, [vp("a.md")]);
@@ -503,7 +515,7 @@ fn a_session_over_the_mirror_flushes_and_takes_in_outside_edits() {
     let (mirror, mut s) = new_session(env());
     let mut storage = Storage::new();
     assert_eq!(drive(&mirror, &mut storage).len(), 0);
-    assert!(storage.contains_key(&vp(".vault/config.toml")));
+    assert!(storage.contains_key(&vp(".mimirbase/config.toml")));
     // Opening what was flushed finds the same vault.
     let reopened = Session::open("v1", Arc::new(mirror_of(&storage)), env()).unwrap();
     assert_eq!(reopened.list_notes(), s.list_notes());
@@ -556,7 +568,7 @@ fn intents_cover_every_unflushed_note_until_a_flush_completes() {
     m.write_atomic(&vp("a.md"), b"a1").unwrap();
     m.write_atomic(&vp("a.md"), b"a2").unwrap();
     m.rename(&vp("b.md"), &vp("c.md")).unwrap();
-    m.append(&vp(".vault/local/log"), b"x").unwrap();
+    m.append(&vp(".mimirbase/local/log"), b"x").unwrap();
     m.write_atomic(&vp("d.md"), b"d").unwrap();
     m.remove(&vp("d.md")).unwrap();
     let intents = m.intents();
@@ -705,4 +717,91 @@ fn r_3_6_32_the_browser_zone_is_its_intl_name_else_its_offset() {
     for minutes in [100_000.0, -100_000.0, f64::NAN, f64::INFINITY, 1e300] {
         assert_eq!(zone_from(None, minutes), TimeZone::UTC, "{minutes}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-3.10.15 empty folders in the browser storage
+
+#[test]
+fn r_3_10_15_empty_folders_load_flush_and_refresh() {
+    // "New folder" makes a real, empty folder (product owner, 2026-11-27): the mirror keeps it,
+    // journals it unchecked, and takes in folders made or removed outside the tab.
+    let mirror = MirrorFs::load([(vp("n/a.md"), b"# A\n".to_vec())], [vp("e"), vp("e/f")]).unwrap();
+    assert_eq!(mirror.empty_folders().unwrap(), [vp("e"), vp("e/f")]);
+    assert!(!mirror.has_pending());
+    mirror.create_folder(&vp("g")).unwrap();
+    mirror.remove_folder(&vp("e/f")).unwrap();
+    let storage = vault_core::vault::MemoryFs::new();
+    let mut flush = mirror.begin_flush();
+    let mut steps = Vec::new();
+    while let Some(step) = flush.next_step() {
+        assert_eq!(
+            (step.check.as_ref(), step.check_target.as_ref()),
+            (None, None)
+        );
+        assert_eq!(flush.check(&mirror, None, None).unwrap(), Verdict::Write);
+        match &step.change {
+            Pending::CreateFolder { path } => storage.create_folder(path).unwrap(),
+            Pending::RemoveFolder { path } => storage.remove_folder(path).unwrap_or(()),
+            other => panic!("unexpected {other:?}"),
+        }
+        steps.push(step.change);
+        flush.done(&mirror);
+    }
+    assert_eq!(
+        steps,
+        [
+            Pending::CreateFolder { path: vp("g") },
+            Pending::RemoveFolder { path: vp("e/f") },
+        ]
+    );
+    assert_eq!(storage.empty_folders().unwrap(), [vp("g")]);
+    // A refresh takes in what the storage holds now.
+    assert!(!mirror.observe_folders([vp("e"), vp("g")]).unwrap());
+    assert!(mirror.observe_folders([vp("h/i")]).unwrap());
+    assert_eq!(mirror.empty_folders().unwrap(), [vp("h"), vp("h/i")]);
+    // A file where a folder is reported is refused, not overwritten.
+    assert!(mirror.observe_folders([vp("n/a.md")]).is_err());
+}
+
+#[test]
+fn r_3_10_15_a_folder_the_mirror_leaves_out_is_not_new_on_every_refresh() {
+    // Regression: the mirror leaves out `.mimirbase/local/` in any letter case and temporary
+    // names, which the browser storage reported as empty folders, so every refresh found them
+    // new and told the app its folders changed, every few seconds.
+    let mirror = MirrorFs::default();
+    let stored = [vp(".Mimirbase/Local/x"), vp("a/x.mimirbase-tmp-1"), vp("e")];
+    assert!(mirror.observe_folders(stored.clone()).unwrap());
+    assert!(!mirror.observe_folders(stored).unwrap());
+    assert_eq!(mirror.empty_folders().unwrap(), [vp("e")]);
+}
+
+#[test]
+fn r_3_10_15_create_folder_through_the_session_on_the_mirror() {
+    // R-3.10.14, R-3.10.15: the web client's tree shows the folder before and after a reopen.
+    let mirror = Arc::new(MirrorFs::default());
+    let mut s = Session::init(
+        "v1",
+        mirror.clone(),
+        VaultConfig::new("Web", "UTC"),
+        &Actor::App,
+        VaultEnv {
+            clock: Arc::new(ManualClock::new(Timestamp::UNIX_EPOCH)),
+            id_gen: Box::new(SeededIdGen::new(1)),
+        },
+    )
+    .unwrap();
+    let r = s
+        .apply_ops(
+            &[Op::CreateFolder {
+                path: "Ideas".into(),
+            }],
+            &Actor::App,
+        )
+        .unwrap();
+    assert_eq!(r.created, Some(vp("Ideas")));
+    let tree = s.list_folders(None).unwrap();
+    assert!(tree.iter().any(|f| f.path == "Ideas"));
+    let reopened = MirrorFs::load([], mirror.empty_folders().unwrap()).unwrap();
+    assert_eq!(reopened.empty_folders().unwrap(), [vp("Ideas")]);
 }

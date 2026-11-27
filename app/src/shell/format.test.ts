@@ -126,3 +126,36 @@ describe("R-3.1.62: token values as the viewer reads them", () => {
     }
   });
 });
+
+describe("R-3.6.7: a fixed date format writes the date in its digits (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(THIS_YEAR);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps the language's weekday, time and joining around the digits", () => {
+    expect(formatPlainDate(intl("en-US"), "2026-11-28", "dmy-dot")).toBe("Sat, 28.11.2026");
+    expect(formatPlainDate(intl("de-CH"), "2026-11-28", "mdy")).toBe("Sa., 11/28/2026");
+    expect(formatDue(intl("en-US"), "2026-11-28", "15:00", "ymd")).toBe("Sat, 2026-11-28, 3:00 PM");
+    expect(formatDue(intl("fi"), "2026-11-28", "15:00", "dmy-slash")).toContain("28/11/2026");
+    expect(formatDue(intl("fi"), "2026-11-28", "15:00", "dmy-slash")).toContain("klo");
+    expect(formatDateValue(intl("en-GB"), "2026-11-28T15:00", "mdy")).toBe(formatDue(intl("en-GB"), "2026-11-28", "15:00", "mdy"));
+    expect(formatPlainDate(intl("en-US"), "someday", "mdy")).toBe("someday");
+  });
+
+  it("writes an instant's date on the device's clock in the format", () => {
+    const at = "2026-11-28T23:30:00Z";
+    expect(formatInstant(intl("en-GB", "Europe/Helsinki"), at, "ymd")).toBe("2026-11-29, 01:30");
+    expect(formatInstant(intl("en-US", "UTC"), at, "dmy-dot")).toBe("28.11.2026, 11:30 PM");
+  });
+
+  it("follows the language unchanged when the setting does", () => {
+    for (const locale of LOCALES) {
+      expect(formatPlainDate(intl(locale), "2026-11-28", "language")).toBe(formatPlainDate(intl(locale), "2026-11-28"));
+      expect(formatDue(intl(locale), "2026-11-28", "15:00", "language")).toBe(formatDue(intl(locale), "2026-11-28", "15:00"));
+    }
+  });
+});

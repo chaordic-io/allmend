@@ -1,4 +1,4 @@
-//! End to end (E5): two client vaults on real folders sync through a real `vaultd` (built from
+//! End to end (E5): two client vaults on real folders sync through a real `mimirbased` (built from
 //! this workspace, SQLite accounts) on a real S3 store (`SeaweedFS` in Docker), over the HTTP
 //! transport. Docker or Podman is required (`test-support`); this test never skips.
 
@@ -6,7 +6,7 @@ use std::fs;
 use std::sync::Arc;
 
 use serde_json::json;
-use test_support::{Method, Seaweed, Vaultd, api};
+use test_support::{Method, Mimirbased, Seaweed, api};
 use vault_core::history::Actor;
 use vault_core::paths::VaultPath;
 use vault_core::sync::wire::{BlobHash, Op, VaultId};
@@ -25,7 +25,13 @@ struct Client {
     transport: Arc<HttpTransport>,
 }
 
-fn client(server: &Vaultd, vault_id: &VaultId, token: &str, device: &str, init: bool) -> Client {
+fn client(
+    server: &Mimirbased,
+    vault_id: &VaultId,
+    token: &str,
+    device: &str,
+    init: bool,
+) -> Client {
     let dir = tempfile::tempdir().unwrap();
     let fs_impl: Arc<dyn Fs> = Arc::new(NativeFs::new(dir.path()));
     let config = VaultConfig::new("Shared", "Europe/London");
@@ -89,7 +95,7 @@ impl Client {
 
 /// An owner signed up on `server` with two devices logged in (the laptop's and the phone's
 /// tokens) and a vault "Shared" the laptop created.
-fn owner_with_vault(server: &Vaultd) -> (String, String, VaultId) {
+fn owner_with_vault(server: &Mimirbased) -> (String, String, VaultId) {
     let url = &server.url;
     api(
         Method::POST,
@@ -121,10 +127,10 @@ fn owner_with_vault(server: &Vaultd) -> (String, String, VaultId) {
 
 #[test]
 #[allow(clippy::too_many_lines)] // one scenario against one server, checked step by step
-fn r_3_4_28_two_devices_sync_through_a_real_vaultd() {
+fn r_3_4_28_two_devices_sync_through_a_real_mimirbased() {
     // R-3.4.21 to R-3.4.28
     let store = Seaweed::start(false);
-    let server = Vaultd::start(&store, &format!("e2e-{}", std::process::id()));
+    let server = Mimirbased::start(&store, &format!("e2e-{}", std::process::id()));
     let url = &server.url;
     let (token_a, token_b, vault_id) = owner_with_vault(&server);
     let (token_a, token_b) = (token_a.as_str(), token_b.as_str());
@@ -288,7 +294,7 @@ fn r_3_4_28_two_devices_sync_through_a_real_vaultd() {
     assert_eq!(
         server.error_lines(),
         Vec::<String>::new(),
-        "vaultd logged errors"
+        "mimirbased logged errors"
     );
     drop(server);
     drop(store);
@@ -297,11 +303,11 @@ fn r_3_4_28_two_devices_sync_through_a_real_vaultd() {
 #[test]
 fn r_3_10_10_a_20_mib_attachment_syncs_unchanged_and_a_larger_one_never_leaves() {
     // R-3.10.10, R-3.1.59 (proposal attachments §5, §Q7(a)): a 20 MiB file added on device A
-    // reaches device B byte for byte through a real vaultd; one over 32 MiB is refused when it
+    // reaches device B byte for byte through a real mimirbased; one over 32 MiB is refused when it
     // is added, so nothing is uploaded.
     use vault_core::session::{MAX_ATTACHMENT_BYTES, Session};
     let store = Seaweed::start(false);
-    let server = Vaultd::start(&store, &format!("e2e-att-{}", std::process::id()));
+    let server = Mimirbased::start(&store, &format!("e2e-att-{}", std::process::id()));
     let (token_a, token_b, vault_id) = owner_with_vault(&server);
     let a = client(&server, &vault_id, &token_a, "laptop", true);
     let b = client(&server, &vault_id, &token_b, "phone", false);

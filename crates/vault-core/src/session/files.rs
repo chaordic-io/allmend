@@ -10,10 +10,10 @@ use super::{ApiError, Session};
 use crate::history::Actor;
 use crate::ops::{self, FileChange, UNTITLED, free_path, portable_stem};
 use crate::paths::VaultPath;
-use crate::vault::{ContentHash, NewContent, WriteOutcome};
+use crate::vault::{ContentHash, FolderCaseRename, NewContent, WriteOutcome};
 
 /// A folder as a request names it: `""` (or `/`) is the vault's root (`None`). A folder under a
-/// hidden one (`.vault/`, any segment starting with `.`) is refused.
+/// hidden one (`.mimirbase/`, any segment starting with `.`) is refused.
 pub(crate) fn folder_arg(folder: &str) -> Result<Option<VaultPath>, ApiError> {
     let trimmed = folder.trim_matches('/');
     if trimmed.is_empty() {
@@ -92,14 +92,18 @@ impl Session {
         Ok(true)
     }
 
-    /// The notes tree (R-3.10.14): every folder holding a note at any depth, parents before
-    /// children in path order, the root (`""`) first, each with its direct subfolders
-    /// (alphabetical) and its direct notes (by title). Without `root`, the views folder, the
-    /// attachments folder and the projects folder are left out (they have their own places);
-    /// with `root`, only that folder and what is under it.
+    /// The notes tree (R-3.10.14): every folder holding a note at any depth and every empty
+    /// folder (one holding no file at any depth, R-3.10.15), parents before children in path
+    /// order, the root (`""`) first, each with its direct subfolders (alphabetical) and its
+    /// direct notes (by title). Without `root`, the views folder and the attachments folder are
+    /// left out (they have their own places); the projects folder is shown, its project folders
+    /// with it, as notes (product owner, 2026-11-27: "Project folders should be first class notes
+    /// in our new notes navigation tab."). With `root`, only that folder and what is under it.
+    /// Hidden folders (`.mimirbase/`, any segment starting with `.`) are never listed.
     ///
     /// # Errors
-    /// `invalid` for a root that is not a folder path.
+    /// `invalid` for a root that is not a folder path; `io` when the storage cannot list its
+    /// folders.
     pub fn list_folders(&self, root: Option<&str>) -> Result<Vec<FolderEntry>, ApiError> {
         let root = match root {
             Some(r) => folder_arg(r)?,
@@ -108,22 +112,36 @@ impl Session {
         let hidden: Vec<VaultPath> = if root.is_some() {
             Vec::new()
         } else {
-            let config = self.vault.config();
             [
                 VaultPath::new(&self.index.config().views_dir).ok(),
-                Some(config.attachments.clone()),
-                Some(config.projects.clone()),
+                Some(self.vault.config().attachments.clone()),
             ]
             .into_iter()
             .flatten()
             .collect()
         };
         let shown = |p: &VaultPath| {
-            root.as_ref().is_none_or(|r| is_under(p, r)) && !hidden.iter().any(|h| is_under(p, h))
+            root.as_ref().is_none_or(|r| is_under(p, r))
+                && !hidden.iter().any(|h| is_under(p, h) || p == h)
+                && !p.segments().any(|s| s.starts_with('.'))
         };
         let key = |f: Option<&VaultPath>| f.map_or_else(String::new, |f| f.as_str().to_owned());
         let mut folders: BTreeMap<String, (BTreeSet<String>, Vec<NoteSummary>)> = BTreeMap::new();
         folders.insert(key(root.as_ref()), Default::default());
+        // Every folder from `child` up to the root (or `root`) is in the tree, in its parent.
+        let add_folders = |folders: &mut BTreeMap<_, (BTreeSet<String>, _)>,
+                           mut child: Option<VaultPath>| {
+            while let Some(c) = child {
+                if root.as_ref() == Some(&c) {
+                    break;
+                }
+                let up = c.parent();
+                let entry = folders.entry(key(up.as_ref())).or_default();
+                entry.0.insert(c.as_str().to_owned());
+                folders.entry(c.as_str().to_owned()).or_default();
+                child = up;
+            }
+        };
         for n in self.index.notes() {
             if !shown(&n.path) {
                 continue;
@@ -138,17 +156,11 @@ impl Session {
                     path: n.path.clone(),
                     title: n.title.clone(),
                 });
-            // Every folder up to the root holds this note.
-            let mut child = parent;
-            while let Some(c) = child {
-                if root.as_ref() == Some(&c) {
-                    break;
-                }
-                let up = c.parent();
-                let entry = folders.entry(key(up.as_ref())).or_default();
-                entry.0.insert(c.as_str().to_owned());
-                folders.entry(c.as_str().to_owned()).or_default();
-                child = up;
+            add_folders(&mut folders, parent);
+        }
+        for empty in self.vault.fs().shown_empty_folders()? {
+            if shown(&empty) {
+                add_folders(&mut folders, Some(empty));
             }
         }
         let fold = crate::model::fold::fold;
@@ -213,14 +225,15 @@ impl Session {
         Ok(())
     }
 
-    /// Creates a folder as `actor` (R-3.10.15): an empty folder cannot be stored or synced, so
-    /// it gets an `index.md` titled with its name (assumed 2026-11-27, not confirmed). Each
-    /// segment is made portable as note names are. A folder that already holds a file is
-    /// refused (`conflict`).
+    /// Creates an empty folder (R-3.10.15; product owner, 2026-11-27): a real folder with no
+    /// file in it, which the tree shows and which syncs once it holds a file. Each segment is
+    /// made portable as note names are. A folder that exists (holding a file, or empty; letter
+    /// case ignored) is refused (`conflict`). No file is written, so there is no history change
+    /// and nothing to undo; `created` is the folder.
     pub(crate) fn create_folder(
         &mut self,
         path: &str,
-        actor: &Actor,
+        _actor: &Actor,
         result: &mut ApplyResult,
     ) -> Result<(), ApiError> {
         let segments: Vec<String> = path
@@ -232,30 +245,103 @@ impl Session {
         let Some(folder) = folder_arg(&segments.join("/"))? else {
             return Err(ApiError::invalid("a folder needs a name"));
         };
-        let taken = self
-            .listing()?
-            .files
-            .iter()
-            .any(|f| is_under_folded(f, &folder) || f.case_key() == folder.case_key());
-        if taken {
+        let taken =
+            |f: &VaultPath| is_under_folded(f, &folder) || f.case_key() == folder.case_key();
+        let empties = self.vault.fs().empty_folders()?;
+        if self.listing()?.files.iter().any(taken) || empties.iter().any(taken) {
             return Err(ApiError::conflict(format!("`{folder}` already exists")));
         }
-        let index = in_folder(Some(&folder), "index.md")?;
-        let title = segments.last().cloned().unwrap_or_default();
-        self.run(
-            &|_, _| {
-                Ok(ops::OpOutcome {
-                    changes: vec![FileChange::Create {
-                        path: index.clone(),
-                        content: format!("# {title}\n"),
-                    }],
-                    ..ops::OpOutcome::default()
-                })
-            },
-            actor,
-            result,
-        )?;
-        result.created = Some(index);
+        // Where storage folds case, the folder would land in another spelling of a parent that
+        // holds files (`Work/` for `work/x`), so that is refused as a note moved there is.
+        if let Some(parent) = folder.parent() {
+            let known = self.notes.keys().chain(self.files.paths());
+            self.vault.check_folder_case(&parent, known, None)?;
+        }
+        self.create_folder_as_spelt(&folder, &empties)?;
+        result.created = Some(folder);
+        Ok(())
+    }
+
+    /// Makes `folder`. Where one of its parents is another spelling of one of the empty folders
+    /// `empties` (`Work/` for `work/x`), storage that folds case makes it in that folder as it
+    /// is spelt, which no file there shows beforehand; then what was made is removed again and
+    /// refused, as a note moved there is (R-3.10.16).
+    ///
+    /// # Errors
+    /// `invalid` ([`crate::vault::VaultError::FolderCaseOnly`]); storage errors.
+    fn create_folder_as_spelt(
+        &self,
+        folder: &VaultPath,
+        empties: &[VaultPath],
+    ) -> Result<(), ApiError> {
+        let fs = self.vault.fs();
+        fs.create_folder(folder)?;
+        let Some(spelt) = spelt_otherwise(folder, empties) else {
+            return Ok(());
+        };
+        if fs.empty_folders()?.contains(folder) {
+            return Ok(());
+        }
+        self.remove_made(folder, spelt)?;
+        let to = folder
+            .segments()
+            .take(spelt.segments().count())
+            .collect::<Vec<_>>()
+            .join("/");
+        Err(crate::vault::VaultError::FolderCaseOnly {
+            from: spelt.clone(),
+            to: VaultPath::new(&to).map_err(|e| ApiError::invalid(e.to_string()))?,
+        }
+        .into())
+    }
+
+    /// Removes `folder` and its parents below `kept`, which [`Self::create_folder_as_spelt`]
+    /// made; one that holds something is left as it is.
+    fn remove_made(&self, folder: &VaultPath, kept: &VaultPath) -> Result<(), ApiError> {
+        let depth = kept.segments().count();
+        let mut next = Some(folder.clone());
+        while let Some(f) = next.filter(|f| f.segments().count() > depth) {
+            if !removed(self.vault.fs().remove_folder(&f))? {
+                break;
+            }
+            next = f.parent();
+        }
+        Ok(())
+    }
+
+    /// The empty folders at or under `folder` (R-3.10.15), deepest first.
+    fn empty_folders_in(&self, folder: &VaultPath) -> Result<Vec<VaultPath>, ApiError> {
+        Ok(self.empty_folders_split(folder)?.0)
+    }
+
+    /// Removes the empty folders `empties` (deepest first); one already gone, or one that still
+    /// holds something (a file the listing skips), is left as it is.
+    fn remove_folders(&self, empties: &[VaultPath]) -> Result<(), ApiError> {
+        for e in empties {
+            removed(self.vault.fs().remove_folder(e))?;
+        }
+        Ok(())
+    }
+
+    /// Removes the empty folders `empties` (deepest first), then `folder` and, with
+    /// `parents`, every parent of it that holds nothing now (R-3.3.5: a folder the vault empties
+    /// is removed). A folder already gone, or one that still holds something (a file the
+    /// listing skips), is left as it is.
+    fn remove_emptied(
+        &self,
+        empties: &[VaultPath],
+        folder: &VaultPath,
+        parents: bool,
+    ) -> Result<(), ApiError> {
+        let fs = self.vault.fs();
+        self.remove_folders(empties)?;
+        let mut next = Some(folder.clone());
+        while let Some(f) = next {
+            if !removed(fs.remove_folder(&f))? || !parents {
+                break;
+            }
+            next = f.parent();
+        }
         Ok(())
     }
 
@@ -429,7 +515,29 @@ impl Session {
     ) -> Result<(), ApiError> {
         let hash = self.file_hash(from)?;
         let outcome = self.vault.rename(from, to, &hash, actor)?;
-        self.finish_file_write(&[from.clone(), to.clone()], &outcome, result, || {
+        self.finish_rename(from, to, &outcome, result)
+    }
+
+    /// [`Session::finish_file_write`] for a rename. Once renamed, `from` is dropped rather than
+    /// read again: where the storage folds case, a case-only rename's old spelling still reads
+    /// as the file, which would then be known under both names.
+    fn finish_rename(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        outcome: &WriteOutcome,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let paths = if matches!(outcome, WriteOutcome::Written(_)) && from != to {
+            self.index.bulk(|ix| ix.remove(from));
+            self.notes.remove(from);
+            self.stamps.remove(from);
+            self.files.remove(from);
+            vec![to.clone()]
+        } else {
+            vec![from.clone(), to.clone()]
+        };
+        self.finish_file_write(&paths, outcome, result, || {
             format!("`{from}` or `{to}` changed while it was renamed; try again")
         })
     }
@@ -452,9 +560,10 @@ impl Session {
     /// ([`ops::keep_project_keys`]); the links to
     /// every file in it, and its notes' own relative links, are rewritten in one pass
     /// (R-3.1.49, R-3.1.59), then each file is moved, one history change per file. A target
-    /// that differs only in letter case is the folder itself (R-3.1.3), and `invalid` on storage
-    /// that folds case, where the folder would keep its spelling. If a file cannot be moved,
-    /// what was written is undone.
+    /// that differs only in letter case is the folder itself (R-3.1.3); on storage that folds
+    /// case, where the folder keeps its spelling while it holds a file, its files are moved out
+    /// to temporary names and back under the new spelling. If a file cannot be moved, what was
+    /// written is undone.
     pub(crate) fn rename_folder(
         &mut self,
         from: &str,
@@ -475,22 +584,35 @@ impl Session {
         }
         let listing = self.listing()?.files;
         let case_only = to.case_key() == from.case_key();
-        // Where storage folds case, a folder renamed only in letter case keeps its spelling, so
-        // it is refused before anything is written (R-3.10.16).
-        if case_only {
+        // Where storage folds case, a folder renamed only in letter case keeps its spelling
+        // while it holds a file, so its files are moved out and back in one step of the vault
+        // (R-3.10.16).
+        let folds = case_only && {
             let files = listing.iter().filter(|f| is_under(f, &from));
-            self.vault.check_folder_case(&to, files, Some(&listing))?;
-        }
+            self.vault.folds_folder_case(&to, files, Some(&listing))?
+        };
         let (files, others): (Vec<VaultPath>, Vec<VaultPath>) =
             listing.into_iter().partition(|f| is_under(f, &from));
-        if files.is_empty() {
+        // The empty folders in it move too (R-3.10.15), deepest first.
+        let (empties, other_empties) = self.empty_folders_split(&from)?;
+        if files.is_empty() && empties.is_empty() {
             return Err(ApiError::not_found(format!("no folder `{from}`")));
         }
         // Only a case-only rename may land on the folder's own files (R-3.1.3); any other target
-        // that holds a file, the folder's own parent included, is taken (R-3.10.16).
+        // that holds a file, or is an empty folder, the folder's own parent included, is taken
+        // (R-3.10.16).
         let taken = |f: &VaultPath| is_under_folded(f, &to) || f.case_key() == to.case_key();
-        if others.iter().any(taken) || (!case_only && files.iter().any(taken)) {
+        let own_taken = files.iter().any(taken) || empties.iter().any(taken);
+        if others.iter().any(taken) || other_empties.iter().any(taken) || (!case_only && own_taken)
+        {
             return Err(ApiError::conflict(format!("`{to}` already exists")));
+        }
+        // A target in another spelling of an empty folder is made first, so that storage that
+        // folds case refuses it before anything is written (R-3.10.16).
+        let all_empties: Vec<VaultPath> = empties.iter().chain(&other_empties).cloned().collect();
+        let probed = !case_only && spelt_otherwise(&to, &all_empties).is_some();
+        if probed {
+            self.create_folder_as_spelt(&to, &all_empties)?;
         }
         let move_of = |file: &VaultPath| -> Result<VaultPath, ApiError> {
             in_folder(Some(&to), &file.as_str()[from.as_str().len() + 1..])
@@ -538,13 +660,138 @@ impl Session {
                 )
                 .map(|_| ());
         }
-        for (file, new) in &moves {
-            if done.is_err() {
-                break;
-            }
-            done = self.rename_file(file, new, actor, result);
+        if done.is_ok() && folds {
+            done = self.rename_folder_case_only(&from, &to, &moves, &empties, actor, result);
+        } else if done.is_ok() {
+            done = self.move_folder_files(&from, &to, &moves, &empties, actor, result);
         }
-        self.undo_on_error(done, start, actor, result)
+        let done = self.undo_on_error(done, start, actor, result);
+        if done.is_err() && probed {
+            // The target made first goes again once what was moved is back; the rename's error
+            // is the one reported.
+            if let Some(kept) = spelt_otherwise(&to, &all_empties) {
+                let _ = self.remove_made(&to, kept);
+            }
+        }
+        done
+    }
+
+    /// Moves a folder's files (`moves`) one by one, then its empty folders `empties`, from
+    /// `from` to `to` ([`Self::rename_folder`]).
+    fn move_folder_files(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        moves: &BTreeMap<VaultPath, VaultPath>,
+        empties: &[VaultPath],
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        for (file, new) in moves {
+            self.rename_file(file, new, actor, result)?;
+        }
+        if empties.is_empty() {
+            return Ok(());
+        }
+        self.move_empty_folders(empties, from, to)
+    }
+
+    /// The empty folders at or under `folder` (deepest first), and every other empty folder.
+    fn empty_folders_split(
+        &self,
+        folder: &VaultPath,
+    ) -> Result<(Vec<VaultPath>, Vec<VaultPath>), ApiError> {
+        let (mut inside, others): (Vec<VaultPath>, Vec<VaultPath>) = self
+            .vault
+            .fs()
+            .empty_folders()?
+            .into_iter()
+            .partition(|f| f == folder || is_under(f, folder));
+        inside.sort_by_key(|f| std::cmp::Reverse(f.segments().count()));
+        Ok((inside, others))
+    }
+
+    /// Moves the empty folders `empties` of `from` (deepest first) under `to` (R-3.10.16): the
+    /// old ones go first, then the new ones are made, since where storage folds case `from` and
+    /// `to` may be one folder.
+    fn move_empty_folders(
+        &self,
+        empties: &[VaultPath],
+        from: &VaultPath,
+        to: &VaultPath,
+    ) -> Result<(), ApiError> {
+        self.remove_emptied(empties, from, true)?;
+        self.make_empty_folders(empties, from, to)
+    }
+
+    /// Makes the empty folders `empties` of `from` under `to` (`from` itself to put them back).
+    fn make_empty_folders(
+        &self,
+        empties: &[VaultPath],
+        from: &VaultPath,
+        to: &VaultPath,
+    ) -> Result<(), ApiError> {
+        for e in empties {
+            let new = if e == from {
+                to.clone()
+            } else {
+                in_folder(Some(to), &e.as_str()[from.as_str().len() + 1..])?
+            };
+            self.vault.fs().create_folder(&new)?;
+        }
+        Ok(())
+    }
+
+    /// Moves a folder's files to their paths under its new spelling where the storage folds
+    /// case ([`crate::vault::Vault::rename_folder_case_only`], R-3.10.16), one history change
+    /// per file, and its empty folders `empties` with them. There an empty folder in it keeps
+    /// the folder's spelling as a file does, so they go first and are made again under the new
+    /// spelling after (under the old one where the rename failed, whose error is reported).
+    fn rename_folder_case_only(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        moves: &BTreeMap<VaultPath, VaultPath>,
+        empties: &[VaultPath],
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let mut done = self.remove_folders(empties);
+        if done.is_ok() {
+            done = self.rename_folder_files_case_only(from, to, moves, actor, result);
+        }
+        let back = if done.is_ok() { to } else { from };
+        let made = self.make_empty_folders(empties, from, back);
+        done.and(made)
+    }
+
+    /// [`Self::rename_folder_case_only`] for the files.
+    fn rename_folder_files_case_only(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        moves: &BTreeMap<VaultPath, VaultPath>,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let mut files = Vec::with_capacity(moves.len());
+        for (file, new) in moves {
+            files.push((file.clone(), new.clone(), self.file_hash(file)?));
+        }
+        match self
+            .vault
+            .rename_folder_case_only(from, to, &files, actor)?
+        {
+            FolderCaseRename::Renamed(records) => {
+                for ((file, new, _), record) in files.iter().zip(records) {
+                    self.finish_rename(file, new, &WriteOutcome::Written(record), result)?;
+                }
+                Ok(())
+            }
+            FolderCaseRename::Conflict(file) => Err(ApiError::conflict(format!(
+                "`{file}` changed while `{from}` was renamed; try again"
+            ))),
+        }
     }
 
     /// Deletes a file through history as `actor`, so undo restores it (R-3.10.17).
@@ -593,13 +840,54 @@ impl Session {
             .into_iter()
             .filter(|f| is_under(f, &folder))
             .collect();
-        if files.is_empty() {
+        let empties = self.empty_folders_in(&folder)?;
+        if files.is_empty() && empties.is_empty() {
             return Err(ApiError::not_found(format!("no folder `{folder}`")));
         }
         for file in &files {
             self.delete_file(file, actor, result)?;
         }
+        self.remove_emptied(&empties, &folder, false)?;
+        // Deleting a folder never takes the folder that held it away (R-3.10.17): the storage
+        // removes every folder the last file's delete empties (R-3.3.5), so the parent is made
+        // again where that happened. Storage that keeps files only has no empty one to keep.
+        if let Some(parent) = folder.parent() {
+            match self.vault.fs().create_folder(&parent) {
+                Ok(()) | Err(crate::vault::FsError::NoEmptyFolders(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
         Ok(())
+    }
+}
+
+/// The deepest of the empty folders `empties` that is a parent of `folder` spelt otherwise
+/// (`Work` for `work/x`).
+fn spelt_otherwise<'a>(folder: &VaultPath, empties: &'a [VaultPath]) -> Option<&'a VaultPath> {
+    let mut up = folder.parent();
+    while let Some(parent) = up {
+        let key = parent.case_key();
+        if let Some(e) = empties
+            .iter()
+            .find(|e| e.case_key() == key && **e != parent)
+        {
+            return Some(e);
+        }
+        up = parent.parent();
+    }
+    None
+}
+
+/// Whether a folder removal left the folder gone (it was removed, or was not there); `false`
+/// when it still holds something (a file the listing skips), which is left as it is.
+fn removed(r: Result<(), crate::vault::FsError>) -> Result<bool, ApiError> {
+    match r {
+        Ok(()) | Err(crate::vault::FsError::NotFound(_)) => Ok(true),
+        Err(crate::vault::FsError::Io {
+            kind: std::io::ErrorKind::DirectoryNotEmpty,
+            ..
+        }) => Ok(false),
+        Err(e) => Err(ApiError::from(e)),
     }
 }
 

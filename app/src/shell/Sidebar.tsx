@@ -2,8 +2,9 @@ import type { VaultSummary } from "../core/types";
 import { useT } from "../i18n/useT";
 import { formatHash, type Route } from "../routing/routes";
 import { PRODUCT_NAME } from "../product";
+import { useId, useRef, type KeyboardEvent } from "react";
 import { SidebarNotes, SidebarProjects } from "./notes/SidebarSections";
-import { SIDEBAR_ITEMS, SIDEBAR_LABELS, type SidebarItem } from "./sidebar";
+import { SIDEBAR_ITEMS, SIDEBAR_LABELS, SIDEBAR_TAB_LABELS, SIDEBAR_TABS, type SidebarItem, type SidebarTab } from "./sidebar";
 import { SyncStatusIndicator } from "./SyncStatusIndicator";
 
 /** A shortcut as shown (`Ctrl+K`) and as announced (`aria-keyshortcuts`). */
@@ -12,16 +13,15 @@ export interface ShortcutLabel {
   readonly aria: string;
 }
 
-function Icon({ item }: { readonly item: SidebarItem }) {
+function Icon({ item }: { readonly item: SidebarItem | "changes" }) {
   // Simple line icons, drawn inline so nothing is fetched from elsewhere (E7).
-  const paths: Record<SidebarItem, string> = {
+  const paths: Record<SidebarItem | "changes", string> = {
     capture: "M12 5v14M5 12h14",
     inbox: "M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5",
     today: "M5 6h14v14H5zM5 10h14M9 3v4M15 3v4",
     upcoming: "M4 12h13M13 7l5 5-5 5",
     views: "M4 6h16M7 12h10M10 18h4",
     projects: "M4 7h6l2 2h8v10H4z",
-    notes: "M6 3h9l4 4v14H6zM9 12h7M9 16h7",
     changes: "M12 7v5l3 3M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
   };
   return (
@@ -31,12 +31,73 @@ function Icon({ item }: { readonly item: SidebarItem }) {
   );
 }
 
+/** Tasks · Notes (R-3.6.1): the ARIA tabs pattern; the arrows, Home and End move between the tabs. */
+function SidebarTabs({
+  tab,
+  onTab,
+  panelId,
+  shortcuts,
+}: {
+  readonly tab: SidebarTab;
+  readonly onTab: (tab: SidebarTab) => void;
+  readonly panelId: string;
+  readonly shortcuts: Readonly<Record<SidebarTab, ShortcutLabel>>;
+}) {
+  const t = useT();
+  const buttons = useRef(new Map<SidebarTab, HTMLButtonElement>());
+  const onKeyDown = (event: KeyboardEvent) => {
+    const at = SIDEBAR_TABS.indexOf(tab);
+    const next =
+      event.key === "ArrowRight" || event.key === "ArrowLeft"
+        ? SIDEBAR_TABS[(at + 1) % SIDEBAR_TABS.length]
+        : event.key === "Home"
+          ? SIDEBAR_TABS[0]
+          : event.key === "End"
+            ? SIDEBAR_TABS[SIDEBAR_TABS.length - 1]
+            : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    onTab(next);
+    buttons.current.get(next)?.focus();
+  };
+  return (
+    <div className="sidebar__tabs" role="tablist" aria-label={t("sidebar.tabs")} onKeyDown={onKeyDown}>
+      {SIDEBAR_TABS.map((option) => (
+        <button
+          key={option}
+          ref={(element) => {
+            if (element === null) buttons.current.delete(option);
+            else buttons.current.set(option, element);
+          }}
+          type="button"
+          role="tab"
+          id={`${panelId}-${option}`}
+          className="sidebar__tab"
+          aria-selected={tab === option}
+          aria-controls={panelId}
+          aria-keyshortcuts={shortcuts[option].aria}
+          title={shortcuts[option].label}
+          tabIndex={tab === option ? 0 : -1}
+          onClick={() => {
+            onTab(option);
+          }}
+        >
+          {t(SIDEBAR_TAB_LABELS[option])}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Sidebar({
   route,
   vault,
   open,
+  tab,
+  onTab,
   paletteShortcut,
   captureShortcut,
+  tabShortcuts,
   onCapture,
   onPalette,
   onNavigate,
@@ -48,8 +109,12 @@ export function Sidebar({
   readonly vault: VaultSummary | null;
   /** On narrow screens the sidebar is a drawer. */
   readonly open: boolean;
+  /** The tab shown: Tasks or Notes (R-3.6.1). */
+  readonly tab: SidebarTab;
+  readonly onTab: (tab: SidebarTab) => void;
   readonly paletteShortcut: ShortcutLabel;
   readonly captureShortcut: ShortcutLabel;
+  readonly tabShortcuts: Readonly<Record<SidebarTab, ShortcutLabel>>;
   readonly onCapture: () => void;
   readonly onPalette: () => void;
   readonly onNavigate: () => void;
@@ -61,6 +126,7 @@ export function Sidebar({
   readonly unavailable: number;
 }) {
   const t = useT();
+  const panelId = useId();
 
   return (
     <aside className={`sidebar${open ? " sidebar--open" : ""}`} id="sidebar">
@@ -74,44 +140,55 @@ export function Sidebar({
           {paletteShortcut.label}
         </kbd>
       </button>
-      <nav aria-label={t("nav.label")}>
-        <ul className="nav">
-          {SIDEBAR_ITEMS.map((item) =>
-            item === "capture" ? (
-              <li key={item}>
-                <button type="button" className="nav__item nav__item--capture" aria-keyshortcuts={captureShortcut.aria} onClick={onCapture}>
-                  <Icon item={item} />
-                  <span>{t(SIDEBAR_LABELS[item])}</span>
-                  <kbd className="kbd kbd--quiet" aria-hidden="true">
-                    {captureShortcut.label}
-                  </kbd>
-                </button>
-              </li>
-            ) : (
-              <li key={item}>
-                <a
-                  className="nav__item"
-                  href={formatHash({ section: item })}
-                  aria-current={route.section === item ? "page" : undefined}
-                  onClick={onNavigate}
-                >
-                  <Icon item={item} />
-                  <span>{t(SIDEBAR_LABELS[item])}</span>
-                  {item === "changes" && unreviewed > 0 && (
-                    <span className="badge badge--count" aria-label={t("changes.unreviewedCount", { count: unreviewed })}>
-                      {unreviewed}
-                    </span>
-                  )}
-                </a>
-                {/* Below Projects and Notes: the project folders and the notes tree (06 "Notes tree"). */}
-                {vault !== null && item === "projects" && <SidebarProjects route={route} onNavigate={onNavigate} />}
-                {vault !== null && item === "notes" && <SidebarNotes route={route} onNavigate={onNavigate} />}
-              </li>
-            ),
-          )}
-        </ul>
-      </nav>
+      <SidebarTabs tab={tab} onTab={onTab} panelId={panelId} shortcuts={tabShortcuts} />
+      <div className="sidebar__panel" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`}>
+        {tab === "tasks" ? (
+          <nav aria-label={t("nav.label")}>
+            <ul className="nav">
+              {SIDEBAR_ITEMS.map((item) =>
+                item === "capture" ? (
+                  <li key={item}>
+                    <button type="button" className="nav__item nav__item--capture" aria-keyshortcuts={captureShortcut.aria} onClick={onCapture}>
+                      <Icon item={item} />
+                      <span>{t(SIDEBAR_LABELS[item])}</span>
+                      <kbd className="kbd kbd--quiet" aria-hidden="true">
+                        {captureShortcut.label}
+                      </kbd>
+                    </button>
+                  </li>
+                ) : item === "projects" ? (
+                  // Projects with its "+" beside it and the project folders below (06 "Projects").
+                  <li key={item}>{<SidebarProjects route={route} onNavigate={onNavigate} icon={<Icon item={item} />} />}</li>
+                ) : (
+                  <li key={item}>
+                    <a
+                      className="nav__item"
+                      href={formatHash({ section: item })}
+                      aria-current={route.section === item ? "page" : undefined}
+                      onClick={onNavigate}
+                    >
+                      <Icon item={item} />
+                      <span>{t(SIDEBAR_LABELS[item])}</span>
+                    </a>
+                  </li>
+                ),
+              )}
+            </ul>
+          </nav>
+        ) : (
+          vault !== null && <SidebarNotes route={route} onNavigate={onNavigate} />
+        )}
+      </div>
       <div className="sidebar__footer">
+        <a className="nav__item" href={formatHash({ section: "changes" })} aria-current={route.section === "changes" ? "page" : undefined} onClick={onNavigate}>
+          <Icon item="changes" />
+          <span>{t(SIDEBAR_LABELS.changes)}</span>
+          {unreviewed > 0 && (
+            <span className="badge badge--count" aria-label={t("changes.unreviewedCount", { count: unreviewed })}>
+              {unreviewed}
+            </span>
+          )}
+        </a>
         <SyncStatusIndicator />
         {conflicts > 0 && (
           <a className="conflict-indicator" href={formatHash({ section: "conflicts" })} onClick={onNavigate}>

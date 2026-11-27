@@ -8,8 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::diff::{Chunk, diff3};
 use super::{FieldResolution, Side, WinnerRule};
+use crate::diff::{Chunk, diff3};
 use crate::format::{
     Edit, TaskLine, add_token_in_line, apply_edits, parse_task_line, remove_token_in_line,
     set_status_in_line, set_token_in_line,
@@ -155,8 +155,14 @@ fn first_date(values: &Values) -> Option<DateValue> {
 }
 
 /// Orders date values by calendar date, then time (a date without time first).
+/// How two `@done` values compare (R-3.4.5): an instant by its date and time in UTC, so `Z`
+/// and offset values compare as instants; a date or floating time as written; a date sorts
+/// before the same date with a time.
 fn date_key(d: DateValue) -> (jiff::civil::Date, Option<jiff::civil::Time>) {
-    (d.date(), d.time())
+    match d {
+        DateValue::Fixed(..) => d.local(&jiff::tz::TimeZone::UTC),
+        _ => (d.date(), d.time()),
+    }
 }
 
 /// What merging one task line gave.

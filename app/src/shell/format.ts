@@ -1,4 +1,5 @@
 import type { IntlShape } from "react-intl";
+import { formatNumericDate, formatNumericParts, type DateFormat } from "../i18n/dateFormat";
 
 /** Typographic glyphs used between or beside words; not text in any language. */
 export const GLYPHS = { separator: " · ", repeat: "↻", remove: "×", add: "+", more: "…" } as const;
@@ -12,13 +13,37 @@ function yearOf(date: string): { readonly year?: "numeric" } {
   return date.slice(0, 4) === String(new Date().getFullYear()).padStart(4, "0") ? {} : { year: "numeric" };
 }
 
+type DateOptions = Intl.DateTimeFormatOptions;
+
+/** The date in digits, for the run `withNumericDate` replaces. */
+const DIGITS = { day: "2-digit", month: "2-digit", year: "numeric" } as const;
+
+/**
+ * With a fixed date format (R-3.6.7), the locale's formatting with its date written in digits
+ * replaced by `numeric`: the weekday, the time and how the locale joins them stay the language's
+ * (`Fr., 27.11.2026, 15:00`; `Fri, 11/27/2026, 3:00 PM`).
+ */
+function withNumericDate(intl: IntlShape, instant: Date, options: DateOptions, numeric: string): string {
+  const parts = intl.formatDateToParts(instant, options);
+  const isDate = (type: string) => type === "day" || type === "month" || type === "year";
+  const first = parts.findIndex((p) => isDate(p.type));
+  let last = -1;
+  parts.forEach((p, i) => {
+    if (isDate(p.type)) last = i;
+  });
+  if (first < 0) return parts.map((p) => p.value).join("");
+  return [...parts.slice(0, first).map((p) => p.value), numeric, ...parts.slice(last + 1).map((p) => p.value)].join("");
+}
+
 /**
  * A floating calendar date (`YYYY-MM-DD`, no time zone) in the user's locale, with the year when
  * it is not this year. It is formatted in UTC so the day never shifts with the device's time zone.
+ * With a fixed date format the date is in digits in that format, with its year (R-3.6.7).
  */
-export function formatPlainDate(intl: IntlShape, date: string): string {
+export function formatPlainDate(intl: IntlShape, date: string, format: DateFormat = "language"): string {
   const instant = new Date(`${date}T00:00:00Z`);
   if (Number.isNaN(instant.getTime())) return date;
+  if (format !== "language") return withNumericDate(intl, instant, { timeZone: "UTC", weekday: "short", ...DIGITS }, formatNumericDate(intl.locale, format, date));
   return intl.formatDate(instant, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", ...yearOf(date) });
 }
 
@@ -32,10 +57,19 @@ export function formatDayHeading(intl: IntlShape, date: string): string {
   return intl.formatDate(instant, { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", ...yearOf(date) });
 }
 
-/** An instant (ISO 8601 with offset) in the user's locale and time zone. */
-export function formatInstant(intl: IntlShape, at: string): string {
+/** An instant (ISO 8601 with offset) in the user's locale and time zone; its date in digits in a
+ * fixed date format when one is set (R-3.6.7). */
+export function formatInstant(intl: IntlShape, at: string, format: DateFormat = "language"): string {
   const instant = new Date(at);
   if (Number.isNaN(instant.getTime())) return at;
+  if (format !== "language") {
+    // The day it is in the zone the UI shows instants in (the device's).
+    const parts = intl.formatDateToParts(instant, { day: "numeric", month: "numeric", year: "numeric", numberingSystem: "latn" });
+    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    const numeric = formatNumericParts(intl.locale, format, part("year"), part("month"), part("day"));
+    // The locale's short date and time, its date then replaced: the time reads as `dateStyle`'s does.
+    return withNumericDate(intl, instant, { dateStyle: "short", timeStyle: "short" }, numeric);
+  }
   return intl.formatDate(instant, { dateStyle: "medium", timeStyle: "short" });
 }
 
@@ -52,12 +86,14 @@ export function formatTime(intl: IntlShape, time: string): string {
  * year). Date and time are formatted in one
  * call, so the locale joins them its own way (`la 28.11. klo 15.00`, `Sa., 28. Nov., 15:00`).
  */
-export function formatDue(intl: IntlShape, date: string, time: string | null): string {
-  if (time === null) return formatPlainDate(intl, date);
+export function formatDue(intl: IntlShape, date: string, time: string | null, format: DateFormat = "language"): string {
+  if (time === null) return formatPlainDate(intl, date, format);
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   const t = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(time);
-  if (d === null || t === null) return `${formatPlainDate(intl, date)} ${formatTime(intl, time)}`;
+  if (d === null || t === null) return `${formatPlainDate(intl, date, format)} ${formatTime(intl, time)}`;
   const instant = new Date(Date.UTC(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]), Number(t[2])));
+  if (format !== "language")
+    return withNumericDate(intl, instant, { timeZone: "UTC", weekday: "short", ...DIGITS, hour: "numeric", minute: "2-digit" }, formatNumericDate(intl.locale, format, date));
   return intl.formatDate(instant, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", ...yearOf(date), hour: "numeric", minute: "2-digit" });
 }
 
@@ -93,7 +129,7 @@ export function localParts(value: string): { readonly date: string; readonly tim
  * shows on the device's clock and a floating time as written, formatted as `formatDue` does;
  * anything that is not a date value is shown as written.
  */
-export function formatDateValue(intl: IntlShape, value: string): string {
+export function formatDateValue(intl: IntlShape, value: string, format: DateFormat = "language"): string {
   const parts = localParts(value);
-  return parts === null ? value : formatDue(intl, parts.date, parts.time);
+  return parts === null ? value : formatDue(intl, parts.date, parts.time, format);
 }

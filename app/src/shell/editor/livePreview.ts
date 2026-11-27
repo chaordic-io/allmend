@@ -22,6 +22,8 @@ export interface LivePreviewHooks {
   readonly checkboxLabel: (checked: boolean) => string;
   /** Renders an embedded file (an image or a card) into the container; returns a cleanup. */
   readonly renderEmbed: (container: HTMLElement, link: LinkRef, alt: string) => () => void;
+  /** Draws a Mermaid diagram into the container (R-3.6.48); returns a cleanup. */
+  readonly renderDiagram: (container: HTMLElement, code: string) => () => void;
 }
 
 class CheckboxWidget extends WidgetType {
@@ -152,6 +154,41 @@ class EmbedWidget extends WidgetType {
   }
 }
 
+/**
+ * A Mermaid block drawn as its diagram (R-3.6.48). A click puts the cursor in the block, where its
+ * code shows for editing. Its cleanup is kept by DOM node, as the query widget's is.
+ */
+class DiagramWidget extends WidgetType {
+  readonly code: string;
+  readonly hooks: LivePreviewHooks;
+  constructor(code: string, hooks: LivePreviewHooks) {
+    super();
+    this.code = code;
+    this.hooks = hooks;
+  }
+  override eq(other: DiagramWidget): boolean {
+    return other.code === this.code;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const container = document.createElement("div");
+    container.className = "cm-diagram";
+    container.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      view.dispatch({ selection: { anchor: view.posAtDOM(container) } });
+      view.focus();
+    });
+    queryCleanups.set(container, this.hooks.renderDiagram(container, this.code));
+    return container;
+  }
+  override destroy(dom: HTMLElement): void {
+    queryCleanups.get(dom)?.();
+    queryCleanups.delete(dom);
+  }
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 /** The specs, kept in step with edits until the core parses the new text. */
 const LINK_KINDS: readonly string[] = ["note", "heading", "task", "embed", "external"] satisfies readonly LinkKind[];
 const LINK_SYNTAXES: readonly string[] = ["wiki", "markdown"] satisfies readonly LinkSyntax[];
@@ -243,12 +280,19 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
       case "bullet":
         ranges.push({ from: spec.from, to: spec.to, deco: live ? Decoration.replace({ widget: BULLET }) : Decoration.mark({ class: "cm-syntax" }), replace: live });
         break;
+      case "delim":
+        ranges.push({ from: spec.from, to: spec.to, deco: live ? Decoration.replace({}) : Decoration.mark({ class: "cm-syntax" }), replace: live });
+        break;
       case "hide":
         ranges.push({ from: spec.from, to: spec.to, deco: live ? Decoration.replace({}) : Decoration.mark({ class: "cm-token cm-token--id" }), replace: live });
         break;
       case "embed":
         // On the cursor's line the link shows as typed, as its mark (R-3.6.36).
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new EmbedWidget(spec.link, spec.alt, hooks) }), replace: true });
+        break;
+      case "diagram":
+        // On the cursor's lines the code shows as typed, highlighted by its marks.
+        if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new DiagramWidget(spec.code, hooks), block: true }), replace: true });
         break;
       case "query":
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new QueryWidget(spec.query, hooks), block: true }), replace: true });

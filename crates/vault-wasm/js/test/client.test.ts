@@ -30,7 +30,7 @@ class Fake implements WebVaultLike {
   }
   async refresh() {
     this.log.push("refresh");
-    return { changed: ["a.md"] };
+    return { changed: ["a.md"], folders_changed: true };
   }
 }
 
@@ -89,7 +89,8 @@ describe("conflicts found by flushes outside a plain write (R-3.12.2)", () => {
     const v = new Fake();
     v.pending = true;
     v.conflicts = ["b.md", "a.md"];
-    expect(await new VaultClient(v).refresh()).toEqual({ changed: ["a.md", "b.md"] });
+    // R-3.10.15: whether empty folders changed is passed on.
+    expect(await new VaultClient(v).refresh()).toEqual({ changed: ["a.md", "b.md"], foldersChanged: true });
   });
 
   it("are carried on a failed write's error", async () => {

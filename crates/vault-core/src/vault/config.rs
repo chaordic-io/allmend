@@ -1,4 +1,4 @@
-//! `.vault/config.toml`: the synced vault settings (docs/spec/01-vault-format.md "Layout"; R-3.3.4).
+//! `.mimirbase/config.toml`: the synced vault settings (docs/spec/01-vault-format.md "Layout"; R-3.3.4).
 
 use std::fmt::Write as _;
 
@@ -8,7 +8,7 @@ use toml::{Table, Value};
 use crate::paths::VaultPath;
 
 /// The config file's path in the vault.
-pub const CONFIG_PATH: &str = ".vault/config.toml";
+pub const CONFIG_PATH: &str = ".mimirbase/config.toml";
 
 /// The keys 01 defines; every other key is kept as it is (R-3.3.4).
 pub const KNOWN_KEYS: [&str; 7] = [
@@ -25,10 +25,10 @@ pub const KNOWN_KEYS: [&str; 7] = [
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
     /// The file is not valid TOML.
-    #[error("`.vault/config.toml` is not valid TOML: {0}")]
+    #[error("`.mimirbase/config.toml` is not valid TOML: {0}")]
     Syntax(String),
     /// A known key has a value of the wrong type or form.
-    #[error("`.vault/config.toml`: `{key}` {problem}")]
+    #[error("`.mimirbase/config.toml`: `{key}` {problem}")]
     Value {
         /// The key.
         key: &'static str,
@@ -89,7 +89,9 @@ const WEEKDAYS: [(&str, Weekday); 7] = [
     ("sunday", Weekday::Sunday),
 ];
 
-fn weekday_name(day: Weekday) -> &'static str {
+/// The `week_start` name config.toml writes for `day` (`monday` … `sunday`).
+#[must_use]
+pub fn weekday_name(day: Weekday) -> &'static str {
     WEEKDAYS
         .iter()
         .find(|(_, d)| *d == day)
@@ -198,17 +200,17 @@ impl Default for VaultConfig {
 }
 
 /// A folder setting, `attachments` (R-3.1.59) or `projects` (R-3.1.36): a portable vault path
-/// (a trailing `/` is dropped), not under `.vault/` and not a note.
+/// (a trailing `/` is dropped), not under `.mimirbase/` and not a note.
 fn folder_key(v: &str, key: &'static str) -> Result<VaultPath, ConfigError> {
     let problem = |problem: String| ConfigError::Value { key, problem };
     let path = VaultPath::new(v.strip_suffix('/').unwrap_or(v))
         .map_err(|e| problem(format!("is not a portable vault path: {e}")))?;
     if crate::paths::is_vault_dir(&path)
-        || path.as_str().eq_ignore_ascii_case(".vault")
+        || path.as_str().eq_ignore_ascii_case(".mimirbase")
         || path.is_markdown()
     {
         return Err(problem(format!(
-            "must be a folder outside `.vault/`, not `{v}`"
+            "must be a folder outside `.mimirbase/`, not `{v}`"
         )));
     }
     Ok(path)
@@ -279,9 +281,9 @@ mod tests {
             ("inbox = \"../x.md\"", "inbox"),
             ("week_start = \"Monday\"", "week_start"),
             ("attachments = \"../files\"", "attachments"),
-            ("attachments = \".vault/files\"", "attachments"),
+            ("attachments = \".mimirbase/files\"", "attachments"),
             ("attachments = \"files.md\"", "attachments"),
-            ("attachments = \".VAULT\"", "attachments"),
+            ("attachments = \".MIMIRBASE\"", "attachments"),
             ("attachments = 3", "attachments"),
         ] {
             match VaultConfig::parse(text) {
@@ -314,7 +316,7 @@ mod tests {
         let config = VaultConfig::parse("projects = \"work/clients/\"").unwrap();
         assert_eq!(config.projects.as_str(), "work/clients");
         assert_eq!(VaultConfig::parse(&config.to_toml()).unwrap(), config);
-        for bad in ["\".vault\"", "\"a.md\"", "\"../x\"", "3"] {
+        for bad in ["\".mimirbase\"", "\"a.md\"", "\"../x\"", "3"] {
             assert!(
                 VaultConfig::parse(&format!("projects = {bad}")).is_err(),
                 "{bad}"

@@ -118,7 +118,10 @@ fn under_heading(note: &ParsedNote, heading: &str) -> (usize, String) {
     }
     let (offset, mut prefix) = end_of(note);
     let src = note.source();
-    let blank_before = src.is_empty() || src.ends_with("\n\n") || src.ends_with("\r\n\r\n");
+    let blank_before = src.is_empty()
+        || src.ends_with("\n\n")
+        || src.ends_with("\r\n\r\n")
+        || src.ends_with("\r\r");
     if !blank_before {
         prefix.push('\n');
     }
@@ -129,7 +132,7 @@ fn under_heading(note: &ParsedNote, heading: &str) -> (usize, String) {
 }
 
 /// Refuses a path a note operation may not write (R-3.1.57: notes are `.md` files): a file
-/// that is not markdown, or one inside a hidden folder or named with a leading dot (`.vault/`,
+/// that is not markdown, or one inside a hidden folder or named with a leading dot (`.mimirbase/`,
 /// `.git/`, `.github/`), which are not notes (R-3.3.13). Without this, the note operations
 /// would let an agent write any file in the vault.
 ///
@@ -311,7 +314,8 @@ pub fn create_task(
 
 /// Appends text to a note (R-3.1.57): at its end, or at the end of the section under the first
 /// heading with this exact text (the heading is added as `## heading` if missing); a missing note
-/// is created. Line breaks in `text` become LF and it ends with one. Nothing else changes.
+/// is created. Line breaks in `text` become LF and it ends with one (the session gives them the
+/// note's own ending, [`super::adopt_line_endings`]). Nothing else changes.
 ///
 /// # Errors
 /// [`OpError::NotANote`] for a path that is not a note; [`OpError::InvalidHeading`].

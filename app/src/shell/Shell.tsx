@@ -16,7 +16,10 @@ import type { Command } from "./commands";
 import { EmptyState } from "./EmptyState";
 import { CoreErrorMessage } from "./CoreErrorMessage";
 
-import { SIDEBAR_LABELS } from "./sidebar";
+import { writeDeviceSetting } from "../platform/deviceSettings";
+import { formatHash } from "../routing/routes";
+import { rememberNote } from "./notes/recent";
+import { initialTab, SIDEBAR_LABELS, SIDEBAR_TAB_KEY, tabOfRoute, type SidebarTab } from "./sidebar";
 import { Sidebar } from "./Sidebar";
 import { ToastProvider, useToast } from "./Toast";
 import { useLoad } from "./useLoad";
@@ -47,6 +50,34 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const [overlay, setOverlay] = useState<Overlay>("none");
   const [drawer, setDrawer] = useState(false);
 
+  // The sidebar's tab (R-3.6.1): remembered on the device; going to a note shows Notes, going to a
+  // task place shows Tasks (adjusted while rendering, as the route changes, so no frame shows the
+  // other tab).
+  const hash = formatHash(route);
+  const [tab, setTab] = useState<SidebarTab>(() => initialTab(window.location.hash));
+  const [routed, setRouted] = useState(hash);
+  if (routed !== hash) {
+    setRouted(hash);
+    const follows = tabOfRoute(route);
+    if (follows !== null && follows !== tab) setTab(follows);
+  }
+  useEffect(() => {
+    writeDeviceSetting(SIDEBAR_TAB_KEY, tab);
+  }, [tab]);
+  const showTasks = useCallback(() => {
+    setTab("tasks");
+  }, []);
+  const showNotes = useCallback(() => {
+    setTab("notes");
+  }, []);
+  // The Notes tab's "Recent": every note opened, in the vault the route names (or the first).
+  const openNote = route.section === "notes" && route.path !== undefined ? { vault: route.vault ?? vault?.id, path: route.path } : null;
+  const recentVault = openNote?.vault;
+  const recentPath = openNote?.path;
+  useEffect(() => {
+    if (recentVault !== undefined && recentPath !== undefined) rememberNote(recentVault, recentPath);
+  }, [recentVault, recentPath]);
+
   // Mod-K works inside quick capture too (R-3.6.3); the palette then takes the dialog's place,
   // and what was typed waits for the next time capture opens, so it is never lost.
   const draft = useRef<CaptureDraft | null>(null);
@@ -75,7 +106,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
     show("none");
   }, [show]);
 
-  useShortcuts(keyboardPlatform, { commandPalette: openPalette, quickCapture: openCapture });
+  useShortcuts(keyboardPlatform, { commandPalette: openPalette, quickCapture: openCapture, tasksTab: showTasks, notesTab: showNotes });
   useEffect(() => platform.onQuickCapture(openCapture), [platform, openCapture]);
 
   // The sidebar's counts: unreviewed agent changes and open conflicts.
@@ -87,6 +118,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   // A boolean, not the route: the route is a new object on every render, and would rebuild the
   // commands each time.
   const noteOpen = route.section === "notes" && route.path !== undefined;
+  const modLabel = t("shortcut.mod");
   const commands = useMemo<readonly Command[]>(
     () => [
       ...SECTIONS.map((section) => ({
@@ -105,6 +137,20 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           navigate({ section: "settings" });
         },
       },
+      {
+        id: "show-tasks",
+        group: "navigate",
+        label: t("command.showTasks"),
+        shortcut: formatChord(SHORTCUTS.tasksTab, keyboardPlatform, modLabel),
+        run: showTasks,
+      },
+      {
+        id: "show-notes",
+        group: "navigate",
+        label: t("command.showNotes"),
+        shortcut: formatChord(SHORTCUTS.notesTab, keyboardPlatform, modLabel),
+        run: showNotes,
+      },
       { id: "capture", group: "actions", label: t("capture.title"), run: openCapture },
       // The open note's editor takes it (R-3.6.38); offered only while a note is open.
       ...(noteOpen ? [{ id: "attach", group: "actions" as const, label: t("attach.button"), run: requestAttach }] : []),
@@ -118,10 +164,9 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
         },
       })),
     ],
-    [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen],
+    [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel],
   );
 
-  const modLabel = t("shortcut.mod");
   const shortcut = (chord: Chord) => ({ label: formatChord(chord, keyboardPlatform, modLabel), aria: ariaChord(chord, keyboardPlatform) });
   const title = route.section === "settings" ? t("settings.title") : route.section === "conflicts" ? t("conflict.title") : t(SIDEBAR_LABELS[route.section]);
 
@@ -157,6 +202,9 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           route={route}
           vault={vault}
           open={drawer}
+          tab={tab}
+          onTab={setTab}
+          tabShortcuts={{ tasks: shortcut(SHORTCUTS.tasksTab), notes: shortcut(SHORTCUTS.notesTab) }}
           paletteShortcut={shortcut(SHORTCUTS.commandPalette)}
           captureShortcut={shortcut(SHORTCUTS.quickCapture)}
           onCapture={openCapture}

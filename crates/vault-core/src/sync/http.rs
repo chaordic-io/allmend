@@ -1,4 +1,4 @@
-//! The HTTP transport to `vaultd`'s sync API (R-3.4.28; endpoints in `docs/SPEC.md` 3.9):
+//! The HTTP transport to `mimirbased`'s sync API (R-3.4.28; endpoints in `docs/SPEC.md` 3.9):
 //! blocking `reqwest` with rustls, a device or agent token as `Authorization: Bearer`.
 
 use std::io::{BufRead, BufReader};
@@ -16,7 +16,7 @@ use super::wire::{BlobHash, Change, Manifest, Op, OpConflict, Rev, VaultId, Vaul
 /// How long one request may take (the event stream has no limit).
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// `vaultd`'s sync API for one vault and one token.
+/// `mimirbased`'s sync API for one vault and one token.
 #[derive(Clone)]
 pub struct HttpTransport {
     client: Client,
@@ -321,8 +321,8 @@ mod tests {
     }
 
     /// A local HTTP server that answers each connection with the next of `responses` (status
-    /// line and body): for the answers a real vaultd cannot be made to give on purpose (a 5xx,
-    /// a body that is not JSON). Everything vaultd can answer is tested against it (e2e).
+    /// line and body): for the answers a real mimirbased cannot be made to give on purpose (a 5xx,
+    /// a body that is not JSON). Everything mimirbased can answer is tested against it (e2e).
     fn stub(responses: Vec<(&'static str, String)>) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

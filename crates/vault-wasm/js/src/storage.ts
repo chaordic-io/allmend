@@ -13,10 +13,18 @@ export interface StoredFile {
   readonly modified: number;
 }
 
+/** One walk of the storage: its files (as `list`) and its empty folders (as `emptyFolders`). */
+export interface Scan {
+  readonly files: StoredFile[];
+  readonly emptyFolders: string[];
+}
+
 /** What `vault-wasm` needs from the browser storage (`VaultStorageLike` in its .d.ts). */
 export interface VaultStorage {
   /** Every file, recursively, with its size and modification time. */
   list(): Promise<StoredFile[]>;
+  /** `list` and `emptyFolders` from one walk: what a refresh reads every few seconds. */
+  scan(): Promise<Scan>;
   /** A file's bytes, or null when it does not exist. */
   read(path: string): Promise<Uint8Array | null>;
   /** Replaces (or creates) a file, creating folders as needed. */
@@ -27,6 +35,12 @@ export interface VaultStorage {
   rename(from: string, to: string): Promise<void>;
   /** Removes a file; fails when it does not exist. */
   remove(path: string): Promise<void>;
+  /** Creates an empty folder and its parents (R-3.3.1); one that exists is kept. */
+  createFolder(path: string): Promise<void>;
+  /** Removes a folder that holds nothing; one that is missing or holds anything is left. */
+  removeFolder(path: string): Promise<void>;
+  /** Every folder that holds no file at any depth, in path order, except under `.mimirbase/local/`. */
+  emptyFolders(): Promise<string[]>;
   /** Takes the vault's write lock; resolves to the function that releases it. */
   acquire(): Promise<() => Promise<void>>;
 }
@@ -49,6 +63,26 @@ function parts(path: string): { folders: string[]; name: string } {
     throw new StorageError("not a vault path", path);
   }
   return { folders: segments, name };
+}
+
+/** The folders that hold `path`, innermost first: the ones a removal may leave empty. */
+function holders(path: string): string[] {
+  const out: string[] = [];
+  // A folder the vault empties is removed (R-3.3.1, R-3.3.5); `.mimirbase/` keeps its folders.
+  if (path.startsWith(".mimirbase/")) return out;
+  let i = path.lastIndexOf("/");
+  while (i > 0) {
+    path = path.slice(0, i);
+    out.push(path);
+    i = path.lastIndexOf("/");
+  }
+  return out;
+}
+
+const LOCAL = ".mimirbase/local";
+
+function isLocal(path: string): boolean {
+  return path === LOCAL || path.startsWith(`${LOCAL}/`);
 }
 
 function isNotFound(e: unknown): boolean {
@@ -131,26 +165,73 @@ export class DirectoryStorage implements VaultStorage {
   }
 
   async list(): Promise<StoredFile[]> {
-    const out: StoredFile[] = [];
+    return (await this.scan()).files;
+  }
+
+  async scan(): Promise<Scan> {
+    const files: StoredFile[] = [];
+    const empty: string[] = [];
     // Each folder's files are stat'ed together and sub-folders walked together, not one call
     // after another: refresh lists the vault every few seconds, and the browser's calls are
-    // slow one by one (R-3.2.28: 10,000 notes).
-    const walk = async (dir: FileSystemDirectoryHandle, prefix: string): Promise<void> => {
-      const files: [string, FileSystemFileHandle][] = [];
+    // slow one by one (R-3.2.28: 10,000 notes). The same walk finds the empty folders, so the
+    // tree is enumerated once per refresh. Whether `dir` holds a file at any depth; the folders
+    // that hold none go to `empty` (`.mimirbase/local/` counts as holding the vault's own files).
+    const walk = async (dir: FileSystemDirectoryHandle, prefix: string): Promise<boolean> => {
+      const found: [string, FileSystemFileHandle][] = [];
       const folders: [string, FileSystemDirectoryHandle][] = [];
       for await (const [name, handle] of dir.entries()) {
         if (handle.kind === "directory") folders.push([prefix + name, handle as FileSystemDirectoryHandle]);
-        else files.push([prefix + name, handle as FileSystemFileHandle]);
+        else found.push([prefix + name, handle as FileSystemFileHandle]);
       }
-      const stats = await Promise.all(files.map(async ([path, handle]) => {
+      const stats = await Promise.all(found.map(async ([path, handle]) => {
         const file = await handle.getFile();
         return { path, size: file.size, modified: file.lastModified };
       }));
-      out.push(...stats);
-      await Promise.all(folders.map(([path, handle]) => walk(handle, `${path}/`)));
+      files.push(...stats);
+      const held = await Promise.all(folders.map(([path, handle]) => walk(handle, `${path}/`)));
+      folders.forEach(([path], i) => {
+        if (!held[i] && !isLocal(path)) empty.push(path);
+      });
+      return found.length > 0 || folders.some(([path], i) => held[i] || isLocal(path));
     };
     await walk(this.root, "");
-    return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return { files: files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)), emptyFolders: empty.sort() };
+  }
+
+  async createFolder(path: string): Promise<void> {
+    parts(path);
+    try {
+      await this.folder(path.split("/"), true);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "TypeMismatchError") throw new StorageError("a file is there", path);
+      throw e;
+    }
+  }
+
+  async removeFolder(path: string): Promise<void> {
+    await this.removeIfEmpty(path);
+  }
+
+  /** Removes the folder if it holds nothing; whether it is gone now. */
+  private async removeIfEmpty(path: string): Promise<boolean> {
+    const { folders, name } = parts(path);
+    const parent = await this.folder(folders, false);
+    const dir = parent && (await this.folder([...folders, name], false));
+    if (!parent || !dir) return true;
+    for await (const _ of dir.entries()) return false;
+    await parent.removeEntry(name);
+    return true;
+  }
+
+  async emptyFolders(): Promise<string[]> {
+    return (await this.scan()).emptyFolders;
+  }
+
+  /** Removes the folders `path` was in that hold nothing now, innermost first. */
+  private async prune(path: string): Promise<void> {
+    for (const folder of holders(path)) {
+      if (!(await this.removeIfEmpty(folder))) return;
+    }
   }
 
   async read(path: string): Promise<Uint8Array | null> {
@@ -201,6 +282,7 @@ export class DirectoryStorage implements VaultStorage {
     const dir = await this.folder(folders, false);
     if (!dir || (await this.file(path, false)) === null) throw new StorageError("does not exist", path);
     await dir.removeEntry(name);
+    await this.prune(path);
   }
 
   acquire(): Promise<() => Promise<void>> {
@@ -211,13 +293,55 @@ export class DirectoryStorage implements VaultStorage {
 /** A `VaultStorage` in memory: for tests and for a vault that is not stored. */
 export class MemoryStorage implements VaultStorage {
   readonly files = new Map<string, { data: Uint8Array; modified: number }>();
+  /** Folders made by `createFolder`, with their parents; others exist while they hold a file. */
+  readonly folders = new Set<string>();
   private readonly locker: Locker = pageLocker();
   private clock = 0;
+
+  /** Whether a file, or a made folder, is under `folder`. */
+  private holdsAny(folder: string): boolean {
+    const prefix = `${folder}/`;
+    return [...this.files.keys(), ...this.folders].some((p) => p.startsWith(prefix));
+  }
+
+  /** Forgets the made folders `path` was in that hold nothing now, innermost first. */
+  private prune(path: string): void {
+    for (const folder of holders(path)) {
+      if (this.holdsAny(folder)) return;
+      this.folders.delete(folder);
+    }
+  }
+
+  async createFolder(path: string): Promise<void> {
+    parts(path);
+    const segments = path.split("/");
+    for (let i = 1; i <= segments.length; i += 1) {
+      if (this.files.has(segments.slice(0, i).join("/"))) throw new StorageError("a file is there", path);
+    }
+    for (let i = 1; i <= segments.length; i += 1) this.folders.add(segments.slice(0, i).join("/"));
+  }
+
+  async removeFolder(path: string): Promise<void> {
+    if (!this.holdsAny(path)) this.folders.delete(path);
+  }
+
+  async emptyFolders(): Promise<string[]> {
+    const files = [...this.files.keys()];
+    const local = [...this.folders].filter(isLocal);
+    return [...this.folders]
+      .filter((f) => !isLocal(f))
+      .filter((f) => ![...files, ...local].some((p) => p.startsWith(`${f}/`)))
+      .sort();
+  }
 
   private touch(path: string, data: Uint8Array): void {
     parts(path);
     this.clock += 1;
     this.files.set(path, { data, modified: this.clock });
+  }
+
+  async scan(): Promise<Scan> {
+    return { files: await this.list(), emptyFolders: await this.emptyFolders() };
   }
 
   async list(): Promise<StoredFile[]> {
@@ -248,10 +372,12 @@ export class MemoryStorage implements VaultStorage {
     if (this.files.has(to)) throw new StorageError("already exists", to);
     this.files.delete(from);
     this.touch(to, f.data);
+    this.prune(from);
   }
 
   async remove(path: string): Promise<void> {
     if (!this.files.delete(path)) throw new StorageError("does not exist", path);
+    this.prune(path);
   }
 
   acquire(): Promise<() => Promise<void>> {
@@ -273,7 +399,7 @@ export async function pickFolder(id: string): Promise<DirectoryStorage> {
 }
 
 /** Where a folder keeps the id this device's browser knows it by: device-local, never synced. */
-export const FOLDER_ID_PATH = ".vault/local/web-folder-id";
+export const FOLDER_ID_PATH = ".mimirbase/local/web-folder-id";
 
 /**
  * The id this browser knows a picked folder by (R-3.12.6): read from the folder, or made and

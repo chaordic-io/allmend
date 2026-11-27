@@ -76,6 +76,11 @@ export function CommandPalette({ commands, onClose }: { readonly commands: reado
                 }}
               >
                 {command.label}
+                {command.shortcut !== undefined && (
+                  <kbd className="kbd kbd--quiet palette__shortcut" aria-hidden="true">
+                    {command.shortcut}
+                  </kbd>
+                )}
               </div>
             ))}
           </div>

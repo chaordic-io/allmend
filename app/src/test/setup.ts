@@ -52,6 +52,13 @@ const noRects = { length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iter
 Range.prototype.getClientRects = () => noRects;
 Range.prototype.getBoundingClientRect = () => new DOMRect();
 
+/**
+ * jsdom has no `execCommand`: CodeMirror reads the selection in a shadow root through it where
+ * the root has no `getSelection` (Safari's way), as the editor's does when it takes the focus
+ * back from the formatting toolbar. Doing nothing leaves CodeMirror its own selection.
+ */
+Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
+
 let unexpected: string[] = [];
 
 beforeEach(() => {

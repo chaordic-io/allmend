@@ -35,6 +35,7 @@ describe("the Tauri core adapter", () => {
     await core.listViews(all);
     await core.listAssignees(all);
     await core.readNote(vault, "Inbox.md" as NotePath);
+    await core.parseNote("Inbox.md" as NotePath, "# Inbox\n");
     await core.backlinks(vault, "Inbox.md" as NotePath);
     await core.resolveLink(vault, "Inbox.md" as NotePath, { kind: "note", syntax: "wiki", target: "Plan" });
     await core.addAttachment(vault, "Inbox.md" as NotePath, "a.png", new Uint8Array([1]));
@@ -44,6 +45,7 @@ describe("the Tauri core adapter", () => {
     await core.applyOps(vault, ops);
     await core.undo(vault, "c-1");
     await core.capturePreview("Call Bob", [{ start: 0, end: 4 }], "en-US");
+    await core.captureDateOrder("en-GB");
     await core.capture({ vault, text: "Call Bob", ignored: [], locale: "en-US" });
     await core.history(all, { limit: 5 });
     await core.acknowledge(vault, ["c-1"]);
@@ -57,8 +59,11 @@ describe("the Tauri core adapter", () => {
     expect(args["core_forget_vault"]).toEqual({ folder: "/media/usb/Notes" });
     expect(args["core_query_tasks"]).toEqual({ scope: all, query: { kind: "builtin", view: "today" } });
     expect(args["core_apply_ops"]).toEqual({ vault, ops });
+    expect(args["core_parse_note"]).toEqual({ path: "Inbox.md", text: "# Inbox\n" });
     expect(args["core_resolve_link"]).toEqual({ vault, from: "Inbox.md", link: { kind: "note", syntax: "wiki", target: "Plan" } });
-    expect(args["core_capture_preview"]).toEqual({ text: "Call Bob", ignored: [{ start: 0, end: 4 }], locale: "en-US", vault: null });
+    // The date format's order joins the preview (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+    expect(args["core_capture_preview"]).toEqual({ text: "Call Bob", ignored: [{ start: 0, end: 4 }], locale: "en-US", vault: null, dateOrder: null });
+    expect(args["core_capture_date_order"]).toEqual({ locale: "en-GB" });
     expect(args["core_capture"]).toEqual({ request: { vault, text: "Call Bob", ignored: [], locale: "en-US" } });
     expect(args["core_search"]).toEqual({ scope: all, text: "Land", kinds: ["notes"] });
     expect(args["core_list_folders"]).toEqual({ vault, root: "projects/Website" });
@@ -96,7 +101,8 @@ describe("the Tauri core adapter", () => {
     await core.capturePreview("Buy #Website", [], "en-US", vault);
     expect(calls).toEqual([
       [CORE_COMMANDS.queryTasks, { scope: all, query: { kind: "builtin", view: "today" }, status: "done" }],
-      [CORE_COMMANDS.capturePreview, { text: "Buy #Website", ignored: [], locale: "en-US", vault }],
+      // The date format's order joins the preview (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+      [CORE_COMMANDS.capturePreview, { text: "Buy #Website", ignored: [], locale: "en-US", vault, dateOrder: null }],
     ]);
   });
 

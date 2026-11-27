@@ -3,14 +3,17 @@
 // refreshes fail as a test asks.
 import type { ClientLike, WasmModule, WebVaultLike } from "../core/wasm";
 
-export function fakeVault(id: string): WebVaultLike & { calls: string[] } {
+export function fakeVault(id: string): WebVaultLike & { calls: string[]; previews: unknown[][] } {
   const calls: string[] = [];
+  /** Each capturePreview's arguments, as the module got them. */
+  const previews: unknown[][] = [];
   const record = (name: string, value: unknown) => {
     calls.push(name);
     return value;
   };
   return {
     calls,
+    previews,
     summary: () => ({ id, name: id, location: { kind: "browser" } }),
     queryTasks: (q) => record("queryTasks", (q as { kind: string }).kind === "query" ? { ok: false, error: { kind: "unknown_key", start: 0, end: 1 } } : { ok: true, tasks: [{ title: `${id} task` }] }),
     getTask: () => record("getTask", { task: { title: "t" } }),
@@ -26,7 +29,10 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[] } {
     readFile: (path) => record("readFile", new TextEncoder().encode(path)),
     listAttachments: (note) => record("listAttachments", [{ path: "attachments/a.png", size: 3, linkedFrom: note === null ? [] : [note] }]),
     history: () => record("history", [{ at: "2026-11-25T10:00:00Z" }, { at: "2026-11-25T12:00:00Z" }]),
-    capturePreview: (t) => record("capturePreview", { title: t }),
+    capturePreview: (...args) => {
+      previews.push(args);
+      return record("capturePreview", { title: args[0] });
+    },
     applyOps: () => record("applyOps", { files: [] }),
     undo: () => record("undo", { files: [] }),
     capture: () => {
@@ -44,12 +50,14 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[] } {
 }
 
 export function fakeModule(
-  options: { replayed?: unknown[]; conflicts?: string[]; changed?: string[]; failWith?: unknown; refreshFailsFor?: string; refreshFails?: Readonly<Record<string, unknown>> } = {},
+  options: { replayed?: unknown[]; conflicts?: string[]; changed?: string[]; foldersChanged?: boolean; failWith?: unknown; refreshFailsFor?: string; refreshFails?: Readonly<Record<string, unknown>> } = {},
 ) {
   const opened: { id: string; storage: unknown; init: unknown }[] = [];
-  const vaults: (WebVaultLike & { calls: string[] })[] = [];
+  const vaults: ReturnType<typeof fakeVault>[] = [];
   const wals: string[] = [];
   const module: WasmModule = {
+    parseNote: (path, text) => ({ path, text }),
+    captureDateOrder: (locale) => (locale === "en-US" ? "mdy" : "dmy"),
     openOpfs: (id) => Promise.resolve({ opfs: id }),
     folderId: (storage) => Promise.resolve((storage as { folderId?: string }).folderId ?? "f0"),
     openVault: (id, storage, opts) => {
@@ -92,7 +100,7 @@ export function fakeModule(
             : options.failWith !== undefined || options.refreshFailsFor === (vault.summary() as { id: string }).id
             ? // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- vault-wasm rejects with the core's ApiError as a plain {code, message} value
               Promise.reject(options.failWith ?? { code: "io", message: "permission lapsed" })
-            : Promise.resolve({ changed: options.changed ?? [] }),
+            : Promise.resolve({ changed: options.changed ?? [], foldersChanged: options.foldersChanged ?? false }),
         recover: () => Promise.resolve(options.replayed ?? []),
       };
     },

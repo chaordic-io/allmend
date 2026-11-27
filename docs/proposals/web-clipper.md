@@ -24,7 +24,7 @@ actions in a structured way)." (product owner, 2026-11-27)
   - **make a task for the page** (title, link, optional due date and project through the capture
     grammar);
   - **both:** a task whose description links the clipped note.
-- It talks to `vaultd`, signed in like any client, and writes through the server's API, so it works
+- It talks to `mimirbased`, signed in like any client, and writes through the server's API, so it works
   with no desktop app running.
 - Agents get the same actions as structured MCP tools, for example `clip_page` and `create_task`
   with a source link. The agent passes the content it already has, so the server never fetches
@@ -53,7 +53,7 @@ also download any images and media and link it as true as possible to the origin
 3. The readable article; when extraction is unsure (no article found or too little of the page
    kept), the whole page. Images and media are downloaded as attachments and linked in place, laid
    out as close to the original as markdown allows.
-4. Server only (the extension talks to `vaultd`).
+4. Server only (the extension talks to `mimirbased`).
 5. Selection and highlights as well as the whole page, to clip only a section.
 
 Business model (docs/proposals/business-model.md, answered 2026-11-27): the clipper is open source, free

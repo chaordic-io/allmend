@@ -6,7 +6,8 @@ import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import type { DateValueText, FieldChange, Op, PlainDate, RuleRepeat, RuleWeekday, TaskDetail, TaskRow } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { useAppState } from "../AppState";
+import { useAppState, useWeekStart } from "../AppState";
+import { DatePicker } from "../datepicker/DatePicker";
 import { formatDateValue, GLYPHS, handle } from "../format";
 import { useLoad } from "../useLoad";
 import { localDate } from "./dates";
@@ -27,35 +28,31 @@ function useSynced<T>(saved: T): [T, (value: T) => void] {
   }];
 }
 
-/** Whether a date input's value is a whole date worth saving: Chromium reports every year typed so
- * far as a date (`0002`, `0020`, `0202`, then `2027`), so a year before 1000 is still being typed. */
-const isWholeDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number(value.slice(0, 4)) >= 1000;
-
-/** A date input that saves a whole date as it is picked or typed, and an emptied field (or a date
- * typed with a short year) only when it is left, so typing a year writes the task once. */
-function DateField({ value, onSave, ...props }: { readonly value: string; readonly onSave: (value: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur" | "type">) {
-  const [typed, setTyped] = useSynced(value);
-  // What was last saved, so leaving the field does not save it again before the panel reloads;
-  // forgotten when the saved value changes (an undo or an outside edit), so picking the same date
-  // again after that saves it.
-  const [sent, setSent] = useSynced(value);
-  const save = (next: string) => {
-    if (next === value || next === sent) return;
-    setSent(next);
-    onSave(next);
-  };
+/** A date field of the detail panel (R-3.6.17): the app's own date picker, saving each date as it
+ * is picked, or typed and left; an emptied field saves no date. */
+function DateField({
+  id,
+  label,
+  value,
+  vault,
+  onSave,
+}: {
+  readonly id?: string;
+  readonly label?: string;
+  readonly value: string;
+  readonly vault: string;
+  readonly onSave: (value: string) => void;
+}) {
+  const weekStart = useWeekStart(vault);
   return (
-    <input
-      {...props}
-      type="date"
-      value={typed}
-      onChange={(event) => {
-        const next = event.target.value;
-        setTyped(next);
-        if (isWholeDate(next)) save(next);
-      }}
-      onBlur={() => {
-        if (typed === "" || isWholeDate(typed)) save(typed);
+    <DatePicker
+      {...(id === undefined ? {} : { id })}
+      {...(label === undefined ? {} : { label })}
+      value={value === "" ? null : (value as PlainDate)}
+      weekStart={weekStart}
+      onChange={(next) => {
+        const text = next ?? "";
+        if (text !== value) onSave(text);
       }}
     />
   );
@@ -186,7 +183,8 @@ function RepeatField({ row, apply }: { readonly row: TaskRow; readonly apply: Ap
       )}
       {repeat?.kind === "year_on" && (
         <DateField
-          aria-label={t("detail.repeat.yearDate")}
+          label={t("detail.repeat.yearDate")}
+          vault={row.vault}
           // Any year: only the month and day are the rule's.
           value={`2024-${String(repeat.month).padStart(2, "0")}-${String(repeat.day).padStart(2, "0")}`}
           onSave={(value) => {
@@ -304,7 +302,11 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
   const ids = { due: useId(), time: useId(), start: useId(), priority: useId(), assign: useId(), assignList: useId(), remind: useId(), description: useId() };
   const [time, setTime] = useSynced(row.due_time ?? "");
   const [assignee, setAssignee] = useState("");
-  const [reminder, setReminder] = useState("");
+  const [reminderDate, setReminderDate] = useState<PlainDate | null>(null);
+  // Set while the reminder's date field holds text that isn't a date: Add is off then.
+  const [reminderInvalid, setReminderInvalid] = useState(false);
+  const [reminderTime, setReminderTime] = useState("");
+  const weekStart = useWeekStart(row.vault);
   const [description, setDescription] = useSynced(detail.description.join("\n"));
   const [triage, setTriage] = useState(false);
   const assignees = useLoad(() => core.listAssignees({ kind: "vault", vault: row.vault }), [core, row.vault, revision]);
@@ -321,6 +323,7 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
         <dd className="field-row">
           <DateField
             id={ids.due}
+            vault={row.vault}
             value={row.due ?? ""}
             onSave={(value) => {
               const due = value === "" ? null : (value as PlainDate);
@@ -350,6 +353,7 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
         <dd>
           <DateField
             id={ids.start}
+            vault={row.vault}
             value={row.start ?? ""}
             onSave={(start) => {
               if (start === (row.start ?? "")) return;
@@ -436,22 +440,33 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
               update(replaceAll("remind", next));
             }}>
             <div className="field-row">
-              <input
+              <DatePicker
                 id={ids.remind}
-                type="datetime-local"
-                value={reminder}
+                value={reminderDate}
+                weekStart={weekStart}
+                onChange={(date) => {
+                  setReminderDate(date);
+                }}
+                onInvalidChange={setReminderInvalid}
+              />
+              <input
+                type="time"
+                aria-label={t("detail.reminderTime")}
+                value={reminderTime}
                 onChange={(event) => {
-                  setReminder(event.target.value);
+                  setReminderTime(event.target.value);
                 }}
               />
               <button
                 type="button"
                 className="button"
-                disabled={reminder === ""}
+                disabled={reminderDate === null || reminderInvalid || reminderTime === ""}
                 onClick={() => {
+                  if (reminderDate === null || reminderInvalid || reminderTime === "") return;
                   // `YYYY-MM-DDTHH:MM` on the device's clock; the core stores it in UTC (R-3.1.62).
-                  const value = reminder.slice(0, 16) as DateValueText;
-                  setReminder("");
+                  const value = `${reminderDate}T${reminderTime}` as DateValueText;
+                  setReminderDate(null);
+                  setReminderTime("");
                   update([{ kind: "add", key: "remind", value }]);
                 }}
               >

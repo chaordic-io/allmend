@@ -208,6 +208,10 @@ export function Main({ route }: { readonly route: Route }) {
       return (
         <section className="section" aria-labelledby="section-title">
           {heading}
+          {/* An action above the list, so it never reads as one of the projects (R-3.6.43). */}
+          <p className="section__actions section__actions--top">
+            <NewProjectButton />
+          </p>
           <LinkList
             load={
               projects.status === "ready"
@@ -226,9 +230,6 @@ export function Main({ route }: { readonly route: Route }) {
             emptyTitle={t("empty.projects.title")}
             emptyBody={t("empty.projects.body")}
           />
-          <p className="section__actions">
-            <NewProjectButton />
-          </p>
         </section>
       );
     case "notes":

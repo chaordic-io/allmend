@@ -8,7 +8,7 @@ variations, and write the canonical form when the app itself changes a line.
 
 ```
 my-vault/
-  .vault/
+  .mimirbase/
     config.toml        # synced: vault settings
     local/             # NOT synced: index.sqlite, sync state, caches
   AGENTS.md            # conventions for agents that edit files (generated, editable)
@@ -40,9 +40,11 @@ work everywhere:
 - UTF-8, normalised to NFC;
 - `/` as the separator in links and on the wire.
 
-The app and `vault lint` enforce these rules. Sync rejects pushes that break them.
-Files are UTF-8 with LF line endings. Parsers accept CRLF, but the app writes LF, so
-Windows editors don't produce whole-file diffs.
+The app and `mimirbase lint` enforce these rules. Sync rejects pushes that break them.
+Files are UTF-8 with LF line endings. Parsers accept CRLF and CR, and an edit keeps each line's
+own ending, so a note a Windows editor saved with CRLF gets no whole-file diff; lines the app adds
+end in the note's dominant ending: CRLF in a note whose lines mostly end in CRLF, else LF (SPEC
+R-3.1.4).
 
 **Membership, permissions and tokens are never stored in the vault.** They live on the
 server. Otherwise an agent with write access could grant itself, or anyone else, access.
@@ -97,8 +99,8 @@ is the line text with tokens removed. Tags (`#tag`) and links (`[[...]]`) stay i
 | `@est(duration)` | estimate | `@est(30m)`, `@est(2h)` |
 | `@assign(handle)` | assignee in shared vaults, repeatable | `@assign(sam)` |
 | `@project(key)` | explicit project membership (see Projects) | `@project(website)` |
-| `@done(date)` | completion date, written on completion | `@done(2026-11-25)` |
-| `@cancelled(date)` | cancellation date | |
+| `@done(date)` | when it was completed: the app, CLI and MCP write the instant in UTC; a date alone (by hand, by an agent) reads as that day | `@done(2026-11-25T16:52Z)`, `@done(2026-11-25)` |
+| `@cancelled(date)` | when it was cancelled, as `@done` | `@cancelled(2026-11-25T16:52Z)` |
 | `@prev(id)` | previous instance of a recurring task | `@prev(t-3m9a)` |
 | `@id(id)` | stable task id | `@id(t-8f2k)` |
 
@@ -114,7 +116,7 @@ Unknown `@key(value)` tokens are preserved and indexed as custom fields, so they
   so they follow a change of zone, as in a calendar. A time with an offset
   (`2026-11-28T15:00+01:00`) is the same kind of instant and stays as written.
 - A time **without a zone** (`2026-11-28T15:00`, typed by hand or by an agent editing the file) is
-  floating wall-clock time, shown as written everywhere; `vault lint` notes it as information
+  floating wall-clock time, shown as written everywhere; `mimirbase lint` notes it as information
   (`floating-time`) and nothing rewrites it.
 - A recurring task's next instance keeps the local time of day of its times in the completer's
   zone, across changes to and from summer time (SPEC R-3.1.62, `docs/decisions/2026-11-27-task-times-are-stored-in-utc-and-shown-in-the-viewer-s-zone.md`).
@@ -151,8 +153,9 @@ rather than "from the due date" (`@every(2w!)`).
 
 On completion:
 
-1. The line is marked done: `- [x] Weekly sync @every(monday) @done(2026-11-24) @id(t-3m9a)`
-2. The next instance is inserted **directly above** it, with a new id and a `@prev` link:
+1. The line is marked done: `- [x] Weekly sync @every(monday) @done(2026-11-24T16:52Z) @id(t-3m9a)`
+2. The next instance is inserted **directly above** it, with a new id and a `@prev` link,
+   counted from the local day of the completion in the completer's zone:
    `- [ ] Weekly sync @due(2026-11-30) @every(monday) @prev(t-3m9a) @id(t-7xq2)`
 
 **Idempotency rule:** a done task with `@every` and no task anywhere in the vault
@@ -189,7 +192,7 @@ status: active        # active | paused | done | archived
 - **Elsewhere:** any other folder whose `index.md` has `type: project` (`clients/acme/`).
 - **Sub-projects:** a folder inside a project whose `index.md` has `type: project`. A task
   belongs to the nearest one, and parent projects roll up their children's tasks in their views.
-- **Not projects:** a note with `type: project` that is not a folder's `index.md` (`vault lint`
+- **Not projects:** a note with `type: project` that is not a folder's `index.md` (`mimirbase lint`
   reports it; `lint --fix` moves it to `projects/<Name>/index.md`), and notes directly in
   `projects/` (in no project; lint gives a hint) (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
 
@@ -243,6 +246,8 @@ way note renames rewrite links. `@project(...)` resolves only within its own vau
 | `[[Note#Heading]]` | a heading |
 | `[[@t-8f2k]]` | a task, by id |
 | `![[image.png]]` | an embed |
+| `[[Note title\|shown text]]` | a link that shows `shown text`; the target is before the first `\|` (also `[[Note#Heading\|text]]`, `[[@t-8f2k\|text]]`) |
+| `![[image.png\|alt text]]` | an embed with its alt text after `\|`; no size syntax: `![[image.png\|300]]` has the alt text `300` |
 | `[text](relative/path.md)` | a standard markdown link, also indexed |
 
 Backlinks are computed both ways: a note shows the tasks and notes linking to it, and a
@@ -250,7 +255,7 @@ task shows the notes linking to `[[@its-id]]`.
 
 ## Attachments
 
-Any file that is not a note (and not under `.vault/`) is an attachment: an image, a PDF, anything.
+Any file that is not a note (and not under `.mimirbase/`) is an attachment: an image, a PDF, anything.
 It stays a plain file in the vault, synced whole, and the note links to it:
 
 - `![[attachments/receipt.pdf]]` embeds it (the app shows images inline and PDFs as a preview
@@ -263,7 +268,7 @@ It stays a plain file in the vault, synced whole, and the note links to it:
   ` 2`, ` 3`, … before the extension, and a file with exactly the same bytes as one already there
   is reused. The inserted link is always the full path.
 - Deleting a note never deletes its files. Renaming a file rewrites the links to it, as renaming
-  a note does. `vault lint` lists files in the folder that nothing links to, as information only.
+  a note does. `mimirbase lint` lists files in the folder that nothing links to, as information only.
 - A task has no attachment syntax of its own: files linked from its line or the lines under it
   are its attachments.
 
@@ -277,12 +282,12 @@ vault, because it writes to files.
 
 ## AGENTS.md
 
-Generated on `vault init` and kept in the vault root. It is a short, agent-oriented
+Generated on `mimirbase init` and kept in the vault root. It is a short, agent-oriented
 summary of this spec: task syntax, the "don't remove `@id`" rule, recurrence behaviour,
-where to capture, and the `vault lint` command. Users may edit it, and the app never
+where to capture, and the `mimirbase lint` command. Users may edit it, and the app never
 overwrites it without asking.
 
 ## Validation
 
-`vault lint` reports: malformed tokens, invalid dates, duplicate ids, broken links, and
-recurring tasks missing their next instance; as information, attachments nothing links to. `vault lint --fix` writes canonical forms.
+`mimirbase lint` reports: malformed tokens, invalid dates, duplicate ids, broken links, and
+recurring tasks missing their next instance; as information, attachments nothing links to. `mimirbase lint --fix` writes canonical forms.

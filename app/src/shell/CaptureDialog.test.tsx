@@ -27,7 +27,8 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
     const marks = [...dialog.querySelectorAll("mark")].map((m) => m.textContent);
     expect(marks).toEqual(["tomorrow 3pm", "p1"]);
     // The preview names the vault, whose projects a `#Name` matches (R-3.7.15).
-    expect(core.previews.at(-1)).toEqual({ text: "Call Bob tomorrow 3pm p1 #work", ignored: [], locale: "en-US", vault: "v-personal" });
+    // With the date order the setting gives (null: follow the language; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+    expect(core.previews.at(-1)).toEqual({ text: "Call Bob tomorrow 3pm p1 #work", ignored: [], locale: "en-US", vault: "v-personal", dateOrder: null });
   });
 
   it("turns a chip back into text when clicked, and saves with that span ignored", async () => {
@@ -42,7 +43,8 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
     await waitFor(() => {
       expect(core.captured).toHaveLength(1);
     });
-    expect(core.captured[0]).toEqual({ vault: "v-personal", text: "Call Bob tomorrow 3pm p1", ignored: [{ start: 9, end: 21 }], locale: "en-US" });
+    // With the date order the setting gives (null: follow the language; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+    expect(core.captured[0]).toEqual({ vault: "v-personal", text: "Call Bob tomorrow 3pm p1", ignored: [{ start: 9, end: 21 }], locale: "en-US", date_order: null });
   });
 
   it("picks a note or project after >, and names the button for a target", async () => {

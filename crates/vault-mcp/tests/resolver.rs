@@ -1,4 +1,4 @@
-//! The per-request resolver path vaultd uses (R-3.3.48): a fake resolver with two vaults, one
+//! The per-request resolver path mimirbased uses (R-3.3.48): a fake resolver with two vaults, one
 //! read-only, driven through an in-process rmcp client.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
@@ -46,7 +46,7 @@ impl Resolver for Fake {
         if self.fail {
             return Err(ToolError::new(
                 "vault_not_initialised",
-                "this vault has no .vault/config.toml yet",
+                "this vault has no .mimirbase/config.toml yet",
             ));
         }
         Ok(Caller {

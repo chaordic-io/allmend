@@ -1,6 +1,7 @@
 # cargo-deny: licences, advisories, bans and sources (`make deny`).
 # The product is proprietary for now (docs/decisions/2026-11-25-proprietary-for-now-unsigned-builds-in-phase-1.md),
-# so only permissive licences are allowed in linked code. Add one only with a decision.
+# so only permissive licences are allowed in linked code. Add one only with a decision. The same
+# allow list governs the npm packages that ship (`make app-licences`, app/scripts/licences.ts).
 
 [graph]
 all-features = true

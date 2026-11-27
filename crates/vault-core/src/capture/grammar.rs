@@ -5,13 +5,39 @@
 
 use jiff::civil::Time;
 
-/// The order of day and month in a numeric date such as `28/11` or `11/28`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NumericDateOrder {
-    /// Day first: `28/11` is 28 November (en-GB).
-    DayMonth,
-    /// Month first: `11/28` is 28 November (en-US).
-    MonthDay,
+/// The order of day, month and year in a numeric date (`28/11/2026`, `11/28/2026`,
+/// `2026-11-28`): a locale's own (R-3.7.4), or the user's date format setting, which a capture
+/// request may pass to replace it (R-3.7.12). Serialised `dmy`, `mdy`, `ymd`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DateOrder {
+    /// Day, month, year: `28/11` and `28.11.2026` are 28 November (en-GB, de-DE).
+    Dmy,
+    /// Month, day, year: `11/28` is 28 November (en-US).
+    Mdy,
+    /// Year, month, day: `2026-11-28`; without a year, month then day (`11/28`).
+    Ymd,
+}
+
+impl DateOrder {
+    /// Every order, for tests and settings.
+    pub const ALL: [Self; 3] = [Self::Dmy, Self::Mdy, Self::Ymd];
+
+    /// Where the day, the month and the year stand among a numeric date's three parts.
+    #[must_use]
+    pub fn positions(self) -> (usize, usize, usize) {
+        match self {
+            Self::Dmy => (0, 1, 2),
+            Self::Mdy => (1, 0, 2),
+            Self::Ymd => (2, 1, 0),
+        }
+    }
+
+    /// Whether, without a year, the day comes before the month (`28/11`).
+    #[must_use]
+    pub fn day_first(self) -> bool {
+        matches!(self, Self::Dmy)
+    }
 }
 
 /// A calendar unit in "in 3 weeks" or "every 2 months": the format's own recurrence unit.
@@ -39,8 +65,12 @@ pub struct Grammar {
     pub(crate) ordinal_suffixes: Vec<String>,
     /// Number words ("a", "two"), for "in a week" and "every two weeks".
     pub(crate) numbers: Vec<(String, u32)>,
-    pub(crate) numeric_date_order: NumericDateOrder,
-    pub(crate) numeric_date_separator: char,
+    pub(crate) numeric_date_order: DateOrder,
+    /// The characters that may separate a numeric date's parts (one of them throughout). A
+    /// date without a year needs a two-digit part after `/` (`1/2` stays a fraction) or a
+    /// closing `.` after `.` (`3.4.`; `3.4` stays a number); after `-` it needs its year
+    /// (`10-12` stays a range) (R-3.7.4).
+    pub(crate) numeric_date_separators: Vec<char>,
     pub(crate) next: Vec<String>,
     pub(crate) week: Vec<String>,
     pub(crate) in_words: Vec<String>,
@@ -79,13 +109,13 @@ impl Grammar {
     /// The US English grammar: numeric dates are month first (`11/28`).
     #[must_use]
     pub fn en_us() -> Self {
-        Self::english(NumericDateOrder::MonthDay)
+        Self::english(DateOrder::Mdy)
     }
 
     /// The British English grammar: numeric dates are day first (`28/11`).
     #[must_use]
     pub fn en_gb() -> Self {
-        Self::english(NumericDateOrder::DayMonth)
+        Self::english(DateOrder::Dmy)
     }
 
     /// The grammar for a BCP 47 language tag (`en-US`, `en-GB`; case-insensitive), or `None` when
@@ -103,9 +133,25 @@ impl Grammar {
             .map(|(_, make)| make())
     }
 
+    /// This grammar with numeric dates read in `order`, the user's date format (R-3.7.12):
+    /// `/`, `.` and `-` then all separate a numeric date's parts, as date formats write them.
+    /// The words stay the locale's.
+    #[must_use]
+    pub fn with_date_order(mut self, order: DateOrder) -> Self {
+        self.numeric_date_order = order;
+        self.numeric_date_separators = vec!['/', '.', '-'];
+        self
+    }
+
+    /// The order this grammar reads numeric dates in.
+    #[must_use]
+    pub fn date_order(&self) -> DateOrder {
+        self.numeric_date_order
+    }
+
     /// The English words, shared by every English variant; the variants differ only in the data
     /// passed in.
-    fn english(numeric_date_order: NumericDateOrder) -> Self {
+    fn english(numeric_date_order: DateOrder) -> Self {
         Self {
             relative_days: vec![
                 RelativeDay {
@@ -169,7 +215,7 @@ impl Grammar {
             .map(|(w, n)| ((*w).to_owned(), *n))
             .collect(),
             numeric_date_order,
-            numeric_date_separator: '/',
+            numeric_date_separators: vec!['/'],
             next: words(&["next"]),
             week: words(&["week"]),
             in_words: words(&["in"]),

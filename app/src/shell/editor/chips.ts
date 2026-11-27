@@ -2,6 +2,7 @@ import type { IntlShape } from "react-intl";
 import type { Token } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { formatDateValue } from "../format";
+import type { DateFormat } from "../../i18n/dateFormat";
 
 type T = (key: MessageKey, values?: Record<string, string | number>) => string;
 
@@ -14,11 +15,11 @@ const DATE_CHIPS: Readonly<Record<string, MessageKey>> = {
 };
 
 /** The chip a token shows as in the editor (06 "Notes": tokens render as chips). */
-export function chipLabel(token: Token, intl: IntlShape, t: T): string {
+export function chipLabel(token: Token, intl: IntlShape, t: T, dateFormat: DateFormat = "language"): string {
   const value = token.value ?? "";
   const dateChip = DATE_CHIPS[token.key];
   if (dateChip !== undefined) {
-    return t(dateChip, { date: formatDateValue(intl, value) });
+    return t(dateChip, { date: formatDateValue(intl, value, dateFormat) });
   }
   switch (token.key) {
     case "p":

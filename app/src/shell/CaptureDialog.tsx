@@ -37,7 +37,7 @@ export function CaptureDialog({
   const state = useCaptureState(vault, initial, onDraft);
   const [error, setError] = useState<CoreError | null>(null);
   const [saving, setSaving] = useState(false);
-  const { text, ignored, preview, grammar } = state;
+  const { text, ignored, preview, grammar, dateOrder } = state;
 
   // Quick capture goes to the Inbox unless a note or project is named (`>` or `#`).
   const placed = (preview?.target ?? null) !== null || (preview?.project ?? null) !== null;
@@ -48,7 +48,7 @@ export function CaptureDialog({
     setSaving(true);
     try {
       // Where it went is the core's answer, not the last preview, which can lag what was typed.
-      const result = await core.capture({ vault: vault.id, text, ignored, locale: grammar });
+      const result = await core.capture({ vault: vault.id, text, ignored, locale: grammar, date_order: dateOrder });
       const made = result.created_project;
       onCaptured({ inbox: result.inbox, createdProject: made === null ? null : await createdProjectName(core, vault.id, made) });
       onClose();

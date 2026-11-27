@@ -2,12 +2,13 @@
 //! retries, note writes and edits against an expected rev, merging, history and undo. The
 //! typed layer under [`super::api`]'s requests; MCP and the CLI call it directly.
 
+use std::borrow::Cow;
 use std::sync::{Mutex, PoisonError};
 
 use jiff::tz::TimeZone;
 
 use super::Session;
-use crate::format::{Edit, EditError, ParsedNote, apply_edits};
+use crate::format::{Edit, EditError, ParsedNote, apply_edits, keep_line_endings};
 use crate::history::{Actor, ChangeFilter, ChangeId, ChangeRecord};
 use crate::ids::IdGen;
 use crate::merge::{ConflictInfo, MergeContext, SideInfo, merge3, undo3};
@@ -126,7 +127,11 @@ impl Session {
         let config = self.vault.config();
         let set = NoteSet::configured(notes, config.inbox.clone(), &config.projects);
         let mut id_gen = self.vault.id_gen();
-        Ok(op(&set, &mut **id_gen)?)
+        // Lines the operation adds take each note's line ending (R-3.1.4).
+        Ok(crate::ops::adopt_line_endings(
+            &set,
+            op(&set, &mut **id_gen)?,
+        ))
     }
 
     /// Runs an operation and writes its result as `actor` (R-3.10.4). With `expected`, the
@@ -274,7 +279,8 @@ impl Session {
     }
 
     /// Replaces a note's content (R-3.10.6). `expected` is the rev the content was made from
-    /// (`None`: the note must not exist). When the note has another rev, [`WriteMode::Strict`]
+    /// (`None`: the note must not exist). Content with LF line endings only keeps the note's own
+    /// CR or CRLF terminators on the lines it keeps or edits in place ([`keep_line_endings`]). When the note has another rev, [`WriteMode::Strict`]
     /// refuses with the current rev and content; [`WriteMode::Merge`] merges the edit onto the
     /// current text (a note removed meanwhile is written again), so no edit is lost (E13).
     ///
@@ -294,7 +300,10 @@ impl Session {
             let current_rev = current.as_ref().map(|c| c.hash);
             let (expect, text, merged) =
                 if current_rev.as_ref() == expected || mode == WriteMode::Strict {
-                    (expected.copied(), content.to_owned(), None)
+                    let kept = current.as_ref().map_or(Cow::Borrowed(content), |cur| {
+                        keep_line_endings(&cur.content, content)
+                    });
+                    (expected.copied(), kept.into_owned(), None)
                 } else {
                     match (expected, &current) {
                         (Some(e), Some(cur)) => {
@@ -305,9 +314,11 @@ impl Session {
                                 .map_err(VaultError::Fs)?
                                 .ok_or(SessionError::Conflict)?;
                             let base = String::from_utf8_lossy(&base).into_owned();
+                            // The edit keeps the line endings of the version it was made from,
+                            // so the merge sees only the lines it changed (R-3.1.4).
                             let m = merge3(
                                 &base,
-                                content,
+                                &keep_line_endings(&base, content),
                                 &cur.content,
                                 &self.merge_context(path, actor, true),
                             );

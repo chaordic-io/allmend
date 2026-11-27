@@ -2,8 +2,9 @@
 // E12): headings, tasks' checkboxes, tokens as chips (`@id` hidden), links, tags, code and
 // `query` blocks. Positions are converted from the core's UTF-8 bytes to the editor's UTF-16.
 import { OffsetMap } from "../../core/spans";
-import type { LinkRef, ParsedNote, Token } from "../../core/types";
+import type { InlineKind, LinkRef, ParsedNote, Token } from "../../core/types";
 import { fileNameOf, isFileTarget } from "../attachments/files";
+import { diagramSpecs } from "./diagramSpecs";
 
 export type DecoSpec =
   | { readonly type: "line"; readonly from: number; readonly cls: string }
@@ -11,11 +12,18 @@ export type DecoSpec =
   | { readonly type: "checkbox"; readonly from: number; readonly to: number; readonly checked: boolean; readonly task: number }
   | { readonly type: "chip"; readonly from: number; readonly to: number; readonly token: Token }
   | { readonly type: "hide"; readonly from: number; readonly to: number }
+  /**
+   * Syntax hidden off the cursor's lines: an inline style's delimiter (`**`, `` ` ``, R-3.6.49),
+   * and the brackets and target around a wiki link's text (`[[Note|` and `]]`, R-3.1.23).
+   */
+  | { readonly type: "delim"; readonly from: number; readonly to: number }
   /** A plain list item's marker, shown as a bullet. */
   | { readonly type: "bullet"; readonly from: number; readonly to: number }
   | { readonly type: "query"; readonly from: number; readonly to: number; readonly query: string }
   /** An embed of a file that is not a note: shown as the image or a card (R-3.6.36). */
-  | { readonly type: "embed"; readonly from: number; readonly to: number; readonly link: LinkRef; readonly alt: string };
+  | { readonly type: "embed"; readonly from: number; readonly to: number; readonly link: LinkRef; readonly alt: string }
+  /** A Mermaid block: drawn as the diagram off the cursor's lines (R-3.6.48). */
+  | { readonly type: "diagram"; readonly from: number; readonly to: number; readonly code: string };
 
 /** Where each line in `[from, to)` starts (UTF-16 offsets). Reads line breaks only. */
 function lineStarts(text: string, from: number, to: number): number[] {
@@ -23,6 +31,8 @@ function lineStarts(text: string, from: number, to: number): number[] {
   for (let i = text.indexOf("\n", from); i !== -1 && i + 1 < to; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
   return starts;
 }
+
+const STYLE_CLASSES: Readonly<Record<InlineKind, string>> = { strong: "cm-strong", emphasis: "cm-em", strikethrough: "cm-strike", code: "cm-inline-code" };
 
 /** Tokens the editor hides: the stable id is for agents and tools, not people (06 "Notes"). */
 const HIDDEN_TOKENS = new Set(["id"]);
@@ -50,6 +60,7 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     const end = text[to - 1] === "\n" ? to - 1 : to;
     specs.push({ type: "query", from, to: end, query: block.query });
   }
+  specs.push(...diagramSpecs(parsed.code_blocks, text, map));
   // Markers the live preview hides (06: syntax shows only on the line being edited).
   for (const heading of parsed.headings) {
     const { from, to } = map.range(heading.marker_span);
@@ -93,9 +104,25 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     const { from, to } = map.range(link.span);
     const ref = { kind: link.kind, syntax: link.syntax, target: link.target };
     specs.push({ type: "mark", from, to, cls: "cm-link", target: link.target, link: ref });
-    if (link.kind === "embed" && isFileTarget(link.target)) {
+    // `[[Note|text]]` shows its text, the target only on the cursor's line (R-3.1.23); an
+    // embed's text is its alt text instead.
+    if (link.syntax === "wiki" && link.kind !== "embed" && link.text_span !== undefined) {
+      const shown = map.range(link.text_span);
+      if (from < shown.from && shown.to < to) specs.push({ type: "delim", from, to: shown.from }, { type: "delim", from: shown.to, to });
+    }
+    // A remote image shows as a link to it, never loaded (R-3.6.36).
+    if ((link.kind === "embed" && isFileTarget(link.target)) || (link.kind === "external" && link.image === true)) {
       const text = link.text?.trim() ?? "";
       specs.push({ type: "embed", from, to, link: ref, alt: text === "" ? fileNameOf(link.target) : text });
+    }
+  }
+  // Inline styles (R-3.1.63): the text styled, the delimiters hidden like other markers.
+  for (const style of parsed.inline_styles ?? []) {
+    const { from, to } = map.range(style.span);
+    specs.push({ type: "mark", from, to, cls: STYLE_CLASSES[style.kind] });
+    for (const delimiter of [style.open_span, style.close_span]) {
+      const range = map.range(delimiter);
+      specs.push({ type: "delim", from: range.from, to: range.to });
     }
   }
   for (const tag of parsed.tags) {

@@ -11,7 +11,7 @@ describe("R-3.6.19: query widgets", () => {
       onToggleTask: () => undefined,
       chipLabel: () => "",
       checkboxLabel: () => "",
-      renderEmbed: () => () => undefined,
+      renderEmbed: () => () => undefined, renderDiagram: () => () => undefined,
       renderQuery: () => {
         next += 1;
         const id = next;
@@ -64,7 +64,7 @@ describe("R-3.6.19: links carry what the core needs to resolve them", () => {
   it("marks a link's element with its kind and syntax", () => {
     const parent = document.createElement("div");
     document.body.append(parent);
-    const hooks: LivePreviewHooks = { onToggleTask: () => undefined, chipLabel: () => "", checkboxLabel: () => "", renderQuery: () => () => undefined, renderEmbed: () => () => undefined };
+    const hooks: LivePreviewHooks = { onToggleTask: () => undefined, chipLabel: () => "", checkboxLabel: () => "", renderQuery: () => () => undefined, renderEmbed: () => () => undefined, renderDiagram: () => () => undefined };
     const spec = { type: "mark" as const, from: 7, to: 15, cls: "cm-link", target: "Plan", link: { kind: "note" as const, syntax: "wiki" as const, target: "Plan" } };
     const view = new EditorView({
       state: EditorState.create({ doc: "x\n\nSee [[Plan]] here", selection: EditorSelection.cursor(0), extensions: livePreview(hooks, [spec]) }),
@@ -82,7 +82,7 @@ describe("R-3.6.19: done tasks", () => {
   it("are struck through although the hidden list marker starts where the task's mark does", () => {
     const parent = document.createElement("div");
     document.body.append(parent);
-    const hooks: LivePreviewHooks = { onToggleTask: () => undefined, chipLabel: () => "", checkboxLabel: () => "", renderQuery: () => () => undefined, renderEmbed: () => () => undefined };
+    const hooks: LivePreviewHooks = { onToggleTask: () => undefined, chipLabel: () => "", checkboxLabel: () => "", renderQuery: () => () => undefined, renderEmbed: () => () => undefined, renderDiagram: () => () => undefined };
     const text = "a\n- [x] Ship it";
     const line = 2;
     const specs = [

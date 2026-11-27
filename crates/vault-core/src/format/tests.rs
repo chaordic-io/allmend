@@ -333,6 +333,18 @@ fn r_3_1_24_link_text_and_nesting() {
             ("%FF.md", Some("inv")),
         ]
     );
+    // An image with a URL is an external link marked as an image; nothing else is (R-3.1.24).
+    let n = parse("![remote](https://example.com/a.png) [page](https://example.com) ![[x.png]]\n");
+    let images: Vec<_> = n.links.iter().map(|l| (l.kind, l.image)).collect();
+    assert_eq!(
+        images,
+        [
+            (LinkKind::External, true),
+            (LinkKind::External, false),
+            (LinkKind::Embed, false)
+        ]
+    );
+    assert!(serde_json::to_string(&n.links[1]).is_ok_and(|j| !j.contains("image")));
     assert!(
         has_scheme("a+b.c-d:x") && !has_scheme("1a:x") && !has_scheme("a b:x") && !has_scheme("x")
     );
@@ -551,7 +563,7 @@ mod marker_props {
     use super::*;
     use proptest::prelude::*;
 
-    const LINES: [&str; 30] = [
+    const LINES: [&str; 34] = [
         "\u{feff}> é quote",
         "Zürich — café",
         "> 東京 > x",
@@ -582,6 +594,10 @@ mod marker_props {
         "",
         "- > quote in item",
         "#nospace",
+        "**bold** and *em* and _u_ and __s__",
+        "~~gone~~ ~one~ `code` ``two `ticks``",
+        "***both*** **open",
+        "- [ ] **task** ~~struck~~ [[~~x~~]] #t",
     ];
 
     fn note() -> impl Strategy<Value = String> {
@@ -654,6 +670,21 @@ mod marker_props {
                     }
                 }
             }
+            for st in &n.inline_styles {
+                prop_assert!(within(st.open_span, st.span) && within(st.close_span, st.span));
+                prop_assert!(st.open_span.end <= st.close_span.start, "{st:?} in {src:?}");
+                prop_assert_eq!(st.open_span.start, st.span.start);
+                prop_assert_eq!(st.close_span.end, st.span.end);
+                let open = &src[st.open_span.range()];
+                let close = &src[st.close_span.range()];
+                let ok = match st.kind {
+                    InlineKind::Strong => matches!(open, "**" | "__") && open == close,
+                    InlineKind::Emphasis => matches!(open, "*" | "_") && open == close,
+                    InlineKind::Strikethrough => open == "~~" && close == "~~",
+                    InlineKind::Code => !open.is_empty() && open.bytes().all(|b| b == b'`') && open == close,
+                };
+                prop_assert!(ok, "{st:?} in {src:?}");
+            }
             for w in n.quote_markers.windows(2) {
                 prop_assert!(w[0].start < w[1].start);
             }
@@ -664,6 +695,66 @@ mod marker_props {
             }
         }
     }
+}
+
+#[test]
+fn r_3_1_63_inline_styles() {
+    use InlineKind as K;
+    // R-3.1.63
+    let src = "# A **b** ~~c~~\n\n**s** *e* _u_ __t__ ***x*** ~~d~~ ~f~ `c` ``a`b``\n\n```\n**not**\n```\n";
+    let n = parse(src);
+    let text = |s: Span| &src[s.range()];
+    let got: Vec<(InlineKind, &str, &str)> = n
+        .inline_styles
+        .iter()
+        .map(|s| (s.kind, text(s.span), text(s.open_span)))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (K::Strong, "**b**", "**"),
+            (K::Strikethrough, "~~c~~", "~~"),
+            (K::Strong, "**s**", "**"),
+            (K::Emphasis, "*e*", "*"),
+            (K::Emphasis, "_u_", "_"),
+            (K::Strong, "__t__", "__"),
+            (K::Emphasis, "***x***", "*"),
+            (K::Strong, "**x**", "**"),
+            (K::Strikethrough, "~~d~~", "~~"),
+            (K::Code, "`c`", "`"),
+            (K::Code, "``a`b``", "``"),
+        ]
+    );
+    // The tildes stay in the heading's text, as before strikethrough was parsed.
+    assert_eq!(n.headings[0].text, "A b ~~c~~");
+    // An unclosed delimiter is no style; nothing in a code block is one.
+    assert_eq!(parse("**open and `tick\n").inline_styles, []);
+    let n = parse("- [ ] a @note(*x*) *y*\n");
+    let styled: Vec<&str> = n
+        .inline_styles
+        .iter()
+        .map(|s| &n.source()[s.span.range()])
+        .collect();
+    assert_eq!(styled, ["*y*"]);
+    // Left out of the JSON when there are none.
+    let json = serde_json::to_value(parse("plain\n")).unwrap();
+    assert!(json.get("inline_styles").is_none());
+    let json = serde_json::to_value(parse("*a*\n")).unwrap();
+    assert_eq!(
+        json["inline_styles"][0],
+        serde_json::json!({"kind": "emphasis", "span": {"start": 0, "end": 3}, "open_span": {"start": 0, "end": 1}, "close_span": {"start": 2, "end": 3}})
+    );
+}
+
+#[test]
+fn r_3_1_63_strikethrough_keeps_links_and_tags_as_they_were() {
+    // R-3.1.63, R-3.1.23: a link or tag written with tildes around or in it reads as before.
+    let n = parse("[[~~x~~]] ~~[[y]]~~ ~~#tag~~ ~#t2~ [~~a~~](b.md)\n");
+    let targets: Vec<&str> = n.links.iter().map(|l| l.target.as_str()).collect();
+    assert_eq!(targets, ["~~x~~", "y", "b.md"]);
+    assert_eq!(n.links[2].text.as_deref(), Some("~~a~~"));
+    // A `#` right after a tilde starts no tag (R-3.1.21), struck through or not.
+    assert!(n.tags.is_empty(), "{:?}", n.tags);
 }
 
 #[test]
@@ -702,5 +793,44 @@ fn r_3_1_25_crafted_bracket_and_backtick_runs_parse_in_linear_time() {
             "took {:?}",
             started.elapsed()
         );
+    }
+}
+
+mod link_text_props {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2000))]
+
+        /// R-3.1.23: in every wiki link the first `|` ends the target and the rest, trimmed, is
+        /// its text, whose span holds exactly that text; the parse changes nothing (R-3.1.25).
+        #[test]
+        fn r_3_1_23_link_text_after_the_bar(
+            embed in any::<bool>(),
+            target in "[a-zA-Zé0-9 ./-]{1,12}",
+            heading in proptest::option::of("[a-z ]{1,6}"),
+            text in "[a-zA-Zä0-9 |#@!.]{0,12}",
+            crlf in any::<bool>(),
+        ) {
+            prop_assume!(!target.trim().is_empty());
+            let open = if embed { "![[" } else { "[[" };
+            let heading_part = heading.as_ref().map_or(String::new(), |h| format!("#{h}"));
+            let eol = if crlf { "\r\n" } else { "\n" };
+            let src = format!("# N{eol}{eol}See {open}{target}{heading_part}|{text}]] end{eol}");
+            let n = parse(&src);
+            prop_assert_eq!(apply_edits(&src, &[]).unwrap(), src.clone());
+            prop_assert_eq!(n.links.len(), 1);
+            let l = &n.links[0];
+            prop_assert_eq!(l.target.as_str(), target.trim());
+            prop_assert_eq!(l.heading.as_deref(), heading.as_deref().map(str::trim));
+            let want = Some(text.trim()).filter(|t| !t.is_empty());
+            prop_assert_eq!(l.text.as_deref(), want);
+            match (l.text.as_deref(), l.text_span) {
+                (Some(t), Some(span)) => prop_assert_eq!(&src[span.range()], t),
+                (None, None) => {}
+                other => prop_assert!(false, "text and span disagree: {:?}", other),
+            }
+        }
     }
 }

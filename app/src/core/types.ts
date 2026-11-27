@@ -44,8 +44,13 @@ export interface Link {
   readonly syntax: LinkSyntax;
   readonly target: string;
   readonly heading: string | null;
+  /** The link text: a markdown link's, or what follows `|` in a wiki link (an embed's alt text), R-3.1.23. */
   readonly text: string | null;
   readonly span: Span;
+  /** Where a wiki link's text after `|` is (trimmed); left out for other links (R-3.1.23). */
+  readonly text_span?: Span;
+  /** An external link written as an image (`![alt](https://…)`); left out when false (R-3.1.24). */
+  readonly image?: boolean;
 }
 
 /** CONFIRMED (model `Token`): `@key(value)`, or `@key` with value null. */
@@ -129,6 +134,16 @@ export interface ListItem {
   readonly checkbox_span?: Span;
 }
 
+/** CONFIRMED (format `InlineKind`, R-3.1.63). */
+export type InlineKind = "strong" | "emphasis" | "strikethrough" | "code";
+/** CONFIRMED (format `InlineStyle`, R-3.1.63): a style with its delimiter runs. */
+export interface InlineStyle {
+  readonly kind: InlineKind;
+  readonly span: Span;
+  readonly open_span: Span;
+  readonly close_span: Span;
+}
+
 /** CONFIRMED (model `Frontmatter`, `FrontmatterKey`). */
 export interface Frontmatter {
   readonly span: Span;
@@ -152,6 +167,8 @@ export interface ParsedNote {
   readonly tags: readonly TagOccurrence[];
   /** Every blockquote `>` marker; left out when empty (R-3.1.58). */
   readonly quote_markers?: readonly Span[];
+  /** Every inline style, in order of their start; left out when empty (R-3.1.63). */
+  readonly inline_styles?: readonly InlineStyle[];
 }
 
 /** session::api `NoteDocument`: what `readNote` returns: the text, its hash and the core's parse of it. */
@@ -166,10 +183,15 @@ export interface NoteDocument {
 export type VaultScope = { readonly kind: "all" } | { readonly kind: "vault"; readonly vault: VaultId };
 
 /** session::api `VaultSummary` (the desktop shell reports a folder). */
+/** vault/config.rs `Weekday` as config.toml writes it (`week_start`, R-3.3.4). */
+export type WeekdayName = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+
 export interface VaultSummary {
   readonly id: VaultId;
   readonly name: string;
   readonly location: { readonly kind: "folder"; readonly path: string } | { readonly kind: "browser" };
+  /** The vault's `week_start` (R-3.3.4), which the date picker's grid starts its weeks on. */
+  readonly week_start: WeekdayName;
 }
 
 /** Where a task is, for ops that address it before it has an `@id`. */
@@ -205,7 +227,10 @@ export interface TaskRow {
   /** `@due` as written in the note (`2026-11-28T12:00Z`), or null. */
   readonly due_value: DateValueText | null;
   readonly start: PlainDate | null;
+  /** The day it was completed on the device's clock: a stamped instant on its local day, a date as written (R-3.1.46, R-3.1.62). */
   readonly done: PlainDate | null;
+  /** `HH:MM` when `@done` has a time: on the device's clock, or as written when floating. */
+  readonly done_time: string | null;
   readonly priority: 1 | 2 | 3 | 4 | null;
   readonly assignees: readonly string[];
   readonly project: { readonly key: string; readonly title: string } | null;
@@ -216,8 +241,10 @@ export interface TaskRow {
   readonly recurring: boolean;
   /** The `@every` rule as data the UI words per locale (R-3.6.13), or null. */
   readonly recurrence: Recurrence | null;
-  /** The `@cancelled` date, for a cancelled task. */
+  /** The `@cancelled` date, for a cancelled task, on the device's clock as `done`. */
   readonly cancelled: PlainDate | null;
+  /** `HH:MM` when `@cancelled` has a time, as `done_time`. */
+  readonly cancelled_time: string | null;
   /**
    * How the list is grouped (its query's `group:` line), or null when it is not (R-3.6.30);
    * `done` is a due-grouped list shown with the "Done" toggle: grouped by completion day (R-3.6.45).
@@ -427,7 +454,7 @@ export type Op =
   | { readonly kind: "create_project"; readonly name: string }
   /** `<folder>/<name>.md` with `# <name>` (`folder` "" is the root). */
   | { readonly kind: "create_note"; readonly folder: string; readonly name: string }
-  /** Writes `<path>/index.md` titled with the folder's name (an empty folder can't be stored or synced). */
+  /** Makes a real, empty folder (no file, no history change); `created` is its path (R-3.10.15). */
   | { readonly kind: "create_folder"; readonly path: string }
   /** Renames a note; links to it are rewritten (R-3.1.49). */
   | { readonly kind: "rename_note"; readonly path: NotePath; readonly to: NotePath }
@@ -531,7 +558,15 @@ export interface CaptureRequest {
   readonly locale: string;
   /** The list's defaults, when added from an "Add task" row. */
   readonly defaults?: CaptureDefaults | null;
+  /**
+   * The order numeric dates are typed in (Settings → Date format, R-3.6.25): `dmy`, `mdy` or
+   * `ymd`, read instead of the locale's order; absent or null: the locale's (R-3.7.12).
+   */
+  readonly date_order?: DateOrder | null;
 }
+
+/** The order of day, month and year in a numeric date (`27.11.2026` is `dmy`). */
+export type DateOrder = "dmy" | "mdy" | "ymd";
 
 export interface CaptureResult {
   readonly task: TaskRef;

@@ -4,7 +4,7 @@
 
 use super::ApiError;
 use super::api::{ChangeEntry, TaskQueryResult, TaskRow, VaultQueryError};
-use crate::index::order::{self, GroupOrder, OrderKeys};
+use crate::index::order::{self, CompletedAt, GroupOrder, OrderKeys};
 use crate::model::fold::fold;
 use crate::query::Group;
 
@@ -89,6 +89,20 @@ pub fn task_results(
     })
 }
 
+/// When a row's task was completed, as `Index::query` orders it: `@done`, else `@cancelled`,
+/// with its local time when it has one (R-3.1.62).
+fn completed_at(t: &TaskRow) -> Option<CompletedAt> {
+    let time = |hm: &Option<String>| {
+        hm.as_deref()
+            .and_then(|s| s.parse::<jiff::civil::Time>().ok())
+    };
+    match (t.done, t.cancelled) {
+        (Some(d), _) => Some((d, time(&t.done_time))),
+        (None, Some(c)) => Some((c, time(&t.cancelled_time))),
+        (None, None) => None,
+    }
+}
+
 /// A row's order keys, as `Index::query` computes them for its own rows.
 fn order_keys(t: &TaskRow, group: Option<Group>) -> OrderKeys<'_> {
     OrderKeys {
@@ -103,7 +117,7 @@ fn order_keys(t: &TaskRow, group: Option<Group>) -> OrderKeys<'_> {
         due: t.due,
         start: t.start,
         done: t.done,
-        completed: t.done.or(t.cancelled),
+        completed: completed_at(t),
         priority: t.priority,
         title: fold(&t.title),
         path: &t.path,
@@ -209,6 +223,8 @@ mod tests {
             tags: Vec::new(),
             due: due.map(|d| jiff::civil::date(2026, 11, 1 + i8::try_from(d % 28).unwrap())),
             due_time: None,
+            done_time: None,
+            cancelled_time: None,
             due_value: None,
             start: None,
             done: None,

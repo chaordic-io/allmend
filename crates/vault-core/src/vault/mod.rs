@@ -16,10 +16,10 @@ mod undo;
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
 mod watch;
 
-pub use case_rename::CASE_RENAME_RECORD;
+pub use case_rename::{CASE_RENAME_RECORD, FolderCaseRename};
 pub use config::{
     CONFIG_PATH, ConfigError, DEFAULT_DAILY_NOTE, DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_PROJECTS,
-    DEFAULT_TIMEZONE, KNOWN_KEYS, VaultConfig,
+    DEFAULT_TIMEZONE, KNOWN_KEYS, VaultConfig, weekday_name,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use env::SystemClock;
@@ -63,11 +63,11 @@ pub enum VaultError {
     /// A path is not portable.
     #[error(transparent)]
     Path(#[from] PathError),
-    /// `init` found an existing `.vault/config.toml`.
-    #[error("this folder is already a vault (`.vault/config.toml` exists)")]
+    /// `init` found an existing `.mimirbase/config.toml`.
+    #[error("this folder is already a vault (`.mimirbase/config.toml` exists)")]
     AlreadyInitialised,
-    /// `open` found no `.vault/config.toml`.
-    #[error("this folder is not a vault (no `.vault/config.toml`); run `vault init`")]
+    /// `open` found no `.mimirbase/config.toml`.
+    #[error("this folder is not a vault (no `.mimirbase/config.toml`); run `mimirbase init`")]
     NotInitialised,
     /// A note is not valid UTF-8.
     #[error("`{0}` is not valid UTF-8 text")]
@@ -84,16 +84,29 @@ pub enum VaultError {
     /// A blob a record refers to is missing (removed by hand, or the log was edited).
     #[error("history has no content for `{0}`")]
     MissingBlob(ContentHash),
-    /// Writes under `.vault/local/` go through history and caches, not the vault write path.
-    #[error("`{0}` is under `.vault/local/`, which the vault does not write through this path")]
+    /// Writes under `.mimirbase/local/` go through history and caches, not the vault write path.
+    #[error("`{0}` is under `.mimirbase/local/`, which the vault does not write through this path")]
     LocalPath(VaultPath),
-    /// A rename that changes only the letter case of a folder, on storage that folds case
-    /// (R-3.10.16), where the folder keeps its spelling.
+    /// A move into another letter-case spelling of a folder, on storage that folds case
+    /// (R-3.10.16), where the folder keeps its spelling while it holds a file.
     #[error(
-        "`{from}` and `{to}` differ only in letter case, which this storage ignores for folders; \
-         rename the folder to another name first, then to `{to}`"
+        "`{from}` and `{to}` differ only in letter case, and this storage keeps a folder's \
+         spelling while anything is in it; rename the folder itself, with all it holds"
     )]
     FolderCaseOnly {
+        /// The folder as it is.
+        from: VaultPath,
+        /// The spelling asked for.
+        to: VaultPath,
+    },
+    /// A folder renamed only in letter case, on storage that folds case (R-3.10.16), that kept
+    /// its old spelling after every file it lists moved: something the listing leaves out (a
+    /// temporary file, a file with an unusable name) still holds it. Every file was moved back.
+    #[error(
+        "`{from}` kept its spelling because it holds something the vault does not list (such as \
+         a temporary or unreadable file); remove that, then rename it to `{to}` again"
+    )]
+    FolderCaseKept {
         /// The folder as it is.
         from: VaultPath,
         /// The spelling asked for.
@@ -215,6 +228,9 @@ struct Inner {
     id_gen: Mutex<Box<dyn IdGen + Send>>,
     /// Why the history compaction the open ran failed ([`Vault::compaction_error`]).
     compaction_error: std::sync::OnceLock<VaultError>,
+    /// Why putting back what a stopped case-only rename left at the open failed
+    /// ([`Vault::case_rename_error`]).
+    case_rename_error: std::sync::OnceLock<VaultError>,
 }
 
 /// An open vault. Cheap to clone; clones share the storage, history and environment.
@@ -250,7 +266,7 @@ fn config_path() -> VaultPath {
 }
 
 impl Vault {
-    /// Creates a vault (R-3.3.3): `.vault/config.toml`, `AGENTS.md`, the inbox and the default
+    /// Creates a vault (R-3.3.3): `.mimirbase/config.toml`, `AGENTS.md`, the inbox and the default
     /// views. Files that already exist are left as they are; each new file is a change by
     /// `actor` in history.
     ///
@@ -285,7 +301,7 @@ impl Vault {
         Ok(vault)
     }
 
-    /// Opens an existing vault: reads `.vault/config.toml` (R-3.3.4).
+    /// Opens an existing vault: reads `.mimirbase/config.toml` (R-3.3.4).
     ///
     /// # Errors
     /// [`VaultError::NotInitialised`], an unreadable config, storage errors.
@@ -302,7 +318,7 @@ impl Vault {
     }
 
     /// [`Vault::open`] without the history compaction it runs when due: for a caller that
-    /// compacts at once itself and reports what it did (`vault history compact`, R-3.3.60).
+    /// compacts at once itself and reports what it did (`mimirbase history compact`, R-3.3.60).
     ///
     /// # Errors
     /// As [`Vault::open`].
@@ -311,10 +327,23 @@ impl Vault {
         let text = to_text(&path, fs.read(&path)?)?.ok_or(VaultError::NotInitialised)?;
         let config = VaultConfig::parse(&text)?;
         let vault = Self::from_parts(fs, config, env);
-        // A case-only rename that stopped between its two steps left a note under a temporary
-        // name; it is put back before anything reads the vault (R-3.3.5).
-        vault.recover_case_rename()?;
+        // A case-only rename that stopped between its two steps left files under temporary
+        // names; they are put back before anything reads the vault (R-3.3.5). A failure
+        // (read-only storage, a permission problem) never stops the vault opening: the files
+        // stay under their temporary names, the record stays for the next open to try again,
+        // and the failure is kept for the caller to report ([`Vault::case_rename_error`], E9).
+        if let Err(e) = vault.recover_case_rename() {
+            let _ = vault.inner.case_rename_error.set(e);
+        }
         Ok(vault)
+    }
+
+    /// Why putting back the files a stopped case-only rename left under temporary names failed
+    /// at the open, if it did (R-3.3.5). The vault opened anyway and the next open tries again;
+    /// the caller reports it (a warning in its log, E9), as nothing else does.
+    #[must_use]
+    pub fn case_rename_error(&self) -> Option<&VaultError> {
+        self.inner.case_rename_error.get()
     }
 
     /// Why the history compaction [`Vault::open`] ran failed, if it did (R-3.3.12). The vault
@@ -322,6 +351,23 @@ impl Vault {
     #[must_use]
     pub fn compaction_error(&self) -> Option<&VaultError> {
         self.inner.compaction_error.get()
+    }
+
+    /// What went wrong while the vault opened without stopping the open: a failed history
+    /// compaction (R-3.3.12) and a failed case-rename recovery (R-3.3.5), each as the one warning
+    /// every shell (CLI, desktop, server) logs for it (E9). The one place these messages are
+    /// worded, so the shells' logs agree and a new open-time failure reaches all of them.
+    #[must_use]
+    pub fn open_warnings(&self) -> Vec<String> {
+        let compaction = self
+            .compaction_error()
+            .map(|e| format!("history compaction failed, history was left as it was: {e}"));
+        let case_rename = self.case_rename_error().map(|e| {
+            format!(
+                "case-only rename recovery failed; files keep temporary names until the next open: {e}"
+            )
+        });
+        compaction.into_iter().chain(case_rename).collect()
     }
 
     /// Compacts history if it is due ([`History::compact_if_due`] with the default retention,
@@ -346,6 +392,7 @@ impl Vault {
                 clock: env.clock,
                 id_gen: Mutex::new(env.id_gen),
                 compaction_error: std::sync::OnceLock::new(),
+                case_rename_error: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -426,7 +473,7 @@ impl Vault {
     /// returns [`WriteOutcome::Conflict`] with the current content and writes nothing.
     ///
     /// # Errors
-    /// Edits that do not fit, a path under `.vault/local/`, storage errors.
+    /// Edits that do not fit, a path under `.mimirbase/local/`, storage errors.
     pub fn write(
         &self,
         path: &VaultPath,
@@ -776,7 +823,7 @@ impl Vault {
 
     /// Records a change made outside the vault (R-3.3.13): if the file's content differs from
     /// history's newest record of it, appends a change by `actor` (normally
-    /// [`Actor::External`]; `vault watch --as …` passes its own). Writes made through any
+    /// [`Actor::External`]; `mimirbase watch --as …` passes its own). Writes made through any
     /// vault, in any process, are in history already and are not recorded again.
     ///
     /// # Errors
@@ -794,7 +841,7 @@ impl Vault {
             let current = match self.inner.fs.read(path) {
                 Err(FsError::Symlink(_)) => return Ok(None),
                 // A folder stands there now (a watcher reported the path as gone, and something
-                // made a folder of that name since, as history's own appends do for `.vault/`
+                // made a folder of that name since, as history's own appends do for `.mimirbase/`
                 // after the vault folder was removed): no file, so a file history knew there is
                 // recorded as removed; the folder's files are recorded by their own paths.
                 Err(FsError::Io {
@@ -828,9 +875,9 @@ impl Vault {
 }
 
 /// Whether the watcher and [`Vault::reconcile`] leave a path out of history (R-3.3.13):
-/// `.vault/local/`, temporary files, names ending in `~` (editor backups) and anything inside a
+/// `.mimirbase/local/`, temporary files, names ending in `~` (editor backups) and anything inside a
 /// hidden folder or named with a leading dot (`.git/`, `.DS_Store`, editor swap files), except
-/// under `.vault/`.
+/// under `.mimirbase/`.
 #[must_use]
 pub fn is_watch_ignored(path: &str) -> bool {
     if is_unlisted(path) || path.ends_with('~') {
@@ -838,7 +885,7 @@ pub fn is_watch_ignored(path: &str) -> bool {
     }
     let mut segments = path.split('/');
     let first = segments.next().unwrap_or_default();
-    if first == ".vault" {
+    if first == ".mimirbase" {
         return segments.any(|s| s.starts_with('.'));
     }
     first.starts_with('.') || segments.any(|s| s.starts_with('.'))

@@ -1,5 +1,6 @@
 # The gate: `make check` must pass before any work is called done (CLAUDE.md).
-# Rust: fmt, clippy, coverage floors, cargo-deny. App: tsc, ESLint, Vitest with coverage, npm audit. Both: jscpd.
+# Rust: fmt, clippy, coverage floors, cargo-deny. App: tsc, ESLint, Vitest with coverage, npm audit,
+# npm licences. Both: jscpd.
 
 # Pinned to the plugin version so local runs and CI agree (E6): the source by the commit the
 # v$(DISCIPLINE_VERSION) tag points to (a tag can move), and its Python dependencies resolved as
@@ -16,15 +17,15 @@ JSCPD := app/node_modules/.bin/jscpd
 APP_DEPS := app/node_modules/.package-lock.json
 # Line coverage floors; raise them, never lower them to let a change through.
 COVERAGE_MIN := 90
-# The Tauri shell (vault-app): main/run, the native folder dialog and X11 hotkey registration need a real
+# The Tauri shell (crate vault-app, binary mimirbase-app): main/run, the native folder dialog and X11 hotkey registration need a real
 # display and are covered by the desktop end-to-end suite, not unit tests. Ratchet: 67% on 2026-11-25.
 COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: image smoke bundles portability check lint fmt-check clippy test coverage deny dup discipline-check app-lint app-test app-audit app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+.PHONY: image smoke bundles portability check lint fmt-check clippy test coverage deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
 
-check: lint coverage portability deny dup discipline-check app-test app-audit wasm-js-test
+check: lint coverage portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
 
 # The fixer's quick check: formatting and clippy with warnings as errors.
 lint: fmt-check clippy app-lint
@@ -80,6 +81,11 @@ app-test: $(APP_DEPS) wasm
 app-audit: $(APP_DEPS)
 	cd app && npm audit --omit=dev
 
+# Licences of what ships on the npm side, against deny.toml's allow list (cargo-deny sees only
+# Cargo; E6). Exceptions, each pinned to a version with its reason, are in app/scripts/licences.ts.
+app-licences:
+	cd app && node scripts/licences.ts ../deny.toml package-lock.json ../crates/vault-wasm/js/package-lock.json
+
 # The production web build and the desktop binary (unbundled; packaging comes with releases).
 app-build: $(APP_DEPS) wasm
 	cd app && npx tauri build --no-bundle
@@ -106,18 +112,18 @@ app-e2e-web: $(APP_DEPS) wasm
 
 # --- Packaging and slow suites (not part of `check`; the main session runs them) -----------------
 
-VAULTD_IMAGE ?= vaultd:local
+MIMIRBASED_IMAGE ?= mimirbased:local
 
-# The vaultd container image (deploy/vaultd/Dockerfile). The build context is only the files git
+# The mimirbased container image (deploy/mimirbased/Dockerfile). The build context is only the files git
 # knows about (tracked or not ignored), so target/ and node_modules/ never reach the builder.
 image:
 	git ls-files -z -co --exclude-standard | tar --null -T - --ignore-failed-read -cf - 2>/dev/null \
-	  | docker build -f deploy/vaultd/Dockerfile -t $(VAULTD_IMAGE) -
+	  | docker build -f deploy/mimirbased/Dockerfile -t $(MIMIRBASED_IMAGE) -
 
 # The self-hosting smoke test: the image, deploy/compose.yml, and the critical path through the
 # HTTP API (deploy/smoke.sh). Leaves nothing running.
 smoke: image
-	deploy/smoke.sh $(VAULTD_IMAGE)
+	deploy/smoke.sh $(MIMIRBASED_IMAGE)
 
 # The desktop bundles for Linux (deb, rpm, AppImage), unsigned, into target/release/bundle/.
 # APPIMAGE_EXTRACT_AND_RUN lets linuxdeploy run without FUSE (containers, CI).

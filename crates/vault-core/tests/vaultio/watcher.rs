@@ -146,18 +146,18 @@ fn r_3_3_13_vault_local_and_hidden_folders_are_ignored() {
     // R-3.3.13
     let (dir, vault) = native_vault();
     let watcher = start(&vault, dir.path(), Actor::External);
-    fs::write(dir.path().join(".vault/local/index.cache"), "cache").unwrap();
+    fs::write(dir.path().join(".mimirbase/local/index.cache"), "cache").unwrap();
     fs::create_dir_all(dir.path().join(".git/objects")).unwrap();
     fs::write(dir.path().join(".git/objects/ab"), "obj").unwrap();
     assert_eq!(changed(&settle(&watcher, QUIET, LIMIT)), Vec::new());
-    // `.vault/config.toml` is watched.
-    let config = dir.path().join(".vault/config.toml");
+    // `.mimirbase/config.toml` is watched.
+    let config = dir.path().join(".mimirbase/config.toml");
     let text = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("{text}extra = 1\n")).unwrap();
     assert_eq!(
         changed(&settle(&watcher, QUIET, LIMIT)),
         [(
-            ".vault/config.toml".to_owned(),
+            ".mimirbase/config.toml".to_owned(),
             ChangeOp::Modify,
             Actor::External
         )]

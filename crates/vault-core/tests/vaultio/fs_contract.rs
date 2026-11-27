@@ -47,6 +47,9 @@ contract!(
     r_3_3_1_remove,
     r_3_3_1_list_skips_local_and_temp,
     r_3_3_1_file_and_folder_clash,
+    r_3_3_1_empty_folders_are_made_listed_and_removed,
+    r_3_3_1_a_folder_the_vault_empties_is_removed,
+    r_3_10_14_shown_empty_folders_leave_hidden_ones_out,
     r_3_3_7_swap_compares_then_replaces,
     r_3_3_7_lock_serialises_threads,
 );
@@ -74,7 +77,7 @@ fn r_3_3_1_read_write_and_folders(fs: &Arc<dyn Fs>) {
 
 fn r_3_3_1_read_from_and_append(fs: &Arc<dyn Fs>) {
     // R-3.3.1, R-3.3.9
-    let log = p(".vault/local/history/log.jsonl");
+    let log = p(".mimirbase/local/history/log.jsonl");
     assert_eq!(fs.read_from(&log, 0).unwrap(), None);
     fs.append(&log, b"abc\n").unwrap();
     fs.append(&log, b"def\n").unwrap();
@@ -119,9 +122,9 @@ fn r_3_3_1_list_skips_local_and_temp(fs: &Arc<dyn Fs>) {
         "z.md",
         "a/b.md",
         "a/a.md",
-        ".vault/config.toml",
-        ".vault/local/index.cache",
-        "a/.vault-tmp-1-1",
+        ".mimirbase/config.toml",
+        ".mimirbase/local/index.cache",
+        "a/.mimirbase-tmp-1-1",
         "Ä.md",
     ] {
         fs.write_atomic(&p(path), b"x").unwrap();
@@ -134,7 +137,7 @@ fn r_3_3_1_list_skips_local_and_temp(fs: &Arc<dyn Fs>) {
         .collect();
     assert_eq!(
         files,
-        [".vault/config.toml", "a/a.md", "a/b.md", "z.md", "Ä.md"]
+        [".mimirbase/config.toml", "a/a.md", "a/b.md", "z.md", "Ä.md"]
     );
     assert_eq!(listing.skipped, Vec::new());
 }
@@ -170,6 +173,111 @@ fn r_3_3_1_file_and_folder_clash(fs: &Arc<dyn Fs>) {
     );
     let e = fs.read(&p("a")).unwrap_err();
     assert!(e.to_string().contains('a'));
+}
+
+fn empties(fs: &Arc<dyn Fs>) -> Vec<String> {
+    fs.empty_folders()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().to_owned())
+        .collect()
+}
+
+fn r_3_3_1_empty_folders_are_made_listed_and_removed(fs: &Arc<dyn Fs>) {
+    // R-3.3.1, R-3.10.15: "New folder" makes a real, empty folder (product owner, 2026-11-27).
+    use std::io::ErrorKind::{DirectoryNotEmpty, IsADirectory};
+    assert_eq!(empties(fs), Vec::<String>::new());
+    fs.create_folder(&p("a/b")).unwrap();
+    fs.create_folder(&p("a/b")).unwrap(); // one that exists is kept
+    fs.create_folder(&p(".mimirbase/local/x")).unwrap();
+    // Both are empty at every depth; a listing of files has neither.
+    assert_eq!(empties(fs), ["a", "a/b"]);
+    assert_eq!(fs.list().unwrap().files, Vec::new());
+    assert!(!fs.exists(&p("a/b")).unwrap());
+    // A folder is not a file.
+    assert!(matches!(
+        fs.write_atomic(&p("a/b"), b"x"),
+        Err(FsError::Io {
+            kind: IsADirectory,
+            ..
+        })
+    ));
+    // Writing a file into it makes it, and its parent, hold one.
+    fs.write_atomic(&p("a/n.md"), b"x").unwrap();
+    assert_eq!(empties(fs), ["a/b"]);
+    // A file stands where the folder would be, or above it.
+    assert!(fs.create_folder(&p("a/n.md")).is_err());
+    assert!(fs.create_folder(&p("a/n.md/c")).is_err());
+    // Only an empty folder is removed, and only it.
+    assert!(matches!(
+        fs.remove_folder(&p("a")),
+        Err(FsError::Io {
+            kind: DirectoryNotEmpty,
+            ..
+        })
+    ));
+    fs.remove_folder(&p("a/b")).unwrap();
+    assert_eq!(empties(fs), Vec::<String>::new());
+    assert_eq!(
+        fs.remove_folder(&p("a/b")).unwrap_err(),
+        FsError::NotFound(p("a/b"))
+    );
+    assert_eq!(fs.read(&p("a/n.md")).unwrap().unwrap(), b"x");
+    // A folder made where files are kept already is kept as it is.
+    fs.create_folder(&p("a")).unwrap();
+    assert_eq!(fs.read(&p("a/n.md")).unwrap().unwrap(), b"x");
+}
+
+fn r_3_3_1_a_folder_the_vault_empties_is_removed(fs: &Arc<dyn Fs>) {
+    // R-3.3.1, R-3.3.5: a folder made empty stays until it is removed; one the vault empties
+    // (its last file moved or deleted) goes, with every parent it leaves empty.
+    fs.create_folder(&p("kept")).unwrap();
+    fs.create_folder(&p("p/made")).unwrap();
+    fs.write_atomic(&p("p/made/a.md"), b"a").unwrap();
+    fs.write_atomic(&p("q/r/b.md"), b"b").unwrap();
+    fs.write_atomic(&p("s/c.md"), b"c").unwrap();
+    fs.write_atomic(&p("t/d.md"), b"d").unwrap();
+    fs.create_folder(&p("t/e")).unwrap();
+    fs.rename(&p("p/made/a.md"), &p("a.md")).unwrap();
+    fs.remove(&p("q/r/b.md")).unwrap();
+    let c = Some(h("c"));
+    assert!(matches!(
+        fs.swap(&p("s/c.md"), c.as_ref(), None).unwrap(),
+        SwapOutcome::Swapped { .. }
+    ));
+    // `t` still holds its empty folder, so only the file goes.
+    fs.remove(&p("t/d.md")).unwrap();
+    assert_eq!(empties(fs), ["kept", "t", "t/e"]);
+}
+
+fn r_3_10_14_shown_empty_folders_leave_hidden_ones_out(fs: &Arc<dyn Fs>) {
+    // R-3.10.14: the notes tree never shows a hidden folder, so the empty folders it reads are
+    // the full list without them; a hidden folder still decides whether its parent holds a file.
+    fs.write_atomic(&p(".git/HEAD"), b"x").unwrap();
+    fs.create_folder(&p(".git/refs/tags")).unwrap();
+    fs.create_folder(&p(".empty")).unwrap();
+    fs.create_folder(&p("w/.x/y")).unwrap();
+    fs.write_atomic(&p("v/.obsidian/a.json"), b"{}").unwrap();
+    fs.create_folder(&p("v/e")).unwrap();
+    assert_eq!(
+        empties(fs),
+        [
+            ".empty",
+            ".git/refs",
+            ".git/refs/tags",
+            "v/e",
+            "w",
+            "w/.x",
+            "w/.x/y"
+        ]
+    );
+    let shown: Vec<String> = fs
+        .shown_empty_folders()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().to_owned())
+        .collect();
+    assert_eq!(shown, ["v/e", "w"]);
 }
 
 fn r_3_3_7_swap_compares_then_replaces(fs: &Arc<dyn Fs>) {

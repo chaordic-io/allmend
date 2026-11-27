@@ -19,11 +19,11 @@ use crate::paths::{PathError, VaultPath};
 
 use super::hash::ContentHash;
 
-/// The folder under `.vault/` that is never synced, listed or watched (R-3.3.1).
-pub const LOCAL_DIR: &str = ".vault/local";
+/// The folder under `.mimirbase/` that is never synced, listed or watched (R-3.3.1).
+pub const LOCAL_DIR: &str = ".mimirbase/local";
 
 /// The marker in the names of the temporary files atomic writes use (R-3.3.2).
-pub const TEMP_MARKER: &str = ".vault-tmp-";
+pub const TEMP_MARKER: &str = ".mimirbase-tmp-";
 
 /// Why a storage operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -50,6 +50,10 @@ pub enum FsError {
     /// writes by path refuse it, as the listing skips it.
     #[error("`{0}` goes through a symbolic link, which the vault does not follow")]
     Symlink(VaultPath),
+    /// The storage keeps files only, so it cannot hold an empty folder (the server's store,
+    /// R-3.3.1): a folder there exists while it holds a file.
+    #[error("`{0}` cannot be created empty here: this storage keeps files, not empty folders")]
+    NoEmptyFolders(VaultPath),
 }
 
 impl FsError {
@@ -155,8 +159,11 @@ impl Stamp {
 /// - `swap` compares and replaces in one step with respect to other callers of the same storage,
 ///   and, as far as the platform allows, with respect to other programs (R-3.3.7);
 /// - `with_lock` serialises every process and thread that uses the same vault;
-/// - `list` walks the whole vault except `.vault/local/` and temporary files, and reports names
-///   it cannot use.
+/// - `list` walks the whole vault except `.mimirbase/local/` and temporary files, and reports names
+///   it cannot use;
+/// - a folder made by `create_folder` stays, empty, until `remove_folder` removes it or a
+///   `remove`, `rename` or `swap` takes the last file out of it: a folder the vault empties is
+///   removed with every parent that it leaves empty (R-3.3.1).
 pub trait Fs: Send + Sync {
     /// The file's content, or `None` if it does not exist.
     ///
@@ -242,11 +249,56 @@ pub trait Fs: Send + Sync {
         Ok(None)
     }
 
-    /// Every file, recursively, except `.vault/local/` and temporary files (R-3.3.1).
+    /// Every file, recursively, except `.mimirbase/local/` and temporary files (R-3.3.1).
     ///
     /// # Errors
     /// Storage errors.
     fn list(&self) -> Result<Listing, FsError>;
+
+    /// Creates the folder `path` and every missing parent, empty (R-3.3.1). A folder that exists
+    /// is kept as it is. The default refuses: a storage that keeps files only has no empty
+    /// folders.
+    ///
+    /// # Errors
+    /// [`FsError::NoEmptyFolders`] where the storage cannot hold one; a file at `path` or at one
+    /// of its parents (`AlreadyExists`, `NotADirectory`); storage errors.
+    fn create_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        Err(FsError::NoEmptyFolders(path.clone()))
+    }
+
+    /// Removes the folder `path` if it holds nothing (no file, no folder); its parents are kept.
+    ///
+    /// # Errors
+    /// [`FsError::NotFound`] when there is no such folder; a folder that is not empty
+    /// (`DirectoryNotEmpty`); storage errors.
+    fn remove_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        Err(FsError::NotFound(path.clone()))
+    }
+
+    /// Every folder that holds no file at any depth (only empty folders, or nothing), in path
+    /// order, except under `.mimirbase/local/` (R-3.3.1). Folders with names the listing would skip
+    /// are left out. The default has none.
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn empty_folders(&self) -> Result<Vec<VaultPath>, FsError> {
+        Ok(Vec::new())
+    }
+
+    /// [`Fs::empty_folders`] without the hidden ones (a segment starting with `.`), which no
+    /// tree shows (R-3.10.14): what the notes tree reads on every change. A storage may answer
+    /// it without listing what hidden folders hold (`.git/` can hold thousands of folders); the
+    /// default filters the full list.
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn shown_empty_folders(&self) -> Result<Vec<VaultPath>, FsError> {
+        Ok(self
+            .empty_folders()?
+            .into_iter()
+            .filter(|f| !f.segments().any(|s| s.starts_with('.')))
+            .collect())
+    }
 
     /// Compare-and-swap: if the file's hash is `expected` (`None`: the file must not exist),
     /// replace its content with `new` (`None`: remove it); otherwise write nothing (R-3.3.7).
@@ -268,13 +320,13 @@ pub trait Fs: Send + Sync {
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError>;
 }
 
-/// Whether a path is under `.vault/local/` (R-3.3.1), ignoring letter case and Unicode
+/// Whether a path is under `.mimirbase/local/` (R-3.3.1), ignoring letter case and Unicode
 /// normalisation as the case key does: on a case-insensitive filesystem (macOS, Windows)
-/// `.vault/Local/x` is the same folder, so it is never synced or written as a vault file.
+/// `.mimirbase/Local/x` is the same folder, so it is never synced or written as a vault file.
 #[must_use]
 pub fn is_local(path: &str) -> bool {
     use unicode_normalization::UnicodeNormalization as _;
-    // Only the first segments matter: `.vault/local/` is 13 characters.
+    // Only the first segments matter: `.mimirbase/local/` is 13 characters.
     let head: String = path
         .chars()
         .take(LOCAL_DIR.len() + 1)
@@ -282,7 +334,7 @@ pub fn is_local(path: &str) -> bool {
         .collect::<String>()
         .nfc()
         .collect();
-    head == LOCAL_DIR || head.starts_with(".vault/local/")
+    head == LOCAL_DIR || head.starts_with(".mimirbase/local/")
 }
 
 /// Whether a file name is one of the temporary files atomic writes use (R-3.3.2).
@@ -291,7 +343,7 @@ pub fn is_temp_name(name: &str) -> bool {
     name.contains(TEMP_MARKER)
 }
 
-/// Whether a listing leaves `path` out silently: `.vault/local/` and temporary files (R-3.3.1).
+/// Whether a listing leaves `path` out silently: `.mimirbase/local/` and temporary files (R-3.3.1).
 #[must_use]
 pub fn is_unlisted(path: &str) -> bool {
     is_local(path) || path.rsplit('/').next().is_some_and(is_temp_name)
@@ -305,16 +357,16 @@ mod tests {
     #[test]
     fn r_3_3_1_unlisted_paths() {
         // R-3.3.1
-        assert!(is_local(".vault/local"));
-        assert!(is_local(".vault/local/history/log.jsonl"));
-        assert!(!is_local(".vault/config.toml"));
-        assert!(!is_local(".vault/localx"));
-        // A case-insensitive filesystem holds these in the real `.vault/local/`.
-        assert!(is_local(".vault/Local/history/blobs/x"));
-        assert!(is_local(".VAULT/LOCAL"));
-        assert!(is_local(".Vault/local/sync/state.json"));
-        assert!(!is_local(".vault/Localx/y"));
-        assert!(is_unlisted("a/.x.md.vault-tmp-1"));
+        assert!(is_local(".mimirbase/local"));
+        assert!(is_local(".mimirbase/local/history/log.jsonl"));
+        assert!(!is_local(".mimirbase/config.toml"));
+        assert!(!is_local(".mimirbase/localx"));
+        // A case-insensitive filesystem holds these in the real `.mimirbase/local/`.
+        assert!(is_local(".mimirbase/Local/history/blobs/x"));
+        assert!(is_local(".MIMIRBASE/LOCAL"));
+        assert!(is_local(".Mimirbase/local/sync/state.json"));
+        assert!(!is_local(".mimirbase/Localx/y"));
+        assert!(is_unlisted("a/.x.md.mimirbase-tmp-1"));
         assert!(!is_unlisted("a/x.md"));
         let err = FsError::io("read", "a.md", &std::io::Error::other("boom"));
         assert!(err.to_string().contains("read `a.md`: boom"));

@@ -31,6 +31,24 @@ fn wiki_link_at(source: &str, i: usize, region_end: usize) -> Option<(Link, usiz
     let inner = &source[open..close];
     let end = close + 2;
     let span = Span::new(i, end);
+    // The first `|` ends the target; the rest, trimmed, is the link's text (R-3.1.23): what a
+    // link shows (`[[Note|see this]]`), an embed's alt text (`![[x.png|a map]]`).
+    let (inner, text, text_span) = match inner.split_once('|') {
+        Some((main, rest)) => {
+            let trimmed = rest.trim();
+            let start = open + main.len() + 1 + (rest.len() - rest.trim_start().len());
+            if trimmed.is_empty() {
+                (main, None, None)
+            } else {
+                (
+                    main,
+                    Some(trimmed.to_owned()),
+                    Some(Span::new(start, start + trimmed.len())),
+                )
+            }
+        }
+        None => (inner, None, None),
+    };
     let (kind, target, heading) = if let Some(id) = inner.strip_prefix('@').filter(|_| !embed) {
         (LinkKind::Task, id.trim().to_owned(), None)
     } else {
@@ -53,8 +71,10 @@ fn wiki_link_at(source: &str, i: usize, region_end: usize) -> Option<(Link, usiz
         syntax: LinkSyntax::Wiki,
         target,
         heading,
-        text: None,
+        text,
+        text_span,
         span,
+        image: false,
     };
     Some((link, end))
 }
@@ -158,6 +178,51 @@ mod tests {
         );
         assert_eq!(links[0].span, Span::new(0, 14));
         assert!(links.iter().all(|l| l.syntax == LinkSyntax::Wiki));
+    }
+
+    #[test]
+    fn r_3_1_23_a_link_text_follows_a_bar() {
+        // R-3.1.23 (decision 2026-11-27, "All recommendations."): in every wiki link the first
+        // `|` ends the target and the rest, trimmed, is the link's text; an embed's text is its
+        // alt text, and `|300` is alt text, never a width.
+        let src = "![[x.png|a map]] ![[Doc#Part| p ]] ![[y.png|]] ![[a|b|c]] [[Note|see this]] \
+                   [[Note#Plan|the plan]] [[@t-8f2k|that task]] [[#Local|here]] ![[x.png|300]]";
+        let (links, _) = run(src);
+        let got: Vec<_> = links
+            .iter()
+            .map(|l| {
+                (
+                    l.kind,
+                    l.target.as_str(),
+                    l.heading.as_deref(),
+                    l.text.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (LinkKind::Embed, "x.png", None, Some("a map")),
+                (LinkKind::Embed, "Doc", Some("Part"), Some("p")),
+                (LinkKind::Embed, "y.png", None, None),
+                (LinkKind::Embed, "a", None, Some("b|c")),
+                (LinkKind::Note, "Note", None, Some("see this")),
+                (LinkKind::Heading, "Note", Some("Plan"), Some("the plan")),
+                (LinkKind::Task, "t-8f2k", None, Some("that task")),
+                (LinkKind::Heading, "", Some("Local"), Some("here")),
+                (LinkKind::Embed, "x.png", None, Some("300")),
+            ]
+        );
+        // The text's span is the trimmed text in the source; none without text.
+        for l in &links {
+            match (&l.text, l.text_span) {
+                (Some(t), Some(span)) => assert_eq!(&src[span.range()], t),
+                (None, None) => {}
+                other => panic!("text and its span disagree: {other:?}"),
+            }
+        }
+        // `[[|text]]` and `![[|alt]]` have no target: no link.
+        assert_eq!(run("[[|text]] ![[|alt]]").0, []);
     }
 
     #[test]

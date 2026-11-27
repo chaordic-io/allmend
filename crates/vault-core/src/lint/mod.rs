@@ -1,4 +1,4 @@
-//! Vault validation and canonical fixes, `vault lint` (R-3.1.54 to R-3.1.56).
+//! Vault validation and canonical fixes, `mimirbase lint` (R-3.1.54 to R-3.1.56).
 //!
 //! [`lint`] reports problems as [`Diagnostic`]s with stable [`Code`]s and spans; [`fix`]
 //! returns the span edits that write canonical forms (01 "Validation").
@@ -708,7 +708,7 @@ pub fn project_moves(set: &NoteSet<'_>) -> Vec<ProjectMove> {
     out
 }
 
-/// The edits `vault lint --fix` writes (R-3.1.56): duplicate ids repaired (R-3.1.30), missing
+/// The edits `mimirbase lint --fix` writes (R-3.1.56): duplicate ids repaired (R-3.1.30), missing
 /// next instances generated (R-3.1.51), and every task line rewritten in canonical form
 /// (R-3.1.26). Each task line is rewritten at most once, with all three applied; other lines are
 /// untouched. Problems that need a person (broken links, invalid values, conflicts, paths) are

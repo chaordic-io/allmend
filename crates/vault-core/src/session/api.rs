@@ -40,10 +40,13 @@ pub(crate) mod date_text {
 pub struct VaultSummary {
     /// The id the app gave the vault when it opened it.
     pub id: String,
-    /// The vault's name (`.vault/config.toml`).
+    /// The vault's name (`.mimirbase/config.toml`).
     pub name: String,
     /// Where it lives.
     pub location: VaultLocation,
+    /// The first day of its week (`week_start`, R-3.3.4): `monday` … `sunday`; the app's calendar
+    /// grid starts its weeks on it.
+    pub week_start: String,
 }
 
 /// Where a vault lives (`app/src/core/types.ts` `VaultSummary.location`).
@@ -132,9 +135,12 @@ pub struct TaskRow {
     /// Start date, on the viewer's day.
     #[serde(with = "date_text")]
     pub start: Option<Date>,
-    /// Done date.
+    /// Done date, on the viewer's day (an instant in their zone, R-3.1.62).
     #[serde(with = "date_text")]
     pub done: Option<Date>,
+    /// `HH:MM` when `@done` has a time: in the viewer's zone, or as written when floating
+    /// (R-3.1.46: the app, CLI and MCP stamp completions with their instant).
+    pub done_time: Option<String>,
     /// Priority 1 to 4.
     pub priority: Option<u8>,
     /// Assignees.
@@ -145,9 +151,11 @@ pub struct TaskRow {
     pub note_title: String,
     /// Headings the task is under.
     pub heading_path: Vec<String>,
-    /// Cancelled date.
+    /// Cancelled date, on the viewer's day.
     #[serde(with = "date_text")]
     pub cancelled: Option<Date>,
+    /// `HH:MM` when `@cancelled` has a time, as [`TaskRow::done_time`].
+    pub cancelled_time: Option<String>,
     /// Has an `@every` rule.
     pub recurring: bool,
     /// The `@every` rule as data a client can word, when it reads as a rule (R-3.10.21).
@@ -610,7 +618,7 @@ pub enum Op {
         /// The title; the file name is made portable from it.
         name: String,
     },
-    /// Create a folder, with an `index.md` titled with its name.
+    /// Create an empty folder (R-3.10.15); `created` is its path.
     CreateFolder {
         /// The folder.
         path: String,
@@ -729,8 +737,8 @@ pub struct ApplyResult {
     pub changes: Vec<ChangeId>,
     /// The next instance of a completed recurring task.
     pub next: Option<TaskRow>,
-    /// The note a promotion or create made; the new path of a note or folder renamed to a name
-    /// (`rename_note_as`, `rename_folder_as`).
+    /// The note a promotion or create made, the folder `create_folder` made; the new path of a
+    /// note or folder renamed to a name (`rename_note_as`, `rename_folder_as`).
     pub created: Option<VaultPath>,
     /// The task the last op acted on or created, where it is now.
     pub task: Option<TaskAddress>,
@@ -752,6 +760,10 @@ pub struct CaptureRequest {
     pub ignored: Vec<Span>,
     /// The locale whose grammar parses it.
     pub locale: String,
+    /// The user's date format order (`dmy`, `mdy`, `ymd`), which numeric dates are read in
+    /// instead of the locale's; absent or null: the locale's (R-3.7.12).
+    #[serde(default)]
+    pub date_order: Option<crate::capture::DateOrder>,
     /// The fields the list it was added in gives it (R-3.10.19); what was typed wins.
     #[serde(default)]
     pub defaults: Option<TaskDefaults>,

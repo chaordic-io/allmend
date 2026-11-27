@@ -10,7 +10,7 @@ use crate::vault::ContentHash;
 
 /// The cache layout version. Bump it whenever the per-file records or what they are extracted from
 /// changes.
-pub const CACHE_VERSION: u32 = 4;
+pub const CACHE_VERSION: u32 = 5;
 
 /// Why a cache was not loaded. Every case means: rebuild from the files.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -42,7 +42,7 @@ struct Header {
 const BUILD: &str = env!("CARGO_PKG_VERSION");
 
 impl Index {
-    /// The index as bytes for `.vault/local/index.cache`.
+    /// The index as bytes for `.mimirbase/local/index.cache`.
     ///
     /// # Errors
     /// Only if serialisation fails, which the record types do not do.
@@ -58,7 +58,7 @@ impl Index {
     }
 
     /// An index from cache bytes, under the caller's current `config` (read from
-    /// `.vault/config.toml` now, so a renamed vault or views folder is never answered from the
+    /// `.mimirbase/config.toml` now, so a renamed vault or views folder is never answered from the
     /// cache's old copy; the cached records do not depend on it). The version must match
     /// exactly, and every record must carry the hash of its own text and appear once; otherwise
     /// nothing is trusted.

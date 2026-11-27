@@ -4,13 +4,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use super::diff::{Chunk, diff3, matches};
 use super::doc::{Doc, Kind, identify, strip_terminator};
 use super::task::{Clock, TaskOutcome, merge_line};
 use super::{
     ConflictInfo, ConflictKind, DroppedDuplicate, KeptEdit, MergeContext, MergeResult, MergeStats,
     Side,
 };
+use crate::diff::{Chunk, diff3, matches};
 use crate::format::parse_task_line;
 use crate::model::TaskStatus;
 

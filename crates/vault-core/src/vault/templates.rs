@@ -1,11 +1,11 @@
-//! The files `vault init` creates besides the config (R-3.3.3): `AGENTS.md`, the inbox and the
+//! The files `mimirbase init` creates besides the config (R-3.3.3): `AGENTS.md`, the inbox and the
 //! default views. The text follows docs/spec/01-vault-format.md and docs/spec/02-queries.md.
 
 /// `AGENTS.md`: a short, agent-oriented summary of the vault format (01 "AGENTS.md").
 pub const AGENTS_MD: &str = r#"# Working in this vault
 
-This folder is a task manager and notebook kept as plain markdown. People, the app and agents
-edit the same files, so follow these conventions. `vault lint` checks them.
+This folder is a Mimirbase vault: a task manager and notebook kept as plain markdown. People, the app and agents
+edit the same files, so follow these conventions. `mimirbase lint` checks them.
 
 ## Notes
 
@@ -32,7 +32,7 @@ A task is a list item with a checkbox:
 - Dates are `YYYY-MM-DD`, the same day in every time zone. Write times in UTC,
   `YYYY-MM-DDTHH:MMZ` (`@due(2026-11-28T14:00Z)` is 15:00 in Berlin), or with an offset
   (`2026-11-28T15:00+01:00`); each is shown in the reader's zone. A time without a zone
-  (`2026-11-28T15:00`) shows as written everywhere, and `vault lint` notes it.
+  (`2026-11-28T15:00`) shows as written everywhere, and `mimirbase lint` notes it.
 - Indented checkbox items are subtasks; indented plain lines are the task's description.
 
 ## Never remove or change `@id(...)`
@@ -53,23 +53,23 @@ yourself, and don't delete done instances that a `@prev(...)` points at.
 ## Where to put things
 
 - New tasks without a better home go to the inbox, `Inbox.md` (see `inbox` in
-  `.vault/config.toml`).
+  `.mimirbase/config.toml`).
 - Tasks for a project go under its `## Tasks` heading. A project is a note with
   `type: project` in its frontmatter, or a folder whose `index.md` has it.
 - Daily notes live under `daily/`, saved views (notes with a `query` block) under `views/`.
-- Don't edit anything in `.vault/local/`: it is this device's cache and history.
+- Don't edit anything in `.mimirbase/local/`: it is this device's cache and history.
 
 ## Files and images
 
-Put images, PDFs and other files in `attachments/` (see `attachments` in `.vault/config.toml`)
+Put images, PDFs and other files in `attachments/` (see `attachments` in `.mimirbase/config.toml`)
 and link them from a note with their full path: `![[attachments/receipt.pdf]]` shows the file
 in the note, `[[attachments/receipt.pdf]]` links to it. Keep file names portable, as above.
-`vault attach <file> --note <note>` copies a file in and adds the link for you.
+`mimirbase attach <file> --note <note>` copies a file in and adds the link for you.
 
 ## Check your work
 
-Run `vault lint` after editing. It reports malformed tokens, invalid dates, duplicate ids,
-broken links and recurring tasks missing their next instance; `vault lint --fix` writes the
+Run `mimirbase lint` after editing. It reports malformed tokens, invalid dates, duplicate ids,
+broken links and recurring tasks missing their next instance; `mimirbase lint --fix` writes the
 canonical forms.
 "#;
 
@@ -88,7 +88,7 @@ pub const UPCOMING_MD: &str =
 pub const BY_PROJECT_MD: &str =
     "# By project\n\n```query\nis:open\nsort: due, p\ngroup: project\n```\n";
 
-/// The files `vault init` creates besides the config and the inbox (whose path the config
+/// The files `mimirbase init` creates besides the config and the inbox (whose path the config
 /// sets), by path, in the order it writes them.
 pub const INIT_FILES: [(&str, &str); 4] = [
     ("AGENTS.md", AGENTS_MD),

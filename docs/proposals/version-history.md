@@ -28,8 +28,8 @@ offered a proposal for them: "Do it." (product owner, 2026-11-27)
   "Undo all from Claude since 10:42" undoes that actor's changes, newest first, through the
   existing merge-based undo (R-3.3.11). Edits made since by others are kept, and anything that
   can't be undone cleanly is reported, never forced.
-- **The same in the CLI:** `vault history <note>`, `vault show <note> --at <change>`,
-  `vault restore <note> --to <change>`, and `vault undo --actor <actor> --since <time>`.
+- **The same in the CLI:** `mimirbase history <note>`, `mimirbase show <note> --at <change>`,
+  `vault restore <note> --to <change>`, and `mimirbase undo --actor <actor> --since <time>`.
 - **Built on the history we already keep** (R-3.3.9 to R-3.3.12). There's no new store, the
   retention rules are unchanged, and the format is unchanged.
 - **Effort:** about 3 to 4 build days in 5 steps (§6). The note timeline comes first, about 1.5
@@ -51,7 +51,7 @@ touched.
 
 What exists:
 - **History records** (R-3.3.9). Every write keeps a record of actor, time, op, path, and content
-  hashes before and after. Each content is stored once, in `.vault/local/history/` on each device.
+  hashes before and after. Each content is stored once, in `.mimirbase/local/history/` on each device.
 - **Synced changes** are recorded too, as the remote change's actor (R-3.4.23), and merges as
   this device (R-3.4.24). Once a device syncs, its history covers the other devices' changes from
   that point on.
@@ -131,8 +131,8 @@ What's missing:
   `Intl` in the device's zone (R-3.6.32).
 
 **CLI**
-- `vault history <note>`, `vault show <note> --at <change>`, `vault restore <note> --to
-  <change>`, `vault deleted`, and `vault undo --actor <actor> --since <time> [--dry-run]`.
+- `mimirbase history <note>`, `mimirbase show <note> --at <change>`, `vault restore <note> --to
+  <change>`, `vault deleted`, and `mimirbase undo --actor <actor> --since <time> [--dry-run]`.
 
 **MCP** (§Q6)
 - Read tools `note_history` and `read_version` let an agent see what it and others changed.

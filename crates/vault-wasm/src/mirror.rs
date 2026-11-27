@@ -44,17 +44,29 @@ pub enum Pending {
         /// The file.
         path: VaultPath,
     },
+    /// Make an empty folder (R-3.10.15).
+    CreateFolder {
+        /// The folder.
+        path: VaultPath,
+    },
+    /// Remove a folder if it holds nothing (the storage leaves one that holds anything).
+    RemoveFolder {
+        /// The folder.
+        path: VaultPath,
+    },
 }
 
 impl Pending {
     /// The file whose stored content the change replaces, if it must be checked first:
-    /// notes are checked, files under `.vault/local/` (history, caches) are not (R-3.12.2).
+    /// notes are checked, files under `.mimirbase/local/` (history, caches) are not (R-3.12.2).
     #[must_use]
     pub fn checked_path(&self) -> Option<&VaultPath> {
         let path = match self {
             Self::Write { path, .. } | Self::Remove { path } => path,
             Self::Rename { from, .. } => from,
-            Self::Append { .. } => return None,
+            Self::Append { .. } | Self::CreateFolder { .. } | Self::RemoveFolder { .. } => {
+                return None;
+            }
         };
         (!is_local(path.as_str())).then_some(path)
     }
@@ -79,12 +91,15 @@ pub struct MirrorFs {
 }
 
 impl MirrorFs {
-    /// A mirror of the files read from the browser storage at open (every file, `.vault/local/`
-    /// included). Nothing is journaled.
+    /// A mirror of the files read from the browser storage at open (every file, `.mimirbase/local/`
+    /// included) and its empty folders. Nothing is journaled.
     ///
     /// # Errors
     /// A path that is a folder of another loaded file.
-    pub fn load(files: impl IntoIterator<Item = (VaultPath, Vec<u8>)>) -> Result<Self, FsError> {
+    pub fn load(
+        files: impl IntoIterator<Item = (VaultPath, Vec<u8>)>,
+        empty_folders: impl IntoIterator<Item = VaultPath>,
+    ) -> Result<Self, FsError> {
         let mirror = Self::default();
         {
             let mut state = mirror.state();
@@ -93,7 +108,37 @@ impl MirrorFs {
                 state.stored.insert(path, Some(ContentHash::of(&data)));
             }
         }
+        mirror.observe_folders(empty_folders)?;
         Ok(mirror)
+    }
+
+    /// Takes in the empty folders the browser storage holds now, for a refresh (R-3.12.3):
+    /// folders made in another tab appear, empty ones removed there go. Call it only with an
+    /// empty journal. Whether anything changed.
+    ///
+    /// # Errors
+    /// A folder where the mirror holds a file.
+    pub fn observe_folders(
+        &self,
+        empty_folders: impl IntoIterator<Item = VaultPath>,
+    ) -> Result<bool, FsError> {
+        // The storage's own folders are left out as the mirror leaves them out, or each refresh
+        // would find them new (`.mimirbase/local/` in any letter case, temporary names).
+        let stored: std::collections::BTreeSet<VaultPath> = empty_folders
+            .into_iter()
+            .filter(|f| !vault_core::vault::is_unlisted(f.as_str()))
+            .collect();
+        let known = self.mem.empty_folders()?;
+        let mut changed = false;
+        // In reverse path order, so a folder's children go before it.
+        for gone in known.iter().rev().filter(|f| !stored.contains(*f)) {
+            changed |= self.mem.remove_folder(gone).is_ok();
+        }
+        for folder in stored.iter().filter(|f| !known.contains(*f)) {
+            self.mem.create_folder(folder)?;
+            changed = true;
+        }
+        Ok(changed)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -254,7 +299,7 @@ impl Fs for MirrorFs {
     fn append(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
         self.note_base(path)?;
         self.mem.append(path, data)?;
-        // Appends stay appends only under `.vault/local/` (history's log, which several tabs
+        // Appends stay appends only under `.mimirbase/local/` (history's log, which several tabs
         // append to). A note's append is journaled as a write of its whole new content, so the
         // flush checks it like any other note write (R-3.12.2).
         if is_local(path.as_str()) {
@@ -303,6 +348,22 @@ impl Fs for MirrorFs {
 
     fn list(&self) -> Result<Listing, FsError> {
         self.mem.list()
+    }
+
+    fn create_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.mem.create_folder(path)?;
+        self.journal(Pending::CreateFolder { path: path.clone() });
+        Ok(())
+    }
+
+    fn remove_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.mem.remove_folder(path)?;
+        self.journal(Pending::RemoveFolder { path: path.clone() });
+        Ok(())
+    }
+
+    fn empty_folders(&self) -> Result<Vec<VaultPath>, FsError> {
+        self.mem.empty_folders()
     }
 
     fn swap(
@@ -417,7 +478,10 @@ impl Flush {
             // storage would refuse the step on every later flush.
             let source = match &step.change {
                 Pending::Remove { path } | Pending::Rename { from: path, .. } => Some(path),
-                Pending::Write { .. } | Pending::Append { .. } => None,
+                Pending::Write { .. }
+                | Pending::Append { .. }
+                | Pending::CreateFolder { .. }
+                | Pending::RemoveFolder { .. } => None,
             };
             if source.is_some_and(blocked) {
                 self.skip_rename(renamed.clone());
@@ -491,6 +555,8 @@ impl Flush {
                     mirror.mark_stored(to, moved);
                 }
                 Pending::Remove { path } => mirror.mark_stored(path, None),
+                // Folders hold no content to track.
+                Pending::CreateFolder { .. } | Pending::RemoveFolder { .. } => {}
             }
         }
         self.next += 1;
@@ -516,6 +582,7 @@ export interface FlushReport {
 /** What a refresh found (R-3.12.3): `RefreshReport` in crates/vault-wasm/src/mirror.rs. */
 export interface RefreshReport {
   changed: string[];
+  folders_changed: boolean;
 }
 /** A note change that may not have reached the storage (R-3.12.6): `NoteIntent` in vault-core. */
 export interface NoteIntent {
@@ -540,4 +607,8 @@ pub struct FlushReport {
 pub struct RefreshReport {
     /// Notes changed, added or removed outside this tab.
     pub changed: Vec<VaultPath>,
+    /// Whether empty folders were made or removed outside this tab, so the notes tree is
+    /// listed again (R-3.10.14).
+    #[serde(default)]
+    pub folders_changed: bool,
 }

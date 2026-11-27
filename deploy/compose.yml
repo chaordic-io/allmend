@@ -1,13 +1,13 @@
-# Self-hosting vaultd: the server with its SQLite account database on a volume, and SeaweedFS as
+# Self-hosting mimirbased: the server with its SQLite account database on a volume, and SeaweedFS as
 # the S3-compatible vault store (docs/spec/05-server.md "Deployment"). See deploy/README.md.
 #
 #   cp deploy/.env.example deploy/.env      # then set the secrets in it
-#   make image                              # builds vaultd:local
+#   make image                              # builds mimirbased:local
 #   docker compose -f deploy/compose.yml --env-file deploy/.env up -d
 #
 # Every secret comes from the environment; compose refuses to start without them.
 
-name: vaultd
+name: mimirbased
 
 services:
   seaweedfs:
@@ -47,22 +47,22 @@ services:
         condition: service_healthy
     restart: "no"
 
-  vaultd:
-    image: ${VAULTD_IMAGE:-vaultd:local}
+  mimirbased:
+    image: ${MIMIRBASED_IMAGE:-mimirbased:local}
     configs:
-      - source: vaultd_toml
-        target: /etc/vaultd/vaultd.toml
+      - source: mimirbased_toml
+        target: /etc/mimirbased/mimirbased.toml
     volumes:
-      - vaultd-data:/var/lib/vaultd
+      - mimirbased-data:/var/lib/mimirbased
     ports:
       # Loopback by default: the TLS reverse proxy on this host is the way in, and the plain
       # HTTP port (where X-Forwarded-For would be the client's to write) stays off the network.
-      - "${VAULTD_BIND:-127.0.0.1}:${VAULTD_PORT:-8080}:8080"
+      - "${MIMIRBASED_BIND:-127.0.0.1}:${MIMIRBASED_PORT:-8080}:8080"
     depends_on:
       seaweedfs-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "/usr/local/bin/vaultd", "healthcheck", "--path", "/readyz"]
+      test: ["CMD", "/usr/local/bin/mimirbased", "healthcheck", "--path", "/readyz"]
       interval: 5s
       timeout: 3s
       start_period: 20s
@@ -71,27 +71,27 @@ services:
 
 volumes:
   seaweedfs-data:
-  vaultd-data:
+  mimirbased-data:
 
 configs:
-  # The S3 identity vaultd uses; anonymous access is off once an identity exists.
+  # The S3 identity mimirbased uses; anonymous access is off once an identity exists.
   s3_identities:
     content: |
-      {"identities": [{"name": "vaultd",
+      {"identities": [{"name": "mimirbased",
         "credentials": [{"accessKey": "${S3_ACCESS_KEY:?set S3_ACCESS_KEY}", "secretKey": "${S3_SECRET_KEY:?set S3_SECRET_KEY}"}],
         "actions": ["Read", "Write", "List"]}]}
-  # The vaultd config (every key: deploy/vaultd.toml and crates/vaultd/src/config.rs).
-  vaultd_toml:
+  # The mimirbased config (every key: deploy/mimirbased.toml and crates/mimirbased/src/config.rs).
+  mimirbased_toml:
     content: |
       listen = "0.0.0.0:8080"
-      public_url = "${VAULTD_PUBLIC_URL:?set VAULTD_PUBLIC_URL}"
+      public_url = "${MIMIRBASED_PUBLIC_URL:?set MIMIRBASED_PUBLIC_URL}"
 
       [log]
       format = "json"
-      level = "${VAULTD_LOG:-info}"
+      level = "${MIMIRBASED_LOG:-info}"
 
       [signup]
-      mode = "${VAULTD_SIGNUP:-first-user}"
+      mode = "${MIMIRBASED_SIGNUP:-first-user}"
 
       [storage.vaults]
       kind = "s3"
@@ -104,4 +104,4 @@ configs:
 
       [storage.accounts]
       kind = "sqlite"
-      path = "/var/lib/vaultd/accounts.db"
+      path = "/var/lib/mimirbased/accounts.db"

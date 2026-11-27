@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 
 use crate::paths::VaultPath;
 use crate::query::SortKey;
@@ -31,6 +31,11 @@ pub(crate) enum GroupOrder<'a> {
     Project(Option<&'a str>),
 }
 
+/// When a task was completed, in the viewer's zone (R-3.1.62): the local date and, where the
+/// value has one, the local time. A date sorts before the same date with a time (R-3.4.5), so
+/// newest first puts a day's timed completions, latest first, before its date-only ones.
+pub type CompletedAt = (Date, Option<Time>);
+
 /// What a row is ordered by, computed once per row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OrderKeys<'a> {
@@ -39,7 +44,7 @@ pub(crate) struct OrderKeys<'a> {
     pub start: Option<Date>,
     pub done: Option<Date>,
     /// `@done`, else `@cancelled`: when the task was completed.
-    pub completed: Option<Date>,
+    pub completed: Option<CompletedAt>,
     pub priority: Option<u8>,
     /// The folded title (may be left empty when the list does not sort by title).
     pub title: String,
@@ -83,7 +88,7 @@ fn compare_key(key: SortKey, a: &OrderKeys<'_>, b: &OrderKeys<'_>) -> Ordering {
 }
 
 /// Descending, with `None` after every value.
-pub(crate) fn newest_first(a: Option<Date>, b: Option<Date>) -> Ordering {
+pub(crate) fn newest_first<T: Ord + Copy>(a: Option<T>, b: Option<T>) -> Ordering {
     match (a, b) {
         (Some(x), Some(y)) => y.cmp(&x),
         _ => none_last(a, b),
@@ -138,5 +143,39 @@ mod tests {
         let newer = keys(&p, Some(GroupOrder::Done(d(3))), None);
         let older = keys(&p, Some(GroupOrder::Done(d(1))), None);
         assert_eq!(compare(&[], &newer, &older), Ordering::Less);
+    }
+
+    proptest::proptest! {
+        /// R-3.2.25, R-3.4.5, R-3.1.62: `sort: completed` puts later days first; within a day,
+        /// timed completions latest first, then the day's date-only ones; for instants in one
+        /// zone that is the instants' order, newest first (in a zone's repeated autumn hour,
+        /// the local time's).
+        #[test]
+        fn r_3_2_25_completed_sorts_by_the_instant_newest_first(
+            raw in proptest::collection::vec((0i64..4_000_000_000, proptest::bool::ANY), 0..30),
+        ) {
+            // In UTC the local time is the instant's, so the order can be checked against it.
+            let zone = jiff::tz::TimeZone::UTC;
+            let mut values: Vec<(jiff::Timestamp, CompletedAt)> = raw
+                .iter()
+                .map(|&(secs, timed)| {
+                    let at = jiff::Timestamp::from_second(secs - secs.rem_euclid(60)).unwrap();
+                    let local = at.to_zoned_datetime(zone.clone());
+                    (at, (local.date(), timed.then(|| local.time())))
+                })
+                .collect();
+            values.sort_by(|a, b| newest_first(Some(a.1), Some(b.1)));
+            for pair in values.windows(2) {
+                let ((at_a, (day_a, time_a)), (at_b, (day_b, time_b))) = (pair[0], pair[1]);
+                proptest::prop_assert!(day_a >= day_b);
+                if day_a == day_b {
+                    match (time_a, time_b) {
+                        (Some(_), Some(_)) => proptest::prop_assert!(at_a >= at_b),
+                        (None, Some(_)) => proptest::prop_assert!(false, "a date-only completion before a timed one"),
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 }

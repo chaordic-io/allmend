@@ -161,7 +161,7 @@ fn is_done_recurring(t: &Task) -> bool {
 
 /// Whether task `t` misses its next instance (R-3.1.51): done, with a valid `@every`, an `@id`
 /// that is valid or absent, and no task pointing at it with `@prev`. The one selection rule
-/// behind both the indexer's generation and `vault lint --fix`.
+/// behind both the indexer's generation and `mimirbase lint --fix`.
 pub(crate) fn needs_next_instance(t: &Task, pointed: &HashSet<&str>) -> bool {
     let invalid_id = t.token(KnownKey::Id.as_str()).is_some() && t.id().is_none();
     is_done_recurring(t) && !invalid_id && !t.id().is_some_and(|id| pointed.contains(id.as_str()))
@@ -182,8 +182,10 @@ pub(crate) fn next_instance_step(
 ) -> Result<Option<(String, String)>, OpError> {
     let (mut line, id) = with_id(line, ids)?;
     let Some(id) = id else { return Ok(None) };
+    // The local completion date in the completer's zone (R-3.1.47): a `@done` instant falls on
+    // its day in `zone`, a date reads as that day.
     let completed_on = if let Some(d) = t.done() {
-        d.date()
+        d.local_date(zone)
     } else {
         line = set_token_in_line(
             &line,

@@ -12,12 +12,12 @@
 //! are taken, identical ones taken once, and clashes resolved by the rules below or kept in a
 //! callout. Task lines that both sides edited are merged field by field.
 //!
-//! The line diff is our own Myers implementation over interned atoms rather than `diffy`,
+//! The line diff is our own Myers implementation over interned atoms (`crate::diff`, shared
+//! with the format layer's line-ending handling) rather than `diffy`,
 //! whose merge only produces text with conflict markers
 //! (docs/decisions/2026-11-25-merge-uses-its-own-diff-over-atoms-instead-of-diffy.md).
 
 mod binary;
-mod diff;
 mod doc;
 mod engine;
 mod task;

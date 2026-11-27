@@ -7,7 +7,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::format::{ParsedNote, apply_edits};
-use crate::model::{Span, TaskStatus};
+use crate::model::{DateValue, Span, TaskStatus};
 use jiff::tz::TimeZone;
 
 /// Ids 1, 2, 3, … encode as `t-100000`, `t-200000`, `t-300000`, … .
@@ -528,24 +528,49 @@ fn r_3_1_46_status_changes() {
         "- [ ] A @id(t-aaaa)\n- [x] B @done(2026-11-01) @id(t-bbbb)\n- [-] C @cancelled(2026-11-02) @id(t-cccc)\n",
     )]);
     let set = NoteSet::new(&notes, p("Inbox.md"));
-    let out = complete(&set, &tref("a.md", 0), today(), &TimeZone::UTC, &mut Seq(0)).unwrap();
+    let out = complete_today(&set, &tref("a.md", 0));
     assert!(one(&notes, &out, "a.md").starts_with("- [x] A @done(2026-11-25) @id(t-aaaa)\n"));
-    let out = cancel(&set, &tref("a.md", 1), today(), &mut Seq(0)).unwrap();
+    let out = cancel(
+        &set,
+        &tref("a.md", 1),
+        &DateValue::Date(today()),
+        &mut Seq(0),
+    )
+    .unwrap();
     assert!(one(&notes, &out, "a.md").contains("- [-] B @cancelled(2026-11-25) @id(t-bbbb)\n"));
-    let out = reopen(&set, &tref("a.md", 2), today(), &mut Seq(0)).unwrap();
+    let out = reopen(&set, &tref("a.md", 2), &mut Seq(0)).unwrap();
     assert!(one(&notes, &out, "a.md").ends_with("- [ ] C @id(t-cccc)\n"));
-    let out = complete(&set, &tref("a.md", 2), today(), &TimeZone::UTC, &mut Seq(0)).unwrap();
+    let out = complete_today(&set, &tref("a.md", 2));
     assert!(one(&notes, &out, "a.md").ends_with("- [x] C @done(2026-11-25) @id(t-cccc)\n"));
-    let same = complete(&set, &tref("a.md", 1), today(), &TimeZone::UTC, &mut Seq(0)).unwrap();
+    let same = complete_today(&set, &tref("a.md", 1));
     assert_eq!(same.changes, []);
     assert_eq!(same.task_id.unwrap().as_str(), "t-bbbb");
+}
+
+/// Completes task `r` of `set` on [`today`], as a date (as MCP's `complete_task` with a `date`).
+fn complete_today(set: &NoteSet<'_>, r: &TaskRef) -> OpOutcome {
+    complete(
+        set,
+        r,
+        &DateValue::Date(today()),
+        &TimeZone::UTC,
+        &mut Seq(0),
+    )
+    .unwrap()
 }
 
 /// Completes task `index` of `a.md` (holding `text`) on `on`: the file's new text and the outcome.
 fn complete_in_a(text: &str, index: usize, on: Date) -> (String, OpOutcome) {
     let notes = parse_all(&[("a.md", text)]);
     let set = NoteSet::new(&notes, p("Inbox.md"));
-    let out = complete(&set, &tref("a.md", index), on, &TimeZone::UTC, &mut Seq(0)).unwrap();
+    let out = complete(
+        &set,
+        &tref("a.md", index),
+        &DateValue::Date(on),
+        &TimeZone::UTC,
+        &mut Seq(0),
+    )
+    .unwrap();
     (one(&notes, &out, "a.md"), out)
 }
 
@@ -571,7 +596,7 @@ fn r_3_1_47_completing_a_recurring_task_inserts_the_next_instance_above() {
         "- [ ] X @every(fortnightly) @id(t-aaaa)\n- [ ] Y @every(day) @id(bad)\n",
     )]);
     let set = NoteSet::new(&notes, p("Inbox.md"));
-    let out = complete(&set, &tref("a.md", 0), today(), &TimeZone::UTC, &mut Seq(0)).unwrap();
+    let out = complete_today(&set, &tref("a.md", 0));
     assert_eq!(
         one(&notes, &out, "a.md"),
         "- [x] X @every(fortnightly) @done(2026-11-25) @id(t-aaaa)\n- [ ] Y @every(day) @id(bad)\n"
@@ -581,7 +606,7 @@ fn r_3_1_47_completing_a_recurring_task_inserts_the_next_instance_above() {
         OpWarning::InvalidRecurrence { .. }
     ));
     // A task with an invalid id cannot be pointed at: no instance, a warning.
-    let out = complete(&set, &tref("a.md", 1), today(), &TimeZone::UTC, &mut Seq(0)).unwrap();
+    let out = complete_today(&set, &tref("a.md", 1));
     assert!(out.created_id.is_none());
     assert!(matches!(out.warnings[0], OpWarning::InvalidId { .. }));
     assert_eq!(
@@ -753,6 +778,32 @@ fn r_3_1_49_note_rename_rewrites_links() {
     let set = NoteSet::new(&notes, p("Inbox.md"));
     let out = rename_note_links(&set, &p("a.md"), &p("c d.md")).unwrap();
     assert_eq!(one(&notes, &out, "b.md"), "[a](<c d.md>)\n");
+}
+
+#[test]
+fn r_3_1_23_a_rename_keeps_the_link_text() {
+    // R-3.1.23, R-3.1.49 (decision 2026-11-27, "All recommendations."): a link's text after `|`
+    // stays as written; only its target is rewritten. Links resolve by the target.
+    let notes = parse_all(&[
+        ("notes/Plan.md", "# The Plan\n\n## Goals\n"),
+        (
+            "x.md",
+            "[[notes/Plan|the plan]] [[Plan#Goals| our goals ]] [[The Plan|by title]] ![[Plan|embedded]] [[Plan|]]\n",
+        ),
+    ]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    for link in &notes[1].links {
+        assert_eq!(
+            set.resolve_link(&p("x.md"), link).map(|n| n.path.as_str()),
+            Some("notes/Plan.md"),
+            "{link:?}"
+        );
+    }
+    let out = rename_note_links(&set, &p("notes/Plan.md"), &p("archive/Old Plan.md")).unwrap();
+    assert_eq!(
+        one(&notes, &out, "x.md"),
+        "[[archive/Old Plan|the plan]] [[Old Plan#Goals| our goals ]] [[The Plan|by title]] ![[Old Plan|embedded]] [[Old Plan|]]\n"
+    );
 }
 
 #[test]
@@ -1148,9 +1199,9 @@ proptest! {
         let r = tref("n.md", i);
         let mut g = crate::ids::SeededIdGen::new(seed);
         let out = match op {
-            0 => complete(&set, &r, today(), &TimeZone::UTC, &mut g),
-            1 => cancel(&set, &r, today(), &mut g),
-            2 => reopen(&set, &r, today(), &mut g),
+            0 => complete(&set, &r, &DateValue::Date(today()), &TimeZone::UTC, &mut g),
+            1 => cancel(&set, &r, &DateValue::Date(today()), &mut g),
+            2 => reopen(&set, &r, &mut g),
             3 => ensure_id(&set, &r, &mut g),
             4 => update_task(&set, &r, &[FieldChange::Set { key: "p".into(), value: Some("2".into()) }, FieldChange::Remove { key: "zz".into() }], &mut g),
             _ => generate_missing_instances(&set, today(), &TimeZone::UTC, &mut g),
@@ -1239,7 +1290,7 @@ fn r_3_1_57_note_operations_write_only_notes() {
     for bad in [
         ".github/workflows/a.yml",
         "x.txt",
-        ".vault/config.md",
+        ".mimirbase/config.md",
         "a/.git/x.md",
     ] {
         assert!(
@@ -1318,6 +1369,18 @@ fn r_3_1_59_renaming_an_attachment_rewrites_every_link_form() {
     );
     assert!(!after.contains_key("scan.md"));
     assert_eq!(out.warnings.len(), 2);
+    // An embed's `|` text (R-3.1.23) stays as written.
+    let notes = parse_all(&[(
+        "x.md",
+        "![[scan.png|a scan]] ![[attachments/scan.png#p=2|b]]\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let out =
+        rename_file_links(&set, &files, &p("attachments/scan.png"), &p("img/new.png")).unwrap();
+    assert_eq!(
+        one(&notes, &out, "x.md"),
+        "![[new.png|a scan]] ![[img/new.png#p=2|b]]\n"
+    );
     // A new name another file has is written as a path, and a link the new name would capture
     // from another file keeps that file.
     let notes = parse_all(&[("x.md", "[[scan.png]] [[other.png]]\n")]);
@@ -1341,8 +1404,8 @@ fn r_3_1_59_renaming_an_attachment_rewrites_every_link_form() {
         Err(OpError::NotAnAttachment(p("x.md")))
     );
     assert_eq!(
-        rename_file_links(&set, &files, &p("a/scan.png"), &p(".vault/x.png")),
-        Err(OpError::NotAnAttachment(p(".vault/x.png")))
+        rename_file_links(&set, &files, &p("a/scan.png"), &p(".mimirbase/x.png")),
+        Err(OpError::NotAnAttachment(p(".mimirbase/x.png")))
     );
 }
 
@@ -1420,5 +1483,85 @@ fn r_3_1_43_a_project_without_its_index_note_gets_one() {
                 content: want.into(),
             }]
         );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// R-3.1.23, R-3.1.49: renaming a note rewrites only the target of a wiki link to it; the
+    /// text after `|` comes through byte for byte.
+    #[test]
+    fn r_3_1_23_rename_keeps_any_link_text(text in "[a-zA-Z0-9 äö#@!.|]{0,16}", by_path in any::<bool>(), embed in any::<bool>()) {
+        let target = if by_path { "notes/Plan" } else { "Plan" };
+        let open = if embed { "![[" } else { "[[" };
+        let src = format!("See {open}{target}|{text}]] now\n");
+        let notes = parse_all(&[("notes/Plan.md", "# P\n"), ("x.md", src.as_str())]);
+        let set = NoteSet::new(&notes, p("Inbox.md"));
+        let out = rename_note_links(&set, &p("notes/Plan.md"), &p("Done/Fresh.md")).unwrap();
+        let new_target = if by_path { "Done/Fresh" } else { "Fresh" };
+        prop_assert_eq!(one(&notes, &out, "x.md"), format!("See {open}{new_target}|{text}]] now\n"));
+    }
+}
+
+#[test]
+fn r_3_1_46_completing_writes_the_instant_in_utc_and_the_next_instance_counts_from_the_local_day() {
+    // R-3.1.46, R-3.1.47, R-3.1.62: completed at 00:30 on Tuesday 24 November in Berlin, which is
+    // 23:30Z on Monday 23 November: the stamp is the UTC instant, the next instance counts from
+    // the completer's local day (Tuesday), so `@every(day)` is due Wednesday 25 November.
+    let berlin = TimeZone::get("Europe/Berlin").unwrap();
+    let when = DateValue::from_instant(
+        berlin
+            .to_zoned_datetime(date(2026, 11, 24).at(0, 30, 0, 0))
+            .unwrap()
+            .timestamp(),
+    )
+    .unwrap();
+    assert_eq!(when.to_string(), "2026-11-23T23:30Z");
+    let notes = parse_all(&[(
+        "a.md",
+        "- [ ] Water @every(day) @id(t-aaaa)\n- [ ] B @id(t-bbbb)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let out = complete(&set, &tref("a.md", 0), &when, &berlin, &mut Seq(0)).unwrap();
+    assert_eq!(
+        one(&notes, &out, "a.md"),
+        "- [ ] Water @due(2026-11-25) @every(day) @prev(t-aaaa) @id(t-100000)\n- [x] Water @every(day) @done(2026-11-23T23:30Z) @id(t-aaaa)\n- [ ] B @id(t-bbbb)\n"
+    );
+    let out = cancel(&set, &tref("a.md", 1), &when, &mut Seq(0)).unwrap();
+    assert!(
+        one(&notes, &out, "a.md").ends_with("- [-] B @cancelled(2026-11-23T23:30Z) @id(t-bbbb)\n")
+    );
+}
+
+#[test]
+fn r_3_1_51_a_missing_instance_counts_from_the_local_day_of_a_done_instant() {
+    // R-3.1.51 with R-3.1.47: `@done(2026-11-23T23:30Z)` is Tuesday in Berlin.
+    let berlin = TimeZone::get("Europe/Berlin").unwrap();
+    let notes = parse_all(&[(
+        "a.md",
+        "- [x] Water @every(day) @done(2026-11-23T23:30Z) @id(t-aaaa)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let out = generate_missing_instances(&set, today(), &berlin, &mut Seq(0)).unwrap();
+    assert!(one(&notes, &out, "a.md").starts_with("- [ ] Water @due(2026-11-25) "));
+}
+
+proptest! {
+    /// R-3.1.46, R-3.1.62: the stamp a completion writes reads back as the same instant (to the
+    /// minute) and falls on the completer's local day.
+    #[test]
+    fn r_3_1_46_completion_instant_round_trips(secs in 0i64..253_402_300_799, zone in prop::sample::select(vec!["UTC", "Europe/Berlin", "America/Los_Angeles", "Asia/Kolkata", "Pacific/Kiritimati"])) {
+        let zone = TimeZone::get(zone).unwrap();
+        let at = jiff::Timestamp::from_second(secs).unwrap();
+        prop_assume!(at.to_zoned_datetime(zone.clone()).year() <= 9999);
+        let when = DateValue::from_instant(at).unwrap();
+        let text = when.to_string();
+        prop_assert!(text.ends_with('Z') && text.len() == 17, "{}", text);
+        let read: DateValue = text.parse().unwrap();
+        prop_assert_eq!(read, when);
+        let minute = at.as_second() - at.as_second().rem_euclid(60);
+        prop_assert_eq!(read.instant().unwrap().as_second(), minute);
+        prop_assert_eq!(read.local_date(&zone), jiff::Timestamp::from_second(minute).unwrap().to_zoned_datetime(zone).date());
     }
 }

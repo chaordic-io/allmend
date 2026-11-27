@@ -7,7 +7,9 @@ import { useIntl } from "react-intl";
 import type { CoreApi } from "../core/api";
 import { useCore } from "../core/CoreProvider";
 import { OffsetMap } from "../core/spans";
-import type { CaptureField as Field, CapturePreview, Span, VaultId, VaultScope, VaultSummary } from "../core/types";
+import type { CaptureField as Field, CapturePreview, DateOrder, Span, VaultId, VaultScope, VaultSummary } from "../core/types";
+import { dateOrderOf } from "../i18n/dateFormat";
+import { useDateFormat } from "../i18n/I18nProvider";
 import { captureGrammarFor } from "../i18n/locales";
 import type { MessageKey } from "../i18n/messages";
 import { useT } from "../i18n/useT";
@@ -57,6 +59,8 @@ export interface CaptureState {
   readonly preview: CapturePreview | null;
   readonly caret: number;
   readonly grammar: string;
+  /** What a save sends as `date_order`: the date format's order, null for the grammar's (R-3.7.12). */
+  readonly dateOrder: DateOrder | null;
   readonly suggestions: readonly Suggestion[];
   readonly change: (text: string, caret: number) => void;
   readonly setCaret: (caret: number) => void;
@@ -73,6 +77,8 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
   const intl = useIntl();
   // R-3.7.12: the grammar the core parses with, chosen for the UI locale.
   const grammar = captureGrammarFor(intl.locale);
+  // The order numeric dates are typed in (Settings → Date format); null follows the grammar.
+  const dateOrder = dateOrderOf(useDateFormat().preference);
   const { scope: appScope } = useAppState();
   // The `#` and `>` pickers offer the vault the task goes to.
   const scope: VaultScope = vault === null ? appScope : { kind: "vault", vault: vault.id };
@@ -92,7 +98,7 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
     if (vault === null || text.trim() === "") return;
     request.current += 1;
     const id = request.current;
-    core.capturePreview(text, ignored, grammar, vault.id).then(
+    core.capturePreview(text, ignored, grammar, vault.id, dateOrder).then(
       (next) => {
         if (id === request.current) setPreview(next);
       },
@@ -101,7 +107,7 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
         if (id === request.current) setPreview(null);
       },
     );
-  }, [core, vault, text, ignored, grammar]);
+  }, [core, vault, text, ignored, grammar, dateOrder]);
 
   const picker = pickerAt(text, caret);
   const pickerKey = picker === null ? "" : `${picker.kind}:${picker.query}`;
@@ -154,6 +160,7 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
     preview: text.trim() === "" ? null : preview,
     caret,
     grammar,
+    dateOrder,
     suggestions: picker === null ? [] : suggestions,
     change,
     setCaret,

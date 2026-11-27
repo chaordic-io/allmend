@@ -17,8 +17,25 @@ import type {
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
-/** A piece of inline text: plain, a `[[link]]`, an `![[embed]]` or a `#tag`. */
-export type Inline = string | { readonly link: string } | { readonly embed: string } | { readonly tag: string };
+/**
+ * A piece of inline text: plain, a `[[link]]` (with its `|text`), an `![[embed]]` (with its `|alt`), a markdown
+ * image `![alt](dest)` (`target` as the core decodes it, `external` for a URL) or a `#tag`.
+ */
+export type Inline =
+  | string
+  | { readonly link: string; readonly text?: string }
+  | { readonly embed: string; readonly alt?: string }
+  | { readonly image: { readonly dest: string; readonly alt: string; readonly target?: string; readonly external?: boolean } }
+  | { readonly tag: string };
+
+/** An inline piece as written. */
+function written(p: Inline): string {
+  if (typeof p === "string") return p;
+  if ("link" in p) return `[[${p.link}${p.text === undefined ? "" : `|${p.text}`}]]`;
+  if ("embed" in p) return `![[${p.embed}${p.alt === undefined ? "" : `|${p.alt}`}]]`;
+  if ("image" in p) return `![${p.image.alt}](${p.image.dest})`;
+  return `#${p.tag}`;
+}
 
 export interface TaskSpec {
   readonly title: readonly Inline[];
@@ -71,10 +88,21 @@ export class NoteBuilder {
     for (const piece of pieces) {
       if (typeof piece === "string") this.write(piece);
       else if ("link" in piece) {
-        const link: Link = { kind: "note", syntax: "wiki", target: piece.link, heading: null, text: null, span: this.write(`[[${piece.link}]]`) };
-        links.push(link);
+        const start = this.offset;
+        this.write(`[[${piece.link}`);
+        let text: Pick<Link, "text" | "text_span"> = { text: null };
+        if (piece.text !== undefined) {
+          this.write("|");
+          text = { text: piece.text, text_span: this.write(piece.text) };
+        }
+        this.write("]]");
+        links.push({ kind: "note", syntax: "wiki", target: piece.link, heading: null, ...text, span: { start, end: this.offset } });
       } else if ("embed" in piece) {
-        links.push({ kind: "embed", syntax: "wiki", target: piece.embed, heading: null, text: null, span: this.write(`![[${piece.embed}]]`) });
+        links.push({ kind: "embed", syntax: "wiki", target: piece.embed, heading: null, text: piece.alt ?? null, span: this.write(written(piece)) });
+      } else if ("image" in piece) {
+        const { alt, dest, target, external = false } = piece.image;
+        const span = this.write(written(piece));
+        links.push({ kind: external ? "external" : "embed", syntax: "markdown", target: target ?? dest, heading: null, text: alt === "" ? null : alt, span, ...(external ? { image: true } : {}) });
       } else tags.push({ tag: piece.tag, span: this.write(`#${piece.tag}`) });
     }
     this.links.push(...links);
@@ -132,7 +160,7 @@ export class NoteBuilder {
     while (this.openParents.length > 0 && (this.openParents.at(-1)?.indent ?? 0) >= indent) this.openParents.pop();
     const parent = this.openParents.at(-1)?.index ?? null;
     const index = this.tasks.length;
-    const plain = spec.title.map((p) => (typeof p === "string" ? p : "link" in p ? `[[${p.link}]]` : "embed" in p ? `![[${p.embed}]]` : `#${p.tag}`)).join("");
+    const plain = spec.title.map(written).join("");
     this.tasks.push({
       status,
       title: plain.trim(),
@@ -160,10 +188,23 @@ export class NoteBuilder {
   }
 
   query(text: string): this {
+    const { firstLine, span, content } = this.fenced("query", text);
+    // As the core reports it (R-3.1.9): the text inside the fences, its last line break included.
+    this.queryBlocks.push({ query: `${text}\n`, line: firstLine, span, content_span: { start: content.start, end: content.end + 1 } });
+    return this;
+  }
+
+  /** A fenced code block with this info string (`mermaid`, `sh`), as the core reports it. */
+  code(info: string, text: string): this {
+    this.fenced(info, text);
+    return this;
+  }
+
+  private fenced(info: string, text: string): { firstLine: number; span: Span; content: Span } {
     const start = this.offset;
     const firstLine = this.line;
     const open = this.write("```");
-    this.write("query");
+    this.write(info);
     this.endLine();
     const content = this.write(text);
     this.endLine();
@@ -171,9 +212,8 @@ export class NoteBuilder {
     const close = this.write("```");
     this.endLine();
     const span = { start, end: this.offset };
-    this.queryBlocks.push({ query: text, line: firstLine, span, content_span: content });
-    this.codeBlocks.push({ fenced: true, info: "query", line: firstLine, last_line: this.line - 1, span, content_span: content, fence_spans: [open, close] });
-    return this;
+    this.codeBlocks.push({ fenced: true, info, line: firstLine, last_line: this.line - 1, span, content_span: content, fence_spans: [open, close] });
+    return { firstLine, span, content };
   }
 
   /** Raw text with no structure (a conflict callout's lines, for example); returns its span. */

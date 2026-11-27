@@ -23,7 +23,7 @@ online, is Markdown Native, provides ways for agents to work both with markdown 
 - A Cargo workspace with four crates:
   - `vault-core`: format, ids, recurrence, projects, query, index, ops, capture, lint, local history;
   - `vault-mcp`: stdio MCP server;
-  - `vault-cli`: the `vault` binary;
+  - `vault-cli`: the `mimirbase` binary;
   - `app/src-tauri`: the desktop shell.
 
   Plus `app/`, a React + TypeScript + CodeMirror 6 UI.
@@ -31,14 +31,14 @@ online, is Markdown Native, provides ways for agents to work both with markdown 
   every change is a span replacement. Unchanged bytes are never rewritten (E12, CLAUDE.md "Minimal
   writes"). Property tests pin two things: parsing then writing returns the same bytes, and editing one
   task changes only that task's lines.
-- **The index is in memory** (superseded SQLite design: docs/decisions/2026-11-25-clients-index-in-memory-and-keep-local-history-as-files-with.md), cached in `.vault/local/`. It is rebuilt from the
+- **The index is in memory** (superseded SQLite design: docs/decisions/2026-11-25-clients-index-in-memory-and-keep-local-history-as-files-with.md), cached in `.mimirbase/local/`. It is rebuilt from the
   files at any time and updated incrementally by content hash. A file watcher picks up external
   edits, including from agents.
 - **Safe concurrent writers without a server.** The app, CLI, MCP and external editors all write to
   the same folder. Every core write is: read, check the content hash, edit, write a temp file,
   atomically rename. If the file changed in between, the write retries against the new content.
 - **Attribution and local history from day one.** Each write records its actor (`app`, `cli`,
-  `agent:<MCP client name>`, or `external`) in `.vault/local/history.sqlite`. This powers a first
+  `agent:<MCP client name>`, or `external`) in `.mimirbase/local/history.sqlite`. This powers a first
   Changes feed, with undo for changes the file has not moved past (Q2).
 - **The gate gets its real Rust and TypeScript steps** in step 1. Each new directory gets its review
   units in the step that creates it.
@@ -53,7 +53,7 @@ None open beyond §Q. The format, project, recurrence and role rules are settled
 
 ## Purpose fit
 
-Moves the success measures "agent sessions leave the vault lint-clean" (CLI, MCP and `vault lint`
+Moves the success measures "agent sessions leave the vault lint-clean" (CLI, MCP and `mimirbase lint`
 exist at the end of step 6) and "no edit is ever lost" (lossless writes and CAS writes, before sync
 exists). It starts the product owner's daily use: the desktop app on their Linux machine. It crosses
 no non-goal.
@@ -81,7 +81,7 @@ no non-goal.
 Cargo.toml                 # workspace
 crates/vault-core/         # lib; no tokio. IO behind traits (Fs, Clock, IdGen)
 crates/vault-mcp/          # lib; rmcp + tokio; MCP tools as thin wrappers over vault-core ops
-crates/vault-cli/          # bin `vault`; clap; `vault mcp` runs vault-mcp on stdio
+crates/vault-cli/          # bin `mimirbase`; clap; `mimirbase mcp` runs vault-mcp on stdio
 app/                       # Vite + React + TS + CodeMirror 6; app/src/i18n/locales/*.json
 app/src-tauri/             # Tauri 2 shell; commands call vault-core; watcher thread
 ```
@@ -134,7 +134,7 @@ app/src-tauri/             # Tauri 2 shell; commands call vault-core; watcher th
 
 ### 3.5 History and Changes feed (if Q2 is yes)
 
-Each write stores a before and after blob in `.vault/local/history.sqlite`. The feed groups entries
+Each write stores a before and after blob in `.mimirbase/local/history.sqlite`. The feed groups entries
 by actor and time window. Undo restores the before-blob if the file still has the after-hash.
 Otherwise it says the file has moved on and shows the diff; the 3-way merge comes in phase 2.
 Retention follows docs/decisions/2026-11-25-merge-winner-rules-and-history-retention.md.
@@ -180,7 +180,7 @@ Retention follows docs/decisions/2026-11-25-merge-winner-rules-and-history-reten
   contracts lens.
 - **Concurrency:** many writers (threads and a second process) plus an external editor on the same
   file. Every edit ends up in the file or in a reported conflict, never silently lost (E13).
-- **MCP:** an integration test drives `vault mcp` over stdio with a real client (rmcp client) through
+- **MCP:** an integration test drives `mimirbase mcp` over stdio with a real client (rmcp client) through
   every tool.
 - **UI:** Vitest for components and logic. Playwright end-to-end through `tauri-driver` on Linux and
   Windows. macOS end-to-end is a gap until WebDriver support exists **(verify)**; a manual check
@@ -211,6 +211,8 @@ Retention follows docs/decisions/2026-11-25-merge-winner-rules-and-history-reten
    - (a) keep the placeholders until before the first public release, since renaming is cheap until
      then *(recommended)*;
    - (b) decide now.
+   Answered 2026-11-27: the product is Mimirbase (`mimirbase`, `mimirbased`, `.mimirbase/`, `app.mimirbase`;
+   docs/decisions/2026-11-27-the-product-is-named-mimirbase.md).
 2. **A Changes feed with local history in phase 1?** Agents arrive in step 6, so seeing and undoing
    what they did matters from then on. Options:
    - (a) yes: local history plus a feed, with undo while the file hasn't moved on *(recommended)*;

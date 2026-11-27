@@ -1480,6 +1480,16 @@ svg {
   cursor: default;
 }
 
+.attachment-card--remote {
+  flex-wrap: wrap;
+  color: var(--muted);
+  cursor: default;
+}
+
+.attachment-card__load {
+  flex: none;
+}
+
 .attachment-card__preview {
   display: flex;
   flex: none;
@@ -1567,8 +1577,7 @@ svg {
   padding: 0;
 }
 
-.nav__subitem,
-.nav__subaction {
+.nav__subitem {
   display: block;
   width: 100%;
   padding: 4px 8px;
@@ -1583,12 +1592,7 @@ svg {
   cursor: pointer;
 }
 
-.nav__subaction {
-  color: var(--muted);
-}
-
-.nav__subitem:hover,
-.nav__subaction:hover {
+.nav__subitem:hover {
   background: var(--border);
 }
 
@@ -1631,7 +1635,6 @@ svg {
   font: inherit;
 }
 
-.tree__new svg,
 .tree__more svg,
 .tree__chevron,
 .tree__icon {
@@ -2068,4 +2071,482 @@ svg {
   .task-group__add {
     opacity: 1;
   }
+}
+
+/* The sidebar's Tasks · Notes tabs (R-3.6.1). */
+.sidebar__tabs {
+  display: flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.sidebar__tab {
+  flex: 1;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sidebar__tab[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.sidebar__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sidebar__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sidebar__group .nav__subitems {
+  margin-top: 2px;
+}
+
+/* A heading with its "+" beside it: Projects, Notes (06 "Information architecture"). */
+.nav__row,
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav__row .nav__item {
+  flex: 1;
+  min-width: 0;
+}
+
+.section-head {
+  justify-content: space-between;
+  padding-inline-start: 8px;
+  margin-bottom: 2px;
+}
+
+.section-head__title {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.sidebar__group > .section-head__title {
+  padding-inline-start: 8px;
+}
+
+/* The "+" action: a bordered control, never a list row. */
+.add-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.add-button:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.add-button svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.25;
+}
+
+.button__icon {
+  width: 16px;
+  height: 16px;
+  margin-inline-end: 6px;
+  stroke-width: 2.25;
+}
+
+.section__actions--top {
+  margin: 0 0 12px;
+}
+
+.tree__project {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.tree__project svg {
+  width: 14px;
+  height: 14px;
+}
+
+.tree__project:hover {
+  background: var(--accent-soft);
+}
+
+.palette__option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* The date picker (R-3.6.14, R-3.6.17). */
+.datefield {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.datefield__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.datefield__input {
+  width: 11ch;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.datefield--inline .datefield__input {
+  width: 100%;
+}
+
+.datefield__input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.datefield__open {
+  display: inline-flex;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.datefield__open svg {
+  width: 18px;
+  height: 18px;
+}
+
+.datefield__hint {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.datepicker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.datepicker__header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.datepicker__month {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  text-align: center;
+}
+
+.datepicker__step {
+  display: inline-flex;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.datepicker__step:hover {
+  background: var(--border);
+}
+
+.datepicker__step svg {
+  width: 18px;
+  height: 18px;
+}
+
+.datepicker__grid {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.datepicker__grid th {
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.datepicker__day {
+  height: 36px;
+  min-width: 36px;
+  border-radius: 6px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.datepicker__day:hover {
+  background: var(--border);
+}
+
+.datepicker__day--outside {
+  color: var(--muted);
+}
+
+.datepicker__day[aria-current="date"] {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.datepicker__day[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.datepicker__day:focus-visible {
+  outline-offset: -2px;
+}
+
+.datepicker-dialog {
+  width: min(340px, calc(100vw - 32px));
+}
+
+/* Mermaid diagrams (R-3.6.48): the drawn diagram as an image, at most the editor's width; a click
+   shows the code. Text is measured off-screen in the font the image draws it in (diagram.ts
+   DIAGRAM_FONT), as Mermaid's own inline styles don't apply under the policy. */
+.cm-diagram {
+  display: block;
+  margin: 4px 0;
+  cursor: text;
+}
+
+.cm-diagram--loading {
+  min-height: 48px;
+  background: var(--bg);
+  border-radius: 4px;
+}
+
+.cm-diagram__image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.cm-diagram__code,
+.cm-diagram__error-detail {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  white-space: pre-wrap;
+}
+
+.cm-diagram__code {
+  padding: 4px 0;
+  background: var(--bg);
+}
+
+.cm-diagram__error {
+  padding: 6px 8px;
+  border-left: 3px solid var(--danger);
+  color: var(--danger);
+}
+
+.cm-diagram__error-title {
+  margin: 0 0 2px;
+}
+
+.diagram-measure {
+  position: absolute;
+  top: 0;
+  left: -10000px;
+  visibility: hidden;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+}
+
+.cm-mermaid-keyword {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cm-mermaid-arrow,
+.cm-mermaid-bracket {
+  color: var(--warn);
+}
+
+.cm-mermaid-string {
+  color: var(--ok);
+}
+
+.cm-mermaid-comment {
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* The formatting toolbar above a note's text (R-3.6.50): stays in view while the note scrolls. */
+.format-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 8px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.format-toolbar__button,
+.format-toolbar__menu-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.format-toolbar__button:hover,
+.format-toolbar__menu-item:hover {
+  background: var(--bg);
+}
+
+.format-toolbar__button:focus-visible,
+.format-toolbar__menu-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.format-toolbar__button[aria-pressed="true"],
+.format-toolbar__button[aria-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.format-toolbar__icon {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.format-toolbar__level {
+  min-width: 0.6em;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.format-toolbar__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 4px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.format-toolbar__menu-item {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.format-toolbar__menu-item[aria-checked="true"] {
+  color: var(--accent);
+}
+
+.format-toolbar__menu-item--h1 {
+  font-size: 1.3em;
+  font-weight: 700;
+}
+
+.format-toolbar__menu-item--h2 {
+  font-size: 1.15em;
+  font-weight: 700;
+}
+
+.format-toolbar__menu-item--h3 {
+  font-weight: 700;
+}
+
+/* Inline styles from the core's parse (R-3.1.63, R-3.6.49). */
+.cm-strong {
+  font-weight: 700;
+}
+
+.cm-em {
+  font-style: italic;
+}
+
+.cm-strike {
+  text-decoration: line-through;
+}
+
+.cm-inline-code {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: var(--bg);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.9em;
 }

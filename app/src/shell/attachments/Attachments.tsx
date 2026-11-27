@@ -505,6 +505,102 @@ function MissingFile({ name }: { readonly name: string }) {
   return <span className="attachment-card attachment-card--missing">{t("attach.missing", { name })}</span>;
 }
 
+/** The address as an http(s) URL, or null when it is anything else. */
+function webUrl(url: string): URL | null {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The remote images loaded in one open note (R-3.6.36): by address, the image's bytes (desktop,
+ * fetched by the shell) or `direct` (web, the page loads the address). Kept by the note's editor
+ * while the note is open, so an image stays loaded when its widget is drawn again (the cursor
+ * passing its line); forgotten when the note closes, never stored.
+ */
+export type RemoteLoads = Map<string, Blob | "direct">;
+
+/**
+ * A remote image (`![alt](https://…)`): never loaded on its own (R-3.6.36). An `https` address
+ * gets "Load image from <host>", which loads and shows it; the placeholder links to the image (an
+ * http(s) address only; anything else is its text).
+ */
+export function RemoteImage({ url, alt, loads: given }: { readonly url: string; readonly alt: string; readonly loads?: RemoteLoads | undefined }) {
+  const t = useT();
+  const [own] = useState<RemoteLoads>(() => new Map());
+  const loads = given ?? own;
+  const platform = usePlatform();
+  const parsed = webUrl(url);
+  const host = parsed === null ? url : parsed.host;
+  const [loaded, setLoaded] = useState<Blob | "direct" | null>(() => loads.get(url) ?? null);
+  const [status, setStatus] = useState<"idle" | "loading" | "failed">("idle");
+  const load = () => {
+    if (parsed === null) return;
+    const loader = platform.loadRemoteImage;
+    if (loader === undefined) {
+      loads.set(url, "direct");
+      setStatus("idle");
+      setLoaded("direct");
+      return;
+    }
+    setStatus("loading");
+    loader(parsed.href).then(
+      (blob) => {
+        loads.set(url, blob);
+        setStatus("idle");
+        setLoaded(blob);
+      },
+      () => {
+        setStatus("failed");
+      },
+    );
+  };
+  const failed = () => {
+    loads.delete(url);
+    setLoaded(null);
+    setStatus("failed");
+  };
+  if (loaded !== null && parsed !== null && status !== "failed")
+    return loaded === "direct" ? (
+      <img className="attachment-image" src={parsed.href} alt={alt} referrerPolicy="no-referrer" onError={failed} />
+    ) : (
+      <BlobImage blob={loaded} alt={alt} onError={failed} />
+    );
+  const label = t(status === "failed" ? "attach.remoteFailed" : "attach.remote", { host });
+  return (
+    <span className="attachment-card attachment-card--remote">
+      {parsed !== null ? (
+        <a href={parsed.href} target="_blank" rel="noopener noreferrer" title={parsed.href}>
+          {label}
+        </a>
+      ) : (
+        label
+      )}
+      {parsed?.protocol === "https:" && (
+        <button type="button" className="button attachment-card__load" disabled={status === "loading"} onClick={load}>
+          {t("attach.remoteLoad", { host })}
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** An image of `blob`, from a `blob:` URL made for it and revoked when it goes. */
+function BlobImage({ blob, alt, onError }: { readonly blob: Blob; readonly alt: string; readonly onError: () => void }) {
+  const image = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(blob);
+    if (image.current !== null) image.current.src = objectUrl;
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [blob]);
+  return <img ref={image} className="attachment-image" alt={alt} referrerPolicy="no-referrer" onError={onError} />;
+}
+
 /** An embed of a file that is not a note: resolved by the core, then shown by its kind. */
 export function AttachmentEmbed({
   vault,
@@ -513,6 +609,7 @@ export function AttachmentEmbed({
   alt,
   onOpenPdf,
   revision = 0,
+  remote,
 }: {
   readonly vault: VaultId;
   readonly from: NotePath;
@@ -522,6 +619,28 @@ export function AttachmentEmbed({
   readonly onOpenPdf: (path: NotePath) => void;
   /** The vault's revision: an embed whose file is missing looks again when it moves on. */
   readonly revision?: number;
+  /** The remote images loaded in this note while it is open (its own, when not given). */
+  readonly remote?: RemoteLoads;
+}) {
+  if (link.kind === "external") return <RemoteImage url={link.target} alt={alt} loads={remote} />;
+  return <FileEmbed vault={vault} from={from} link={link} alt={alt} onOpenPdf={onOpenPdf} revision={revision} />;
+}
+
+/** An embed of a file in the vault. */
+function FileEmbed({
+  vault,
+  from,
+  link,
+  alt,
+  onOpenPdf,
+  revision,
+}: {
+  readonly vault: VaultId;
+  readonly from: NotePath;
+  readonly link: LinkRef;
+  readonly alt: string;
+  readonly onOpenPdf: (path: NotePath) => void;
+  readonly revision: number;
 }) {
   const core = useCore();
   const attempt = useAttempt(revision);

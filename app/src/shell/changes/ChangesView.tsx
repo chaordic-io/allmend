@@ -11,6 +11,7 @@ import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
 import { ActorName, ChangeText, changeText } from "./describe";
 import { groupChanges, type ChangeGroup } from "./group";
+import { useDateFormat } from "../../i18n/I18nProvider";
 
 type ActorFilter = NonNullable<HistoryFilter["actorKind"]> | "all";
 const ACTOR_FILTERS = ["all", "people", "agents", "devices", "apps"] as const;
@@ -69,13 +70,14 @@ function Entry({ entry }: { readonly entry: ChangeEntry }) {
 function Group({ group }: { readonly group: ChangeGroup }) {
   const t = useT();
   const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
   const headingId = useId();
   return (
     <section className="change-group" aria-labelledby={headingId}>
       <h2 id={headingId} className="change-group__title">
         <ActorName actor={group.actor} />
         <span className="change-group__summary">
-          {t("changes.groupSummary", { edits: group.entries.length, files: group.files, time: formatInstant(intl, group.at) })}
+          {t("changes.groupSummary", { edits: group.entries.length, files: group.files, time: formatInstant(intl, group.at, dateFormat) })}
         </span>
       </h2>
       <ul className="change-group__entries">

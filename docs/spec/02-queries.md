@@ -27,8 +27,10 @@ One filter language is used by saved views, the search bar, the CLI and MCP.
 | `field:est>1h` | custom or built-in fields |
 
 Sorting and grouping are separate parameters (`sort: due, p`; `group: project | due | done | none`).
-`sort: completed` orders by completion date (`@done`, else `@cancelled`), newest first; `group: done`
-groups by completion day, newest first. The app's "Done" choice on a list uses both (SPEC R-3.2.25,
+`sort: completed` orders by completion (`@done`, else `@cancelled`), newest first: by the viewer's
+local day, then by the instant within the day (the app, CLI and MCP stamp completions with it,
+`@done(2026-11-27T16:52Z)`), a day's date-only completions after its timed ones; `group: done`
+groups by the viewer's local completion day, newest first. The app's "Done" choice on a list uses both (SPEC R-3.2.25,
 R-3.10.18).
 
 ## Saved views are markdown files
@@ -51,5 +53,5 @@ group: project
 - Notes under `views/` (configurable) appear in the sidebar as views.
 - Built-in views (Inbox, Today, Upcoming) are defaults that can be overridden by
   creating a file with the same name. Upcoming lists every open task with a due date, overdue
-  ones first, grouped by day; `vault init` also writes a "By project" view of every open task,
+  ones first, grouped by day; `mimirbase init` also writes a "By project" view of every open task,
   grouped by project (R-3.3.3).

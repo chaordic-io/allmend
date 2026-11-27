@@ -1,21 +1,50 @@
-//! Renames that change only letter case (R-3.1.3, R-3.3.5): a file renamed in two steps through
-//! a temporary name, recorded in `.vault/local/` while it is under that name so that the next
-//! open puts it back if the rename stopped between its steps; and a folder's case change refused
-//! where the storage folds case, as only the folder itself could be renamed there.
+//! Renames that change only letter case (R-3.1.3, R-3.3.5, R-3.10.16): a file renamed in two
+//! steps through a temporary name, and a folder's files moved out to temporary names and back
+//! under its new spelling where the storage folds case, recorded in `.mimirbase/local/` while they
+//! are under those names so that the next open puts them back if the rename stopped between
+//! its steps.
 
 use serde::{Deserialize, Serialize};
 
-use super::{FsError, TEMP_MARKER, Vault, VaultError, is_local, is_temp_name};
+use super::{
+    ContentHash, FsError, TEMP_MARKER, Vault, VaultError, hash_of, is_local, is_temp_name,
+};
+use crate::history::{Actor, ChangeOp, ChangeRecord};
 use crate::paths::{VaultPath, numbered, numbered_path};
 
-/// Where a case-only rename records the file it has under a temporary name (R-3.3.5).
-pub const CASE_RENAME_RECORD: &str = ".vault/local/case-rename.json";
+/// Where a case-only rename records the files it has under temporary names (R-3.3.5).
+pub const CASE_RENAME_RECORD: &str = ".mimirbase/local/case-rename.json";
 
-/// The file a case-only rename has under a temporary name: where it was, and that name.
+/// A file a case-only rename has under a temporary name: where it was, and that name.
 #[derive(Serialize, Deserialize)]
 struct InFlight {
     from: String,
     temp: String,
+}
+
+/// The record: every file under a temporary name (a folder's files), or the one file an
+/// earlier version recorded alone.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Record {
+    Files(Vec<InFlight>),
+    File(InFlight),
+}
+
+/// What [`Vault::rename_folder_case_only`] did.
+#[derive(Debug)]
+pub enum FolderCaseRename {
+    /// Every file was renamed; one history record per file, in the order given.
+    Renamed(Vec<ChangeRecord>),
+    /// This file no longer has the hash given; nothing was renamed.
+    Conflict(VaultPath),
+}
+
+/// A folder file's move: where it is, its temporary name, and where it goes.
+struct Move {
+    from: VaultPath,
+    temp: VaultPath,
+    to: VaultPath,
 }
 
 fn record_path() -> VaultPath {
@@ -43,9 +72,7 @@ impl Vault {
     /// Refuses writing into `folder` (`work`) when one of the `known` files is in a folder
     /// that differs from it only in letter case (`Work/a.md`) and the storage folds case
     /// (macOS, Windows; R-3.10.16): there what is written lands in `Work/`, so the caller would
-    /// track a name the disk does not have. The storage folds case when that file, spelt in
-    /// `folder`, reads as a file while no file is listed under that spelling; `listed` is the
-    /// listing the caller already has, or `None` to list the storage, which happens only then.
+    /// track a name the disk does not have. See [`Vault::folds_folder_case`].
     ///
     /// # Errors
     /// [`VaultError::FolderCaseOnly`]; storage errors.
@@ -55,6 +82,42 @@ impl Vault {
         known: impl IntoIterator<Item = &'a VaultPath>,
         listed: Option<&[VaultPath]>,
     ) -> Result<(), VaultError> {
+        match self.folder_spelt_otherwise(folder, known, listed)? {
+            Some(from) => Err(VaultError::FolderCaseOnly {
+                from,
+                to: folder.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether one of the `known` files is in a folder that differs from `folder` only in
+    /// letter case (`Work/a.md` for `work`) and the storage folds case (macOS, Windows), so
+    /// that `folder` names that folder there as it is spelt. The storage folds case when that
+    /// file, spelt in `folder`, reads as a file while no file is listed under that spelling;
+    /// `listed` is the listing the caller already has, or `None` to list the storage, which
+    /// happens only then.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn folds_folder_case<'a>(
+        &self,
+        folder: &VaultPath,
+        known: impl IntoIterator<Item = &'a VaultPath>,
+        listed: Option<&[VaultPath]>,
+    ) -> Result<bool, VaultError> {
+        Ok(self
+            .folder_spelt_otherwise(folder, known, listed)?
+            .is_some())
+    }
+
+    /// The other spelling of `folder` the storage keeps, when [`Vault::folds_folder_case`].
+    fn folder_spelt_otherwise<'a>(
+        &self,
+        folder: &VaultPath,
+        known: impl IntoIterator<Item = &'a VaultPath>,
+        listed: Option<&[VaultPath]>,
+    ) -> Result<Option<VaultPath>, VaultError> {
         let depth = folder.segments().count();
         let key = folder.case_key();
         let spelt_otherwise = known.into_iter().find_map(|f| {
@@ -68,27 +131,176 @@ impl Vault {
             other.then(|| (theirs, segments[depth..].join("/")))
         });
         let Some((theirs, rest)) = spelt_otherwise else {
-            return Ok(());
+            return Ok(None);
         };
         let respelt = folder
             .join(&rest)
             .map_err(|e| io_error("rename", folder, e))?;
         let fs = &self.inner.fs;
         if !fs.exists(&respelt)? {
-            return Ok(());
+            return Ok(None);
         }
         let is_listed = match listed {
             Some(files) => files.contains(&respelt),
             None => fs.list()?.files.contains(&respelt),
         };
         if is_listed {
-            return Ok(());
+            return Ok(None);
         }
         let from = VaultPath::new(&theirs).map_err(|e| io_error("rename", folder, e))?;
-        Err(VaultError::FolderCaseOnly {
-            from,
-            to: folder.clone(),
+        Ok(Some(from))
+    }
+
+    /// Renames the folder `from` to `to`, which differ only in letter case, where the storage
+    /// folds case (macOS, Windows; R-3.10.16), by renaming its files: each of `files` (its path,
+    /// its path under `to`, the hash it must have) is moved out to a temporary name beside the
+    /// folder, which empties the folder so the storage drops its old spelling, then each is
+    /// moved to its new path. While they are under those names, [`CASE_RENAME_RECORD`] lists
+    /// them, so that [`Vault::open`] puts them back if the rename stopped there. History gets
+    /// one rename per file, once all are moved. If a step fails, or the folder kept its old
+    /// spelling (something the listing leaves out still holds it), every file is moved back and
+    /// nothing is recorded.
+    ///
+    /// # Errors
+    /// [`VaultError::FolderCaseKept`] when the folder kept its spelling; storage errors.
+    pub fn rename_folder_case_only(
+        &self,
+        from: &VaultPath,
+        to: &VaultPath,
+        files: &[(VaultPath, VaultPath, ContentHash)],
+        actor: &Actor,
+    ) -> Result<FolderCaseRename, VaultError> {
+        for path in files.iter().flat_map(|(a, b, _)| [a, b]) {
+            if is_local(path.as_str()) {
+                return Err(VaultError::LocalPath(path.clone()));
+            }
+        }
+        self.locked(|| {
+            self.put_back_pending()?;
+            let fs = &self.inner.fs;
+            let mut currents = Vec::with_capacity(files.len());
+            for (file, _, expected) in files {
+                let current = fs.read(file)?;
+                if hash_of(current.as_deref()).as_ref() != Some(expected) {
+                    return Ok(FolderCaseRename::Conflict(file.clone()));
+                }
+                currents.push(current);
+            }
+            // Versions another program wrote and nobody recorded yet go into history first, as
+            // for any rename (R-3.3.7).
+            for ((file, _, _), current) in files.iter().zip(&currents) {
+                self.record_version(file, current.as_deref(), &Actor::External)?;
+            }
+            let parent = from.parent();
+            let mut moves = Vec::with_capacity(files.len());
+            for (k, (file, new, _)) in files.iter().enumerate() {
+                let name = format!("{TEMP_MARKER}rename-{k}-{}", file.file_name());
+                let temp = match &parent {
+                    Some(dir) => dir.join(&name),
+                    None => VaultPath::new(&name),
+                }
+                .map_err(|e| io_error("rename", file, e))?;
+                moves.push(Move {
+                    from: file.clone(),
+                    temp,
+                    to: new.clone(),
+                });
+            }
+            self.write_record(moves.iter().map(|m| (&m.from, &m.temp)))?;
+            self.move_folder_files(from, to, &moves)?;
+            self.forget_case_rename();
+            let mut records = Vec::with_capacity(files.len());
+            for (file, new, hash) in files {
+                let record = self.new_record(
+                    ChangeOp::Rename,
+                    new,
+                    Some(file.clone()),
+                    Some(*hash),
+                    Some(*hash),
+                    actor,
+                    None,
+                );
+                self.inner.history.append(&record)?;
+                records.push(record);
+            }
+            Ok(FolderCaseRename::Renamed(records))
         })
+    }
+
+    /// The two steps of [`Vault::rename_folder_case_only`], and the check that the storage now
+    /// lists every file under its new path; when a step or the check fails, moves every file
+    /// back. Caller holds the lock and has written the record.
+    fn move_folder_files(
+        &self,
+        from: &VaultPath,
+        to: &VaultPath,
+        moves: &[Move],
+    ) -> Result<(), VaultError> {
+        let fs = &self.inner.fs;
+        for (k, m) in moves.iter().enumerate() {
+            if let Err(e) = fs.rename(&m.from, &m.temp) {
+                self.move_back(moves, 0, k);
+                return Err(e.into());
+            }
+        }
+        for (k, m) in moves.iter().enumerate() {
+            if let Err(e) = fs.rename(&m.temp, &m.to) {
+                self.move_back(moves, k, moves.len());
+                return Err(e.into());
+            }
+        }
+        // A set, so the check is not a scan of the whole vault per moved file.
+        let listed: std::collections::BTreeSet<VaultPath> = match fs.list() {
+            Ok(listing) => listing.files.into_iter().collect(),
+            Err(e) => {
+                self.move_back(moves, moves.len(), moves.len());
+                return Err(e.into());
+            }
+        };
+        if moves.iter().all(|m| listed.contains(&m.to)) {
+            return Ok(());
+        }
+        self.move_back(moves, moves.len(), moves.len());
+        Err(VaultError::FolderCaseKept {
+            from: from.clone(),
+            to: to.clone(),
+        })
+    }
+
+    /// Moves the first `arrived` files of a folder case rename from their new paths back to
+    /// their temporary names, then the first `out` from those back to where they were, and
+    /// drops the record. Best effort: if a step fails, the record stays, and the next open puts
+    /// back whatever is still under a temporary name, so no file is lost.
+    fn move_back(&self, moves: &[Move], arrived: usize, out: usize) {
+        let fs = &self.inner.fs;
+        let back = || -> Result<(), FsError> {
+            for m in moves[..arrived].iter().rev() {
+                fs.rename(&m.to, &m.temp)?;
+            }
+            for m in moves[..out].iter().rev() {
+                self.put_back(&m.temp, &m.from)?;
+            }
+            Ok(())
+        };
+        if back().is_ok() {
+            self.forget_case_rename();
+        }
+    }
+
+    /// Writes [`CASE_RENAME_RECORD`]: each file's old path and temporary name.
+    fn write_record<'a>(
+        &self,
+        files: impl Iterator<Item = (&'a VaultPath, &'a VaultPath)>,
+    ) -> Result<(), FsError> {
+        let entries: Vec<InFlight> = files
+            .map(|(from, temp)| InFlight {
+                from: from.as_str().to_owned(),
+                temp: temp.as_str().to_owned(),
+            })
+            .collect();
+        let bytes =
+            serde_json::to_vec(&entries).map_err(|e| io_error("rename", &record_path(), e))?;
+        self.inner.fs.write_atomic(&record_path(), &bytes)
     }
 
     /// Renames `from` to `to`, which differ only in letter case, in two steps through a
@@ -109,12 +321,7 @@ impl Vault {
             None => VaultPath::new(&name),
         }
         .map_err(|e| io_error("rename", from, e))?;
-        let entry = InFlight {
-            from: from.as_str().to_owned(),
-            temp: temp.as_str().to_owned(),
-        };
-        let bytes = serde_json::to_vec(&entry).map_err(|e| io_error("rename", from, e))?;
-        fs.write_atomic(&record_path(), &bytes)?;
+        self.write_record(std::iter::once((from, &temp)))?;
         if let Err(e) = fs.rename(from, &temp) {
             self.forget_case_rename();
             return Err(e);
@@ -138,8 +345,8 @@ impl Vault {
         let _ = self.inner.fs.remove(&record_path()); // see above
     }
 
-    /// Puts back the file a case-only rename left under its temporary name when it stopped
-    /// between its two steps (a crash, power loss, both later renames failing; R-3.3.5): under
+    /// Puts back the files a case-only rename left under temporary names when it stopped
+    /// between its steps (a crash, power loss, both later renames failing; R-3.3.5): each under
     /// its old name, which history still records, or, if another file has taken that name
     /// since, as `<stem> 2.<ext>`, `<stem> 3.<ext>`, …, so neither is lost. Runs at open.
     ///
@@ -152,8 +359,8 @@ impl Vault {
         self.locked(|| Ok(self.put_back_pending()?))
     }
 
-    /// The body of [`Vault::recover_case_rename`]: puts back the file [`CASE_RENAME_RECORD`]
-    /// names, if it is still under its temporary name, then drops the record. Caller holds the
+    /// The body of [`Vault::recover_case_rename`]: puts back each file [`CASE_RENAME_RECORD`]
+    /// names that is still under its temporary name, then drops the record. Caller holds the
     /// lock.
     ///
     /// # Errors
@@ -164,18 +371,20 @@ impl Vault {
         let Some(bytes) = fs.read(&record)? else {
             return Ok(());
         };
-        let entry = serde_json::from_slice::<InFlight>(&bytes)
-            .ok()
-            .and_then(|e| {
-                let from = VaultPath::new(&e.from).ok()?;
-                let temp = VaultPath::new(&e.temp).ok()?;
-                // Only ever a temporary file, back into the vault.
-                (is_temp_name(temp.file_name()) && !is_local(from.as_str())).then_some((from, temp))
-            });
-        if let Some((from, temp)) = entry
-            && fs.exists(&temp)?
-        {
-            self.put_back(&temp, &from)?;
+        let entries = match serde_json::from_slice::<Record>(&bytes) {
+            Ok(Record::Files(entries)) => entries,
+            Ok(Record::File(entry)) => vec![entry],
+            Err(_) => Vec::new(),
+        };
+        for entry in entries {
+            let (Ok(from), Ok(temp)) = (VaultPath::new(&entry.from), VaultPath::new(&entry.temp))
+            else {
+                continue;
+            };
+            // Only ever a temporary file, back into the vault.
+            if is_temp_name(temp.file_name()) && !is_local(from.as_str()) && fs.exists(&temp)? {
+                self.put_back(&temp, &from)?;
+            }
         }
         match fs.remove(&record) {
             Ok(()) | Err(FsError::NotFound(_)) => Ok(()),

@@ -61,3 +61,9 @@ and the index is in memory anyway (docs/decisions/2026-11-25-clients-index-in-me
 - A note append (rare) or a rename from `.vault/local/` to a note is journaled as a checked write.
 - The targets of renames that were not written follow the storage after the flush.
 - Refresh detects changes by size and modification time, then by content hash.
+
+## Amendments
+
+- 2026-11-27: the wasm build is now optimised for speed: `[profile.wasm-release]` uses opt-level 3
+  (LTO, one codegen unit) instead of opt-level "z", so the line above no longer holds (the parse on
+  every edit fits in a frame; docs/decisions/2026-11-27-a-formatting-toolbar-styling-on-every-edit-and-lists-that-co.md).

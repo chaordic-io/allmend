@@ -15,6 +15,7 @@ import { useLoad } from "../useLoad";
 import { TaskFields, TitleField } from "./TaskFields";
 import { TitleText } from "./TitleText";
 import { isOpened, refOf, useTaskActions, type OpenedTask } from "./useTaskActions";
+import { useDateFormat } from "../../i18n/I18nProvider";
 
 /**
  * 06 "Task detail panel": the editable fields (each saves as it changes, §Q9), description,
@@ -34,6 +35,7 @@ export function TaskDetailPanel({
 }) {
   const t = useT();
   const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
   const core = useCore();
   const { revision } = useAppState();
   const inVault = useInVault();
@@ -139,7 +141,7 @@ export function TaskDetailPanel({
                     <span>
                       <ActorName actor={entry.actor} />
                       {GLYPHS.separator}
-                      {formatInstant(intl, entry.at)}
+                      {formatInstant(intl, entry.at, dateFormat)}
                     </span>
                     <span className="list__detail">
                       <ChangeText entry={entry} />

@@ -3,12 +3,25 @@
 import { MOD } from "./app";
 import { expect, test } from "./fixtures";
 
-test("R-3.6.1: the app launches with the sidebar in order", async ({ launch }) => {
+// The Tasks tab's places, the two tabs, and Changes below them (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
+test("R-3.6.1: the app launches with the sidebar's Tasks tab", async ({ launch }) => {
   const { app } = await launch();
-  for (const name of ["Capture", "Inbox", "Today", "Upcoming", "Views", "Projects", "Notes", "Changes"]) {
+  for (const name of ["Capture", "Inbox", "Today", "Upcoming", "Views", "Projects", "Changes"]) {
     expect(await app.exists({ role: name === "Capture" ? "button" : "link", name: new RegExp(`^${name}`) })).toBe(true);
   }
+  expect(await app.exists({ role: "tab", name: "Tasks" })).toBe(true);
+  expect(await app.exists({ role: "tab", name: "Notes" })).toBe(true);
   expect(await app.waitFor({ role: "heading", name: "Today" })).toBe("Today");
+});
+
+test("R-3.6.1, R-3.6.3: Mod+2 shows the notes tree, Mod+1 the task places", async ({ launch }) => {
+  const { app } = await launch();
+  await app.waitFor({ role: "heading", name: "Today" });
+  await app.press(`${MOD}+2`);
+  await app.waitFor({ role: "tree", name: "Notes" });
+  expect(await app.exists({ role: "link", name: "Inbox" })).toBe(false);
+  await app.press(`${MOD}+1`);
+  await app.waitFor({ role: "link", name: "Inbox" });
 });
 
 test("R-3.6.1: the sidebar navigates by address", async ({ launch }) => {

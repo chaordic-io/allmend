@@ -1,6 +1,6 @@
 # 05 — Server, storage, hosting and sharing
 
-## One binary: `vaultd`
+## One binary: `mimirbased`
 
 The same Rust binary serves self-hosting and the SaaS. It provides:
 
@@ -19,7 +19,7 @@ The same Rust binary serves self-hosting and the SaaS. It provides:
 Vault data at rest lives in object storage, and that copy is authoritative
 (docs/decisions/2026-11-25-object-storage-is-the-authoritative-store-for-vault-data-the.md).
 The server's vault store is S3-compatible only. Local disk is for clients' working copies.
-Self-hosters without a cloud provider run an S3-compatible store next to `vaultd`, such as
+Self-hosters without a cloud provider run an S3-compatible store next to `mimirbased`, such as
 SeaweedFS in Docker.
 
 ```toml
@@ -31,7 +31,7 @@ prefix = "vaults/"
 
 [storage.accounts]                # accounts, access, caches
 kind = "sqlite"                   # "sqlite" | "postgres"
-path = "/var/lib/vaultd/accounts.db"
+path = "/var/lib/mimirbased/accounts.db"
 # kind = "postgres"
 # url = "postgres://…"
 ```
@@ -54,30 +54,30 @@ path = "/var/lib/vaultd/accounts.db"
 - **Several replicas are safe.** If two replicas race for the same revision, only one create
   succeeds. The loser re-reads the head, re-checks the per-file CAS (04), and retries at the next
   revision.
-- **Conditional-write probe.** On start, and when a store is configured, `vaultd` writes a probe key
+- **Conditional-write probe.** On start, and when a store is configured, `mimirbased` writes a probe key
   twice and requires the second write to be refused. It refuses to run against a store that accepts
   both, because ordering would silently break (E13).
 - **Durability:** the store is the durable copy. Turning on bucket versioning and the provider's
   server-side encryption is recommended in the setup guide.
 - **The account database** holds users, vaults (id, name, owner), memberships, roles, tokens and
   invites, and (once built) the server index, a cache derived from the store and rebuilt from
-  snapshots and the log when missing or stale. It holds no copy of a vault's head: each `vaultd`
+  snapshots and the log when missing or stale. It holds no copy of a vault's head: each `mimirbased`
   process keeps each vault's head revision and manifest in memory, rebuilt from the latest snapshot
   and the log whenever it is missing, and never trusted for a refusal (decision
   2026-11-25-vaultd-sync-api-in-memory-head-cache-streamed-blobs-sse-even). The client change ids
   a retry is recognised by (R-3.9.13) come with it from the snapshot, so a cold load reads only the
   log after the snapshot (decision
-  2026-11-26-vaultd-snapshots-carry-the-client-change-ids-of-the-retry-wi).
+  2026-11-26-mimirbased-snapshots-carry-the-client-change-ids-of-the-retry-wi).
 - **GC:** blobs not reachable from any snapshot or log entry inside the retention window are deleted
   by a periodic mark-and-sweep under a lease. The lease is itself an object created with a
   conditional write.
 - **Backups:** the vault store is self-describing. Back up the account database for accounts and
-  access. `vaultd export <vault>` writes a plain folder of markdown plus a history archive.
+  access. `mimirbased export <vault>` writes a plain folder of markdown plus a history archive.
 
 ## Deployment
 
-- **Self-host:** the minimal setup is a compose file with `vaultd` (SQLite) and SeaweedFS. All vault
-  data is in the store, and only the SQLite account file is local to `vaultd`. With Postgres it can
+- **Self-host:** the minimal setup is a compose file with `mimirbased` (SQLite) and SeaweedFS. All vault
+  data is in the store, and only the SQLite account file is local to `mimirbased`. With Postgres it can
   run several replicas, and the notifier fans out through Postgres `LISTEN/NOTIFY`.
 - **SaaS:** the same binary with Postgres and S3, plus multi-tenant config:
   quotas, billing hooks and signup. Tenancy is the account: a vault belongs to one

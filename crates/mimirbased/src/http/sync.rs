@@ -1,0 +1,502 @@
+//! The sync API (docs/spec/04-sync.md "Protocol", docs/SPEC.md 3.9). Device and agent tokens;
+//! viewers (and viewer agent tokens) read, editors write.
+
+use std::convert::Infallible;
+use std::future::Future;
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use futures_util::{Stream, StreamExt as _};
+use serde::Deserialize;
+use vault_store::{BlobHash, Op, Rev};
+
+use super::extract::{Json, Path, Query, RawBody, SyncCaller};
+use super::{ApiError, AppState};
+use crate::authz::Action;
+
+/// The most hashes one missing-blobs query takes.
+pub const MAX_HASHES: usize = 1000;
+/// The largest push or missing-blobs body (1000 hashes fit; clients keep pushes within it).
+pub const PUSH_BODY_LIMIT: usize = vault_core::sync::wire::MAX_PUSH_BODY_BYTES;
+/// The most ops one change takes.
+pub const MAX_OPS: usize = 1000;
+/// The most changes one pull returns.
+pub const MAX_LIMIT: usize = 1000;
+/// Changes returned when no limit is given.
+pub const DEFAULT_LIMIT: usize = 100;
+
+fn parse_hash(raw: &str) -> Result<BlobHash, ApiError> {
+    raw.parse().map_err(|_| ApiError::Validation {
+        field: "hash",
+        detail: "64 lowercase hex characters (SHA-256)",
+    })
+}
+
+/// `PUT /vaults/{vault_id}/blobs/{hash}` (body: the content) → 204. Idempotent; the content
+/// must hash to `hash` (editor+).
+pub(super) async fn put_blob(
+    State(state): State<AppState>,
+    caller: SyncCaller,
+    Path((_, hash)): Path<(String, String)>,
+    RawBody(body): RawBody,
+) -> Result<StatusCode, ApiError> {
+    let grant = caller.authorize(Action::Write)?;
+    let hash = parse_hash(&hash)?;
+    // Uniquely owned after extraction, so this takes the buffer without copying it.
+    state
+        .sync()
+        .put_blob(&grant, &hash, Vec::from(body))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HashesRequest {
+    hashes: Vec<String>,
+}
+
+/// `POST /vaults/{vault_id}/blobs/missing` `{hashes}` → `{missing}`: which of them still need
+/// uploading (editor+).
+pub(super) async fn missing_blobs(
+    State(state): State<AppState>,
+    caller: SyncCaller,
+    Json(body): Json<HashesRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let grant = caller.authorize(Action::Write)?;
+    if body.hashes.len() > MAX_HASHES {
+        return Err(ApiError::Validation {
+            field: "hashes",
+            detail: "at most 1000 hashes",
+        });
+    }
+    let hashes = body
+        .hashes
+        .iter()
+        .map(|h| parse_hash(h))
+        .collect::<Result<Vec<_>, _>>()?;
+    let missing = state.sync().missing_blobs(&grant, &hashes).await?;
+    let missing: Vec<String> = missing.iter().map(ToString::to_string).collect();
+    Ok(axum::Json(serde_json::json!({ "missing": missing })))
+}
+
+/// `GET /vaults/{vault_id}/blobs/{hash}` → the content (`application/octet-stream`), streamed
+/// through `mimirbased` (viewer+).
+pub(super) async fn get_blob(
+    State(state): State<AppState>,
+    caller: SyncCaller,
+    Path((_, hash)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let grant = caller.authorize(Action::Read)?;
+    let hash = parse_hash(&hash)?;
+    // On read a mismatch is corruption in the store, not the caller's mistake.
+    let failed = |e: crate::sync::SyncError| match e {
+        crate::sync::SyncError::Store(vault_store::StoreError::BlobHashMismatch { .. }) => {
+            ApiError::Internal(e.to_string())
+        }
+        e => e.into(),
+    };
+    let (size, mut chunks) = state
+        .sync()
+        .blob_stream(&grant, &hash)
+        .await
+        .map_err(failed)?;
+    // The first chunk is read before answering, so a blob that fails at once (corrupted small
+    // content, a store failure) still gets an error status. A failure later in the stream can
+    // only cut the response short; it is logged here, once (E9).
+    let first = match chunks.next().await {
+        Some(Err(e)) => return Err(failed(e.into())),
+        first => first,
+    };
+    let span = tracing::Span::current();
+    let rest = chunks.map(move |chunk| {
+        chunk.map_err(|e| {
+            span.in_scope(|| tracing::error!(error = %e, "streaming a blob failed"));
+            std::io::Error::other(e)
+        })
+    });
+    let body =
+        futures_util::stream::iter(first.map(|c| c.map_err(std::io::Error::other))).chain(rest);
+    let mut response = axum::body::Body::from_stream(body).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=31536000, immutable"),
+    );
+    if let Ok(etag) = HeaderValue::from_str(&format!("\"{hash}\"")) {
+        headers.insert(header::ETAG, etag);
+    }
+    Ok(response)
+}
+
+/// `GET /vaults/{vault_id}/head` → `{rev}` (viewer+).
+pub(super) async fn head(
+    State(state): State<AppState>,
+    caller: SyncCaller,
+) -> Result<impl IntoResponse, ApiError> {
+    let rev = state.sync().head(&caller.authorize(Action::Read)?).await?;
+    Ok(axum::Json(serde_json::json!({ "rev": rev.get() })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RevQuery {
+    #[serde(default)]
+    rev: Option<u64>,
+}
+
+fn rev(n: u64, field: &'static str) -> Result<Rev, ApiError> {
+    Rev::new(n).map_err(|_| ApiError::Validation {
+        field,
+        detail: "a revision number",
+    })
+}
+
+/// `GET /vaults/{vault_id}/manifest?rev=` → `{rev, files: {path: hash}}` at `rev` or the head
+/// (viewer+).
+pub(super) async fn manifest(
+    State(state): State<AppState>,
+    caller: SyncCaller,
+    Query(query): Query<RevQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let grant = caller.authorize(Action::Read)?;
+    let at = query.rev.map(|n| rev(n, "rev")).transpose()?;
+    let (at, manifest) = state.sync().manifest(&grant, at).await?;
+    Ok(axum::Json(
+        serde_json::json!({ "rev": at.get(), "files": manifest }),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChangesQuery {
+    #[serde(default)]
+    since: u64,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// `GET /vaults/{vault_id}/changes?since=&limit=` → `{changes, head}`: up to `limit` (default
+/// 100, at most 1000) changes after `since` (viewer+).
+pub(super) async fn changes(
+    State(state): State<AppState>,
+    caller: SyncCaller,
+    Query(query): Query<ChangesQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let grant = caller.authorize(Action::Read)?;
+    let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+    if !(1..=MAX_LIMIT).contains(&limit) {
+        return Err(ApiError::Validation {
+            field: "limit",
+            detail: "1 to 1000",
+        });
+    }
+    let (changes, head) = state
+        .sync()
+        .changes(&grant, rev(query.since, "since")?, limit)
+        .await?;
+    Ok(axum::Json(
+        serde_json::json!({ "changes": changes, "head": head.get() }),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PushRequest {
+    /// Read strictly: an op field the server does not know is refused (decision
+    /// 2026-11-27-sync-ops-tolerate-unknown-fields-when-read-pushes-stay-stric).
+    #[serde(deserialize_with = "vault_core::sync::wire::strict_ops")]
+    ops: Vec<Op>,
+    /// The client's id for this change, kept across its retries (R-3.9.13).
+    #[serde(default)]
+    client_change_id: Option<String>,
+}
+
+/// The longest client change id.
+pub const CLIENT_CHANGE_ID_MAX: usize = 128;
+
+/// Whether a client change id is acceptable: 1 to 128 of `A-Z a-z 0-9 . _ : -`.
+#[must_use]
+pub fn valid_client_change_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= CLIENT_CHANGE_ID_MAX
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
+}
+
+/// `POST /vaults/{vault_id}/changes` `{ops, client_change_id?}` → 201 `{rev, replayed: false}` once the revision's log object is
+/// written; 409 `cas_conflict` with `conflicts` when base hashes do not match the head; 422
+/// `blobs_missing` with `missing` (editor+).
+pub(super) async fn push(
+    State(state): State<AppState>,
+    caller: SyncCaller,
+    Json(body): Json<PushRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let grant = caller.authorize(Action::Write)?;
+    // One limit, one refusal at both ends (R-3.9.3,
+    // docs/decisions/2026-11-27-push-op-count-refusal.md).
+    if !(1..=MAX_OPS).contains(&body.ops.len()) {
+        return Err(ApiError::Validation {
+            field: "ops",
+            detail: "1 to 1000 ops",
+        });
+    }
+    if body
+        .client_change_id
+        .as_deref()
+        .is_some_and(|id| !valid_client_change_id(id))
+    {
+        return Err(ApiError::Validation {
+            field: "client_change_id",
+            detail: "1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' and '-'",
+        });
+    }
+    let pushed = state
+        .sync()
+        .push(
+            &grant,
+            caller.actor.clone(),
+            caller.device.clone(),
+            body.ops,
+            body.client_change_id,
+            state.now(),
+        )
+        .await?;
+    // A retry of a push committed before answers 200 with the original revision.
+    let status = if pushed.replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((
+        status,
+        axum::Json(serde_json::json!({ "rev": pushed.rev.get(), "replayed": pushed.replayed })),
+    ))
+}
+
+/// When a stream first re-checks its caller's access: somewhere in the second half of the
+/// interval (`jitter` in `[0, 1)` picks where), so streams opened in the same moment (every
+/// client reconnecting after a restart) don't all ask the database in the same instant, every
+/// interval. Never later than `recheck`, so a stream is still re-checked at least that often.
+fn first_recheck(recheck: Duration, jitter: f64) -> Duration {
+    recheck
+        .mul_f64(0.5 + 0.5 * jitter.clamp(0.0, 1.0))
+        .min(recheck)
+}
+
+/// The events after `first`: `rev` for each revision, `resync` when some were missed (the
+/// channel overflowed), ending when the server shuts down or when `still_allowed`, asked first
+/// after `first_check` and then every `recheck`, says the caller lost access (R-3.9.7).
+fn event_stream<R, F>(
+    first: Event,
+    receiver: tokio::sync::broadcast::Receiver<crate::sync::Announcement>,
+    closing: tokio::sync::watch::Receiver<bool>,
+    (first_check, recheck): (Duration, Duration),
+    still_allowed: R,
+) -> impl Stream<Item = Result<Event, Infallible>>
+where
+    R: FnMut() -> F,
+    F: Future<Output = bool>,
+{
+    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + first_check, recheck);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    futures_util::stream::unfold(
+        (Some(first), receiver, closing, ticker, still_allowed),
+        |(first, mut rx, mut closing, mut ticker, mut still_allowed)| async move {
+            if let Some(first) = first {
+                return Some((Ok(first), (None, rx, closing, ticker, still_allowed)));
+            }
+            loop {
+                if *closing.borrow() {
+                    return None;
+                }
+                let event = tokio::select! {
+                    got = rx.recv() => match got {
+                        Ok(crate::sync::Announcement::Rev(rev)) => Event::default().event("rev").data(format!("{{\"rev\":{}}}", rev.get())),
+                        // Missed some (this stream fell behind, or the relay lost other replicas'
+                        // announcements): the client pulls anyway; announce a resync.
+                        Ok(crate::sync::Announcement::Resync) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => Event::default().event("resync").data("{}"),
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                    },
+                    _ = closing.changed() => return None,
+                    _ = ticker.tick() => {
+                        if still_allowed().await {
+                            continue;
+                        }
+                        return None;
+                    }
+                };
+                return Some((Ok(event), (None, rx, closing, ticker, still_allowed)));
+            }
+        },
+    )
+}
+
+/// `GET /vaults/{vault_id}/events` → a server-sent event stream: `head` with the current head on
+/// connect, then `rev` for every revision this server commits (viewer+). Clients pull on each.
+/// The caller's access is checked again every `[sync] events_recheck_secs`; the stream ends once
+/// it is gone (R-3.9.7).
+pub(super) async fn events(
+    State(state): State<AppState>,
+    caller: SyncCaller,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let grant = caller.authorize(Action::Read)?;
+    let receiver = state.sync().subscribe(&grant)?;
+    let head = state.sync().head(&grant).await?;
+    let closing = state.sync().closing();
+    let first = Event::default()
+        .event("head")
+        .data(format!("{{\"rev\":{}}}", head.get()));
+    let recheck = state.inner.events_recheck;
+    let still_allowed = move || {
+        let (state, caller) = (state.clone(), caller.clone());
+        async move {
+            match caller.still_allowed(&state, Action::Read).await {
+                Ok(allowed) => allowed,
+                Err(e) => {
+                    // Without the database the access cannot be confirmed: end the stream; the
+                    // client reconnects and is checked afresh.
+                    tracing::error!(error = %e, "event stream: access re-check failed");
+                    false
+                }
+            }
+        }
+    };
+    let jitter: f64 = rand::RngExt::random_range(&mut rand::rng(), 0.0..1.0);
+    let checks = (first_recheck(recheck, jitter), recheck);
+    let stream = event_stream(first, receiver, closing, checks, still_allowed);
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // tests: a panic is the failure report
+mod event_tests {
+    use super::*;
+
+    fn rev(n: u64) -> vault_store::Rev {
+        vault_store::Rev::new(n).unwrap()
+    }
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    async fn allowed() -> bool {
+        true
+    }
+
+    /// What the client reads of an event.
+    fn text(e: Result<Event, Infallible>) -> String {
+        let Ok(e) = e;
+        format!("{e:?}")
+    }
+
+    #[tokio::test]
+    async fn r_3_9_7_a_listener_that_falls_behind_hears_resync() {
+        let (tx, rx) = tokio::sync::broadcast::channel(64);
+        let (_close, closing) = tokio::sync::watch::channel(false);
+        for n in 1..=100 {
+            tx.send(crate::sync::Announcement::Rev(rev(n))).unwrap();
+        }
+        let mut stream = std::pin::pin!(event_stream(
+            Event::default().event("head"),
+            rx,
+            closing,
+            (HOUR, HOUR),
+            allowed
+        ));
+        assert!(text(stream.next().await.unwrap()).contains("head"));
+        assert!(text(stream.next().await.unwrap()).contains("resync"));
+        // Then the revisions still in the channel, in order.
+        assert!(text(stream.next().await.unwrap()).contains("rev"));
+    }
+
+    #[tokio::test]
+    async fn r_3_9_7_streams_end_when_the_server_shuts_down() {
+        let (_tx, rx) = tokio::sync::broadcast::channel::<crate::sync::Announcement>(64);
+        let (close, closing) = tokio::sync::watch::channel(false);
+        let mut stream = Box::pin(event_stream(
+            Event::default().event("head"),
+            rx,
+            closing,
+            (HOUR, HOUR),
+            allowed,
+        ));
+        assert!(text(stream.next().await.unwrap()).contains("head"));
+        let waiting = tokio::spawn(async move { stream.next().await.is_none() });
+        tokio::task::yield_now().await;
+        close.send_replace(true);
+        let ended = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            ended,
+            "the stream ends instead of waiting for the next revision"
+        );
+    }
+
+    proptest::proptest! {
+        /// R-3.9.7: the first re-check falls in the second half of the interval, never later
+        /// than the interval, and spreads with the jitter.
+        #[test]
+        fn the_first_recheck_is_spread_within_the_interval(
+            secs in 1u64..100_000,
+            jitter in 0.0f64..1.0,
+            other in 0.0f64..1.0,
+        ) {
+            let recheck = Duration::from_secs(secs);
+            let first = first_recheck(recheck, jitter);
+            proptest::prop_assert!(first <= recheck);
+            proptest::prop_assert!(first >= recheck / 2);
+            if jitter < other {
+                proptest::prop_assert!(first <= first_recheck(recheck, other));
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_recheck_covers_the_second_half() {
+        let recheck = Duration::from_secs(60);
+        assert_eq!(first_recheck(recheck, 0.0), Duration::from_secs(30));
+        assert_eq!(first_recheck(recheck, 0.5), Duration::from_secs(45));
+        assert_eq!(first_recheck(recheck, 1.0), recheck);
+        assert_eq!(first_recheck(recheck, 7.0), recheck);
+    }
+
+    // R-3.9.7: the stream asks again every interval whether the caller may still read, keeps
+    // going while it may, and ends once it may not, even with no revision to announce.
+    #[tokio::test]
+    async fn r_3_9_7_streams_end_once_the_caller_loses_access() {
+        let (tx, rx) = tokio::sync::broadcast::channel::<crate::sync::Announcement>(64);
+        let (_close, closing) = tokio::sync::watch::channel(false);
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = std::sync::Arc::clone(&asked);
+        // Allowed at the first two checks, refused from the third.
+        let still_allowed = move || {
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move { n < 2 }
+        };
+        let mut stream = Box::pin(event_stream(
+            Event::default().event("head"),
+            rx,
+            closing,
+            (Duration::from_millis(50), Duration::from_millis(50)),
+            still_allowed,
+        ));
+        assert!(text(stream.next().await.unwrap()).contains("head"));
+        tx.send(crate::sync::Announcement::Rev(rev(1))).unwrap();
+        assert!(text(stream.next().await.unwrap()).contains("rev"));
+        let started = tokio::time::Instant::now();
+        assert!(stream.next().await.is_none(), "the stream ends");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert!(started.elapsed() >= Duration::from_millis(100));
+    }
+}

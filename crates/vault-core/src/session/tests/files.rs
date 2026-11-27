@@ -56,7 +56,7 @@ fn r_3_10_15_create_note_portable_and_numbered() {
     );
     assert_eq!(r.created, Some(vp("Untitled.md")));
     assert!(exists(&fs, "Untitled.md"));
-    for (folder, name) in [(".vault", "x"), ("a/.hidden", "x"), ("", "two\nlines")] {
+    for (folder, name) in [(".mimirbase", "x"), ("a/.hidden", "x"), ("", "two\nlines")] {
         let e = s
             .apply_ops(
                 &[Op::CreateNote {
@@ -70,31 +70,210 @@ fn r_3_10_15_create_note_portable_and_numbered() {
     }
 }
 
+fn folder_paths(s: &Session, root: Option<&str>) -> Vec<String> {
+    s.list_folders(root)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.path)
+        .collect()
+}
+
 #[test]
-fn r_3_10_15_create_folder_writes_its_index_note() {
-    // (assumed 2026-11-27, not confirmed): an empty folder cannot be stored or synced.
-    let (mut s, _) = session(&[("Areas/x.md", "# X\n")]);
+fn r_3_10_15_create_folder_makes_an_empty_folder() {
+    // R-3.10.15: "New folder" creates a real, empty folder, with no index.md (product owner,
+    // 2026-11-27, docs/decisions/2026-11-27-new-folder-makes-an-empty-folder-numeric-dates-follow-the-da.md).
+    let (mut s, fs) = session(&[("Areas/x.md", "# X\n")]);
     let r = apply(
         &mut s,
         Op::CreateFolder {
             path: "Areas/Health: body".into(),
         },
     );
-    assert_eq!(r.created, Some(vp("Areas/Health- body/index.md")));
-    assert_eq!(text(&s, "Areas/Health- body/index.md"), "# Health- body\n");
+    assert_eq!(r.created, Some(vp("Areas/Health- body")));
+    assert!(
+        r.changes.is_empty(),
+        "no file is written, so no history change"
+    );
+    assert!(!exists(&fs, "Areas/Health- body/index.md"));
+    assert_eq!(fs.empty_folders().unwrap(), [vp("Areas/Health- body")]);
+    // The tree shows it, in its parent.
+    let tree = s.list_folders(None).unwrap();
+    let areas = tree.iter().find(|f| f.path == "Areas").unwrap();
+    assert_eq!(areas.folders, ["Areas/Health- body"]);
+    let health = tree
+        .iter()
+        .find(|f| f.path == "Areas/Health- body")
+        .unwrap();
+    assert!(health.notes.is_empty() && health.folders.is_empty());
+    // A folder that exists, holding a file or empty, in any letter case, is taken.
+    for taken in ["areas", "areas/health- BODY"] {
+        let e = s
+            .apply_ops(&[Op::CreateFolder { path: taken.into() }], &APP)
+            .unwrap_err();
+        assert_eq!(e.code, "conflict", "{taken}");
+    }
+    let e = s
+        .apply_ops(&[Op::CreateFolder { path: "/".into() }], &APP)
+        .unwrap_err();
+    assert_eq!(e.code, "invalid");
+    // A note created in it makes it a folder holding a note; moving that note out empties it,
+    // and a folder the vault empties is removed (R-3.3.5).
+    let n = apply(
+        &mut s,
+        Op::CreateNote {
+            folder: "Areas/Health- body".into(),
+            name: "Run".into(),
+        },
+    )
+    .created
+    .unwrap();
+    assert_eq!(fs.empty_folders().unwrap(), Vec::<VaultPath>::new());
+    apply(
+        &mut s,
+        Op::MoveNote {
+            path: n,
+            folder: String::new(),
+        },
+    );
+    assert_eq!(fs.empty_folders().unwrap(), Vec::<VaultPath>::new());
+    assert!(!folder_paths(&s, None).contains(&"Areas/Health- body".to_owned()));
+}
+
+#[test]
+fn r_3_10_15_nested_empty_folders_are_listed_with_their_parents() {
+    // R-3.10.14, R-3.10.15
+    let (mut s, _) = session(&[("b/n.md", "# N\n")]);
+    apply(
+        &mut s,
+        Op::CreateFolder {
+            path: "a/b/c".into(),
+        },
+    );
+    apply(&mut s, Op::CreateFolder { path: "b/e".into() });
+    assert_eq!(
+        folder_paths(&s, None),
+        ["", "a", "a/b", "a/b/c", "b", "b/e"]
+    );
+    assert_eq!(folder_paths(&s, Some("a/b")), ["a/b", "a/b/c"]);
+    let root = &s.list_folders(None).unwrap()[0];
+    assert_eq!(root.folders, ["a", "b"]);
+}
+
+#[test]
+fn r_3_10_15_create_folder_on_files_only_storage_is_invalid() {
+    // R-3.10.15: storage that keeps files only (the server's store) cannot hold an empty folder.
+    struct FilesOnly(MemoryFs);
+    impl crate::vault::Fs for FilesOnly {
+        fn read(&self, p: &VaultPath) -> Result<Option<Vec<u8>>, crate::vault::FsError> {
+            self.0.read(p)
+        }
+        fn write_atomic(&self, p: &VaultPath, d: &[u8]) -> Result<(), crate::vault::FsError> {
+            self.0.write_atomic(p, d)
+        }
+        fn append(&self, p: &VaultPath, d: &[u8]) -> Result<(), crate::vault::FsError> {
+            self.0.append(p, d)
+        }
+        fn rename(&self, a: &VaultPath, b: &VaultPath) -> Result<(), crate::vault::FsError> {
+            self.0.rename(a, b)
+        }
+        fn remove(&self, p: &VaultPath) -> Result<(), crate::vault::FsError> {
+            self.0.remove(p)
+        }
+        fn list(&self) -> Result<crate::vault::Listing, crate::vault::FsError> {
+            self.0.list()
+        }
+        fn swap(
+            &self,
+            p: &VaultPath,
+            e: Option<&crate::vault::ContentHash>,
+            n: Option<&[u8]>,
+        ) -> Result<crate::vault::SwapOutcome, crate::vault::FsError> {
+            self.0.swap(p, e, n)
+        }
+        fn with_lock(
+            &self,
+            f: &mut dyn FnMut() -> Result<(), crate::vault::FsError>,
+        ) -> Result<(), crate::vault::FsError> {
+            self.0.with_lock(f)
+        }
+    }
+    let (mut s, fs) = session_on(
+        Arc::new(FilesOnly(MemoryFs::new())),
+        &[("p/q/n.md", "# N\n")],
+    );
+    let e = s
+        .apply_ops(&[Op::CreateFolder { path: "a".into() }], &APP)
+        .unwrap_err();
+    assert_eq!(e.code, "invalid");
+    // Deleting a folder there keeps working: there is no empty parent to keep.
+    apply(&mut s, Op::DeleteFolder { path: "p/q".into() });
+    assert!(
+        fs.list()
+            .unwrap()
+            .files
+            .iter()
+            .all(|f| !f.as_str().starts_with("p/"))
+    );
+}
+
+#[test]
+fn r_3_10_16_rename_and_delete_empty_folders() {
+    // R-3.10.15 to R-3.10.17: an empty folder, or one holding empty folders, renames, moves and
+    // deletes as one holding files does.
+    let (mut s, fs) = session(&[("p/n.md", "# N\n"), ("q/m.md", "# M\n")]);
+    apply(&mut s, Op::CreateFolder { path: "e/f".into() });
+    apply(&mut s, Op::CreateFolder { path: "p/g".into() });
+    apply(
+        &mut s,
+        Op::RenameFolder {
+            from: "e".into(),
+            to: "x".into(),
+        },
+    );
+    assert_eq!(fs.empty_folders().unwrap(), [vp("p/g"), vp("x"), vp("x/f")]);
+    // A folder holding files and an empty folder moves both.
+    apply(
+        &mut s,
+        Op::RenameFolder {
+            from: "p".into(),
+            to: "x/p".into(),
+        },
+    );
+    assert!(exists(&fs, "x/p/n.md"));
+    assert_eq!(fs.empty_folders().unwrap(), [vp("x/f"), vp("x/p/g")]);
+    // A target that is an empty folder is taken.
     let e = s
         .apply_ops(
-            &[Op::CreateFolder {
-                path: "areas".into(),
+            &[Op::RenameFolder {
+                from: "q".into(),
+                to: "X/F".into(),
             }],
             &APP,
         )
         .unwrap_err();
     assert_eq!(e.code, "conflict");
+    // A case-only rename of an empty folder.
+    apply(
+        &mut s,
+        Op::RenameFolder {
+            from: "x/f".into(),
+            to: "x/F".into(),
+        },
+    );
+    assert_eq!(fs.empty_folders().unwrap(), [vp("x/F"), vp("x/p/g")]);
+    // Deleting a folder removes its empty folders, and keeps the folder that held it.
+    apply(&mut s, Op::DeleteFolder { path: "x/p".into() });
+    assert!(!exists(&fs, "x/p/n.md"));
+    // `x` holds no file at any depth now, so it is empty too.
+    assert_eq!(fs.empty_folders().unwrap(), [vp("x"), vp("x/F")]);
+    apply(&mut s, Op::DeleteFolder { path: "x/F".into() });
+    assert_eq!(fs.empty_folders().unwrap(), [vp("x")]);
+    apply(&mut s, Op::DeleteFolder { path: "x".into() });
+    assert_eq!(fs.empty_folders().unwrap(), Vec::<VaultPath>::new());
     let e = s
-        .apply_ops(&[Op::CreateFolder { path: "/".into() }], &APP)
+        .apply_ops(&[Op::DeleteFolder { path: "x".into() }], &APP)
         .unwrap_err();
-    assert_eq!(e.code, "invalid");
+    assert_eq!(e.code, "notFound");
 }
 
 #[test]
@@ -305,6 +484,89 @@ fn r_3_10_16_moving_a_project_index_keeps_its_key() {
 }
 
 #[test]
+fn r_3_10_16_a_project_index_is_never_renamed_to_another_name() {
+    // Regression (review question, "yes on all", product owner, 2026-11-27): renaming
+    // `projects/web/index.md` (key `site`) to "Website" gave `projects/web/Website.md`, and the
+    // project quietly lost its key, title and status; `@project(site)` tasks stopped resolving.
+    // A rename or move of a project's index.md to a path that is no index.md is `invalid`,
+    // names the project and changes nothing (R-3.10.16).
+    let files = [
+        (
+            "projects/web/index.md",
+            "---\nkey: site\nstatus: active\n---\n# Website\n",
+        ),
+        ("areas/Ops/index.md", "---\ntype: project\n---\n# Ops\n"),
+        ("Home.md", "# Home\n\n- [ ] Ship @project(site)\n"),
+    ];
+    let (mut s, fs) = session(&files);
+    let changes = history_len(&s);
+    for op in [
+        Op::RenameNoteAs {
+            path: vp("projects/web/index.md"),
+            name: "Website".into(),
+        },
+        Op::RenameNote {
+            path: vp("projects/web/index.md"),
+            to: vp("projects/web/Website.md"),
+        },
+        Op::RenameNote {
+            path: vp("projects/web/index.md"),
+            to: vp("archive/web.md"),
+        },
+        Op::RenameNote {
+            path: vp("areas/Ops/index.md"),
+            to: vp("areas/Ops/ops.md"),
+        },
+    ] {
+        let e = s.apply_ops(std::slice::from_ref(&op), &APP).unwrap_err();
+        assert_eq!(e.code, "invalid", "{op:?}: {}", e.message);
+        assert!(e.message.contains("project"), "{}", e.message);
+    }
+    let e = s
+        .apply_ops(
+            &[Op::RenameNote {
+                path: vp("projects/web/index.md"),
+                to: vp("projects/web/Website.md"),
+            }],
+            &APP,
+        )
+        .unwrap_err();
+    assert!(e.message.contains("`site`"), "{}", e.message);
+    assert_eq!(
+        listed(&*fs),
+        ["Home.md", "areas/Ops/index.md", "projects/web/index.md"]
+    );
+    assert_eq!(text(&s, "projects/web/index.md"), files[0].1);
+    assert_eq!(history_len(&s), changes);
+    let p = s.list_projects();
+    let site = p.iter().find(|p| p.key == "site").unwrap();
+    assert_eq!(site.open_tasks, 1);
+    // Renaming the folder still renames the project, which keeps its key and tasks.
+    apply(
+        &mut s,
+        Op::RenameFolderAs {
+            from: "projects/web".into(),
+            name: "Website".into(),
+        },
+    );
+    let p = s.list_projects();
+    let site = p.iter().find(|p| p.key == "site").unwrap();
+    assert_eq!(
+        (site.folder.as_str(), site.open_tasks),
+        ("projects/Website", 1)
+    );
+    // As does moving the index note to another project folder's index.md.
+    apply(
+        &mut s,
+        Op::RenameNote {
+            path: vp("areas/Ops/index.md"),
+            to: vp("areas/Operations/index.md"),
+        },
+    );
+    assert!(exists(&fs, "areas/Operations/index.md"));
+}
+
+#[test]
 fn r_3_10_17_delete_note_and_folder_through_history() {
     let (mut s, fs) = session(&[
         ("old/a.md", "# A\n"),
@@ -350,7 +612,9 @@ fn r_3_10_17_delete_note_and_folder_through_history() {
 }
 
 #[test]
-fn r_3_10_14_list_folders_hides_views_attachments_and_projects() {
+fn r_3_10_14_list_folders_hides_views_and_attachments_and_shows_projects() {
+    // R-3.10.14: the projects folder is in the tree, as notes (product owner, 2026-11-27:
+    // "Project folders should be first class notes in our new notes navigation tab.").
     let (s, _) = session(&[
         ("b/z.md", "# Zed\n"),
         ("b/a.md", "# Alpha\n"),
@@ -361,9 +625,14 @@ fn r_3_10_14_list_folders_hides_views_attachments_and_projects() {
     ]);
     let all = s.list_folders(None).unwrap();
     let paths: Vec<&str> = all.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(paths, ["", "A", "b", "b/c", "b/c/d"]);
+    assert_eq!(
+        paths,
+        ["", "A", "b", "b/c", "b/c/d", "projects", "projects/Web"]
+    );
     assert_eq!(all[0].name, "Personal");
-    assert_eq!(all[0].folders, ["A", "b"]);
+    assert_eq!(all[0].folders, ["A", "b", "projects"]);
+    assert_eq!(all[5].folders, ["projects/Web"]);
+    assert_eq!(all[6].notes[0].path, vp("projects/Web/index.md"));
     let mut root_notes: Vec<&str> = all[0].notes.iter().map(|n| n.path.as_str()).collect();
     root_notes.sort_unstable();
     assert_eq!(root_notes, ["AGENTS.md", "Inbox.md"]);
@@ -380,7 +649,10 @@ fn r_3_10_14_list_folders_hides_views_attachments_and_projects() {
     let sub = s.list_folders(Some("b/c")).unwrap();
     let paths: Vec<&str> = sub.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["b/c", "b/c/d"]);
-    assert_eq!(s.list_folders(Some(".vault")).unwrap_err().code, "invalid");
+    assert_eq!(
+        s.list_folders(Some(".mimirbase")).unwrap_err().code,
+        "invalid"
+    );
 }
 
 #[test]
@@ -507,7 +779,7 @@ fn listed(fs: &dyn Fs) -> Vec<String> {
         .iter()
         .map(|p| p.as_str().to_owned())
         .filter(|p| {
-            let started = p.starts_with(".vault/") || p.starts_with("views/");
+            let started = p.starts_with(".mimirbase/") || p.starts_with("views/");
             !started && !["AGENTS.md", "Inbox.md"].contains(&p.as_str())
         })
         .collect()
@@ -522,13 +794,18 @@ fn history_len(s: &Session) -> usize {
         .len()
 }
 
-/// Asserts that each op is refused as a change of a folder's letter case where storage folds
-/// case (R-3.10.16).
+/// Asserts that each op is refused as a move into another letter-case spelling of a folder
+/// where storage folds case (R-3.10.16).
 fn refused_as_folder_case<const N: usize>(s: &mut Session, ops: [Op; N]) {
+    refused_saying(s, ops, "rename the folder itself");
+}
+
+/// Asserts that each op is `invalid` with a message that contains `says`.
+fn refused_saying<const N: usize>(s: &mut Session, ops: [Op; N], says: &str) {
     for op in ops {
         let e = s.apply_ops(&[op], &APP).unwrap_err();
         assert_eq!(e.code, "invalid", "{}", e.message);
-        assert!(e.message.contains("another name first"), "{}", e.message);
+        assert!(e.message.contains(says), "{}", e.message);
     }
 }
 
@@ -553,48 +830,142 @@ fn r_3_10_16_a_case_only_rename_works_where_the_filesystem_folds_case() {
     );
     assert_eq!(listed(&*fs), ["Home.md", "notes/Plan.md"]);
     assert_eq!(text(&s, "Home.md"), "# Home\n\n[[notes/Plan]]\n");
+    // Regression: the old spelling still reads as the note there, and was kept, so the note
+    // was known, listed and indexed twice.
+    let notes: Vec<&str> = s.notes().map(|n| n.path.as_str()).collect();
+    assert_eq!(notes.iter().filter(|p| p.starts_with("notes/")).count(), 1);
     undo_all(&mut s, &r);
     assert_eq!(listed(&*fs), ["Home.md", "notes/plan.md"]);
     assert_eq!(text(&s, "Home.md"), "# Home\n\n[[notes/plan]]\n");
-    // A folder keeps its spelling there, whatever its files are renamed to, so renaming it only
-    // in letter case is `invalid` and changes nothing: neither the files, nor the links to them,
-    // nor history (R-3.10.16).
-    let (mut s, fs) = session_on(
+}
+
+/// A folding-storage session with `Work/` holding two notes (one in a subfolder) and a note
+/// linking to both.
+fn work_on_folding_storage() -> (Session, Arc<crate::vault::FoldingFs>) {
+    session_on(
         Arc::new(crate::vault::FoldingFs::default()),
         &[
             ("Work/a.md", "# A\n"),
-            ("Work/b.md", "# B\n"),
-            ("Home.md", "# Home\n\n[[Work/a]]\n"),
+            ("Work/sub/b.md", "# B\n"),
+            ("Home.md", "# Home\n\n[[Work/a]] [[Work/sub/b]]\n"),
         ],
+    )
+}
+
+const WORK_HOME: &str = "# Home\n\n[[Work/a]] [[Work/sub/b]]\n";
+
+fn rename_work(to: &str) -> Op {
+    Op::RenameFolder {
+        from: "Work".into(),
+        to: to.into(),
+    }
+}
+
+#[test]
+fn r_3_10_16_a_folder_renamed_only_in_case_where_storage_folds_case() {
+    // Review question ("yes on all", product owner, 2026-11-27): on macOS and Windows a folder
+    // renamed only in letter case was refused; its files are now moved out to temporary names
+    // and back under the new spelling, so the result is the one Linux gives (R-3.10.16).
+    let (mut s, fs) = work_on_folding_storage();
+    let r = apply(&mut s, rename_work("work"));
+    assert_eq!(listed(&*fs), ["Home.md", "work/a.md", "work/sub/b.md"]);
+    assert_eq!(text(&s, "Home.md"), "# Home\n\n[[work/a]] [[work/sub/b]]\n");
+    assert_eq!(text(&s, "work/sub/b.md"), "# B\n");
+    assert!(
+        fs.read(&vp(crate::vault::CASE_RENAME_RECORD))
+            .unwrap()
+            .is_none()
     );
+    // One change for the links, one per file; the tree's typed name works the same way.
+    assert_eq!(r.changes.len(), 3);
+    // Undoing one file's rename there is `invalid` while the folder holds other files, and
+    // changes nothing; renaming the folder back does it (assumed 2026-11-27, not confirmed).
+    for c in r.changes[1..].iter().rev() {
+        let e = s.undo(c.as_str(), &APP).unwrap_err();
+        assert_eq!(e.code, "invalid", "{}", e.message);
+    }
+    assert_eq!(listed(&*fs), ["Home.md", "work/a.md", "work/sub/b.md"]);
+    let r = apply(
+        &mut s,
+        Op::RenameFolderAs {
+            from: "work".into(),
+            name: "WORK".into(),
+        },
+    );
+    assert_eq!(r.created, Some(vp("WORK")));
+    assert_eq!(listed(&*fs), ["Home.md", "WORK/a.md", "WORK/sub/b.md"]);
+    s.reload().unwrap();
+    let notes: Vec<&str> = s.notes().map(|n| n.path.as_str()).collect();
+    let work: Vec<&&str> = notes
+        .iter()
+        .filter(|p| p.to_lowercase().starts_with("work/"))
+        .collect();
+    assert_eq!(work, [&"WORK/a.md", &"WORK/sub/b.md"]);
+    // A note moved into another spelling of a folder that holds other files still is
+    // `invalid`: the folder keeps its spelling while anything is in it.
     let changes = history_len(&s);
     refused_as_folder_case(
         &mut s,
-        [
-            Op::RenameFolder {
-                from: "Work".into(),
-                to: "work".into(),
-            },
-            Op::RenameNote {
-                path: vp("Work/a.md"),
-                to: vp("work/a.md"),
-            },
-        ],
+        [Op::RenameNote {
+            path: vp("WORK/a.md"),
+            to: vp("work/a.md"),
+        }],
     );
-    assert_eq!(listed(&*fs), ["Home.md", "Work/a.md", "Work/b.md"]);
-    assert_eq!(text(&s, "Home.md"), "# Home\n\n[[Work/a]]\n");
     assert_eq!(history_len(&s), changes);
-    // Through another name, as the error says, it is renamed.
-    for (from, to) in [("Work", "Work-"), ("Work-", "work")] {
-        apply(
-            &mut s,
-            Op::RenameFolder {
-                from: from.into(),
-                to: to.into(),
-            },
-        );
-    }
-    assert_eq!(listed(&*fs), ["Home.md", "work/a.md", "work/b.md"]);
+}
+
+#[test]
+fn r_3_10_16_a_folder_case_rename_the_storage_cannot_do_changes_nothing() {
+    // Something the listing leaves out (here a temporary file) keeps the folder's spelling:
+    // every file is moved back, the links are put back, and it is `invalid`.
+    let (mut s, fs) = work_on_folding_storage();
+    fs.write_atomic(&vp("Work/.mimirbase-tmp-stray"), b"x")
+        .unwrap();
+    // R-3.10.16: what keeps the folder is something the listing leaves out, so the message
+    // says that, not "rename the folder itself" (the advice for moving one note, which the
+    // user has just followed; review finding vault-core-vault-history#3).
+    refused_saying(
+        &mut s,
+        [rename_work("work")],
+        "holds something the vault does not list",
+    );
+    assert_eq!(listed(&*fs), ["Home.md", "Work/a.md", "Work/sub/b.md"]);
+    assert_eq!(text(&s, "Home.md"), WORK_HOME);
+    assert!(
+        fs.read(&vp(crate::vault::CASE_RENAME_RECORD))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn r_3_10_16_an_interrupted_folder_case_rename_is_repaired_at_open() {
+    // R-3.3.5: a folder case rename stopped while its files are under temporary names (here
+    // every later rename fails, as when the disk goes away; a crash leaves the same state) is
+    // put back where history has the files when the vault is next opened.
+    let (mut s, fs) = work_on_folding_storage();
+    fs.fail_temp_renames
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    s.apply_ops(&[rename_work("work")], &APP).unwrap_err();
+    fs.fail_temp_renames
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(listed(&*fs), ["Home.md"]);
+    assert!(
+        fs.read(&vp(crate::vault::CASE_RENAME_RECORD))
+            .unwrap()
+            .is_some()
+    );
+    // The link rewrites were undone at once.
+    assert_eq!(text(&s, "Home.md"), WORK_HOME);
+    let s = Session::open("v1", fs.clone(), env()).unwrap();
+    assert!(s.vault().case_rename_error().is_none());
+    assert_eq!(listed(&*fs), ["Home.md", "Work/a.md", "Work/sub/b.md"]);
+    assert_eq!(text(&s, "Work/sub/b.md"), "# B\n");
+    assert!(
+        fs.read(&vp(crate::vault::CASE_RENAME_RECORD))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -984,4 +1355,116 @@ fn r_3_6_42_rename_to_a_typed_name_makes_it_portable() {
         )
         .unwrap_err();
     assert_eq!(e.code, "invalid");
+}
+
+#[test]
+fn r_3_10_16_a_folder_with_an_empty_folder_renamed_only_in_case_where_storage_folds_case() {
+    // Regression: on macOS and Windows an empty folder in `Work/` kept the folder's spelling
+    // while its files were moved out, so they came back into `Work/` and the rename was refused.
+    // The folder and its empty folders are renamed (R-3.10.16, R-3.10.17).
+    let (mut s, fs) = session_on(
+        Arc::new(crate::vault::FoldingFs::default()),
+        &[("Work/a.md", "# A\n")],
+    );
+    apply(
+        &mut s,
+        Op::CreateFolder {
+            path: "Work/empty".into(),
+        },
+    );
+    apply(&mut s, rename_work("work"));
+    assert_eq!(listed(&*fs), ["work/a.md"]);
+    assert_eq!(fs.empty_folders().unwrap(), [vp("work/empty")]);
+    assert_eq!(folder_paths(&s, None), ["", "work", "work/empty"]);
+}
+
+#[test]
+fn r_3_10_16_a_folder_made_in_another_spelling_of_a_folder_is_refused_where_storage_folds_case() {
+    // R-3.10.16: on macOS and Windows `work/x` lands in `Work/` as it is spelt, so the tree
+    // would be told of a folder the disk does not have; as a note moved there, it is `invalid`
+    // and nothing is made, whether `Work/` holds a file or is empty.
+    let (mut s, fs) = session_on(
+        Arc::new(crate::vault::FoldingFs::default()),
+        &[("Work/a.md", "# A\n"), ("q/b.md", "# B\n")],
+    );
+    apply(
+        &mut s,
+        Op::CreateFolder {
+            path: "Empty".into(),
+        },
+    );
+    for path in ["work/new", "empty/sub/x"] {
+        let e = s
+            .apply_ops(&[Op::CreateFolder { path: path.into() }], &APP)
+            .unwrap_err();
+        assert_eq!(e.code, "invalid", "{path}: {}", e.message);
+    }
+    let e = s
+        .apply_ops(
+            &[Op::RenameFolder {
+                from: "q".into(),
+                to: "empty/q".into(),
+            }],
+            &APP,
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid", "{}", e.message);
+    assert_eq!(listed(&*fs), ["Work/a.md", "q/b.md"]);
+    assert_eq!(fs.empty_folders().unwrap(), [vp("Empty")]);
+    // Spelt as the folder is, it is made.
+    let r = apply(
+        &mut s,
+        Op::CreateFolder {
+            path: "Empty/sub".into(),
+        },
+    );
+    assert_eq!(r.created, Some(vp("Empty/sub")));
+    assert_eq!(fs.empty_folders().unwrap(), [vp("Empty"), vp("Empty/sub")]);
+    // Where storage keeps case, `empty/` is another folder, and both are made.
+    let (mut s, fs) = session(&[("q/b.md", "# B\n")]);
+    apply(
+        &mut s,
+        Op::CreateFolder {
+            path: "Empty".into(),
+        },
+    );
+    apply(
+        &mut s,
+        Op::CreateFolder {
+            path: "empty/sub".into(),
+        },
+    );
+    apply(
+        &mut s,
+        Op::RenameFolder {
+            from: "q".into(),
+            to: "empty/q".into(),
+        },
+    );
+    assert_eq!(listed(&*fs), ["empty/q/b.md"]);
+    assert_eq!(fs.empty_folders().unwrap(), [vp("Empty"), vp("empty/sub")]);
+}
+
+#[test]
+fn r_3_10_17_a_folder_still_holding_a_stray_file_is_left_in_place() {
+    // R-3.3.5, R-3.10.16, R-3.10.17: a folder that still holds a file the listing skips (a
+    // temporary file another write left) is not removed, and the delete or rename succeeds.
+    let (mut s, fs) = session(&[("p/n.md", "# N\n"), ("r/m.md", "# M\n")]);
+    apply(&mut s, Op::CreateFolder { path: "p/e".into() });
+    apply(&mut s, Op::CreateFolder { path: "r/e".into() });
+    fs.write_atomic(&vp("p/.mimirbase-tmp-1"), b"x").unwrap();
+    fs.write_atomic(&vp("r/.mimirbase-tmp-2"), b"x").unwrap();
+    apply(&mut s, Op::DeleteFolder { path: "p".into() });
+    assert!(!exists(&fs, "p/n.md"));
+    assert!(exists(&fs, "p/.mimirbase-tmp-1"));
+    apply(
+        &mut s,
+        Op::RenameFolder {
+            from: "r".into(),
+            to: "x".into(),
+        },
+    );
+    assert!(exists(&fs, "x/m.md"));
+    assert!(exists(&fs, "r/.mimirbase-tmp-2"));
+    assert_eq!(fs.empty_folders().unwrap(), [vp("x/e")]);
 }

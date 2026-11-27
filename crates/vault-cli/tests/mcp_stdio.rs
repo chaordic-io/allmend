@@ -1,4 +1,4 @@
-//! `vault mcp` as a real child process, driven over stdio by an rmcp client through every tool,
+//! `mimirbase mcp` as a real child process, driven over stdio by an rmcp client through every tool,
 //! and a concurrency test with CLI processes, an MCP agent and direct file edits on one vault.
 //! Each test names the `docs/SPEC.md` 3.3 rules it pins.
 
@@ -18,7 +18,7 @@ use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_vault");
+const BIN: &str = env!("CARGO_BIN_EXE_mimirbase");
 
 type Client = RunningService<RoleClient, ClientConfig>;
 
@@ -36,7 +36,7 @@ fn init(dir: &Path) {
 }
 
 /// Fails the test instead of hanging when the server stops answering (a regression test for
-/// the stdout lock `vault mcp` once held, which deadlocked its first response).
+/// the stdout lock `mimirbase mcp` once held, which deadlocked its first response).
 async fn within<F: std::future::Future<Output = ()>>(f: F) {
     tokio::time::timeout(std::time::Duration::from_secs(120), f)
         .await
@@ -49,7 +49,7 @@ async fn connect(dir: &Path, extra: &[&str], name: &str) -> Client {
         .arg(dir)
         .arg("mcp")
         .args(extra)
-        .env("VAULT_LOG", "error");
+        .env("MIMIRBASE_LOG", "error");
     let transport = TokioChildProcess::new(cmd).unwrap();
     ClientConfig::new(
         ClientCapabilities::default(),

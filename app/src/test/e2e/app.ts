@@ -38,9 +38,14 @@ export interface AppDriver {
 /** The modifier the app uses for its shortcuts on this machine (R-3.6.3). */
 export const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
+/** Shows the sidebar's Notes tab, with the notes tree (R-3.6.1, R-3.6.41). */
+export async function showNotes(app: AppDriver): Promise<void> {
+  await app.click({ role: "tab", name: "Notes" });
+}
+
 /** Opens a note from the notes tree in the sidebar (R-3.6.41) and puts the cursor at its end. */
 export async function openNoteAtEnd(app: AppDriver, title: string): Promise<void> {
-  await app.click({ role: "link", name: "Notes" });
+  await showNotes(app);
   await app.click({ role: "treeitem", name: title });
   await app.click({ role: "textbox", name: `Text of ${title}` });
   await app.press(`${MOD}+End`);

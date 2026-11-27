@@ -36,7 +36,7 @@ way sync, possibility to add multiple calendars. But calendar view can come befo
 2. **Calendar sync** (later): connect Google and Microsoft calendars, several per account and several
    accounts; two-way: calendar events shown beside tasks, tasks with a time optionally written to a
    chosen calendar, and changes on either side kept in step. Accounts and tokens live on the server
-   (never in vault files); runs through `vaultd`.
+   (never in vault files); runs through `mimirbased`.
 
 ## Q. Questions for the user (to settle when it is picked up)
 

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Vault",
+  "productName": "Mimirbase",
   "version": "0.1.0",
-  "identifier": "dev.placeholder.vault",
+  "identifier": "app.mimirbase",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Vault",
+        "title": "Mimirbase",
         "width": 1200,
         "height": 800,
         "minWidth": 360,

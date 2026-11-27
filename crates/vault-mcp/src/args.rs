@@ -91,7 +91,8 @@ pub struct UpdateTask {
 pub struct CompleteTask {
     /// The task's id.
     pub id: String,
-    /// The completion date, `YYYY-MM-DD`. Default: today in the vault's timezone.
+    /// The completion date, `YYYY-MM-DD`, written as given. Default: the moment of the call,
+    /// written in UTC (`@done(2026-11-27T16:52Z)`).
     pub date: Option<String>,
 }
 

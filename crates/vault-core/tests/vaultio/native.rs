@@ -176,7 +176,7 @@ fn r_3_3_3_init_and_open_on_disk() {
     let (dir, vault) = native_vault();
     let root = dir.path();
     for file in [
-        ".vault/config.toml",
+        ".mimirbase/config.toml",
         "AGENTS.md",
         "Inbox.md",
         "views/Today.md",
@@ -190,10 +190,10 @@ fn r_3_3_3_init_and_open_on_disk() {
         fs::read_to_string(root.join("AGENTS.md")).unwrap(),
         AGENTS_MD
     );
-    assert!(root.join(".vault/local/history/log.jsonl").is_file());
-    assert!(root.join(".vault/local/write.lock").is_file());
+    assert!(root.join(".mimirbase/local/history/log.jsonl").is_file());
+    assert!(root.join(".mimirbase/local/write.lock").is_file());
     // A user adds an unknown key by hand; open keeps it.
-    let config = root.join(".vault/config.toml");
+    let config = root.join(".mimirbase/config.toml");
     let mut text = fs::read_to_string(&config).unwrap();
     text.push_str("\n[sync]\nserver = \"https://example.invalid\"\n");
     fs::write(&config, &text).unwrap();
@@ -292,9 +292,9 @@ fn r_3_3_1_storage_errors_are_reported() {
         matches!(listing, Err(FsError::Io { op: "list", .. })),
         "{listing:?}"
     );
-    // `.vault/local` blocked by a file: the lock cannot be taken.
-    fs::create_dir_all(dir.path().join(".vault")).unwrap();
-    fs::write(dir.path().join(".vault/local"), "not a folder").unwrap();
+    // `.mimirbase/local` blocked by a file: the lock cannot be taken.
+    fs::create_dir_all(dir.path().join(".mimirbase")).unwrap();
+    fs::write(dir.path().join(".mimirbase/local"), "not a folder").unwrap();
     let err = fs_impl.with_lock(&mut || Ok(())).unwrap_err();
     assert!(matches!(err, FsError::Io { op: "lock", .. }), "{err:?}");
 }
@@ -347,6 +347,32 @@ fn r_3_3_1_paths_through_a_symlink_are_refused() {
     );
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
     assert!(root.join("Inbox.md").is_file());
+    // Folders are made and removed by path as well: never through a link, nor at one.
+    for path in ["shared", "shared/x", "shared/x/y"] {
+        refused(fs_impl.create_folder(&p(path)), path);
+        refused(fs_impl.remove_folder(&p(path)), path);
+    }
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+    // A linked folder is never walked into for empty folders, and counts as something its
+    // folder holds: neither `holder` nor anything under `elsewhere` (empty there) is listed.
+    let empty_outside = tempfile::tempdir().unwrap();
+    fs::create_dir(empty_outside.path().join("empty")).unwrap();
+    fs::create_dir(root.join("holder")).unwrap();
+    std::os::unix::fs::symlink(empty_outside.path(), root.join("holder/elsewhere")).unwrap();
+    std::os::unix::fs::symlink(empty_outside.path(), root.join("elsewhere")).unwrap();
+    for listed in [
+        fs_impl.empty_folders().unwrap(),
+        fs_impl.shown_empty_folders().unwrap(),
+    ] {
+        assert!(
+            listed.iter().all(|f| {
+                let f = f.as_str();
+                !f.starts_with("holder") && !f.starts_with("elsewhere") && !f.starts_with("shared")
+            }),
+            "{listed:?}"
+        );
+    }
+    assert_eq!(fs::read_dir(empty_outside.path()).unwrap().count(), 1);
     // A vault whose root folder is itself a link works as any other.
     let link_root = tempfile::tempdir().unwrap();
     let linked = link_root.path().join("vault");
@@ -378,12 +404,47 @@ fn r_3_3_5_a_folder_the_vault_empties_is_removed() {
     assert!(!root.join("Work").exists());
     store.remove(&p("Other/c.md")).unwrap();
     assert!(!root.join("Other").exists());
-    // A delete through compare-and-swap, too; the vault root and `.vault/` stay.
+    // A delete through compare-and-swap, too; the vault root and `.mimirbase/` stay.
     store.write_atomic(&p("x/y.md"), b"y").unwrap();
     store.swap(&p("x/y.md"), Some(&h("y")), None).unwrap();
     assert!(!root.join("x").exists());
-    store.write_atomic(&p(".vault/local/t"), b"t").unwrap();
-    store.remove(&p(".vault/local/t")).unwrap();
-    assert!(root.join(".vault/local").is_dir());
+    store.write_atomic(&p(".mimirbase/local/t"), b"t").unwrap();
+    store.remove(&p(".mimirbase/local/t")).unwrap();
+    assert!(root.join(".mimirbase/local").is_dir());
     assert!(root.is_dir());
+}
+
+#[cfg(unix)] // Windows cannot make a folder named `odd:name`, nor one that is not UTF-16
+#[test]
+fn r_3_3_1_a_folder_the_vault_cannot_name_is_never_listed_as_empty() {
+    // R-3.3.1, R-3.1.1: a folder whose name is not portable or not NFC is not listed, nor any
+    // empty folder in it, and its folder counts as holding something; `.mimirbase/local/` is
+    // the vault's own and counts as holding too.
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let decomposed = "Cafe\u{301}";
+    for path in [
+        "top/odd:name/inner".to_owned(),
+        format!("nfc/{decomposed}/inner"),
+        ".mimirbase/local".to_owned(),
+        "plain/empty".to_owned(),
+    ] {
+        fs::create_dir_all(root.join(path)).unwrap();
+    }
+    let bad = std::ffi::OsStr::from_bytes(b"raw\xff");
+    fs::create_dir_all(root.join("utf8").join(bad).join("inner")).unwrap();
+    let store = NativeFs::new(root);
+    let names = |listed: Vec<vault_core::paths::VaultPath>| -> Vec<String> {
+        listed.iter().map(ToString::to_string).collect()
+    };
+    // `plain` holds only an empty folder, so both are empty; nothing else is.
+    assert_eq!(
+        names(store.empty_folders().unwrap()),
+        ["plain", "plain/empty"]
+    );
+    assert_eq!(
+        names(store.shown_empty_folders().unwrap()),
+        ["plain", "plain/empty"]
+    );
 }

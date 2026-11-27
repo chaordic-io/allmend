@@ -1,5 +1,9 @@
 import { useId } from "react";
-import { useLanguage } from "../../i18n/I18nProvider";
+import { useIntl } from "react-intl";
+import { DATE_FORMATS, formatNumericDate, parseDateFormat, type DateFormat } from "../../i18n/dateFormat";
+import { useDateFormat, useLanguage } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/messages";
+import { localDate } from "../tasks/dates";
 import { LANGUAGE_PREFERENCES, LOCALE_NAMES, parseLanguagePreference } from "../../i18n/locales";
 import { useT } from "../../i18n/useT";
 import { usePlatform } from "../../platform/PlatformProvider";
@@ -13,6 +17,15 @@ function folderName(folder: string): string {
   return folder.split(/[\\/]/).filter((part) => part !== "").at(-1) ?? folder;
 }
 
+/** Each date format's option, worded around today's date written in it (R-3.6.25). */
+const DATE_FORMAT_LABELS: Readonly<Record<DateFormat, MessageKey>> = {
+  language: "dateFormat.language",
+  "dmy-dot": "dateFormat.dmy",
+  "dmy-slash": "dateFormat.dmy",
+  mdy: "dateFormat.mdy",
+  ymd: "dateFormat.ymd",
+};
+
 const THEME_LABELS = { system: "theme.system", light: "theme.light", dark: "theme.dark" } as const;
 
 /** Settings: the mounted vaults, the language, the theme, and the sync server (phase 2). */
@@ -22,6 +35,10 @@ export function SettingsView() {
   const { vaults, vaultError, openFolder, closeVault, unavailable, retryVault, forgetVault } = useAppState();
   const { preference, setPreference } = useTheme();
   const language = useLanguage();
+  const intl = useIntl();
+  const dates = useDateFormat();
+  const today = localDate(new Date());
+  const dateFormatId = useId();
   const vaultsId = useId();
   const languageId = useId();
   const themeId = useId();
@@ -88,6 +105,23 @@ export function SettingsView() {
               </option>
             ),
           )}
+        </select>
+      </section>
+      <section className="settings__section" aria-labelledby={dateFormatId}>
+        <h2 id={dateFormatId}>{t("dateFormat.label")}</h2>
+        <select
+          className="settings__select"
+          aria-labelledby={dateFormatId}
+          value={dates.preference}
+          onChange={(event) => {
+            dates.setPreference(parseDateFormat(event.target.value));
+          }}
+        >
+          {DATE_FORMATS.map((option) => (
+            <option key={option} value={option}>
+              {t(DATE_FORMAT_LABELS[option], { example: formatNumericDate(intl.locale, option, today) })}
+            </option>
+          ))}
         </select>
       </section>
       <section className="settings__section" aria-labelledby={themeId}>

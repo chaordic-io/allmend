@@ -1,4 +1,4 @@
-//! The harness itself against the real container engine: Postgres (also used by vaultd's tests),
+//! The harness itself against the real container engine: Postgres (also used by mimirbased's tests),
 //! the address candidates, and container exec.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report

@@ -44,7 +44,7 @@ rustix = { version = "1.1.6", features = ["fs"] }
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
 
 [dev-dependencies]
-# The HTTP transport for the end-to-end sync tests against a real vaultd (tests/syncclient).
+# The HTTP transport for the end-to-end sync tests against a real mimirbased (tests/syncclient).
 vault-core = { path = ".", features = ["http"] }
 proptest.workspace = true
 insta.workspace = true

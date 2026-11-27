@@ -1,6 +1,6 @@
 name: release
 
-# Release builds: the desktop bundles on Linux, macOS and Windows, and the vaultd container image.
+# Release builds: the desktop bundles on Linux, macOS and Windows, and the mimirbased container image.
 # Everything is unsigned (phase 1: proprietary, unsigned builds) and kept as workflow artifacts;
 # nothing is published. The image is built and smoke-tested but not pushed: no registry has been
 # decided yet.
@@ -64,9 +64,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The vaultd image (deploy/vaultd/Dockerfile), smoke-tested with deploy/compose.yml, saved as an
+  # The mimirbased image (deploy/mimirbased/Dockerfile), smoke-tested with deploy/compose.yml, saved as an
   # artifact. Not pushed: no registry decided.
-  vaultd-image:
+  mimirbased-image:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -74,14 +74,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the image
-        run: docker build -f deploy/vaultd/Dockerfile -t "vaultd:${GITHUB_SHA::12}" .
+        run: docker build -f deploy/mimirbased/Dockerfile -t "mimirbased:${GITHUB_SHA::12}" .
       - name: Smoke test (compose, critical path through the API)
-        run: deploy/smoke.sh "vaultd:${GITHUB_SHA::12}"
+        run: deploy/smoke.sh "mimirbased:${GITHUB_SHA::12}"
       - name: Save the image
-        run: docker save "vaultd:${GITHUB_SHA::12}" | gzip > vaultd-image.tar.gz
+        run: docker save "mimirbased:${GITHUB_SHA::12}" | gzip > mimirbased-image.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vaultd-image
-          path: vaultd-image.tar.gz
+          name: mimirbased-image
+          path: mimirbased-image.tar.gz
           if-no-files-found: error
           retention-days: 30

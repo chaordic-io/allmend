@@ -40,3 +40,11 @@ two steps left the note under a hidden `.vault-tmp-rename-*` name nothing recove
   record and push a transient file on every case-only rename.
 - Scanning for `.vault-tmp-rename-*` files at open: listings skip temporary files, so this needs a
   new listing on every `Fs`; the record in `.vault/local/` uses only existing operations.
+
+## Amendment
+
+- Amendment (review question, answered "yes on all" (product owner, 2026-11-27)): a folder renamed
+  only in letter case on storage that folds case is no longer refused; its files are moved out to
+  temporary names and back under the new spelling, recorded for recovery at open
+  (docs/decisions/2026-11-27-folder-case-renames-in-two-steps-project-index-notes-keep-th.md, R-3.10.16).
+  The file case-rename and its recovery above stand.

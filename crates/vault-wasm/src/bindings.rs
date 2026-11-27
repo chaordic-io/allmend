@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
+use vault_core::capture::DateOrder;
 use vault_core::model::Span;
 use vault_core::paths::VaultPath;
 use vault_core::vault::{Clock, Fs, OsIdGen, VaultConfig, VaultEnv};
@@ -38,11 +39,15 @@ const STORAGE_TS: &'static str = r#"
 /** The browser storage a vault lives in: see js/storage.ts (`VaultStorage`). */
 export interface VaultStorageLike {
   list(): Promise<{ path: string; size: number; modified: number }[]>;
+  scan(): Promise<{ files: { path: string; size: number; modified: number }[]; emptyFolders: string[] }>;
   read(path: string): Promise<Uint8Array | null>;
   write(path: string, data: Uint8Array): Promise<void>;
   append(path: string, data: Uint8Array): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
+  createFolder(path: string): Promise<void>;
+  removeFolder(path: string): Promise<void>;
+  emptyFolders(): Promise<string[]>;
   acquire(): Promise<() => Promise<void> | void>;
 }
 "#;
@@ -57,7 +62,7 @@ extern "C" {
     pub type JsStorage;
 
     #[wasm_bindgen(method, catch)]
-    async fn list(this: &JsStorage) -> Result<JsValue, JsValue>;
+    async fn scan(this: &JsStorage) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
     async fn read(this: &JsStorage, path: &str) -> Result<JsValue, JsValue>;
     // `data` is a JS-owned copy: a `&[u8]` would reach JS as a view into this module's memory,
@@ -71,6 +76,10 @@ extern "C" {
     async fn rename(this: &JsStorage, from: &str, to: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
     async fn remove(this: &JsStorage, path: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = createFolder)]
+    async fn create_folder(this: &JsStorage, path: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = removeFolder)]
+    async fn remove_folder(this: &JsStorage, path: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
     async fn acquire(this: &JsStorage) -> Result<JsValue, JsValue>;
 }
@@ -145,6 +154,26 @@ struct Stat {
     modified: f64,
 }
 
+/// One walk of the storage (`scan`): its files and its empty folders.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Scan {
+    files: Vec<Stat>,
+    empty_folders: Vec<String>,
+}
+
+/// The storage's files and its empty folders (R-3.10.15) that are vault paths, from one walk:
+/// a refresh reads them every few seconds, and the browser's calls are slow (R-3.2.28).
+async fn scan(storage: &JsStorage) -> Result<(Vec<Stat>, Vec<VaultPath>), JsValue> {
+    let scan: Scan = from_js(storage.scan().await.map_err(|e| js_err(&e))?)?;
+    let folders = scan
+        .empty_folders
+        .iter()
+        .filter_map(|p| VaultPath::new(p).ok().filter(|v| v.as_str() == p))
+        .collect();
+    Ok((scan.files, folders))
+}
+
 #[derive(serde::Deserialize, Default)]
 struct OpenOptions {
     /// Create the vault with this name and timezone if the storage holds none.
@@ -179,8 +208,8 @@ const LOAD_BATCH: usize = 64;
 
 async fn load(
     storage: &JsStorage,
+    listed: Vec<Stat>,
 ) -> Result<(Vec<(VaultPath, Vec<u8>)>, BTreeMap<String, (f64, f64)>), JsValue> {
-    let listed: Vec<Stat> = from_js(storage.list().await.map_err(|e| js_err(&e))?)?;
     let listed: Vec<(VaultPath, Stat)> = listed
         .into_iter()
         .filter_map(|s| Some((VaultPath::new(&s.path).ok()?, s)))
@@ -236,6 +265,21 @@ pub fn merge_history(lists: JsValue, limit: Option<u32>) -> Result<JsValue, JsVa
     to_js(&merge::history(lists, limit))
 }
 
+/// `parseNote`: the core's parse of text the editor holds, not yet saved (R-3.6.49,
+/// `vault_core::session::parse_note`). Needs no vault.
+#[wasm_bindgen(js_name = parseNote)]
+pub fn parse_note(note: &str, text: String) -> Result<JsValue, JsValue> {
+    to_js(&vault_core::session::parse_note(note, text).map_err(|e| err(&e))?)
+}
+
+/// `captureDateOrder`: the order the capture grammar for `locale` reads numeric dates in
+/// (`"dmy"`, `"mdy"`, `"ymd"`; R-3.7.12), which the date field follows with "Follow language"
+/// (R-3.6.7). Needs no vault.
+#[wasm_bindgen(js_name = captureDateOrder)]
+pub fn capture_date_order(locale: &str) -> Result<JsValue, JsValue> {
+    to_js(&vault_core::session::capture_date_order(locale).map_err(|e| err(&e))?)
+}
+
 /// Opens the vault kept in `storage` (a `VaultStorage`), loading every file into memory.
 /// `options.init = { name, timezone }` creates a vault when the storage holds none.
 /// `id` is how the app names the vault. Resolves to a `WebVault`.
@@ -247,8 +291,9 @@ pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
         } else {
             from_js(options)?
         };
-        let (files, stats) = load(&storage).await?;
-        let fs = Arc::new(MirrorFs::load(files).map_err(|e| err(&e.into()))?);
+        let (listed, folders) = scan(&storage).await?;
+        let (files, stats) = load(&storage, listed).await?;
+        let fs = Arc::new(MirrorFs::load(files, folders).map_err(|e| err(&e.into()))?);
         let env = || -> Result<VaultEnv, JsValue> {
             let id_gen = OsIdGen::new().map_err(|e| err(&ApiError::internal(e.to_string())))?;
             Ok(VaultEnv {
@@ -439,17 +484,23 @@ impl WebVault {
         read_session!(self, |s| to_js(&s.history(&f).map_err(|e| err(&e))?))
     }
 
-    /// `capturePreview`.
+    /// `capturePreview`; `date_order` is the user's date format (`"dmy"`, `"mdy"`, `"ymd"`), which
+    /// numeric dates are read in, or `null`/`undefined` for the locale's order (R-3.7.12).
     #[wasm_bindgen(js_name = capturePreview)]
     pub fn capture_preview(
         &self,
         text: &str,
         ignored: JsValue,
         locale: &str,
+        date_order: Option<String>,
     ) -> Result<JsValue, JsValue> {
         let ig: Vec<Span> = from_js(ignored)?;
+        let order: Option<DateOrder> = date_order
+            .map(|o| from_js(JsValue::from_str(&o)))
+            .transpose()?;
         read_session!(self, |s| to_js(
-            &s.capture_preview(text, &ig, locale).map_err(|e| err(&e))?
+            &s.capture_preview(text, &ig, locale, order)
+                .map_err(|e| err(&e))?
         ))
     }
 
@@ -596,6 +647,8 @@ async fn run_steps(
             }
             Pending::Rename { from, to } => s.rename(from.as_str(), to.as_str()).await,
             Pending::Remove { path } => s.remove(path.as_str()).await,
+            Pending::CreateFolder { path } => s.create_folder(path.as_str()).await,
+            Pending::RemoveFolder { path } => s.remove_folder(path.as_str()).await,
         };
         written.map_err(|e| js_err(&e))?;
         flush.done(mirror);
@@ -695,7 +748,7 @@ async fn refresh(state: &State) -> Result<RefreshReport, JsValue> {
     if mirror.has_pending() {
         flush(state).await?;
     }
-    let listed: Vec<Stat> = from_js(state.storage.list().await.map_err(|e| js_err(&e))?)?;
+    let (listed, folders) = scan(&state.storage).await?;
     let mut changed = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for s in listed {
@@ -745,5 +798,13 @@ async fn refresh(state: &State) -> Result<RefreshReport, JsValue> {
         flush(state).await?;
     }
     changed.retain(|p| !vault_core::vault::is_local(p.as_str()));
-    Ok(RefreshReport { changed })
+    // Empty folders made or removed outside this tab (R-3.10.15), from the same walk; the
+    // journal is empty here.
+    let folders_changed = mirror
+        .observe_folders(folders)
+        .map_err(|e| err(&e.into()))?;
+    Ok(RefreshReport {
+        changed,
+        folders_changed,
+    })
 }

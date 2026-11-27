@@ -7,7 +7,10 @@ people: [product owner]      # who decided (names or roles); empty when an agent
 area: [product]              # one or two of the spec's areas, e.g. invoicing
 spec: [SPEC 0, SPEC 7]       # the docs/SPEC.md section(s)
 tests:
-  - "none yet: the rename (binaries, folder, identifier, strings) is pinned by the gate when it is made"
+  - "crates/vault-cli/tests/cli.rs, crates/vault-cli/tests/sync_e2e.rs (the `mimirbase` binary, `.mimirbase/`, MIMIRBASE_* variables, $XDG_CONFIG_HOME/mimirbase/credentials)"
+  - "crates/vault-mcp/tests/mcp.rs (MCP server name `mimirbase`, title `Mimirbase`)"
+  - "crates/vault-core/src/vault/tests.rs (AGENTS.md names `mimirbase lint` and `.mimirbase/local`)"
+  - "crates/mimirbased/tests/db/cases/process.rs (the `mimirbased` binary)"
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 
@@ -42,4 +45,29 @@ rename to mimirbase when convenient."
 
 ## Conventions taken during the build
 
-- None yet.
+- Made on 2026-11-27, with no migration: nothing is released (product owner: "No migrations necessary,
+  we are still developing pre first commit!"). An existing `.vault/` folder is not read; re-run
+  `mimirbase init` or rename the folder by hand.
+- Renamed (agent, technical): the CLI binary `vault` to `mimirbase` (clap name too); the server binary
+  `vaultd` to `mimirbased`; the desktop binary `vault-app` to `mimirbase-app`; the app's `productName`
+  and window title to `Mimirbase` (so the AppImage is `Mimirbase_<version>_amd64.AppImage`) and its
+  identifier `dev.placeholder.vault` to `app.mimirbase`; the folder `.vault/` to `.mimirbase/` and the
+  temporary-file marker `.vault-tmp-` to `.mimirbase-tmp-`; the variables `VAULT_LOG`, `VAULT_KEYRING`,
+  `VAULT_EMAIL`, `VAULT_PASSWORD` to `MIMIRBASE_*` and every `VAULTD_*` to `MIMIRBASED_*`; the user
+  config folder `$XDG_CONFIG_HOME/vault/` to `$XDG_CONFIG_HOME/mimirbase/`; the OS keychain service
+  `vault-cli` to `mimirbase` (and the fallback device name); the MCP server name `vault-mcp` to
+  `mimirbase` with the title `Mimirbase`; the container image, compose project and service, and
+  `deploy/vaultd/`, `deploy/vaultd.toml` to `mimirbased`; the generated AGENTS.md text.
+- Crates: `vaultd` is renamed to `mimirbased` (directory `crates/mimirbased/`, `use mimirbased::…`),
+  because its name is the program's name and appears as such in every doc and log line; overriding only
+  its bin name would have left two names for one thing. The other crates keep their internal names
+  (`vault-core`, `vault-cli`, `vault-mcp`, `vault-store`, `vault-wasm`, `vault-app`, npm `vault-app`
+  and `vault-wasm-js`) and only their `[[bin]] name` changes (`vault-cli` → `mimirbase`, `vault-app`
+  → `mimirbase-app`). Review unit ids (`vaultd-http`, …) keep their names so the ledger still matches;
+  only their paths changed.
+- Kept: "vault" as the word for a workspace (the glossary, UI strings such as "Open vault", the default
+  vault name "Vault", `vault_id`, `/vaults/{id}`, `list_vaults`, the `vault` arguments, `vault://` URIs,
+  the OAuth scopes `vault.read` and `vault.write`, the `x-vault` header). The catalogues hold no product
+  name, so none changed.
+- Amendment: earlier decision files keep their text and file names as written (they say `vault`,
+  `vaultd`, `.vault/`); read those names as the ones above.

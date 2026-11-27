@@ -22,13 +22,17 @@ const paletteButton = () =>
 const withVault = (extra: Parameters<typeof createFakeCore>[0] = {}) => createFakeCore({ vaults: [VAULT], ...extra });
 
 describe("R-3.6.1: the sidebar", () => {
-  it("lists Capture, Inbox, Today, Upcoming, Views, Projects, Notes and Changes, in that order", async () => {
+  // Notes moved to its own tab and Changes below both tabs (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
+  it("lists Capture, Inbox, Today, Upcoming, Views and Projects in the Tasks tab, Changes and Settings below", async () => {
     renderApp({ core: withVault() });
     await ready();
     const nav = screen.getByRole("navigation", { name: en["nav.label"] });
     const items = within(nav).getAllByRole("listitem").map((li) => li.querySelector("span")?.textContent);
-    expect(SIDEBAR_ITEMS).toEqual(["capture", "inbox", "today", "upcoming", "views", "projects", "notes", "changes"]);
+    expect(SIDEBAR_ITEMS).toEqual(["capture", "inbox", "today", "upcoming", "views", "projects"]);
     expect(items).toEqual(SIDEBAR_ITEMS.map((item) => en[SIDEBAR_LABELS[item]]));
+    const footer = present(document.querySelector<HTMLElement>(".sidebar__footer"));
+    expect(within(footer).getByRole("link", { name: en["nav.changes"] })).toHaveAttribute("href", "#/changes");
+    expect(within(footer).getByRole("link", { name: en["settings.title"] })).toHaveAttribute("href", "#/settings");
   });
 
   it("marks the current place and navigates by hash", async () => {
@@ -55,7 +59,9 @@ describe("R-3.6.1: the sidebar", () => {
     await userEvent.click(menu);
     expect(screen.getByRole("button", { name: en["nav.closeMenu"] })).toHaveAttribute("aria-expanded", "true");
     expect(document.getElementById("sidebar")).toHaveClass("sidebar--open");
-    await userEvent.click(screen.getByRole("link", { name: en["nav.notes"] }));
+    // The same tabs in the drawer (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
+    expect(within(present(document.getElementById("sidebar"))).getByRole("tablist")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: en["nav.inbox"] }));
     expect(document.getElementById("sidebar")).not.toHaveClass("sidebar--open");
     await userEvent.click(screen.getByRole("button", { name: en["nav.openMenu"] }));
     const scrim = document.querySelector(".scrim");
@@ -314,7 +320,8 @@ describe("R-3.6.4: quick capture", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    expect(core.captured).toEqual([{ vault: VAULT.id, text: "Call Bob tomorrow #work", ignored: [], locale: "en-US" }]);
+    // With the date order the setting gives (null: follow the language; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
+    expect(core.captured).toEqual([{ vault: VAULT.id, text: "Call Bob tomorrow #work", ignored: [], locale: "en-US", date_order: null }]);
     expect(screen.getByText(en["capture.added"])).toBeInTheDocument();
   });
 

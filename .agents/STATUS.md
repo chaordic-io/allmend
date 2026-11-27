@@ -1,4 +1,4 @@
-# Status (last updated 2026-11-25)
+# Status (last updated 2026-11-27)
 
 <!-- A snapshot, rewritten in place. Budget: 150 lines (`discipline handover`). -->
 
@@ -8,11 +8,17 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
 
 0. **Set up** (discipline bootstrap): done. Decision:
    docs/decisions/2026-11-25-working-method-set-up-with-discipline-0-5-0.md.
-1. **Local core:** vault-core (format, index, query), CLI, stdio MCP, desktop app on a local folder. Accepted (docs/proposals/local-core.md); building: step 1 done, step 2 next.
-2. **Sync server:** `vaultd`, with S3-compatible object storage as the authoritative store (SeaweedFS locally) and SQLite for accounts; web client included. docs/proposals/sync-server.md, awaiting §Q 1. Decision: docs/decisions/2026-11-25-object-storage-is-the-authoritative-store-for-vault-data-the.md.
-3. **Mobile:** iOS and Android shells, capture, widgets, notifications.
-4. **Sharing:** members, roles, `@assign`, Today across vaults, Postgres, SaaS deployment.
-5. **Later:** direct client-to-store sync (same layout), live co-editing, comments, calendar feeds, E2EE vaults.
+1. **Local core:** built (vault-core, `mimirbase` CLI, stdio MCP, desktop app). The product is named
+   **Mimirbase** (docs/decisions/2026-11-27-the-product-is-named-mimirbase.md).
+2. **Sync server:** built (`mimirbased`, S3-compatible store only, SQLite/Postgres accounts, remote MCP,
+   web client). The apps don't sync with the server yet: "app sync" comes after the MVP.
+   MVP (local app) committed by the product owner as 62f80ec; MVP+ round (UX feedback, UTC times,
+   rename, editor round) in progress on main.
+3. **Mobile:** iOS and Android shells, capture, widgets, notifications. iOS needs macOS.
+4. **Sharing:** members, roles, `@assign`, Today across vaults, SaaS deployment (server side mostly built).
+5. **Later:** direct client-to-store sync, live co-editing, comments, ICS feed, E2EE, web clipper,
+   calendar view and sync. Accepted and queued: version history (docs/proposals/version-history.md),
+   LikeC4 diagrams. Backlog proposals: calendar.md, web-clipper.md, business-model.md.
 
 ## Branches in flight
 
@@ -21,20 +27,14 @@ Not kept here: each branch's work file says who works on it, its roadmap item an
 
 ## State of the default branch
 
-- **Built and verified:** Cargo workspace with a `vault-core` skeleton. Gate `make check` (fmt, clippy -D warnings, llvm-cov ≥ 90% lines, cargo-deny, jscpd, discipline check) passes.
-- **Review:** `discipline review status` / `open`. Nothing to review yet.
+- **Built and verified:** phases 1–2 and the MVP+ work on main; gate `make check`, both e2e suites and
+  `make smoke` green after each round; review loop current (173 unit-lens pairs).
+- **Review:** `discipline review status` / `open` / `questions`.
 
 ## Open questions for the user
 
-The product owner answers all of these.
-
-- **docs/proposals/sync-server.md §Q1:** should the server's vault store be S3-compatible only
-  (recommended), or also support local disk? Currently marked as assumed in docs/spec/05-server.md.
-
-### Assumptions from the build
-
-See `docs/proposals/build-assumptions.md` §Q: one batch for the product owner, recommended option
-first. `discipline assumptions` lists the spec markers.
+The product owner answers all of these; the branch's work file lists the current ones (and the
+points gathered for the next report). `discipline assumptions` lists the spec markers.
 
 ## Follow-ups and known issues
 
@@ -45,7 +45,6 @@ first. `discipline assumptions` lists the spec markers.
 - Merge limits (no text lost, but untidy): a task without an id whose title and heading both change can appear twice; a description edit on one side plus a move on the other duplicates the task line.
 - The sync HTTP transport (feature `http`, rustls with aws-lc-rs) doesn't cross-compile without a C toolchain. Verify it in the mobile CI builds (NDK, Xcode), or switch to the `ring` provider.
 - Web bundle: adding binaryen (`wasm-opt`) to mise.toml could take the .wasm from 860 KB toward about 690 KB gzipped.
-- Remote MCP catches up every vault in a token's scope on each request, one store listing per vault. Fine for a few vaults; for many, pass the targeted vault into `Resolver::caller` (a vault-mcp change).
 - Tauri mobile maturity is the main stack risk. Capacitor is the fallback (stack decision).
 
 ## How to resume

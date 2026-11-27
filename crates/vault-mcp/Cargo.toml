@@ -1,7 +1,7 @@
 [package]
 name = "vault-mcp"
 version = "0.1.0"
-description = "MCP tools over vault-core (stdio in phase 1, HTTP via vaultd in phase 2)"
+description = "MCP tools over vault-core (stdio in phase 1, HTTP via mimirbased in phase 2)"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

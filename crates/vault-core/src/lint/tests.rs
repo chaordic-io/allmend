@@ -112,7 +112,7 @@ fn r_3_1_59_unused_attachments_are_information_only() {
         "attachments/unused.png",
         "attachments/sub/old.zip",
         "elsewhere/loose.png",
-        ".vault/config.toml",
+        ".mimirbase/config.toml",
     ]
     .map(str::to_owned)
     .to_vec();

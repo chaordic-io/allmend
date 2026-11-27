@@ -30,7 +30,7 @@ use crate::format::ParsedNote;
 use crate::history::{Actor, ActorKind, ChangeFilter, ChangeRecord};
 use crate::ids::TaskId;
 use crate::index::{BacklinkTarget, Index, IndexConfig, LinkRef, LinkTarget, TaskRef as IndexTask};
-use crate::model::Span;
+use crate::model::{DateValue, Span};
 use crate::ops::TaskRef;
 use crate::paths::VaultPath;
 use crate::query::{Expr, Group, ProjectSpec, Query, ResolvedQuery, TaskView, Term};
@@ -45,6 +45,30 @@ use api::{
 pub use attach::{MAX_ATTACHMENT_BYTES, attachment_name, embed_link};
 pub use capture_save::PreparedCapture;
 pub use error::ApiError;
+
+/// The core's parse of text the editor holds, not yet saved (R-3.6.49): what `read_note` gives
+/// for the same text, so the editor styles each edit as soon as it is typed. Pure: no vault is
+/// read and nothing is written.
+///
+/// # Errors
+/// `invalid` when `path` is not a vault path.
+pub fn parse_note(path: &str, text: String) -> Result<ParsedNote, ApiError> {
+    let path = VaultPath::new(path).map_err(|e| ApiError::invalid(e.to_string()))?;
+    Ok(ParsedNote::parse(path, text))
+}
+
+/// The order a locale's capture grammar reads numeric dates in (R-3.7.12): what quick capture
+/// reads `3/4` as when no `date_order` is sent. The app's date field reads typed dates in the
+/// same order while the date format follows the language (R-3.6.7), so the order has one source.
+/// Pure: needs no vault.
+///
+/// # Errors
+/// `invalid` for a locale with no grammar.
+pub fn capture_date_order(locale: &str) -> Result<crate::capture::DateOrder, ApiError> {
+    crate::capture::Grammar::for_locale(locale)
+        .map(|g| g.date_order())
+        .ok_or_else(|| ApiError::invalid(format!("no capture grammar for `{locale}` yet")))
+}
 
 /// The current moment in the viewer's time zone (R-3.2.5, R-3.6.32); the platform supplies it,
 /// read afresh on every call so a change of the device's zone is followed.
@@ -177,6 +201,15 @@ impl Session {
     #[must_use]
     pub fn zone(&self) -> TimeZone {
         self.now_zoned().time_zone().clone()
+    }
+
+    /// What a completion made now is stamped with: its instant in UTC, to the minute (R-3.1.46,
+    /// R-3.1.62); the local date when the instant is outside the four-digit years. The app, the
+    /// CLI and MCP all stamp through this, so they write the same `@done`.
+    #[must_use]
+    pub fn completion_stamp(&self) -> DateValue {
+        let now = self.now_zoned();
+        DateValue::from_instant(now.timestamp()).unwrap_or(DateValue::Date(now.date()))
     }
 
     /// The current local date and time, as [`Session::now_zoned`] sees it.
@@ -377,6 +410,7 @@ impl Session {
             id: self.id.clone(),
             name: self.vault.config().name.clone(),
             location: VaultLocation::Browser,
+            week_start: crate::vault::weekday_name(self.vault.config().week_start).to_owned(),
         }
     }
 
@@ -392,10 +426,12 @@ impl Session {
     pub(crate) fn row_at(&self, t: &IndexTask<'_>, now: &ZonedDateTime) -> TaskRow {
         let zone = now.time_zone();
         let t = &t.clone().in_zone(zone);
-        let due_time = t
-            .due_local()
-            .and_then(|(_, time)| time)
-            .map(|time| format!("{:02}:{:02}", time.hour(), time.minute()));
+        let hm = |local: Option<(Date, Option<jiff::civil::Time>)>| {
+            local
+                .and_then(|(_, time)| time)
+                .map(|time| format!("{:02}:{:02}", time.hour(), time.minute()))
+        };
+        let due_time = hm(t.due_local());
         TaskRow {
             vault: self.id.clone(),
             path: t.note_path().clone(),
@@ -413,6 +449,7 @@ impl Session {
             due_value: t.due_value(),
             start: t.start(),
             done: t.done(),
+            done_time: hm(t.done_local()),
             priority: t.priority(),
             assignees: t.assignees().map(str::to_owned).collect(),
             project: t.project_brief().map(|(key, title)| ProjectBrief {
@@ -422,6 +459,7 @@ impl Session {
             note_title: t.note_title().to_owned(),
             heading_path: t.heading_path().to_vec(),
             cancelled: t.cancelled(),
+            cancelled_time: hm(t.cancelled_local()),
             recurring: t.field_values("every").next().is_some(),
             recurrence: lists::recurrence(
                 t.field_values("every").next(),

@@ -1,33 +1,33 @@
-# Self-hosting vaultd
+# Self-hosting mimirbased
 
-`vaultd` is the sync server (docs/spec/05-server.md). The minimal setup is this directory's compose
-file: `vaultd` with its SQLite account database on a volume, and SeaweedFS as the S3-compatible
+`mimirbased` is the sync server (docs/spec/05-server.md). The minimal setup is this directory's compose
+file: `mimirbased` with its SQLite account database on a volume, and SeaweedFS as the S3-compatible
 vault store. All vault content (blobs, the change log, snapshots) lives in the store; only the
-account database (users, devices, tokens, memberships) is local to `vaultd`.
+account database (users, devices, tokens, memberships) is local to `mimirbased`.
 
 ## Run it
 
 You need Docker with the compose plugin (Podman's Docker API works too).
 
 ```sh
-cp deploy/.env.example deploy/.env        # set S3_ACCESS_KEY, S3_SECRET_KEY, VAULTD_PUBLIC_URL
-make image                                # builds vaultd:local from deploy/vaultd/Dockerfile
+cp deploy/.env.example deploy/.env        # set S3_ACCESS_KEY, S3_SECRET_KEY, MIMIRBASED_PUBLIC_URL
+make image                                # builds mimirbased:local from deploy/mimirbased/Dockerfile
 docker compose -f deploy/compose.yml --env-file deploy/.env up -d
 curl -fsS http://localhost:8080/readyz    # {"status":"ready"}
 ```
 
 `make image` sends only the files git knows about as the build context. Plain
-`docker build -f deploy/vaultd/Dockerfile .` also works from a clean checkout (no `target/`).
+`docker build -f deploy/mimirbased/Dockerfile .` also works from a clean checkout (no `target/`).
 
-The first account to sign up is the only one allowed (`VAULTD_SIGNUP=first-user`). Set it to `open`
-for a server others sign up to. SeaweedFS's ports are not published; only `vaultd` is, on
-`VAULTD_PORT` of the host's loopback address (`VAULTD_BIND=127.0.0.1`), so only a reverse proxy
-on the same host reaches it. Set `VAULTD_BIND=0.0.0.0` only when no reverse proxy runs on this
+The first account to sign up is the only one allowed (`MIMIRBASED_SIGNUP=first-user`). Set it to `open`
+for a server others sign up to. SeaweedFS's ports are not published; only `mimirbased` is, on
+`MIMIRBASED_PORT` of the host's loopback address (`MIMIRBASED_BIND=127.0.0.1`), so only a reverse proxy
+on the same host reaches it. Set `MIMIRBASED_BIND=0.0.0.0` only when no reverse proxy runs on this
 host; never together with `trust_forwarded_for`.
 
-Put `vaultd` behind a reverse proxy that terminates TLS (Caddy, nginx, Traefik). Set
-`VAULTD_PUBLIC_URL` to the public `https://` URL. If the proxy sets `X-Forwarded-For`, set
-`trust_forwarded_for = true` under `[proxy]` (edit the `vaultd_toml` config in `compose.yml`).
+Put `mimirbased` behind a reverse proxy that terminates TLS (Caddy, nginx, Traefik). Set
+`MIMIRBASED_PUBLIC_URL` to the public `https://` URL. If the proxy sets `X-Forwarded-For`, set
+`trust_forwarded_for = true` under `[proxy]` (edit the `mimirbased_toml` config in `compose.yml`).
 
 Probes: `GET /healthz` (the process runs) and `GET /readyz` (the account database answers). The
 compose file uses `/readyz` as the health check. The image also declares a `HEALTHCHECK` on
@@ -35,41 +35,41 @@ compose file uses `/readyz` as the health check. The image also declares a `HEAL
 
 ## Configuration
 
-The compose file writes `/etc/vaultd/vaultd.toml` from `deploy/.env`. For other setups (a
-different store, Postgres, telemetry, limits) start from `deploy/vaultd.toml`. Every key is
-documented in `crates/vaultd/src/config.rs`, and unknown keys are refused.
+The compose file writes `/etc/mimirbased/mimirbased.toml` from `deploy/.env`. For other setups (a
+different store, Postgres, telemetry, limits) start from `deploy/mimirbased.toml`. Every key is
+documented in `crates/mimirbased/src/config.rs`, and unknown keys are refused.
 
 ## The vault store
 
 - **Any S3-compatible store** works if it supports create-only writes (`If-None-Match: *`). At
-  start, `vaultd` runs the **conditional-write probe**: it writes a probe key twice with a
+  start, `mimirbased` runs the **conditional-write probe**: it writes a probe key twice with a
   create-only write and requires the second write to be refused. If the store ignores the
-  condition, `vaultd` refuses to start, because revisions could then be overwritten silently.
+  condition, `mimirbased` refuses to start, because revisions could then be overwritten silently.
   SeaweedFS passes (the smoke test runs against it). AWS S3 has supported create-only writes since
-  2024. For any other store, start `vaultd` against it and see whether it passes.
+  2024. For any other store, start `mimirbased` against it and see whether it passes.
 - **Turn on bucket versioning**, where the store supports it, so an accidental delete or overwrite
-  outside `vaultd` can be undone. Add a lifecycle rule that expires old non-current versions
+  outside `mimirbased` can be undone. Add a lifecycle rule that expires old non-current versions
   after your recovery window.
 - **Turn on server-side encryption** (SSE-S3 or SSE-KMS) for data at rest.
-- Give `vaultd` its own credentials with access to its bucket (or its prefix) only.
-- `vaultd verify <vault-id>` checks one vault in the store: every blob exists and matches its
+- Give `mimirbased` its own credentials with access to its bucket (or its prefix) only.
+- `mimirbased verify <vault-id>` checks one vault in the store: every blob exists and matches its
   hash, the log has no gaps, and it replays. It prints a JSON report and exits 1 on problems:
 
   ```sh
-  docker compose -f deploy/compose.yml exec vaultd /usr/local/bin/vaultd verify <vault-id>
+  docker compose -f deploy/compose.yml exec mimirbased /usr/local/bin/mimirbased verify <vault-id>
   ```
 
 ## Backups
 
-- **The account database** (`/var/lib/vaultd/accounts.db` on the `vaultd-data` volume) holds
+- **The account database** (`/var/lib/mimirbased/accounts.db` on the `mimirbased-data` volume) holds
   every account, device, token and membership. Back it up regularly. SQLite must not be copied
-  while it is being written, so stop `vaultd` for the copy (it takes seconds):
+  while it is being written, so stop `mimirbased` for the copy (it takes seconds):
 
   ```sh
-  docker compose -f deploy/compose.yml stop vaultd
-  docker run --rm -v vaultd_vaultd-data:/data -v "$PWD":/backup docker.io/library/busybox:1.37.0-musl \
+  docker compose -f deploy/compose.yml stop mimirbased
+  docker run --rm -v mimirbased_mimirbased-data:/data -v "$PWD":/backup docker.io/library/busybox:1.37.0-musl \
     cp /data/accounts.db /backup/accounts-$(date +%F).db
-  docker compose -f deploy/compose.yml start vaultd
+  docker compose -f deploy/compose.yml start mimirbased
   ```
 
   With Postgres (`[storage.accounts] kind = "postgres"`), use `pg_dump` or your provider's
@@ -82,7 +82,7 @@ documented in `crates/vaultd/src/config.rs`, and unknown keys are refused.
 
 ## Upgrading
 
-Rebuild the image (`make image`) and run `docker compose … up -d`. `vaultd` applies pending
+Rebuild the image (`make image`) and run `docker compose … up -d`. `mimirbased` applies pending
 account-database migrations at start. Back up the account database first.
 
 ## Smoke test
@@ -90,4 +90,4 @@ account-database migrations at start. Back up the account database first.
 `make smoke` builds the image and starts this compose file under a unique project name. It runs
 the critical path through the HTTP API: sign up, device login, create a vault, push a change
 with a blob, pull it, a second device sees it, an agent token scoped to another vault is refused,
-then `vaultd verify`. It then removes everything (`deploy/smoke.sh`).
+then `mimirbased verify`. It then removes everything (`deploy/smoke.sh`).

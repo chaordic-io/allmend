@@ -11,6 +11,7 @@ import type {
   CaptureDefaults,
   CapturePreview,
   CaptureRequest,
+  DateOrder,
   ChangeEntry,
   Conflict,
   ContentHash,
@@ -35,6 +36,7 @@ import type {
   VaultId,
   VaultSummary,
 } from "../core/types";
+import { coreDateOrder, coreParse } from "./coreParse";
 
 export interface FakeNote {
   text: string;
@@ -77,14 +79,14 @@ export interface FakeData {
   linkedFrom: Record<string, NotePath[]>;
   /** The notes tree, as `listFolders` answers it; the notes, folder and project ops change it (./fakeFolders.ts). */
   folders: FolderEntry[];
-  /** The folders `listFolders` leaves out without a root (the projects folder, views/, attachments). */
+  /** The folders `listFolders` leaves out without a root (views/, attachments). */
   hiddenFolders: string[];
 }
 
 export const VAULT: VaultSummary = {
   id: "v-personal" as VaultId,
   name: "Personal",
-  location: { kind: "folder", path: "/home/me/Personal" },
+  location: { kind: "folder", path: "/home/me/Personal" }, week_start: "monday",
 };
 
 let line = 0;
@@ -105,6 +107,7 @@ export function task(title: string, extra: Partial<TaskRow> = {}): TaskRow {
     due_value: null,
     start: null,
     done: null,
+    done_time: null,
     priority: null,
     assignees: [],
     project: null,
@@ -113,6 +116,7 @@ export function task(title: string, extra: Partial<TaskRow> = {}): TaskRow {
     recurring: false,
     recurrence: null,
     cancelled: null,
+    cancelled_time: null,
     group: null,
     ...extra,
   };
@@ -131,7 +135,7 @@ export interface FakeCore extends CoreApi {
   readonly applied: { vault: VaultId; ops: readonly Op[] }[];
   readonly undone: string[];
   readonly acknowledged: string[];
-  readonly previews: { text: string; ignored: readonly Span[]; locale: string; vault?: VaultId }[];
+  readonly previews: { text: string; ignored: readonly Span[]; locale: string; vault?: VaultId; dateOrder?: DateOrder | null }[];
   /** Every queryTasks call's query and status choice, in order. */
   readonly queried: { query: TaskQuery; status: StatusChoice | undefined }[];
   /** Unavailable folders a retry still can't reach (R-3.6.33). */
@@ -244,7 +248,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     files: {},
     linkedFrom: {},
     folders: [],
-    hiddenFolders: ["projects", "views", "attachments"],
+    // The projects folder is listed like any folder (R-3.6.41, docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
+    hiddenFolders: ["views", "attachments"],
     ...structuredClone(initial),
   };
   const failures = new Map<keyof CoreApi, CoreError>();
@@ -269,7 +274,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
   /** Opens `folder` as a vault, which is then no longer unavailable. */
   function mount(folder: string): VaultSummary {
     data.unavailable = data.unavailable.filter((f) => f !== folder);
-    const vault: VaultSummary = { id: `v-${folder}` as VaultId, name: folder.split("/").at(-1) ?? folder, location: { kind: "folder", path: folder } };
+    const vault: VaultSummary = { id: `v-${folder}` as VaultId, name: folder.split("/").at(-1) ?? folder, location: { kind: "folder", path: folder }, week_start: "monday" };
     data.vaults.push(vault);
     return vault;
   }
@@ -356,9 +361,15 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     readNote: (vault, path) =>
       answer("readNote", () => {
         const note = data.notes[path];
-        if (note === undefined) throw new CoreError("notFound");
-        return { vault, text: note.text, hash: note.hash as ContentHash, parsed: note.parsed };
+        if (note !== undefined) return { vault, text: note.text, hash: note.hash as ContentHash, parsed: note.parsed };
+        // A listed note the test gave no text: its title as its only line, as the real core reads every note it lists.
+        const listed = data.noteList.find((n) => n.vault === vault && n.path === path);
+        if (listed === undefined) throw new CoreError("notFound");
+        const text = `# ${listed.title}\n`;
+        return { vault, text, hash: `h-${path}` as ContentHash, parsed: coreParse(path, text) };
       }),
+    // The real core's parse (./coreParse.ts): the fake makes up no parse of edited text.
+    parseNote: (path, text) => answer("parseNote", () => coreParse(path, text)),
     backlinks: (_vault, path) => answer("backlinks", () => data.backlinks[path] ?? []),
     resolveLink: (vault, from, link) => answer("resolveLink", () => data.links[`${vault}|${from}|${link.target}`] ?? null),
     // As the core names an added file (session `add_attachment`): `attachments/<name>`, ` 2`, ` 3`…
@@ -451,11 +462,17 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         core.undone.push(change);
         return okResult({ change: null });
       }),
-    capturePreview: (text, ignored, locale, vault) =>
+    capturePreview: (text, ignored, locale, vault, dateOrder) =>
       answer("capturePreview", () => {
-        core.previews.push({ text, ignored, locale, ...(vault === undefined ? {} : { vault }) });
+        core.previews.push({ text, ignored, locale, ...(vault === undefined ? {} : { vault }), ...(dateOrder === undefined ? {} : { dateOrder }) });
         refuseWithoutGrammar(locale);
         return core.preview(text, ignored);
+      }),
+    // The real core's grammar order (./coreParse.ts): the fake keeps no table of its own.
+    captureDateOrder: (locale) =>
+      answer("captureDateOrder", () => {
+        refuseWithoutGrammar(locale);
+        return coreDateOrder(locale);
       }),
     capture: (request) =>
       answer("capture", () => {

@@ -45,7 +45,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::format::{Edit, EditError, FormatError, ParsedNote};
+use crate::format::{Edit, EditError, FormatError, ParsedNote, dominant_ending, with_ending};
 use crate::ids::{IdError, IdGen, TaskId};
 use crate::model::{Span, Task};
 use crate::paths::{PathError, VaultPath};
@@ -175,12 +175,28 @@ pub enum OpError {
     /// A file already exists at the path.
     #[error("`{0}` already exists")]
     Exists(VaultPath),
+    /// A rename or move would take a project's `index.md` to a name that is no project note,
+    /// which would end the project (R-3.10.16).
+    #[error(
+        "`{path}` is the index note of the project `{project}` (key `{key}`); renamed to `{to}` \
+         it would no longer be one, so rename or move the project's folder instead"
+    )]
+    ProjectIndex {
+        /// The project's `index.md`.
+        path: VaultPath,
+        /// Where it was to go.
+        to: VaultPath,
+        /// The project's title.
+        project: String,
+        /// The project's key.
+        key: String,
+    },
     /// There is no file (other than a note) at this path.
     #[error("no file at `{0}`")]
     NoSuchFile(VaultPath),
-    /// Attachment operations take files that are not notes and not under `.vault/`
+    /// Attachment operations take files that are not notes and not under `.mimirbase/`
     /// (R-3.1.59).
-    #[error("`{0}` is a note or under `.vault/`, not an attachment")]
+    #[error("`{0}` is a note or under `.mimirbase/`, not an attachment")]
     NotAnAttachment(VaultPath),
     /// A token or frontmatter edit failed.
     #[error(transparent)]
@@ -194,6 +210,42 @@ pub enum OpError {
     /// A path could not be built.
     #[error(transparent)]
     Path(#[from] PathError),
+}
+
+/// `outcome` with the lines it adds to each note ending in that note's [`dominant_ending`]
+/// (R-3.1.4): every terminator in an insertion (an edit of an empty range) is made the note's
+/// ending, so a note in CRLF gets CRLF lines from `create_task`, `append_to_note`, a move, a
+/// recurrence's next instance, a new frontmatter field or `lint --fix`, and a note in LF gets LF.
+/// Replacements of existing text keep their terminators (an edit of a line keeps the one it had),
+/// and new notes are written as the operation made them (LF). The session runs every operation's
+/// outcome through this, the one place, before it writes.
+#[must_use]
+pub fn adopt_line_endings(set: &NoteSet<'_>, mut outcome: OpOutcome) -> OpOutcome {
+    for change in &mut outcome.changes {
+        let FileChange::Edit { path, edits } = change else {
+            continue;
+        };
+        let Some(note) = set.get(path) else {
+            continue;
+        };
+        let source = note.source();
+        let ending = dominant_ending(source);
+        for edit in edits.iter_mut().filter(|e| e.range.is_empty()) {
+            if let std::borrow::Cow::Owned(text) = with_ending(&edit.replacement, ending) {
+                edit.replacement = text;
+            }
+            // An LF right after a lone CR would read as one CRLF break with it (R-3.4.2), losing
+            // the line the insertion starts with: that terminator is a CR, like the line before
+            // it, as `keep_line_endings` does.
+            let at = edit.range.start;
+            let lone_cr_before = source.as_bytes()[..at].ends_with(b"\r")
+                && source.as_bytes().get(at) != Some(&b'\n');
+            if lone_cr_before && edit.replacement.starts_with('\n') {
+                edit.replacement.replace_range(..1, "\r");
+            }
+        }
+    }
+    outcome
 }
 
 /// Edits and creations gathered per file, in path order.

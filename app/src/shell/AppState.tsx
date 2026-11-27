@@ -1,6 +1,6 @@
 import { createContext, use, type ReactNode } from "react";
 import type { CoreError } from "../core/errors";
-import type { VaultScope, VaultSummary } from "../core/types";
+import type { VaultScope, VaultSummary, WeekdayName } from "../core/types";
 
 /** What every view shares: the mounted vaults and a revision that changes with the vault. */
 export interface AppState {
@@ -46,4 +46,14 @@ export function useInVault(): (id: string) => { readonly vault?: string } {
   const { vaults } = useAppState();
   const several = (vaults?.length ?? 0) > 1;
   return (id) => (several ? { vault: id } : {});
+}
+
+/**
+ * The first day of the week in vault `id`'s date pickers (or the vault new things go to): its
+ * `week_start` (R-3.3.4); Monday (the config's default) while no vault is open.
+ */
+export function useWeekStart(id?: string): WeekdayName {
+  const { vault, vaults } = useAppState();
+  const found = id === undefined ? vault : (vaults?.find((v) => v.id === id) ?? vault);
+  return found?.week_start ?? "monday";
 }

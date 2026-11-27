@@ -67,6 +67,22 @@ pub fn keep_project_keys(
 ) -> Result<OpOutcome, OpError> {
     use crate::project::{Project, Projects};
     let before = set.projects();
+    // A project's index note keeps the project only as an `index.md`: renamed or moved to any
+    // other name, its key, title and status would be lost and its tasks would leave it, so
+    // that is refused; renaming its folder renames the project (R-3.10.16, R-3.1.36).
+    let is_index = |p: &VaultPath| p.file_name().eq_ignore_ascii_case("index.md");
+    for p in &before.list {
+        if let Some(to) = moves.get(&p.note)
+            && !is_index(to)
+        {
+            return Err(OpError::ProjectIndex {
+                path: p.note.clone(),
+                to: to.clone(),
+                project: p.title.clone(),
+                key: p.key.as_str().to_owned(),
+            });
+        }
+    }
     // Where a project's folder is after the move.
     let moved_folder = |p: &Project| -> VaultPath {
         if let Some((from, to)) = folder
@@ -77,9 +93,7 @@ pub fn keep_project_keys(
             return new;
         }
         match moves.get(&p.note) {
-            Some(to) if to.file_name().eq_ignore_ascii_case("index.md") => {
-                to.parent().unwrap_or_else(|| p.folder.clone())
-            }
+            Some(to) if is_index(to) => to.parent().unwrap_or_else(|| p.folder.clone()),
             _ => p.folder.clone(),
         }
     };
@@ -230,9 +244,11 @@ impl<'s> WikiParts<'s> {
         let s = &src[link.span.range()];
         let open = if s.starts_with("![[") { 3 } else { 2 };
         let inner = &s[open..s.len() - 2];
-        let (target, rest) = match inner.find('#') {
+        // A link's text after `|` (R-3.1.23) stays as written, with the heading part.
+        let main = inner.find('|').map_or(inner, |i| &inner[..i]);
+        let (target, rest) = match main.find('#') {
             Some(i) => (&inner[..i], &inner[i..]),
-            None => (inner, ""),
+            None => (main, &inner[main.len()..]),
         };
         Self {
             open: &s[..open],
@@ -539,7 +555,7 @@ fn reads_back(
 ///
 /// # Errors
 /// [`OpError::NoSuchFile`] for `old`; [`OpError::NotAnAttachment`] if `old` or `new` is a note
-/// or under `.vault/`; [`OpError::Exists`] if a file or note has `new`'s path (ignoring case).
+/// or under `.mimirbase/`; [`OpError::Exists`] if a file or note has `new`'s path (ignoring case).
 pub fn rename_file_links(
     set: &NoteSet<'_>,
     files: &FileTable,

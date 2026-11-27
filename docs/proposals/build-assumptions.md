@@ -110,7 +110,7 @@ Vault folders and history (SPEC 3.3.1):
 - Missing config defaults: name `Vault`, timezone `UTC`.
 - Outside writers (accepted limits): on Windows, or a file system without atomic exchange, another program's save in the tiny window between check and rename can be replaced. A program writing in place at the same instant can lose that write everywhere. History still records both.
 - Compaction groups older changes by UTC day.
-- The watcher ignores hidden names, `.git/`, swap and temp files, `~` names and `.vault/local/`.
+- The watcher ignores hidden names, `.git/`, swap and temp files, `~` names and `.mimirbase/local/`.
 
 Index (SPEC 3.2.1):
 - `@project(key)` with an unknown key puts the task in no project (the Inbox); or it falls back to the task's location.
@@ -138,23 +138,23 @@ MCP and CLI (SPEC 3.3.2–3.3.3):
 - `write_note` on an existing note needs `expected_rev`; without one it fails as a rev mismatch.
 - The prompts' wording and their `focus` argument.
 - CLI output is English only.
-- `vault project new` makes a folder project (`projects/<title>/index.md`), or one note with `--single`.
+- `mimirbase project new` makes a folder project (`projects/<title>/index.md`), or one note with `--single`.
 - The agenda groups by due date only.
 
 Sync client (SPEC 3.4.1):
 - One sync client per vault folder at a time.
-- Files other than notes (`.vault/config.toml` included) sync whole: last writer wins, the loser kept as a conflict copy.
-- Hidden names outside `.vault/` are not synced (same set as the watcher).
-- A fresh clone writes `.vault/config.toml` before opening; if it differs from the server's, a conflict copy results.
+- Files other than notes (`.mimirbase/config.toml` included) sync whole: last writer wins, the loser kept as a conflict copy.
+- Hidden names outside `.mimirbase/` are not synced (same set as the watcher).
+- A fresh clone writes `.mimirbase/config.toml` before opening; if it differs from the server's, a conflict copy results.
 - When a remote rename's target already exists locally, the remote file comes back as a separate file (its text kept twice, not lost).
 
 CLI sync commands (SPEC 3.3, R-3.3.61–66):
-- Before a vault exists (`login` before `clone`), credentials fall back to `$XDG_CONFIG_HOME/vault/credentials` (0600), and `clone` copies them into the vault.
-- The remote is per device (`.vault/local/remote.json`), never synced.
-- The device name defaults to the host name from the operating system (Linux `/proc/sys/kernel/hostname`, else `uname -n`; Windows `COMPUTERNAME`), then `$HOSTNAME`, else `vault-cli`.
+- Before a vault exists (`login` before `clone`), credentials fall back to `$XDG_CONFIG_HOME/mimirbase/credentials` (0600), and `clone` copies them into the vault.
+- The remote is per device (`.mimirbase/local/remote.json`), never synced.
+- The device name defaults to the host name from the operating system (Linux `/proc/sys/kernel/hostname`, else `uname -n`; Windows `COMPUTERNAME`), then `$HOSTNAME`, else `mimirbase`.
 
 Remote MCP (SPEC 3.11+):
-- A vault created on the server has no `.vault/config.toml` until a client syncs one. Until then MCP answers `vault_not_initialised`. Alternatives: vaultd initialises the vault as the agent on first MCP use, or initialises every new vault when it is created.
+- A vault created on the server has no `.mimirbase/config.toml` until a client syncs one. Until then MCP answers `vault_not_initialised`. Alternatives: mimirbased initialises the vault as the agent on first MCP use, or initialises every new vault when it is created.
 
 Remote MCP auth (SPEC 3.11):
 - Client ID Metadata Documents aren't supported yet. Registration (RFC 7591) is the only way in until SSRF safeguards for fetching client metadata exist.
@@ -165,7 +165,7 @@ Session and web client (SPEC 3.10, 3.12):
 - The web app refreshes from storage on focus and on a timer.
 
 App (SPEC 3.6, R-3.6.28–29):
-- The desktop app opens the folder named on its command line (`vault-app <folder>`).
+- The desktop app opens the folder named on its command line (`mimirbase-app <folder>`).
 - The web build reopens a vault kept in the browser's storage on the next visit; a picked folder has to be picked again after a reload.
 - Quick capture in a locale without its own grammar parses with day-first en-GB (R-3.7.12; parsing is English-only at launch). Alternative: en-US for every locale without a grammar.
 

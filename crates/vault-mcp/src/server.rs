@@ -110,7 +110,7 @@ impl CallerVault {
     }
 
     /// A vault whose session `open` opens on first use in the request, and whose settings
-    /// (for `list_vaults`) `settings` reads without opening the session (`vaultd`).
+    /// (for `list_vaults`) `settings` reads without opening the session (`mimirbased`).
     #[must_use]
     pub fn lazy(
         id: String,
@@ -198,7 +198,7 @@ pub struct Caller {
     pub vaults: Vec<CallerVault>,
 }
 
-/// Works out the caller of each request: stdio has one vault and the client's name; `vaultd`
+/// Works out the caller of each request: stdio has one vault and the client's name; `mimirbased`
 /// authenticates the request's HTTP parts (in `RequestContext::extensions`) per request.
 pub trait Resolver: Send + Sync + 'static {
     /// The caller of this request.
@@ -218,7 +218,7 @@ pub trait Resolver: Send + Sync + 'static {
     }
 
     /// The span to work under for this request, so the logs of resolving the caller and of the
-    /// tool itself carry the request's trace id (`vaultd`: the HTTP request's span). Tools run
+    /// tool itself carry the request's trace id (`mimirbased`: the HTTP request's span). Tools run
     /// on blocking threads outside the transport's tasks, so the span is entered there. None by
     /// default.
     fn span(&self, _ctx: &RequestContext<RoleServer>) -> tracing::Span {
@@ -346,7 +346,7 @@ impl McpServer {
         Self::with_resolver(Arc::new(StdioResolver { service, read_only }))
     }
 
-    /// A server whose callers and vaults are resolved per request (`vaultd`'s `/mcp`).
+    /// A server whose callers and vaults are resolved per request (`mimirbased`'s `/mcp`).
     #[must_use]
     pub fn with_resolver(resolver: Arc<dyn Resolver>) -> Self {
         Self { resolver }
@@ -435,7 +435,9 @@ impl ServerHandler for McpServer {
             .enable_prompts()
             .build();
         ServerConfig::new(caps)
-            .with_server_info(Implementation::new("vault-mcp", env!("CARGO_PKG_VERSION")))
+            .with_server_info(
+                Implementation::new("mimirbase", env!("CARGO_PKG_VERSION")).with_title("Mimirbase"),
+            )
             .with_instructions(
                 "Tasks and notes in markdown vaults. Read vault://<vault>/AGENTS.md for the format. Pass the rev from read_note or get_task back as expected_rev when writing; never remove @id tokens.",
             )

@@ -29,11 +29,11 @@ None yet.
 
 ## Test infrastructure
 
-None yet. Planned: testcontainers-rs for Postgres and SeaweedFS (`chrislusf/seaweedfs`, `server -s3`) in `vaultd` tests.
+None yet. Planned: testcontainers-rs for Postgres and SeaweedFS (`chrislusf/seaweedfs`, `server -s3`) in `mimirbased` tests.
 
 ## Deployment
 
-Nothing deployed. `vaultd` will ship as a container image; desktop apps as signed packages per OS;
+Nothing deployed. `mimirbased` will ship as a container image; desktop apps as signed packages per OS;
 mobile through the app stores.
 
 ## Gotchas
@@ -48,10 +48,10 @@ mobile through the app stores.
   - `locales`, with `de_DE.UTF-8`, `de_CH.UTF-8` and `en_US.UTF-8` enabled in `/etc/locale.gen`, then `locale-gen`. WebKitGTK takes the UI language from `setlocale`, so without these the locale journeys fail.
   Playwright browsers go to `~/.cache/ms-playwright`. tauri-driver is installed by `make app-e2e-desktop` into `target/tools`.
 - `docker compose` isn't installed in the container. The official plugin v2.40.3 (checksum verified) was put in `~/.docker/cli-plugins/`, which a rebuilt container loses; reinstall it for `make smoke`. Podman ignores an image's own `HEALTHCHECK`, so compose defines its own.
-- `deploy/compose.yml` publishes vaultd on the host's loopback by default, which this container
+- `deploy/compose.yml` publishes mimirbased on the host's loopback by default, which this container
   cannot reach; inside a container (`/run/.containerenv` or `/.dockerenv`) `deploy/smoke.sh` joins
   the stack's compose network for the run (`docker network connect`, undone at teardown) and
-  reaches vaultd at its container address. It no longer publishes on 0.0.0.0 (review finding
+  reaches mimirbased at its container address. It no longer publishes on 0.0.0.0 (review finding
   infra#1). Another podman network's container IPs are not reachable from here, and a port
   published on the gateway address (10.88.0.1:…) never starts.
 - `make image` sends only git-tracked files as the build context (`target/` is tens of GB).
@@ -68,3 +68,6 @@ mobile through the app stores.
 - `discipline review answer N` renumbers the open questions after each answer: closing several in a
   loop over N closes the wrong ones. Answer `1` each time and pick the reason by the question's title
   (2026-11-27: 23 records got another question's reason and were corrected in history.jsonl).
+- After renaming a crate or binary (2026-11-27: vaultd -> mimirbased), coverage reports the old
+  instrumented binaries too and the floor fails: delete `target/llvm-cov-target` and
+  `target/coverage-app/llvm-cov-target` once.

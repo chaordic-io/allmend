@@ -154,7 +154,7 @@ fn numeric_dates_follow_the_grammar_order() {
 #[test]
 fn grammars_differ_only_by_data() {
     let mut us_like = Grammar::en_gb();
-    us_like.numeric_date_order = NumericDateOrder::MonthDay;
+    us_like.numeric_date_order = DateOrder::Mdy;
     assert_eq!(us_like, Grammar::en_us());
     assert_eq!(Grammar::for_locale("en-GB"), Some(Grammar::en_gb()));
     assert_eq!(Grammar::for_locale("en_us"), Some(Grammar::en_us()));
@@ -790,6 +790,33 @@ fn an_escaped_hash_stays_text_on_the_saved_line() {
     assert!(parsed.tags.is_empty(), "{:?}", parsed.tags);
 }
 
+/// The tags the saved line of `task` has, read back as the format reads a note.
+fn saved_tags(task: &NewTask) -> Vec<String> {
+    let line = crate::ops::new_task_line("", task).unwrap();
+    crate::format::ParsedNote::parse(crate::paths::VaultPath::new("a.md").unwrap(), line)
+        .tags
+        .iter()
+        .map(|t| t.tag.as_str().to_owned())
+        .collect()
+}
+
+// R-3.7.15 R-3.7.14
+#[test]
+fn capture_never_saves_a_tag() {
+    // Regression: a second `#word`, and a `#Name` chip turned back into text, were saved as
+    // typed and became tags the user never chose ("yes on all", product owner, 2026-11-27).
+    let t = saved("Plan #tomorrow #work", &[]);
+    assert_eq!(t.title, "Plan \\#work");
+    assert!(saved_tags(&t).is_empty(), "{t:?}");
+    let t = saved("Plan #Website", &[0]);
+    assert_eq!(t.title, "Plan \\#Website");
+    assert!(saved_tags(&t).is_empty(), "{t:?}");
+    // `C#`, a `#` inside a word and a link's heading are no tags, so they stay as typed.
+    let t = saved("Learn C# and a#b [[Note#Part]]", &[]);
+    assert_eq!(t.title, "Learn C# and a#b [[Note#Part]]");
+    assert!(saved_tags(&t).is_empty(), "{t:?}");
+}
+
 // ---- properties ----
 
 const VOCAB: &[&str] = &[
@@ -840,6 +867,15 @@ const VOCAB: &[&str] = &[
     "28/11",
     "11/28",
     "1/2",
+    // Dotted and dashed numeric dates, with and without the closing dot the tokenizer keeps in
+    // a word's core (R-3.7.12, `Grammar::with_date_order`).
+    "3.4.",
+    "3.4",
+    "3.4..",
+    "28.11.2026",
+    "28.11.2026.",
+    "03-04-2027",
+    "10-12",
     "every",
     "day",
     "weekday",
@@ -920,12 +956,18 @@ fn any_ctx() -> impl Strategy<Value = CaptureContext> {
         0i8..60,
         0i8..7,
         any::<bool>(),
+        prop::option::of(prop::sample::select(&DateOrder::ALL[..])),
     )
-        .prop_map(|(y, m, d, h, min, ws, us)| {
+        .prop_map(|(y, m, d, h, min, ws, us, order)| {
             let grammar = if us {
                 Grammar::en_us()
             } else {
                 Grammar::en_gb()
+            };
+            // The user's date order (R-3.7.12), or the language's own.
+            let grammar = match order {
+                Some(order) => grammar.with_date_order(order),
+                None => grammar,
             };
             let week_start = Weekday::from_monday_zero_offset(ws).unwrap();
             CaptureContext::new(date(y, m, d).at(h, min, 0, 0), week_start, grammar)
@@ -1061,6 +1103,9 @@ proptest! {
             );
         }
         prop_assert_eq!(&back.title, &task.title, "{:?} saved as {:?}", input, line);
+        // Capture never makes a tag (R-3.7.15).
+        let note = crate::format::ParsedNote::parse(crate::paths::VaultPath::new("a.md").unwrap(), line.clone());
+        prop_assert!(note.tags.is_empty(), "{:?} saved as {:?} with tags {:?}", input, line, note.tags);
     }
 
     // R-3.7.11
@@ -1152,5 +1197,141 @@ proptest! {
         let end = start + len;
         let linear = ranges.iter().any(|r| r.start < end && start < r.end);
         prop_assert_eq!(super::overlaps(&super::merge_ranges(ranges), start, end), linear);
+    }
+}
+
+/// `input` parsed with the British words and numeric dates in `order` (R-3.7.12).
+fn in_order(order: DateOrder, input: &str) -> Capture {
+    parse(input, &ctx(Grammar::en_gb().with_date_order(order)))
+}
+
+/// `d` written in `order` with `sep`, the year included or not, zero-padded or not, as a date
+/// format setting writes it (a closing `.` after `.` without a year, as `3.4.` is written).
+fn written(d: Date, order: DateOrder, sep: char, year: bool, pad: bool) -> String {
+    let two = |n: i8| {
+        if pad {
+            format!("{n:02}")
+        } else {
+            n.to_string()
+        }
+    };
+    let (day, month) = (two(d.day()), two(d.month()));
+    if !year {
+        let (a, b) = if order.day_first() {
+            (day, month)
+        } else {
+            (month, day)
+        };
+        let close = if sep == '.' { "." } else { "" };
+        return format!("{a}{sep}{b}{close}");
+    }
+    let y = d.year().to_string();
+    match order {
+        DateOrder::Dmy => format!("{day}{sep}{month}{sep}{y}"),
+        DateOrder::Mdy => format!("{month}{sep}{day}{sep}{y}"),
+        DateOrder::Ymd => format!("{y}{sep}{month}{sep}{day}"),
+    }
+}
+
+// R-3.7.4, R-3.7.12: numeric dates follow the user's date format (product owner, 2026-11-27).
+#[test]
+fn numeric_dates_follow_the_date_order() {
+    let due = |order, input: &str| in_order(order, input).due;
+    for (order, input, expected) in [
+        (DateOrder::Dmy, "Pay rent 3/4/2027", "2027-04-03"),
+        (DateOrder::Mdy, "Pay rent 3/4/2027", "2027-03-04"),
+        (DateOrder::Ymd, "Pay rent 2027/4/3", "2027-04-03"),
+        (DateOrder::Dmy, "Pay rent 3.4.", "2027-04-03"),
+        (DateOrder::Mdy, "Pay rent 3.4.", "2027-03-04"),
+        (DateOrder::Ymd, "Pay rent 3.4.", "2027-03-04"),
+        (DateOrder::Dmy, "Pay rent 03/04", "2027-04-03"),
+        (DateOrder::Mdy, "Pay rent 03-04-2027", "2027-03-04"),
+        (DateOrder::Dmy, "Pay rent 28.11.2026", "2026-11-28"),
+        // An ISO date is unambiguous, in every order.
+        (DateOrder::Dmy, "Pay rent 2026-04-03", "2026-04-03"),
+        (DateOrder::Mdy, "Pay rent 2026-04-03", "2026-04-03"),
+    ] {
+        assert_eq!(
+            due(order, input).as_deref(),
+            Some(expected),
+            "{order:?} {input}"
+        );
+    }
+    // Fractions, numbers and ranges stay text.
+    for input in [
+        "Add 1/2 cup",
+        "Weigh 3.4 kg",
+        "Read pages 10-12",
+        "Pay 3/4/27",
+    ] {
+        for order in DateOrder::ALL {
+            let c = in_order(order, input);
+            assert_eq!(c.due, None, "{order:?} {input}");
+            assert_eq!(c.title, input, "{order:?} {input}");
+        }
+    }
+    // The title loses the date, its closing dot included.
+    assert_eq!(in_order(DateOrder::Dmy, "Pay rent 3.4.").title, "Pay rent");
+    // Without an order, the locale's grammar reads it as before: `/` only.
+    assert_eq!(gb("Pay rent 3.4.").due, None);
+    assert_eq!(us("Pay rent 03/04").due.as_deref(), Some("2027-03-04"));
+    assert_eq!(
+        Grammar::en_us()
+            .with_date_order(DateOrder::Dmy)
+            .date_order(),
+        DateOrder::Dmy
+    );
+}
+
+// R-3.7.12: the order's wire form.
+#[test]
+fn date_order_wire_form() {
+    for (order, wire) in [
+        (DateOrder::Dmy, "dmy"),
+        (DateOrder::Mdy, "mdy"),
+        (DateOrder::Ymd, "ymd"),
+    ] {
+        assert_eq!(serde_json::to_value(order).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<DateOrder>(wire.into()).unwrap(),
+            order
+        );
+    }
+    assert!(serde_json::from_value::<DateOrder>("ydm".into()).is_err());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    // R-3.7.4, R-3.7.12: every date written in an order, with any separator, padded or not,
+    // reads back as that date in that order; without its year, as its next occurrence.
+    #[test]
+    fn a_date_written_in_an_order_reads_back(
+        days in 0_i64..(366 * 80),
+        order in prop::sample::select(DateOrder::ALL.to_vec()),
+        sep in prop::sample::select(vec!['/', '.', '-']),
+        pad: bool,
+    ) {
+        let d = date(2000, 1, 1).checked_add(jiff::Span::new().days(days)).unwrap();
+        let text = format!("Pay rent {}", written(d, order, sep, true, pad));
+        let c = in_order(order, &text);
+        prop_assert_eq!(c.due, Some(d.to_string()), "{}", text);
+        prop_assert_eq!(c.title, "Pay rent");
+        // Without the year (where the form has a yearless spelling): the next such day.
+        let yearless = written(d, order, sep, false, pad);
+        let next = (0..=8)
+            .filter_map(|n| date(2026 + n, d.month(), 1).with().day(d.day()).build().ok())
+            .find(|x| *x >= now().date());
+        let reads = in_order(order, &format!("Pay rent {yearless}")).due;
+        let has_form = match sep {
+            '/' => pad || d.day() >= 10 || d.month() >= 10,
+            '.' => true,
+            _ => false,
+        };
+        if has_form {
+            prop_assert_eq!(reads, next.map(|x| x.to_string()), "{}", yearless);
+        } else {
+            prop_assert_eq!(reads, None, "{}", yearless);
+        }
     }
 }

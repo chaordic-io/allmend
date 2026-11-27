@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, State};
+use vault_core::format::ParsedNote;
 use vault_core::history::Actor;
 use vault_core::index::{LinkRef, LinkTarget};
 use vault_core::model::Span;
@@ -100,12 +101,17 @@ impl OpenVault {
     }
 
     fn summary(&self) -> VaultSummary {
+        // One lock for both fields: the session's mutex is not reentrant, so a second
+        // `self.session()` while the first guard lives deadlocks.
+        let session = self.session();
+        let config = session.config();
         VaultSummary {
             id: self.id.clone(),
-            name: self.session().config().name.clone(),
+            name: config.name.clone(),
             location: VaultLocation::Folder {
                 path: self.root.display().to_string(),
             },
+            week_start: vault_core::vault::weekday_name(config.week_start).to_owned(),
         }
     }
 
@@ -178,10 +184,10 @@ fn canonical(folder: &Path) -> Result<PathBuf, ApiError> {
         .map_err(|e| ApiError::not_found(format!("{}: {e}", folder.display())))
 }
 
-/// The nearest folder at or above `folder` that has a `.vault/` folder, as the CLI finds its
+/// The nearest folder at or above `folder` that has a `.mimirbase/` folder, as the CLI finds its
 /// vault (R-3.3.54).
 fn enclosing_vault(folder: &Path) -> Option<&Path> {
-    folder.ancestors().find(|d| d.join(".vault").is_dir())
+    folder.ancestors().find(|d| d.join(".mimirbase").is_dir())
 }
 
 /// How many folder levels below a plain folder [`nested_vault`] finds a vault (R-3.6.28):
@@ -191,9 +197,9 @@ pub const NESTED_VAULT_DEPTH: usize = 8;
 /// How many entries (files and folders) [`nested_vault`] reads at most (R-3.6.28).
 pub const NESTED_VAULT_ENTRIES: usize = 20_000;
 
-/// A folder below `folder` that has a `.vault/` folder, looked for breadth first, at most
+/// A folder below `folder` that has a `.mimirbase/` folder, looked for breadth first, at most
 /// `max_depth` folder levels down and `max_entries` entries read (R-3.6.28). Symbolic links are not
-/// followed, `.vault/` folders are not looked into, and a folder that can't be read is passed
+/// followed, `.mimirbase/` folders are not looked into, and a folder that can't be read is passed
 /// over. `None` when none was found within the bound.
 fn nested_vault(folder: &Path, max_depth: usize, max_entries: usize) -> Option<PathBuf> {
     let mut queue = std::collections::VecDeque::from([(folder.to_path_buf(), 0usize)]);
@@ -212,7 +218,7 @@ fn nested_vault(folder: &Path, max_depth: usize, max_entries: usize) -> Option<P
                 continue;
             }
             let path = entry.path();
-            if entry.file_name() == ".vault" {
+            if entry.file_name() == ".mimirbase" {
                 if dir != folder {
                     return Some(dir);
                 }
@@ -304,18 +310,18 @@ impl Vaults {
     }
 
     /// Opens the vault `folder` belongs to, indexes it and starts its watcher; opening an open
-    /// vault again returns it. A folder inside a vault (at or below a folder with a `.vault/`)
+    /// vault again returns it. A folder inside a vault (at or below a folder with a `.mimirbase/`)
     /// opens that vault, as the CLI does (R-3.3.54); a folder in no vault becomes one (its
-    /// `.vault/` is created, R-3.3.3), unless a vault is inside it: an open one, or a `.vault/`
+    /// `.mimirbase/` is created, R-3.3.3), unless a vault is inside it: an open one, or a `.mimirbase/`
     /// found by [`nested_vault`] within [`NESTED_VAULT_DEPTH`] and [`NESTED_VAULT_ENTRIES`]
     /// (R-3.6.28).
     ///
     /// A remembered folder that is unavailable opens as [`Vaults::retry`] would: only once its
-    /// `.vault/` can be seen, never initialised (R-3.6.33).
+    /// `.mimirbase/` can be seen, never initialised (R-3.6.33).
     ///
     /// # Errors
     /// The folder can't be read, or isn't a directory; `invalid` for a folder in no vault that
-    /// holds a vault; `notFound` for an unavailable folder whose `.vault/` still can't be seen.
+    /// holds a vault; `notFound` for an unavailable folder whose `.mimirbase/` still can't be seen.
     pub fn open<R: Runtime>(
         &self,
         folder: &Path,
@@ -432,7 +438,7 @@ impl Vaults {
     }
 
     /// Opens the folders remembered in the mounts file, in their order, and lets the webview
-    /// open them again (R-3.6.33, R-3.6.34). A folder whose `.vault/` can't be seen (a drive
+    /// open them again (R-3.6.33, R-3.6.34). A folder whose `.mimirbase/` can't be seen (a drive
     /// that isn't mounted, a share that isn't connected, a folder deleted or no longer a vault)
     /// is never initialised: it stays remembered as unavailable ([`Vaults::unavailable`]), as
     /// does one that can't be opened, until a retry opens it or the user closes it. Returns the
@@ -466,7 +472,7 @@ impl Vaults {
         }
         let mut opened = Vec::new();
         for folder in mounts.folders {
-            if !folder.join(".vault").is_dir() {
+            if !folder.join(".mimirbase").is_dir() {
                 tracing::info!(folder = %folder.display(), "a remembered folder can't be reached, kept as unavailable");
                 self.keep_unavailable(folder);
                 continue;
@@ -504,12 +510,12 @@ impl Vaults {
         lock(&self.unavailable).clone()
     }
 
-    /// Opens a remembered folder that was unavailable (R-3.6.33), now that its `.vault/` can be
+    /// Opens a remembered folder that was unavailable (R-3.6.33), now that its `.mimirbase/` can be
     /// seen, and lets the webview open it again; it is never initialised.
     ///
     /// # Errors
     /// `invalid` for a folder that isn't a remembered unavailable one; `notFound` while its
-    /// `.vault/` still can't be seen (it stays unavailable); else as [`Vaults::open`].
+    /// `.mimirbase/` still can't be seen (it stays unavailable); else as [`Vaults::open`].
     pub fn retry<R: Runtime>(
         &self,
         folder: &Path,
@@ -521,7 +527,7 @@ impl Vaults {
                 folder.display()
             )));
         }
-        if !folder.join(".vault").is_dir() {
+        if !folder.join(".mimirbase").is_dir() {
             return Err(ApiError::not_found(format!(
                 "{} can't be reached, or is no longer a vault",
                 folder.display()
@@ -646,15 +652,16 @@ fn open_session(id: &str, root: &Path) -> Result<Session, ApiError> {
             let name = root
                 .file_name()
                 .map_or_else(|| "Vault".to_owned(), |n| n.to_string_lossy().into_owned());
-            // A new vault's timezone is UTC, as `vault init` writes (R-3.3.4); what the app
+            // A new vault's timezone is UTC, as `mimirbase init` writes (R-3.3.4); what the app
             // shows and counts as today follows the device's zone (R-3.6.32).
             Session::init(id, fs, VaultConfig::new(name, "UTC"), &ACTOR, env()?)?
         }
         Err(e) => return Err(e),
     };
-    // A failed compaction never stops the open (R-3.3.12), but is reported (E9).
-    if let Some(e) = session.vault().compaction_error() {
-        tracing::warn!("history compaction failed, history was left as it was: {e}");
+    // A failed compaction (R-3.3.12) or case-rename recovery (R-3.3.5) never stops the open,
+    // but is reported (E9).
+    for warning in session.vault().open_warnings() {
+        tracing::warn!("{warning}");
     }
     // Today, the days timed tasks fall on and the zone local times are stored from (R-3.2.5,
     // R-3.1.62) are the device's at the time of asking, so a change of zone is followed
@@ -975,6 +982,27 @@ pub fn core_read_note(
     vaults.get(&vault)?.session().read_note(&note_path(&path)?)
 }
 
+/// The core's parse of text the editor holds, not yet saved (R-3.6.49). Needs no vault.
+///
+/// # Errors
+/// A path that isn't one.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_parse_note(path: String, text: String) -> Result<ParsedNote, ApiError> {
+    vault_core::session::parse_note(&path, text)
+}
+
+/// The order the capture grammar for `locale` reads numeric dates in (R-3.7.12), which the date
+/// field follows with "Follow language" (R-3.6.7). Needs no vault.
+///
+/// # Errors
+/// A locale with no grammar.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_capture_date_order(locale: String) -> Result<vault_core::capture::DateOrder, ApiError> {
+    vault_core::session::capture_date_order(&locale)
+}
+
 /// What links to a note.
 ///
 /// # Errors
@@ -1055,7 +1083,9 @@ pub fn core_undo(
     vaults.get(&vault)?.session().undo(&change, &ACTOR)
 }
 
-/// Parses capture text with the first vault's settings (its week start, today).
+/// Parses capture text with the first vault's settings (its week start, today); `date_order`
+/// (`dmy`, `mdy`, `ymd`; JavaScript `dateOrder`) is the user's date format, which numeric dates
+/// are read in, or null for the locale's order (R-3.7.12).
 ///
 /// # Errors
 /// No vault is open; an unknown locale.
@@ -1067,6 +1097,7 @@ pub fn core_capture_preview(
     ignored: Vec<Span>,
     locale: String,
     vault: Option<String>,
+    date_order: Option<vault_core::capture::DateOrder>,
 ) -> Result<CapturePreview, ApiError> {
     // The vault a `#Name` is looked up in (R-3.7.15): the one named, else the first.
     let open = match vault {
@@ -1078,7 +1109,7 @@ pub fn core_capture_preview(
             .ok_or_else(|| ApiError::unavailable("no vault is open"))?,
     };
     let session = open.session();
-    session.capture_preview(&text, &ignored, &locale)
+    session.capture_preview(&text, &ignored, &locale, date_order)
 }
 
 /// Saves a capture as the app.
@@ -1209,7 +1240,7 @@ mod tests {
     fn r_3_6_28_nested_vaults_are_found_within_the_bound() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
-        std::fs::create_dir_all(root.join("a/b/c/.vault"))?;
+        std::fs::create_dir_all(root.join("a/b/c/.mimirbase"))?;
         std::fs::write(root.join("a/note.md"), "x")?;
         assert_eq!(nested_vault(root, 8, 1000), Some(root.join("a/b/c")));
         // Deeper than the bound: not found, so the folder may become a vault (assumed).
@@ -1218,9 +1249,9 @@ mod tests {
         assert_eq!(nested_vault(root, 3, 1000), Some(root.join("a/b/c")));
         // More entries than the bound: not found.
         assert_eq!(nested_vault(root, 8, 2), None);
-        // The folder's own `.vault/` is not one below it.
+        // The folder's own `.mimirbase/` is not one below it.
         let own = tempfile::tempdir()?;
-        std::fs::create_dir(own.path().join(".vault"))?;
+        std::fs::create_dir(own.path().join(".mimirbase"))?;
         assert_eq!(nested_vault(own.path(), 8, 1000), None);
         Ok(())
     }
@@ -1230,7 +1261,7 @@ mod tests {
     #[test]
     fn r_3_6_28_links_are_not_followed() -> std::io::Result<()> {
         let elsewhere = tempfile::tempdir()?;
-        std::fs::create_dir(elsewhere.path().join(".vault"))?;
+        std::fs::create_dir(elsewhere.path().join(".mimirbase"))?;
         let dir = tempfile::tempdir()?;
         std::os::unix::fs::symlink(elsewhere.path(), dir.path().join("link"))?;
         assert_eq!(nested_vault(dir.path(), 8, 1000), None);

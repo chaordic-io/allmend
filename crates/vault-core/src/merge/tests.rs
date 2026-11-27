@@ -173,6 +173,14 @@ fn r_3_4_5_the_later_done_wins() {
     let l2 = "- [x] a @id(t-aaaa) @done(2026-11-25T09:00)\n";
     let r2 = "- [x] a @id(t-aaaa) @done(2026-11-25T18:00)\n";
     assert_eq!(m(base, l2, r2).text, r2);
+    // Completion instants in UTC (R-3.1.46): the later instant wins, also against an offset
+    // value, and a date-only completion loses to a stamped one of the same day.
+    let l3 = "- [x] a @id(t-aaaa) @done(2026-11-25T16:52Z)\n";
+    let r3 = "- [x] a @id(t-aaaa) @done(2026-11-25T18:00+02:00)\n";
+    assert_eq!(m(base, l3, r3).text, l3);
+    let r4 = "- [x] a @id(t-aaaa) @done(2026-11-25)\n";
+    assert_eq!(m(base, r4, l3).text, l3);
+    assert_eq!(m(base, l3, r4).text, l3);
     // Done against cancelled: the later edit decides.
     let c = "- [-] a @id(t-aaaa) @cancelled(2026-11-25)\n";
     let r = m(base, local, c);

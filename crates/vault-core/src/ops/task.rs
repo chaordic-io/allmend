@@ -298,13 +298,12 @@ fn finish(
     })
 }
 
-fn date_text(d: Date) -> String {
-    DateValue::Date(d).to_string()
-}
-
-/// Sets a task's status (R-3.1.46): done adds `@done(today)` (and runs recurrence, see
-/// [`complete`]); cancelled adds `@cancelled(today)`; open removes both. The other completion
-/// token is removed. A task already in that status is unchanged.
+/// Sets a task's status (R-3.1.46): done adds `@done(when)` (and runs recurrence, see
+/// [`complete`]); cancelled adds `@cancelled(when)`; open removes both. The other completion
+/// token is removed. A task already in that status is unchanged. `when` is the completion's
+/// value as written: the instant in UTC (`2026-11-27T16:52Z`, R-3.1.62) from the app, CLI and
+/// MCP, or a date an agent gave; the next instance counts from its date in `zone`, the
+/// completer's local completion date (R-3.1.47).
 ///
 /// # Errors
 /// A missing task; id exhaustion.
@@ -312,11 +311,12 @@ pub fn set_status(
     set: &NoteSet<'_>,
     task: &TaskRef,
     status: TaskStatus,
-    today: Date,
+    when: &DateValue,
     zone: &TimeZone,
     id_gen: &mut dyn IdGen,
 ) -> Result<OpOutcome, OpError> {
     let (note, t) = set.task(task)?;
+    let stamp = when.to_string();
     if t.status == status {
         return Ok(OpOutcome {
             task_id: t.id(),
@@ -335,11 +335,11 @@ pub fn set_status(
         }
         TaskStatus::Cancelled => {
             line = remove_token_in_line(&line, done)?;
-            line = set_token_in_line(&line, cancelled, Some(&date_text(today)))?;
+            line = set_token_in_line(&line, cancelled, Some(&stamp))?;
         }
         TaskStatus::Done => {
             line = remove_token_in_line(&line, cancelled)?;
-            line = set_token_in_line(&line, done, Some(&date_text(today)))?;
+            line = set_token_in_line(&line, done, Some(&stamp))?;
         }
     }
     let mut ids = Ids::new(set, id_gen);
@@ -357,7 +357,8 @@ pub fn set_status(
         match (rule_text.parse::<Rule>(), &id) {
             (Ok(_), Some(id)) => {
                 let new_id = ids.task_id()?;
-                if let Some(next) = next_instance_line(original, id, &new_id, today, zone) {
+                let completed_on = when.local_date(zone);
+                if let Some(next) = next_instance_line(original, id, &new_id, completed_on, zone) {
                     changes.edit(&task.path, Edit::insert(span.start, format!("{next}\n")));
                     out.created_id = Some(new_id);
                 }
@@ -373,37 +374,37 @@ pub fn set_status(
     Ok(out)
 }
 
-/// Completes a task (R-3.1.46, R-3.1.47): `[x]` and `@done(today)`; for a task with a valid
-/// `@every`, the next instance is inserted directly above it with a new id and `@prev`, its
-/// times moved in `zone`, the completer's zone (R-3.1.62).
+/// Completes a task (R-3.1.46, R-3.1.47): `[x]` and `@done(when)`; for a task with a valid
+/// `@every`, the next instance is inserted directly above it with a new id and `@prev`, counted
+/// from `when`'s date in `zone` and its times moved in `zone`, the completer's zone (R-3.1.62).
 ///
 /// # Errors
 /// As [`set_status`].
 pub fn complete(
     set: &NoteSet<'_>,
     task: &TaskRef,
-    today: Date,
+    when: &DateValue,
     zone: &TimeZone,
     id_gen: &mut dyn IdGen,
 ) -> Result<OpOutcome, OpError> {
-    set_status(set, task, TaskStatus::Done, today, zone, id_gen)
+    set_status(set, task, TaskStatus::Done, when, zone, id_gen)
 }
 
-/// Cancels a task: `[-]` and `@cancelled(today)` (R-3.1.46). No next instance is made.
+/// Cancels a task: `[-]` and `@cancelled(when)` (R-3.1.46). No next instance is made.
 ///
 /// # Errors
 /// As [`set_status`].
 pub fn cancel(
     set: &NoteSet<'_>,
     task: &TaskRef,
-    today: Date,
+    when: &DateValue,
     id_gen: &mut dyn IdGen,
 ) -> Result<OpOutcome, OpError> {
     set_status(
         set,
         task,
         TaskStatus::Cancelled,
-        today,
+        when,
         &TimeZone::UTC,
         id_gen,
     )
@@ -416,8 +417,9 @@ pub fn cancel(
 pub fn reopen(
     set: &NoteSet<'_>,
     task: &TaskRef,
-    today: Date,
     id_gen: &mut dyn IdGen,
 ) -> Result<OpOutcome, OpError> {
-    set_status(set, task, TaskStatus::Open, today, &TimeZone::UTC, id_gen)
+    // Reopening writes no date; the value is not used.
+    let unused = DateValue::Date(Date::constant(2000, 1, 1));
+    set_status(set, task, TaskStatus::Open, &unused, &TimeZone::UTC, id_gen)
 }

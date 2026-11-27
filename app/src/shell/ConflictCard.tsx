@@ -7,9 +7,11 @@ import { useAppState, useInVault } from "./AppState";
 import { ActorName } from "./changes/describe";
 import { useReportError } from "./CoreErrorMessage";
 import { formatInstant, GLYPHS } from "./format";
+import { useDateFormat } from "../i18n/I18nProvider";
 
 function Side({ label, side }: { readonly label: string; readonly side: ConflictSide }) {
   const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
   return (
     <div className="conflict__side">
       <p className="conflict__who">
@@ -17,7 +19,7 @@ function Side({ label, side }: { readonly label: string; readonly side: Conflict
         {GLYPHS.separator}
         <ActorName actor={side.actor} />
         {GLYPHS.separator}
-        {formatInstant(intl, side.at)}
+        {formatInstant(intl, side.at, dateFormat)}
       </p>
       <pre className="conflict__text">{side.text}</pre>
     </div>

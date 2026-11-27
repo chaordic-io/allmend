@@ -6,6 +6,7 @@ pub mod attach;
 pub mod commands;
 pub mod core;
 pub mod quick_capture;
+pub mod remote;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -17,13 +18,13 @@ use tauri::{Builder, Manager, Runtime, WindowEvent};
 /// (R-3.6.32).
 pub const ZONE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
-/// The shell's log subscriber: warnings and errors (`VAULT_LOG` overrides), in
+/// The shell's log subscriber: warnings and errors (`MIMIRBASE_LOG` overrides), in
 /// tracing-subscriber's default layout, to `writer` (stderr), as the CLI logs (E9).
 pub fn log_subscriber<W>(writer: W) -> impl tracing::Subscriber + Send + Sync
 where
     W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
 {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("VAULT_LOG")
+    let filter = tracing_subscriber::EnvFilter::try_from_env("MIMIRBASE_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -53,6 +54,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
             commands::app_info,
             commands::pick_vault_folder,
             commands::report_client_error,
+            remote::fetch_remote_image,
             core::core_list_vaults,
             core::core_open_vault,
             core::core_close_vault,
@@ -67,12 +69,14 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
             core::core_list_views,
             core::core_list_assignees,
             core::core_read_note,
+            core::core_parse_note,
             core::core_backlinks,
             core::core_resolve_link,
             core::core_search,
             core::core_apply_ops,
             core::core_undo,
             core::core_capture_preview,
+            core::core_capture_date_order,
             core::core_capture,
             core::core_history,
             core::core_acknowledge,
@@ -85,7 +89,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         ])
 }
 
-/// The folder named on the command line (`vault-app <folder>`), if any (SPEC R-3.6.28). The
+/// The folder named on the command line (`mimirbase-app <folder>`), if any (SPEC R-3.6.28). The
 /// arguments are taken as the OS gives them, so one that is not valid UTF-8 is never a reason
 /// to fail here: [`open_argument`] refuses such a folder like any other it cannot open.
 #[must_use]

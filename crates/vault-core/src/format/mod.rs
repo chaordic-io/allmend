@@ -11,11 +11,13 @@
 mod edit;
 mod frontmatter;
 pub(crate) mod inline;
+mod line_endings;
 mod lines;
 mod task_line;
 
 pub use edit::{Edit, EditError, FindReplaceError, apply_edits, find_replace_edits};
 pub use frontmatter::yaml_scalar;
+pub use line_endings::{dominant_ending, keep_line_endings, with_ending};
 pub use lines::Line;
 pub use task_line::{
     TaskLine, add_token_in_line, is_valid_key, parse_task_line, remove_token_in_line,
@@ -132,6 +134,33 @@ pub struct ListItem {
     pub checkbox_span: Option<Span>,
 }
 
+/// What an inline style is (R-3.1.63).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InlineKind {
+    /// `**strong**` or `__strong__`.
+    Strong,
+    /// `*emphasis*` or `_emphasis_`.
+    Emphasis,
+    /// `~~strikethrough~~` (two tildes; a single `~` is not one, as in Obsidian).
+    Strikethrough,
+    /// `` `code` `` (any run of backticks).
+    Code,
+}
+
+/// An inline style in the body (R-3.1.63): strong, emphasis, strikethrough or a code span.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InlineStyle {
+    /// What it is.
+    pub kind: InlineKind,
+    /// The whole style, its delimiters included.
+    pub span: Span,
+    /// The opening delimiter run (`**`, `_`, `~~`, `` ` ``).
+    pub open_span: Span,
+    /// The closing delimiter run.
+    pub close_span: Span,
+}
+
 /// A note's text taken apart, losslessly: every element has its span in [`Self::source`].
 ///
 /// The JSON shape is the struct's public fields (the source text and line table are not
@@ -161,6 +190,10 @@ pub struct ParsedNote {
     /// Every blockquote `>` marker, in order (R-3.1.58); left out of the JSON when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quote_markers: Vec<Span>,
+    /// Every inline style in the body, in order of their start (R-3.1.63); left out of the
+    /// JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inline_styles: Vec<InlineStyle>,
     #[serde(skip)]
     source: String,
     #[serde(skip)]
@@ -196,6 +229,29 @@ struct Walk {
     links: Vec<Link>,
     regions: Vec<Span>,
     quote_markers: Vec<Span>,
+    styles: Vec<InlineStyle>,
+}
+
+impl Walk {
+    /// Adds text the inline scanner reads (wiki links, tags), joined to the previous region
+    /// when it continues it.
+    fn add_region(&mut self, r: Span) {
+        match self.regions.last_mut() {
+            Some(last) if last.end == r.start => last.end = r.end,
+            _ => self.regions.push(r),
+        }
+    }
+}
+
+/// A style's delimiter runs: `n` bytes at each end of `r`.
+fn delimited(kind: InlineKind, r: Span, n: usize) -> InlineStyle {
+    let n = n.min(r.len() / 2);
+    InlineStyle {
+        kind,
+        span: r,
+        open_span: Span::new(r.start, r.start + n),
+        close_span: Span::new(r.end - n, r.end),
+    }
 }
 
 fn line_no(n: usize) -> u32 {
@@ -252,6 +308,7 @@ fn has_scheme(dest: &str) -> bool {
 
 /// Classifies a markdown link destination (R-3.1.24).
 fn markdown_link(open: OpenLink) -> Link {
+    let image = open.image;
     let text = Some(open.text.trim().to_owned()).filter(|t| !t.is_empty());
     let (kind, target, heading) = if open.email || has_scheme(&open.dest) {
         (LinkKind::External, open.dest, None)
@@ -273,7 +330,9 @@ fn markdown_link(open: OpenLink) -> Link {
         target,
         heading,
         text,
+        text_span: None,
         span: open.range,
+        image: image && kind == LinkKind::External,
     }
 }
 
@@ -430,8 +489,25 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
     let mut heading: Option<(u8, Span, String)> = None;
     let mut code: Option<(bool, Option<String>, Span, Option<Span>)> = None;
     let mut open_links: Vec<OpenLink> = Vec::new();
+    // Open strikethroughs: their range and tilde count.
+    let mut strikes: Vec<(Span, usize)> = Vec::new();
+    // A strikethrough's tildes stay in heading and link text and in the scanned text, as they
+    // were before strikethrough was parsed (R-3.1.63): only the style is new.
+    let keep_text = |w: &mut Walk,
+                     heading: &mut Option<(u8, Span, String)>,
+                     open_links: &mut Vec<OpenLink>,
+                     d: Span| {
+        let text = &source[d.range()];
+        if let Some((_, _, h)) = heading {
+            h.push_str(text);
+        }
+        if let Some(l) = open_links.last_mut() {
+            l.text.push_str(text);
+        }
+        w.add_region(d);
+    };
     let body = &source[body_start..];
-    for (event, r) in Parser::new_ext(body, Options::empty()).into_offset_iter() {
+    for (event, r) in Parser::new_ext(body, Options::ENABLE_STRIKETHROUGH).into_offset_iter() {
         let r = Span::new(r.start + body_start, r.end + body_start);
         match event {
             Event::Start(MdTag::Heading { level, .. }) => {
@@ -534,6 +610,35 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
             Event::End(TagEnd::Item) => {
                 item_stack.pop();
             }
+            Event::Start(MdTag::Emphasis) => {
+                w.styles.push(delimited(InlineKind::Emphasis, r, 1));
+            }
+            Event::Start(MdTag::Strong) => {
+                w.styles.push(delimited(InlineKind::Strong, r, 2));
+            }
+            Event::Start(MdTag::Strikethrough) => {
+                let n = run_of(&source.as_bytes()[r.range()], b'~').min(r.len() / 2);
+                keep_text(
+                    &mut w,
+                    &mut heading,
+                    &mut open_links,
+                    Span::new(r.start, r.start + n),
+                );
+                if n == 2 {
+                    w.styles.push(delimited(InlineKind::Strikethrough, r, 2));
+                }
+                strikes.push((r, n));
+            }
+            Event::End(TagEnd::Strikethrough) => {
+                if let Some((sr, n)) = strikes.pop() {
+                    keep_text(
+                        &mut w,
+                        &mut heading,
+                        &mut open_links,
+                        Span::new(sr.end - n, sr.end),
+                    );
+                }
+            }
             Event::Start(MdTag::BlockQuote(_)) => {
                 quote_markers(source, lines, r, &mut w.quote_markers);
             }
@@ -582,12 +687,11 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
                 if let Some(l) = open_links.last_mut() {
                     l.text.push_str(&text);
                 }
-                match w.regions.last_mut() {
-                    Some(last) if last.end == r.start => last.end = r.end,
-                    _ => w.regions.push(r),
-                }
+                w.add_region(r);
             }
             Event::Code(text) => {
+                let n = run_of(&source.as_bytes()[r.range()], b'`');
+                w.styles.push(delimited(InlineKind::Code, r, n));
                 if let Some((_, _, h)) = &mut heading {
                     h.push_str(&text);
                 }
@@ -631,13 +735,23 @@ impl ParsedNote {
 
         let (tasks, item_task) = build_tasks(&source, &lines, &path, &w.items);
         // Tags and links written inside token values are part of the token, not the body.
-        let token_spans: Vec<Span> = tasks
+        // Tokens never overlap; sorted by start, the one that could hold a span is the last
+        // starting at or before it (a binary search keeps a long note linear, R-3.6.49).
+        let mut token_spans: Vec<Span> = tasks
             .iter()
             .flat_map(|t| t.tokens.iter().map(|k| k.span))
             .collect();
-        let outside = |s: Span| !token_spans.iter().any(|t| t.contains(s));
+        token_spans.sort_unstable_by_key(|t| t.start);
+        let outside = |s: Span| {
+            let at = token_spans.partition_point(|t| t.start <= s.start);
+            !at.checked_sub(1)
+                .is_some_and(|i| token_spans[i].contains(s))
+        };
         body_links.retain(|l| outside(l.span));
         tags.retain(|t| outside(t.span));
+        let mut inline_styles = w.styles;
+        inline_styles.retain(|s| outside(s.span));
+        inline_styles.sort_by_key(|s| (s.span.start, std::cmp::Reverse(s.span.end)));
         let tasks = attach_inline(tasks, &body_links, &tags);
 
         let list_items = w
@@ -701,6 +815,7 @@ impl ParsedNote {
             links: body_links,
             tags,
             quote_markers,
+            inline_styles,
             source,
             lines,
         }
@@ -973,18 +1088,24 @@ fn description(
         .collect()
 }
 
+/// The elements of `all` (sorted by start) whose span lies in `line`: found by binary search,
+/// so attaching them to every task stays linear in a long note (R-3.6.49).
+fn on_line<T>(all: &[T], line: Span, span: fn(&T) -> Span) -> impl Iterator<Item = &T> {
+    let first = all.partition_point(|x| span(x).start < line.start);
+    all[first..]
+        .iter()
+        .take_while(move |x| span(x).start <= line.end)
+        .filter(move |x| line.contains(span(x)))
+}
+
 /// Gives each task the tags and links on its own line, outside its tokens.
 fn attach_inline(mut tasks: Vec<Task>, links: &[Link], tags: &[TagOccurrence]) -> Vec<Task> {
+    let mut tags: Vec<&TagOccurrence> = tags.iter().collect();
+    tags.sort_by_key(|g| g.span.start);
     for t in &mut tasks {
         let line = t.location.line_span;
-        t.links = links
-            .iter()
-            .filter(|l| line.contains(l.span))
-            .cloned()
-            .collect();
-        t.tags = tags
-            .iter()
-            .filter(|g| line.contains(g.span))
+        t.links = on_line(links, line, |l| l.span).cloned().collect();
+        t.tags = on_line(&tags, line, |g| g.span)
             .map(|g| g.tag.clone())
             .collect();
     }

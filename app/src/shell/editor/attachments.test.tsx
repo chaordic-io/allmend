@@ -71,6 +71,15 @@ async function openBoard(core = createDemoCore({ conflicts: false })) {
   return { ...view, core, root, editor };
 }
 
+/** The open note's editor root (its shadow root), once the editor is there. */
+function editorRoot(): Promise<ShadowRoot> {
+  return waitFor(() => {
+    const shadow = present(document.querySelector<HTMLElement>(".note__editor")?.shadowRoot);
+    present(shadow.querySelector(".cm-editor"));
+    return shadow;
+  });
+}
+
 /**
  * Holds the core's adding of the files, picks them with "Attach file…" and closes the note (after
  * `closing`, say deleting it) before they are added; returns what lets the core go on.
@@ -135,6 +144,85 @@ describe("R-3.6.36: attachments in the live preview", () => {
     ).toContain("![[Landing page]]");
   });
 
+  it("shows an image in every link form, with its alt text, and a remote image as a link to it", async () => {
+    // R-3.6.36, R-3.1.23 (`|` is an embed's alt text, assumed 2026-11-27), R-3.1.24, R-3.2.22:
+    // the core resolves each form; the editor shows what it resolved to.
+    const core = createDemoCore({ conflicts: false });
+    const note = "trips/Trip.md" as NotePath;
+    const built = new NoteBuilder(note, "Trip")
+      .heading(1, "Trip")
+      .paragraph({ embed: "attachments/full.png" })
+      .paragraph({ embed: "byname.png" })
+      .paragraph({ embed: "byname.png", alt: "A map of the route" })
+      .paragraph({ image: { alt: "Relative", dest: "../images/relative.png" } })
+      .paragraph({ image: { alt: "Encoded", dest: "../attachments/my%20pic.png", target: "../attachments/my pic.png" } })
+      .paragraph({ image: { alt: "", dest: "<../attachments/my pic.png>", target: "../attachments/my pic.png" } })
+      .paragraph({ embed: "my pic.png" })
+      .paragraph({ image: { alt: "Remote", dest: "https://example.com/r.png", external: true } })
+      .paragraph({ image: { alt: "Script", dest: "javascript:alert(1)", external: true } })
+      .paragraph("End.")
+      .build();
+    core.data.notes[note] = { ...built, hash: "h-trip" };
+    const files: Record<string, string> = {
+      "attachments/full.png": "attachments/full.png",
+      "byname.png": "attachments/byname.png",
+      "../images/relative.png": "images/relative.png",
+      "../attachments/my pic.png": "attachments/my pic.png",
+      "my pic.png": "attachments/my pic.png",
+    };
+    for (const [target, file] of Object.entries(files)) {
+      core.data.files[file] = PNG;
+      core.data.links[`${VAULT.id}|${note}|${target}`] = { file: file as NotePath };
+    }
+    window.location.hash = `#/notes/${encodeURIComponent(note)}`;
+    renderApp({ core });
+    const root = await editorRoot();
+    await waitFor(() => {
+      expect([...root.querySelectorAll<HTMLImageElement>(".cm-embed img")].map((i) => i.alt)).toEqual([
+        "full.png",
+        "byname.png",
+        "A map of the route",
+        "Relative",
+        "Encoded",
+        "my pic.png",
+        "my pic.png",
+      ]);
+    });
+    for (const img of root.querySelectorAll<HTMLImageElement>(".cm-embed img")) expect(img.src).toMatch(/^blob:/);
+    // A remote image is never loaded on its own: a link to it, and only for an http(s) address;
+    // an https one offers "Load image from <host>" (R-3.6.36).
+    const remote = [...root.querySelectorAll(".attachment-card--remote")];
+    expect(remote.map((r) => r.textContent)).toEqual([
+      en["attach.remote"].replace("{host}", "example.com") + en["attach.remoteLoad"].replace("{host}", "example.com"),
+      en["attach.remote"].replace("{host}", "javascript:alert(1)"),
+    ]);
+    expect(remote[0]?.querySelector("a")?.getAttribute("href")).toBe("https://example.com/r.png");
+    expect(remote[1]?.querySelector("a")).toBeNull();
+    expect(root.querySelector('img[src^="https:"]')).toBeNull();
+  });
+
+  it("shows an image written by an agent once its file is in the vault", async () => {
+    // R-3.6.36: a link to a file that isn't there yet reads as missing, then shows the image
+    // when the vault moves on with the file in it.
+    const core = createDemoCore({ conflicts: false });
+    const built = new NoteBuilder(NOTE, "Moodboard").heading(1, "Moodboard").paragraph({ embed: "later.png" }).paragraph("End.").build();
+    core.data.notes[NOTE] = { ...built, hash: "h-board" };
+    window.location.hash = `#/notes/${encodeURIComponent(NOTE)}`;
+    renderApp({ core });
+    const root = await editorRoot();
+    await waitFor(() => {
+      expect(root.querySelector(".attachment-card--missing")?.textContent).toBe(en["attach.missing"].replace("{name}", "later.png"));
+    });
+    core.data.files["attachments/later.png"] = PNG;
+    core.data.links[`${VAULT.id}|${NOTE}|later.png`] = { file: "attachments/later.png" as NotePath };
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: ["attachments/later.png" as NotePath] });
+    });
+    await waitFor(() => {
+      expect(root.querySelector<HTMLImageElement>(".cm-embed img")?.alt).toBe("later.png");
+    });
+  });
+
   it("shows the raw embed while the cursor is on its line, and revokes the image's URL", async () => {
     const { root, editor } = await openBoard();
     const img = await waitFor(() =>
@@ -189,7 +277,8 @@ describe("R-3.6.38: adding files to a note", () => {
     });
     await waitFor(() => {
       expect(editor.state.doc.toString()).toMatch(
-        /!\[\[attachments\/Pasted image [^\]]+\.png\]\]$/,
+        // On a line of its own, the cursor on the blank line after it (R-3.6.38 as amended 2026-11-27).
+        /\n!\[\[attachments\/Pasted image [^\]]+\.png\]\]\n$/,
       );
     });
     expect(core.attached).toHaveLength(1);
@@ -241,8 +330,10 @@ describe("R-3.6.38: adding files to a note", () => {
       );
     });
     await waitFor(() => {
+      // A link goes on a line of its own, after the title line the drop landed on (R-3.6.38 as
+      // amended 2026-11-27: a link is never joined to a line of text).
       expect(editor.state.doc.toString()).toBe(
-        `![[attachments/report.pdf]]${before}`,
+        before.replace("# Moodboard\n", "# Moodboard\n![[attachments/report.pdf]]\n\n"),
       );
     });
     expect(core.attached.map((a) => a.fileName)).toEqual(["report.pdf"]);
@@ -276,7 +367,8 @@ describe("R-3.6.38: adding files to a note", () => {
     });
     await waitFor(() => {
       expect(
-        editor.state.doc.toString().startsWith("![[attachments/data.csv]]"),
+        // On a line of its own after the line it was dropped on (R-3.6.38 as amended 2026-11-27).
+        editor.state.doc.toString().startsWith("# Moodboard\n![[attachments/data.csv]]\n"),
       ).toBe(true);
     });
     expect(core.attached.map((a) => a.fileName)).toEqual(["data.csv"]);
@@ -313,6 +405,22 @@ describe("R-3.6.38: adding files to a note", () => {
     expect(
       await screen.findByText(`Couldn’t attach a.txt. ${en["error.io"]}`),
     ).toBeInTheDocument();
+  });
+
+  // Regression (the product owner's PNG picked with "Attach file…" in the desktop app, 2026-11-27):
+  // picked right after opening the note, its link went in at the start of the title line with the
+  // cursor on it, so the raw link showed and the image never did.
+  it("shows a PNG picked with Attach file… right after the note opened, on a line of its own", async () => {
+    const { core, root, editor } = await openBoard();
+    core.data.links[`${VAULT.id}|${NOTE}|attachments/route map.png`] = { file: "attachments/route map.png" as NotePath };
+    await userEvent.click(screen.getByRole("button", { name: en["attach.button"] }));
+    await userEvent.upload(screen.getByTestId<HTMLInputElement>("attach-input"), new File([PNG], "route map.png", { type: "image/png" }));
+    await waitFor(() => {
+      expect(editor.state.doc.toString().startsWith("# Moodboard\n![[attachments/route map.png]]\n")).toBe(true);
+    });
+    const img = await waitFor(() => present(root.querySelector<HTMLImageElement>('.cm-embed img[alt="route map.png"]')));
+    expect(img.src).toMatch(/^blob:/);
+    expect(editor.state.doc.lineAt(editor.state.selection.main.head).text).toBe("");
   });
 
   it("adds picked files with Attach file…, and from the command palette", async () => {

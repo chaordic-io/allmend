@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+# The mimirbased container image (docs/spec/05-server.md "Deployment"). Build from the repository root:
+#
+#   docker build -f deploy/mimirbased/Dockerfile -t mimirbased .
+#
+# (`make image` streams only the files git knows about as the build context, so `target/` and
+# `node_modules/` never reach the builder.)
+#
+# Base images are pinned by the digest of their multi-arch index, resolved on 2026-11-25. To bump
+# one, resolve the new digest (`docker buildx imagetools inspect <image>:<tag>`, or the registry's
+# manifest endpoint) and update it here.
+
+# Rust as in rust-toolchain.toml, on Debian 12 (the runtime's glibc).
+FROM docker.io/library/rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS build
+WORKDIR /src
+COPY . .
+# rust-toolchain.toml also asks for the client cross targets (WASM, Android, iOS, ...); the server
+# needs none of them, so use the image's identical toolchain instead of downloading them. The
+# cache mounts keep the crate registry and build output between builds (BuildKit and Buildah).
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    rm -f rust-toolchain.toml \
+ && rustc --version | grep -q '^rustc 1\.100\.0 ' \
+ && cargo build --locked --release -p mimirbased \
+ && install -D -m 0755 target/release/mimirbased /out/mimirbased \
+ && install -d -m 0755 /out/data /out/etc
+
+# Distroless: glibc, CA certificates, tzdata, no shell; runs as uid 65532 ("nonroot").
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+LABEL org.opencontainers.image.title="mimirbased" \
+      org.opencontainers.image.description="Sync server for markdown task and note vaults" \
+      org.opencontainers.image.licenses="LicenseRef-Proprietary"
+COPY --from=build /out/mimirbased /usr/local/bin/mimirbased
+# The SQLite account database lives here; mount a volume. The config is read from
+# /etc/mimirbased/mimirbased.toml (or MIMIRBASED_CONFIG).
+COPY --from=build --chown=65532:65532 /out/data /var/lib/mimirbased
+USER 65532:65532
+VOLUME ["/var/lib/mimirbased"]
+EXPOSE 8080
+# mimirbased asks itself over loopback on its configured `listen` port: the image keeps no shell or
+# HTTP client (distroless), so nothing in it can fetch or run tools.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
+  CMD ["/usr/local/bin/mimirbased", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/mimirbased"]
+CMD ["serve"]

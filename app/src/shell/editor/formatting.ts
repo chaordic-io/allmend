@@ -1,0 +1,444 @@
+// The formatting toolbar's and the list keys' edits (R-3.6.50, R-3.6.51), as plain text edits
+// to the editor. What a line is (a heading, a list item, a task, a quote) and where its markers
+// and styles are comes only from the core's parse of the editor's current text (E12); this file
+// reads no markdown. It only reads the characters at the spans the core gave (a marker's first
+// character, the digits of an ordered marker) and whitespace.
+import { EditorSelection, type EditorState, type Line, type TransactionSpec } from "@codemirror/state";
+import { OffsetMap } from "../../core/spans";
+import type { InlineKind, ParsedNote } from "../../core/types";
+
+export type ListKind = "bullet" | "ordered" | "task";
+
+/** A list item as the editor needs it, in UTF-16 offsets of the parsed text. */
+export interface ItemInfo {
+  readonly index: number;
+  readonly line: number;
+  readonly lastLine: number;
+  readonly kind: ListKind;
+  readonly parent: number | null;
+  readonly markerFrom: number;
+  readonly markerTo: number;
+  /** Where the item's text starts: after the marker (and checkbox) and one space. */
+  readonly contentFrom: number;
+}
+
+interface HeadingInfo {
+  readonly level: number;
+  /** The line the heading's text is on (its first line). */
+  readonly line: number;
+  /** An ATX `#` run (with the space after it), or a setext underline line. */
+  readonly atx: boolean;
+  readonly markerFrom: number;
+  readonly markerTo: number;
+}
+
+interface StyleInfo {
+  readonly kind: InlineKind;
+  readonly from: number;
+  readonly to: number;
+  readonly openTo: number;
+  readonly closeFrom: number;
+}
+
+interface LinkInfo {
+  readonly from: number;
+  readonly to: number;
+  readonly wiki: boolean;
+  readonly text: string;
+}
+
+/** The core's parse of the editor's text, indexed by line for the toolbar and the list keys. */
+export class ParseModel {
+  readonly items: readonly ItemInfo[];
+  private readonly itemByLine = new Map<number, ItemInfo>();
+  private readonly headingByLine = new Map<number, HeadingInfo>();
+  /** A setext heading's underline line, to its text's line. */
+  private readonly underlineOf = new Map<number, number>();
+  private readonly quotesByLine = new Map<number, { from: number; to: number }[]>();
+  readonly styles: readonly StyleInfo[];
+  readonly links: readonly LinkInfo[];
+
+  constructor(parsed: ParsedNote, state: EditorState) {
+    const text = state.doc.toString();
+    const map = new OffsetMap(text);
+    const lineOf = (pos: number) => state.doc.lineAt(Math.min(pos, state.doc.length)).number;
+    this.items = parsed.list_items.map((item, index) => {
+      const marker = map.range(item.marker_span);
+      const checkbox = item.checkbox_span === undefined || item.task === null ? undefined : map.range(item.checkbox_span);
+      const end = checkbox?.to ?? marker.to;
+      const first = text[marker.from] ?? "-";
+      const kind: ListKind = checkbox !== undefined ? "task" : first >= "0" && first <= "9" ? "ordered" : "bullet";
+      return {
+        index,
+        line: item.line,
+        lastLine: item.last_line,
+        kind,
+        parent: item.parent,
+        markerFrom: marker.from,
+        markerTo: marker.to,
+        contentFrom: text[end] === " " ? end + 1 : end,
+      };
+    });
+    for (const item of this.items) this.itemByLine.set(item.line, item);
+    for (const heading of parsed.headings) {
+      const marker = map.range(heading.marker_span);
+      const atx = text[marker.from] === "#";
+      this.headingByLine.set(heading.line, { level: heading.level, line: heading.line, atx, markerFrom: marker.from, markerTo: atx && text[marker.to] === " " ? marker.to + 1 : marker.to });
+      if (!atx) this.underlineOf.set(lineOf(marker.from), heading.line);
+    }
+    for (const span of parsed.quote_markers ?? []) {
+      const range = map.range(span);
+      const line = lineOf(range.from);
+      const list = this.quotesByLine.get(line) ?? [];
+      list.push(range);
+      this.quotesByLine.set(line, list);
+    }
+    this.styles = (parsed.inline_styles ?? []).map((style) => {
+      const span = map.range(style.span);
+      return { kind: style.kind, from: span.from, to: span.to, openTo: map.toUnit(style.open_span.end), closeFrom: map.toUnit(style.close_span.start) };
+    });
+    this.links = parsed.links.map((link) => ({ ...map.range(link.span), wiki: link.syntax === "wiki", text: link.text ?? "" }));
+  }
+
+  item(line: number): ItemInfo | undefined {
+    return this.itemByLine.get(line);
+  }
+
+  heading(line: number): HeadingInfo | undefined {
+    return this.headingByLine.get(line);
+  }
+
+  /** The line of the setext heading whose underline `line` is. */
+  underlined(line: number): number | undefined {
+    return this.underlineOf.get(line);
+  }
+
+  /** Where a line's text starts after its blockquote markers (and the space after the last). */
+  quoteEnd(line: Line): number {
+    const last = this.quotesByLine.get(line.number)?.at(-1);
+    if (last === undefined) return line.from;
+    return line.text[last.to - line.from] === " " ? last.to + 1 : last.to;
+  }
+
+  quoted(line: number): boolean {
+    return this.quotesByLine.has(line);
+  }
+
+  firstQuote(line: number): { from: number; to: number } | undefined {
+    return this.quotesByLine.get(line)?.[0];
+  }
+}
+
+/** Which toolbar buttons show pressed (R-3.6.50). `heading`: the level, 0 for plain text. */
+export interface FormatState {
+  readonly heading: number;
+  readonly strong: boolean;
+  readonly emphasis: boolean;
+  readonly strikethrough: boolean;
+  readonly code: boolean;
+  readonly link: boolean;
+  readonly bullet: boolean;
+  readonly ordered: boolean;
+  readonly task: boolean;
+  readonly quote: boolean;
+}
+
+export const PLAIN: FormatState = { heading: 0, strong: false, emphasis: false, strikethrough: false, code: false, link: false, bullet: false, ordered: false, task: false, quote: false };
+
+/** The lines the main selection touches: the non-blank ones, or the cursor's line. */
+function selectedLines(state: EditorState): Line[] {
+  const { from, to } = state.selection.main;
+  const first = state.doc.lineAt(from).number;
+  // A selection ending at the start of a line doesn't take that line in.
+  let last = state.doc.lineAt(to).number;
+  if (last > first && state.doc.line(last).from === to) last -= 1;
+  const lines: Line[] = [];
+  for (let n = first; n <= last; n += 1) lines.push(state.doc.line(n));
+  const filled = lines.filter((l) => l.text.trim() !== "");
+  return filled.length > 0 ? filled : lines.slice(0, 1);
+}
+
+/** Whether a range lies in a span; an empty one (a cursor) only strictly inside it. */
+function inside(from: number, to: number, spanFrom: number, spanTo: number): boolean {
+  return from === to ? spanFrom < from && from < spanTo : spanFrom <= from && to <= spanTo;
+}
+
+function innermostStyle(model: ParseModel, kind: InlineKind, from: number, to: number): StyleInfo | undefined {
+  let found: StyleInfo | undefined;
+  for (const style of model.styles) if (style.kind === kind && inside(from, to, style.from, style.to) && (found === undefined || style.from >= found.from)) found = style;
+  return found;
+}
+
+function linkAt(model: ParseModel, from: number, to: number): LinkInfo | undefined {
+  return model.links.find((link) => inside(from, to, link.from, link.to));
+}
+
+/**
+ * The selected lines a heading level applies to: a setext heading's underline stands for its
+ * heading's line, which it belongs to (taken once).
+ */
+function headingLines(state: EditorState, model: ParseModel): Line[] {
+  const numbers = new Set(selectedLines(state).map((line) => model.underlined(line.number) ?? line.number));
+  return [...numbers].map((n) => state.doc.line(n));
+}
+
+export function formatState(state: EditorState, model: ParseModel): FormatState {
+  const { from, to } = state.selection.main;
+  const lines = selectedLines(state);
+  const levels = new Set(headingLines(state, model).map((line) => model.heading(line.number)?.level ?? 0));
+  const every = (test: (line: Line) => boolean) => lines.every(test);
+  const kind = (k: ListKind) => every((line) => model.item(line.number)?.kind === k);
+  return {
+    heading: levels.size === 1 ? ([...levels][0] ?? 0) : 0,
+    strong: innermostStyle(model, "strong", from, to) !== undefined,
+    emphasis: innermostStyle(model, "emphasis", from, to) !== undefined,
+    strikethrough: innermostStyle(model, "strikethrough", from, to) !== undefined,
+    code: innermostStyle(model, "code", from, to) !== undefined,
+    link: linkAt(model, from, to) !== undefined,
+    bullet: kind("bullet"),
+    ordered: kind("ordered"),
+    task: kind("task"),
+    quote: every((line) => model.quoted(line.number)),
+  };
+}
+
+const DELIMITERS: Readonly<Record<InlineKind, string>> = { strong: "**", emphasis: "*", strikethrough: "~~", code: "`" };
+
+/** Bold, italic, strikethrough or code: removes the style the selection is in, else wraps it. */
+export function toggleInline(state: EditorState, model: ParseModel, kind: InlineKind): TransactionSpec {
+  const { from, to } = state.selection.main;
+  const style = innermostStyle(model, kind, from, to);
+  if (style !== undefined) {
+    return {
+      changes: [
+        { from: style.from, to: style.openTo },
+        { from: style.closeFrom, to: style.to },
+      ],
+    };
+  }
+  const mark = DELIMITERS[kind];
+  if (from === to) {
+    return { changes: { from, insert: mark + mark }, selection: EditorSelection.cursor(from + mark.length) };
+  }
+  // Each line's selected text, without the spaces around it: `**word** `, not `**word **`.
+  const changes: { from: number; insert: string }[] = [];
+  let first = from;
+  let last = to;
+  for (let n = state.doc.lineAt(from).number; n <= state.doc.lineAt(to).number; n += 1) {
+    const line = state.doc.line(n);
+    let start = Math.max(from, line.from);
+    let end = Math.min(to, line.to);
+    while (start < end && /\s/.test(state.doc.sliceString(start, start + 1))) start += 1;
+    while (end > start && /\s/.test(state.doc.sliceString(end - 1, end))) end -= 1;
+    if (start === end) continue;
+    if (changes.length === 0) first = start;
+    last = end;
+    changes.push({ from: start, insert: mark }, { from: end, insert: mark });
+  }
+  if (changes.length === 0) return {};
+  const inserted = changes.length * mark.length;
+  return { changes, selection: EditorSelection.range(first + mark.length, last + inserted - mark.length) };
+}
+
+/** A link: removes the one the selection is in (keeping its text), else makes the selection one. */
+export function toggleLink(state: EditorState, model: ParseModel): TransactionSpec {
+  const { from, to } = state.selection.main;
+  const link = linkAt(model, from, to);
+  if (link !== undefined) {
+    // A wiki link keeps its text after `|` (R-3.1.23), else what is between its brackets.
+    const text = link.wiki && link.text === "" ? state.doc.sliceString(link.from, link.to).replace(/^!?\[\[/, "").replace(/\]\]$/, "") : link.text;
+    return { changes: { from: link.from, to: link.to, insert: text }, selection: EditorSelection.cursor(link.from + text.length) };
+  }
+  const selected = state.doc.sliceString(from, to);
+  const insert = `[${selected}]()`;
+  // The cursor goes where the next thing to type is: the text, or the address.
+  const cursor = selected === "" ? from + 1 : from + insert.length - 1;
+  return { changes: { from, to, insert }, selection: EditorSelection.cursor(cursor) };
+}
+
+/** Where a plain line's text starts: after its quote markers and its indentation. */
+function textStart(model: ParseModel, line: Line): number {
+  let at = model.quoteEnd(line);
+  while (at < line.to && (line.text[at - line.from] === " " || line.text[at - line.from] === "\t")) at += 1;
+  return at;
+}
+
+/**
+ * Sets the heading level (0: plain text) of the selected lines. `toggle` (the shortcuts) makes a
+ * line that already has the level plain text.
+ */
+export function setHeading(state: EditorState, model: ParseModel, level: number, toggle = false): TransactionSpec {
+  const lines = headingLines(state, model);
+  const target = toggle && lines.every((line) => model.heading(line.number)?.level === level) ? 0 : level;
+  const marker = target === 0 ? "" : `${"#".repeat(target)} `;
+  const changes: { from: number; to?: number; insert?: string }[] = [];
+  for (const line of lines) {
+    const heading = model.heading(line.number);
+    if (heading?.atx === true) {
+      changes.push({ from: heading.markerFrom, to: heading.markerTo, insert: marker });
+    } else if (heading !== undefined) {
+      // A setext heading: its underline line goes, the `#` run comes.
+      const underline = state.doc.lineAt(heading.markerFrom);
+      if (marker !== "") changes.push({ from: textStart(model, line), insert: marker });
+      changes.push({ from: underline.from - 1, to: underline.to });
+    } else if (marker !== "") {
+      const item = model.item(line.number);
+      // A task line is never a heading (its text is the task's title, R-3.1.11).
+      if (item?.kind === "task") continue;
+      changes.push({ from: item?.contentFrom ?? textStart(model, line), insert: marker });
+    }
+  }
+  return { changes };
+}
+
+function markerText(kind: ListKind, n: number, bullet = "-"): string {
+  if (kind === "ordered") return `${String(n)}. `;
+  return kind === "task" ? `${bullet} [ ] ` : `${bullet} `;
+}
+
+/** Makes the selected lines bullets, numbered items or tasks; when they all are, plain lines. */
+export function toggleList(state: EditorState, model: ParseModel, kind: ListKind): TransactionSpec {
+  const lines = selectedLines(state);
+  const changes: { from: number; to?: number; insert?: string }[] = [];
+  if (lines.every((line) => model.item(line.number)?.kind === kind)) {
+    for (const line of lines) {
+      const item = model.item(line.number);
+      if (item !== undefined) changes.push({ from: item.markerFrom, to: item.contentFrom });
+    }
+    return { changes };
+  }
+  lines.forEach((line, at) => {
+    const item = model.item(line.number);
+    const bullet = item !== undefined && item.kind !== "ordered" ? state.doc.sliceString(item.markerFrom, item.markerFrom + 1) : "-";
+    const insert = markerText(kind, at + 1, bullet);
+    if (item !== undefined) changes.push({ from: item.markerFrom, to: item.contentFrom, insert });
+    else changes.push({ from: textStart(model, line), insert });
+  });
+  return { changes };
+}
+
+/** Quotes the selected lines; when they all are quoted, takes their first `>` away. */
+export function toggleQuote(state: EditorState, model: ParseModel): TransactionSpec {
+  const lines = selectedLines(state);
+  const changes: { from: number; to?: number; insert?: string }[] = [];
+  if (lines.every((line) => model.quoted(line.number))) {
+    for (const line of lines) {
+      const marker = model.firstQuote(line.number);
+      if (marker === undefined) continue;
+      changes.push({ from: marker.from, to: state.doc.sliceString(marker.to, marker.to + 1) === " " ? marker.to + 1 : marker.to });
+    }
+  } else {
+    for (const line of lines) changes.push({ from: line.from, insert: "> " });
+  }
+  return { changes };
+}
+
+/** The number an ordered item's marker carries, and its delimiter (`.` or `)`). */
+function ordinal(state: EditorState, item: ItemInfo): { n: number; delimiter: string } {
+  const marker = state.doc.sliceString(item.markerFrom, item.markerTo);
+  return { n: Number.parseInt(marker.slice(0, -1), 10), delimiter: marker.slice(-1) };
+}
+
+/**
+ * Enter on a list item or task (R-3.6.51): the next line continues the list (`- `, the next
+ * number, `- [ ] `), with the same indentation and quote markers; on an empty item, the marker
+ * goes and the line is plain text. Null when Enter does what it always does.
+ */
+export function continueList(state: EditorState, model: ParseModel): TransactionSpec | null {
+  if (state.selection.ranges.length !== 1) return null;
+  const { from, to } = state.selection.main;
+  const line = state.doc.lineAt(from);
+  const item = model.item(line.number);
+  if (item === undefined || from < item.contentFrom || to > line.to) return null;
+  if (state.doc.sliceString(item.contentFrom, line.to).trim() === "") {
+    // An empty item ends the list: its marker (and checkbox) goes.
+    return { changes: { from: item.markerFrom, to: line.to }, selection: EditorSelection.cursor(item.markerFrom) };
+  }
+  const prefix = state.doc.sliceString(line.from, item.markerFrom);
+  const bullet = state.doc.sliceString(item.markerFrom, item.markerFrom + 1);
+  const changes: { from: number; to?: number; insert: string }[] = [];
+  let marker: string;
+  if (item.kind === "ordered") {
+    const { n, delimiter } = ordinal(state, item);
+    marker = `${String(n + 1)}${delimiter} `;
+    // The items after it in the same list move up by one while they count on from it.
+    let expected = n + 1;
+    for (const next of model.items) {
+      if (next.index <= item.index || next.parent !== item.parent || next.kind !== "ordered") continue;
+      const at = ordinal(state, next);
+      if (at.n !== expected || at.delimiter !== delimiter) break;
+      changes.push({ from: next.markerFrom, to: next.markerTo, insert: `${String(at.n + 1)}${delimiter}` });
+      expected += 1;
+    }
+  } else {
+    marker = item.kind === "task" ? `${bullet} [ ] ` : `${bullet} `;
+  }
+  const insert = `\n${prefix}${marker}`;
+  changes.unshift({ from, to, insert });
+  return { changes, selection: EditorSelection.cursor(from + insert.length), scrollIntoView: true };
+}
+
+/** The whitespace a line's text is indented by, after its quote markers. */
+function indentation(state: EditorState, model: ParseModel, line: Line): { from: number; text: string } {
+  const from = model.quoteEnd(line);
+  const text = /^[ \t]*/.exec(state.doc.sliceString(from, line.to))?.[0] ?? "";
+  return { from, text };
+}
+
+/** The columns a run of spaces and tabs takes (a tab to the next multiple of 4, as CommonMark). */
+function columns(text: string): number {
+  let n = 0;
+  for (const c of text) n = c === "\t" ? n + 4 - (n % 4) : n + 1;
+  return n;
+}
+
+/**
+ * Tab and Shift+Tab on a list item (R-3.6.51): the item and the lines under it move in under
+ * the item before it (to its text's column), or out to its parent's indentation. A note
+ * indented with tabs gets tabs. Null when the cursor's line is not a list item.
+ */
+export function indentItem(state: EditorState, model: ParseModel, out: boolean): TransactionSpec | null {
+  const line = state.doc.lineAt(state.selection.main.head);
+  const item = model.item(line.number);
+  if (item === undefined) return null;
+  const current = indentation(state, model, line);
+  let target: string | null = null;
+  if (out) {
+    const parent = item.parent === null ? undefined : model.items[item.parent];
+    if (parent !== undefined) target = indentation(state, model, state.doc.line(parent.line)).text;
+  } else {
+    const sibling = [...model.items].reverse().find((other) => other.index < item.index && other.parent === item.parent);
+    if (sibling !== undefined) {
+      const siblingLine = state.doc.line(sibling.line);
+      const own = indentation(state, model, siblingLine).text;
+      const width = columns(state.doc.sliceString(model.quoteEnd(siblingLine), sibling.contentFrom));
+      target = own.includes("\t") || current.text.includes("\t") ? `${own}\t` : " ".repeat(width);
+    }
+  }
+  // Nowhere to go (the first item can't go in, a top-level one can't go out): the key does nothing.
+  if (target === null) return {};
+  const changes: { from: number; to: number; insert: string }[] = [];
+  const delta = columns(target) - columns(current.text);
+  for (let n = item.line; n <= Math.min(item.lastLine, state.doc.lines); n += 1) {
+    const l = state.doc.line(n);
+    if (l.text.trim() === "") continue;
+    const at = indentation(state, model, l);
+    let next: string;
+    if (n === item.line) next = target;
+    else if (delta >= 0) next = target.includes("\t") ? `\t${at.text}` : " ".repeat(delta) + at.text;
+    else next = removeColumns(at.text, -delta);
+    if (next !== at.text) changes.push({ from: at.from, to: at.from + at.text.length, insert: next });
+  }
+  return { changes };
+}
+
+/** Indentation with `n` columns taken from its start (a tab counts as 4). */
+function removeColumns(text: string, n: number): string {
+  let removed = 0;
+  let i = 0;
+  while (i < text.length && removed < n) {
+    removed += text[i] === "\t" ? 4 : 1;
+    i += 1;
+  }
+  return text.slice(i);
+}

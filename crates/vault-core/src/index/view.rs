@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::Index;
 use super::derived::{Doc, fold, words};
 use super::links::LinkTarget;
-use super::order::{self, GroupOrder, OrderKeys};
+use super::order::{self, CompletedAt, GroupOrder, OrderKeys};
 use super::record::{FileEntry, TaskRecord};
 use crate::ids::{NoteId, TaskId};
 use crate::model::{DateValue, TaskStatus};
@@ -80,6 +80,26 @@ impl<'a> TaskRef<'a> {
     #[must_use]
     pub fn completed(&self) -> Option<Date> {
         self.done().or_else(|| self.cancelled())
+    }
+
+    /// `@done`'s local date and time in the task's zone (R-3.1.62): an instant in the zone, a
+    /// date without a time, a floating time as written.
+    #[must_use]
+    pub fn done_local(&self) -> Option<(Date, Option<jiff::civil::Time>)> {
+        self.task.done.map(|d| d.local(&self.zone))
+    }
+
+    /// `@cancelled`'s local date and time in the task's zone, as [`Self::done_local`].
+    #[must_use]
+    pub fn cancelled_local(&self) -> Option<(Date, Option<jiff::civil::Time>)> {
+        self.task.cancelled.map(|d| d.local(&self.zone))
+    }
+
+    /// When the task was completed, to the minute where the value has a time: `@done`, else
+    /// `@cancelled`, in the task's zone (R-3.2.25, R-3.1.62).
+    #[must_use]
+    pub fn completed_at(&self) -> Option<CompletedAt> {
+        self.done_local().or_else(|| self.cancelled_local())
     }
 
     fn project_refs(&self) -> &[ProjectRef<'a>] {
@@ -483,6 +503,7 @@ impl Index {
                         .clone()
                 });
                 let completed = t.completed();
+                let completed_at = t.completed_at();
                 let (group, order) = match query.group {
                     Some(Group::Project) => (
                         Some(GroupKey::Project(project.map(|p| p.note.clone()))),
@@ -502,7 +523,7 @@ impl Index {
                     due: t.due(),
                     start: t.start(),
                     done: t.done(),
-                    completed,
+                    completed: completed_at,
                     priority: t.task.priority,
                     title: if by_title {
                         fold(&t.task.title)

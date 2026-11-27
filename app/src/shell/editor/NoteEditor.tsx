@@ -14,8 +14,9 @@ import { CoreError, toCoreError } from "../../core/errors";
 import type { ContentHash, LinkRef, NoteDocument, NotePath, TaskId, VaultId, VaultSummary } from "../../core/types";
 import type { PlatformApi } from "../../platform/api";
 import { PlatformProvider, usePlatform } from "../../platform/PlatformProvider";
-import { addFiles, onAttachRequest, prepareFiles } from "../attachments/attach";
-import { AttachmentEmbed, PdfViewer, useOpenAttachment } from "../attachments/Attachments";
+import { addFiles, linkInsertion, onAttachRequest, prepareFiles } from "../attachments/attach";
+import { OffsetMap } from "../../core/spans";
+import { AttachmentEmbed, PdfViewer, useOpenAttachment, type RemoteLoads } from "../attachments/Attachments";
 import { formatSize, kindOf, MAX_ATTACHMENT_BYTES, namesOnlyText, pastedStamp } from "../attachments/files";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
@@ -29,15 +30,30 @@ import { ToastBridge, useToast, type ToastMessage } from "../Toast";
 import { useLoad } from "../useLoad";
 import { TaskQueryView } from "../views/TaskSection";
 import { chipLabel } from "./chips";
+import { formatKeymap, freshModel, freshParse, requestParse, runFormat, setParse, type Parser } from "./editorFormat";
+import { FormatToolbar } from "./FormatToolbar";
+import { formatState, PLAIN, type FormatState } from "./formatting";
+import { detectPlatform } from "../../shortcuts/keymap";
+import { mountDiagram } from "./diagram";
 import { linkOf, livePreview, setRaw, setSpecs } from "./livePreview";
 import { minimalChange } from "./merge";
 import { editorShadow } from "./shadow";
 import { useCompletionToast } from "../tasks/useTaskActions";
 import { buildSpecs, taskId } from "./specs";
 import { keepUnsaved, takeUnsaved } from "./unsaved";
+import { useDateFormat } from "../../i18n/I18nProvider";
 
 /** Marks changes that came from the core, so they aren't saved back. */
 const fromCore = Annotation.define<boolean>();
+
+function sameFormat(a: FormatState, b: FormatState): boolean {
+  return (Object.keys(a) as (keyof FormatState)[]).every((key) => a[key] === b[key]);
+}
+
+/** `text` as CodeMirror holds it: every line break (CRLF, CR or LF) as LF. */
+export function asEditorText(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
 
 /** How long the editor waits after typing before it saves. */
 export const SAVE_DELAY_MS = 800;
@@ -72,13 +88,13 @@ interface EmbedWidgetRoot {
 }
 
 /** An embedded file (R-3.6.36): its own React root, as a query widget is, with the app's contexts. */
-function renderEmbedWidget(widget: EmbedWidgetRoot, context: WidgetContext, note: { vault: VaultId; path: NotePath; onOpenPdf: (path: NotePath) => void }) {
+function renderEmbedWidget(widget: EmbedWidgetRoot, context: WidgetContext, note: { vault: VaultId; path: NotePath; onOpenPdf: (path: NotePath) => void; remote: RemoteLoads }) {
   widget.root.render(
     <IntlProvider locale={context.intl.locale} defaultLocale="en-US" messages={context.intl.messages}>
       <CoreProvider core={context.core}>
         <PlatformProvider platform={context.platform}>
           <ToastBridge show={context.toast}>
-            <AttachmentEmbed vault={note.vault} from={note.path} link={widget.link} alt={widget.alt} onOpenPdf={note.onOpenPdf} revision={context.state.revision} />
+            <AttachmentEmbed vault={note.vault} from={note.path} link={widget.link} alt={widget.alt} onOpenPdf={note.onOpenPdf} revision={context.state.revision} remote={note.remote} />
           </ToastBridge>
         </PlatformProvider>
       </CoreProvider>
@@ -110,6 +126,7 @@ function renderQueryWidget(widget: QueryWidgetRoot, context: WidgetContext, labe
 export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary; readonly path: NotePath; readonly line?: number }) {
   const t = useT();
   const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
   const core = useCore();
   const platform = usePlatform();
   const appState = useAppState();
@@ -129,6 +146,11 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const dirty = () => saveTimer.current !== null || edits.current !== savedEdits.current;
   const [state, setState] = useState<"loading" | "ready" | CoreError>("loading");
   const [raw, setRawState] = useState(false);
+  /** The toolbar's pressed buttons, from the core's parse of the text (R-3.6.50). */
+  const [format, setFormat] = useState<FormatState>(PLAIN);
+  const [keyboard] = useState(() => detectPlatform(navigator));
+  /** How the editor gets the core's parse of its text on every edit (R-3.6.49). */
+  const parser = useRef<Parser | null>(null);
   const [saveError, setSaveError] = useState<CoreError | null>(null);
   /** The last failed save's error, for the toast when leaving the note fails to save. */
   const lastSaveError = useRef<CoreError | null>(null);
@@ -141,7 +163,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const widgetContext = useRef<WidgetContext>({ core, platform, state: appState, intl, toast });
   /** The PDF open in the viewer (R-3.6.37). */
   const [viewing, setViewing] = useState<NotePath | null>(null);
-  const embedNote = useRef({ vault: vault.id, path, onOpenPdf: setViewing });
+  /** The remote images loaded while this note is open (R-3.6.36): forgotten when it closes. */
+  const embedNote = useRef({ vault: vault.id, path, onOpenPdf: setViewing, remote: new Map() as RemoteLoads });
   const openAttachment = useOpenAttachment(vault.id);
   const fileInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
@@ -154,12 +177,19 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     setTitle(next.parsed.title);
     const editor = view.current;
     if (editor === null) return;
-    const change = minimalChange(editor.state.doc.toString(), next.text);
+    // The editor holds the text with LF line breaks (CodeMirror reads CRLF and CR as breaks): a
+    // CR in the change would add a line. The core keeps the file's own endings on save (R-3.1.4).
+    const change = minimalChange(editor.state.doc.toString(), asEditorText(next.text));
+    // The parse is of the editor's text unless CodeMirror made its line breaks LF: then its
+    // offsets are the CRLF text's, so the decorations stay as they were (moved with the change)
+    // until the core has parsed the editor's text again.
+    const same = !next.text.includes("\r");
     editor.dispatch({
       ...(change === null ? {} : { changes: change }),
-      effects: setSpecs.of(buildSpecs(next.parsed, next.text)),
+      ...(same ? { effects: [setSpecs.of(buildSpecs(next.parsed, next.text)), setParse.of(next.parsed)] } : {}),
       annotations: fromCore.of(true),
     });
+    if (!same && parser.current !== null) void requestParse(editor, parser.current);
   }, []);
 
   /** `applyDocument`, unless the user typed since `editsBefore` or has unsaved text: then the
@@ -192,7 +222,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
       // what was saved only when that is `text` itself. If the core merged in another writer's
       // change, the editor doesn't show it, so the base stays where it was and the next save
       // merges again, keeping that change (R-3.10.6, E13).
-      else if (fresh.text === text) hash.current = fresh.hash;
+      else if (asEditorText(fresh.text) === text) hash.current = fresh.hash;
       return true;
     } catch (raw: unknown) {
       // The text stays in the editor; the next edit, leaving the note or an outside change
@@ -241,7 +271,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         // change, which can have moved the task.
         const current = await core.readNote(vault.id, path);
         // CodeMirror drops the line separator, `\r\n` included; so must the stored lines (a CRLF note).
-        const lines = current.text.split(/\r?\n/);
+        const lines = asEditorText(current.text).split("\n");
         const same = current.parsed.tasks.flatMap((task, at) => (lines[task.location.line - 1] === clicked ? [{ task, at }] : []));
         const found = same.find((c) => c.task.location.line === lineNumber) ?? (same.length === 1 ? same[0] : undefined);
         // Gone, or not told apart from an identical line: toggle nothing rather than another task.
@@ -275,12 +305,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
       if (refused !== undefined) toast({ text: t("attach.tooLarge", { name: refused.name, limit }) });
       if (accepted.length === 0) return;
       const noteTitle = doc.current?.parsed.title ?? path;
-      void addFiles(core, vault.id, path, accepted).then(({ links, added, failed }) => {
+      void addFiles(core, vault.id, path, accepted).then(async ({ links, added, failed }) => {
+        // Where the links go depends on where the frontmatter ends, from the core's parse of
+        // the text as it is now (R-3.6.38).
+        if (view.current !== null && links.length > 0 && parser.current !== null && freshParse(view.current.state) === null)
+          await requestParse(view.current, parser.current);
         const editor = view.current;
         if (editor !== null && links.length > 0) {
-          const at = editor.state.selection.main.head;
-          const insert = links.join("\n");
-          editor.dispatch({ changes: { from: at, insert }, selection: EditorSelection.cursor(at + insert.length), scrollIntoView: true });
+          const { state } = editor;
+          const frontmatter = freshParse(state)?.frontmatter ?? null;
+          const fmEnd = frontmatter === null ? null : state.doc.lineAt(Math.max(0, new OffsetMap(state.doc.toString()).range(frontmatter.span).to - 1)).to;
+          const place = linkInsertion(state.doc, state.selection.main.head, fmEnd, links);
+          editor.dispatch({ changes: { from: place.from, insert: place.insert }, selection: EditorSelection.cursor(place.cursor), scrollIntoView: true });
         } else if (links.length > 0) {
           // The note was closed while the files were added: the core appends their links to the
           // end of the note, so no file is left unlinked, and the toast, which outlives the
@@ -334,6 +370,15 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         setTitle(note.parsed.title);
         let widgetId = 0;
         const shadow = editorShadow(host.current);
+        // Every edit is parsed by the core at once, apart from the save's pause (R-3.6.49).
+        const reparse: Parser = {
+          parse: (text) => core.parseNote(path, text),
+          apply: (editorView, parsedDoc, parsed) => {
+            if (editorView.state.doc !== parsedDoc) return;
+            editorView.dispatch({ effects: [setParse.of(parsed), setSpecs.of(buildSpecs(parsed, parsedDoc.toString()))], annotations: fromCore.of(true) });
+          },
+        };
+        parser.current = reparse;
         const editor = new EditorView({
           parent: shadow.mount,
           root: shadow.root,
@@ -341,6 +386,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             doc: note.text,
             extensions: [
               history(),
+              formatKeymap(reparse),
               keymap.of([...defaultKeymap, ...historyKeymap]),
               EditorView.lineWrapping,
               EditorView.contentAttributes.of({ "aria-label": t("editor.label", { title: note.parsed.title }) }),
@@ -349,7 +395,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   onToggleTask: (task, at) => {
                     toggleRef.current(task, at);
                   },
-                  chipLabel: (token) => chipLabel(token, intl, t),
+                  chipLabel: (token) => chipLabel(token, intl, t, dateFormat),
                   checkboxLabel: (checked) => t(checked ? "editor.reopen" : "editor.complete"),
                   renderEmbed: (container, link, alt) => {
                     widgetId += 1;
@@ -365,6 +411,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                       });
                     };
                   },
+                  renderDiagram: (container, code) => mountDiagram(container, code, { image: t("diagram.image"), failed: t("diagram.failed"), elkUnavailable: t("diagram.elkUnavailable") }),
                   renderQuery: (container, query) => {
                     widgetId += 1;
                     const id = widgetId;
@@ -380,7 +427,9 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                     };
                   },
                 },
-                buildSpecs(note.parsed, note.text),
+                // A CRLF note's parse has the CRLF text's offsets: its decorations come with the
+                // parse of the editor's LF text, asked for once the editor is made.
+                note.text.includes("\r") ? [] : buildSpecs(note.parsed, note.text),
               ),
               autocompletion({
                 override: [
@@ -404,6 +453,16 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               }),
               EditorView.updateListener.of((update) => {
                 if (update.docChanged && !update.transactions.some((tr) => tr.annotation(fromCore) === true)) scheduleSave();
+                const parsed = update.transactions.some((tr) => tr.effects.some((e) => e.is(setParse)));
+                // A new text is parsed now; the save waits for its pause (R-3.6.20, R-3.6.49).
+                if (update.docChanged && !parsed) void requestParse(update.view, reparse);
+                if (update.docChanged || update.selectionSet || parsed) {
+                  const model = freshModel(update.state);
+                  if (model !== null) {
+                    const next = formatState(update.state, model);
+                    setFormat((prev) => (sameFormat(prev, next) ? prev : next));
+                  }
+                }
               }),
               EditorView.domEventHandlers({
                 // A pasted or dropped file is added to the vault; its link goes in at the cursor.
@@ -473,6 +532,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           }),
         });
         view.current = editor;
+        void requestParse(editor, reparse);
         // Text that couldn't be saved when the note was last left comes back as an edit, saved
         // against the version it was made from, so the core merges it (R-3.10.6, E13).
         const unsaved = takeUnsaved(vault.id, path);
@@ -609,6 +669,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         {mine.map((conflict) => (
           <ConflictCard key={conflict.id} conflict={conflict} showNote={false} />
         ))}
+        {state === "ready" && !raw && (
+          <FormatToolbar
+            state={format}
+            platform={keyboard}
+            onAction={(action) => {
+              const editor = view.current;
+              if (editor === null || parser.current === null) return;
+              runFormat(editor, parser.current, action);
+              editor.focus();
+            }}
+          />
+        )}
         <div ref={host} className="note__editor" />
         {viewing !== null && (
           <PdfViewer

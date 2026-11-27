@@ -12,7 +12,7 @@ name = "vault_app"
 path = "src/lib.rs"
 
 [[bin]]
-name = "vault-app"
+name = "mimirbase-app"
 path = "src/main.rs"
 
 [lints]
@@ -28,6 +28,9 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.12.7", features = [] }
 tauri-plugin-dialog = "2.8.4"
+# Loads a remote image a note embeds when the user asks for it (R-3.6.36, `remote.rs`): the
+# workspace's reqwest (blocking, rustls), already in the build through vault-core's `http`.
+reqwest.workspace = true
 # The shell's log (stderr), like the CLI's; client errors the UI reports go to it too (E9).
 tracing.workspace = true
 tracing-subscriber.workspace = true

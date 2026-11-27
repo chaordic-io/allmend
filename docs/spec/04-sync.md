@@ -19,7 +19,7 @@ that understands tasks. Live co-editing sessions can be added later as an overla
 
 - Each vault has a **head revision** `R` (a monotonic integer), a **manifest** at each revision
   (`path → blob hash`), and an append-only **change log**. All of them live in the vault store, which
-  is object storage and authoritative (05-server.md "Vault store layout"). `vaultd` is the only writer
+  is object storage and authoritative (05-server.md "Vault store layout"). `mimirbased` is the only writer
   in phase 2, and direct client-to-store sync comes later on the same layout.
 - A **blob** is file content addressed by SHA-256. Blobs are immutable.
 - A **change** is `{rev, actor, device, timestamp, ops: [put(path, hash, base_hash) | delete(path, base_hash) | rename(from, to, base_hash)]}`.
@@ -102,7 +102,7 @@ as `name (conflict 2026-11-25).ext`.
 - **Undo a change** = compute the inverse ops against the current head, using the same
   merge machinery, and push it as a new change by the undoing actor. This is what the
   agent change feed uses.
-- Local-only vaults keep a lighter local history in `.vault/local/`. Each device compacts its
+- Local-only vaults keep a lighter local history in `.mimirbase/local/`. Each device compacts its
   own history when a vault opens, at most once a day, and keeps any line it cannot read (one a
   newer version wrote) as it is (R-3.3.12). A merge's losing values and dropped recurrence
   duplicates are in the merge's history record (R-3.4.24).
@@ -110,13 +110,13 @@ as `name (conflict 2026-11-25).ext`.
 ## Local-only mode
 
 A vault with no server configured never syncs. Everything else works, including CLI
-and stdio MCP. A local vault can later be attached to a server with `vault remote add`.
+and stdio MCP. A local vault can later be attached to a server with `mimirbase remote add`.
 
 ## Clients' local storage
 
 | Platform | Files | Sync state and index |
 |----------|-------|----------------------|
-| Desktop | a real folder the user picks, which agents can work on directly | `.vault/local/` (SQLite) |
+| Desktop | a real folder the user picks, which agents can work on directly | `.mimirbase/local/` (SQLite) |
 | iOS | the app's Documents folder, visible and editable in the Files app | SQLite in the app data directory |
 | Android | a folder the user picks (Storage Access Framework) | SQLite in the app data directory |
 | Web | a folder the user picks (File System Access API, Chromium-based browsers), else OPFS | SQLite (WASM) on OPFS |

@@ -8,7 +8,7 @@ use super::api::{
     ApplyResult, CapturePreview, FindReplace, NoteMerge, Op, TaskAddress, WrittenFile,
 };
 use super::{ApiError, Session};
-use crate::capture::{self, CaptureContext, Grammar};
+use crate::capture::{self, CaptureContext, DateOrder, Grammar};
 use crate::format::{Edit, find_replace_edits};
 use crate::history::{Actor, ChangeId};
 use crate::model::Span;
@@ -131,7 +131,8 @@ impl Session {
         result: &mut ApplyResult,
     ) -> Result<(), ApiError> {
         let now = self.now_zoned();
-        let (today, zone) = (now.date(), now.time_zone().clone());
+        let zone = now.time_zone().clone();
+        let stamp = self.completion_stamp();
         if self.apply_note_op(op, actor, result)? || self.apply_file_op(op, actor, result)? {
             return Ok(());
         }
@@ -160,7 +161,7 @@ impl Session {
             Op::Complete { task } => {
                 let at = self.locate(task)?;
                 let applied = self.run(
-                    &|s, g| ops::complete(s, &at, today, &zone, g),
+                    &|s, g| ops::complete(s, &at, &stamp, &zone, g),
                     actor,
                     result,
                 )?;
@@ -171,11 +172,11 @@ impl Session {
             }
             Op::Cancel { task } => {
                 let at = self.locate(task)?;
-                self.run(&|s, g| ops::cancel(s, &at, today, g), actor, result)?;
+                self.run(&|s, g| ops::cancel(s, &at, &stamp, g), actor, result)?;
             }
             Op::Reopen { task } => {
                 let at = self.locate(task)?;
-                self.run(&|s, g| ops::reopen(s, &at, today, g), actor, result)?;
+                self.run(&|s, g| ops::reopen(s, &at, g), actor, result)?;
             }
             Op::SetProject { task, project } => {
                 let at = self.locate(task)?;
@@ -348,9 +349,18 @@ impl Session {
         })
     }
 
-    fn capture_context(&self, locale: &str) -> Result<CaptureContext, ApiError> {
+    fn capture_context(
+        &self,
+        locale: &str,
+        date_order: Option<DateOrder>,
+    ) -> Result<CaptureContext, ApiError> {
         let grammar = Grammar::for_locale(locale)
             .ok_or_else(|| ApiError::invalid(format!("no capture grammar for `{locale}` yet")))?;
+        // The user's date format reads numeric dates; the words stay the locale's (R-3.7.12).
+        let grammar = match date_order {
+            Some(order) => grammar.with_date_order(order),
+            None => grammar,
+        };
         Ok(CaptureContext::new(
             self.now(),
             self.vault.config().week_start,
@@ -359,7 +369,8 @@ impl Session {
     }
 
     /// Quick capture parsed as typed (SPEC 3.7), without writing, with its `#Name` project
-    /// looked up (R-3.7.15).
+    /// looked up (R-3.7.15). With `date_order` (the user's date format), numeric dates are
+    /// read in that order instead of the locale's (R-3.7.12).
     ///
     /// # Errors
     /// `invalid` for a locale with no grammar.
@@ -368,8 +379,9 @@ impl Session {
         text: &str,
         ignored: &[Span],
         locale: &str,
+        date_order: Option<DateOrder>,
     ) -> Result<CapturePreview, ApiError> {
-        let ctx = self.capture_context(locale)?;
+        let ctx = self.capture_context(locale, date_order)?;
         let ranges: Vec<Range<usize>> = ignored.iter().map(|s| s.range()).collect();
         let mut preview = capture::parse_with_ignored(text, &ctx, &ranges);
         self.resolve_capture_project(&mut preview);

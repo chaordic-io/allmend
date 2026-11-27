@@ -61,7 +61,8 @@
       "id": "vault-core-session",
       "include": [
         "crates/vault-core/src/session/**",
-        "crates/vault-core/tests/session/**"
+        "crates/vault-core/tests/session/**",
+        "crates/vault-core/proptest-regressions/session/**"
       ],
       "lenses": [
         "security",
@@ -211,15 +212,15 @@
     {
       "id": "vaultd-http",
       "include": [
-        "crates/vaultd/src/http/**",
-        "crates/vaultd/src/oauth.rs",
-        "crates/vaultd/src/token.rs",
-        "crates/vaultd/src/ratelimit.rs",
-        "crates/vaultd/src/password.rs",
-        "crates/vaultd/tests/db/cases/oauth.rs",
-        "crates/vaultd/tests/db/cases/accounts.rs",
-        "crates/vaultd/tests/db/cases/agent_tokens.rs",
-        "crates/vaultd/tests/db/cases/health.rs"
+        "crates/mimirbased/src/http/**",
+        "crates/mimirbased/src/oauth.rs",
+        "crates/mimirbased/src/token.rs",
+        "crates/mimirbased/src/ratelimit.rs",
+        "crates/mimirbased/src/password.rs",
+        "crates/mimirbased/tests/db/cases/oauth.rs",
+        "crates/mimirbased/tests/db/cases/accounts.rs",
+        "crates/mimirbased/tests/db/cases/agent_tokens.rs",
+        "crates/mimirbased/tests/db/cases/health.rs"
       ],
       "lenses": [
         "security",
@@ -235,12 +236,12 @@
     {
       "id": "vaultd-db",
       "include": [
-        "crates/vaultd/src/db/**",
-        "crates/vaultd/migrations/**",
-        "crates/vaultd/src/authz.rs",
-        "crates/vaultd/tests/db/cases/members.rs",
-        "crates/vaultd/tests/db/cases/isolation.rs",
-        "crates/vaultd/tests/db/cases/vaults.rs"
+        "crates/mimirbased/src/db/**",
+        "crates/mimirbased/migrations/**",
+        "crates/mimirbased/src/authz.rs",
+        "crates/mimirbased/tests/db/cases/members.rs",
+        "crates/mimirbased/tests/db/cases/isolation.rs",
+        "crates/mimirbased/tests/db/cases/vaults.rs"
       ],
       "lenses": [
         "security",
@@ -256,9 +257,9 @@
     {
       "id": "vaultd-mcp",
       "include": [
-        "crates/vaultd/src/mcp/**",
-        "crates/vaultd/tests/db/cases/mcp.rs",
-        "crates/vaultd/tests/db/cases/mcp_http.rs"
+        "crates/mimirbased/src/mcp/**",
+        "crates/mimirbased/tests/db/cases/mcp.rs",
+        "crates/mimirbased/tests/db/cases/mcp_http.rs"
       ],
       "lenses": [
         "security",
@@ -274,28 +275,28 @@
     {
       "id": "vaultd",
       "include": [
-        "crates/vaultd/**"
+        "crates/mimirbased/**"
       ],
       "exclude": [
-        "crates/vaultd/Cargo.toml",
-        "crates/vaultd/migrations/**",
-        "crates/vaultd/src/authz.rs",
-        "crates/vaultd/src/db/**",
-        "crates/vaultd/src/http/**",
-        "crates/vaultd/src/mcp/**",
-        "crates/vaultd/src/oauth.rs",
-        "crates/vaultd/src/password.rs",
-        "crates/vaultd/src/ratelimit.rs",
-        "crates/vaultd/src/token.rs",
-        "crates/vaultd/tests/db/cases/accounts.rs",
-        "crates/vaultd/tests/db/cases/agent_tokens.rs",
-        "crates/vaultd/tests/db/cases/health.rs",
-        "crates/vaultd/tests/db/cases/isolation.rs",
-        "crates/vaultd/tests/db/cases/mcp.rs",
-        "crates/vaultd/tests/db/cases/mcp_http.rs",
-        "crates/vaultd/tests/db/cases/members.rs",
-        "crates/vaultd/tests/db/cases/oauth.rs",
-        "crates/vaultd/tests/db/cases/vaults.rs"
+        "crates/mimirbased/Cargo.toml",
+        "crates/mimirbased/migrations/**",
+        "crates/mimirbased/src/authz.rs",
+        "crates/mimirbased/src/db/**",
+        "crates/mimirbased/src/http/**",
+        "crates/mimirbased/src/mcp/**",
+        "crates/mimirbased/src/oauth.rs",
+        "crates/mimirbased/src/password.rs",
+        "crates/mimirbased/src/ratelimit.rs",
+        "crates/mimirbased/src/token.rs",
+        "crates/mimirbased/tests/db/cases/accounts.rs",
+        "crates/mimirbased/tests/db/cases/agent_tokens.rs",
+        "crates/mimirbased/tests/db/cases/health.rs",
+        "crates/mimirbased/tests/db/cases/isolation.rs",
+        "crates/mimirbased/tests/db/cases/mcp.rs",
+        "crates/mimirbased/tests/db/cases/mcp_http.rs",
+        "crates/mimirbased/tests/db/cases/members.rs",
+        "crates/mimirbased/tests/db/cases/oauth.rs",
+        "crates/mimirbased/tests/db/cases/vaults.rs"
       ],
       "lenses": [
         "security",
@@ -401,6 +402,7 @@
       "id": "vault-core-merge",
       "include": [
         "crates/vault-core/src/merge/**",
+        "crates/vault-core/src/diff.rs",
         "crates/vault-core/tests/sync/**",
         "crates/vault-core/proptest-regressions/merge/**"
       ],
@@ -499,6 +501,7 @@
         "Cargo.lock",
         "Cargo.toml",
         "app/package-lock.json",
+        "app/scripts/**",
         "app/package.json",
         "app/src-tauri/Cargo.toml",
         "crates/*/Cargo.toml",
@@ -532,7 +535,7 @@
         "duplication"
       ],
       "exclude": [
-        "deploy/vaultd/Dockerfile"
+        "deploy/mimirbased/Dockerfile"
       ]
     }
   ]

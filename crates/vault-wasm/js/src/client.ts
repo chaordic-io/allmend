@@ -114,12 +114,13 @@ export class VaultClient<V extends WebVaultLike> {
   /**
    * Takes in changes made outside this tab; call it on focus and on a timer. The notes a flush
    * of pending changes found changed outside the tab count as changed too (R-3.12.2).
+   * `foldersChanged`: empty folders were made or removed outside the tab (R-3.10.15).
    */
-  refresh(): Promise<{ changed: string[] }> {
+  refresh(): Promise<{ changed: string[]; foldersChanged: boolean }> {
     return this.queue(async () => {
       const conflicts = await this.flushDurably();
-      const { changed } = await this.vault.refresh();
-      return { changed: union(changed, conflicts) };
+      const { changed, folders_changed } = await this.vault.refresh();
+      return { changed: union(changed, conflicts), foldersChanged: folders_changed };
     });
   }
 }

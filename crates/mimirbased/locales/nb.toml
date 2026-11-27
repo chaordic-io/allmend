@@ -1,0 +1,25 @@
+# mimirbased's user-facing text (the OAuth sign-in and consent pages). One file per locale, same keys;
+# `{name}` placeholders are filled in by the server and HTML-escaped. A locale without a file
+# falls back to en-US. Keys are checked by the tests in src/catalogue.rs.
+
+lang = "nb"
+sign_in_title = "Logg inn for å koble til {client}"
+sign_in_intro = "{client} vil bruke vaultene dine. Logg inn for å velge hvilke, og hva appen får gjøre."
+redirect_notice = "Når du har bestemt deg, blir du sendt tilbake til {host}."
+loopback_warning = "Denne appen tar imot svaret på din egen datamaskin ({host}). Fortsett bare hvis du startet dette fra en app du stoler på."
+email = "E-post"
+password = "Passord"
+sign_in = "Logg inn"
+sign_in_failed = "Feil e-postadresse eller passord."
+consent_title = "Koble {client} til vaultene dine"
+consent_intro = "Velg vaultene {client} får bruke. Du kan når som helst trekke tilbake tilgangen under «Agenttokener»."
+vaults = "Vaults"
+no_vaults = "Du har ingen vault du kan koble til."
+access = "Tilgang"
+read_only = "Bare lese"
+read_write = "Lese og skrive"
+allow = "Tillat"
+deny = "Avslå"
+error_title = "Denne tilkoblingsforespørselen kan ikke brukes"
+error_body = "Appen som sendte deg hit, er ukjent, eller returadressen er ikke en av dem appen har registrert. Lukk siden og prøv igjen fra appen."
+expired = "Siden er utløpt. Start på nytt fra appen."

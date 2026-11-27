@@ -6,6 +6,7 @@ import type {
   CapturePreview,
   CaptureRequest,
   CaptureResult,
+  DateOrder,
   ChangeEntry,
   Conflict,
   CoreEvent,
@@ -17,6 +18,7 @@ import type {
   NotePath,
   NoteSummary,
   Op,
+  ParsedNote,
   ProjectSummary,
   SearchHit,
   SearchKind,
@@ -45,7 +47,7 @@ export type Unsubscribe = () => void;
 export interface CoreApi {
   /** The vaults this client has mounted. */
   listVaults(): Promise<readonly VaultSummary[]>;
-  /** Mounts the vault in a folder (desktop, mobile), creating its `.vault/` if needed. */
+  /** Mounts the vault in a folder (desktop, mobile), creating its `.mimirbase/` if needed. */
   openVault(folder: string): Promise<VaultSummary>;
   /** Unmounts a vault; its files stay where they are. */
   closeVault(vault: VaultId): Promise<void>;
@@ -72,6 +74,11 @@ export interface CoreApi {
   /** Assignee handles in use, for the capture `@` picker. */
   listAssignees(scope: VaultScope): Promise<readonly string[]>;
   readNote(vault: VaultId, path: NotePath): Promise<NoteDocument>;
+  /**
+   * The core's parse of text the editor holds, not yet saved (R-3.6.49): what `readNote` gives
+   * for the same text. Pure: needs no open vault, reads and writes nothing.
+   */
+  parseNote(path: NotePath, text: string): Promise<ParsedNote>;
   /** Notes and tasks that link to a note. */
   backlinks(vault: VaultId, path: NotePath): Promise<readonly Backlink[]>;
   /** What a link written in the note `from` points at (R-3.2.22), or null when nothing matches. */
@@ -86,7 +93,7 @@ export interface CoreApi {
    * with `invalid` (field `bytes`).
    */
   addAttachment(vault: VaultId, note: NotePath, fileName: string, bytes: Uint8Array): Promise<AddedAttachment>;
-  /** The bytes of a vault file that is not a note (not `.md`, not under `.vault/`). */
+  /** The bytes of a vault file that is not a note (not `.md`, not under `.mimirbase/`). */
   readFile(vault: VaultId, path: NotePath): Promise<Uint8Array>;
   /** The vault's files that are not notes, with the notes linking to them; with `note`, only those it links to. */
   listAttachments(vault: VaultId, note?: NotePath): Promise<readonly AttachmentInfo[]>;
@@ -97,16 +104,28 @@ export interface CoreApi {
   undo(vault: VaultId, change: string): Promise<ApplyResult>;
 
   /**
-   * The notes tree (06 "Notes tree"): every folder holding a note at any depth, parents before
-   * children, in path order. Without `root`, `.vault/`, the projects folder, `views/` and the
-   * attachments folder are left out; with `root` (a project's folder), only that subtree.
-   * Notes and folders are created, renamed, moved and deleted through `applyOps`.
+   * The notes tree (06 "Notes tree", R-3.10.14): every folder holding a note at any depth and
+   * every empty folder (one holding no file at any depth, R-3.10.15), parents before children, in
+   * path order, the root (`""`) first. Hidden folders (`.mimirbase/`, any name starting with `.`)
+   * are never listed; without `root`, `views/` and the attachments folder are left out too, and the
+   * projects folder is listed like any other (R-3.6.41); with `root` (a project's folder), only
+   * that subtree. Notes and folders are created, renamed, moved and deleted through `applyOps`.
    */
   listFolders(vault: VaultId, root?: NotePath): Promise<readonly FolderEntry[]>;
 
-  /** Parses capture text as it is typed, without saving (SPEC 3.7), with the locale's grammar. */
-  capturePreview(text: string, ignored: readonly Span[], locale: string, vault?: VaultId): Promise<CapturePreview>;
+  /**
+   * Parses capture text as it is typed, without saving (SPEC 3.7), with the locale's grammar.
+   * `dateOrder`: the order numeric dates are typed in, null for the locale's, as
+   * `CaptureRequest.date_order` (R-3.7.12).
+   */
+  capturePreview(text: string, ignored: readonly Span[], locale: string, vault?: VaultId, dateOrder?: DateOrder | null): Promise<CapturePreview>;
   capture(request: CaptureRequest): Promise<CaptureResult>;
+  /**
+   * The order the capture grammar for `locale` reads numeric dates in when no `dateOrder` is sent
+   * (R-3.7.12), which the date field reads typed dates in with "Follow language" (R-3.6.7). Pure:
+   * needs no open vault. `invalid` for a locale with no grammar.
+   */
+  captureDateOrder(locale: string): Promise<DateOrder>;
 
   /** The Changes feed, newest first. */
   history(scope: VaultScope, filter: HistoryFilter): Promise<readonly ChangeEntry[]>;

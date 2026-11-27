@@ -24,7 +24,7 @@ use crate::format::parse_task_line;
 use crate::model::DateValue;
 use crate::ops::NewTask;
 use crate::recurrence::{Repeat, Rule, Unit};
-pub use grammar::{Grammar, NumericDateOrder};
+pub use grammar::{DateOrder, Grammar};
 
 /// What the parser needs besides the text: the current civil time, the week start and the grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,10 +164,29 @@ impl Capture {
                     .map(|t| t.span.start - LINE_PREFIX.len())
                     .collect()
             });
-        let escape: Vec<bool> = starts
+        let mut escape: Vec<bool> = starts
             .iter()
             .map(|at| token_starts.binary_search(at).is_ok())
             .collect();
+        // Capture never makes a tag (R-3.7.15): a `#word` the saved line would read as a tag (a
+        // later `#word`, a `#Name` chip turned back into text) is escaped too, found as the
+        // format finds tags on that line. A tag starts a word (after whitespace), so it is
+        // found at a word's start.
+        let (text, starts) = join_words(&words, &escape);
+        let line = crate::format::ParsedNote::parse(
+            crate::paths::VaultPath::new("capture.md").unwrap_or_else(|_| unreachable!()),
+            format!("{LINE_PREFIX}{text}\n"),
+        );
+        let tag_starts: Vec<usize> = line
+            .tags
+            .iter()
+            .filter_map(|t| t.span.start.checked_sub(LINE_PREFIX.len()))
+            .collect();
+        for (k, at) in starts.iter().enumerate() {
+            if tag_starts.binary_search(at).is_ok() {
+                escape[k] = true;
+            }
+        }
         let (text, _) = join_words(&words, &escape);
         let (title, rest) = match parse_task_line(&format!("{LINE_PREFIX}{text}")) {
             Some(line) => (
@@ -325,12 +344,26 @@ fn overlaps(merged: &[Range<usize>], start: usize, end: usize) -> bool {
     merged.get(i).is_some_and(|r| r.start < end)
 }
 
+/// The length of `raw`'s numeric date written with dots and a closing dot (`3.4.`,
+/// `28.11.2026.`), which keeps that dot as part of the word: it is part of the date (R-3.7.4).
+fn dotted_date_len(raw: &str) -> Option<usize> {
+    let core = raw.trim_end_matches(TRAILING);
+    let rest = &raw[core.len()..];
+    let parts: Vec<&str> = core.split('.').collect();
+    let numeric = (2..=3).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    (numeric && rest.starts_with('.')).then_some(core.len() + 1)
+}
+
 fn tokenize(input: &str, blocked: &[Range<usize>]) -> Vec<Tok> {
     let mut toks = Vec::new();
     let mut start = None;
     let mut push = |s: usize, e: usize| {
         let raw = &input[s..e];
-        let core_end = s + raw.trim_end_matches(TRAILING).len();
+        let core_end =
+            s + dotted_date_len(raw).unwrap_or_else(|| raw.trim_end_matches(TRAILING).len());
         toks.push(Tok {
             start: s,
             core_end,
@@ -654,25 +687,55 @@ impl Parser<'_> {
         Some((i + 1, writable(date)?, time))
     }
 
-    /// `28/11` or `11/28` (by the grammar's order), optionally with a four-digit year. Without a
-    /// year, one part needs two digits, so that fractions like `1/2` stay text (R-3.7.4).
+    /// `28/11`, `11/28` or `28.11.2026`: the parts in the grammar's order ([`DateOrder`]), split
+    /// by one of its separators, a year of four digits. Without a year, `/` needs a two-digit
+    /// part, so that fractions like `1/2` stay text, `.` needs a closing `.` (`3.4.`), so that
+    /// numbers like `3.4` do, and `-` is never a date, so that ranges like `10-12` stay text
+    /// (R-3.7.4).
     fn numeric_date(&self, i: usize) -> Option<DateMatch> {
-        let mut parts = self.word(i)?.split(self.g.numeric_date_separator);
-        let first = parts.next()?;
-        let second = parts.next()?;
-        let year = parts.next();
-        if parts.next().is_some() {
+        let word = self.word(i)?;
+        // A closing `.` is kept in the word by the tokenizer ([`dotted_date_len`]).
+        let (word, closed_dot) = match word.strip_suffix('.') {
+            Some(w) => (w, true),
+            None => (word, false),
+        };
+        let sep = *self
+            .g
+            .numeric_date_separators
+            .iter()
+            .find(|c| word.contains(**c))?;
+        let parts: Vec<&str> = word.split(sep).collect();
+        if closed_dot && sep != '.' {
             return None;
         }
-        let pair = (digits(first, 1, 2)?, digits(second, 1, 2)?);
-        let (day, month) = match self.g.numeric_date_order {
-            NumericDateOrder::DayMonth => pair,
-            NumericDateOrder::MonthDay => (pair.1, pair.0),
-        };
-        let date = match year {
-            Some(year) => date_of(i16::try_from(digits(year, 4, 4)?).ok()?, month, day)?,
-            None if first.len() == 2 || second.len() == 2 => self.next_occurrence(month, day)?,
-            None => return None,
+        let order = self.g.numeric_date_order;
+        let date = match parts[..] {
+            [_, _, _] => {
+                let (d, m, y) = order.positions();
+                date_of(
+                    i16::try_from(digits(parts[y], 4, 4)?).ok()?,
+                    digits(parts[m], 1, 2)?,
+                    digits(parts[d], 1, 2)?,
+                )?
+            }
+            [first, second] => {
+                let pair = (digits(first, 1, 2)?, digits(second, 1, 2)?);
+                let (day, month) = if order.day_first() {
+                    pair
+                } else {
+                    (pair.1, pair.0)
+                };
+                let closed = match sep {
+                    '/' => first.len() == 2 || second.len() == 2,
+                    '.' => closed_dot,
+                    _ => false,
+                };
+                if !closed {
+                    return None;
+                }
+                self.next_occurrence(month, day)?
+            }
+            _ => return None,
         };
         Some((i + 1, date, None))
     }

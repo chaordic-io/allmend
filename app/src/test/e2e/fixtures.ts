@@ -7,9 +7,9 @@
 //   a real folder, passed as the app's argument; external edits are real file writes.
 // - `web-chromium`, `web-webkit`: the production web build (`vite preview`); its core is the WASM
 //   build of vault-core (app/src/core/wasm.ts), the vault kept in the browser's storage (OPFS).
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
 import type { AppDriver } from "./app";
 import { desktopApp, startTauriDriver, webApp } from "./drivers";
@@ -27,11 +27,15 @@ export interface VaultFiles {
    */
   readIfThere(path: string): Promise<string | null>;
   write(path: string, text: string): Promise<void>;
+  /** Writes a file's bytes (given as base64), making its folders: a file an agent or another program puts in the vault. */
+  writeBytes(path: string, base64: string): Promise<void>;
 }
 
 export interface Launched {
   readonly app: AppDriver;
   readonly vault: VaultFiles;
+  /** The errors the page logged to its console so far (web only: WebDriver doesn't read them). */
+  readonly consoleErrors: readonly string[];
 }
 
 export interface LaunchOptions {
@@ -45,7 +49,7 @@ export interface LaunchOptions {
 }
 
 const tauriDriverBinary = process.env["TAURI_DRIVER"] ?? join(appRoot, "..", "target", "tools", "bin", "tauri-driver");
-const appBinary = process.env["E2E_APP"] ?? join(process.env["CARGO_TARGET_DIR"] ?? join(appRoot, "..", "target"), "debug", "vault-app");
+const appBinary = process.env["E2E_APP"] ?? join(process.env["CARGO_TARGET_DIR"] ?? join(appRoot, "..", "target"), "debug", "mimirbase-app");
 
 const fixtureDir = join(here, "vault");
 
@@ -59,6 +63,11 @@ function folderVault(): VaultFiles & { readonly root: string } {
     readIfThere: (path) => Promise.resolve(existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : null),
     write: (path, text) => {
       writeFileSync(join(root, path), text);
+      return Promise.resolve();
+    },
+    writeBytes: (path, base64) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), Buffer.from(base64, "base64"));
       return Promise.resolve();
     },
   };
@@ -114,6 +123,13 @@ async function browserVault(page: Page): Promise<VaultFiles> {
       page.evaluate(
         `(async () => { ${handle(path)} const w = await (await folder.getFileHandle(name, { create: true })).createWritable(); await w.write(${JSON.stringify(text)}); await w.close(); })()`,
       ),
+    writeBytes: (path, base64) =>
+      page.evaluate(
+        `(async () => { const root = await navigator.storage.getDirectory(); let folder = await root.getDirectoryHandle(${JSON.stringify(OPFS_DIR)});` +
+          `const parts = ${JSON.stringify(path)}.split("/"); const name = parts.pop(); for (const p of parts) folder = await folder.getDirectoryHandle(p, { create: true });` +
+          `const bytes = Uint8Array.from(atob(${JSON.stringify(base64)}), (c) => c.charCodeAt(0));` +
+          `const w = await (await folder.getFileHandle(name, { create: true })).createWritable(); await w.write(bytes); await w.close(); })()`,
+      ),
   };
 }
 
@@ -122,6 +138,7 @@ const noVault: VaultFiles = {
   read: () => Promise.reject(new Error("a private window keeps no vault")),
   readIfThere: () => Promise.reject(new Error("a private window keeps no vault")),
   write: () => Promise.reject(new Error("a private window keeps no vault")),
+  writeBytes: () => Promise.reject(new Error("a private window keeps no vault")),
 };
 
 const posixLocale = (tag: string) => `${tag.replace("-", "_")}.UTF-8`;
@@ -149,6 +166,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
     await provide(async (options = {}) => {
       let app: AppDriver;
       let vault: VaultFiles;
+      const consoleErrors: string[] = [];
       if (testInfo.project.name === "desktop") {
         const folder = folderVault();
         vault = folder;
@@ -190,6 +208,9 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
         page.on("pageerror", (error) => {
           throw error;
         });
+        page.on("console", (message) => {
+          if (message.type() === "error") consoleErrors.push(message.text());
+        });
         await page.goto("/");
         if (options.privateWindow === true) {
           vault = noVault;
@@ -201,7 +222,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
       }
       cleanups.push(() => app.close().catch(() => undefined));
       await ready(app, options.privateWindow === true);
-      return { app, vault };
+      return { app, vault, consoleErrors };
     });
     for (const cleanup of cleanups.reverse()) await cleanup();
   },

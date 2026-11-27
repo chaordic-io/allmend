@@ -9,8 +9,10 @@ import type { NotePath, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, demoConflict, PROJECT_PATH, websiteNote } from "../../test/demoData";
 import { okResult, task } from "../../test/fakeCore";
+import { coreParse } from "../../test/coreParse";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { present, renderApp } from "../../test/render";
+import { freshModel } from "./editorFormat";
 import { linkContext, SAVE_DELAY_MS } from "./NoteEditor";
 
 // The demo project is a folder whose note is its index.md (R-3.1.36,
@@ -32,6 +34,10 @@ async function openNote(hash = NOTE_HASH, conflicts = false) {
   );
   const editor = EditorView.findFromDOM(present(host.querySelector<HTMLElement>(".cm-editor")));
   if (editor === null) throw new Error("no editor");
+  // The editor asks the core to parse its text as it opens (R-3.6.49); its answer is in.
+  await waitFor(() => {
+    expect(freshModel(editor.state)).not.toBeNull();
+  });
   return { ...view, core, root: host, editor };
 }
 
@@ -60,6 +66,10 @@ describe("R-3.6.19: the editor's live preview", () => {
 
   it("reveals a line's syntax while the cursor is on it", async () => {
     const { root, editor } = await openNote();
+    // The note's query block has drawn its list (its loading is not part of this test).
+    await waitFor(() => {
+      expect(root.querySelector(".cm-query")?.textContent).toContain("Draft copy");
+    });
     const line = editor.state.doc.line(5);
     act(() => {
       editor.dispatch({ selection: EditorSelection.cursor(line.from + 3) });
@@ -154,7 +164,8 @@ describe("R-3.6.19: the editor's live preview", () => {
 
   it("remembers a query block's status choice for that block in that note and vault (R-3.6.45)", async () => {
     window.localStorage.clear();
-    const query = "project:website due:next7d is:open\nsort: due";
+    // The block's text as the core reports it: its last line break included (R-3.1.9).
+    const query = "project:website due:next7d is:open\nsort: due\n";
     const widget = async (root: ShadowRoot) =>
       waitFor(() => {
         const el = root.querySelector<HTMLElement>(".cm-query");
@@ -281,6 +292,78 @@ describe("R-3.6.20: saving and outside changes", () => {
     expect(editor.state.selection.main.head).toBe(target + inserted.length);
   });
 
+  it("R-3.1.4: edits a CRLF note as LF text and shows the core's CRLF version without adding lines", async () => {
+    const lf = websiteNote().text;
+    const crlf = lf.replace(/\n/g, "\r\n");
+    window.location.hash = NOTE_HASH;
+    const core = createDemoCore();
+    core.data.notes[PROJECT_PATH] = { text: crlf, parsed: coreParse(PROJECT_PATH, crlf), hash: "h-0" };
+    renderApp({ core });
+    const editor = await editorShown();
+    expect(editor.state.doc.toString()).toBe(lf);
+    // The core keeps the file's CRLF on the lines the editor kept or edited (keep_line_endings).
+    const applyOps = core.applyOps.bind(core);
+    core.applyOps = async (vault, ops) => {
+      const result = await applyOps(vault, ops);
+      const write = ops[0];
+      if (write?.kind === "write_note") {
+        const stored = write.text.replace(/\n/g, "\r\n");
+        core.data.notes[PROJECT_PATH] = { text: stored, parsed: coreParse(PROJECT_PATH, stored), hash: "h-crlf" };
+      }
+      return result;
+    };
+    const at = lf.indexOf("Draft copy");
+    act(() => {
+      editor.dispatch({ changes: { from: at, insert: "New " } });
+    });
+    const edited = `${lf.slice(0, at)}New ${lf.slice(at)}`;
+    await waitFor(() => {
+      expect(core.applied).toHaveLength(1);
+    }, { timeout: SAVE_DELAY_MS + 2000 });
+    // The editor sends its LF text; the line endings are the core's to keep.
+    expect(core.applied[0]?.ops[0]).toMatchObject({ kind: "write_note", text: edited });
+    await waitFor(() => {
+      expect(core.data.notes[PROJECT_PATH]?.hash).toBe("h-crlf");
+    });
+    // The re-read CRLF text is the editor's own: nothing changes, no line is added.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(editor.state.doc.toString()).toBe(edited);
+    // An outside CRLF edit comes in as one minimal change, line for line.
+    const outside = `Agent line.\r\n${edited.replace(/\n/g, "\r\n")}`;
+    act(() => {
+      core.editExternally(PROJECT_PATH, { text: outside, parsed: coreParse(PROJECT_PATH, outside) });
+    });
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toBe(`Agent line.\n${edited}`);
+    });
+    expect(core.applied).toHaveLength(1);
+  });
+
+  it("R-3.1.4: decorates a CRLF note only at the editor's own offsets, also before its parse", async () => {
+    // Regression: the CRLF text's offsets were used on the editor's LF text until the re-parse
+    // came, so on line N every hidden marker sat N-1 characters on, hiding the user's text.
+    const crlf = "# A\r\n\r\n## Second\r\n\r\ntext\r\n";
+    window.location.hash = NOTE_HASH;
+    const core = createDemoCore();
+    core.data.notes[PROJECT_PATH] = { text: crlf, parsed: coreParse(PROJECT_PATH, crlf), hash: "h-0" };
+    // The parse of the editor's text never comes, so only what the editor had decorates it.
+    core.parseNote = () => new Promise(() => undefined);
+    renderApp({ core });
+    const editor = await editorShown();
+    const lines = () => [...editor.contentDOM.querySelectorAll(".cm-line")].map((line) => line.textContent);
+    expect(lines()).toContain("## Second");
+    const outside = `Agent.\r\n${crlf}`;
+    act(() => {
+      core.editExternally(PROJECT_PATH, { text: outside, parsed: coreParse(PROJECT_PATH, outside) });
+    });
+    await waitFor(() => {
+      expect(lines()[0]).toBe("Agent.");
+    });
+    expect(lines()).toContain("## Second");
+  });
+
   it("saves pending edits first when the file changes outside", async () => {
     const { editor, core } = await openNote();
     typeAtStart(editor, "Mine ");
@@ -290,6 +373,16 @@ describe("R-3.6.20: saving and outside changes", () => {
 });
 
 type Opened = Awaited<ReturnType<typeof openNote>>;
+
+/** The note's editor once it is shown, whether or not the core has parsed its text yet. */
+function editorShown(): Promise<EditorView> {
+  return waitFor(() => {
+    const el = document.querySelector<HTMLElement>(".note__editor")?.shadowRoot?.querySelector<HTMLElement>(".cm-editor");
+    const view = el === null || el === undefined ? null : EditorView.findFromDOM(el);
+    if (view === null) throw new Error("editor not ready");
+    return view;
+  });
+}
 
 function typeAtStart(editor: Opened["editor"], text: string) {
   act(() => {
@@ -552,7 +645,7 @@ describe("R-3.6.21: [[ autocomplete", () => {
 
   it("R-3.2.22: offers only the notes of this note's vault, where the link resolves", async () => {
     const { editor, core, root } = await openNote();
-    core.data.vaults = [...core.data.vaults, { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" } }];
+    core.data.vaults = [...core.data.vaults, { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday" }];
     core.data.search = [
       { kind: "notes", vault: "v-personal" as VaultId, path: "Meeting agenda.md" as NotePath, label: "Meeting agenda", insert: "Meeting agenda" },
       { kind: "notes", vault: "v-team" as VaultId, path: "Meeting notes.md" as NotePath, label: "Meeting notes", insert: "Meeting notes" },

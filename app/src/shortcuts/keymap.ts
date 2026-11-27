@@ -13,6 +13,9 @@ export interface Chord {
 export const SHORTCUTS = {
   commandPalette: { key: "k", mod: true },
   quickCapture: { key: "q", mod: false },
+  /** The sidebar's tabs (R-3.6.1). */
+  tasksTab: { key: "1", mod: true },
+  notesTab: { key: "2", mod: true },
 } as const satisfies Record<string, Chord>;
 
 export type ShortcutAction = keyof typeof SHORTCUTS;
@@ -44,12 +47,13 @@ export function detectPlatform(nav: {
   return apple.test(nav.userAgent ?? "") ? "mac" : "other";
 }
 
-/** The pressed letter, also on layouts where `key` isn't Latin (falls back to the physical key). */
+/** The pressed letter or digit, also on layouts where `key` isn't Latin or a digit needs Shift
+ * (French AZERTY's `&` on the 1 key): it falls back to the physical key. */
 function letter(input: KeyInput): string {
   const key = input.key.toLowerCase();
   if (/^[a-z0-9]$/.test(key)) return key;
-  const physical = /^Key([A-Z])$/.exec(input.code);
-  return physical?.[1]?.toLowerCase() ?? key;
+  const physical = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(input.code);
+  return (physical?.[1] ?? physical?.[2])?.toLowerCase() ?? key;
 }
 
 export function matchShortcut(input: KeyInput, platform: Platform): ShortcutAction | null {

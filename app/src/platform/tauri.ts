@@ -4,8 +4,21 @@ import { toCoreError } from "../core/errors";
 import { reportIfInternal } from "../core/reporting";
 import { decodeAppInfo, type PlatformApi } from "./api";
 
+/**
+ * The shell's answer to `fetch_remote_image` (app/src-tauri/src/remote.rs): the media type, a
+ * line feed, then the image's bytes; as a blob of that type.
+ */
+export function remoteImageBlob(body: ArrayBuffer): Blob {
+  const bytes = new Uint8Array(body);
+  const end = bytes.indexOf(0x0a);
+  if (end <= 0) throw new TypeError("fetch_remote_image: no media type");
+  const type = new TextDecoder().decode(bytes.subarray(0, end));
+  if (!type.startsWith("image/")) throw new TypeError("fetch_remote_image: not an image type");
+  return new Blob([bytes.slice(end + 1)], { type });
+}
+
 /** Shell commands and events (app/src-tauri/src/commands.rs, lib.rs). */
-export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file" } as const;
+export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file", loadRemoteImage: "fetch_remote_image" } as const;
 export const QUICK_CAPTURE_EVENT = "shell://quick-capture";
 
 export function createTauriPlatform(): PlatformApi {
@@ -32,6 +45,22 @@ export function createTauriPlatform(): PlatformApi {
           },
           raw,
           "openFile",
+        );
+        throw toCoreError(raw);
+      }
+    },
+    loadRemoteImage: async (url) => {
+      try {
+        return remoteImageBlob(await invoke<ArrayBuffer>(SHELL_COMMANDS.loadRemoteImage, { url }));
+      } catch (raw: unknown) {
+        // A server that can't be reached or answers with no image is expected; only a failure
+        // of the shell itself (`internal`) is a bug, reported as one (R-3.6.35).
+        reportIfInternal(
+          (error, operation) => {
+            platform.reportError(error, operation);
+          },
+          raw,
+          "loadRemoteImage",
         );
         throw toCoreError(raw);
       }

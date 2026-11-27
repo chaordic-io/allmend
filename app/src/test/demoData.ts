@@ -98,7 +98,7 @@ export function demoTasks() {
       recurrence: { rule: "3m", repeat: { kind: "interval", n: 3, unit: "month" }, from_completion: false, next: addDays(today, 100) },
     }),
     // Done tasks, shown with the "Done" and "All" toggles (R-3.6.45).
-    row("Send the newsletter", { due: addDays(today, -1), status: "done", done: today }),
+    row("Send the newsletter", { due: addDays(today, -1), status: "done", done: today, done_time: "17:52" }),
     row("Order business cards", { due: addDays(today, 2), status: "cancelled", cancelled: addDays(today, -1) }),
   ].map((r) => ({ ...r, group: "due" as const }));
   return { today: todayRows, inbox: inboxRows, upcoming: upcomingRows };
@@ -150,10 +150,10 @@ export function createDemoCore(options: { readonly conflicts?: boolean } = {}): 
       inbox: tasks.inbox,
       upcoming: tasks.upcoming,
       "project:website": [...(tasks.today[0] === undefined ? [] : [{ ...tasks.today[0], group: null }]), ...queryRows],
-      "project:website due:next7d is:open\nsort: due": queryRows,
+      "project:website due:next7d is:open\nsort: due\n": queryRows,
     },
     // As the core answers: the built-in views' and the query block's `sort:` lines (vault/templates.rs).
-    sorts: { today: ["priority", "due"], upcoming: ["due", "priority"], "project:website due:next7d is:open\nsort: due": ["due"] },
+    sorts: { today: ["priority", "due"], upcoming: ["due", "priority"], "project:website due:next7d is:open\nsort: due\n": ["due"] },
     // What the core gives each list's "Add task" row (Today: due today; a project: its key).
     defaults: { today: { due: localDate(new Date()) }, "project:website": { project: "website" } },
     projects: [

@@ -24,6 +24,7 @@ macro_rules! serde_as_text {
 }
 
 pub mod capture;
+mod diff;
 pub mod format;
 pub mod history;
 pub mod ids;

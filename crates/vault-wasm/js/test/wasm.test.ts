@@ -43,12 +43,12 @@ async function fresh(storage = new MemoryStorage()) {
 describe("vault-wasm in Node", () => {
   it("creates a vault in the storage and opens it again (R-3.12.1)", async () => {
     const { vault, storage } = await fresh();
-    expect(vault.summary()).toEqual({ id: "v1", name: "Web", location: { kind: "browser" } });
+    expect(vault.summary()).toEqual({ id: "v1", name: "Web", location: { kind: "browser" }, week_start: "monday" });
     expect(vault.hasPending()).toBe(true);
     const report = await vault.flush();
     expect(report.conflicts).toEqual([]);
-    expect(storage.files.has(".vault/config.toml")).toBe(true);
-    expect(storage.files.has(".vault/local/history/log.jsonl")).toBe(true);
+    expect(storage.files.has(".mimirbase/config.toml")).toBe(true);
+    expect(storage.files.has(".mimirbase/local/history/log.jsonl")).toBe(true);
     const again = (await wasm.openVault("v1", storage, undefined)) as WebVault;
     expect(again.listNotes()).toEqual(vault.listNotes());
     await expect(wasm.openVault("v2", new MemoryStorage(), null)).rejects.toMatchObject({ code: "notFound" });
@@ -87,6 +87,20 @@ describe("vault-wasm in Node", () => {
     expect(missing).toMatchObject({ code: "notFound" });
   });
 
+  it("keeps a CRLF note's line endings when the editor saves LF text (R-3.1.4, R-3.6.20)", async () => {
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    await storage.write("Plan.md", new TextEncoder().encode("# Plan\r\n\r\n- [ ] Draft\r\n- [ ] Send\r\n"));
+    await client.refresh();
+    const plan = vault.readNote("Plan.md") as { hash: string };
+    // What the editor sends: its own LF text, one line edited and one added.
+    await client.write((v) =>
+      v.applyOps([{ kind: "write_note", vault: "v1", path: "Plan.md", expected: plan.hash, text: "# Plan\n\n- [ ] Draft the copy\n- [ ] Send\nNew line\n" }]),
+    );
+    // The added line takes the note's ending, CRLF (R-3.1.4 as changed on 2026-11-27; LF before).
+    expect(text(storage.files.get("Plan.md")?.data)).toBe("# Plan\r\n\r\n- [ ] Draft the copy\r\n- [ ] Send\r\nNew line\r\n");
+  });
+
   it("never overwrites a note changed outside the tab (R-3.12.2, R-3.12.3)", async () => {
     const { vault, storage, client } = await fresh();
     await client.flush();
@@ -107,6 +121,44 @@ describe("vault-wasm in Node", () => {
     expect((await client.refresh()).changed).toEqual([]);
   });
 
+  it("makes empty folders in the storage and takes in others' (R-3.10.15)", async () => {
+    // "New folder" makes a real, empty folder (product owner, 2026-11-27).
+    const { vault, storage, client } = await fresh();
+    const made = await client.write((v) => v.applyOps([{ kind: "create_folder", path: "Ideas/Later" }]));
+    expect(made.result).toMatchObject({ created: "Ideas/Later", changes: [] });
+    expect(await storage.emptyFolders()).toEqual(["Ideas", "Ideas/Later"]);
+    const tree = vault.listFolders(undefined) as { path: string; folders: string[] }[];
+    expect(tree.find((f) => f.path === "Ideas")?.folders).toEqual(["Ideas/Later"]);
+    const again = (await wasm.openVault("v1", storage, undefined)) as WebVault;
+    expect((again.listFolders(undefined) as { path: string }[]).map((f) => f.path)).toContain("Ideas/Later");
+    // Made and removed in another tab: a refresh takes both in.
+    await storage.createFolder("Elsewhere");
+    await storage.removeFolder("Ideas/Later");
+    const refreshed = await client.refresh();
+    expect(refreshed).toEqual({ changed: [], foldersChanged: true });
+    const paths = (vault.listFolders(undefined) as { path: string }[]).map((f) => f.path);
+    expect(paths).toContain("Elsewhere");
+    expect(paths).not.toContain("Ideas/Later");
+    expect((await client.refresh()).foldersChanged).toBe(false);
+    // Deleting it removes it from the storage too.
+    await client.write((v) => v.applyOps([{ kind: "delete_folder", path: "Elsewhere" }]));
+    expect(await storage.emptyFolders()).toEqual(["Ideas"]);
+  });
+
+  it("reads numeric dates in the date order given (R-3.7.12)", async () => {
+    const { vault, client } = await fresh();
+    const due = (order?: string | null) => (vault.capturePreview("Pay rent 03/04/2027", [], "en-US", order as never) as { due: string }).due;
+    expect(due()).toBe("2027-03-04");
+    expect(due(null)).toBe("2027-03-04");
+    expect(due("dmy")).toBe("2027-04-03");
+    expect(thrown(() => vault.capturePreview("x", [], "en-US", "ydm" as never))).toMatchObject({ code: "invalid" });
+    const saved = await client.write((v) =>
+      v.capture({ vault: "v1", text: "Pay rent 3.4.2027", ignored: [], locale: "en-US", date_order: "dmy" }),
+    );
+    const task = vault.getTask((saved.result as { task: unknown }).task) as { task: { due: string } };
+    expect(task.task.due).toBe("2027-04-03");
+  });
+
   it("previews and saves captures, searches and lists (R-3.12.5)", async () => {
     const { vault, storage, client } = await fresh();
     const preview = vault.capturePreview("Call Bob tomorrow p1", [], "en-GB") as { title: string; chips: { field: string }[] };
@@ -115,7 +167,7 @@ describe("vault-wasm in Node", () => {
     const saved = await client.write((v) => v.capture({ vault: "v1", text: "Call Bob tomorrow p1", ignored: [], locale: "en-GB" }));
     expect(saved.result).toMatchObject({ task: { vault: "v1", path: "Inbox.md" } });
     expect((vault.search("call", ["tasks"]) as unknown[]).length).toBe(1);
-    // `vault init` writes Today, Upcoming and By project (R-3.3.3; was 2 before
+    // `mimirbase init` writes Today, Upcoming and By project (R-3.3.3; was 2 before
     // docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md).
     expect((vault.listViews() as { title: string }[]).map((v) => v.title).sort()).toEqual(["By project", "Today", "Upcoming"]);
     expect(vault.listProjects()).toEqual([]);
@@ -173,7 +225,9 @@ describe("vault-wasm in Node", () => {
     expect(thrown(() => vault.queryTasks(project, "sideways"))).toMatchObject({ code: "invalid" });
     expect(thrown(() => vault.listFolders("../x"))).toMatchObject({ code: "invalid" });
     const folders = vault.listFolders(null) as { path: string; folders: string[] }[];
-    expect(folders.map((f) => f.path)).toEqual(["", "notes"]);
+    // The projects folder is in the tree (product owner, 2026-11-27: "Project folders should be
+    // first class notes in our new notes navigation tab."; R-3.10.14).
+    expect(folders.map((f) => f.path)).toEqual(["", "notes", "projects", "projects/Web"]);
     expect((vault.listFolders("projects/Web") as { notes: { path: string }[] }[])[0]?.notes.map((n) => n.path)).toEqual(["projects/Web/index.md"]);
     expect(vault.listProjects()).toMatchObject([{ key: "web", folder: "projects/Web", index: "projects/Web/index.md" }]);
     const preview = vault.capturePreview("Fix bug #web", [], "en-GB") as { project: { key: string; exists: boolean } };
@@ -290,5 +344,52 @@ describe("the bytes a flush writes", () => {
       failed: [{ vault: "b", error: failing.error }],
     });
     expect(wasm.mergeTaskResults([{ vault: "b", result: failing }])).toMatchObject({ ok: false });
+  });
+  it("parses unsaved text as readNote does (R-3.6.49)", async () => {
+    const { vault } = await fresh();
+    const inbox = vault.readNote("Inbox.md") as { text: string; parsed: unknown };
+    expect(wasm.parseNote("Inbox.md", inbox.text)).toEqual(inbox.parsed);
+    const parsed = wasm.parseNote("a.md", "**b** `c`\n") as { inline_styles: { kind: string }[] };
+    expect(parsed.inline_styles.map((s) => s.kind)).toEqual(["strong", "code"]);
+    expect(thrown(() => wasm.parseNote("../a.md", ""))).toMatchObject({ code: "invalid" });
+  });
+  it("gives the capture grammar's numeric date order, the one capture reads without date_order (R-3.7.12)", async () => {
+    const { vault } = await fresh();
+    expect(wasm.captureDateOrder("en-GB")).toBe("dmy");
+    expect(wasm.captureDateOrder("en-US")).toBe("mdy");
+    expect(thrown(() => wasm.captureDateOrder("sv"))).toMatchObject({ code: "invalid" });
+    for (const locale of ["en-GB", "en-US"]) {
+      const due = (order: string | null) => (vault.capturePreview("Pay rent 03/04/2027", [], locale, order as never) as { due: string }).due;
+      expect(due(wasm.captureDateOrder(locale) as string)).toEqual(due(null));
+    }
+  });
+
+  // R-3.6.49: the editor re-parses on every edit, so the core's parse of a large note (2,000
+  // lines of headings, tasks with tokens, links, tags and styles), with its crossing into
+  // JavaScript, fits in one frame (16 ms). Measured on the release WASM build this test drives
+  // (`make wasm`: the wasm-release profile, as shipped). Not flaky: after a warm-up, the median of
+  // 15 runs is compared, so one slow run (a GC pause, a busy CI machine) does not decide it, and
+  // the note takes about 9 ms here (opt-level 3, Cargo.toml `wasm-release`), well under the bound.
+  it("parses a 2,000-line note within one frame (R-3.6.49)", () => {
+    const lines: string[] = [];
+    for (let i = 0; lines.length < 2000; i += 1) {
+      if (i % 25 === 0) lines.push(`## Section ${String(i)}`, "");
+      lines.push(`- [ ] Task ${String(i)} with **bold** and [[Note ${String(i % 40)}]] #tag${String(i % 9)} @due(2026-12-${String((i % 28) + 1).padStart(2, "0")}) @p(${String((i % 4) + 1)})`);
+      lines.push(`  - plain item with *emphasis*, \`code\` and a [link](https://example.com/${String(i)})`);
+      if (i % 10 === 0) lines.push("> a quote with ~~struck~~ text", "");
+    }
+    const text = `# Big note\n\n${lines.join("\n")}\n`;
+    const parse = () => wasm.parseNote("Big.md", text) as { tasks: unknown[] };
+    for (let i = 0; i < 3; i += 1) parse();
+    const times: number[] = [];
+    for (let i = 0; i < 15; i += 1) {
+      const started = performance.now();
+      const parsed = parse();
+      times.push(performance.now() - started);
+      expect(parsed.tasks.length).toBeGreaterThan(600);
+    }
+    times.sort((a, b) => a - b);
+    const median = times[7] ?? Infinity;
+    expect(median, `median ${median.toFixed(2)} ms of ${times.map((t) => t.toFixed(1)).join(", ")}`).toBeLessThan(16);
   });
 });

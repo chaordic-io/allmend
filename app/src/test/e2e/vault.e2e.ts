@@ -1,5 +1,5 @@
 // Journeys through the real core: they read and write the fixture vault's files.
-import { MOD, openNoteAtEnd, type AppDriver } from "./app";
+import { MOD, openNoteAtEnd, showNotes, type AppDriver } from "./app";
 import { expect, needsCoreApi, test } from "./fixtures";
 
 test("R-3.6.4, R-3.6.15: capture a recurring task, see it in Today, complete it, undo", async ({ launch }) => {
@@ -89,11 +89,15 @@ test("R-3.6.30: Upcoming starts with the overdue tasks under Overdue; By project
 
 test("R-3.6.41, R-3.6.42: make a folder and a note in the tree, move the note, rename the folder; links follow", async ({ launch }) => {
   const { app, vault } = await launch();
+  await showNotes(app);
   await app.click({ role: "button", name: "New note or folder" });
   await app.click({ role: "menuitem", name: "New folder" });
   await app.type({ role: "textbox", name: "Name" }, "Work");
   await app.press("Enter");
-  await expect.poll(() => vault.readIfThere("Work/index.md")).toContain("Work");
+  // A new folder is a real, empty folder now, with no `index.md` (R-3.10.15; it used to write
+  // `Work/index.md`): the tree shows it, open.
+  await app.waitFor({ role: "treeitem", name: "Work" });
+  expect(await vault.readIfThere("Work/index.md")).toBeNull();
   // Shift+F10 opens the focused row's menu.
   await app.click({ role: "treeitem", name: "Work" });
   await app.press("Shift+F10");
@@ -170,14 +174,12 @@ test("R-3.6.17: edit a task's due date and priority in the detail panel; the fil
   await app.hover({ role: "checkbox", name: "Complete “Renew passport”" });
   await app.click({ role: "button", name: "Details of “Renew passport”" });
   await app.waitFor({ role: "complementary", name: "Renew passport" });
-  // The date field takes the date typed as the platform's field does; set it through the page.
-  await app.evaluate(`
-    const field = document.querySelector('aside input[type=date]');
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-    set.call(field, '2027-02-01');
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;`);
+  // The app's own date field (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md): typed as a user does, ISO
+  // whatever the language's order, saved when the field is left.
+  await app.click({ role: "textbox", name: "Due date" });
+  await app.press(`${MOD}+a`);
+  await app.type({ role: "textbox", name: "Due date" }, "2027-02-01");
+  await app.press("Tab");
   await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Renew passport .*@due\(2027-02-01\)/m);
   await app.click({ role: "button", name: "Priority of “Renew passport”" });
   await app.click({ role: "menuitemradio", name: "Priority 2" });

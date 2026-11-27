@@ -187,7 +187,7 @@ impl Session {
 
     /// Adds a file ([`Session::add_attachment`]) and appends its link to `note` as a line of
     /// its own, under `heading` when given (R-3.1.57: a missing note or heading is created), as
-    /// `actor`: what the CLI's `vault attach` and MCP's `add_attachment` do (R-3.3.49, R-3.3.68).
+    /// `actor`: what the CLI's `mimirbase attach` and MCP's `add_attachment` do (R-3.3.49, R-3.3.68).
     /// A note path that cannot be written is refused before the file is added.
     ///
     /// # Errors
@@ -234,11 +234,11 @@ impl Session {
     /// The bytes of a vault file that is not a note (R-3.10.11).
     ///
     /// # Errors
-    /// `invalid` for a note or a path under `.vault/`; `notFound`; storage errors.
+    /// `invalid` for a note or a path under `.mimirbase/`; `notFound`; storage errors.
     pub fn read_file(&self, path: &VaultPath) -> Result<Vec<u8>, ApiError> {
         if !is_attachment(path) {
             return Err(ApiError::invalid(format!(
-                "`{path}` is a note or under `.vault/`; only other files are read as bytes"
+                "`{path}` is a note or under `.mimirbase/`; only other files are read as bytes"
             )));
         }
         self.vault
@@ -246,7 +246,7 @@ impl Session {
             .ok_or_else(|| ApiError::not_found(format!("no file `{path}`")))
     }
 
-    /// The files in the vault that are not notes (outside `.vault/`), in path order, each with
+    /// The files in the vault that are not notes (outside `.mimirbase/`), in path order, each with
     /// its size and the notes linking to it (R-3.10.11); with `note`, only the files that note
     /// links to.
     ///
@@ -504,16 +504,16 @@ mod tests {
         );
         assert_eq!(s.read_file(&vp("Note.md")).unwrap_err().code, "invalid");
         assert_eq!(
-            s.read_file(&vp(".vault/config.toml")).unwrap_err().code,
+            s.read_file(&vp(".mimirbase/config.toml")).unwrap_err().code,
             "invalid"
         );
-        assert!(fs.exists(&vp(".vault/config.toml")).unwrap());
+        assert!(fs.exists(&vp(".mimirbase/config.toml")).unwrap());
     }
 
     #[test]
     fn r_3_10_11_lists_files_with_the_notes_linking_to_them() {
         // R-3.10.11, R-3.1.59: embeds, wiki links and markdown links, through the one resolver;
-        // a note wins over a file for the same target; `.vault/` is left out.
+        // a note wins over a file for the same target; `.mimirbase/` is left out.
         let (mut s, fs) = session(&[]);
         fs.write_atomic(&vp("attachments/a.png"), b"aa").unwrap();
         fs.write_atomic(&vp("docs/b.pdf"), b"bbb").unwrap();
@@ -639,7 +639,7 @@ mod tests {
     #[test]
     fn r_3_10_11_sizes_come_from_the_storage_without_reading_files() {
         // R-3.10.11, R-3.10.10: listing sizes and the same-bytes check on an add ask the storage
-        // for sizes, so a storage without stamps (the web mirror, vaultd's store) never copies
+        // for sizes, so a storage without stamps (the web mirror, mimirbased's store) never copies
         // every file to list them or to add one.
         let fs = Arc::new(crate::vault::TestFs::default());
         let mut s = session_on(fs.clone(), VaultConfig::new("Personal", "UTC"));
@@ -668,6 +668,67 @@ mod tests {
             .unwrap();
         assert_eq!(again.path, vp("attachments/f5.bin"));
         assert_eq!(fs.reads_under("attachments"), before + 2);
+    }
+
+    #[test]
+    fn r_3_6_36_every_embed_form_names_its_file() {
+        // R-3.6.36, R-3.1.23, R-3.1.24, R-3.2.22, R-3.1.59: what the editor's embeds resolve,
+        // with the files put there by hand (outside the app) and reported by the watcher.
+        let note = "notes/sub/Trip.md";
+        let body = "# Trip\n\n![[attachments/x.png]]\n![[x.png]]\n![[x.png|a map]]\n\
+                    ![alt](../../attachments/x.png)\n![alt](../../images/y.png)\n![[my pic.png]]\n\
+                    ![alt](../../attachments/my%20pic.png)\n![alt](<../../attachments/my pic.png>)\n\
+                    ![alt](/attachments/x.png)\n";
+        let (mut s, fs) = session(&[(note, body)]);
+        let resolved = |s: &Session| -> Vec<Option<String>> {
+            let parsed = s.read_note(&vp(note)).unwrap().parsed;
+            parsed
+                .links
+                .iter()
+                .map(|l| {
+                    let r = LinkRef {
+                        kind: l.kind,
+                        syntax: l.syntax,
+                        target: l.target.clone(),
+                    };
+                    match s.resolve_link(&vp(note), &r) {
+                        Some(LinkTarget::File(p)) => Some(p.as_str().to_owned()),
+                        _ => None,
+                    }
+                })
+                .collect()
+        };
+        // Before the files exist, nothing resolves.
+        assert!(resolved(&s).iter().all(Option::is_none));
+        let files = [
+            "attachments/x.png",
+            "images/y.png",
+            "attachments/my pic.png",
+        ];
+        for f in files {
+            fs.write_atomic(&vp(f), b"png").unwrap();
+        }
+        s.file_changed(&files.map(vp)).unwrap();
+        let x = Some("attachments/x.png".to_owned());
+        let pic = Some("attachments/my pic.png".to_owned());
+        assert_eq!(
+            resolved(&s),
+            [
+                x.clone(),
+                x.clone(),
+                x.clone(),
+                x.clone(),
+                Some("images/y.png".to_owned()),
+                pic.clone(),
+                pic.clone(),
+                pic,
+                x
+            ]
+        );
+        // The `|` text of an embed is its alt text, not part of its target.
+        let parsed = s.read_note(&vp(note)).unwrap().parsed;
+        assert_eq!(parsed.links[2].target, "x.png");
+        assert_eq!(parsed.links[2].text.as_deref(), Some("a map"));
     }
 
     proptest! {

@@ -22,6 +22,8 @@ app/coverage/
 .claude/settings.local.json
 .env
 .env.*
+# the self-hosting template is documentation, not a local file (deploy/README.md)
+!deploy/.env.example
 *.local.json
 
 # editors and operating systems

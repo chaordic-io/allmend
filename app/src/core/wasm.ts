@@ -25,6 +25,10 @@ export interface WasmModule {
   createClient(vault: WebVaultLike, walId: string): ClientLike;
   /** The core's rules for combining open vaults (vault_core::session::merge, as on desktop). */
   merge: CoreMerge;
+  /** vault-wasm's `parseNote` (R-3.6.49): needs no vault. */
+  parseNote(path: string, text: string): unknown;
+  /** vault-wasm's `captureDateOrder` (R-3.7.12): needs no vault. */
+  captureDateOrder(locale: string): unknown;
 }
 
 /** vault-wasm's `mergeTaskResults`, `mergeAssignees` and `mergeHistory`. */
@@ -53,7 +57,8 @@ export interface WebVaultLike {
   listAttachments(note: string | null): unknown;
   search(text: string, kinds: unknown): unknown;
   history(filter: unknown): unknown;
-  capturePreview(text: string, ignored: unknown, locale: string): unknown;
+  /** `dateOrder`: `"dmy"`, `"mdy"`, `"ymd"` or null for the locale's order (R-3.7.12). */
+  capturePreview(text: string, ignored: unknown, locale: string, dateOrder?: string | null): unknown;
   applyOps(ops: unknown): unknown;
   undo(change: string): unknown;
   capture(request: unknown): unknown;
@@ -69,7 +74,8 @@ export interface WebVaultLike {
 export interface ClientLike {
   read<T>(f: (v: WebVaultLike) => T): Promise<T>;
   write<T>(f: (v: WebVaultLike) => T): Promise<{ result: T; conflicts: readonly string[] }>;
-  refresh(): Promise<{ changed: string[] }>;
+  /** `foldersChanged`: empty folders were made or removed outside the tab (R-3.10.15). */
+  refresh(): Promise<{ changed: string[]; foldersChanged: boolean }>;
   /** Replays a flush that didn't complete: the notes replayed, with any conflicts. */
   recover(): Promise<unknown>;
 }
@@ -87,6 +93,8 @@ async function loadModule(): Promise<WasmModule> {
       assignees: (lists) => glue.mergeAssignees(lists) as string[],
       history: (lists, limit) => glue.mergeHistory(lists, limit) as unknown[],
     },
+    parseNote: (path, text) => glue.parseNote(path, text) as unknown,
+    captureDateOrder: (locale) => glue.captureDateOrder(locale) as unknown,
   };
 }
 
@@ -97,7 +105,7 @@ interface Open {
   readonly walId: string;
 }
 
-/** A new vault's timezone: UTC, as `vault init` writes it; what the app shows follows the device's zone (R-3.6.32). */
+/** A new vault's timezone: UTC, as `mimirbase init` writes it; what the app shows follows the device's zone (R-3.6.32). */
 const NEW_VAULT_TIMEZONE = "UTC";
 
 /** The device's time zone, as the browser has it now. */
@@ -174,7 +182,11 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     const outcomes = await Promise.allSettled(
       [...open.values()].map(async (vault) => {
         try {
-          changed(vault, (await vault.client.refresh()).changed);
+          const outside = await vault.client.refresh();
+          changed(vault, outside.changed);
+          // Folders made or removed in another tab change no note, but the notes tree lists them
+          // (R-3.10.15): a change with no paths has every view re-list.
+          if (outside.foldersChanged && outside.changed.length === 0) emit({ kind: "vaultChanged", vault: vault.summary.id, paths: [] });
         } catch (error) {
           changed(vault, conflictsOf(error));
           throw error;
@@ -259,6 +271,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     listViews: (scope) => call(() => all(scope, (v) => v.listViews())),
     listAssignees: (scope) => call(async () => (await wasm()).merge.assignees(await each<readonly string[]>(scope, (v) => v.listAssignees()))),
     readNote: (vault, path) => call(() => read(get(vault), (v) => v.readNote(path))),
+    parseNote: (path, text) => call(async () => (await wasm()).parseNote(path, text) as never),
     backlinks: (vault, path) => call(() => read(get(vault), (v) => v.backlinks(path))),
     resolveLink: (vault, from, link) => call(() => read(get(vault), (v) => v.resolveLink(from, link))),
     addAttachment: (vault, note, fileName, bytes) => call(() => write(get(vault), (v) => v.addAttachment(note, fileName, bytes))),
@@ -267,13 +280,14 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     search: (scope, text, kinds) => call(() => all(scope, (v) => v.search(text, kinds))),
     applyOps: (vault, ops) => call(() => write(get(vault), (v) => v.applyOps(ops))),
     undo: (vault, change) => call(() => write(get(vault), (v) => v.undo(change))),
-    capturePreview: (text, ignored, locale, vault) =>
+    capturePreview: (text, ignored, locale, vault, dateOrder) =>
       call(() => {
         // The vault whose projects a `#Name` matches (R-3.7.15); else the first open one.
         const first = vault === undefined ? open.values().next().value : get(vault);
         if (first === undefined) throw new CoreError("unavailable", "no vault is open");
-        return read(first, (v) => v.capturePreview(text, ignored, locale));
+        return read(first, (v) => v.capturePreview(text, ignored, locale, dateOrder ?? null));
       }),
+    captureDateOrder: (locale) => call(async () => (await wasm()).captureDateOrder(locale) as never),
     capture: (request) => call(() => write(get(request.vault), (v) => v.capture(request))),
     listFolders: (vault, root) => call(() => read(get(vault), (v) => v.listFolders(root ?? null))),
     history: (scope, filter) =>

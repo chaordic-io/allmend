@@ -8,9 +8,12 @@ export function Dialog({
   labelledBy,
   onClose,
   className,
+  initialFocus,
   children,
 }: {
   readonly labelledBy: string;
+  /** What takes focus on open (a selector); the first field or button otherwise. */
+  readonly initialFocus?: string;
   readonly onClose: () => void;
   readonly className?: string;
   readonly children: ReactNode;
@@ -19,11 +22,15 @@ export function Dialog({
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const first = panel.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled), [tabindex]");
+    const first =
+      (initialFocus === undefined ? null : panel.current?.querySelector<HTMLElement>(initialFocus)) ??
+      panel.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled), [tabindex]");
     first?.focus();
     return () => {
       previous?.focus();
     };
+    // Only on open: what has focus then is where it returns.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- initialFocus is read once, on open
   }, []);
 
   const onKeyDown = (event: React.KeyboardEvent) => {

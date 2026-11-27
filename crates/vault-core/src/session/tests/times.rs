@@ -27,6 +27,7 @@ fn capture(s: &mut Session, text: &str) {
             text: text.into(),
             ignored: vec![],
             locale: "en-GB".into(),
+            date_order: None,
             defaults: None,
         },
         &APP,
@@ -260,5 +261,112 @@ fn r_3_1_62_update_task_stores_new_local_times_and_keeps_given_back_ones() {
             "Pay @start(2026-11-26T08:00Z) @remind(2026-11-27T09:00) @remind(2026-11-28T03:30Z)"
         ),
         "{text}"
+    );
+}
+
+#[test]
+fn r_3_1_46_completing_and_cancelling_stamp_the_instant_in_utc_shown_in_local_time() {
+    // R-3.1.46, R-3.1.62: completed at 17:52 in Berlin (16:52Z): written in UTC, read back as
+    // the viewer's day and clock; reopening removes it; a date-only value stays valid.
+    let file = "# Inbox\n\n- [ ] Pay @id(t-a1)\n- [ ] Call @id(t-b2)\n- [x] Old @done(2026-11-20) @id(t-c3)\n";
+    let mut s = in_zone(
+        &[("Inbox.md", file)],
+        DateTime::constant(2026, 11, 27, 17, 52, 41, 0),
+        "Europe/Berlin",
+    );
+    s.apply_ops(
+        &[Op::Complete {
+            task: at("Inbox.md", 3),
+        }],
+        &APP,
+    )
+    .unwrap();
+    s.apply_ops(
+        &[Op::Cancel {
+            task: at("Inbox.md", 4),
+        }],
+        &APP,
+    )
+    .unwrap();
+    let text = inbox(&s);
+    assert!(
+        text.contains("- [x] Pay @done(2026-11-27T16:52Z) @id(t-a1)\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("- [-] Call @cancelled(2026-11-27T16:52Z) @id(t-b2)\n"),
+        "{text}"
+    );
+    let done = rows(&s, "is:done\nsort: completed");
+    let shown: Vec<_> = done
+        .iter()
+        .map(|r| (r.title.as_str(), r.done, r.done_time.as_deref()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Pay", Some(date(2026, 11, 27)), Some("17:52")),
+            ("Old", Some(date(2026, 11, 20)), None),
+        ]
+    );
+    let cancelled = rows(&s, "is:cancelled");
+    assert_eq!(cancelled[0].cancelled_time.as_deref(), Some("17:52"));
+    s.apply_ops(
+        &[Op::Reopen {
+            task: at("Inbox.md", 3),
+        }],
+        &APP,
+    )
+    .unwrap();
+    assert!(inbox(&s).contains("- [ ] Pay @id(t-a1)\n"));
+}
+
+#[test]
+fn r_3_2_25_done_lists_order_by_the_instant_newest_first_grouped_by_the_local_day() {
+    // 23:30Z on the 26th is the 27th in Berlin: it heads that day, after nothing later that
+    // day; a date-only completion on the 27th comes after the day's timed ones (R-3.4.5).
+    let file = "# Inbox\n\n- [x] A @done(2026-11-27T08:00Z) @id(t-a1)\n- [x] B @done(2026-11-27) @id(t-b2)\n- [x] C @done(2026-11-26T23:30Z) @id(t-c3)\n- [x] D @done(2026-11-27T10:15Z) @id(t-d4)\n- [x] E @done(2026-11-26T12:00Z) @id(t-e5)\n";
+    let s = in_zone(
+        &[("Inbox.md", file)],
+        DateTime::constant(2026, 11, 28, 9, 0, 0, 0),
+        "Europe/Berlin",
+    );
+    let ordered = |q: &str| {
+        rows(&s, q)
+            .iter()
+            .map(|r| r.title.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ordered("is:done\nsort: completed"),
+        ["D", "A", "C", "B", "E"]
+    );
+    let grouped = rows(&s, "is:done\ngroup: done\nsort: completed");
+    let days: Vec<_> = grouped.iter().map(|r| (r.title.as_str(), r.done)).collect();
+    assert_eq!(
+        days,
+        [
+            ("D", Some(date(2026, 11, 27))),
+            ("A", Some(date(2026, 11, 27))),
+            ("C", Some(date(2026, 11, 27))),
+            ("B", Some(date(2026, 11, 27))),
+            ("E", Some(date(2026, 11, 26))),
+        ]
+    );
+}
+
+#[test]
+fn r_3_1_46_a_completion_is_stamped_in_utc_to_the_minute() {
+    // R-3.1.46, R-3.1.62: 23:30:45 in Berlin on 25 November is 22:30 UTC that day; a moment
+    // outside the four-digit years falls back to the local date.
+    let at = DateTime::constant(2026, 11, 25, 23, 30, 45, 0);
+    let s = in_zone(&[], at, "Europe/Berlin");
+    assert_eq!(s.completion_stamp().to_string(), "2026-11-25T22:30Z");
+    let early = DateTime::constant(-1, 6, 1, 10, 0, 0, 0);
+    let s = in_zone(&[], early, "UTC");
+    let stamp = s.completion_stamp();
+    assert!(
+        matches!(stamp, crate::model::DateValue::Date(d) if d == early.date()),
+        "{stamp:?}"
     );
 }

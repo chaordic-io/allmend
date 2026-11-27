@@ -5,10 +5,12 @@ import type { PlatformApi } from "../platform/api";
 import type { Platform } from "../shortcuts/keymap";
 import { createFakeCore, type FakeCore } from "./fakeCore";
 
-export interface FakePlatform extends Omit<PlatformApi, "openFile"> {
+export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemoteImage"> {
   picked: string | null;
   /** Desktop only: a test sets it to see which files were opened in the system app. */
   openFile?: (vault: VaultId, path: NotePath) => Promise<void>;
+  /** Desktop only: a test sets it to answer remote image loads as the shell would. */
+  loadRemoteImage?: (url: string) => Promise<Blob>;
   /** The errors reported through `reportError`, with their operation. */
   readonly reported: { readonly code: string; readonly operation: string }[];
   fireQuickCapture(): void;

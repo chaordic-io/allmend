@@ -7,7 +7,7 @@
 cc 6af9894f4fb97eef2fb6b595a4d78a5664e98d8142d0f5e688f36abd39a24dbb # shrinks to ops = [Append(VaultPath("b.md"), [0]), Rename(VaultPath("b.md"), VaultPath("c.md"))], outside = "b.md"
 cc 1c6668f8db4ac53d3411beeec35556b0697b7e3d1b6e08e1271c64556c5e1b71 # shrinks to ops = [Append(VaultPath("d/e.md"), []), Write(VaultPath("d/e.md"), [0])], split = 2
 cc e8896987e92edc1faf85c5cfdd8c97e30f8d434d377d9eb3ca62fb57797a7976 # shrinks to ops = [Rename(VaultPath("b.md"), VaultPath("c.md")), Rename(VaultPath("c.md"), VaultPath("d/e.md"))], outside = "b.md"
-cc ed6976abb2461e39ca6919ff45214eb938db3612df360a63a6129dd4126c8a1f # shrinks to ops = [Remove(VaultPath("a.md")), Append(VaultPath(".vault/local/log"), []), Rename(VaultPath(".vault/local/log"), VaultPath("a.md")), Remove(VaultPath("a.md"))], split = 0
+cc ed6976abb2461e39ca6919ff45214eb938db3612df360a63a6129dd4126c8a1f # shrinks to ops = [Remove(VaultPath("a.md")), Append(VaultPath(".mimirbase/local/log"), []), Rename(VaultPath(".mimirbase/local/log"), VaultPath("a.md")), Remove(VaultPath("a.md"))], split = 0
 cc 911200566e9f52a9646786e98ce8abd2077d141ea8bd67c40877a9f5f38a2fc1 # shrinks to ops = [Write(VaultPath("b.md"), [])], outside = "a.md"
-cc 57492bff14380f20e91559fb091b044597b893132cacc8352ad19fbdd00a1211 # shrinks to ops = [Rename(VaultPath("b.md"), VaultPath(".vault/local/log")), Remove(VaultPath(".vault/local/log"))], outside = "b.md"
+cc 57492bff14380f20e91559fb091b044597b893132cacc8352ad19fbdd00a1211 # shrinks to ops = [Rename(VaultPath("b.md"), VaultPath(".mimirbase/local/log")), Remove(VaultPath(".mimirbase/local/log"))], outside = "b.md"
 cc 18d42731971dd3df95de04a573a15dc800fe9a29d17a248b3f345a8d126eaaac # shrinks to ops = [Remove(VaultPath("b.md")), Rename(VaultPath("a.md"), VaultPath("b.md"))], outside = [(VaultPath("b.md"), None)]

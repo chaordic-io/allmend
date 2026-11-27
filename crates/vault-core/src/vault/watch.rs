@@ -27,7 +27,7 @@ pub struct WatchOptions {
     /// How long the folder must be quiet before changes are checked.
     pub debounce: Duration,
     /// Who outside changes are attributed to: [`Actor::External`] for the app's own watcher, or
-    /// the actor `vault watch --as …` names (docs/spec/03-agents-mcp-cli.md "Attribution").
+    /// the actor `mimirbase watch --as …` names (docs/spec/03-agents-mcp-cli.md "Attribution").
     pub actor: Actor,
 }
 

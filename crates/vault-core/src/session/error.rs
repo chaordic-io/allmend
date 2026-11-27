@@ -88,7 +88,7 @@ impl From<FsError> for ApiError {
     fn from(e: FsError) -> Self {
         match e {
             // A path the vault refuses (R-3.3.1), not a failure of the storage.
-            FsError::Symlink(_) => Self::invalid(e.to_string()),
+            FsError::Symlink(_) | FsError::NoEmptyFolders(_) => Self::invalid(e.to_string()),
             _ => Self::io(e.to_string()),
         }
     }
@@ -111,6 +111,7 @@ impl From<VaultError> for ApiError {
             | VaultError::EditMissing(_)
             | VaultError::LocalPath(_)
             | VaultError::FolderCaseOnly { .. }
+            | VaultError::FolderCaseKept { .. }
             | VaultError::Config(_) => Self::invalid(e.to_string()),
             VaultError::Random(_) => Self::internal(e.to_string()),
         }
@@ -171,5 +172,14 @@ mod tests {
         assert_eq!(e.code, "invalid");
         let e: ApiError = FsError::NotFound(path()).into();
         assert_eq!(e.code, "io");
+    }
+
+    #[test]
+    fn r_3_3_1_an_empty_folder_on_files_only_storage_is_invalid() {
+        // R-3.3.1, R-3.10.15: the server's store keeps files only; asking it for an empty
+        // folder is the caller's to change, not a storage failure.
+        let e: ApiError = FsError::NoEmptyFolders(VaultPath::new("a").unwrap()).into();
+        assert_eq!(e.code, "invalid");
+        assert!(e.message.contains("not empty folders"), "{}", e.message);
     }
 }

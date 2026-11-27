@@ -81,12 +81,13 @@ impl NativeFs {
     }
 
     /// Removes the folders that held `path` and are empty now, innermost first, up to the vault
-    /// root, outside `.vault/`. An empty folder is not part of the vault (R-3.10.15), and on
+    /// root, outside `.mimirbase/`. A folder the vault empties is removed (R-3.3.1, R-3.3.5): on
     /// storage that folds case one left behind would keep its spelling for the next file
-    /// created in any spelling of it (R-3.10.16). Best effort: a folder that is not empty, or
-    /// cannot be removed, ends it.
+    /// created in any spelling of it (R-3.10.16). A folder made empty on purpose
+    /// ([`Fs::create_folder`]) is never touched here: only a removal or rename out of it prunes.
+    /// Best effort: a folder that is not empty, or cannot be removed, ends it.
     fn prune_empty(&self, path: &VaultPath) {
-        if path.as_str().starts_with(".vault/") {
+        if path.as_str().starts_with(".mimirbase/") {
             return;
         }
         let mut folder = path.parent();
@@ -173,6 +174,72 @@ impl NativeFs {
         }
         #[cfg(not(unix))]
         let _ = dir;
+    }
+
+    /// Collects the folders under `dir` (named `prefix`) that hold no file at any depth into
+    /// `out`; whether `dir` itself holds one. Unusable names and links are left out, as `walk`
+    /// skips them; a skipped file still makes its folder hold one. With `shown`, hidden folders
+    /// (a name starting with `.`) are not collected, nor what they hold: each is only checked
+    /// for a file, which stops at the first one found. Without `out`, nothing is collected and
+    /// the walk stops as soon as a file is found.
+    fn walk_empty(
+        dir: &Path,
+        prefix: &str,
+        mut out: Option<&mut Vec<VaultPath>>,
+        shown: bool,
+    ) -> Result<bool, FsError> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound && prefix.is_empty() => return Ok(false),
+            Err(e) => return Err(FsError::io("list", prefix, &e)),
+        };
+        let mut holds = false;
+        for entry in entries {
+            if holds && out.is_none() {
+                return Ok(true);
+            }
+            let entry = entry.map_err(|e| FsError::io("list", prefix, &e))?;
+            let os_name = entry.file_name();
+            let Some(name) = os_name.to_str() else {
+                holds = true;
+                continue;
+            };
+            let rel = format!("{prefix}{name}");
+            if is_local(&rel) {
+                // `.mimirbase/local/` holds the vault's own files.
+                holds = true;
+                continue;
+            }
+            let kind = entry
+                .file_type()
+                .map_err(|e| FsError::io("list", &rel, &e))?;
+            if !kind.is_dir() || kind.is_symlink() {
+                holds = true;
+                continue;
+            }
+            let hidden = shown && name.starts_with('.');
+            let start = out.as_ref().map_or(0, |o| o.len());
+            let inner = if hidden { None } else { out.as_deref_mut() };
+            if Self::walk_empty(&entry.path(), &format!("{rel}/"), inner, shown)? {
+                holds = true;
+                continue;
+            }
+            match VaultPath::new(&rel) {
+                Ok(p) if p.as_str() == rel => {
+                    if let Some(o) = out.as_deref_mut().filter(|_| !hidden) {
+                        o.insert(start, p);
+                    }
+                }
+                // A folder with a name the vault cannot use is not listed (nor what it holds).
+                _ => {
+                    if let Some(o) = out.as_deref_mut() {
+                        o.truncate(start);
+                    }
+                    holds = true;
+                }
+            }
+        }
+        Ok(holds)
     }
 
     fn walk(dir: &Path, prefix: &str, out: &mut Listing) -> Result<(), FsError> {
@@ -448,6 +515,52 @@ impl Fs for NativeFs {
         self.refuse_symlink(path)?;
         self.swap_inner(path, expected, new)
             .map_err(|e| self.clash(path, e))
+    }
+
+    fn create_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.refuse_symlink(path)?;
+        let abs = self.absolute(path);
+        if fs::symlink_metadata(&abs).is_ok_and(|m| !m.is_dir()) {
+            return Err(FsError::AlreadyExists(path.clone()));
+        }
+        fs::create_dir_all(&abs)
+            .map_err(|e| self.clash(path, FsError::io("create folder", path, &e)))?;
+        Self::sync_dir(&self.parent_dir(path));
+        Ok(())
+    }
+
+    fn remove_folder(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.refuse_symlink(path)?;
+        let abs = self.absolute(path);
+        if !fs::symlink_metadata(&abs).is_ok_and(|m| m.is_dir()) {
+            return Err(FsError::NotFound(path.clone()));
+        }
+        fs::remove_dir(&abs).map_err(|e| {
+            // Every OS reports a folder that is not empty in its own words.
+            let full = fs::read_dir(&abs).is_ok_and(|mut d| d.next().is_some());
+            let kind = if full {
+                ErrorKind::DirectoryNotEmpty
+            } else {
+                e.kind()
+            };
+            FsError::io("remove folder", path, &std::io::Error::new(kind, e))
+        })?;
+        Self::sync_dir(&self.parent_dir(path));
+        Ok(())
+    }
+
+    fn empty_folders(&self) -> Result<Vec<VaultPath>, FsError> {
+        let mut out = Vec::new();
+        Self::walk_empty(&self.root, "", Some(&mut out), false)?;
+        out.sort();
+        Ok(out)
+    }
+
+    fn shown_empty_folders(&self) -> Result<Vec<VaultPath>, FsError> {
+        let mut out = Vec::new();
+        Self::walk_empty(&self.root, "", Some(&mut out), true)?;
+        out.sort();
+        Ok(out)
     }
 
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError> {

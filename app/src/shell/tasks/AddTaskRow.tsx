@@ -10,11 +10,13 @@ import { ERROR_MESSAGES } from "../errors";
 import { formatPlainDate, GLYPHS } from "../format";
 import { useLoad } from "../useLoad";
 import { useToast } from "../Toast";
+import { useDateFormat } from "../../i18n/I18nProvider";
 
 /** What a list's defaults give a new task, in words ("due Sat 28 Nov, project Website"). */
 function DefaultsNote({ vault, defaults }: { readonly vault: VaultSummary | null; readonly defaults: CaptureDefaults }) {
   const t = useT();
   const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
   const core = useCore();
   const { revision } = useAppState();
   const key = defaults.project;
@@ -24,7 +26,7 @@ function DefaultsNote({ vault, defaults }: { readonly vault: VaultSummary | null
   );
   const title = projects.status === "ready" ? (projects.value.find((p) => p.key === key)?.title ?? key) : key;
   const parts = [
-    ...(defaults.due === undefined ? [] : [t("addTask.due", { date: formatPlainDate(intl, defaults.due) })]),
+    ...(defaults.due === undefined ? [] : [t("addTask.due", { date: formatPlainDate(intl, defaults.due, dateFormat) })]),
     ...(title === undefined ? [] : [t("addTask.project", { name: title })]),
     ...(defaults.tag === undefined ? [] : [t("addTask.tag", { tag: defaults.tag })]),
     ...(defaults.priority === undefined ? [] : [t("addTask.priority", { p: defaults.priority })]),
@@ -88,7 +90,7 @@ export function AddTaskRow({
     if (vault === null || state.text.trim() === "" || saving) return;
     setSaving(true);
     try {
-      const result = await core.capture({ vault: vault.id, text: state.text, ignored: state.ignored, locale: state.grammar, ...(defaults === null ? {} : { defaults }) });
+      const result = await core.capture({ vault: vault.id, text: state.text, ignored: state.ignored, locale: state.grammar, date_order: state.dateOrder, ...(defaults === null ? {} : { defaults }) });
       state.clear();
       setError(null);
       bump();

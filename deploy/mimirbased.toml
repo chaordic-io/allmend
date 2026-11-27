@@ -1,0 +1,45 @@
+# An example mimirbased config, for running mimirbased without the compose file (compose writes its own
+# from deploy/.env). Every key is documented in crates/mimirbased/src/config.rs; unknown keys are
+# refused. Point mimirbased at this file with `--config` or MIMIRBASED_CONFIG (default
+# /etc/mimirbased/mimirbased.toml).
+
+listen = "0.0.0.0:8080"
+public_url = "https://vault.example.com"
+
+[log]
+format = "json"          # "json" | "pretty"
+level = "info"           # a tracing filter, e.g. "info,mimirbased=debug"
+
+[signup]
+mode = "first-user"      # "first-user": only the first account may sign up; "open": anyone
+
+# The authoritative vault store: any S3-compatible bucket that passes the conditional-write probe
+# (create-only writes with If-None-Match). mimirbased checks it at start and refuses to run without it.
+[storage.vaults]
+kind = "s3"
+endpoint = "https://s3.eu-central-1.amazonaws.com"
+bucket = "my-vaults"
+region = "eu-central-1"
+prefix = "vaults/"
+path_style = false       # true for SeaweedFS, MinIO-style endpoints
+allow_http = false       # true only for a store on a private network
+# Static keys; leave out to use the instance's credential provider.
+credentials = { access_key_id = "CHANGE-ME", secret_access_key = "CHANGE-ME" }
+
+# The account database: users, devices, tokens, memberships. Back it up (deploy/README.md).
+[storage.accounts]
+kind = "sqlite"
+path = "/var/lib/mimirbased/accounts.db"
+# kind = "postgres"      # and set MIMIRBASED_ACCOUNTS_URL=postgres://… in the environment
+
+[proxy]
+trust_forwarded_for = false   # true only behind a reverse proxy that sets X-Forwarded-For
+
+[sync]
+max_blob_bytes = 33554432     # 32 MiB per file
+
+[gc]
+retention_days = 30           # every change of the last 30 days keeps its blobs (history)
+
+# [telemetry]
+# otlp_endpoint = "http://otel-collector:4318"

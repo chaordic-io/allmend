@@ -7,6 +7,7 @@ import { useAppState } from "../AppState";
 import { formatPlainDate } from "../format";
 import { useReportError } from "../CoreErrorMessage";
 import { useToast } from "../Toast";
+import { useDateFormat } from "../../i18n/I18nProvider";
 
 export const refOf = (row: TaskRow): TaskRef => ({ vault: row.vault, path: row.path, line: row.line, id: row.id });
 
@@ -90,13 +91,14 @@ export function useUndoToast(): (vault: VaultId, result: Pick<ApplyResult, "chan
 export function useCompletionToast(): (vault: VaultId, result: ApplyResult) => void {
   const t = useT();
   const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
   const undoToast = useUndoToast();
   return useCallback(
     (vault: VaultId, result: ApplyResult) => {
       const next = result.next?.due ?? null;
-      undoToast(vault, result, next === null ? t("task.completed") : t("task.completedNext", { date: formatPlainDate(intl, next) }));
+      undoToast(vault, result, next === null ? t("task.completed") : t("task.completedNext", { date: formatPlainDate(intl, next, dateFormat) }));
     },
-    [undoToast, t, intl],
+    [undoToast, t, intl, dateFormat],
   );
 }
 

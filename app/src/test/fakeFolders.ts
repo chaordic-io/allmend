@@ -8,7 +8,7 @@ export interface FolderState {
   /** What `listFolders` lists. */
   folders: FolderEntry[];
   projects: ProjectSummary[];
-  /** Folders `listFolders` leaves out without a root: the projects folder, views/, attachments. */
+  /** Folders `listFolders` leaves out without a root: views/ and attachments. */
   hiddenFolders: string[];
 }
 

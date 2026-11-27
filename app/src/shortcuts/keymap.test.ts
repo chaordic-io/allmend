@@ -23,6 +23,15 @@ describe("R-3.6.3: the shortcut map", () => {
     expect(matchShortcut(press({ key: "k", ctrlKey: true, inEditable: true }), "other")).toBe("commandPalette");
   });
 
+  it("R-3.6.1: switches the sidebar's tabs with Mod-1 and Mod-2, also from a field and on AZERTY", () => {
+    expect(matchShortcut(press({ key: "1", metaKey: true }), "mac")).toBe("tasksTab");
+    expect(matchShortcut(press({ key: "2", ctrlKey: true, inEditable: true }), "other")).toBe("notesTab");
+    expect(matchShortcut(press({ key: "&", code: "Digit1", ctrlKey: true }), "other")).toBe("tasksTab");
+    expect(matchShortcut(press({ key: "2" }), "other")).toBeNull();
+    expect(formatChord(SHORTCUTS.notesTab, "other", "Strg")).toBe("Strg+2");
+    expect(ariaChord(SHORTCUTS.tasksTab, "mac")).toBe("Meta+1");
+  });
+
   it("matches the physical key on layouts whose letters aren't Latin", () => {
     expect(matchShortcut(press({ key: "л", code: "KeyK", ctrlKey: true }), "other")).toBe("commandPalette");
   });

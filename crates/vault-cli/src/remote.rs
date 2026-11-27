@@ -1,11 +1,11 @@
 //! The server side of the CLI: login, remotes, clone, sync, watch and agent tokens
 //! (R-3.3.61 to R-3.3.66).
 //!
-//! The device token from `vault login` goes to the OS keychain (service `vault-cli`, account the
-//! server URL). Where there is none (a headless Linux box, a container, or `VAULT_KEYRING=off`),
+//! The device token from `mimirbase login` goes to the OS keychain (service `mimirbase`, account the
+//! server URL). Where there is none (a headless Linux box, a container, or `MIMIRBASE_KEYRING=off`),
 //! it goes to a credentials file readable only by the user, with a warning: the vault's
-//! `.vault/local/credentials` when a vault is in scope, else `$XDG_CONFIG_HOME/vault/credentials`
-//! (`~/.config/vault/credentials`). A vault's remote is `.vault/local/remote.json`: per device,
+//! `.mimirbase/local/credentials` when a vault is in scope, else `$XDG_CONFIG_HOME/mimirbase/credentials`
+//! (`~/.config/mimirbase/credentials`). A vault's remote is `.mimirbase/local/remote.json`: per device,
 //! never synced.
 
 use std::collections::BTreeMap;
@@ -31,12 +31,12 @@ use crate::cli::{Command, RemoteCommand, TokenCommand};
 use crate::commands::{Failure, fail, find_root};
 
 /// The keychain service name.
-const SERVICE: &str = "vault-cli";
+const SERVICE: &str = "mimirbase";
 
 /// Exit code: the server cannot be reached or refused the request (R-3.3.53).
 pub const EXIT_SERVER: u8 = 6;
 
-/// What `vault login` keeps for one server.
+/// What `mimirbase login` keeps for one server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Credentials {
     /// The device token (a bearer token).
@@ -57,7 +57,7 @@ pub struct Remote {
 }
 
 fn remote_file(root: &Path) -> PathBuf {
-    root.join(".vault/local/remote.json")
+    root.join(".mimirbase/local/remote.json")
 }
 
 /// The server URL in canonical form: `http(s)://…` without a trailing `/`.
@@ -88,19 +88,19 @@ fn split_remote(s: &str) -> Result<Remote, Failure> {
 }
 
 fn keyring_enabled() -> bool {
-    std::env::var("VAULT_KEYRING").map_or(true, |v| v != "off")
+    std::env::var("MIMIRBASE_KEYRING").map_or(true, |v| v != "off")
 }
 
 fn user_credentials_file() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("vault/credentials"))
+    Some(base.join("mimirbase/credentials"))
 }
 
 fn credential_files(vault_root: Option<&Path>) -> Vec<PathBuf> {
     vault_root
-        .map(|r| r.join(".vault/local/credentials"))
+        .map(|r| r.join(".mimirbase/local/credentials"))
         .into_iter()
         .chain(user_credentials_file())
         .collect()
@@ -232,7 +232,7 @@ fn load_credentials(server: &str, vault_root: Option<&Path>) -> Result<Credentia
         .ok_or_else(|| {
             fail(
                 1,
-                format!("not logged in to {server}; run `vault login {server}`"),
+                format!("not logged in to {server}; run `mimirbase login {server}`"),
             )
         })
 }
@@ -292,7 +292,7 @@ fn vault_root(given: Option<&Path>) -> Result<PathBuf, Failure> {
         Err(fail(
             3,
             format!(
-                "{} is not a vault (no `.vault/config.toml`); run `vault init`",
+                "{} is not a vault (no `.mimirbase/config.toml`); run `mimirbase init`",
                 root.display()
             ),
         ))
@@ -358,7 +358,7 @@ fn host_name() -> Option<String> {
     found.or_else(|| std::env::var("HOSTNAME").ok().and_then(clean))
 }
 
-/// The password for `vault login` (R-3.3.61): typed at a prompt with echo off when stdin is a
+/// The password for `mimirbase login` (R-3.3.61): typed at a prompt with echo off when stdin is a
 /// terminal (on Linux, macOS and Windows), else the first line of stdin.
 fn read_password() -> Result<String, Failure> {
     use std::io::IsTerminal;
@@ -370,8 +370,8 @@ fn read_password() -> Result<String, Failure> {
     Ok(line.trim_end_matches(['\n', '\r']).to_owned())
 }
 
-/// `vault login <server>` (R-3.3.61): `--email` (or `VAULT_EMAIL`) and the password from
-/// `VAULT_PASSWORD`, a prompt that does not echo on a terminal, or the first line of stdin.
+/// `mimirbase login <server>` (R-3.3.61): `--email` (or `MIMIRBASE_EMAIL`) and the password from
+/// `MIMIRBASE_PASSWORD`, a prompt that does not echo on a terminal, or the first line of stdin.
 pub fn login(
     server: &str,
     email: Option<String>,
@@ -382,16 +382,16 @@ pub fn login(
 ) -> Result<u8, Failure> {
     let server = server_url(server)?;
     let email = email
-        .or_else(|| std::env::var("VAULT_EMAIL").ok())
-        .ok_or_else(|| fail(2, "give --email (or VAULT_EMAIL)"))?;
-    let password = match std::env::var("VAULT_PASSWORD") {
+        .or_else(|| std::env::var("MIMIRBASE_EMAIL").ok())
+        .ok_or_else(|| fail(2, "give --email (or MIMIRBASE_EMAIL)"))?;
+    let password = match std::env::var("MIMIRBASE_PASSWORD") {
         Ok(p) => p,
         Err(_) => read_password()?,
     };
     let device_name = device_name
         .filter(|n| !n.trim().is_empty())
         .or_else(host_name)
-        .unwrap_or_else(|| "vault-cli".to_owned());
+        .unwrap_or_else(|| "mimirbase".to_owned());
     let body = json!({ "email": email, "password": password, "device_name": device_name });
     let v = request(
         reqwest::Method::POST,
@@ -424,7 +424,7 @@ fn read_remote(root: &Path) -> Result<Remote, Failure> {
     find_remote(root)?.ok_or_else(|| {
         fail(
             1,
-            "this vault has no remote; run `vault remote add <server>/<vault-id>`",
+            "this vault has no remote; run `mimirbase remote add <server>/<vault-id>`",
         )
     })
 }
@@ -433,7 +433,10 @@ fn read_remote(root: &Path) -> Result<Remote, Failure> {
 /// is exit 3.
 fn find_remote(root: &Path) -> Result<Option<Remote>, Failure> {
     let unreadable = |e: &dyn std::fmt::Display| {
-        fail(3, format!("`.vault/local/remote.json` cannot be read: {e}"))
+        fail(
+            3,
+            format!("`.mimirbase/local/remote.json` cannot be read: {e}"),
+        )
     };
     let text = match std::fs::read_to_string(remote_file(root)) {
         Ok(text) => text,
@@ -457,7 +460,7 @@ fn write_remote(root: &Path, remote: &Remote) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `vault remote add <server>/<vault-id>` (R-3.3.62).
+/// `mimirbase remote add <server>/<vault-id>` (R-3.3.62).
 pub fn remote_add(root: &Path, spec: &str, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
     let remote = split_remote(spec)?;
     if let Ok(existing) = read_remote(root) {
@@ -504,7 +507,7 @@ fn client(
     let device: DeviceId = creds.device_id.parse().map_err(|_| {
         fail(
             1,
-            "the stored device id is not valid; run `vault login` again",
+            "the stored device id is not valid; run `mimirbase login` again",
         )
     })?;
     Ok(SyncClient::new(
@@ -573,7 +576,7 @@ fn transport_failure(e: &vault_core::sync::TransportError) -> Failure {
         T::Server { status, .. } if *status >= 500 => fail(EXIT_SERVER, e.to_string()),
         T::Unauthorized => fail(
             1,
-            format!("{e}: sign this device in again with `vault login <server>`"),
+            format!("{e}: sign this device in again with `mimirbase login <server>`"),
         ),
         T::Forbidden | T::Server { .. } => fail(1, e.to_string()),
     }
@@ -591,14 +594,14 @@ fn sync_failure(e: &vault_core::sync::SyncError) -> Failure {
 /// already set up at `root`.
 fn unfinished_clone(mut f: Failure, root: &Path) -> Failure {
     f.message = format!(
-        "{}\nthe vault is set up; run `vault sync` in {} to finish",
+        "{}\nthe vault is set up; run `mimirbase sync` in {} to finish",
         f.message,
         root.display()
     );
     f
 }
 
-/// `vault clone <server>/<vault-id> [path]` (R-3.3.63): the server's `.vault/config.toml` is
+/// `mimirbase clone <server>/<vault-id> [path]` (R-3.3.63): the server's `.mimirbase/config.toml` is
 /// written first, exactly as stored there, so the first pull does not merge it; then one sync.
 pub fn clone(
     spec: &str,
@@ -639,7 +642,7 @@ pub fn clone(
         // Keep a fallback copy with the vault, so it syncs from here without the user's file.
         let mut local = BTreeMap::new();
         local.insert(remote.server.clone(), c);
-        write_file(&root.join(".vault/local/credentials"), &local)?;
+        write_file(&root.join(".mimirbase/local/credentials"), &local)?;
     }
     // The vault is set up from here on: a failure leaves it, and says how to finish (R-3.3.63).
     let report = Vault::open(fs, env()?)
@@ -669,7 +672,7 @@ fn open_client(root: &Path) -> Result<(SyncClient, Vault), Failure> {
     Ok((client, vault))
 }
 
-/// `vault sync` (R-3.3.64): one round, pull then push.
+/// `mimirbase sync` (R-3.3.64): one round, pull then push.
 pub fn sync(root: &Path, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
     let (client, _) = open_client(root)?;
     let report = client.sync().map_err(|e| sync_failure(&e))?;
@@ -700,7 +703,7 @@ fn on_interrupt(flag: Arc<AtomicBool>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `vault watch [--as actor]` (R-3.3.65): the file watcher, attributing outside edits to the
+/// `mimirbase watch [--as actor]` (R-3.3.65): the file watcher, attributing outside edits to the
 /// actor, and, when the vault has a remote, the sync loop; until Ctrl-C.
 pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8, Failure> {
     let actor: Actor = match actor {
@@ -712,7 +715,7 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
     let stop = Arc::new(AtomicBool::new(false));
     on_interrupt(Arc::clone(&stop))?;
     // Only a vault without a remote is watched without syncing; a damaged remote file is an
-    // error, as for `vault sync`, not a silent end of syncing.
+    // error, as for `mimirbase sync`, not a silent end of syncing.
     let (runner, vault) = match find_remote(root)? {
         Some(_) => {
             let (client, vault) = open_client(root)?;
@@ -779,7 +782,7 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
     Ok(0)
 }
 
-/// `vault token create --name --role [--vault-id …]` (R-3.3.66): an agent token for this vault's
+/// `mimirbase token create --name --role [--vault-id …]` (R-3.3.66): an agent token for this vault's
 /// remote (or the given vault ids) on its server, printed once.
 pub fn token_create(
     root: &Path,
@@ -927,7 +930,7 @@ mod tests {
         assert_eq!(f.exit, 4);
         assert_eq!(
             f.message,
-            "the server is busy\nthe vault is set up; run `vault sync` in shared to finish"
+            "the server is busy\nthe vault is set up; run `mimirbase sync` in shared to finish"
         );
     }
 
@@ -974,7 +977,7 @@ mod tests {
         assert!(
             transport_failure(&T::Unauthorized)
                 .message
-                .contains("vault login")
+                .contains("mimirbase login")
         );
     }
 }

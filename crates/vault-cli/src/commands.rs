@@ -64,19 +64,19 @@ fn vault_failure(e: &VaultError) -> Failure {
 }
 
 /// The vault folder (R-3.3.54): `--vault`, else the nearest folder at or above the current one
-/// with a `.vault/` folder.
+/// with a `.mimirbase/` folder.
 pub(crate) fn find_root(given: Option<&Path>) -> Result<PathBuf, Failure> {
     if let Some(p) = given {
         return Ok(p.to_path_buf());
     }
     let cwd = std::env::current_dir()?;
     cwd.ancestors()
-        .find(|d| d.join(".vault").is_dir())
+        .find(|d| d.join(".mimirbase").is_dir())
         .map(Path::to_path_buf)
         .ok_or_else(|| {
             fail(
                 3,
-                "no vault here or in any folder above; pass --vault <path> or run `vault init`",
+                "no vault here or in any folder above; pass --vault <path> or run `mimirbase init`",
             )
         })
 }
@@ -102,11 +102,11 @@ fn open(given: Option<&Path>) -> Result<VaultService, Failure> {
     ))
 }
 
-/// Reports a history compaction that failed while the vault opened, which never stops the
-/// command (R-3.3.12, E9).
+/// Reports a history compaction or a case-rename recovery that failed while the vault opened,
+/// which never stops the command (R-3.3.12, R-3.3.5, E9).
 pub(crate) fn warn_compaction(vault: &Vault) {
-    if let Some(e) = vault.compaction_error() {
-        tracing::warn!("history compaction failed, history was left as it was: {e}");
+    for warning in vault.open_warnings() {
+        tracing::warn!("{warning}");
     }
 }
 
@@ -235,11 +235,11 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
     }
 }
 
-/// `vault edit` with no change (R-3.3.57).
+/// `mimirbase edit` with no change (R-3.3.57).
 const NOTHING_TO_EDIT: &str =
     "nothing to change: give --title, --due, --start, --p, --project, --set or --unset";
 
-/// `vault mcp` (R-3.3.40): the MCP server on stdio.
+/// `mimirbase mcp` (R-3.3.40): the MCP server on stdio.
 fn mcp(given: Option<&Path>, read_only: bool) -> Result<u8, Failure> {
     // An agent's times are read in the vault's timezone, as on the server (R-3.1.62).
     let s = VaultService::new(open_vault(given)?);
@@ -389,7 +389,7 @@ fn lint_cmd(
         .filter(|d| d.severity != Severity::Info)
         .count();
     let mut v = json!({ "problems": problems, "diagnostics": diagnostics });
-    // R-3.3.59: with --fix, what was rewritten, with the change ids `vault undo` takes.
+    // R-3.3.59: with --fix, what was rewritten, with the change ids `mimirbase undo` takes.
     if let Some(fixed) = fixed {
         v["fixed"] = fixed;
     }
@@ -401,7 +401,7 @@ fn note_arg(note: &str) -> Result<VaultPath, Failure> {
     VaultPath::new(note).map_err(|e| fail(1, format!("`{note}` is not a vault path: {e}")))
 }
 
-/// `vault attach <file> --note <note>` (R-3.3.68): copies the file into the attachments folder
+/// `mimirbase attach <file> --note <note>` (R-3.3.68): copies the file into the attachments folder
 /// (or finds the same bytes there) and appends its link to the note, as the actor `cli`.
 fn attach(
     given: Option<&Path>,
@@ -445,7 +445,7 @@ fn attach(
     Ok(0)
 }
 
-/// `vault project new` (R-3.3.58): vault-core plans the project folder and its `index.md`
+/// `mimirbase project new` (R-3.3.58): vault-core plans the project folder and its `index.md`
 /// (path, key, text) and creates it.
 fn project_new(
     given: Option<&Path>,
@@ -480,7 +480,7 @@ fn project_new(
     Ok(0)
 }
 
-/// `vault note new` and `vault folder new` (R-3.3.69, R-3.3.70): the session creates the note
+/// `mimirbase note new` and `mimirbase folder new` (R-3.3.69, R-3.3.70): the session creates the note
 /// as the actor `cli`.
 fn create(given: Option<&Path>, op: &Op, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
     let s = open(given)?;
@@ -533,7 +533,7 @@ fn undo(
     }
 }
 
-/// `vault history` (R-3.3.60) and its `compact` (R-3.3.12).
+/// `mimirbase history` (R-3.3.60) and its `compact` (R-3.3.12).
 fn history(
     command: Command,
     given: Option<&Path>,
@@ -563,7 +563,7 @@ fn history(
     Ok(0)
 }
 
-/// `vault history compact` (R-3.3.12, R-3.3.60): applies the retention rules now, whenever
+/// `mimirbase history compact` (R-3.3.12, R-3.3.60): applies the retention rules now, whenever
 /// they last ran, and prints what they did.
 fn compact_history(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
     let root = find_root(given)?;

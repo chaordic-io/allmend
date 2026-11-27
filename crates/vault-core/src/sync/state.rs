@@ -1,4 +1,4 @@
-//! The client's sync state in `.vault/local/sync/` (R-3.4.21): the last pulled revision, the
+//! The client's sync state in `.mimirbase/local/sync/` (R-3.4.21): the last pulled revision, the
 //! base manifest (the server's files at that revision) and the base contents for 3-way merges.
 
 use serde::{Deserialize, Serialize};
@@ -9,13 +9,13 @@ use crate::vault::{Fs, FsError};
 use super::wire::{BlobHash, Manifest, Rev};
 
 /// The folder of the sync state.
-pub const SYNC_DIR: &str = ".vault/local/sync";
+pub const SYNC_DIR: &str = ".mimirbase/local/sync";
 
 /// The state file.
-pub const STATE_PATH: &str = ".vault/local/sync/state.json";
+pub const STATE_PATH: &str = ".mimirbase/local/sync/state.json";
 
 /// The folder of base contents, each named by its SHA-256.
-pub const BASE_BLOBS_DIR: &str = ".vault/local/sync/blobs";
+pub const BASE_BLOBS_DIR: &str = ".mimirbase/local/sync/blobs";
 
 /// The persisted sync state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,7 +63,7 @@ pub enum StateError {
     #[error(transparent)]
     Fs(#[from] FsError),
     /// The file is not a sync state.
-    #[error("`.vault/local/sync/state.json` cannot be read: {0}")]
+    #[error("`.mimirbase/local/sync/state.json` cannot be read: {0}")]
     Corrupt(String),
 }
 

@@ -20,7 +20,7 @@ authoritative source." (product owner, 2026-11-25)
 
 ## Summary
 
-- Phase 2 builds `vaultd`, the sync server. Devices sync through it. Its **vault store** is object
+- Phase 2 builds `mimirbased`, the sync server. Devices sync through it. Its **vault store** is object
   storage (S3-compatible), and that store is the authoritative, durable copy of every vault. Clients
   keep plain markdown folders on local disk.
 - **A revision exists once its log object exists.** The server uploads the blobs, then creates
@@ -88,7 +88,7 @@ and an acknowledged push is always in it. Crosses no non-goal.
 6. Update the cache, notify connected clients (WebSocket/SSE), and acknowledge.
 7. Every 100 revisions, write `snapshots/<rev>.json` *(convention)*.
 
-Within one `vaultd` process, pushes to the same vault are serialised by an in-process lock per
+Within one `mimirbased` process, pushes to the same vault are serialised by an in-process lock per
 vault, so step 5 rarely sees a 412 *(convention)*.
 
 ### 3.2 Read path
@@ -100,7 +100,7 @@ on disk)*.
 ### 3.3 Crates
 
 - `vault-store`: the S3 vault store, the probe, the layout, snapshots.
-- `vaultd`: axum, auth, accounts (sqlx over SQLite and Postgres **(verify)**), the sync API,
+- `mimirbased`: axum, auth, accounts (sqlx over SQLite and Postgres **(verify)**), the sync API,
   notifications, remote MCP, GC.
 - `vault-core::merge`: the client-side 3-way merge.
 - The sync client lives in `vault-core`.
@@ -109,7 +109,7 @@ on disk)*.
 
 - If the account database is lost, accounts and access are gone but no vault data is. If only its
   caches are lost, they are rebuilt.
-- `vaultd rebuild-cache <vault>` and `vaultd verify <vault>` check that every blob referenced by the
+- `mimirbased rebuild-cache <vault>` and `mimirbased verify <vault>` check that every blob referenced by the
   log exists and matches its hash.
 - Recommended in the setup guide: bucket versioning, the provider's server-side encryption, and
   backups of the account database.
@@ -127,7 +127,7 @@ on disk)*.
 
 - The store against SeaweedFS (testcontainers, E5):
   - the probe;
-  - commit ordering when several `vaultd` instances push concurrently to one vault, and every
+  - commit ordering when several `mimirbased` instances push concurrently to one vault, and every
     acknowledged push is in the log;
   - crash injection between the blob uploads and the log create;
   - rebuilding from snapshots and the log;
@@ -135,7 +135,7 @@ on disk)*.
 - A store that ignores `If-None-Match` (a small proxy in front of SeaweedFS that drops the header) is refused.
 - Merge: property tests that no text is lost and that devices converge (04).
 - Cross-vault isolation tests for every data-access path (CLAUDE.md).
-- A smoke test of the `vaultd` image against a real provider (Q2).
+- A smoke test of the `mimirbased` image against a real provider (Q2).
 
 ## 6. Build steps
 
@@ -143,8 +143,8 @@ on disk)*.
 |---|---|---|
 | 1 | `vault-store`: S3 store, layout, probe, snapshots; probe and race tests against SeaweedFS | 2 sessions |
 | 2 | `vault-core::merge` with property tests | 3 sessions |
-| 3 | `vaultd`: accounts (SQLite), device and agent tokens, sync API (write and read paths), notifications | 3 sessions |
-| 4 | Sync client in `vault-core`; CLI `vault remote add`, `vault sync`, `vault watch`; desktop sync status and conflict cards | 2 sessions |
+| 3 | `mimirbased`: accounts (SQLite), device and agent tokens, sync API (write and read paths), notifications | 3 sessions |
+| 4 | Sync client in `vault-core`; CLI `mimirbase remote add`, `mimirbase sync`, `mimirbase watch`; desktop sync status and conflict cards | 2 sessions |
 | 5 | History endpoints, Changes feed across devices, merge-based undo | 1 session |
 | 6 | Web client (OPFS, core as WASM) | 2 sessions |
 | 7 | Remote MCP (OAuth 2.1), GC, `verify` and `rebuild-cache`, image smoke test, review loop | 2 sessions |
@@ -153,7 +153,7 @@ on disk)*.
 
 1. **Server vault store: S3-compatible only?** "Local disk should be the thing for desktops and
    mobiles" is read as: local disk for clients, and S3 for the server. Self-hosters then run SeaweedFS
-   next to `vaultd`. Marked as assumed in docs/spec/05-server.md. Options:
+   next to `mimirbased`. Marked as assumed in docs/spec/05-server.md. Options:
    - (a) S3-compatible only: one store implementation, and the same guarantees everywhere
      *(recommended)*;
    - (b) also keep a local-disk store on the server, which means a second implementation, safe on
@@ -179,6 +179,6 @@ docs/decisions/2026-11-25-object-storage-is-the-authoritative-store-for-vault-da
 §Q1 again, asked in the phase 1 and 2 report (whether to add a local-disk server store): answered
 with all the report's questions, "In the report doc, I answered all questions." (product owner,
 2026-11-27), with no change asked for. The server keeps S3-compatible storage only; a small
-self-hoster runs SeaweedFS next to vaultd, as `make smoke` does.
+self-hoster runs SeaweedFS next to mimirbased, as `make smoke` does.
 
 ## Built

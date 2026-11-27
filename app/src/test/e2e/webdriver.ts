@@ -29,6 +29,8 @@ const KEYS: Readonly<Record<string, string>> = {
   Shift: "",
   Alt: "",
   Meta: "",
+  ArrowLeft: "\uE012",
+  ArrowRight: "\uE014",
   F2: "\uE032",
   F10: "\uE03A",
 };

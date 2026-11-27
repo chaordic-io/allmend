@@ -83,7 +83,7 @@ pub const TOOLS: [ToolSpec; 18] = [
     },
     ToolSpec {
         name: "complete_task",
-        description: "Marks a task done; a recurring task gets its next instance above it, its times keeping their local time of day in the vault's timezone.",
+        description: "Marks a task done, stamped with the moment in UTC (or the `date` given); a recurring task gets its next instance above it, counted from that day in the vault's timezone, its times keeping their local time of day.",
         read_only: false,
         destructive: false,
     },
@@ -304,7 +304,7 @@ impl VaultService {
         Self::shared(Arc::new(Mutex::new(session)))
     }
 
-    /// The tools over a session shared with others (vaultd's per-vault sessions).
+    /// The tools over a session shared with others (mimirbased's per-vault sessions).
     #[must_use]
     pub fn shared(session: Arc<Mutex<Session>>) -> Self {
         Self {
@@ -618,6 +618,7 @@ fn capture(s: &mut Session, a: &args::Capture, actor: &Actor) -> Result<Value, T
         &a.text,
         &[],
         a.locale.as_deref().unwrap_or("en-US"),
+        None, // agents write ISO dates; the locale's order reads any other
         None,
         actor,
     )?;
@@ -677,19 +678,19 @@ fn complete_task(
     actor: &Actor,
 ) -> Result<Value, ToolError> {
     let id = task_id(&a.id)?;
-    let day = a
-        .date
-        .as_deref()
-        .map(date)
-        .transpose()?
-        .unwrap_or_else(|| s.today());
+    // A date the agent gives is written as that date; otherwise the completion's instant in
+    // UTC, to the minute (R-3.1.46, R-3.1.62).
+    let when = match a.date.as_deref().map(date).transpose()? {
+        Some(day) => DateValue::Date(day),
+        None => s.completion_stamp(),
+    };
     find_task(&note_set(s), &id)?;
     let zone = s.zone();
     VaultService::run_op(s, actor, None, &|set, g| {
         let r = set
             .find_task(&id)
             .ok_or_else(|| OpError::NoTaskWithId(id.to_string()))?;
-        ops::complete(set, &r, day, &zone, g)
+        ops::complete(set, &r, &when, &zone, g)
     })
 }
 

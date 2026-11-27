@@ -15,7 +15,7 @@ export interface AppInfo {
 /**
  * The global quick-capture hotkey. It may fail to register: another app holds it, or the desktop
  * has no global-shortcut API (Wayland without the portal), where the fallback is binding a system
- * shortcut to `vault add --gui` (docs/spec/06-ux.md "Desktop specifics").
+ * shortcut to `mimirbase add --gui` (docs/spec/06-ux.md "Desktop specifics").
  */
 export interface QuickCaptureShortcut {
   readonly accelerator: string;
@@ -36,9 +36,16 @@ export interface PlatformApi {
   pickFolder(): Promise<string | null>;
   /**
    * Opens a vault file that is not a note in the system's app for it (desktop only; the core
-   * refuses notes, `.vault/` and anything outside the vault). Absent on the web, which downloads.
+   * refuses notes, `.mimirbase/` and anything outside the vault). Absent on the web, which downloads.
    */
   readonly openFile?: (vault: VaultId, path: NotePath) => Promise<void>;
+  /**
+   * Loads a remote `https` image a note embeds, once the user asked for it (R-3.6.36): the shell
+   * fetches it (https only, an image type, at most 32 MiB) and the page shows it from a `blob:`
+   * URL, so the desktop policy needs no remote image source. Absent on the web, where the page
+   * shows the address itself (its policy allows `https:` images) after the same click.
+   */
+  readonly loadRemoteImage?: (url: string) => Promise<Blob>;
   /** Called when the global quick-capture hotkey fires. */
   onQuickCapture(listener: () => void): () => void;
   /**

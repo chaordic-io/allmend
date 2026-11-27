@@ -391,7 +391,7 @@ fn r_3_3_9_blobs_are_content_addressed() {
     assert_eq!(blob_path(&hash).as_str(), format!("{BLOBS_DIR}/{hash}"));
     assert!(
         fs.list().unwrap().files.is_empty(),
-        "history is under .vault/local"
+        "history is under .mimirbase/local"
     );
     assert_eq!(history.blob(&ContentHash::of(b"x")).unwrap(), None);
 }

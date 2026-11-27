@@ -5,6 +5,8 @@ export interface Command {
   readonly group: "navigate" | "actions";
   readonly label: string;
   readonly run: () => void;
+  /** The command's own shortcut, shown beside it (`Ctrl+1`). */
+  readonly shortcut?: string;
 }
 
 /**

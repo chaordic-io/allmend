@@ -18,7 +18,7 @@ const hooks: LivePreviewHooks = {
   chipLabel: (token) => `chip:${token.key}`,
   renderQuery: () => () => undefined,
   checkboxLabel: () => "box",
-  renderEmbed: () => () => undefined,
+  renderEmbed: () => () => undefined, renderDiagram: () => () => undefined,
 };
 
 describe("R-3.6.19: live preview from the core's spans", () => {
@@ -129,5 +129,36 @@ describe("R-3.6.36: embeds of files", () => {
     };
     expect(widgetsAt(doc.length)).toBe(1);
     expect(widgetsAt(2)).toBe(0);
+  });
+});
+
+describe("R-3.1.23: a wiki link's text after `|`", () => {
+  const linked = () => new NoteBuilder("Plan.md", "Plan").paragraph("See ", { link: "Landing page", text: "the landing ✨ page" }, " or ", { link: "Plain" }).build();
+
+  it("shows the text off the cursor's line, the target and brackets hidden; as typed on it", () => {
+    const { text, parsed } = linked();
+    const doc = `${text}end`;
+    const shown = (cursor: number) => {
+      const state = EditorState.create({ doc, selection: EditorSelection.cursor(cursor) });
+      const hidden: string[] = [];
+      decorate(state, buildSpecs(parsed, text), false, hooks).between(0, doc.length, (from, to, deco) => {
+        const spec = deco.spec as { widget?: unknown; class?: string };
+        if (spec.widget === undefined && from < to && spec.class === undefined) hidden.push(doc.slice(from, to));
+      });
+      return hidden;
+    };
+    // Off the line: `[[Landing page|` and `]]` go, the text stays (a plain link is untouched).
+    expect(shown(doc.length)).toEqual(["[[Landing page|", "]]"]);
+    // On the line: nothing is hidden.
+    expect(shown(0)).toEqual([]);
+  });
+
+  it("keeps the whole link marked with its target, so a click still opens the note", () => {
+    const { text, parsed } = linked();
+    const marks = buildSpecs(parsed, text).filter((s) => s.type === "mark" && s.cls === "cm-link");
+    expect(marks.map((s) => (s.type === "mark" ? [text.slice(s.from, s.to), s.target] : []))).toEqual([
+      ["[[Landing page|the landing ✨ page]]", "Landing page"],
+      ["[[Plain]]", "Plain"],
+    ]);
   });
 });

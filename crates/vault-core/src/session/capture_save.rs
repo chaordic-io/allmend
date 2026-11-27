@@ -110,10 +110,11 @@ impl Session {
         text: &str,
         ignored: &[Span],
         locale: &str,
+        date_order: Option<crate::capture::DateOrder>,
         defaults: Option<&TaskDefaults>,
         actor: &Actor,
     ) -> Result<PreparedCapture, ApiError> {
-        let preview = self.capture_preview(text, ignored, locale)?;
+        let preview = self.capture_preview(text, ignored, locale, date_order)?;
         let mut task = preview.to_new_task(text);
         self.store_times(&mut task);
         let defaults = defaults.cloned().unwrap_or_default();
@@ -195,6 +196,7 @@ impl Session {
             &request.text,
             &request.ignored,
             &request.locale,
+            request.date_order,
             request.defaults.as_ref(),
             actor,
         )?;
@@ -230,7 +232,8 @@ fn refusal(e: OpError) -> ApiError {
 }
 
 /// Adds the list's fields the capture did not type (R-3.10.8): `@due`, `@p`, and a `#tag` at
-/// the end of the title unless the title has it.
+/// the end of the title unless the title has it (typed `#tag`, which capture saves as `\#tag`,
+/// becomes the tag where it is).
 fn apply_defaults(task: &mut NewTask, defaults: &TaskDefaults) -> Result<(), ApiError> {
     let has = |task: &NewTask, key: &str| task.tokens.iter().any(|(k, _)| k == key);
     if let Some(due) = defaults.due
@@ -250,11 +253,26 @@ fn apply_defaults(task: &mut NewTask, defaults: &TaskDefaults) -> Result<(), Api
         let tag = crate::model::Tag::new(tag)
             .map_err(|e| ApiError::invalid(e.to_string()).with_field("defaults"))?;
         let written = format!("#{}", tag.as_str());
-        let present = task
-            .title
-            .split_whitespace()
-            .any(|w| eq_loose(w.trim_end_matches([',', '.', ';', ':', '!', '?']), &written));
-        if !present {
+        let is_tag =
+            |w: &str| eq_loose(w.trim_end_matches([',', '.', ';', ':', '!', '?']), &written);
+        let present = task.title.split_whitespace().any(is_tag);
+        // Capture saves a typed `#errand` escaped, as title text (R-3.7.14); where it is the
+        // list's tag, it is that tag, written where it was typed rather than added again.
+        let typed = (!present)
+            .then(|| {
+                let mut at = 0;
+                task.title.split(' ').find_map(|w| {
+                    let start = at;
+                    at += w.len() + 1;
+                    w.strip_prefix('\\')
+                        .filter(|rest| is_tag(rest))
+                        .map(|_| start)
+                })
+            })
+            .flatten();
+        if let Some(start) = typed {
+            task.title.remove(start);
+        } else if !present {
             task.title = if task.title.is_empty() {
                 written
             } else {

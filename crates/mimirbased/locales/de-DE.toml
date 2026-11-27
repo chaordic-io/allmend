@@ -1,0 +1,25 @@
+# mimirbased's user-facing text (the OAuth sign-in and consent pages). One file per locale, same keys;
+# `{name}` placeholders are filled in by the server and HTML-escaped. A locale without a file
+# falls back to en-US. Keys are checked by the tests in src/catalogue.rs.
+
+lang = "de-DE"
+sign_in_title = "Melde dich an, um {client} zu verbinden"
+sign_in_intro = "{client} möchte deine Vaults nutzen. Melde dich an, um festzulegen, welche – und was {client} darin tun darf."
+redirect_notice = "Nach deiner Entscheidung wirst du zu {host} zurückgeleitet."
+loopback_warning = "Diese App empfängt die Antwort auf deinem eigenen Computer ({host}). Mach nur weiter, wenn du das aus einer App gestartet hast, der du vertraust."
+email = "E-Mail"
+password = "Passwort"
+sign_in = "Anmelden"
+sign_in_failed = "E-Mail-Adresse oder Passwort ist falsch."
+consent_title = "{client} mit deinen Vaults verbinden"
+consent_intro = "Wähle die Vaults, die {client} nutzen darf. Du kannst den Zugriff jederzeit unter Agent-Tokens widerrufen."
+vaults = "Vaults"
+no_vaults = "Du hast keinen Vault, den du verbinden kannst."
+access = "Zugriff"
+read_only = "Nur lesen"
+read_write = "Lesen und schreiben"
+allow = "Erlauben"
+deny = "Ablehnen"
+error_title = "Diese Verbindungsanfrage ist nicht verwendbar"
+error_body = "Die App, die dich hierher geschickt hat, ist unbekannt, oder ihre Rücksprungadresse ist keine, die sie registriert hat. Schließ diese Seite und versuch es noch einmal aus der App heraus."
+expired = "Diese Seite ist abgelaufen. Fang in der App noch einmal an."

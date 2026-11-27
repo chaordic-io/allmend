@@ -461,6 +461,7 @@ export function TaskList({
       {overlay.kind === "due" && (
         <DueDialog
           initial={overlay.row.due}
+          vault={overlay.row.vault}
           onClose={closeOverlay}
           onPick={(due) => {
             closeOverlay();

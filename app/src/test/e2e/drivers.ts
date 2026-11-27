@@ -200,7 +200,14 @@ export function webApp(page: Page): AppDriver {
       // As WebDriver's Element Send Keys does: a field that already has the focus keeps its caret
       // and selection (a journey may have selected its text), any other is clicked into first.
       const element = await waitFor(target);
-      if (!(await element.evaluate((el) => el === document.activeElement))) await clickTarget(target);
+      // The focus is looked for inside shadow roots too (the note editor's text is in one):
+      // `document.activeElement` is then only the shadow root's host.
+      const focused = await element.evaluate((el) => {
+        let active: Element | null = document.activeElement;
+        while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+        return active !== null && (el === active || el.contains(active));
+      });
+      if (!focused) await clickTarget(target);
       await page.keyboard.type(text);
     },
     select: async (target, option) => {

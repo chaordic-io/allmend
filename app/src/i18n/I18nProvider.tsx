@@ -1,6 +1,7 @@
 import { createContext, use, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { readDeviceSetting, writeDeviceSetting } from "../platform/deviceSettings";
+import { DATE_FORMAT_STORAGE_KEY, parseDateFormat, type DateFormat } from "./dateFormat";
 import { LANGUAGE_STORAGE_KEY, parseLanguagePreference, resolveLanguage, SOURCE_LOCALE, type LanguagePreference, type Locale } from "./locales";
 import { loadMessages, SOURCE_MESSAGES, type Messages } from "./messages";
 
@@ -16,6 +17,18 @@ interface LanguageState {
 }
 
 const LanguageContext = createContext<LanguageState | null>(null);
+
+interface DateFormatState {
+  /** The date format setting: follow the language, or a fixed one (R-3.6.7, R-3.6.25). */
+  readonly preference: DateFormat;
+  readonly setPreference: (preference: DateFormat) => void;
+}
+
+// Outside the provider (a component rendered on its own in a test) dates follow the language.
+const DateFormatContext = createContext<DateFormatState>({
+  preference: "language",
+  setPreference: () => undefined,
+});
 
 // The system's languages, followed while the app runs (the browser fires `languagechange`).
 function subscribeSystem(onChange: () => void): () => void {
@@ -42,6 +55,7 @@ export function I18nProvider({
   const live = useSyncExternalStore(subscribeSystem, systemSnapshot);
   const system = useMemo(() => languages ?? live.split("\n").filter((tag) => tag !== ""), [languages, live]);
   const [preference, setPreferenceState] = useState<LanguagePreference>(() => parseLanguagePreference(readDeviceSetting(LANGUAGE_STORAGE_KEY)));
+  const [dateFormat, setDateFormat] = useState<DateFormat>(() => parseDateFormat(readDeviceSetting(DATE_FORMAT_STORAGE_KEY)));
   const wanted = resolveLanguage(preference, system);
   const [loaded, setLoaded] = useState<Loaded>({ locale: SOURCE_LOCALE, messages: SOURCE_MESSAGES });
 
@@ -70,11 +84,24 @@ export function I18nProvider({
     [preference],
   );
 
+  const dates = useMemo<DateFormatState>(
+    () => ({
+      preference: dateFormat,
+      setPreference: (next) => {
+        writeDeviceSetting(DATE_FORMAT_STORAGE_KEY, next);
+        setDateFormat(next);
+      },
+    }),
+    [dateFormat],
+  );
+
   return (
     <LanguageContext value={language}>
-      <IntlProvider locale={loaded.locale} defaultLocale={SOURCE_LOCALE} messages={loaded.messages}>
-        {children}
-      </IntlProvider>
+      <DateFormatContext value={dates}>
+        <IntlProvider locale={loaded.locale} defaultLocale={SOURCE_LOCALE} messages={loaded.messages}>
+          {children}
+        </IntlProvider>
+      </DateFormatContext>
     </LanguageContext>
   );
 }
@@ -84,4 +111,9 @@ export function useLanguage(): LanguageState {
   const state = use(LanguageContext);
   if (state === null) throw new Error("useLanguage outside I18nProvider");
   return state;
+}
+
+/** The date format setting and its setter (Settings, R-3.6.25); "language" outside the provider. */
+export function useDateFormat(): DateFormatState {
+  return use(DateFormatContext);
 }

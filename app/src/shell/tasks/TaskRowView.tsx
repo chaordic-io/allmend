@@ -1,11 +1,12 @@
 import { useIntl } from "react-intl";
-import type { TaskRow } from "../../core/types";
+import type { PlainDate, TaskRow } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { formatDue, formatPlainDate, GLYPHS } from "../format";
-import { dueState, localDate } from "./dates";
+import { formatDue, formatPlainDate, formatTime, GLYPHS } from "../format";
+import { addDays, dueState, localDate } from "./dates";
 import { describeRule } from "./recurrence";
 import { RowMenu } from "./RowMenu";
 import { TitleText } from "./TitleText";
+import { useDateFormat } from "../../i18n/I18nProvider";
 
 function initials(handle: string): string {
   return handle.slice(0, 2).toLocaleUpperCase();
@@ -25,6 +26,7 @@ export interface RowActions {
 export function RecurrenceChip({ row }: { readonly row: TaskRow }) {
   const t = useT();
   const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
   if (row.recurrence === null) {
     if (!row.recurring) return null;
     // A rule the core couldn't read: the mark alone.
@@ -37,7 +39,7 @@ export function RecurrenceChip({ row }: { readonly row: TaskRow }) {
   }
   const rule = describeRule(t, intl, row.recurrence);
   const next = row.recurrence.next;
-  const tip = next === null ? t("task.repeats", { rule }) : t("task.repeatsNext", { rule, date: formatPlainDate(intl, next) });
+  const tip = next === null ? t("task.repeats", { rule }) : t("task.repeatsNext", { rule, date: formatPlainDate(intl, next, dateFormat) });
   return (
     <span className="chip chip--repeat" title={tip}>
       <span aria-hidden="true">{GLYPHS.repeat}</span> <span aria-hidden="true">{rule}</span>
@@ -77,6 +79,7 @@ export function TaskRowView({
 }) {
   const t = useT();
   const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
   const done = row.status !== "open";
   const today = localDate(new Date());
   const title = row.title;
@@ -119,9 +122,9 @@ export function TaskRowView({
         )}
         {/* The meta line opens the details, as Enter does: the title edits on click. */}
         <div className="task__meta" onClick={onOpen}>
-          {row.due !== null && <span className={`chip chip--due chip--${done ? "future" : dueState(row.due, today)}`}>{formatDue(intl, row.due, row.due_time)}</span>}
+          {row.due !== null && <span className={`chip chip--due chip--${done ? "future" : dueState(row.due, today)}`}>{formatDue(intl, row.due, row.due_time, dateFormat)}</span>}
           <RecurrenceChip row={row} />
-          {row.status === "cancelled" && <span className="chip chip--cancelled">{t("task.cancelled")}</span>}
+          <ClosedChip row={row} today={today} />
           {row.priority !== null && <span className="visually-hidden">{t("task.priority", { p: row.priority })}</span>}
           <span className="task__place">{row.project === null ? t("task.from", { note: row.note_title }) : row.project.title}</span>
           {row.assignees.map((handle) => (
@@ -178,4 +181,22 @@ export function TaskRowView({
       </div>
     </div>
   );
+}
+
+/**
+ * When a done or cancelled task was closed, on the device's clock (R-3.1.46, R-3.1.62): "Done
+ * today 17:52", "Done yesterday", "Done Fri 20 Nov"; a cancelled task without a date says only
+ * that it is cancelled.
+ */
+export function ClosedChip({ row, today }: { readonly row: TaskRow; readonly today: PlainDate }) {
+  const t = useT();
+  const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
+  const [date, time] = row.status === "done" ? [row.done, row.done_time] : row.status === "cancelled" ? [row.cancelled, row.cancelled_time] : [null, null];
+  if (row.status === "cancelled" && date === null) return <span className="chip chip--cancelled">{t("task.cancelled")}</span>;
+  if (date === null) return null;
+  const day = date === today ? "today" : date === addDays(today, -1) ? "yesterday" : "other";
+  const values = { day, date: formatPlainDate(intl, date, dateFormat), time: time === null ? "" : formatTime(intl, time) };
+  const key = row.status === "done" ? (time === null ? "task.doneOn" : "task.doneAt") : time === null ? "task.cancelledOn" : "task.cancelledAt";
+  return <span className={`chip chip--closed${row.status === "cancelled" ? " chip--cancelled" : ""}`}>{t(key, values)}</span>;
 }
