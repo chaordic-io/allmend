@@ -1,0 +1,523 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { EditorSelection } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { describe, expect, it, vi } from "vitest";
+import type { NotePath } from "../../core/types";
+import en from "../../i18n/locales/en-US.json";
+import { createDemoCore } from "../../test/demoData";
+import { VAULT } from "../../test/fakeCore";
+import { NoteBuilder } from "../../test/noteBuilder";
+import { createFakePlatform, present, renderApp } from "../../test/render";
+import { blobUrls } from "../../test/setup";
+import { requestAttach } from "../attachments/attach";
+import { MAX_ATTACHMENT_BYTES } from "../attachments/files";
+import type { PdfDocument } from "../attachments/pdf";
+
+vi.mock("../attachments/pdf", () => ({
+  openPdf: (): Promise<PdfDocument> =>
+    Promise.resolve({
+      pages: 2,
+      render: () => Promise.resolve(),
+      destroy: () => undefined,
+    }),
+}));
+
+const NOTE = "Moodboard.md" as NotePath;
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+
+async function openBoard(core = createDemoCore({ conflicts: false })) {
+  const built = new NoteBuilder(NOTE, "Moodboard")
+    .heading(1, "Moodboard")
+    .paragraph("Hero: ", { embed: "attachments/hero.png" })
+    .paragraph("Brief: ", { embed: "attachments/brief.pdf" })
+    .paragraph("Notes: ", { embed: "Landing page" })
+    .paragraph("End.")
+    .build();
+  core.data.notes[NOTE] = { ...built, hash: "h-board" };
+  core.data.files["attachments/hero.png"] = PNG;
+  core.data.files["attachments/brief.pdf"] = new Uint8Array([0x25, 0x50]);
+  core.data.links[`${VAULT.id}|${NOTE}|attachments/hero.png`] = {
+    file: "attachments/hero.png" as NotePath,
+  };
+  core.data.links[`${VAULT.id}|${NOTE}|attachments/brief.pdf`] = {
+    file: "attachments/brief.pdf" as NotePath,
+  };
+  window.location.hash = `#/notes/${encodeURIComponent(NOTE)}`;
+  const view = renderApp({ core });
+  const root = await waitFor(
+    () => {
+      const shadow =
+        document.querySelector<HTMLElement>(".note__editor")?.shadowRoot;
+      const editorRoot = shadow?.querySelector(".cm-editor");
+      if (
+        shadow === undefined ||
+        shadow === null ||
+        editorRoot === null ||
+        editorRoot === undefined
+      )
+        throw new Error("editor not ready");
+      return shadow;
+    },
+    { timeout: 3000 },
+  );
+  const editor = present(
+    EditorView.findFromDOM(
+      present(root.querySelector<HTMLElement>(".cm-editor")),
+    ),
+  );
+  // jsdom has no layout: a drop lands at the start of the note.
+  vi.spyOn(editor, "posAtCoords").mockReturnValue(0);
+  return { ...view, core, root, editor };
+}
+
+/**
+ * Holds the core's adding of the files, picks them with "Attach file…" and closes the note (after
+ * `closing`, say deleting it) before they are added; returns what lets the core go on.
+ */
+async function closeWhileAdding(
+  core: Awaited<ReturnType<typeof openBoard>>["core"],
+  files: File[],
+  closing = () => undefined,
+): Promise<() => void> {
+  const add = core.addAttachment.bind(core);
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  core.addAttachment = async (...args) => {
+    await held;
+    return add(...args);
+  };
+  await userEvent.upload(
+    screen.getByTestId<HTMLInputElement>("attach-input"),
+    files,
+  );
+  act(() => {
+    closing();
+    window.location.hash = "#/today";
+  });
+  await waitFor(() => {
+    expect(document.querySelector(".note__editor")).toBeNull();
+  });
+  return release;
+}
+
+/** A paste or drop event carrying files (jsdom has no DataTransfer). */
+function withFiles(type: "paste" | "drop", files: File[], text = ""): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  const types = text === "" ? ["Files"] : ["text/plain", "Files"];
+  const getData = (format: string) => (format === "text/plain" ? text : "");
+  Object.defineProperty(
+    event,
+    type === "paste" ? "clipboardData" : "dataTransfer",
+    { value: { files, getData, types } },
+  );
+  return event;
+}
+
+describe("R-3.6.36: attachments in the live preview", () => {
+  it("shows an embedded image inline and a PDF as its card; a note embed stays a link", async () => {
+    const { root } = await openBoard();
+    const img = await waitFor(() =>
+      present(root.querySelector<HTMLImageElement>(".cm-embed img")),
+    );
+    expect(img.alt).toBe("hero.png");
+    expect(img.src).toMatch(/^blob:/);
+    await waitFor(() => {
+      expect(
+        root.querySelector(".cm-embed .attachment-card--pdf")?.textContent,
+      ).toContain("2 pages");
+    });
+    expect(root.querySelectorAll(".cm-embed")).toHaveLength(2);
+    expect(
+      [...root.querySelectorAll(".cm-link")].map((l) => l.textContent),
+    ).toContain("![[Landing page]]");
+  });
+
+  it("shows the raw embed while the cursor is on its line, and revokes the image's URL", async () => {
+    const { root, editor } = await openBoard();
+    const img = await waitFor(() =>
+      present(root.querySelector<HTMLImageElement>(".cm-embed img")),
+    );
+    const url = img.getAttribute("src") ?? "";
+    const line = editor.state.doc.line(2);
+    act(() => {
+      editor.dispatch({ selection: EditorSelection.cursor(line.from + 2) });
+    });
+    expect(root.querySelector(".cm-embed img")).toBeNull();
+    expect(root.querySelector(".cm-content")?.textContent).toContain(
+      "![[attachments/hero.png]]",
+    );
+    await waitFor(() => {
+      expect(blobUrls.revoked.has(url)).toBe(true);
+    });
+  });
+
+  it("R-3.6.37: opens the PDF viewer from the card", async () => {
+    const { root } = await openBoard();
+    const card = await waitFor(() =>
+      present(
+        root.querySelector<HTMLElement>(".cm-embed .attachment-card--pdf"),
+      ),
+    );
+    fireEvent.click(card);
+    expect(
+      await screen.findByRole("dialog", { name: "brief.pdf" }),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: en["attach.close"] }),
+    );
+    expect(screen.queryByRole("dialog", { name: "brief.pdf" })).toBeNull();
+  });
+});
+
+describe("R-3.6.38: adding files to a note", () => {
+  it("adds a pasted screenshot under a dated name and inserts its link at the cursor", async () => {
+    const { root, core, editor } = await openBoard();
+    const end = editor.state.doc.length;
+    act(() => {
+      editor.dispatch({ selection: EditorSelection.cursor(end) });
+    });
+    const content = present(root.querySelector<HTMLElement>(".cm-content"));
+    act(() => {
+      content.dispatchEvent(
+        withFiles("paste", [
+          new File([PNG], "image.png", { type: "image/png" }),
+        ]),
+      );
+    });
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toMatch(
+        /!\[\[attachments\/Pasted image [^\]]+\.png\]\]$/,
+      );
+    });
+    expect(core.attached).toHaveLength(1);
+    expect(core.attached[0]).toMatchObject({
+      vault: VAULT.id,
+      note: NOTE,
+      size: 4,
+    });
+    expect(core.attached[0]?.fileName).toMatch(
+      /^Pasted image \d\d-\d\d-\d{4} \d\d\.\d\d.*\.png$/,
+    );
+  });
+
+  it("pastes the text, not a picture of it, when the clipboard has text as well as files", async () => {
+    // Word, Excel and browsers put text/plain and a rendered image on the clipboard (R-3.6.38).
+    const { root, core, editor } = await openBoard();
+    act(() => {
+      editor.dispatch({
+        selection: EditorSelection.cursor(editor.state.doc.length),
+      });
+    });
+    const content = present(root.querySelector<HTMLElement>(".cm-content"));
+    const event = withFiles(
+      "paste",
+      [new File([PNG], "image.png", { type: "image/png" })],
+      "A1\tB1",
+    );
+    act(() => {
+      content.dispatchEvent(event);
+    });
+    await waitFor(() => {
+      expect(editor.state.doc.toString().endsWith("A1\tB1")).toBe(true);
+    });
+    expect(core.attached).toEqual([]);
+  });
+
+  it("attaches a file copied in the file manager, whose name comes along as text", async () => {
+    // macOS Finder puts the copied file's name on the clipboard as text/plain (R-3.6.38).
+    const { root, core, editor } = await openBoard();
+    const before = editor.state.doc.toString();
+    const content = present(root.querySelector<HTMLElement>(".cm-content"));
+    act(() => {
+      content.dispatchEvent(
+        withFiles(
+          "paste",
+          [new File(["%PDF"], "report.pdf", { type: "application/pdf" })],
+          "report.pdf",
+        ),
+      );
+    });
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toBe(
+        `![[attachments/report.pdf]]${before}`,
+      );
+    });
+    expect(core.attached.map((a) => a.fileName)).toEqual(["report.pdf"]);
+  });
+
+  it("refuses a file named as a note, saying notes can't be attached", async () => {
+    // R-3.10.10: the core refuses it (`invalid`, field `file_name`); nothing is written.
+    const { root, core, editor } = await openBoard();
+    const before = editor.state.doc.toString();
+    act(() => {
+      present(root.querySelector<HTMLElement>(".cm-content")).dispatchEvent(
+        withFiles("drop", [new File(["# Plan"], "Plan.MD")]),
+      );
+    });
+    expect(
+      await screen.findByText("Plan.MD is a note, so it can’t be attached."),
+    ).toBeInTheDocument();
+    expect(core.data.files["attachments/Plan.MD"]).toBeUndefined();
+    expect(editor.state.doc.toString()).toBe(before);
+  });
+
+  it("adds a dropped file under its own name where it was dropped", async () => {
+    const { root, core, editor } = await openBoard();
+    const content = present(root.querySelector<HTMLElement>(".cm-content"));
+    act(() => {
+      content.dispatchEvent(
+        withFiles("drop", [
+          new File(["a,b"], "data.csv", { type: "text/csv" }),
+        ]),
+      );
+    });
+    await waitFor(() => {
+      expect(
+        editor.state.doc.toString().startsWith("![[attachments/data.csv]]"),
+      ).toBe(true);
+    });
+    expect(core.attached.map((a) => a.fileName)).toEqual(["data.csv"]);
+  });
+
+  it("refuses a file over 32 MiB with a message, before the core is asked", async () => {
+    const { root, core } = await openBoard();
+    const big = new File(["x"], "movie.mov");
+    Object.defineProperty(big, "size", { value: MAX_ATTACHMENT_BYTES + 1 });
+    act(() => {
+      present(root.querySelector<HTMLElement>(".cm-content")).dispatchEvent(
+        withFiles("drop", [big]),
+      );
+    });
+    expect(
+      await screen.findByText(
+        "movie.mov is too large to attach. Files can be up to 32 MB.",
+      ),
+    ).toBeInTheDocument();
+    expect(core.attached).toEqual([]);
+  });
+
+  it("says why the core refused a file", async () => {
+    const { root, core } = await openBoard();
+    core.failNext(
+      "addAttachment",
+      Object.assign(new Error("x"), { code: "io" }) as never,
+    );
+    act(() => {
+      present(root.querySelector<HTMLElement>(".cm-content")).dispatchEvent(
+        withFiles("drop", [new File(["a"], "a.txt")]),
+      );
+    });
+    expect(
+      await screen.findByText(`Couldn’t attach a.txt. ${en["error.io"]}`),
+    ).toBeInTheDocument();
+  });
+
+  it("adds picked files with Attach file…, and from the command palette", async () => {
+    const { core, editor } = await openBoard();
+    const input = screen.getByTestId<HTMLInputElement>("attach-input");
+    const picked = vi.fn();
+    input.addEventListener("click", picked);
+    await userEvent.click(
+      screen.getByRole("button", { name: en["attach.button"] }),
+    );
+    expect(picked).toHaveBeenCalledTimes(1);
+    await userEvent.upload(
+      input,
+      new File(["%PDF"], "brief 2.pdf", { type: "application/pdf" }),
+    );
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toContain(
+        "![[attachments/brief 2.pdf]]",
+      );
+    });
+    expect(core.attached.map((a) => a.fileName)).toEqual(["brief 2.pdf"]);
+    // Uploading clicks the input too.
+    const before = picked.mock.calls.length;
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await userEvent.type(
+      screen.getByRole("combobox", { name: en["palette.title"] }),
+      en["attach.button"],
+    );
+    await userEvent.keyboard("{Enter}");
+    expect(picked).toHaveBeenCalledTimes(before + 1);
+  });
+});
+
+describe("R-3.6.38: files attached while the note isn't open", () => {
+  it("offers Attach file… only once the note has loaded", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const read = core.readNote.bind(core);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    core.readNote = async (vault, path) => {
+      if (path === NOTE) await held;
+      return read(vault, path);
+    };
+    const opening = openBoard(core);
+    const button = await screen.findByRole("button", {
+      name: en["attach.button"],
+    });
+    expect(button).toBeDisabled();
+    // The command palette's request finds no note to attach to yet either.
+    const input = screen.getByTestId<HTMLInputElement>("attach-input");
+    const picked = vi.fn();
+    input.addEventListener("click", picked);
+    act(() => {
+      requestAttach();
+    });
+    expect(picked).not.toHaveBeenCalled();
+    release();
+    await opening;
+    expect(
+      screen.getByRole("button", { name: en["attach.button"] }),
+    ).toBeEnabled();
+  });
+
+  it("appends the links to the end of the note when it was closed before they went in, and says so", async () => {
+    // R-3.6.38 (docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md): no
+    // file is left unlinked; the core appends the links (append_to_note) once the editor is gone.
+    const { core } = await openBoard();
+    // Another note is opened before the core has added the files.
+    const release = await closeWhileAdding(core, [
+      new File(["a,b"], "data.csv"),
+      new File(["c"], "more.csv"),
+    ]);
+    release();
+    expect(
+      await screen.findByText(
+        "“Moodboard” was closed before the links to data.csv and more.csv could go in, so they’re at the end of the note now.",
+      ),
+    ).toBeInTheDocument();
+    expect(core.attached.map((a) => a.fileName)).toEqual([
+      "data.csv",
+      "more.csv",
+    ]);
+    expect(core.applied.at(-1)?.ops).toEqual([
+      {
+        kind: "append_to_note",
+        path: NOTE,
+        text: "![[attachments/data.csv]]\n![[attachments/more.csv]]",
+        heading: null,
+      },
+    ]);
+    expect(
+      core.data.notes[NOTE]?.text.endsWith(
+        "End.\n![[attachments/data.csv]]\n![[attachments/more.csv]]\n",
+      ),
+    ).toBe(true);
+  });
+
+  it("leaves a note deleted while its files were added deleted, and says they are unlinked", async () => {
+    // append_to_note creates a missing note (R-3.1.57): the links must not bring it back (R-3.6.38).
+    const { core } = await openBoard();
+    // The note is deleted, which closes its editor, before the core has added the file.
+    const release = await closeWhileAdding(
+      core,
+      [new File(["a,b"], "data.csv")],
+      () => {
+        Reflect.deleteProperty(core.data.notes, NOTE);
+      },
+    );
+    release();
+    expect(
+      await screen.findByText(
+        "data.csv is in the vault now, but “Moodboard” was closed before its link could go in.",
+      ),
+    ).toBeInTheDocument();
+    expect(core.data.notes[NOTE]).toBeUndefined();
+    expect(
+      core.applied
+        .flatMap((a) => a.ops)
+        .some((op) => op.kind === "append_to_note"),
+    ).toBe(false);
+  });
+
+  it("says the files are unlinked when even appending their links fails", async () => {
+    const { core } = await openBoard();
+    const release = await closeWhileAdding(core, [
+      new File(["a,b"], "data.csv"),
+    ]);
+    core.failNext(
+      "applyOps",
+      Object.assign(new Error("x"), { code: "io" }) as never,
+    );
+    release();
+    expect(
+      await screen.findByText(
+        "data.csv is in the vault now, but “Moodboard” was closed before its link could go in.",
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.36: Ctrl/Cmd-click on a plain link to a file", () => {
+  async function openLinks() {
+    const core = createDemoCore({ conflicts: false });
+    const built = new NoteBuilder("Files.md", "Files")
+      .heading(1, "Files")
+      .paragraph("See ", { link: "attachments/r.pdf" }, " and ", {
+        link: "attachments/d.csv",
+      })
+      .build();
+    core.data.notes["Files.md"] = { ...built, hash: "h-files" };
+    core.data.files["attachments/r.pdf"] = new Uint8Array([0x25, 0x50]);
+    core.data.files["attachments/d.csv"] = new Uint8Array([0x61]);
+    core.data.links[`${VAULT.id}|Files.md|attachments/r.pdf`] = {
+      file: "attachments/r.pdf" as NotePath,
+    };
+    core.data.links[`${VAULT.id}|Files.md|attachments/d.csv`] = {
+      file: "attachments/d.csv" as NotePath,
+    };
+    window.location.hash = "#/notes/Files.md";
+    const opened: string[] = [];
+    const platform = createFakePlatform("desktop");
+    platform.openFile = (_vault, path) => {
+      opened.push(path);
+      return Promise.resolve();
+    };
+    renderApp({ core, platform });
+    const root = await waitFor(
+      () => {
+        const shadow =
+          document.querySelector<HTMLElement>(".note__editor")?.shadowRoot;
+        if (
+          shadow?.querySelector(".cm-link") === null ||
+          shadow === undefined ||
+          shadow === null
+        )
+          throw new Error("editor not ready");
+        return shadow;
+      },
+      { timeout: 3000 },
+    );
+    const link = (text: string) =>
+      present(
+        [...root.querySelectorAll<HTMLElement>(".cm-link")].find(
+          (l) => l.textContent === text,
+        ),
+      );
+    return { core, opened, link };
+  }
+
+  it("opens a PDF in the viewer, and any other file as its card would", async () => {
+    const { opened, link } = await openLinks();
+    fireEvent.click(link("[[attachments/r.pdf]]"), { ctrlKey: true });
+    expect(
+      await screen.findByRole("dialog", { name: "r.pdf" }),
+    ).toBeInTheDocument();
+    expect(opened).toEqual([]);
+    await userEvent.click(
+      screen.getByRole("button", { name: en["attach.close"] }),
+    );
+    fireEvent.click(link("[[attachments/d.csv]]"), { metaKey: true });
+    await waitFor(() => {
+      expect(opened).toEqual(["attachments/d.csv"]);
+    });
+    expect(window.location.hash).toBe("#/notes/Files.md");
+  });
+});

@@ -1,0 +1,76 @@
+// Test setup: DOM matchers, cleanup, and quiet-log enforcement (E9: a test fails on an error or
+// warning it did not expect; a test that expects one replaces the spy itself).
+import "@testing-library/jest-dom/vitest";
+import { cleanup } from "@testing-library/react";
+import { afterEach, beforeEach, vi } from "vitest";
+
+/** jsdom has no matchMedia; tests drive `prefers-color-scheme` through this stub. */
+export const media = { dark: false, listeners: new Set<() => void>() };
+
+function installMatchMedia(): void {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (query: string): MediaQueryList =>
+      ({
+        media: query,
+        get matches() {
+          return query.includes("dark") && media.dark;
+        },
+        addEventListener: (_: string, listener: () => void) => media.listeners.add(listener),
+        removeEventListener: (_: string, listener: () => void) => media.listeners.delete(listener),
+      }) as unknown as MediaQueryList,
+  });
+}
+
+/** jsdom has no layout and no `scrollIntoView`; the stub records what was scrolled into view. */
+export const scrolledIntoView: Element[] = [];
+Element.prototype.scrollIntoView = function (this: Element) {
+  scrolledIntoView.push(this);
+};
+
+/**
+ * jsdom has no blob: URLs; the stub hands out `blob:test/<n>` and records what was created and
+ * revoked, so tests check that every URL an attachment made is revoked when it goes.
+ */
+export const blobUrls = { created: new Map<string, Blob>(), revoked: new Set<string>() };
+
+function installBlobUrls(): void {
+  blobUrls.created.clear();
+  blobUrls.revoked.clear();
+  URL.createObjectURL = (blob: Blob | MediaSource) => {
+    const url = `blob:test/${String(blobUrls.created.size + 1)}`;
+    blobUrls.created.set(url, blob as Blob);
+    return url;
+  };
+  URL.revokeObjectURL = (url: string) => {
+    blobUrls.revoked.add(url);
+  };
+}
+
+/** jsdom has no layout for ranges either: CodeMirror measures a line with inline widgets (embeds) through them. */
+const noRects = { length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] } as unknown as DOMRectList;
+Range.prototype.getClientRects = () => noRects;
+Range.prototype.getBoundingClientRect = () => new DOMRect();
+
+let unexpected: string[] = [];
+
+beforeEach(() => {
+  media.dark = false;
+  media.listeners.clear();
+  installMatchMedia();
+  installBlobUrls();
+  scrolledIntoView.length = 0;
+  window.localStorage.clear();
+  window.location.hash = "";
+  unexpected = [];
+  for (const level of ["error", "warn"] as const) {
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+      unexpected.push(`console.${level}: ${args.map(String).join(" ")}`);
+    });
+  }
+});
+
+afterEach(() => {
+  cleanup();
+  if (unexpected.length > 0) throw new Error(`unexpected log output:\n${unexpected.join("\n")}`);
+});

@@ -1,0 +1,345 @@
+---
+source: crates/vault-core/tests/format/golden.rs
+expression: json
+---
+{
+  "path": "project-frontmatter.md",
+  "title": "Website relaunch",
+  "frontmatter": {
+    "span": {
+      "start": 0,
+      "end": 163
+    },
+    "yaml_span": {
+      "start": 4,
+      "end": 159
+    },
+    "fields": {
+      "custom": {
+        "nested": true
+      },
+      "id": "n-4k2p9x",
+      "key": "website",
+      "status": "active",
+      "tags": [
+        "work",
+        "client/acme"
+      ],
+      "tasks_heading": "Tasks",
+      "type": "project"
+    },
+    "keys": [
+      {
+        "key": "id",
+        "span": {
+          "start": 4,
+          "end": 17
+        }
+      },
+      {
+        "key": "type",
+        "span": {
+          "start": 17,
+          "end": 31
+        }
+      },
+      {
+        "key": "key",
+        "span": {
+          "start": 31,
+          "end": 44
+        }
+      },
+      {
+        "key": "status",
+        "span": {
+          "start": 44,
+          "end": 59
+        }
+      },
+      {
+        "key": "tags",
+        "span": {
+          "start": 59,
+          "end": 85
+        }
+      },
+      {
+        "key": "tasks_heading",
+        "span": {
+          "start": 85,
+          "end": 106
+        }
+      },
+      {
+        "key": "custom",
+        "span": {
+          "start": 136,
+          "end": 159
+        }
+      }
+    ],
+    "error": null
+  },
+  "headings": [
+    {
+      "level": 1,
+      "text": "Website relaunch",
+      "line": 12,
+      "span": {
+        "start": 163,
+        "end": 182
+      },
+      "marker_span": {
+        "start": 163,
+        "end": 164
+      }
+    },
+    {
+      "level": 2,
+      "text": "Tasks",
+      "line": 16,
+      "span": {
+        "start": 231,
+        "end": 240
+      },
+      "marker_span": {
+        "start": 231,
+        "end": 233
+      }
+    },
+    {
+      "level": 2,
+      "text": "Design",
+      "line": 20,
+      "span": {
+        "start": 324,
+        "end": 334
+      },
+      "marker_span": {
+        "start": 324,
+        "end": 326
+      }
+    }
+  ],
+  "code_blocks": [],
+  "query_blocks": [],
+  "list_items": [
+    {
+      "line": 17,
+      "last_line": 17,
+      "line_span": {
+        "start": 240,
+        "end": 274
+      },
+      "span": {
+        "start": 240,
+        "end": 275
+      },
+      "parent": null,
+      "task": 0,
+      "marker_span": {
+        "start": 240,
+        "end": 241
+      },
+      "checkbox_span": {
+        "start": 242,
+        "end": 245
+      }
+    },
+    {
+      "line": 18,
+      "last_line": 18,
+      "line_span": {
+        "start": 275,
+        "end": 322
+      },
+      "span": {
+        "start": 275,
+        "end": 323
+      },
+      "parent": null,
+      "task": 1,
+      "marker_span": {
+        "start": 275,
+        "end": 276
+      },
+      "checkbox_span": {
+        "start": 277,
+        "end": 280
+      }
+    },
+    {
+      "line": 21,
+      "last_line": 21,
+      "line_span": {
+        "start": 334,
+        "end": 369
+      },
+      "span": {
+        "start": 334,
+        "end": 370
+      },
+      "parent": null,
+      "task": 2,
+      "marker_span": {
+        "start": 334,
+        "end": 335
+      },
+      "checkbox_span": {
+        "start": 336,
+        "end": 339
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "status": "open",
+      "title": "Pick a CMS",
+      "tags": [],
+      "links": [],
+      "tokens": [
+        {
+          "key": "p",
+          "value": "2",
+          "span": {
+            "start": 257,
+            "end": 262
+          }
+        },
+        {
+          "key": "id",
+          "value": "t-1a2b",
+          "span": {
+            "start": 263,
+            "end": 274
+          }
+        }
+      ],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "project-frontmatter.md",
+        "line": 17,
+        "last_line": 17,
+        "line_span": {
+          "start": 240,
+          "end": 274
+        },
+        "span": {
+          "start": 240,
+          "end": 275
+        },
+        "heading_path": [
+          "Website relaunch",
+          "Tasks"
+        ]
+      }
+    },
+    {
+      "status": "done",
+      "title": "Write brief",
+      "tags": [],
+      "links": [],
+      "tokens": [
+        {
+          "key": "done",
+          "value": "2026-11-24",
+          "span": {
+            "start": 293,
+            "end": 310
+          }
+        },
+        {
+          "key": "id",
+          "value": "t-9z8y",
+          "span": {
+            "start": 311,
+            "end": 322
+          }
+        }
+      ],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "project-frontmatter.md",
+        "line": 18,
+        "last_line": 18,
+        "line_span": {
+          "start": 275,
+          "end": 322
+        },
+        "span": {
+          "start": 275,
+          "end": 323
+        },
+        "heading_path": [
+          "Website relaunch",
+          "Tasks"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Moodboard #design",
+      "tags": [
+        "design"
+      ],
+      "links": [],
+      "tokens": [
+        {
+          "key": "id",
+          "value": "t-3c4d",
+          "span": {
+            "start": 358,
+            "end": 369
+          }
+        }
+      ],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "project-frontmatter.md",
+        "line": 21,
+        "last_line": 21,
+        "line_span": {
+          "start": 334,
+          "end": 369
+        },
+        "span": {
+          "start": 334,
+          "end": 370
+        },
+        "heading_path": [
+          "Website relaunch",
+          "Design"
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "kind": "note",
+      "syntax": "wiki",
+      "target": "Meeting 2026-11-20",
+      "heading": null,
+      "text": null,
+      "span": {
+        "start": 206,
+        "end": 228
+      }
+    }
+  ],
+  "tags": [
+    {
+      "tag": "design",
+      "span": {
+        "start": 350,
+        "end": 357
+      }
+    }
+  ]
+}

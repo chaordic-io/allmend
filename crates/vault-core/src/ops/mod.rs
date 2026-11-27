@@ -1,0 +1,273 @@
+//! Changes to notes and tasks, expressed as span edits (R-3.1.41 to R-3.1.53).
+//!
+//! Every operation is pure: it reads a [`NoteSet`] (the vault's parsed notes and its inbox path)
+//! and returns an [`OpOutcome`]: span edits per existing note and the content of notes to
+//! create. Each edit is minimal (E12): it rewrites only the lines the operation is about, and
+//! inserted lines end in LF. Ids come from an injected [`IdGen`]. Applying the edits, writing
+//! files and recording the actor is the IO layer's job (`vault`); the indexer's own writes
+//! ([`generate_missing_instances`], [`dedup_recurrence`]) are attributed to the actor `system`.
+
+mod create;
+mod links;
+mod project;
+mod relocate;
+mod remove;
+mod rename;
+pub(crate) mod resolve;
+pub use resolve::FileTable;
+mod series;
+mod set;
+mod task;
+
+#[cfg(test)]
+pub(crate) use create::new_task_line;
+pub(crate) use create::require_note_path;
+pub use create::{NewTask, Target, append_to_note, create_task};
+pub use links::{relative_path, resolve_relative};
+pub use project::{NewProject, create_project, plan_project};
+pub use relocate::{TriageMode, move_task, promote_to_note, triage};
+pub(crate) use relocate::{UNTITLED, free_path, portable_stem};
+pub use remove::{delete_task, set_description};
+pub use rename::{
+    ensure_project_key, keep_project_keys, move_links, rename_file_links, rename_note_links,
+    rename_project_key, retitle_note,
+};
+pub(crate) use series::prev_targets;
+pub use series::{dedup_recurrence, generate_missing_instances, next_instance_line};
+pub(crate) use series::{needs_next_instance, next_instance_step};
+pub use set::{NoteSet, TaskRef};
+pub use task::{
+    FieldChange, cancel, complete, ensure_id, reopen, set_due, set_due_time, set_status,
+    stored_changes, stored_value, update_task,
+};
+
+use std::collections::{BTreeMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::format::{Edit, EditError, FormatError, ParsedNote};
+use crate::ids::{IdError, IdGen, TaskId};
+use crate::model::{Span, Task};
+use crate::paths::{PathError, VaultPath};
+
+/// What an operation does to one file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum FileChange {
+    /// Apply span edits to an existing note's current text.
+    Edit {
+        /// The note.
+        path: VaultPath,
+        /// Edits against the text the [`NoteSet`] was built from.
+        edits: Vec<Edit>,
+    },
+    /// Create a note that does not exist yet.
+    Create {
+        /// The new note.
+        path: VaultPath,
+        /// Its whole text.
+        content: String,
+    },
+}
+
+impl FileChange {
+    /// The file this change is for.
+    #[must_use]
+    pub fn path(&self) -> &VaultPath {
+        match self {
+            Self::Edit { path, .. } | Self::Create { path, .. } => path,
+        }
+    }
+}
+
+/// Something an operation did not do, and why, without failing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum OpWarning {
+    /// The task has an `@id` whose value is not a valid id; it is left as written (R-3.1.42).
+    InvalidId {
+        /// The task.
+        task: TaskRef,
+        /// The value.
+        value: String,
+    },
+    /// The task's `@every` rule could not be read, so no next instance was made.
+    InvalidRecurrence {
+        /// The task.
+        task: TaskRef,
+        /// The rule text.
+        rule: String,
+    },
+    /// A duplicate recurrence instance was kept because it has subtasks or a description.
+    DuplicateInstanceKept {
+        /// The task that was not removed.
+        task: TaskRef,
+    },
+    /// A link could not be rewritten (a reference-style link or one with a title).
+    LinkNotRewritten {
+        /// The note.
+        path: VaultPath,
+        /// The 1-based line of the link.
+        line: u32,
+    },
+}
+
+/// The result of an operation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpOutcome {
+    /// One change per file, in path order; empty when there is nothing to do.
+    pub changes: Vec<FileChange>,
+    /// The id of the task the operation created or acted on, if it has one.
+    pub task_id: Option<TaskId>,
+    /// The id of a task created as a side effect (the next instance of a recurring task).
+    pub created_id: Option<TaskId>,
+    /// What was not done.
+    pub warnings: Vec<OpWarning>,
+}
+
+/// Why an operation failed. Nothing is changed when it fails.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpError {
+    /// There is no note at this path.
+    #[error("no note at `{0}`")]
+    NoSuchNote(VaultPath),
+    /// The note has no such task.
+    #[error("`{path}` has no task {index}")]
+    NoSuchTask {
+        /// The note.
+        path: VaultPath,
+        /// The task index.
+        index: usize,
+    },
+    /// No task has this `@id` (any more: it was removed while the operation was retried).
+    #[error("no task has the id `{0}`")]
+    NoTaskWithId(String),
+    /// No project has this key.
+    #[error("no project has the key `{0}`")]
+    UnknownProject(String),
+    /// The key is already used by another project.
+    #[error("the key `{0}` is already used by another project")]
+    KeyTaken(String),
+    /// The key cannot be used.
+    #[error("`{0}` is not a valid project key")]
+    InvalidKey(String),
+    /// The task has an invalid `@id` value, which is never overwritten (R-3.1.42).
+    #[error("the task's id `{0}` is not valid; it is left as written")]
+    InvalidId(String),
+    /// The lines cannot be written as a task's description (R-3.1.61).
+    #[error("`{0}` cannot be written as a task description")]
+    InvalidDescription(String),
+    /// The title cannot be written on a task line.
+    #[error("`{0}` cannot be written as a task title")]
+    InvalidTitle(String),
+    /// Note operations write only notes: `.md` files outside hidden folders (R-3.1.57).
+    #[error("`{0}` is not a note: only `.md` files outside hidden folders can be written")]
+    NotANote(VaultPath),
+    /// A section heading must be one non-empty line (R-3.1.41, R-3.1.43).
+    #[error("`{0}` cannot be written as a heading")]
+    InvalidHeading(String),
+    /// Only a due date can be given a time (R-3.6.14).
+    #[error("the task has no due date to give a time")]
+    NoDue,
+    /// A task cannot be moved into its own subtree.
+    #[error("a task cannot be moved into its own subtree")]
+    IntoOwnSubtree,
+    /// A file already exists at the path.
+    #[error("`{0}` already exists")]
+    Exists(VaultPath),
+    /// There is no file (other than a note) at this path.
+    #[error("no file at `{0}`")]
+    NoSuchFile(VaultPath),
+    /// Attachment operations take files that are not notes and not under `.vault/`
+    /// (R-3.1.59).
+    #[error("`{0}` is a note or under `.vault/`, not an attachment")]
+    NotAnAttachment(VaultPath),
+    /// A token or frontmatter edit failed.
+    #[error(transparent)]
+    Format(#[from] FormatError),
+    /// Edits could not be combined.
+    #[error(transparent)]
+    Edit(#[from] EditError),
+    /// No id could be generated.
+    #[error(transparent)]
+    Id(#[from] IdError),
+    /// A path could not be built.
+    #[error(transparent)]
+    Path(#[from] PathError),
+}
+
+/// Edits and creations gathered per file, in path order.
+#[derive(Debug, Default)]
+pub(crate) struct Changes {
+    edits: BTreeMap<VaultPath, Vec<Edit>>,
+    creates: BTreeMap<VaultPath, String>,
+}
+
+impl Changes {
+    pub(crate) fn edit(&mut self, path: &VaultPath, edit: Edit) {
+        self.edits.entry(path.clone()).or_default().push(edit);
+    }
+
+    /// Deletes a task's description lines, each with its line ending.
+    pub(crate) fn delete_description(&mut self, path: &VaultPath, note: &ParsedNote, task: &Task) {
+        for d in &task.description {
+            let end = note.line(d.line).map_or(d.span.end, |l| l.end);
+            self.edit(path, Edit::delete(Span::new(d.span.start, end)));
+        }
+    }
+
+    /// Appends text to a note being created (several insertions into one missing note).
+    pub(crate) fn create(&mut self, path: &VaultPath, text: &str) {
+        self.creates.entry(path.clone()).or_default().push_str(text);
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<FileChange> {
+        let mut out: Vec<FileChange> = self
+            .edits
+            .into_iter()
+            .filter(|(_, e)| !e.is_empty())
+            .map(|(path, edits)| FileChange::Edit { path, edits })
+            .chain(
+                self.creates
+                    .into_iter()
+                    .map(|(path, content)| FileChange::Create { path, content }),
+            )
+            .collect();
+        out.sort_by(|a, b| a.path().cmp(b.path()));
+        out
+    }
+}
+
+/// Generates task ids unused in the vault and by this operation.
+pub(crate) struct Ids<'a> {
+    set: &'a NoteSet<'a>,
+    fresh: HashSet<String>,
+    id_gen: &'a mut dyn IdGen,
+}
+
+impl<'a> Ids<'a> {
+    pub(crate) fn new(set: &'a NoteSet<'a>, id_gen: &'a mut dyn IdGen) -> Self {
+        Self {
+            set,
+            fresh: HashSet::new(),
+            id_gen,
+        }
+    }
+
+    /// Marks `id` as used, so it is never generated.
+    pub(crate) fn reserve(&mut self, id: &str) {
+        self.fresh.insert(id.to_owned());
+    }
+
+    pub(crate) fn task_id(&mut self) -> Result<TaskId, IdError> {
+        let (set, fresh) = (self.set, &self.fresh);
+        let taken = |s: &str| set.id_taken(s) || fresh.contains(s);
+        let id = TaskId::generate(self.id_gen, &taken)?;
+        self.fresh.insert(id.as_str().to_owned());
+        Ok(id)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+mod tests;

@@ -1,0 +1,138 @@
+# The gate: `make check` must pass before any work is called done (CLAUDE.md).
+# Rust: fmt, clippy, coverage floors, cargo-deny. App: tsc, ESLint, Vitest with coverage, npm audit. Both: jscpd.
+
+# Pinned to the plugin version so local runs and CI agree (E6): the source by the commit the
+# v$(DISCIPLINE_VERSION) tag points to (a tag can move), and its Python dependencies resolved as
+# of a fixed date, so every run installs the same code.
+DISCIPLINE_VERSION := 0.5.0
+DISCIPLINE_COMMIT := ab52c4df65f159ec247cb59b53fd42d5fc74be1f
+DISCIPLINE_DEPS_AS_OF := 2026-11-26T00:00:00Z
+DISCIPLINE := uvx --exclude-newer $(DISCIPLINE_DEPS_AS_OF) --from "git+https://github.com/chaordic-io/discipline@$(DISCIPLINE_COMMIT)\#subdirectory=plugins/discipline" discipline
+# jscpd is an exact devDependency of app/ (installed by `npm ci` from its lockfile, with
+# app/.npmrc's ignore-scripts), never fetched unlocked at run time (E6).
+JSCPD := app/node_modules/.bin/jscpd
+# The app's installed dependencies. Defined before every rule that lists it as a prerequisite:
+# make expands prerequisites as it reads each rule, so a later definition leaves them empty.
+APP_DEPS := app/node_modules/.package-lock.json
+# Line coverage floors; raise them, never lower them to let a change through.
+COVERAGE_MIN := 90
+# The Tauri shell (vault-app): main/run, the native folder dialog and X11 hotkey registration need a real
+# display and are covered by the desktop end-to-end suite, not unit tests. Ratchet: 67% on 2026-11-25.
+COVERAGE_SHELL_MIN := 65
+
+PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
+
+.PHONY: image smoke bundles portability check lint fmt-check clippy test coverage deny dup discipline-check app-lint app-test app-audit app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+
+check: lint coverage portability deny dup discipline-check app-test app-audit wasm-js-test
+
+# The fixer's quick check: formatting and clippy with warnings as errors.
+lint: fmt-check clippy app-lint
+
+fmt-check:
+	cargo fmt --all --check
+
+clippy:
+	cargo clippy --workspace --all-targets --locked -- -D warnings
+	# The web build's bindings compile only for wasm32; lint them there too (its tests need native deps).
+	cargo clippy -p vault-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+
+test:
+	cargo test --workspace --locked
+
+# Runs the tests under coverage instrumentation and fails below the floor.
+# The shell's run has its own target dir: cargo-llvm-cov reports on every instrumented binary in
+# its target dir, so a shared one lets stale vault-app binaries (built against an older vault-core)
+# count every vault-core function a second time, never executed.
+coverage:
+	cargo llvm-cov --workspace --exclude vault-app --locked --fail-under-lines $(COVERAGE_MIN)
+	CARGO_TARGET_DIR=$(CURDIR)/target/coverage-app cargo llvm-cov -p vault-app --locked --fail-under-lines $(COVERAGE_SHELL_MIN)
+
+# The core must compile for every client platform: web (WASM), Android, iOS, macOS and Windows
+# (docs/decisions/2026-11-25-web-desktop-and-mobile-are-equal-clients-web-client-in-phase.md).
+# Type-checks only; linking and running on devices is the desktop and mobile CI's job.
+portability:
+	for t in $(PORTABLE_TARGETS); do cargo check -p vault-core --locked --target $$t || exit 1; done
+
+deny:
+	cargo deny --locked check
+
+dup: $(APP_DEPS)
+	$(JSCPD) --min-tokens 60 --threshold 0 --reporters console --exit-code 1 --ignore "**/locales/*.json,**/snapshots/**,**/golden/**,**/proptest-regressions/**,**/coverage/**" crates app/src app/src-tauri/src
+
+discipline-check:
+	$(DISCIPLINE) check
+
+# The app (app/): installed from the lockfile, with no install scripts (app/.npmrc). APP_DEPS is
+# set near the top, before the first rule that names it.
+$(APP_DEPS): app/package.json app/package-lock.json
+	cd app && npm ci
+
+# Type checks (strict) and ESLint with zero warnings.
+app-lint: $(APP_DEPS) wasm
+	cd app && npx tsc -b && npx eslint . --max-warnings 0
+
+# Vitest with the coverage thresholds in app/vite.config.ts; includes the catalogue completeness test.
+app-test: $(APP_DEPS) wasm
+	cd app && npx vitest run --coverage
+
+# Known vulnerabilities in what ships (dev tools excluded).
+app-audit: $(APP_DEPS)
+	cd app && npm audit --omit=dev
+
+# The production web build and the desktop binary (unbundled; packaging comes with releases).
+app-build: $(APP_DEPS) wasm
+	cd app && npx tauri build --no-bundle
+
+# End-to-end journeys (slow suites, run by the main session; not in `check`). Playwright drives
+# the web build; the desktop app is driven through tauri-driver (WebDriver) under Xvfb when there is
+# no display. Linux needs webkit2gtk-driver, and the locales the journeys use (de_DE, de_CH);
+# see .agents/ENVIRONMENT.md.
+TAURI_DRIVER_VERSION := 2.1.0
+TAURI_DRIVER := $(CURDIR)/target/tools/bin/tauri-driver
+E2E := cd app/src/test/e2e && npx playwright test --config playwright.config.ts
+XVFB := $(if $(DISPLAY),,xvfb-run -a -s "-screen 0 1440x900x24")
+
+$(TAURI_DRIVER):
+	cargo install --locked tauri-driver@$(TAURI_DRIVER_VERSION) --root $(CURDIR)/target/tools
+
+app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER)
+	cd app && npx tauri build --debug --no-bundle
+	TAURI_DRIVER=$(TAURI_DRIVER) $(XVFB) sh -c '$(E2E) --project=desktop'
+
+app-e2e-web: $(APP_DEPS) wasm
+	cd app && npx playwright install chromium webkit && npm run build
+	E2E_WEB=1 sh -c '$(E2E) --project=web-chromium --project=web-webkit'
+
+# --- Packaging and slow suites (not part of `check`; the main session runs them) -----------------
+
+VAULTD_IMAGE ?= vaultd:local
+
+# The vaultd container image (deploy/vaultd/Dockerfile). The build context is only the files git
+# knows about (tracked or not ignored), so target/ and node_modules/ never reach the builder.
+image:
+	git ls-files -z -co --exclude-standard | tar --null -T - --ignore-failed-read -cf - 2>/dev/null \
+	  | docker build -f deploy/vaultd/Dockerfile -t $(VAULTD_IMAGE) -
+
+# The self-hosting smoke test: the image, deploy/compose.yml, and the critical path through the
+# HTTP API (deploy/smoke.sh). Leaves nothing running.
+smoke: image
+	deploy/smoke.sh $(VAULTD_IMAGE)
+
+# The desktop bundles for Linux (deb, rpm, AppImage), unsigned, into target/release/bundle/.
+# APPIMAGE_EXTRACT_AND_RUN lets linuxdeploy run without FUSE (containers, CI).
+bundles: $(APP_DEPS)
+	cd app && APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles deb,rpm,appimage
+
+# The web client's core: vault-core as WASM (crates/vault-wasm) and its JavaScript storage adapters.
+WASM_JS_DEPS := crates/vault-wasm/js/node_modules/.package-lock.json
+
+$(WASM_JS_DEPS): crates/vault-wasm/js/package.json crates/vault-wasm/js/package-lock.json
+	cd crates/vault-wasm/js && npm ci
+
+wasm: $(WASM_JS_DEPS)
+	npm --prefix crates/vault-wasm/js run build:wasm
+
+# Type checks, the adapters' tests with coverage, and the Node test that drives the built .wasm.
+wasm-js-test: wasm
+	cd crates/vault-wasm/js && npx tsc --noEmit && npx vitest run --coverage

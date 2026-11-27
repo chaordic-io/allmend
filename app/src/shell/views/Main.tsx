@@ -1,0 +1,292 @@
+import { lazy, Suspense } from "react";
+import { useIntl } from "react-intl";
+import { useCore } from "../../core/CoreProvider";
+import type { NotePath, VaultId } from "../../core/types";
+import type { MessageKey } from "../../i18n/messages";
+import { useT } from "../../i18n/useT";
+import { formatHash, type Route } from "../../routing/routes";
+import { useAppState, useInVault } from "../AppState";
+import { ChangesView } from "../changes/ChangesView";
+import { CoreErrorMessage } from "../CoreErrorMessage";
+import { EmptyState } from "../EmptyState";
+
+import { NotesTree } from "../notes/NotesTree";
+import { NewProjectButton } from "../notes/SidebarSections";
+import { useLoad } from "../useLoad";
+import { ConflictsView } from "./ConflictsView";
+import { LinkList } from "./LinkList";
+import { SettingsView } from "./SettingsView";
+import { TaskQueryView } from "./TaskSection";
+
+// The editor (CodeMirror) loads only when a note is opened, keeping the first load small.
+const NoteEditor = lazy(() => import("../editor/NoteEditor"));
+
+const EMPTY: Readonly<Record<"inbox" | "today" | "upcoming", readonly [MessageKey, MessageKey]>> = {
+  inbox: ["empty.inbox.title", "empty.inbox.body"],
+  today: ["empty.today.title", "empty.today.body"],
+  upcoming: ["empty.upcoming.title", "empty.upcoming.body"],
+};
+
+const TITLES: Readonly<Record<Route["section"], MessageKey>> = {
+  inbox: "nav.inbox",
+  today: "nav.today",
+  upcoming: "nav.upcoming",
+  views: "nav.views",
+  projects: "nav.projects",
+  notes: "nav.notes",
+  changes: "nav.changes",
+  conflicts: "conflict.title",
+  settings: "settings.title",
+};
+
+export function Heading({ title, subtitle }: { readonly title: string; readonly subtitle?: string }) {
+  return (
+    <header className="section__header">
+      <h1 id="section-title" className="section__title">
+        {title}
+      </h1>
+      {subtitle !== undefined && <p className="section__subtitle">{subtitle}</p>}
+    </header>
+  );
+}
+
+/** The section's own heading (Today also shows the date, formatted with Intl). */
+export function SectionHeading({ route }: { readonly route: Route }) {
+  const t = useT();
+  const intl = useIntl();
+  return (
+    <Heading
+      title={t(TITLES[route.section])}
+      {...(route.section === "today" ? { subtitle: intl.formatDate(new Date(), { weekday: "long", day: "numeric", month: "long" }) } : {})}
+    />
+  );
+}
+
+/** The open vault a route names (`vault`), or the one new things go to when it names none. */
+function useRouteVault(id: string | undefined) {
+  const { vault, vaults } = useAppState();
+  if (id === undefined) return vault;
+  return vaults?.find((v) => v.id === id) ?? null;
+}
+
+/** With several vaults open, the heading a project or view is listed under: its vault's name (06
+ * "Information architecture": projects grouped by vault). With one, none. */
+function useVaultGroup(): (id: string) => { readonly group?: { readonly key: string; readonly name: string } } {
+  const { vaults } = useAppState();
+  const several = (vaults?.length ?? 0) > 1;
+  return (id) => (several ? { group: { key: id, name: vaults?.find((v) => v.id === id)?.name ?? id } } : {});
+}
+
+function VaultGone() {
+  return <CoreErrorMessage error="notFound" />;
+}
+
+function Editor({ path, line, vaultId }: { readonly path: string; readonly line?: number | undefined; readonly vaultId?: string | undefined }) {
+  const t = useT();
+  const vault = useRouteVault(vaultId);
+  if (vault === null) return vaultId === undefined ? null : <VaultGone />;
+  return (
+    <Suspense fallback={<p className="section__status">{t("list.loading")}</p>}>
+      <NoteEditor key={`${vault.id}:${path}`} vault={vault} path={path as NotePath} {...(line === undefined ? {} : { line })} />
+    </Suspense>
+  );
+}
+
+/** A project page's Notes tab (06 "Projects"): the tree of the project's folder. */
+function ProjectNotes({ folder, vaultId, title }: { readonly folder: string; readonly vaultId: string; readonly title: string }) {
+  const vault = useRouteVault(vaultId);
+  if (vault === null) return <VaultGone />;
+  return <NotesTree vault={vault} root={folder} label={title} />;
+}
+
+function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string; readonly tab: "tasks" | "notes"; readonly vaultId?: string | undefined }) {
+  const t = useT();
+  const core = useCore();
+  const { scope, revision } = useAppState();
+  const projects = useLoad(() => core.listProjects(scope), [core, scope, revision]);
+  const project =
+    projects.status === "ready" ? projects.value.find((p) => p.key === projectKey && (vaultId === undefined || p.vault === vaultId)) : undefined;
+  const inVault = vaultId === undefined ? {} : { vault: vaultId };
+  return (
+    <>
+      <Heading title={project?.title ?? projectKey} />
+      <nav className="tabs" aria-label={t("project.tabs")}>
+        <a className="tabs__tab" href={formatHash({ section: "projects", key: projectKey, tab: "tasks", ...inVault })} aria-current={tab === "tasks" ? "page" : undefined}>
+          {t("project.tasks")}
+        </a>
+        <a className="tabs__tab" href={formatHash({ section: "projects", key: projectKey, tab: "notes", ...inVault })} aria-current={tab === "notes" ? "page" : undefined}>
+          {t("project.notes")}
+        </a>
+      </nav>
+      {tab === "tasks" ? (
+        <TaskQueryView
+          query={{ kind: "project", key: projectKey }}
+          // The route names the vault: only its project's tasks, not a same-key project's elsewhere.
+          scope={vaultId === undefined ? undefined : { kind: "vault", vault: vaultId as VaultId }}
+          label={project?.title ?? projectKey}
+          listKey={`project:${vaultId ?? ""}:${projectKey}`}
+          emptyTitle="project.emptyTitle"
+          emptyBody="project.emptyBody"
+        />
+      ) : (
+        project !== undefined && <ProjectNotes folder={project.folder} vaultId={project.vault} title={project.title} />
+      )}
+    </>
+  );
+}
+
+function ViewPage({ path, vaultId }: { readonly path: string; readonly vaultId?: string | undefined }) {
+  const t = useT();
+  const core = useCore();
+  const { revision } = useAppState();
+  const vault = useRouteVault(vaultId);
+  const note = useLoad(() => (vault === null ? Promise.reject(new Error("no vault")) : core.readNote(vault.id, path as NotePath)), [core, vault, path, revision]);
+  if (vault === null && vaultId !== undefined) return <VaultGone />;
+  if (note.status === "loading") return <p className="section__status">{t("list.loading")}</p>;
+  if (note.status === "error")
+    return (
+      <CoreErrorMessage error={note.error} />
+    );
+  const query = note.value.parsed.query_blocks[0];
+  return (
+    <>
+      <Heading title={note.value.parsed.title} />
+      <p className="section__subtitle">
+        <a href={formatHash({ section: "notes", path, ...(vaultId === undefined ? {} : { vault: vaultId }) })}>{t("view.edit")}</a>
+      </p>
+      {query === undefined ? (
+        <p className="section__status">{t("view.noQuery")}</p>
+      ) : (
+        <TaskQueryView
+          query={{ kind: "query", text: query.query }}
+          // A view runs over the vault it is stored in, as a project page does (06 "Task views").
+          scope={vault === null ? undefined : { kind: "vault", vault: vault.id }}
+          label={note.value.parsed.title}
+          listKey={`view:${vault?.id ?? ""}:${path}`}
+          emptyTitle="view.emptyTitle"
+          emptyBody="view.emptyBody"
+        />
+      )}
+    </>
+  );
+}
+
+/** The main area for a route, once a vault is open. */
+export function Main({ route }: { readonly route: Route }) {
+  const t = useT();
+  const core = useCore();
+  const { scope, revision } = useAppState();
+  const inVault = useInVault();
+  const groupOf = useVaultGroup();
+  const projects = useLoad(() => (route.section === "projects" ? core.listProjects(scope) : Promise.resolve([])), [core, scope, revision, route.section]);
+  const views = useLoad(() => (route.section === "views" ? core.listViews(scope) : Promise.resolve([])), [core, scope, revision, route.section]);
+  const heading = <SectionHeading route={route} />;
+  switch (route.section) {
+    case "inbox":
+    case "today":
+    case "upcoming":
+      return (
+        <section className="section section--wide" aria-labelledby="section-title">
+          {heading}
+          <TaskQueryView
+            query={{ kind: "builtin", view: route.section }}
+            label={t(TITLES[route.section])}
+            listKey={route.section}
+            reschedule={route.section === "upcoming"}
+            emptyTitle={EMPTY[route.section][0]}
+            emptyBody={EMPTY[route.section][1]}
+          />
+        </section>
+      );
+    case "projects":
+      if (route.key !== undefined)
+        return (
+          <section className="section section--wide" aria-labelledby="section-title">
+            <ProjectPage projectKey={route.key} tab={route.tab ?? "tasks"} vaultId={route.vault} />
+          </section>
+        );
+      return (
+        <section className="section" aria-labelledby="section-title">
+          {heading}
+          <LinkList
+            load={
+              projects.status === "ready"
+                ? {
+                    status: "ready",
+                    value: projects.value.map((p) => ({
+                      key: `${p.vault}:${p.key}`,
+                      href: formatHash({ section: "projects", key: p.key, ...inVault(p.vault) }),
+                      title: p.title,
+                      detail: t("project.openTasks", { count: p.open_tasks }),
+                      ...groupOf(p.vault),
+                    })),
+                  }
+                : projects
+            }
+            emptyTitle={t("empty.projects.title")}
+            emptyBody={t("empty.projects.body")}
+          />
+          <p className="section__actions">
+            <NewProjectButton />
+          </p>
+        </section>
+      );
+    case "notes":
+      if (route.path !== undefined)
+        return (
+          <section className="section section--wide" aria-label={route.path}>
+            <Editor path={route.path} line={route.line} vaultId={route.vault} />
+          </section>
+        );
+      // The notes are the tree in the sidebar (06 "Notes tree"); this place says so, and on a
+      // phone the tree is in the drawer behind the menu button.
+      return (
+        <section className="section" aria-labelledby="section-title">
+          {heading}
+          <EmptyState title={t("notes.pickTitle")} body={t("notes.pickBody")} />
+        </section>
+      );
+    case "views":
+      if (route.path !== undefined)
+        return (
+          <section className="section section--wide" aria-labelledby="section-title">
+            <ViewPage path={route.path} vaultId={route.vault} />
+          </section>
+        );
+      return (
+        <section className="section" aria-labelledby="section-title">
+          {heading}
+          <LinkList
+            load={
+              views.status === "ready"
+                ? { status: "ready", value: views.value.map((v) => ({ key: `${v.vault}:${v.path}`, href: formatHash({ section: "views", path: v.path, ...inVault(v.vault) }), title: v.title, ...groupOf(v.vault) })) }
+                : views
+            }
+            emptyTitle={t("empty.views.title")}
+            emptyBody={t("empty.views.body")}
+          />
+        </section>
+      );
+    case "changes":
+      return (
+        <section className="section" aria-labelledby="section-title">
+          {heading}
+          <ChangesView />
+        </section>
+      );
+    case "conflicts":
+      return (
+        <section className="section" aria-labelledby="section-title">
+          {heading}
+          <ConflictsView />
+        </section>
+      );
+    case "settings":
+      return (
+        <section className="section" aria-labelledby="section-title">
+          {heading}
+          <SettingsView />
+        </section>
+      );
+  }
+}

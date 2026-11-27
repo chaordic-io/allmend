@@ -17,8 +17,10 @@ that understands tasks. Live co-editing sessions can be added later as an overla
 
 ## Model
 
-- The server keeps, for each vault, a **head revision** `R` (a monotonic integer), a
-  **manifest** at each revision (`path → blob hash`), and an append-only **change log**.
+- Each vault has a **head revision** `R` (a monotonic integer), a **manifest** at each revision
+  (`path → blob hash`), and an append-only **change log**. All of them live in the vault store, which
+  is object storage and authoritative (05-server.md "Vault store layout"). `vaultd` is the only writer
+  in phase 2, and direct client-to-store sync comes later on the same layout.
 - A **blob** is file content addressed by SHA-256. Blobs are immutable.
 - A **change** is `{rev, actor, device, timestamp, ops: [put(path, hash, base_hash) | delete(path, base_hash) | rename(from, to, base_hash)]}`.
 - Each client stores, for every file, the **base**: the blob hash it last synced, plus a
@@ -35,12 +37,19 @@ that understands tasks. Live co-editing sessions can be added later as an overla
      the base to the remote version. The merged result is now a local change.
 3. **Push:** upload missing blobs (`PUT /blobs/:hash`, idempotent), then
    `POST /vaults/:id/changes` with ops that each carry their `base_hash`.
-   - The server applies the change in one transaction, per file: an op is accepted only
-     if its `base_hash` matches the head content for that path (**per-file CAS**).
-   - If every op is accepted, the server writes a new rev. If any op is rejected, the
+   - The server checks each op against the head manifest: an op is accepted only if its
+     `base_hash` matches the head content for that path (**per-file CAS**).
+   - If every op is accepted, the server commits a new rev by creating its log object in the
+     vault store (05). If another replica took that rev first, the server re-checks against the new
+     head and retries, so the client sees no difference. If any op is rejected, the
      whole change is rejected with the conflicting paths. The client pulls those paths,
      merges, and retries.
    - Per-file CAS means two writers only contend when they touch the same file.
+   - A path the server would refuse (a letter-case twin, a file where another file needs a
+     folder) and a file whose content is larger than the server takes stay on that device only,
+     reported as skipped; everything else still syncs (R-3.4.22).
+   - Clients ignore op fields they do not know when they read changes, so a newer server does not
+     stop older clients; the server refuses unknown fields in a push (R-3.4.20).
 4. **Notify:** clients keep a WebSocket or SSE connection open for `rev` announcements
    and pull on each. Local edits are pushed after a short debounce (~1s).
 
@@ -93,7 +102,10 @@ as `name (conflict 2026-11-25).ext`.
 - **Undo a change** = compute the inverse ops against the current head, using the same
   merge machinery, and push it as a new change by the undoing actor. This is what the
   agent change feed uses.
-- Local-only vaults keep a lighter local history in `.vault/local/`.
+- Local-only vaults keep a lighter local history in `.vault/local/`. Each device compacts its
+  own history when a vault opens, at most once a day, and keeps any line it cannot read (one a
+  newer version wrote) as it is (R-3.3.12). A merge's losing values and dropped recurrence
+  duplicates are in the merge's history record (R-3.4.24).
 
 ## Local-only mode
 
@@ -104,9 +116,13 @@ and stdio MCP. A local vault can later be attached to a server with `vault remot
 
 | Platform | Files | Sync state and index |
 |----------|-------|----------------------|
-| Desktop | a real folder the user picks | `.vault/local/` (SQLite) |
-| iOS / Android | the app container (on iOS, visible in the Files app) | SQLite in the app data directory |
-| Web | OPFS | SQLite (WASM) on OPFS |
+| Desktop | a real folder the user picks, which agents can work on directly | `.vault/local/` (SQLite) |
+| iOS | the app's Documents folder, visible and editable in the Files app | SQLite in the app data directory |
+| Android | a folder the user picks (Storage Access Framework) | SQLite in the app data directory |
+| Web | a folder the user picks (File System Access API, Chromium-based browsers), else OPFS | SQLite (WASM) on OPFS |
+
+On every platform the working copy is plain markdown on local disk where the platform allows it
+(docs/decisions/2026-11-25-clients-keep-vaults-as-real-folders-on-local-disk.md).
 
 ## Later: live co-editing
 

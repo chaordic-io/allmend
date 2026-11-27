@@ -1,0 +1,38 @@
+# discipline: per-run review-loop files (ledger, history and trees are committed); personal preferences
+.claude/review/run.json
+.claude/review/snapshot.index
+.claude/review/outcomes.tmp.json
+.agents/USER.local.md
+
+# build output
+/target/
+node_modules/
+app/dist/
+app/src-tauri/gen/
+crates/vault-wasm/pkg/
+crates/vault-wasm/js/node_modules/
+crates/vault-wasm/js/coverage/
+app/coverage/
+
+# local sandbox state (session transcripts)
+.rig/
+.agents/work/prefix-snapshot.index
+
+# local, per-person files (never committed)
+.claude/settings.local.json
+.env
+.env.*
+*.local.json
+
+# editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# test and debug output outside the app's own .gitignore
+test-results/
+playwright-report/
+*.profraw

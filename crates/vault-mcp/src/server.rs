@@ -1,0 +1,629 @@
+//! The MCP server: tools, resources and prompts over [`VaultService`] (R-3.3.40 to R-3.3.47).
+
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
+    GetPromptResponse, GetPromptResult, Implementation, ListPromptsResult, ListResourcesResult,
+    ListToolsResult, PaginatedRequestParams, Prompt, PromptArgument, PromptMessage,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, Role, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
+use serde_json::{Value, json};
+use vault_core::history::Actor;
+use vault_core::history::actor::sanitised_name;
+use vault_core::paths::VaultPath;
+use vault_core::session::Session;
+use vault_core::vault::VaultConfig;
+
+use crate::service::{TOOLS, VaultService, vault_json};
+use crate::{ToolError, args};
+
+/// The prompts the server offers: name, description and the text it returns.
+pub const PROMPTS: [(&str, &str, &str); 3] = [
+    (
+        "daily-review",
+        "Review today: overdue and due tasks, today's agenda, and what changed recently.",
+        "Review my day in this vault. 1) Call `query_tasks` with `due:<=today is:open` sorted by `p, due` and list them. 2) Call `agenda` for today. 3) Call `recent_changes` since yesterday and summarise what changed and who changed it. 4) Suggest what to do first and what to reschedule; ask me before changing anything. Never remove `@id` tokens.",
+    ),
+    (
+        "weekly-review",
+        "Review the week: done, overdue, upcoming and stale tasks per project.",
+        "Run a weekly review of this vault. 1) `query_tasks` with `done:last7d` grouped by project: what got done. 2) `query_tasks` with `due:overdue is:open`: what slipped. 3) `agenda` for the next 7 days. 4) `query_tasks` with `project:none is:open`: the inbox. Summarise per project and propose changes as a list; ask before writing. Never remove `@id` tokens.",
+    ),
+    (
+        "triage-inbox",
+        "Assign a project to each inbox task.",
+        "Triage my inbox. Call `query_tasks` with `project:none is:open`. For each task, propose a project key (see the projects in `query_tasks` results and notes with `type: project`) and, once I agree, call `update_task` with `fields: {\"project\": \"<key>\"}` or `move_task`. Keep every other token as it is and never remove `@id` tokens.",
+    ),
+];
+
+/// The actor for a client (R-3.3.41): `agent:<clientInfo.name>` with whitespace and control
+/// characters replaced by `-`, cut at 128 bytes on a character boundary, or `agent:unknown`.
+#[must_use]
+pub fn actor_for(client_name: Option<&str>) -> Actor {
+    Actor::Agent(sanitised_name(client_name.unwrap_or("")))
+}
+
+/// What a vault id keeps unencoded in a resource URI (R-3.3.46): letters, digits and `-._~`.
+const ID_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// What a note path keeps unencoded (R-3.3.46): the same, plus `/` between its segments.
+const PATH_SET: &AsciiSet = &ID_SET.remove(b'/');
+
+fn unpercent(s: &str) -> Option<String> {
+    percent_decode_str(s)
+        .decode_utf8()
+        .ok()
+        .map(std::borrow::Cow::into_owned)
+}
+
+/// A vault's session, shared by the calls on it.
+pub type SharedSession = Arc<Mutex<Session>>;
+
+/// Opens a vault's session for one request, up to date with its files.
+type Opener = dyn Fn() -> Result<SharedSession, ToolError> + Send + Sync;
+
+/// Reads a vault's settings without opening its session.
+type Settings = dyn Fn() -> Result<VaultConfig, ToolError> + Send + Sync;
+
+/// A session opened on first use, at most once per request (R-3.3.48).
+struct Lazy {
+    open: Box<Opener>,
+    settings: Option<Box<Settings>>,
+    opened: OnceLock<Result<SharedSession, ToolError>>,
+}
+
+/// One vault a caller may use (R-3.3.48). Its session is opened (and caught up with the files)
+/// only when a tool, resource or prompt of the request uses the vault, so a call on one vault
+/// never opens or refreshes the others in scope.
+#[derive(Clone)]
+pub struct CallerVault {
+    /// How tools and resource URIs name the vault (`vault` argument, `vault://<id>/…`).
+    pub id: String,
+    /// Its display name.
+    pub name: String,
+    /// Whether the caller may only read it (a viewer).
+    pub read_only: bool,
+    lazy: Arc<Lazy>,
+}
+
+impl CallerVault {
+    /// A vault whose session is already open (stdio).
+    #[must_use]
+    pub fn open(id: String, name: String, read_only: bool, session: SharedSession) -> Self {
+        Self::with(
+            id,
+            name,
+            read_only,
+            Box::new(move || Ok(Arc::clone(&session))),
+            None,
+        )
+    }
+
+    /// A vault whose session `open` opens on first use in the request, and whose settings
+    /// (for `list_vaults`) `settings` reads without opening the session (`vaultd`).
+    #[must_use]
+    pub fn lazy(
+        id: String,
+        name: String,
+        read_only: bool,
+        open: impl Fn() -> Result<SharedSession, ToolError> + Send + Sync + 'static,
+        settings: impl Fn() -> Result<VaultConfig, ToolError> + Send + Sync + 'static,
+    ) -> Self {
+        Self::with(
+            id,
+            name,
+            read_only,
+            Box::new(open),
+            Some(Box::new(settings)),
+        )
+    }
+
+    fn with(
+        id: String,
+        name: String,
+        read_only: bool,
+        open: Box<Opener>,
+        settings: Option<Box<Settings>>,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            read_only,
+            lazy: Arc::new(Lazy {
+                open,
+                settings,
+                opened: OnceLock::new(),
+            }),
+        }
+    }
+
+    /// The vault's session, opened on the first call in this request; later calls (and clones)
+    /// get the same one, or the same error.
+    ///
+    /// # Errors
+    /// Whatever opening it returned (for example `vault_not_initialised`).
+    pub fn session(&self) -> Result<SharedSession, ToolError> {
+        self.lazy.opened.get_or_init(|| (self.lazy.open)()).clone()
+    }
+
+    /// Whether this request has opened the vault's session (for tests and diagnostics).
+    #[must_use]
+    pub fn is_opened(&self) -> bool {
+        self.lazy.opened.get().is_some()
+    }
+
+    /// The vault's settings: from its session when it is open (or has no other source), else
+    /// read without opening it.
+    ///
+    /// # Errors
+    /// As [`CallerVault::session`], or reading the settings failed.
+    pub fn config(&self) -> Result<VaultConfig, ToolError> {
+        match (&self.lazy.settings, self.lazy.opened.get()) {
+            (Some(settings), None) => settings(),
+            _ => Ok(self
+                .session()?
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .config()
+                .clone()),
+        }
+    }
+}
+
+impl std::fmt::Debug for CallerVault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallerVault")
+            .field("id", &self.id)
+            .field("read_only", &self.read_only)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Who is calling and which vaults they may use, for one request (R-3.3.48).
+#[derive(Debug, Clone)]
+pub struct Caller {
+    /// The actor their writes are attributed to.
+    pub actor: Actor,
+    /// The vaults in scope.
+    pub vaults: Vec<CallerVault>,
+}
+
+/// Works out the caller of each request: stdio has one vault and the client's name; `vaultd`
+/// authenticates the request's HTTP parts (in `RequestContext::extensions`) per request.
+pub trait Resolver: Send + Sync + 'static {
+    /// The caller of this request.
+    ///
+    /// # Errors
+    /// A [`ToolError`] (for example `vault_not_initialised`, or an authentication failure)
+    /// returned to the client as the tool's error.
+    fn caller(&self, ctx: &RequestContext<RoleServer>) -> Result<Caller, ToolError>;
+
+    /// The caller for `tools/list`, which needs only the vaults' access, not their content:
+    /// [`Resolver::caller`] by default; stdio skips re-reading the vault.
+    ///
+    /// # Errors
+    /// As [`Resolver::caller`].
+    fn listing_caller(&self, ctx: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
+        self.caller(ctx)
+    }
+
+    /// The span to work under for this request, so the logs of resolving the caller and of the
+    /// tool itself carry the request's trace id (`vaultd`: the HTTP request's span). Tools run
+    /// on blocking threads outside the transport's tasks, so the span is entered there. None by
+    /// default.
+    fn span(&self, _ctx: &RequestContext<RoleServer>) -> tracing::Span {
+        tracing::Span::none()
+    }
+}
+
+/// Stdio: one vault, reloaded before each request, the actor from `clientInfo` (R-3.3.41).
+struct StdioResolver {
+    service: VaultService,
+    read_only: bool,
+}
+
+impl StdioResolver {
+    fn caller_with(&self, ctx: &RequestContext<RoleServer>, name: String) -> Caller {
+        let client = ctx.peer.peer_info().map(|i| i.client_info.name.clone());
+        Caller {
+            actor: actor_for(client.as_deref()),
+            vaults: vec![CallerVault::open(
+                name.clone(),
+                name,
+                self.read_only,
+                self.service.handle(),
+            )],
+        }
+    }
+}
+
+impl Resolver for StdioResolver {
+    fn caller(&self, ctx: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
+        let name = self.service.refreshed().config().name.clone();
+        Ok(self.caller_with(ctx, name))
+    }
+
+    fn listing_caller(&self, ctx: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
+        Ok(self.caller_with(ctx, self.service.vault_name()))
+    }
+}
+
+/// The MCP server: tools, resources and prompts over the vaults a [`Resolver`] puts in scope.
+#[derive(Clone)]
+pub struct McpServer {
+    resolver: Arc<dyn Resolver>,
+}
+
+impl std::fmt::Debug for McpServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpServer").finish_non_exhaustive()
+    }
+}
+
+/// The tools a caller sees (R-3.3.42, R-3.3.48): the read tools, and the write tools when one
+/// of their vaults is writable. Every schema has the optional `vault` argument.
+#[must_use]
+pub fn tools_for(caller: &Caller) -> Vec<Tool> {
+    let writable = caller.vaults.iter().any(|v| !v.read_only);
+    TOOLS
+        .iter()
+        .filter(|t| writable || t.read_only)
+        .map(|t| {
+            Tool::new(t.name, t.description, schema(t.name)).with_annotations(
+                ToolAnnotations::new()
+                    .read_only(t.read_only)
+                    .destructive(t.destructive),
+            )
+        })
+        .collect()
+}
+
+/// The vault a tool call is for (R-3.3.48): its `vault` argument (removed from `args`), or the
+/// caller's only vault.
+fn pick<'a>(caller: &'a Caller, args: &mut Value) -> Result<&'a CallerVault, ToolError> {
+    let named = match args.as_object_mut().and_then(|o| o.remove("vault")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) => Some(id),
+        Some(other) => {
+            return Err(ToolError::new(
+                "invalid_input",
+                format!("`vault` must be a vault id, not {other}"),
+            ));
+        }
+    };
+    match (named, caller.vaults.as_slice()) {
+        (Some(id), vaults) => vaults
+            .iter()
+            .find(|v| v.id == id)
+            .ok_or_else(|| ToolError::new("not_found", format!("no vault `{id}` in scope"))),
+        (None, [only]) => Ok(only),
+        (None, []) => Err(ToolError::new("not_found", "no vault in scope")),
+        (None, _) => Err(ToolError::new(
+            "invalid_input",
+            "give `vault`: you have several vaults (see list_vaults)",
+        )),
+    }
+}
+
+/// Runs one tool for a caller (R-3.3.48). Blocking: call it off the async runtime.
+///
+/// # Errors
+/// As [`VaultService::call`], plus `not_found` for a vault out of scope and `read_only` for a
+/// write to a read-only vault.
+pub fn dispatch(caller: &Caller, name: &str, mut args: Value) -> Result<Value, ToolError> {
+    if name == "list_vaults" {
+        let args = if args.is_null() { json!({}) } else { args };
+        serde_json::from_value::<args::NoArgs>(args)
+            .map_err(|e| ToolError::new("invalid_input", e.to_string()))?;
+        let vaults: Vec<Value> = caller
+            .vaults
+            .iter()
+            .map(|v| Ok(vault_json(&v.id, &v.name, v.read_only, &v.config()?)))
+            .collect::<Result<_, ToolError>>()?;
+        return Ok(json!({ "vaults": vaults }));
+    }
+    if !TOOLS.iter().any(|t| t.name == name) {
+        return Err(ToolError::new("unknown_tool", format!("no tool `{name}`")));
+    }
+    let vault = pick(caller, &mut args)?;
+    VaultService::shared(vault.session()?).call(name, args, &caller.actor, vault.read_only)
+}
+
+impl McpServer {
+    /// A server over one vault (stdio): `read_only` for a viewer (R-3.3.42).
+    #[must_use]
+    pub fn new(service: VaultService, read_only: bool) -> Self {
+        Self::with_resolver(Arc::new(StdioResolver { service, read_only }))
+    }
+
+    /// A server whose callers and vaults are resolved per request (`vaultd`'s `/mcp`).
+    #[must_use]
+    pub fn with_resolver(resolver: Arc<dyn Resolver>) -> Self {
+        Self { resolver }
+    }
+}
+
+/// The resource URI of a note (R-3.3.46): `vault://<vault id>/<path>`, percent-encoded.
+#[must_use]
+pub fn uri(vault: &str, path: &VaultPath) -> String {
+    format!(
+        "vault://{}/{}",
+        utf8_percent_encode(vault, ID_SET),
+        utf8_percent_encode(path.as_str(), PATH_SET)
+    )
+}
+
+/// The vault id and path of a resource URI, the inverse of [`uri`].
+fn split_uri(uri: &str) -> Option<(String, VaultPath)> {
+    let rest = uri.strip_prefix("vault://")?;
+    let (id, path) = rest.split_once('/')?;
+    Some((unpercent(id)?, VaultPath::new(&unpercent(path)?).ok()?))
+}
+
+fn parse_uri<'a>(caller: &'a Caller, uri: &str) -> Option<(&'a CallerVault, VaultPath)> {
+    let (id, path) = split_uri(uri)?;
+    let vault = caller.vaults.iter().find(|v| v.id == id)?;
+    Some((vault, path))
+}
+
+/// A tool's input schema, with the optional `vault` argument every tool but `list_vaults` takes
+/// (R-3.3.48).
+fn schema(name: &str) -> Arc<rmcp::model::JsonObject> {
+    let mut schema = (*args_schema(name)).clone();
+    if name != "list_vaults"
+        && let Some(Value::Object(props)) = schema.get_mut("properties")
+    {
+        props.insert(
+            "vault".to_owned(),
+            json!({ "type": ["string", "null"], "description": "The vault's id (see list_vaults); optional when you have one vault." }),
+        );
+    }
+    Arc::new(schema)
+}
+
+fn args_schema(name: &str) -> Arc<rmcp::model::JsonObject> {
+    use rmcp::handler::server::common::schema_for_type as s;
+    match name {
+        "query_tasks" => s::<args::QueryTasks>(),
+        "get_task" => s::<args::TaskById>(),
+        "create_task" => s::<args::CreateTask>(),
+        "capture" => s::<args::Capture>(),
+        "update_task" => s::<args::UpdateTask>(),
+        "complete_task" => s::<args::CompleteTask>(),
+        "move_task" => s::<args::MoveTask>(),
+        "search" => s::<args::Search>(),
+        "read_note" | "get_backlinks" => s::<args::NoteRef>(),
+        "write_note" => s::<args::WriteNote>(),
+        "edit_note" => s::<args::EditNote>(),
+        "append_to_note" => s::<args::AppendToNote>(),
+        "add_attachment" => s::<args::AddAttachment>(),
+        "list_attachments" => s::<args::ListAttachments>(),
+        "agenda" => s::<args::Agenda>(),
+        "recent_changes" => s::<args::RecentChanges>(),
+        _ => s::<args::NoArgs>(),
+    }
+}
+
+/// A tool result: the JSON as text and as structured content; errors are tool errors with the
+/// [`ToolError`] as their structured content (R-3.3.40).
+fn result(outcome: Result<Value, ToolError>) -> CallToolResult {
+    match outcome {
+        Ok(value) => {
+            let mut r = CallToolResult::structured(value);
+            r.is_error = Some(false);
+            r
+        }
+        Err(e) => CallToolResult::structured_error(json!({ "error": e })),
+    }
+}
+
+impl ServerHandler for McpServer {
+    fn get_info(&self) -> ServerConfig {
+        let caps = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .enable_prompts()
+            .build();
+        ServerConfig::new(caps)
+            .with_server_info(Implementation::new("vault-mcp", env!("CARGO_PKG_VERSION")))
+            .with_instructions(
+                "Tasks and notes in markdown vaults. Read vault://<vault>/AGENTS.md for the format. Pass the rev from read_note or get_task back as expected_rev when writing; never remove @id tokens.",
+            )
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let resolver = Arc::clone(&self.resolver);
+        let span = resolver.span(&context);
+        let caller = tokio::task::spawn_blocking(move || {
+            span.in_scope(|| resolver.listing_caller(&context))
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), Some(json!({ "error": e }))))?;
+        Ok(ListToolsResult::with_all_items(tools_for(&caller)))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let resolver = Arc::clone(&self.resolver);
+        let name = request.name.into_owned();
+        let args = request.arguments.map_or(Value::Null, Value::Object);
+        let span = resolver.span(&context);
+        let outcome = tokio::task::spawn_blocking(move || {
+            let _entered = span.enter();
+            let caller = resolver.caller(&context)?;
+            dispatch(&caller, &name, args)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        Ok(result(outcome).into())
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let resolver = Arc::clone(&self.resolver);
+        let span = resolver.span(&context);
+        let resources = tokio::task::spawn_blocking(move || -> Result<Vec<Resource>, ToolError> {
+            let _entered = span.enter();
+            let caller = resolver.caller(&context)?;
+            let mut out = Vec::new();
+            for v in &caller.vaults {
+                for p in VaultService::shared(v.session()?).note_paths()? {
+                    out.push(
+                        Resource::new(uri(&v.id, &p), p.as_str()).with_mime_type("text/markdown"),
+                    );
+                }
+            }
+            Ok(out)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map_err(|e| ErrorData::internal_error(e.message, None))?;
+        Ok(ListResourcesResult::with_all_items(resources))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let resolver = Arc::clone(&self.resolver);
+        let uri_text = request.uri.clone();
+        let span = resolver.span(&context);
+        let text = tokio::task::spawn_blocking(move || -> Result<String, ToolError> {
+            let _entered = span.enter();
+            let caller = resolver.caller(&context)?;
+            let (vault, path) = parse_uri(&caller, &uri_text).ok_or_else(|| {
+                ToolError::new("not_found", format!("not a resource in scope: {uri_text}"))
+            })?;
+            VaultService::shared(vault.session()?).note_text(&path)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map_err(|e| ErrorData::resource_not_found(e.message, None))?;
+        let contents = ResourceContents::text(text, request.uri).with_mime_type("text/markdown");
+        Ok(ReadResourceResult::new(vec![contents]).into())
+    }
+
+    fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<ListPromptsResult, ErrorData>> + Send + '_ {
+        let prompts = PROMPTS
+            .iter()
+            .map(|(name, description, _)| {
+                let focus = PromptArgument::new("focus")
+                    .with_description("An optional project key or tag to focus on.")
+                    .with_required(false);
+                Prompt::new(*name, Some(*description), Some(vec![focus]))
+            })
+            .collect();
+        std::future::ready(Ok(ListPromptsResult::with_all_items(prompts)))
+    }
+
+    fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<GetPromptResponse, ErrorData>> + Send + '_ {
+        std::future::ready(prompt(&request))
+    }
+}
+
+/// The text of a prompt (R-3.3.47), with an optional `focus`.
+fn prompt(request: &GetPromptRequestParams) -> Result<GetPromptResponse, ErrorData> {
+    let (_, description, text) = PROMPTS
+        .iter()
+        .find(|(n, _, _)| *n == request.name)
+        .ok_or_else(|| ErrorData::invalid_params(format!("no prompt `{}`", request.name), None))?;
+    let mut text = (*text).to_owned();
+    if let Some(focus) = request
+        .arguments
+        .as_ref()
+        .and_then(|a| a.get("focus"))
+        .and_then(Value::as_str)
+    {
+        let _ = write!(text, " Focus on `{focus}`.");
+    }
+    let message = PromptMessage::new(Role::User, ContentBlock::text(text));
+    Ok(GetPromptResult::new(vec![message])
+        .with_description(*description)
+        .into())
+}
+
+/// Serves `server` over stdin and stdout until the client disconnects (R-3.3.40).
+///
+/// # Errors
+/// The transport failed to start or the session ended abnormally.
+pub async fn serve_stdio(
+    server: McpServer,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let running = server.serve(rmcp::transport::stdio()).await?;
+    running.waiting().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // tests: a panic is the failure report
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn r_3_3_46_a_vault_id_with_a_slash_is_encoded() {
+        let path = VaultPath::new("notes/a b.md").unwrap();
+        let u = uri("Work/Home", &path);
+        assert_eq!(u, "vault://Work%2FHome/notes/a%20b.md");
+        assert_eq!(split_uri(&u), Some(("Work/Home".to_owned(), path)));
+        // `%+1` is not an escape: `+` is not a hex digit.
+        assert_eq!(unpercent("%+1").as_deref(), Some("%+1"));
+    }
+
+    proptest! {
+        // R-3.3.46: every listed URI reads back as the vault and path it was made from.
+        #[test]
+        fn uri_round_trips(id in "\\PC{1,20}", segs in prop::collection::vec("[A-Za-z0-9 é_%#?-]{1,8}", 1..4)) {
+            let Ok(path) = VaultPath::new(&format!("{}.md", segs.join("/"))) else {
+                return Ok(());
+            };
+            prop_assert_eq!(split_uri(&uri(&id, &path)), Some((id, path)));
+        }
+    }
+
+    #[test]
+    fn r_3_3_41_a_long_name_is_cut_at_128_bytes() {
+        let name = "名".repeat(60); // 180 bytes
+        let actor = actor_for(Some(&name));
+        let Actor::Agent(cut) = &actor else {
+            panic!("{actor}")
+        };
+        assert_eq!(cut, &"名".repeat(42)); // 126 bytes: a 43rd would pass 128
+        assert_eq!(
+            actor_for(Some(&"a".repeat(200))).to_string().len(),
+            "agent:".len() + 128
+        );
+    }
+}

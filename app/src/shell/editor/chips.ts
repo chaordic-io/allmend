@@ -1,0 +1,35 @@
+import type { IntlShape } from "react-intl";
+import type { Token } from "../../core/types";
+import type { MessageKey } from "../../i18n/messages";
+import { formatDateValue } from "../format";
+
+type T = (key: MessageKey, values?: Record<string, string | number>) => string;
+
+const DATE_CHIPS: Readonly<Record<string, MessageKey>> = {
+  due: "chip.due",
+  start: "chip.start",
+  remind: "chip.remind",
+  done: "chip.done",
+  cancelled: "chip.cancelled",
+};
+
+/** The chip a token shows as in the editor (06 "Notes": tokens render as chips). */
+export function chipLabel(token: Token, intl: IntlShape, t: T): string {
+  const value = token.value ?? "";
+  const dateChip = DATE_CHIPS[token.key];
+  if (dateChip !== undefined) {
+    return t(dateChip, { date: formatDateValue(intl, value) });
+  }
+  switch (token.key) {
+    case "p":
+      return t("task.priority", { p: value });
+    case "every":
+      return `↻ ${value}`;
+    case "assign":
+      return `@${value}`;
+    case "project":
+      return `▸ ${value}`;
+    default:
+      return token.value === null ? `@${token.key}` : `${token.key}: ${value}`;
+  }
+}

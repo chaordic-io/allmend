@@ -1,0 +1,502 @@
+// 06 "Editable detail panel": every field of a task, each saving as it changes (§Q9) through the
+// core's ops (`set_title`, `set_due`, `set_priority`, `set_project`, `set_repeat`, `update_task`,
+// `set_description`), so nothing here writes markdown. Undo is the Changes feed's.
+import { useId, useState } from "react";
+import { useIntl } from "react-intl";
+import { useCore } from "../../core/CoreProvider";
+import type { DateValueText, FieldChange, Op, PlainDate, RuleRepeat, RuleWeekday, TaskDetail, TaskRow } from "../../core/types";
+import { useT } from "../../i18n/useT";
+import { useAppState } from "../AppState";
+import { formatDateValue, GLYPHS, handle } from "../format";
+import { useLoad } from "../useLoad";
+import { localDate } from "./dates";
+import { describeRule, RULE_WEEK, weekdayName } from "./recurrence";
+import { ProjectDialog } from "./TaskDialogs";
+import { refOf } from "./useTaskActions";
+
+type Apply = (row: TaskRow, ops: readonly Op[]) => Promise<unknown>;
+
+/** A field's value as typed, reset whenever the saved value changes (the panel reloads after a write). */
+function useSynced<T>(saved: T): [T, (value: T) => void] {
+  const key = JSON.stringify(saved);
+  const [state, setState] = useState({ key, value: saved });
+  // A new saved value replaces what was typed, during render (no effect, no extra paint).
+  if (state.key !== key) setState({ key, value: saved });
+  return [state.key === key ? state.value : saved, (value) => {
+    setState({ key, value });
+  }];
+}
+
+/** Whether a date input's value is a whole date worth saving: Chromium reports every year typed so
+ * far as a date (`0002`, `0020`, `0202`, then `2027`), so a year before 1000 is still being typed. */
+const isWholeDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number(value.slice(0, 4)) >= 1000;
+
+/** A date input that saves a whole date as it is picked or typed, and an emptied field (or a date
+ * typed with a short year) only when it is left, so typing a year writes the task once. */
+function DateField({ value, onSave, ...props }: { readonly value: string; readonly onSave: (value: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur" | "type">) {
+  const [typed, setTyped] = useSynced(value);
+  // What was last saved, so leaving the field does not save it again before the panel reloads;
+  // forgotten when the saved value changes (an undo or an outside edit), so picking the same date
+  // again after that saves it.
+  const [sent, setSent] = useSynced(value);
+  const save = (next: string) => {
+    if (next === value || next === sent) return;
+    setSent(next);
+    onSave(next);
+  };
+  return (
+    <input
+      {...props}
+      type="date"
+      value={typed}
+      onChange={(event) => {
+        const next = event.target.value;
+        setTyped(next);
+        if (isWholeDate(next)) save(next);
+      }}
+      onBlur={() => {
+        if (typed === "" || isWholeDate(typed)) save(typed);
+      }}
+    />
+  );
+}
+
+/** Replaces every token of `key` with `values`, in order (`@assign`, `@remind`). */
+const replaceAll = (key: string, values: readonly string[]): FieldChange[] => [{ kind: "remove", key }, ...values.map((value) => ({ kind: "add" as const, key, value }))];
+
+const WEEKDAY_OF_DATE: readonly RuleWeekday[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/** A first rule of a kind picked in the repeat control, taken from the task's due date (or today). */
+function startRule(kind: RuleRepeat["kind"], from: PlainDate): RuleRepeat {
+  const d = new Date(`${from}T00:00:00Z`);
+  switch (kind) {
+    case "day":
+    case "weekday":
+      return { kind };
+    case "weekdays":
+      return { kind, days: [WEEKDAY_OF_DATE[d.getUTCDay()] ?? "mon"] };
+    case "interval":
+      return { kind, n: 2, unit: "week" };
+    case "month_on":
+      return { kind, day: d.getUTCDate() };
+    case "year_on":
+      return { kind, month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+  }
+}
+
+function RepeatField({ row, apply }: { readonly row: TaskRow; readonly apply: Apply }) {
+  const t = useT();
+  const intl = useIntl();
+  const id = useId();
+  const recurrence = row.recurrence;
+  const from = row.due ?? localDate(new Date());
+  const [count, setCount] = useSynced(recurrence?.repeat.kind === "interval" ? recurrence.repeat.n : 2);
+  const [monthDay, setMonthDay] = useSynced(recurrence?.repeat.kind === "month_on" ? recurrence.repeat.day : 1);
+  const save = (repeat: RuleRepeat | null, fromCompletion = recurrence?.from_completion ?? false) =>
+    void apply(row, [{ kind: "set_repeat", task: refOf(row), repeat, from_completion: fromCompletion }]);
+  const repeat = recurrence?.repeat ?? null;
+  return (
+    <div className="field-stack">
+      <select
+        id={id}
+        aria-label={t("detail.repeat")}
+        value={repeat?.kind ?? "none"}
+        onChange={(event) => {
+          const kind = event.target.value;
+          save(kind === "none" ? null : startRule(kind as RuleRepeat["kind"], from));
+        }}
+      >
+        <option value="none">{t("detail.repeat.none")}</option>
+        <option value="day">{t("rule.day")}</option>
+        <option value="weekday">{t("rule.weekday")}</option>
+        <option value="weekdays">{t("detail.repeat.weekdays")}</option>
+        <option value="interval">{t("detail.repeat.interval")}</option>
+        <option value="month_on">{t("detail.repeat.monthOn")}</option>
+        <option value="year_on">{t("detail.repeat.yearOn")}</option>
+      </select>
+      {repeat?.kind === "weekdays" && (
+        <div className="weekdays" role="group" aria-label={t("detail.repeat.weekdays")}>
+          {RULE_WEEK.map((day) => {
+            const on = repeat.days.includes(day);
+            return (
+              <button
+                key={day}
+                type="button"
+                className="weekdays__day"
+                aria-pressed={on}
+                // The last day stays: a weekly rule needs one.
+                disabled={on && repeat.days.length === 1}
+                onClick={() => {
+                  save({ kind: "weekdays", days: on ? repeat.days.filter((d) => d !== day) : [...repeat.days, day] });
+                }}
+              >
+                {weekdayName(intl, day)}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {repeat?.kind === "interval" && (
+        <div className="field-row">
+          <input
+            type="number"
+            min={1}
+            className="field-number"
+            aria-label={t("detail.repeat.count")}
+            value={count}
+            onChange={(event) => {
+              setCount(Number(event.target.value));
+            }}
+            onBlur={() => {
+              if (Number.isInteger(count) && count >= 1 && count !== repeat.n) save({ ...repeat, n: count });
+            }}
+          />
+          <select
+            aria-label={t("detail.repeat.unitLabel")}
+            value={repeat.unit}
+            onChange={(event) => {
+              // The count as shown, typed or saved: the unit's labels already use it.
+              const n = Number.isInteger(count) && count >= 1 ? count : repeat.n;
+              save({ ...repeat, n, unit: event.target.value as typeof repeat.unit });
+            }}
+          >
+            {(["day", "week", "month", "year"] as const).map((unit) => (
+              <option key={unit} value={unit}>
+                {t("detail.repeat.unit", { unit, n: count })}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {repeat?.kind === "month_on" && (
+        <input
+          type="number"
+          min={1}
+          max={31}
+          className="field-number"
+          aria-label={t("detail.repeat.monthDay")}
+          value={monthDay}
+          onChange={(event) => {
+            setMonthDay(Number(event.target.value));
+          }}
+          onBlur={() => {
+            if (Number.isInteger(monthDay) && monthDay >= 1 && monthDay <= 31 && monthDay !== repeat.day) save({ kind: "month_on", day: monthDay });
+          }}
+        />
+      )}
+      {repeat?.kind === "year_on" && (
+        <DateField
+          aria-label={t("detail.repeat.yearDate")}
+          // Any year: only the month and day are the rule's.
+          value={`2024-${String(repeat.month).padStart(2, "0")}-${String(repeat.day).padStart(2, "0")}`}
+          onSave={(value) => {
+            const [, month, day] = value.split("-").map(Number);
+            if (month !== undefined && day !== undefined && !Number.isNaN(month) && !Number.isNaN(day) && (month !== repeat.month || day !== repeat.day)) save({ kind: "year_on", month, day });
+          }}
+        />
+      )}
+      {repeat !== null && (
+        <label className="field-check">
+          <input
+            type="checkbox"
+            checked={recurrence?.from_completion ?? false}
+            onChange={(event) => {
+              save(repeat, event.target.checked);
+            }}
+          />
+          {t("detail.repeat.fromCompletion")}
+        </label>
+      )}
+      {recurrence !== null && <span className="field-hint">{describeRule(t, intl, recurrence)}</span>}
+    </div>
+  );
+}
+
+function ListField({
+  values,
+  render,
+  removeLabel,
+  onChange,
+  children,
+}: {
+  readonly values: readonly string[];
+  readonly render: (value: string) => string;
+  readonly removeLabel: (shown: string) => string;
+  readonly onChange: (values: readonly string[]) => void;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <div className="field-stack">
+      {values.length > 0 && (
+        <ul className="field-chips">
+          {values.map((value, i) => (
+            <li key={`${value}:${String(i)}`} className="chip">
+              {render(value)}
+              <button
+                type="button"
+                className="chip__remove"
+                aria-label={removeLabel(render(value))}
+                onClick={() => {
+                  onChange(values.filter((_, j) => j !== i));
+                }}
+              >
+                <span aria-hidden="true">{GLYPHS.remove}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** The panel's title, edited in place on click (Enter or leaving the field saves, Escape cancels). */
+export function TitleField({ row, apply, titleId, children }: { readonly row: TaskRow; readonly apply: Apply; readonly titleId: string; readonly children: React.ReactNode }) {
+  const t = useT();
+  const [editing, setEditing] = useState(false);
+  const save = (value: string) => {
+    setEditing(false);
+    if (value.trim() !== "" && value !== row.title) void apply(row, [{ kind: "set_title", task: refOf(row), title: value }]);
+  };
+  return (
+    <h2 id={titleId} className="detail__title">
+      {editing ? (
+        <input
+          className="task__edit"
+          aria-label={t("task.editTitle")}
+          defaultValue={row.title}
+          ref={(field) => {
+            field?.focus();
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Enter") save(event.currentTarget.value);
+            if (event.key === "Escape") setEditing(false);
+          }}
+          onBlur={(event) => {
+            save(event.currentTarget.value);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className="detail__title-button"
+          onClick={() => {
+            setEditing(true);
+          }}
+        >
+          {children}
+        </button>
+      )}
+    </h2>
+  );
+}
+
+/** The editable fields of the detail panel (06 "Editable detail panel"). */
+export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; readonly apply: Apply }) {
+  const t = useT();
+  const intl = useIntl();
+  const core = useCore();
+  const { revision } = useAppState();
+  const row = detail.task;
+  const ref = refOf(row);
+  const ids = { due: useId(), time: useId(), start: useId(), priority: useId(), assign: useId(), assignList: useId(), remind: useId(), description: useId() };
+  const [time, setTime] = useSynced(row.due_time ?? "");
+  const [assignee, setAssignee] = useState("");
+  const [reminder, setReminder] = useState("");
+  const [description, setDescription] = useSynced(detail.description.join("\n"));
+  const [triage, setTriage] = useState(false);
+  const assignees = useLoad(() => core.listAssignees({ kind: "vault", vault: row.vault }), [core, row.vault, revision]);
+  const update = (changes: readonly FieldChange[]) => void apply(row, [{ kind: "update_task", task: ref, changes }]);
+  const reminders = detail.reminders;
+  const showReminder = (value: string) => formatDateValue(intl, value);
+
+  return (
+    <>
+      <dl className="fields fields--edit">
+        <dt>
+          <label htmlFor={ids.due}>{t("task.due")}</label>
+        </dt>
+        <dd className="field-row">
+          <DateField
+            id={ids.due}
+            value={row.due ?? ""}
+            onSave={(value) => {
+              const due = value === "" ? null : (value as PlainDate);
+              // `set_due` keeps a time the task has (R-3.6.14).
+              if (due !== row.due) void apply(row, [{ kind: "set_due", task: ref, due }]);
+            }}
+          />
+          <input
+            id={ids.time}
+            type="time"
+            aria-label={t("detail.time")}
+            disabled={row.due === null}
+            value={time}
+            onChange={(event) => {
+              setTime(event.target.value);
+            }}
+            onBlur={() => {
+              if (row.due === null || time === (row.due_time ?? "")) return;
+              // The core reads the time on the device's clock and stores it in UTC, keeping the date (R-3.1.62).
+              void apply(row, [{ kind: "set_due_time", task: ref, time: time === "" ? null : time }]);
+            }}
+          />
+        </dd>
+        <dt>
+          <label htmlFor={ids.start}>{t("detail.start")}</label>
+        </dt>
+        <dd>
+          <DateField
+            id={ids.start}
+            value={row.start ?? ""}
+            onSave={(start) => {
+              if (start === (row.start ?? "")) return;
+              update([start === "" ? { kind: "remove", key: "start" } : { kind: "set", key: "start", value: start }]);
+            }}
+          />
+        </dd>
+        <dt>
+          <label htmlFor={ids.priority}>{t("detail.priority")}</label>
+        </dt>
+        <dd>
+          <select
+            id={ids.priority}
+            value={row.priority === null ? "" : String(row.priority)}
+            onChange={(event) => {
+              const priority = event.target.value === "" ? null : (Number(event.target.value) as 1 | 2 | 3 | 4);
+              void apply(row, [{ kind: "set_priority", task: ref, priority }]);
+            }}
+          >
+            <option value="">{t("task.noPriority")}</option>
+            {([1, 2, 3, 4] as const).map((p) => (
+              <option key={p} value={String(p)}>
+                {t("task.priority", { p })}
+              </option>
+            ))}
+          </select>
+        </dd>
+        <dt>{t("detail.project")}</dt>
+        <dd>
+          <button
+            type="button"
+            className="field-button"
+            aria-label={t("detail.changeProject", { project: row.project?.title ?? t("detail.none") })}
+            onClick={() => {
+              setTriage(true);
+            }}
+          >
+            {row.project?.title ?? t("detail.none")}
+          </button>
+        </dd>
+        <dt>
+          <label htmlFor={ids.assign}>{t("detail.assignees")}</label>
+        </dt>
+        <dd>
+          <ListField values={row.assignees} render={handle} removeLabel={(name) => t("detail.removeAssignee", { name })} onChange={(next) => {
+              update(replaceAll("assign", next));
+            }}>
+            <input
+              id={ids.assign}
+              type="text"
+              list={ids.assignList}
+              autoComplete="off"
+              placeholder={t("detail.addAssignee")}
+              value={assignee}
+              onChange={(event) => {
+                setAssignee(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                const name = assignee.trim().replace(/^@/, "");
+                if (name === "" || row.assignees.includes(name)) return;
+                setAssignee("");
+                update([{ kind: "add", key: "assign", value: name }]);
+              }}
+            />
+            <datalist id={ids.assignList}>
+              {(assignees.status === "ready" ? assignees.value : []).map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </ListField>
+        </dd>
+        <dt>{t("detail.repeat")}</dt>
+        <dd>
+          <RepeatField row={row} apply={apply} />
+        </dd>
+        <dt>
+          <label htmlFor={ids.remind}>{t("detail.reminders")}</label>
+        </dt>
+        <dd>
+          <ListField values={reminders} render={showReminder} removeLabel={(when) => t("detail.removeReminder", { when })} onChange={(next) => {
+              update(replaceAll("remind", next));
+            }}>
+            <div className="field-row">
+              <input
+                id={ids.remind}
+                type="datetime-local"
+                value={reminder}
+                onChange={(event) => {
+                  setReminder(event.target.value);
+                }}
+              />
+              <button
+                type="button"
+                className="button"
+                disabled={reminder === ""}
+                onClick={() => {
+                  // `YYYY-MM-DDTHH:MM` on the device's clock; the core stores it in UTC (R-3.1.62).
+                  const value = reminder.slice(0, 16) as DateValueText;
+                  setReminder("");
+                  update([{ kind: "add", key: "remind", value }]);
+                }}
+              >
+                {t("detail.addReminder")}
+              </button>
+            </div>
+          </ListField>
+        </dd>
+      </dl>
+      <section className="detail__section">
+        <h3>
+          <label htmlFor={ids.description}>{t("detail.description")}</label>
+        </h3>
+        <textarea
+          id={ids.description}
+          className="detail__description-edit"
+          rows={3}
+          placeholder={t("detail.descriptionPlaceholder")}
+          value={description}
+          onChange={(event) => {
+            setDescription(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+          }}
+          onBlur={() => {
+            const lines = description.split("\n");
+            while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
+            if (lines.join("\n") === detail.description.join("\n")) return;
+            void apply(row, [{ kind: "set_description", task: ref, lines }]);
+          }}
+        />
+      </section>
+      {triage && (
+        <ProjectDialog
+          vault={row.vault}
+          onClose={() => {
+            setTriage(false);
+          }}
+          onPick={(project) => {
+            setTriage(false);
+            void apply(row, [{ kind: "set_project", task: ref, project: project.key }]);
+          }}
+        />
+      )}
+    </>
+  );
+}

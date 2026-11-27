@@ -1,0 +1,107 @@
+# Self-hosting vaultd: the server with its SQLite account database on a volume, and SeaweedFS as
+# the S3-compatible vault store (docs/spec/05-server.md "Deployment"). See deploy/README.md.
+#
+#   cp deploy/.env.example deploy/.env      # then set the secrets in it
+#   make image                              # builds vaultd:local
+#   docker compose -f deploy/compose.yml --env-file deploy/.env up -d
+#
+# Every secret comes from the environment; compose refuses to start without them.
+
+name: vaultd
+
+services:
+  seaweedfs:
+    # chrislusf/seaweedfs:latest on 2026-11-25, pinned by its multi-arch index digest: the image
+    # the store tests run (crates/test-support/src/seaweed.rs SEAWEEDFS_IMAGE; a test there
+    # keeps the two the same). The init service below reuses this line.
+    image: &seaweedfs docker.io/chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    command: ["server", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/s3.json"]
+    configs:
+      - source: s3_identities
+        target: /etc/seaweedfs/s3.json
+    volumes:
+      - seaweedfs-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9333/cluster/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # One-shot: creates the bucket (idempotent), then exits.
+  seaweedfs-init:
+    image: *seaweedfs
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 60); do
+          out=$$(echo "s3.bucket.create -name $${S3_BUCKET}" | weed shell -master=seaweedfs:9333 2>&1)
+          case "$$out" in *"created bucket"*|*"already exist"*) echo "bucket $${S3_BUCKET} ready"; exit 0;; esac
+          sleep 2
+        done
+        echo "$$out"; exit 1
+    environment:
+      S3_BUCKET: ${S3_BUCKET:-vaults}
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    restart: "no"
+
+  vaultd:
+    image: ${VAULTD_IMAGE:-vaultd:local}
+    configs:
+      - source: vaultd_toml
+        target: /etc/vaultd/vaultd.toml
+    volumes:
+      - vaultd-data:/var/lib/vaultd
+    ports:
+      # Loopback by default: the TLS reverse proxy on this host is the way in, and the plain
+      # HTTP port (where X-Forwarded-For would be the client's to write) stays off the network.
+      - "${VAULTD_BIND:-127.0.0.1}:${VAULTD_PORT:-8080}:8080"
+    depends_on:
+      seaweedfs-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/vaultd", "healthcheck", "--path", "/readyz"]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  seaweedfs-data:
+  vaultd-data:
+
+configs:
+  # The S3 identity vaultd uses; anonymous access is off once an identity exists.
+  s3_identities:
+    content: |
+      {"identities": [{"name": "vaultd",
+        "credentials": [{"accessKey": "${S3_ACCESS_KEY:?set S3_ACCESS_KEY}", "secretKey": "${S3_SECRET_KEY:?set S3_SECRET_KEY}"}],
+        "actions": ["Read", "Write", "List"]}]}
+  # The vaultd config (every key: deploy/vaultd.toml and crates/vaultd/src/config.rs).
+  vaultd_toml:
+    content: |
+      listen = "0.0.0.0:8080"
+      public_url = "${VAULTD_PUBLIC_URL:?set VAULTD_PUBLIC_URL}"
+
+      [log]
+      format = "json"
+      level = "${VAULTD_LOG:-info}"
+
+      [signup]
+      mode = "${VAULTD_SIGNUP:-first-user}"
+
+      [storage.vaults]
+      kind = "s3"
+      endpoint = "http://seaweedfs:8333"
+      bucket = "${S3_BUCKET:-vaults}"
+      prefix = "vaults/"
+      path_style = true
+      allow_http = true
+      credentials = { access_key_id = "${S3_ACCESS_KEY}", secret_access_key = "${S3_SECRET_KEY}" }
+
+      [storage.accounts]
+      kind = "sqlite"
+      path = "/var/lib/vaultd/accounts.db"

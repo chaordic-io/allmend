@@ -1,0 +1,70 @@
+# Environment
+
+## Where the agent runs
+
+- **The container or VM:** a rig sandbox (Docker container, https://github.com/wfaler/rig) configured
+  by `.rig.yml`, on a Linux host (CachyOS). The repo is mounted at `/workspace`. rig keeps Claude's
+  state in `.rig/claude` (git-ignored).
+- **Docker:** really rootless Podman 6.2.1 on the host, behind the Docker API. This container is on
+  the `podman` network (10.88.0.3).
+  - Bind mounts resolve against host paths, so a scratch file mounted with `-v` is not found. Copy
+    files in with `docker cp` or testcontainers' `with_copy_to`.
+  - From here, a sibling container's own IP works, and so do published ports via the gateway
+    (10.88.0.1) and `host.docker.internal`. **`localhost` does not**, and that is testcontainers'
+    default `get_host()`. The shared harness in `crates/test-support` (used by every crate's
+    tests) tries the working addresses in order.
+  - Rootless Podman races when allocating random host ports for containers started at the same
+    moment ("address already in use"), and testcontainers leaks the container whose start failed.
+    Publish only the ports needed, use unique container names, and on exactly that error remove the
+    container and retry.
+- **Command sandbox:** network access to GitHub works (git ls-remote, uvx fetching from GitHub).
+- **Tool versions:** pinned in `mise.toml` (rust, node, uv); run `mise install` after a fresh container.
+  `.rig.yml` also installs node, python, go and rust globally; `mise.toml` wins inside the repo.
+- **What survives a restart:** only the repo (including `.claude/` and `.agents/`). The agent's memory
+  directory and temporary files may not.
+
+## Long-lived containers
+
+None yet.
+
+## Test infrastructure
+
+None yet. Planned: testcontainers-rs for Postgres and SeaweedFS (`chrislusf/seaweedfs`, `server -s3`) in `vaultd` tests.
+
+## Deployment
+
+Nothing deployed. `vaultd` will ship as a container image; desktop apps as signed packages per OS;
+mobile through the app stores.
+
+## Gotchas
+
+- The Tauri system libraries are installed by hand with apt (sudo works without a password). A
+  rebuilt container loses them. Reinstall with:
+  `sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config xvfb`
+  (the same list as `.github/workflows/check.yml`).
+- End-to-end suites need more system packages, installed with sudo apt-get (lost on rebuild):
+  - `webkit2gtk-driver` (for `/usr/bin/WebKitWebDriver`, used by tauri-driver);
+  - Playwright WebKit deps: `libevent-2.1-7 libnotify4 fonts-freefont-ttf fonts-ipafont-gothic fonts-liberation fonts-noto-color-emoji fonts-tlwg-loma-otf fonts-unifont fonts-wqy-zenhei xfonts-scalable`;
+  - `locales`, with `de_DE.UTF-8`, `de_CH.UTF-8` and `en_US.UTF-8` enabled in `/etc/locale.gen`, then `locale-gen`. WebKitGTK takes the UI language from `setlocale`, so without these the locale journeys fail.
+  Playwright browsers go to `~/.cache/ms-playwright`. tauri-driver is installed by `make app-e2e-desktop` into `target/tools`.
+- `docker compose` isn't installed in the container. The official plugin v2.40.3 (checksum verified) was put in `~/.docker/cli-plugins/`, which a rebuilt container loses; reinstall it for `make smoke`. Podman ignores an image's own `HEALTHCHECK`, so compose defines its own.
+- `deploy/compose.yml` publishes vaultd on the host's loopback by default, which this container
+  cannot reach; inside a container (`/run/.containerenv` or `/.dockerenv`) `deploy/smoke.sh` joins
+  the stack's compose network for the run (`docker network connect`, undone at teardown) and
+  reaches vaultd at its container address. It no longer publishes on 0.0.0.0 (review finding
+  infra#1). Another podman network's container IPs are not reachable from here, and a port
+  published on the gateway address (10.88.0.1:…) never starts.
+- `make image` sends only git-tracked files as the build context (`target/` is tens of GB).
+- Parallel agents use separate `CARGO_TARGET_DIR`s under `target/agent-*` so they don't block on
+  cargo's build lock. The gate uses the default `target/`.
+- Coverage: cargo-llvm-cov reports on every instrumented binary in its target dir, packages it
+  didn't run included. Stale binaries built against older source count each function again as
+  never run (2026-11-26: vault-core showed 48% instead of 93%). So `make coverage` runs vault-app
+  in `target/coverage-app`; if coverage drops for no reason, compare `llvm-cov report` on one
+  test binary with the full report, or `cargo llvm-cov clean --workspace`.
+
+- `uv`/`uvx` is not installed globally in the container; it comes from `mise.toml`.
+- MinIO images are no longer published (`docker pull minio/minio` is denied). Use SeaweedFS.
+- `discipline review answer N` renumbers the open questions after each answer: closing several in a
+  loop over N closes the wrong ones. Answer `1` each time and pick the reason by the question's title
+  (2026-11-27: 23 records got another question's reason and were corrected in history.jsonl).

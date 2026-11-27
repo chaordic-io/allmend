@@ -1,0 +1,153 @@
+//! Matching a resolved query against one task. The index implements [`TaskView`] for its task
+//! records; this module only reads through it, so matching stays pure.
+
+use std::cmp::Ordering;
+
+use jiff::civil::Date;
+
+use super::ast::{
+    Assignee, DateField, Expr, FieldValue, ProjectSpec, ResolvedDate, ResolvedQuery, Term,
+};
+use super::parse::{integer, iso_date};
+use crate::model::{Estimate, TaskStatus};
+
+/// A project a task belongs to, directly or as a sub-project's ancestor (R-3.2.11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectRef<'a> {
+    /// The project's `key`.
+    pub key: &'a str,
+    /// The project note's title.
+    pub title: &'a str,
+}
+
+/// What a query reads from a task. Every accessor is a plain read of indexed data.
+pub trait TaskView {
+    /// The checkbox status.
+    fn status(&self) -> TaskStatus;
+    /// The date part of `@due`, if any.
+    fn due(&self) -> Option<Date>;
+    /// `@start`, if any.
+    fn start(&self) -> Option<Date>;
+    /// `@done`, if any.
+    fn done(&self) -> Option<Date>;
+    /// `@p`, 1 (highest) to 4, if any.
+    fn priority(&self) -> Option<u8>;
+    /// The task's tags, without `#` (`work/client` for `#work/client`).
+    fn tags(&self) -> impl Iterator<Item = &str>;
+    /// The vault-relative path of the note the task is in, with `/` separators.
+    fn path(&self) -> &str;
+    /// The title of the note the task is in.
+    fn note_title(&self) -> &str;
+    /// The task's project first, then each ancestor project up to the top; empty for no project.
+    fn projects(&self) -> impl Iterator<Item = ProjectRef<'_>>;
+    /// The notes the task links to, as the names that may be used for them (title, path or
+    /// filename, as the index resolves them).
+    fn links(&self) -> impl Iterator<Item = &str>;
+    /// The `@assign` handles.
+    fn assignees(&self) -> impl Iterator<Item = &str>;
+    /// The name of the vault the task is in.
+    fn vault(&self) -> &str;
+    /// The values of every `@<name>(…)` token on the task whose key equals `name` ASCII
+    /// case-insensitively, built-in and custom alike; a flag `@name` gives `""`.
+    fn field_values(&self, name: &str) -> impl Iterator<Item = &str>;
+    /// The title (the line without tokens).
+    fn title(&self) -> &str;
+    /// The description (the indented lines under the task), `""` if none.
+    fn description(&self) -> &str;
+}
+
+impl ResolvedQuery {
+    /// Whether `task` matches: the filter, plus `is:open` when the filter has no `is:` term
+    /// (R-3.2.4). `me` is the caller's handle, for `assign:me`.
+    #[must_use]
+    pub fn matches(&self, task: &impl TaskView, me: &str) -> bool {
+        (self.mentions_status() || task.status() == TaskStatus::Open)
+            && self.filter.as_ref().is_none_or(|e| e.matches(task, me))
+    }
+}
+
+impl Expr<ResolvedDate> {
+    /// Whether `task` matches this expression alone, without the default status rule.
+    #[must_use]
+    pub fn matches(&self, task: &impl TaskView, me: &str) -> bool {
+        match self {
+            Expr::Term(t) => t.matches(task, me),
+            Expr::Not(x) => !x.matches(task, me),
+            Expr::And(xs) => xs.iter().all(|x| x.matches(task, me)),
+            Expr::Or(xs) => xs.iter().any(|x| x.matches(task, me)),
+        }
+    }
+}
+
+impl Term<ResolvedDate> {
+    /// Whether `task` matches this term.
+    #[must_use]
+    pub fn matches(&self, task: &impl TaskView, me: &str) -> bool {
+        match self {
+            Term::Text(s) => {
+                let needle = s.to_lowercase();
+                task.title().to_lowercase().contains(&needle)
+                    || task.description().to_lowercase().contains(&needle)
+            }
+            Term::Status(s) => task.status() == *s,
+            Term::Date { field, spec } => spec.contains(match field {
+                DateField::Due => task.due(),
+                DateField::Start => task.start(),
+                DateField::Done => task.done(),
+            }),
+            Term::Priority { op, value } => task.priority().is_some_and(|p| op.holds(p.cmp(value))),
+            Term::Tag(q) => task.tags().any(|t| tag_matches(t, q)),
+            Term::In(prefix) => path_has_prefix(task.path(), prefix),
+            Term::Note(title) => eq_ci(task.note_title(), title),
+            Term::Project(ProjectSpec::None) => task.projects().next().is_none(),
+            Term::Project(ProjectSpec::Named(n)) => task
+                .projects()
+                .any(|p| eq_ci(p.key, n) || eq_ci(p.title, n)),
+            Term::Links(target) => task.links().any(|l| eq_ci(l, target)),
+            Term::Assign(Assignee::Me) => task.assignees().any(|a| eq_ci(a, me)),
+            Term::Assign(Assignee::None) => task.assignees().next().is_none(),
+            Term::Assign(Assignee::Handle(h)) => task.assignees().any(|a| eq_ci(a, h)),
+            Term::Vault(v) => eq_ci(task.vault(), v),
+            Term::Has(name) => task.field_values(name).next().is_some(),
+            Term::Field { name, op, value } => task
+                .field_values(name)
+                .any(|v| compare_field(v, value).is_some_and(|o| op.holds(o))),
+        }
+    }
+}
+
+/// Case-insensitive equality, NFC first: the index's own folding.
+fn eq_ci(a: &str, b: &str) -> bool {
+    crate::model::fold::eq_folded(a, b)
+}
+
+/// `#work` matches `work` and `work/client`, case-insensitively (R-3.2.8).
+fn tag_matches(task_tag: &str, query: &str) -> bool {
+    crate::model::fold::tag_within_folded(task_tag, query)
+}
+
+/// `in:projects` and `in:projects/` match `projects/a.md`; `in:a.md` matches `a.md` itself;
+/// `in:proj` does not match `projects/a.md` (R-3.2.9).
+fn path_has_prefix(path: &str, prefix: &str) -> bool {
+    if prefix.ends_with('/') {
+        return path.starts_with(prefix);
+    }
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The task's raw token value compared with the query's typed value, or `None` when the task's
+/// value is not of that type (R-3.2.16).
+fn compare_field(raw: &str, value: &FieldValue) -> Option<Ordering> {
+    match value {
+        FieldValue::Number(n) => integer(raw).map(|v| v.cmp(n)),
+        FieldValue::Duration(m) => raw.parse::<Estimate>().ok().map(|v| v.cmp(m)),
+        FieldValue::Date(d) => {
+            let day = raw
+                .get(..10)
+                .filter(|_| raw.len() == 10 || raw[10..].starts_with('T'))?;
+            iso_date(day).map(|v| v.cmp(d))
+        }
+        FieldValue::Text(s) => eq_ci(raw, s).then_some(Ordering::Equal),
+    }
+}

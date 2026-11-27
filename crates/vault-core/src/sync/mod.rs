@@ -1,0 +1,35 @@
+//! The sync client (`docs/spec/04-sync.md` "Protocol", `docs/SPEC.md` 3.4.1) and the sync wire
+//! types it shares with the vault store and `vaultd` ([`wire`]).
+//!
+//! [`SyncClient`] runs one round at a time over a [`SyncTransport`]: [`MemoryServer`] in
+//! process, [`HttpTransport`] (feature `http`) to `vaultd`. [`SyncRunner`] (native) keeps a
+//! client going: it follows the server's event stream, pushes local edits after a short
+//! debounce and retries with backoff while offline.
+
+mod client;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod http;
+#[cfg(not(target_arch = "wasm32"))]
+mod runner;
+mod state;
+mod transport;
+pub mod wire;
+
+pub use client::{
+    LocalChanges, MAX_OPS_PER_PUSH, MergedFile, SyncClient, SyncError, SyncOptions, SyncReport,
+    SyncStatus, is_synced,
+};
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+pub use http::HttpTransport;
+#[cfg(not(target_arch = "wasm32"))]
+pub use runner::{RunnerOptions, SyncRunner};
+pub use state::{
+    BASE_BLOBS_DIR, PendingPush, STATE_PATH, SYNC_DIR, StateError, SyncState, base_blob_path,
+};
+pub use transport::{
+    ChangesPage, EventStream, MemoryServer, MemoryTransport, PushOutcome, ServerEvent,
+    SyncTransport, TransportError,
+};
+
+#[cfg(test)]
+mod tests;

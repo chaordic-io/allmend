@@ -1,0 +1,64 @@
+---
+source: crates/vault-core/tests/format/golden.rs
+expression: json
+---
+{
+  "path": "no-frontmatter-fence.md",
+  "title": "no-frontmatter-fence",
+  "frontmatter": null,
+  "headings": [],
+  "code_blocks": [],
+  "query_blocks": [],
+  "list_items": [
+    {
+      "line": 4,
+      "last_line": 4,
+      "line_span": {
+        "start": 52,
+        "end": 62
+      },
+      "span": {
+        "start": 52,
+        "end": 63
+      },
+      "parent": null,
+      "task": 0,
+      "marker_span": {
+        "start": 52,
+        "end": 53
+      },
+      "checkbox_span": {
+        "start": 54,
+        "end": 57
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "status": "open",
+      "title": "Task",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "no-frontmatter-fence.md",
+        "line": 4,
+        "last_line": 4,
+        "line_span": {
+          "start": 52,
+          "end": 62
+        },
+        "span": {
+          "start": 52,
+          "end": 63
+        },
+        "heading_path": []
+      }
+    }
+  ],
+  "links": [],
+  "tags": []
+}

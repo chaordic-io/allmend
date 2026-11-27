@@ -1,0 +1,197 @@
+//! Text output for people (English; R-3.3.55). `--json` prints the values themselves.
+
+use std::fmt::Write as _;
+
+use serde_json::Value;
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+fn checkbox(status: &Value) -> &'static str {
+    match status.as_str() {
+        Some("done") => "[x]",
+        Some("cancelled") => "[-]",
+        _ => "[ ]",
+    }
+}
+
+/// `attachments`: one file per line, with its size and the notes linking to it.
+pub fn attachments(v: &Value) -> String {
+    let mut out = String::new();
+    for f in v["attachments"].as_array().into_iter().flatten() {
+        let from: Vec<&str> = f["linked_from"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let _ = write!(out, "{}  {} bytes", s(&f["path"]), f["size"]);
+        if from.is_empty() {
+            let _ = writeln!(out, "  (no note links to it)");
+        } else {
+            let _ = writeln!(out, "  linked from {}", from.join(", "));
+        }
+    }
+    if out.is_empty() {
+        out.push_str("No attachments\n");
+    }
+    out
+}
+
+/// `ls`: one task per line.
+pub fn tasks(v: &Value) -> String {
+    let mut out = String::new();
+    for t in v["tasks"].as_array().into_iter().flatten() {
+        let _ = write!(
+            out,
+            "{} {:<10} {}",
+            checkbox(&t["status"]),
+            s(&t["id"]),
+            s(&t["title"])
+        );
+        // The day and time in the system's zone; a floating time as written (R-3.1.62).
+        match (t["due_local"].as_str(), t["due"].as_str()) {
+            (Some(local), _) => {
+                let _ = write!(out, "  due {}", local.replacen('T', " ", 1));
+            }
+            (None, Some(due)) => {
+                let _ = write!(out, "  due {due}");
+            }
+            (None, None) => {}
+        }
+        if let Some(p) = t["priority"].as_u64() {
+            let _ = write!(out, "  p{p}");
+        }
+        let _ = writeln!(out, "  ({}:{})", s(&t["path"]), t["line"]);
+    }
+    let shown = v["tasks"].as_array().map_or(0, Vec::len);
+    let total = v["total"].as_u64().unwrap_or(0);
+    if u64::try_from(shown).unwrap_or(u64::MAX) < total {
+        let _ = writeln!(out, "… {shown} of {total} shown");
+    }
+    out
+}
+
+/// `show`: one task in detail.
+pub fn task(v: &Value) -> String {
+    let t = &v["task"];
+    let mut out = format!("{} {}\n", checkbox(&t["status"]), s(&t["title"]));
+    let _ = writeln!(out, "  at {}:{}", s(&v["path"]), t["location"]["line"]);
+    // Each `Z` or offset time also in the system's zone (R-3.1.62), in token order.
+    let mut local: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for (key, v) in v["local"].as_object().into_iter().flatten() {
+        let shown = local.entry(key.as_str()).or_default();
+        match v {
+            Value::Array(xs) => shown.extend(xs.iter().filter_map(Value::as_str)),
+            other => shown.extend(other.as_str()),
+        }
+    }
+    for k in t["tokens"].as_array().into_iter().flatten() {
+        let instant = k["value"]
+            .as_str()
+            .and_then(|v| v.parse::<vault_core::model::DateValue>().ok())
+            .is_some_and(|d| d.instant().is_some());
+        let shown = if instant {
+            local
+                .get_mut(s(&k["key"]))
+                .and_then(|xs| (!xs.is_empty()).then(|| xs.remove(0)))
+        } else {
+            None
+        };
+        match (k["value"].as_str(), shown) {
+            (Some(value), Some(at)) => {
+                let _ = writeln!(
+                    out,
+                    "  {}: {value} ({} local)",
+                    s(&k["key"]),
+                    at.replacen('T', " ", 1)
+                );
+            }
+            (Some(value), None) => {
+                let _ = writeln!(out, "  {}: {value}", s(&k["key"]));
+            }
+            (None, _) => {
+                let _ = writeln!(out, "  {}", s(&k["key"]));
+            }
+        }
+    }
+    if let Some(key) = v["project"]["key"].as_str() {
+        let _ = writeln!(out, "  project: {key}");
+    }
+    for d in t["description"].as_array().into_iter().flatten() {
+        let _ = writeln!(out, "  | {}", s(&d["text"]));
+    }
+    for sub in v["subtasks"].as_array().into_iter().flatten() {
+        let _ = writeln!(out, "  {} {}", checkbox(&sub["status"]), s(&sub["title"]));
+    }
+    for b in v["backlinks"].as_array().into_iter().flatten() {
+        let _ = writeln!(out, "  linked from {}", s(&b["source"]));
+    }
+    out
+}
+
+/// `search`.
+pub fn hits(v: &Value) -> String {
+    let mut out = String::new();
+    for h in v["hits"].as_array().into_iter().flatten() {
+        let kind = if h["task"].is_null() { "note" } else { "task" };
+        let _ = writeln!(out, "{kind:<4} {}  ({})", s(&h["title"]), s(&h["path"]));
+    }
+    out
+}
+
+/// `lint`.
+pub fn diagnostics(v: &Value) -> String {
+    let mut out = String::new();
+    for d in v["diagnostics"].as_array().into_iter().flatten() {
+        let at = d["line"].as_u64().map_or_else(
+            || s(&d["path"]).to_owned(),
+            |l| format!("{}:{l}", s(&d["path"])),
+        );
+        let _ = writeln!(
+            out,
+            "{at}: {} {}: {}",
+            s(&d["severity"]),
+            s(&d["code"]),
+            s(&d["message"])
+        );
+    }
+    let _ = writeln!(out, "{} problem(s)", v["problems"]);
+    out
+}
+
+/// `history`.
+pub fn changes(v: &Value) -> String {
+    let mut out = String::new();
+    for c in v["changes"].as_array().into_iter().flatten() {
+        let _ = writeln!(
+            out,
+            "{}  {}  {:<8} {:<7} {}",
+            s(&c["time"]),
+            s(&c["id"]),
+            s(&c["actor"]),
+            s(&c["op"]),
+            s(&c["path"])
+        );
+    }
+    out
+}
+
+/// `add`.
+pub fn added(v: &Value) -> String {
+    format!("Added {} {}\n", s(&v["task_id"]), s(&v["title"]))
+}
+
+/// `done`.
+pub fn done(v: &Value) -> String {
+    match v["created_id"].as_str() {
+        Some(next) => format!("Done {}; next instance {next}\n", s(&v["task_id"])),
+        None => format!("Done {}\n", s(&v["task_id"])),
+    }
+}
+
+/// `edit`.
+pub fn updated(v: &Value) -> String {
+    format!("Updated {}\n", s(&v["task_id"]))
+}

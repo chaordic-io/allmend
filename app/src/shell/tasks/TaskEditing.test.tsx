@@ -1,0 +1,594 @@
+// docs/proposals/projects-tasks-notes-ux.md (accepted 2026-11-27): "Add task" rows with each
+// list's defaults, the `#` picker, the status toggle, drag to reschedule in Upcoming, row actions
+// and the editable detail panel.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createIntl } from "react-intl";
+import { describe, expect, it } from "vitest";
+import type { Op, TaskRow } from "../../core/types";
+import en from "../../i18n/locales/en-US.json";
+import { createDemoCore } from "../../test/demoData";
+import { keyOf, okResult, refOf, task, type FakeCore } from "../../test/fakeCore";
+import { present, renderApp } from "../../test/render";
+import { restoreZoneAfterEach } from "../../test/zone";
+import { formatDue } from "../format";
+import { addDays, localDate } from "./dates";
+
+const today = () => localDate(new Date());
+const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
+const rowLine = (core: FakeCore, title: string) => core.data.tasks["upcoming"]?.find((r) => r.title === title)?.line;
+const lastOps = (core: FakeCore): readonly Op[] => core.applied.at(-1)?.ops ?? [];
+
+async function open(hash: string, prepare: (core: FakeCore) => void = () => undefined) {
+  window.location.hash = hash;
+  const core = createDemoCore({ conflicts: false });
+  prepare(core);
+  const view = renderApp({ core });
+  // The list's bar (its Add task row and toggle) shows once the list has loaded, empty or not.
+  await waitFor(() => {
+    expect(document.querySelector(".tasks__bar")).not.toBeNull();
+  });
+  return { ...view, core };
+}
+
+/** A drag's data as a browser keeps it: what `setData` sets is listed in `types`. */
+function dragData(types: string[] = []) {
+  return {
+    effectAllowed: "",
+    types,
+    setData(type: string) {
+      types.push(type);
+    },
+  };
+}
+
+describe("06 \"Add task\": a capture row in every list, with the list's defaults", () => {
+  it("adds to Today with today's date, and stays open for the next task", async () => {
+    const { core } = await open("#/today");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    const field = screen.getByRole("combobox", { name: en["addTask.label"] });
+    expect(field).toHaveFocus();
+    expect(screen.getByText(/^New tasks here: due /)).toBeInTheDocument();
+    await userEvent.type(field, "Buy milk{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]).toEqual({ vault: "v-personal", text: "Buy milk", ignored: [], locale: "en-US", defaults: { due: today() } });
+    // The row stays open and empty for the next task.
+    expect(screen.getByRole("combobox", { name: en["addTask.label"] })).toHaveValue("");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("combobox", { name: en["addTask.label"] })).toBeNull();
+    expect(screen.getByRole("button", { name: en["addTask.open"] })).toBeInTheDocument();
+  });
+
+  it("adds to the Inbox with no defaults", async () => {
+    const { core } = await open("#/inbox");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Call the bank{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]).toEqual({ vault: "v-personal", text: "Call the bank", ignored: [], locale: "en-US" });
+  });
+
+  it("adds to a day in Upcoming with that day, and offers no row under Overdue", async () => {
+    const { core } = await open("#/upcoming");
+    expect(screen.queryByRole("button", { name: say("addTask.openIn", { group: en["tasks.group.overdue"] }) })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: say("addTask.openIn", { group: en["tasks.group.tomorrow"] }) }));
+    const field = screen.getByRole("combobox", { name: say("addTask.openIn", { group: en["tasks.group.tomorrow"] }) });
+    await userEvent.type(field, "Pack{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]?.defaults).toEqual({ due: addDays(today(), 1) });
+  });
+
+  it("adds under a project heading with that project, and under No project without one", async () => {
+    const { core } = await open("#/today");
+    await userEvent.click(screen.getByRole("button", { name: say("addTask.openIn", { group: "Website relaunch" }) }));
+    await userEvent.type(screen.getByRole("combobox", { name: say("addTask.openIn", { group: "Website relaunch" }) }), "Write the brief{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]?.defaults).toEqual({ due: today(), project: "website" });
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: say("addTask.openIn", { group: en["tasks.group.noProject"] }) }));
+    await userEvent.type(screen.getByRole("combobox", { name: say("addTask.openIn", { group: en["tasks.group.noProject"] }) }), "Stretch{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(2);
+    });
+    expect(core.captured[1]?.defaults).toEqual({ due: today() });
+  });
+
+  it("adds on a project page with that project", async () => {
+    const { core } = await open("#/projects/website");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    expect(screen.getByText("New tasks here: project Website relaunch")).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Buy domain{Enter}");
+    await waitFor(() => {
+      expect(core.captured[0]?.defaults).toEqual({ project: "website" });
+    });
+  });
+
+  it("R-3.7.15: picks a project after #, existing names first", async () => {
+    await open("#/inbox");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    const field = screen.getByRole("combobox", { name: en["addTask.label"] });
+    await userEvent.type(field, "Plant tulips #Gar");
+    const options = await screen.findByRole("listbox", { name: en["capture.pickProject"] });
+    await userEvent.click(within(options).getByRole("button", { name: "Garden" }));
+    expect(field).toHaveValue("Plant tulips #Garden ");
+    // An existing project's chip says Project.
+    expect(await screen.findByRole("button", { name: "Keep “#Garden” as text (Project)" })).toBeInTheDocument();
+  });
+
+  it("§Q7: shows a New project chip for an unknown #Name, and says when saving made it", async () => {
+    const { core } = await open("#/inbox");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Buy stamps #Errands");
+    const chip = await screen.findByRole("button", { name: "Keep “#Errands” as text (New project)" });
+    expect(chip).toHaveTextContent("New project: Errands");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
+    expect(await screen.findByText("Project “Errands” created.")).toBeInTheDocument();
+    expect(core.captured).toHaveLength(1);
+  });
+
+  it("R-3.6.18: names the project the save made even when the preview never answered", async () => {
+    const { core } = await open("#/inbox");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    core.capturePreview = () => new Promise(() => undefined);
+    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Buy stamps #Errands");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
+    expect(await screen.findByText("Project “Errands” created.")).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.45: the status toggle", () => {
+  it("lists done and cancelled tasks with Done, by completion day, with no Add task row", async () => {
+    const { core } = await open("#/upcoming");
+    expect(screen.getByRole("radio", { name: en["tasks.status.open"] })).toBeChecked();
+    expect(screen.queryByText("Send the newsletter")).toBeNull();
+    await userEvent.click(screen.getByRole("radio", { name: en["tasks.status.done"] }));
+    expect(await screen.findByText("Send the newsletter")).toBeInTheDocument();
+    expect(core.queried.at(-1)).toEqual({ query: { kind: "builtin", view: "upcoming" }, status: "done" });
+    expect(screen.queryByText("Dentist")).toBeNull();
+    const headings = [...document.querySelectorAll(".task-group__title")].map((el) => el.textContent);
+    expect(headings).toEqual([en["tasks.group.today"], en["tasks.group.yesterday"]]);
+    const cancelled = present(screen.getByText("Order business cards").closest("[role=option]"));
+    expect(within(cancelled as HTMLElement).getByText(en["task.cancelled"])).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en["addTask.open"] })).toBeNull();
+    // Done rows are never dragged (R-3.6.46 applies to To do only).
+    for (const row of screen.getAllByRole("option")) expect(row).toHaveAttribute("draggable", "false");
+    await userEvent.click(screen.getByRole("radio", { name: en["tasks.status.all"] }));
+    expect(await screen.findByText("Dentist")).toBeInTheDocument();
+    expect(screen.getByText("Send the newsletter")).toBeInTheDocument();
+  });
+
+  it("moves with the arrow keys and remembers each list's choice on the device", async () => {
+    const first = await open("#/today");
+    const toDo = screen.getByRole("radio", { name: en["tasks.status.open"] });
+    toDo.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: en["tasks.status.done"] })).toBeChecked();
+    expect(screen.getByRole("radio", { name: en["tasks.status.done"] })).toHaveFocus();
+    first.unmount();
+    await open("#/today");
+    expect(screen.getByRole("radio", { name: en["tasks.status.done"] })).toBeChecked();
+    window.location.hash = "#/inbox";
+    await waitFor(() => {
+      expect(screen.getByRole("radio", { name: en["tasks.status.open"] })).toBeChecked();
+    });
+  });
+
+  it("shows no toggle when the list's query names a status of its own", async () => {
+    await open("#/projects/website", (core) => {
+      core.data.statusFixed = ["project:website"];
+    });
+    expect(screen.queryByRole("radiogroup", { name: en["tasks.status.label"] })).toBeNull();
+    expect(screen.getByRole("button", { name: en["addTask.open"] })).toBeInTheDocument();
+  });
+
+  it("offers drag-to-reorder in To do only (R-3.6.16)", async () => {
+    await open("#/projects/website");
+    expect(screen.getAllByRole("option")[0]).toHaveAttribute("draggable", "true");
+    await userEvent.click(screen.getByRole("radio", { name: en["tasks.status.all"] }));
+    await waitFor(() => {
+      expect(screen.getAllByRole("option")[0]).toHaveAttribute("draggable", "false");
+    });
+  });
+});
+
+describe("R-3.6.46: drag to reschedule in Upcoming", () => {
+  const rowNamed = (title: string) => present(screen.getByText(title).closest<HTMLElement>("[role=option]"));
+  const headingNamed = (text: string) => present([...document.querySelectorAll(".task-group")].find((el) => el.querySelector(".task-group__title")?.textContent === text)) as HTMLElement;
+
+  it("sets the day of the section it is dropped on, with one Undo", async () => {
+    const { core } = await open("#/upcoming");
+    const later = addDays(today(), 9);
+    const dentist = rowNamed("Dentist");
+    expect(dentist).toHaveAttribute("draggable", "true");
+    const data = dragData();
+    fireEvent.dragStart(dentist, { dataTransfer: data });
+    // A later day's row is a target: the drop sets its day, never reorders.
+    const target = rowNamed("Quarterly taxes");
+    expect(target).toHaveClass("task-drop-day");
+    await act(async () => {
+      fireEvent.drop(target, { dataTransfer: data });
+      await Promise.resolve();
+    });
+    expect(lastOps(core)).toEqual([{ kind: "set_due", task: expect.objectContaining({ line: rowLine(core, "Dentist") }) as unknown, due: later }]);
+    await userEvent.click(await screen.findByRole("button", { name: en["toast.undo"] }));
+    expect(core.undone).toEqual(["c-applied"]);
+  });
+
+  it("drops on a heading too; Overdue and the task's own day are no targets", async () => {
+    const { core } = await open("#/upcoming");
+    const data = dragData();
+    fireEvent.dragStart(rowNamed("Quarterly taxes"), { dataTransfer: data });
+    const overdue = headingNamed(en["tasks.group.overdue"]);
+    expect(overdue).not.toHaveClass("task-drop-day");
+    // dragOver returns true when the drop was not accepted (no preventDefault).
+    expect(fireEvent.dragOver(overdue, { dataTransfer: data })).toBe(true);
+    expect(rowNamed("Quarterly taxes")).not.toHaveClass("task-drop-day");
+    const tomorrow = headingNamed(en["tasks.group.tomorrow"]);
+    expect(fireEvent.dragOver(tomorrow, { dataTransfer: data })).toBe(false);
+    await act(async () => {
+      fireEvent.drop(tomorrow, { dataTransfer: data });
+      await Promise.resolve();
+    });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: addDays(today(), 1) });
+  });
+
+  it("clears the date on No due date", async () => {
+    const { core } = await open("#/upcoming", (c) => {
+      c.data.tasks["upcoming"]?.push(task("Someday: learn Rust", { group: "due" }));
+    });
+    const data = dragData();
+    fireEvent.dragStart(rowNamed("Dentist"), { dataTransfer: data });
+    await act(async () => {
+      fireEvent.drop(headingNamed(en["tasks.group.noDate"]), { dataTransfer: data });
+      await Promise.resolve();
+    });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: null });
+    expect(await screen.findByText(en["task.dueCleared"])).toBeInTheDocument();
+  });
+
+  it("is not offered in Today (sorted and grouped by project)", async () => {
+    await open("#/today");
+    for (const row of screen.getAllByRole("option")) expect(row).toHaveAttribute("draggable", "false");
+  });
+});
+
+describe("06 \"Task views\": row actions and editing the title in place", () => {
+  it("edits the title on a click, sets the priority and opens the date picker from the row", async () => {
+    const { core } = await open("#/today");
+    await userEvent.click(screen.getByRole("button", { name: say("task.editTitleOf", { title: "Water the plants" }) }));
+    const field = screen.getByRole("textbox", { name: en["task.editTitle"] });
+    await userEvent.clear(field);
+    await userEvent.type(field, "Water the ferns{Enter}");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Water the ferns" });
+    await userEvent.click(screen.getByRole("button", { name: say("task.action.priority", { title: "Water the plants" }) }));
+    const menu = screen.getByRole("menu", { name: say("task.action.priority", { title: "Water the plants" }) });
+    expect(within(menu).getByRole("menuitemradio", { name: "Priority 4" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(within(menu).getByRole("menuitemradio", { name: "Priority 2" }));
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: 2 });
+    await userEvent.click(screen.getByRole("button", { name: say("task.action.date", { title: "Water the plants" }) }));
+    expect(screen.getByRole("dialog", { name: en["task.dueTitle"] })).toBeInTheDocument();
+  });
+
+  it("deletes a task from the … menu, undoable from the toast", async () => {
+    const { core } = await open("#/today");
+    await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: "Water the plants" }) }));
+    const menu = screen.getByRole("menu");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    expect(within(menu).getByRole("menuitem", { name: en["task.delete"] })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "delete_task" });
+    expect(await screen.findByText(en["task.deleted"])).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: en["toast.undo"] }));
+    expect(core.undone).toEqual(["c-applied"]);
+  });
+
+  it("undoes every change a write made, newest first", async () => {
+    const { core } = await open("#/today");
+    core.result = () => okResult({ change: "c-2", changes: ["c-1", "c-2"] });
+    await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: "Water the plants" }) }));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["task.delete"] }));
+    await userEvent.click(await screen.findByRole("button", { name: en["toast.undo"] }));
+    await waitFor(() => {
+      expect(core.undone).toEqual(["c-2", "c-1"]);
+    });
+  });
+
+  it("closes a menu on a click elsewhere, and keeps it for a click inside", async () => {
+    await open("#/today");
+    await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: "Water the plants" }) }));
+    fireEvent.mouseDown(screen.getByRole("menuitem", { name: en["task.delete"] }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("closes a menu with Escape, and its keys never reach the list", async () => {
+    const { core } = await open("#/today");
+    const button = screen.getByRole("button", { name: say("task.action.more", { title: "Water the plants" }) });
+    await userEvent.click(button);
+    await userEvent.keyboard("x");
+    expect(core.applied).toHaveLength(0);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(button).toHaveFocus();
+  });
+});
+
+describe("06 \"Editable detail panel\": each field saves as it changes", () => {
+  async function panelFor(title: string, prepare: (core: FakeCore, row: TaskRow) => void = () => undefined) {
+    const view = await open("#/today", (core) => {
+      const row = present(core.data.tasks["today"]?.find((r) => r.title === title));
+      prepare(core, row);
+    });
+    await userEvent.click(screen.getByRole("button", { name: say("task.openDetails", { title }) }));
+    const panel = await screen.findByRole("complementary", { name: title });
+    const update = () => {
+      const op = lastOps(view.core)[0];
+      return op?.kind === "update_task" ? op.changes : null;
+    };
+    // The repeat control sends the rule's parts; the core writes the `@every` text (R-3.10.21).
+    const repeat = () => {
+      const op = lastOps(view.core)[0];
+      return op?.kind === "set_repeat" ? { repeat: op.repeat, from_completion: op.from_completion } : null;
+    };
+    return { ...view, panel, update, repeat };
+  }
+
+  it("saves the dates, time and priority", async () => {
+    const { core, panel, update } = await panelFor("Pick a CMS #web");
+    const next = addDays(today(), 2);
+    fireEvent.change(within(panel).getByLabelText(en["task.due"]), { target: { value: next } });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: next });
+    const time = within(panel).getByLabelText(en["detail.time"]);
+    fireEvent.change(time, { target: { value: "09:30" } });
+    fireEvent.blur(time);
+    // The core sets the time, keeping the date and an offset (R-3.6.17,
+    // docs/decisions/2026-11-27-the-detail-panel-sets-a-due-time-through-set-due-time-which-.md).
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due_time", time: "09:30" });
+    fireEvent.change(within(panel).getByLabelText(en["detail.start"]), { target: { value: today() } });
+    expect(update()).toEqual([{ kind: "set", key: "start", value: today() }]);
+    await userEvent.selectOptions(within(panel).getByLabelText(en["detail.priority"]), "3");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: 3 });
+    await userEvent.selectOptions(within(panel).getByLabelText(en["detail.priority"]), "");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: null });
+  });
+
+  it("edits the title in place and moves the task to a project", async () => {
+    const { core, panel } = await panelFor("Water the plants");
+    await userEvent.click(within(panel).getByRole("button", { name: "Water the plants" }));
+    const field = within(panel).getByRole("textbox", { name: en["task.editTitle"] });
+    await userEvent.clear(field);
+    await userEvent.type(field, "Water all plants{Enter}");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Water all plants" });
+    await userEvent.click(within(panel).getByRole("button", { name: say("detail.changeProject", { project: en["detail.none"] }) }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Garden" }));
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_project", project: "garden" });
+  });
+
+  it("adds and removes assignees and reminders", async () => {
+    const { panel, update } = await panelFor("Call Bob about the invoice", (core, row) => {
+      const key = keyOf(refOf(row));
+      core.data.details[key] = { ...present(core.data.details[key]), reminders: ["2026-12-01T09:00" as never, "2026-12-02T10:00" as never] };
+    });
+    await userEvent.type(within(panel).getByLabelText(en["detail.assignees"]), "mia{Enter}");
+    expect(update()).toEqual([{ kind: "add", key: "assign", value: "mia" }]);
+    await userEvent.click(within(panel).getByRole("button", { name: say("detail.removeAssignee", { name: "@sam" }) }));
+    expect(update()).toEqual([{ kind: "remove", key: "assign" }]);
+    const removeFirst = within(panel).getAllByRole("button", { name: /^Remove the reminder on / })[0];
+    await userEvent.click(present(removeFirst));
+    expect(update()).toEqual([
+      { kind: "remove", key: "remind" },
+      { kind: "add", key: "remind", value: "2026-12-02T10:00" },
+    ]);
+    fireEvent.change(within(panel).getByLabelText(en["detail.reminders"]), { target: { value: "2026-12-05T08:15" } });
+    await userEvent.click(within(panel).getByRole("button", { name: en["detail.addReminder"] }));
+    expect(update()).toEqual([{ kind: "add", key: "remind", value: "2026-12-05T08:15" }]);
+  });
+
+  describe("R-3.1.62: a reminder in UTC shows on the device's clock", () => {
+    restoreZoneAfterEach();
+
+    it("shows a Z reminder at its local time and a floating one as written", async () => {
+      process.env["TZ"] = "Asia/Kolkata";
+      const { panel } = await panelFor("Call Bob about the invoice", (core, row) => {
+        const key = keyOf(refOf(row));
+        core.data.details[key] = { ...present(core.data.details[key]), reminders: ["2026-12-01T12:00Z" as never, "2026-12-02T10:00" as never] };
+      });
+      const intl = createIntl({ locale: "en-US", messages: en });
+      for (const shown of [formatDue(intl, "2026-12-01", "17:30"), formatDue(intl, "2026-12-02", "10:00")]) {
+        expect(within(panel).getByText(shown)).toBeTruthy();
+        expect(within(panel).getByRole("button", { name: say("detail.removeReminder", { when: shown }) })).toBeTruthy();
+      }
+    });
+  });
+
+  it("sets and clears the repeat rule", async () => {
+    const { panel, repeat } = await panelFor("Water the plants");
+    await userEvent.selectOptions(within(panel).getByLabelText(en["detail.repeat"]), "interval");
+    expect(repeat()).toEqual({ repeat: { kind: "interval", n: 2, unit: "week" }, from_completion: false });
+    await userEvent.selectOptions(within(panel).getByLabelText(en["detail.repeat"]), "none");
+    expect(repeat()).toEqual({ repeat: null, from_completion: false });
+  });
+
+  it("edits a weekly rule's days and counts from completion", async () => {
+    const { panel, repeat } = await panelFor("Weekly review");
+    expect(within(panel).getByLabelText(en["detail.repeat"])).toHaveValue("weekdays");
+    expect(within(panel).getByText("every Friday")).toBeInTheDocument();
+    const friday = within(panel).getByRole("button", { name: "Friday" });
+    expect(friday).toHaveAttribute("aria-pressed", "true");
+    // The last day can't be taken away.
+    expect(friday).toBeDisabled();
+    await userEvent.click(within(panel).getByRole("button", { name: "Monday" }));
+    expect(repeat()).toEqual({ repeat: { kind: "weekdays", days: ["fri", "mon"] }, from_completion: false });
+    await userEvent.click(within(panel).getByRole("checkbox", { name: en["detail.repeat.fromCompletion"] }));
+    expect(repeat()).toEqual({ repeat: { kind: "weekdays", days: ["fri"] }, from_completion: true });
+  });
+
+  it("sets monthly and yearly rules from the task's due date, and edits their day", async () => {
+    const { core, panel, repeat } = await panelFor("Pick a CMS #web");
+    const d = new Date(`${today()}T00:00:00Z`);
+    await userEvent.selectOptions(within(panel).getByLabelText(en["detail.repeat"]), "month_on");
+    expect(repeat()).toEqual({ repeat: { kind: "month_on", day: d.getUTCDate() }, from_completion: false });
+    await userEvent.selectOptions(within(panel).getByLabelText(en["detail.repeat"]), "year_on");
+    expect(repeat()).toEqual({ repeat: { kind: "year_on", month: d.getUTCMonth() + 1, day: d.getUTCDate() }, from_completion: false });
+    await userEvent.selectOptions(within(panel).getByLabelText(en["detail.repeat"]), "day");
+    expect(repeat()).toEqual({ repeat: { kind: "day" }, from_completion: false });
+    expect(core.applied.length).toBeGreaterThan(2);
+  });
+
+  it("edits a monthly rule's day, a yearly rule's date and an interval's count and unit", async () => {
+    const recurrence = (repeat: NonNullable<TaskRow["recurrence"]>["repeat"]) => ({ rule: "", repeat, from_completion: false, next: null });
+    const withRule = (repeat: NonNullable<TaskRow["recurrence"]>["repeat"]) => (core: FakeCore, row: TaskRow) => {
+      const key = keyOf(refOf(row));
+      const rows = core.data.tasks["today"] ?? [];
+      core.data.tasks["today"] = rows.map((r) => (r === row ? { ...r, recurring: true, recurrence: recurrence(repeat) } : r));
+      const detail = present(core.data.details[key]);
+      core.data.details[key] = { ...detail, task: { ...detail.task, recurring: true, recurrence: recurrence(repeat) } };
+    };
+    const monthly = await panelFor("Water the plants", withRule({ kind: "month_on", day: 5 }));
+    const day = within(monthly.panel).getByLabelText(en["detail.repeat.monthDay"]);
+    fireEvent.change(day, { target: { value: "12" } });
+    fireEvent.blur(day);
+    expect(monthly.repeat()).toEqual({ repeat: { kind: "month_on", day: 12 }, from_completion: false });
+    monthly.unmount();
+    const yearly = await panelFor("Water the plants", withRule({ kind: "year_on", month: 3, day: 1 }));
+    fireEvent.change(within(yearly.panel).getByLabelText(en["detail.repeat.yearDate"]), { target: { value: "2024-12-24" } });
+    expect(yearly.repeat()).toEqual({ repeat: { kind: "year_on", month: 12, day: 24 }, from_completion: false });
+    yearly.unmount();
+    const every = await panelFor("Water the plants", withRule({ kind: "interval", n: 2, unit: "week" }));
+    const count = within(every.panel).getByLabelText(en["detail.repeat.count"]);
+    fireEvent.change(count, { target: { value: "3" } });
+    fireEvent.blur(count);
+    expect(every.repeat()).toEqual({ repeat: { kind: "interval", n: 3, unit: "week" }, from_completion: false });
+    await userEvent.selectOptions(within(every.panel).getByLabelText(en["detail.repeat.unitLabel"]), "month");
+    // The count shown (3) is the one saved: each field saves as it changes (R-3.6.17); the old
+    // expectation (n: 2) pinned the lost count.
+    expect(every.repeat()).toEqual({ repeat: { kind: "interval", n: 3, unit: "month" }, from_completion: false });
+  });
+
+  it("saves a typed date once, not for every digit of its year", async () => {
+    const { core, panel } = await panelFor("Pick a CMS #web");
+    const before = core.applied.length;
+    const due = within(panel).getByLabelText(en["task.due"]);
+    const start = within(panel).getByLabelText(en["detail.start"]);
+    await act(async () => {
+      // Chromium reports each year typed so far as a date.
+      for (const value of ["0002-11-28", "0020-11-28", "0202-11-28", "2027-11-28"]) fireEvent.change(due, { target: { value } });
+      fireEvent.blur(due);
+      await Promise.resolve();
+    });
+    expect(core.applied.length).toBe(before + 1);
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: "2027-11-28" });
+    await act(async () => {
+      for (const value of ["0002-12-01", "2026-12-01"]) fireEvent.change(start, { target: { value } });
+      // An emptied field saves only when it is left.
+      fireEvent.change(due, { target: { value: "" } });
+      await Promise.resolve();
+    });
+    expect(core.applied.length).toBe(before + 2);
+    await act(async () => {
+      fireEvent.blur(due);
+      await Promise.resolve();
+    });
+    expect(core.applied.length).toBe(before + 3);
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: null });
+  });
+
+  it("saves a date picked again after the due date was changed back elsewhere (undo, an agent)", async () => {
+    const { core, panel } = await panelFor("Pick a CMS #web");
+    const row = present(core.data.tasks["today"]?.find((r) => r.title === "Pick a CMS #web"));
+    const key = keyOf(refOf(row));
+    const due = within(panel).getByLabelText(en["task.due"]);
+    const original = (due as HTMLInputElement).value;
+    const next = addDays(today(), 3);
+    // Picks a date (or empties the field and leaves it), letting the save settle.
+    const pick = async (value: string) => {
+      fireEvent.change(due, { target: { value } });
+      if (value === "") fireEvent.blur(due);
+      await act(async () => {
+        await Promise.resolve();
+      });
+    };
+    // The core's copy of the task changes, and the panel reloads it.
+    const reload = async (value: string) => {
+      const detail = present(core.data.details[key]);
+      core.data.details[key] = { ...detail, task: { ...detail.task, due: value === "" ? null : (value as typeof next) } };
+      act(() => {
+        core.emit({ kind: "vaultChanged", vault: row.vault, paths: [row.path] });
+      });
+      await waitFor(() => {
+        expect(due).toHaveValue(value);
+      });
+    };
+    await pick(next);
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: next });
+    await reload(next);
+    await reload(original);
+    const before = core.applied.length;
+    await pick(next);
+    expect(core.applied.length).toBe(before + 1);
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: next });
+    // Emptying works the same way: clear, the date comes back, clear again.
+    await reload(next);
+    await pick("");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: null });
+    await reload("");
+    await reload(next);
+    await pick("");
+    expect(core.applied.length).toBe(before + 3);
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: null });
+  });
+
+  it("clears a time back to the date alone", async () => {
+    const { core, panel } = await panelFor("Weekly review");
+    const time = within(panel).getByLabelText(en["detail.time"]);
+    expect(time).toHaveValue("16:00");
+    fireEvent.change(time, { target: { value: "" } });
+    await act(async () => {
+      fireEvent.blur(time);
+      await Promise.resolve();
+    });
+    // R-3.6.17, docs/decisions/2026-11-27-the-detail-panel-sets-a-due-time-through-set-due-time-which-.md
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due_time", time: null });
+  });
+
+  it("saves the description when the field is left, and only when it changed", async () => {
+    const { core, panel } = await panelFor("Pick a CMS #web");
+    const field = within(panel).getByLabelText(en["detail.description"]);
+    expect(field).toHaveValue("Compare three options; agents may add notes here.");
+    const before = core.applied.length;
+    fireEvent.blur(field);
+    expect(core.applied).toHaveLength(before);
+    fireEvent.change(field, { target: { value: "Compare three options.\nAsk the agency.\n\n" } });
+    await act(async () => {
+      fireEvent.blur(field);
+      await Promise.resolve();
+    });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_description", lines: ["Compare three options.", "Ask the agency."] });
+  });
+});
+
+describe("R-3.6.13: the recurring chip", () => {
+  it("words the rule and names the next date in its tooltip", async () => {
+    await open("#/today");
+    const row = present(screen.getByText("Weekly review").closest<HTMLElement>("[role=option]"));
+    const chip = present(row.querySelector(".chip--repeat"));
+    expect(chip).toHaveTextContent("every Friday");
+    expect(chip.getAttribute("title")).toMatch(/^Repeats every Friday\. Next: \w{3}, /);
+  });
+
+  it("keeps the plain mark for a rule the core couldn't read", async () => {
+    await open("#/inbox", (core) => {
+      core.data.tasks["inbox"] = [task("Odd rule", { recurring: true })];
+    });
+    const chip = present(document.querySelector(".chip--repeat"));
+    expect(chip).toHaveAttribute("title", en["task.recurring"]);
+  });
+});

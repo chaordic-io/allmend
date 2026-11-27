@@ -1,0 +1,322 @@
+//! Storage behind a vault: the [`Fs`] trait and its implementations (R-3.3.1 to R-3.3.3).
+//!
+//! Every path is a [`VaultPath`], relative to the vault root. [`NativeFs`] keeps the vault as a
+//! real folder on disk (docs/decisions/2026-11-25-clients-keep-vaults-as-real-folders-on-local-disk.md);
+//! [`MemoryFs`] keeps it in memory, for tests and as the base of the web adapter. Both pass the
+//! same contract suite (`tests/vaultio/fs_contract.rs`).
+
+mod memory;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(test)]
+pub(crate) mod testing;
+
+pub use memory::MemoryFs;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::NativeFs;
+
+use crate::paths::{PathError, VaultPath};
+
+use super::hash::ContentHash;
+
+/// The folder under `.vault/` that is never synced, listed or watched (R-3.3.1).
+pub const LOCAL_DIR: &str = ".vault/local";
+
+/// The marker in the names of the temporary files atomic writes use (R-3.3.2).
+pub const TEMP_MARKER: &str = ".vault-tmp-";
+
+/// Why a storage operation failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FsError {
+    /// The operating system (or the browser storage) reported an error.
+    #[error("{op} `{path}`: {message}")]
+    Io {
+        /// The operation (`read`, `write`, …).
+        op: &'static str,
+        /// The path it was applied to.
+        path: String,
+        /// The kind of error, for callers that branch on it.
+        kind: std::io::ErrorKind,
+        /// The error text.
+        message: String,
+    },
+    /// A rename's or create's target already exists.
+    #[error("`{0}` already exists")]
+    AlreadyExists(VaultPath),
+    /// The file to rename or remove does not exist.
+    #[error("`{0}` does not exist")]
+    NotFound(VaultPath),
+    /// The path goes through a symbolic link, which is never followed (R-3.3.1): reads and
+    /// writes by path refuse it, as the listing skips it.
+    #[error("`{0}` goes through a symbolic link, which the vault does not follow")]
+    Symlink(VaultPath),
+}
+
+impl FsError {
+    /// Wraps an `std::io::Error` from `op` on `path`.
+    #[must_use]
+    pub fn io<P: std::fmt::Display + ?Sized>(
+        op: &'static str,
+        path: &P,
+        err: &std::io::Error,
+    ) -> Self {
+        Self::Io {
+            op,
+            path: path.to_string(),
+            kind: err.kind(),
+            message: err.to_string(),
+        }
+    }
+}
+
+/// A file the listing found but left out, and why (R-3.3.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedPath {
+    /// The path as found, relative to the root, `/`-separated (lossy if it was not UTF-8).
+    pub path: String,
+    /// Why it was left out.
+    pub reason: SkipReason,
+}
+
+/// Why a listing left a file out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkipReason {
+    /// The name breaks the portable-path rules (R-3.1.1).
+    NotPortable(PathError),
+    /// The name is not valid UTF-8.
+    NotUtf8,
+    /// The name is not in Unicode NFC on disk (macOS can store NFD names), so its vault path
+    /// (R-3.1.2) would not name the file on every platform.
+    NotNfc,
+    /// A symbolic link; links are never followed (R-3.3.1).
+    Symlink,
+}
+
+/// Every file in the vault, in path order, and the ones left out (R-3.3.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listing {
+    /// The files, in path order.
+    pub files: Vec<VaultPath>,
+    /// The files left out, in the order found.
+    pub skipped: Vec<SkippedPath>,
+}
+
+/// What [`Fs::swap`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwapOutcome {
+    /// The file had the expected content and now has the new content (or is gone).
+    Swapped {
+        /// The content that was replaced (`None` if the file did not exist).
+        replaced: Option<Vec<u8>>,
+    },
+    /// The file did not have the expected content; nothing was written.
+    Mismatch {
+        /// The file's content now (`None` if it does not exist).
+        current: Option<Vec<u8>>,
+        /// Content another program wrote while the swap ran, which the swap displaced before it
+        /// noticed and could not put back (R-3.3.7). The caller keeps it in history.
+        superseded: Vec<Vec<u8>>,
+    },
+}
+
+/// A file's size and modification time ([`Fs::stamp`]), and where the platform has them, its
+/// status-change time and identity, which no program can set back: a sync tool or a restore
+/// that keeps the source's modification time still changes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    /// The size in bytes.
+    pub len: u64,
+    /// The modification time, in nanoseconds since the Unix epoch.
+    pub modified_nanos: i128,
+    /// The status-change time (`ctime`), in nanoseconds since the Unix epoch; 0 where there is
+    /// none.
+    pub changed_nanos: i128,
+    /// The device and file number (`dev`, `ino`); 0 where there are none. A file replaced by a
+    /// rename (an atomic write) gets a new one.
+    pub file_id: (u64, u64),
+}
+
+impl Stamp {
+    /// Whether the stamp has a status-change time or a file identity, which a rewrite that sets
+    /// the modification time back still changes. Without them (off Unix) a same-size rewrite
+    /// under an old modification time keeps the stamp, so only `Session::refresh` trusts such a
+    /// stamp, never the sync scan.
+    #[must_use]
+    pub fn shows_rewrites(&self) -> bool {
+        self.changed_nanos != 0 || self.file_id != (0, 0)
+    }
+}
+
+/// The storage a vault lives on. Implementations are safe to share between threads.
+///
+/// Contract (R-3.3.1 to R-3.3.3, checked for every implementation by the same suite):
+/// - `read` of a missing file is `Ok(None)`; writes create missing folders;
+/// - `write_atomic` and `swap` never leave a partial file: readers see the old or the new content;
+/// - `swap` compares and replaces in one step with respect to other callers of the same storage,
+///   and, as far as the platform allows, with respect to other programs (R-3.3.7);
+/// - `with_lock` serialises every process and thread that uses the same vault;
+/// - `list` walks the whole vault except `.vault/local/` and temporary files, and reports names
+///   it cannot use.
+pub trait Fs: Send + Sync {
+    /// The file's content, or `None` if it does not exist.
+    ///
+    /// # Errors
+    /// Storage errors, and a path that is a folder.
+    fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>, FsError>;
+
+    /// The file's content from byte `offset` to the end (empty if the file is shorter), or `None`
+    /// if it does not exist. History uses it to read only what was appended. The default reads
+    /// the whole file and drops the first `offset` bytes; a store that can seek overrides it.
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn read_from(&self, path: &VaultPath, offset: u64) -> Result<Option<Vec<u8>>, FsError> {
+        Ok(self.read(path)?.map(|bytes| {
+            let start = usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(bytes.len());
+            bytes[start..].to_vec()
+        }))
+    }
+
+    /// Replaces the file's content (or creates the file) atomically: through a temporary file in
+    /// the same folder and a rename, flushed to disk (R-3.3.2). No comparison; [`Fs::swap`] is the
+    /// compare-and-swap.
+    ///
+    /// # Errors
+    /// Storage errors; the temporary file is removed on failure.
+    fn write_atomic(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError>;
+
+    /// Appends `data` to the file (creating it) in one write, so concurrent appenders that each
+    /// hold [`Fs::with_lock`] never interleave (R-3.3.9).
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn append(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError>;
+
+    /// Renames a file. Fails if `to` exists, so a rename never replaces a file.
+    ///
+    /// # Errors
+    /// [`FsError::NotFound`], [`FsError::AlreadyExists`], storage errors.
+    fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError>;
+
+    /// Removes a file.
+    ///
+    /// # Errors
+    /// [`FsError::NotFound`], storage errors.
+    fn remove(&self, path: &VaultPath) -> Result<(), FsError>;
+
+    /// The hash of the file's content, or `None` if it does not exist.
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn hash(&self, path: &VaultPath) -> Result<Option<ContentHash>, FsError> {
+        Ok(self.read(path)?.map(|bytes| ContentHash::of(&bytes)))
+    }
+
+    /// Whether the file exists. The default reads it; a store that can ask cheaply overrides it.
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn exists(&self, path: &VaultPath) -> Result<bool, FsError> {
+        Ok(self.read(path)?.is_some())
+    }
+
+    /// The file's size in bytes, or `None` if it does not exist. The default reads the file; a
+    /// store that can ask cheaply overrides it, so a listing of sizes never copies contents.
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn len(&self, path: &VaultPath) -> Result<Option<u64>, FsError> {
+        Ok(self.read(path)?.map(|bytes| bytes.len() as u64))
+    }
+
+    /// A stamp of the file (its size and modification time) that changes whenever its content
+    /// does, so a reader can skip re-reading a file it has already read; `None` when the storage
+    /// has none it can trust (the default), the file is missing, or it was modified so recently
+    /// that a later write could keep the same stamp.
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn stamp(&self, _path: &VaultPath) -> Result<Option<Stamp>, FsError> {
+        Ok(None)
+    }
+
+    /// Every file, recursively, except `.vault/local/` and temporary files (R-3.3.1).
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn list(&self) -> Result<Listing, FsError>;
+
+    /// Compare-and-swap: if the file's hash is `expected` (`None`: the file must not exist),
+    /// replace its content with `new` (`None`: remove it); otherwise write nothing (R-3.3.7).
+    ///
+    /// # Errors
+    /// Storage errors.
+    fn swap(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        new: Option<&[u8]>,
+    ) -> Result<SwapOutcome, FsError>;
+
+    /// Runs `f` while holding the vault's write lock, which every thread and process using this
+    /// vault takes around its writes and history appends (R-3.3.7). Not re-entrant.
+    ///
+    /// # Errors
+    /// The lock cannot be taken, or `f` failed.
+    fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError>;
+}
+
+/// Whether a path is under `.vault/local/` (R-3.3.1), ignoring letter case and Unicode
+/// normalisation as the case key does: on a case-insensitive filesystem (macOS, Windows)
+/// `.vault/Local/x` is the same folder, so it is never synced or written as a vault file.
+#[must_use]
+pub fn is_local(path: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization as _;
+    // Only the first segments matter: `.vault/local/` is 13 characters.
+    let head: String = path
+        .chars()
+        .take(LOCAL_DIR.len() + 1)
+        .flat_map(char::to_lowercase)
+        .collect::<String>()
+        .nfc()
+        .collect();
+    head == LOCAL_DIR || head.starts_with(".vault/local/")
+}
+
+/// Whether a file name is one of the temporary files atomic writes use (R-3.3.2).
+#[must_use]
+pub fn is_temp_name(name: &str) -> bool {
+    name.contains(TEMP_MARKER)
+}
+
+/// Whether a listing leaves `path` out silently: `.vault/local/` and temporary files (R-3.3.1).
+#[must_use]
+pub fn is_unlisted(path: &str) -> bool {
+    is_local(path) || path.rsplit('/').next().is_some_and(is_temp_name)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+mod tests {
+    use super::*;
+
+    #[test]
+    fn r_3_3_1_unlisted_paths() {
+        // R-3.3.1
+        assert!(is_local(".vault/local"));
+        assert!(is_local(".vault/local/history/log.jsonl"));
+        assert!(!is_local(".vault/config.toml"));
+        assert!(!is_local(".vault/localx"));
+        // A case-insensitive filesystem holds these in the real `.vault/local/`.
+        assert!(is_local(".vault/Local/history/blobs/x"));
+        assert!(is_local(".VAULT/LOCAL"));
+        assert!(is_local(".Vault/local/sync/state.json"));
+        assert!(!is_local(".vault/Localx/y"));
+        assert!(is_unlisted("a/.x.md.vault-tmp-1"));
+        assert!(!is_unlisted("a/x.md"));
+        let err = FsError::io("read", "a.md", &std::io::Error::other("boom"));
+        assert!(err.to_string().contains("read `a.md`: boom"));
+    }
+}

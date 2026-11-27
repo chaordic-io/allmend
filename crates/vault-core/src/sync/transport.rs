@@ -1,0 +1,445 @@
+//! How the sync client reaches the server (R-3.4.28): the [`SyncTransport`] trait, and
+//! [`MemoryServer`], an in-process server with the same per-file compare-and-swap, for tests and
+//! for running the app without a server. The HTTP transport for `vaultd` is
+//! [`super::HttpTransport`] (feature `http`); the browser's comes with the web client.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use jiff::Timestamp;
+
+use super::wire::{Actor, BlobHash, Change, DeviceId, Manifest, Op, OpConflict, Rev};
+
+/// One page of `GET /vaults/{id}/changes?since=`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangesPage {
+    /// The changes after `since`, in order.
+    pub changes: Vec<Change>,
+    /// The head when the page was read.
+    pub head: Rev,
+}
+
+/// What a push did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushOutcome {
+    /// Committed as this revision.
+    Committed(Rev),
+    /// Some base hashes did not match the head; nothing was committed (409 `cas_conflict`).
+    Conflict(Vec<OpConflict>),
+    /// The change writes blobs the server does not have (422 `blobs_missing`).
+    BlobsMissing(Vec<BlobHash>),
+}
+
+/// An announcement on the event stream (R-3.9.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerEvent {
+    /// The head when the stream opened.
+    Head(Rev),
+    /// A new revision was committed.
+    Rev(Rev),
+    /// Some announcements were missed: pull.
+    Resync,
+    /// A keep-alive: nothing happened, the stream is still open. Yielded so a listener that
+    /// should stop gets the chance to, within one keep-alive interval (vaultd: 15 s).
+    KeepAlive,
+}
+
+/// Why a transport call failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TransportError {
+    /// The server cannot be reached (no network, refused, timed out). Retried later.
+    #[error("the server cannot be reached: {0}")]
+    Offline(String),
+    /// The token is missing, wrong, expired or revoked (401).
+    #[error("the server did not accept the token")]
+    Unauthorized,
+    /// The token may not do this (403), or the vault is not there for it (404).
+    #[error("the server refused access to this vault")]
+    Forbidden,
+    /// Any other refusal, with the server's status and error code.
+    #[error("the server answered {status} `{code}`")]
+    Server {
+        /// The HTTP status.
+        status: u16,
+        /// The error code from the body (`invalid_path`, `store_unavailable`, …).
+        code: String,
+    },
+    /// The answer could not be understood.
+    #[error("unexpected answer from the server: {0}")]
+    Protocol(String),
+}
+
+impl TransportError {
+    /// Whether waiting and trying again may help (offline, or the server is busy or down).
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Offline(_) => true,
+            Self::Server { status, .. } => *status >= 500 || *status == 429,
+            _ => false,
+        }
+    }
+}
+
+/// The events of one subscription; ends when the connection closes.
+pub type EventStream = Box<dyn Iterator<Item = Result<ServerEvent, TransportError>> + Send>;
+
+/// The sync API of one vault, as one caller (a device or agent token). Blocking: call it from
+/// a thread that may block, never from an async executor's thread.
+pub trait SyncTransport: Send + Sync {
+    /// The head revision.
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn head(&self) -> Result<Rev, TransportError>;
+
+    /// Up to `limit` changes after `since`, and the head.
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn changes(&self, since: Rev, limit: usize) -> Result<ChangesPage, TransportError>;
+
+    /// The files at `rev` (the head when `None`), and that revision.
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn manifest(&self, rev: Option<Rev>) -> Result<(Rev, Manifest), TransportError>;
+
+    /// A blob's content.
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn get_blob(&self, hash: &BlobHash) -> Result<Vec<u8>, TransportError>;
+
+    /// Which of `hashes` the server does not have yet.
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn missing_blobs(&self, hashes: &[BlobHash]) -> Result<Vec<BlobHash>, TransportError>;
+
+    /// Uploads a blob (idempotent).
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn put_blob(&self, hash: &BlobHash, content: &[u8]) -> Result<(), TransportError>;
+
+    /// Pushes one change. `change_id` is the client's id for it, the same on every retry of
+    /// the same change, so a server that knows it can recognise a retry (R-3.4.25).
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn push(&self, ops: &[Op], change_id: &str) -> Result<PushOutcome, TransportError>;
+
+    /// Subscribes to the event stream.
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn events(&self) -> Result<EventStream, TransportError>;
+}
+
+#[derive(Debug, Default)]
+struct ServerState {
+    log: Vec<Change>,
+    manifest: Manifest,
+    blobs: HashMap<BlobHash, Vec<u8>>,
+    subscribers: Vec<Sender<Result<ServerEvent, TransportError>>>,
+    seen_change_ids: HashMap<String, (Rev, Vec<Op>)>,
+    /// The largest blob accepted (vaultd's `max_blob_bytes`, R-3.9.2); `None`: no limit.
+    max_blob_bytes: Option<usize>,
+}
+
+/// An in-process sync server with the API's semantics (R-3.9.3: all-or-nothing per-file
+/// compare-and-swap, blobs before changes; R-3.9.5 path checks, as vaultd makes them; R-3.9.7
+/// events). Clone it to share it.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryServer {
+    state: Arc<Mutex<ServerState>>,
+    clock: Arc<Mutex<Option<Timestamp>>>,
+}
+
+impl MemoryServer {
+    /// An empty vault at revision 0.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn state(&self) -> MutexGuard<'_, ServerState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Commits get this timestamp (default: the Unix epoch plus the revision in seconds, so
+    /// tests are deterministic).
+    pub fn set_time(&self, at: Timestamp) {
+        *self.clock.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
+    }
+
+    /// Refuses blobs larger than `limit` bytes with 413 `payload_too_large`, as vaultd does
+    /// past its `max_blob_bytes` (R-3.9.2); `None` (the default) accepts any size.
+    pub fn set_max_blob_bytes(&self, limit: Option<usize>) {
+        self.state().max_blob_bytes = limit;
+    }
+
+    /// A connection as `actor` from `device`.
+    #[must_use]
+    pub fn connect(&self, actor: Actor, device: Option<DeviceId>) -> MemoryTransport {
+        MemoryTransport {
+            server: self.clone(),
+            actor,
+            device,
+            online: Arc::new(Mutex::new(true)),
+        }
+    }
+
+    /// The head revision and its files.
+    #[must_use]
+    pub fn snapshot(&self) -> (Rev, Manifest) {
+        let state = self.state();
+        (
+            Rev::new(state.log.len() as u64).unwrap_or(Rev::MAX),
+            state.manifest.clone(),
+        )
+    }
+
+    /// A blob's content, if the server has it.
+    #[must_use]
+    pub fn blob(&self, hash: &BlobHash) -> Option<Vec<u8>> {
+        self.state().blobs.get(hash).cloned()
+    }
+
+    /// Every change, in order.
+    #[must_use]
+    pub fn log(&self) -> Vec<Change> {
+        self.state().log.clone()
+    }
+
+    /// Goes back to revision `head`, as a server restored from a backup taken then: the later
+    /// changes are gone (for tests of R-3.4.23).
+    #[cfg(test)]
+    pub(crate) fn restore(&self, head: Rev) {
+        let mut state = self.state();
+        state.log.retain(|c| c.rev <= head);
+        let mut manifest = Manifest::new();
+        for change in &state.log {
+            // The log was applied once already, so it applies again.
+            let _ = manifest.apply(&change.ops);
+        }
+        state.manifest = manifest;
+        state.seen_change_ids.retain(|_, (rev, _)| *rev <= head);
+    }
+}
+
+/// One caller's connection to a [`MemoryServer`]; it can be switched offline.
+#[derive(Debug, Clone)]
+pub struct MemoryTransport {
+    server: MemoryServer,
+    actor: Actor,
+    device: Option<DeviceId>,
+    online: Arc<Mutex<bool>>,
+}
+
+impl MemoryTransport {
+    /// Switches the connection on or off; while off every call fails as
+    /// [`TransportError::Offline`] and open event streams end.
+    pub fn set_online(&self, online: bool) {
+        *self.online.lock().unwrap_or_else(PoisonError::into_inner) = online;
+        if !online {
+            self.server.state().subscribers.clear();
+        }
+    }
+
+    /// Pushes `ops` as a server that skips R-3.9.5's path checks would commit them (an older
+    /// or a compromised one): for tests of what a client does with a log `vaultd` refuses.
+    #[cfg(test)]
+    pub(crate) fn push_unchecked(
+        &self,
+        ops: &[Op],
+        change_id: &str,
+    ) -> Result<PushOutcome, TransportError> {
+        self.commit(ops, change_id, false)
+    }
+
+    fn commit(
+        &self,
+        ops: &[Op],
+        change_id: &str,
+        check_paths: bool,
+    ) -> Result<PushOutcome, TransportError> {
+        let mut state = self.check()?;
+        // vaultd's body limit (decision 2026-11-25-vaultd-sync-api-in-memory-head-cache-…).
+        if super::wire::push_body_len(ops, change_id) > super::wire::MAX_PUSH_BODY_BYTES {
+            return Err(TransportError::Server {
+                status: 413,
+                code: "payload_too_large".into(),
+            });
+        }
+        // A retry of a committed change (same id, same ops) is answered with its revision; the
+        // same id with other ops is refused, as vaultd does (R-3.9.13).
+        if let Some((rev, seen)) = state.seen_change_ids.get(change_id) {
+            if seen == ops {
+                return Ok(PushOutcome::Committed(*rev));
+            }
+            return Err(TransportError::Server {
+                status: 422,
+                code: "validation_failed".into(),
+            });
+        }
+        let missing: HashSet<BlobHash> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Put { hash, .. } if !state.blobs.contains_key(hash) => Some(*hash),
+                _ => None,
+            })
+            .collect();
+        if !missing.is_empty() {
+            let mut missing: Vec<BlobHash> = missing.into_iter().collect();
+            missing.sort();
+            return Ok(PushOutcome::BlobsMissing(missing));
+        }
+        if ops.is_empty() {
+            return Err(TransportError::Server {
+                status: 422,
+                code: "validation".into(),
+            });
+        }
+        let mut next = state.manifest.clone();
+        if let Err(e) = next.apply(ops) {
+            return Ok(PushOutcome::Conflict(e.conflicts));
+        }
+        // The paths the change creates, checked as vaultd checks them (R-3.9.5).
+        if check_paths && !super::wire::invalid_new_paths(&next, ops).is_empty() {
+            return Err(TransportError::Server {
+                status: 422,
+                code: "invalid_path".into(),
+            });
+        }
+        let parent = head_of(&state);
+        let rev = parent
+            .next()
+            .ok_or(TransportError::Protocol("log full".into()))?;
+        let timestamp = self
+            .server
+            .clock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(|| {
+                Timestamp::from_second(i64::try_from(rev.get()).unwrap_or(0))
+                    .unwrap_or(Timestamp::UNIX_EPOCH)
+            });
+        state.log.push(Change {
+            rev,
+            parent,
+            actor: self.actor.clone(),
+            device: self.device.clone(),
+            timestamp,
+            ops: ops.to_vec(),
+            client_change_id: Some(change_id.to_owned()),
+        });
+        state.manifest = next;
+        state
+            .seen_change_ids
+            .insert(change_id.to_owned(), (rev, ops.to_vec()));
+        state
+            .subscribers
+            .retain(|tx| tx.send(Ok(ServerEvent::Rev(rev))).is_ok());
+        Ok(PushOutcome::Committed(rev))
+    }
+
+    fn check(&self) -> Result<MutexGuard<'_, ServerState>, TransportError> {
+        if *self.online.lock().unwrap_or_else(PoisonError::into_inner) {
+            Ok(self.server.state())
+        } else {
+            Err(TransportError::Offline("switched off".into()))
+        }
+    }
+}
+
+fn head_of(state: &ServerState) -> Rev {
+    Rev::new(state.log.len() as u64).unwrap_or(Rev::MAX)
+}
+
+impl SyncTransport for MemoryTransport {
+    fn head(&self) -> Result<Rev, TransportError> {
+        let state = self.check()?;
+        Ok(head_of(&state))
+    }
+
+    fn changes(&self, since: Rev, limit: usize) -> Result<ChangesPage, TransportError> {
+        let state = self.check()?;
+        let start = usize::try_from(since.get()).unwrap_or(usize::MAX);
+        Ok(ChangesPage {
+            changes: state.log.iter().skip(start).take(limit).cloned().collect(),
+            head: head_of(&state),
+        })
+    }
+
+    fn manifest(&self, rev: Option<Rev>) -> Result<(Rev, Manifest), TransportError> {
+        let state = self.check()?;
+        let head = head_of(&state);
+        let at = rev.unwrap_or(head);
+        if at > head {
+            return Err(TransportError::Server {
+                status: 404,
+                code: "not_found".into(),
+            });
+        }
+        let mut manifest = Manifest::new();
+        for change in state.log.iter().take_while(|c| c.rev <= at) {
+            manifest
+                .apply(&change.ops)
+                .map_err(|e| TransportError::Protocol(e.to_string()))?;
+        }
+        Ok((at, manifest))
+    }
+
+    fn get_blob(&self, hash: &BlobHash) -> Result<Vec<u8>, TransportError> {
+        self.check()?
+            .blobs
+            .get(hash)
+            .cloned()
+            .ok_or(TransportError::Server {
+                status: 404,
+                code: "not_found".into(),
+            })
+    }
+
+    fn missing_blobs(&self, hashes: &[BlobHash]) -> Result<Vec<BlobHash>, TransportError> {
+        let state = self.check()?;
+        Ok(hashes
+            .iter()
+            .filter(|h| !state.blobs.contains_key(h))
+            .copied()
+            .collect())
+    }
+
+    fn put_blob(&self, hash: &BlobHash, content: &[u8]) -> Result<(), TransportError> {
+        if BlobHash::of(content) != *hash {
+            return Err(TransportError::Server {
+                status: 422,
+                code: "blob_hash_mismatch".into(),
+            });
+        }
+        let mut state = self.check()?;
+        if state.max_blob_bytes.is_some_and(|max| content.len() > max) {
+            return Err(TransportError::Server {
+                status: 413,
+                code: "payload_too_large".into(),
+            });
+        }
+        state.blobs.insert(*hash, content.to_vec());
+        Ok(())
+    }
+
+    fn push(&self, ops: &[Op], change_id: &str) -> Result<PushOutcome, TransportError> {
+        self.commit(ops, change_id, true)
+    }
+
+    fn events(&self) -> Result<EventStream, TransportError> {
+        let mut state = self.check()?;
+        let (tx, rx): (Sender<_>, Receiver<_>) = mpsc::channel();
+        let _ = tx.send(Ok(ServerEvent::Head(head_of(&state))));
+        state.subscribers.push(tx);
+        Ok(Box::new(rx.into_iter()))
+    }
+}

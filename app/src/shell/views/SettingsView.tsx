@@ -1,0 +1,118 @@
+import { useId } from "react";
+import { useLanguage } from "../../i18n/I18nProvider";
+import { LANGUAGE_PREFERENCES, LOCALE_NAMES, parseLanguagePreference } from "../../i18n/locales";
+import { useT } from "../../i18n/useT";
+import { usePlatform } from "../../platform/PlatformProvider";
+import { THEME_PREFERENCES, type ThemePreference } from "../../theme/theme";
+import { useTheme } from "../../theme/ThemeProvider";
+import { useAppState } from "../AppState";
+import { CoreErrorMessage } from "../CoreErrorMessage";
+
+/** The last part of a folder's path, `\\` or `/` separated: the name an unavailable vault is shown by. */
+function folderName(folder: string): string {
+  return folder.split(/[\\/]/).filter((part) => part !== "").at(-1) ?? folder;
+}
+
+const THEME_LABELS = { system: "theme.system", light: "theme.light", dark: "theme.dark" } as const;
+
+/** Settings: the mounted vaults, the language, the theme, and the sync server (phase 2). */
+export function SettingsView() {
+  const t = useT();
+  const platform = usePlatform();
+  const { vaults, vaultError, openFolder, closeVault, unavailable, retryVault, forgetVault } = useAppState();
+  const { preference, setPreference } = useTheme();
+  const language = useLanguage();
+  const vaultsId = useId();
+  const languageId = useId();
+  const themeId = useId();
+  const serverId = useId();
+  return (
+    <div className="settings">
+      <section className="settings__section" aria-labelledby={vaultsId}>
+        <h2 id={vaultsId}>{t("settings.vaults")}</h2>
+        {vaults !== null && vaults.length === 0 && unavailable.length === 0 && <p className="detail__empty">{t("vault.none.title")}</p>}
+        <ul className="list">
+          {(vaults ?? []).map((vault) => (
+            <li key={vault.id} className="list__row list__row--actions">
+              <span className="list__title">{vault.name}</span>
+              <span className="list__detail">{vault.location.kind === "folder" ? vault.location.path : t("settings.inBrowser")}</span>
+              <button type="button" className="button" onClick={() => void closeVault(vault)}>
+                {t("settings.closeVault")}
+              </button>
+            </li>
+          ))}
+          {/* Remembered but not reachable at start (R-3.6.33): retried or closed by the user. */}
+          {unavailable.map((folder) => (
+            <li key={folder} className="list__row list__row--actions list__row--unavailable">
+              <span className="list__title">{folderName(folder)}</span>
+              <span className="list__detail">{t("settings.unavailable", { path: folder })}</span>
+              <button type="button" className="button" onClick={() => void retryVault(folder)}>
+                {t("settings.retryVault")}
+              </button>
+              <button type="button" className="button" onClick={() => void forgetVault(folder)}>
+                {t("settings.closeVault")}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {vaultError !== null && vaultError.code !== "unavailable" && (
+          <CoreErrorMessage error={vaultError} />
+        )}
+        {platform.canPickFolder && (
+          <button type="button" className="button button--primary" onClick={() => void openFolder()}>
+            {t("vault.open")}
+          </button>
+        )}
+        {/* Only where no vault can be kept at all: a browser that keeps one in its storage can. */}
+        {!platform.canPickFolder && !platform.browserStorage && <p className="detail__empty">{t("vault.none.unsupported")}</p>}
+      </section>
+      <section className="settings__section" aria-labelledby={languageId}>
+        <h2 id={languageId}>{t("language.label")}</h2>
+        <select
+          className="settings__select"
+          aria-labelledby={languageId}
+          value={language.preference}
+          onChange={(event) => {
+            language.setPreference(parseLanguagePreference(event.target.value));
+          }}
+        >
+          {LANGUAGE_PREFERENCES.map((option) =>
+            option === "system" ? (
+              <option key={option} value={option}>
+                {t("language.system")}
+              </option>
+            ) : (
+              // Each language is named in itself, so it is marked as that language for screen readers.
+              <option key={option} value={option} lang={option}>
+                {LOCALE_NAMES[option]}
+              </option>
+            ),
+          )}
+        </select>
+      </section>
+      <section className="settings__section" aria-labelledby={themeId}>
+        <h2 id={themeId}>{t("theme.label")}</h2>
+        <div className="segmented" role="radiogroup" aria-labelledby={themeId}>
+          {THEME_PREFERENCES.map((option: ThemePreference) => (
+            <label key={option} className="segmented__option">
+              <input
+                type="radio"
+                name="theme"
+                value={option}
+                checked={preference === option}
+                onChange={() => {
+                  setPreference(option);
+                }}
+              />
+              <span>{t(THEME_LABELS[option])}</span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section className="settings__section" aria-labelledby={serverId}>
+        <h2 id={serverId}>{t("settings.server")}</h2>
+        <p className="detail__empty">{t("settings.serverLater")}</p>
+      </section>
+    </div>
+  );
+}

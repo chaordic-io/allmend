@@ -1,0 +1,63 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # The gate (`make check`) on Linux: Rust and app checks, real-service tests (SeaweedFS and Postgres in Docker).
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # discipline check reads git history
+          persist-credentials: false # nothing later needs the token in .git/config
+      - name: Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config xvfb
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+      - run: make check
+
+  # The desktop shell must build on every OS the product supports
+  # (docs/decisions/2026-11-25-desktop-app-on-linux-macos-and-windows.md).
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing later needs the token in .git/config
+      - name: Tauri system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+      - run: make app-build
+
+  # The CLI's Windows code paths (the owner-only credentials file, the password prompt) are
+  # built and tested on Windows (docs/decisions: Windows credentials file and CLI CI job).
+  # `sync_e2e` needs Linux containers, which Windows runners do not have; the gate runs it.
+  cli-windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing later needs the token in .git/config
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+      - run: cargo build --locked -p vault-cli --all-targets
+      - run: cargo test --locked -p vault-cli --bins --test cli --test mcp_stdio

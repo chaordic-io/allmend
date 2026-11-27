@@ -1,0 +1,78 @@
+//! The Rust↔TypeScript bridge, end to end through Tauri's IPC layer: a command invoked as the
+//! webview invokes it answers with exactly the JSON the TypeScript decoder is tested against
+//! (`app/src/platform/fixtures/app-info.json`, `app/src/platform/api.test.ts`). It runs with the
+//! app's real config and capabilities (`tauri.conf.json`, `capabilities/`).
+
+use tauri::http::HeaderMap;
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
+use tauri::webview::{InvokeRequest, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl};
+use vault_app::quick_capture::Registration;
+
+/// The app's own pages (Tauri's custom protocol on Linux and macOS).
+const APP_ORIGIN: &str = "tauri://localhost";
+
+const FIXTURE: &str = include_str!("../../src/platform/fixtures/app-info.json");
+
+/// Invokes a command as a page at `origin` would.
+fn invoke(cmd: &str, origin: &str) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let app =
+        vault_app::with_commands(mock_builder()).build(tauri::generate_context!(test = true))?;
+    // What `quick_capture::install` manages in the real app.
+    app.manage(Registration { registered: true });
+    let webview = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build()?;
+    let request = InvokeRequest {
+        cmd: cmd.into(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: origin.parse()?,
+        body: InvokeBody::default(),
+        headers: HeaderMap::default(),
+        invoke_key: INVOKE_KEY.to_owned(),
+    };
+    let response = get_ipc_response(&webview, request).map_err(|e| e.to_string())?;
+    Ok(response.deserialize::<serde_json::Value>()?)
+}
+
+#[test]
+fn app_info_crosses_the_bridge_as_the_typescript_side_expects()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut expected: serde_json::Value = serde_json::from_str(FIXTURE)?;
+    expected["appVersion"] = env!("CARGO_PKG_VERSION").into();
+    assert_eq!(invoke("app_info", APP_ORIGIN)?, expected);
+    Ok(())
+}
+
+#[test]
+fn an_unknown_command_is_rejected() {
+    // The UI maps this rejection to a CoreError (app/src/core/tauri.test.ts).
+    // (core_list_vaults was the example until the core commands were registered.)
+    assert!(invoke("core_no_such_command", APP_ORIGIN).is_err());
+}
+
+#[test]
+fn a_remote_page_cannot_call_the_shell() {
+    // R-3.6.12, E7: only the app's own pages reach its commands; no capability grants remote URLs.
+    assert!(invoke("app_info", "https://example.com").is_err());
+}
+
+#[test]
+fn r_3_6_4_the_hotkey_asks_the_ui_to_open_quick_capture() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tauri::Listener;
+
+    let app =
+        vault_app::with_commands(mock_builder()).build(tauri::generate_context!(test = true))?;
+    let _window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build()?;
+    let heard = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&heard);
+    app.listen_any(vault_app::quick_capture::EVENT, move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    vault_app::quick_capture::open_capture(app.handle());
+    assert_eq!(heard.load(Ordering::SeqCst), 1);
+    Ok(())
+}

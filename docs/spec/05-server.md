@@ -5,10 +5,10 @@
 The same Rust binary serves self-hosting and the SaaS. It provides:
 
 - the sync API (04-sync.md) and the WebSocket/SSE notifier;
-- blob storage (local disk or S3-compatible);
-- the metadata store (SQLite or Postgres);
+- the vault store (S3-compatible): the authoritative copy of all vault data;
+- the account database (SQLite or Postgres): accounts and access, plus caches;
 - a server-side index per vault (for the web app's first load, remote MCP and search),
-  which can be rebuilt from blobs;
+  which can be rebuilt from the vault store;
 - remote MCP at `/mcp`;
 - auth, members, roles, tokens;
 - the web client as static assets;
@@ -16,40 +16,74 @@ The same Rust binary serves self-hosting and the SaaS. It provides:
 
 ## Storage
 
-```toml
-[storage.blobs]
-kind = "s3"                       # "fs" | "s3"
-bucket = "my-vaults"
-endpoint = "https://s3.eu-west-1.amazonaws.com"   # any S3-compatible store (R2, MinIO, B2, …)
-prefix = "blobs/"
-# kind = "fs"
-# path = "/var/lib/vaultd/blobs"
+Vault data at rest lives in object storage, and that copy is authoritative
+(docs/decisions/2026-11-25-object-storage-is-the-authoritative-store-for-vault-data-the.md).
+The server's vault store is S3-compatible only. Local disk is for clients' working copies.
+Self-hosters without a cloud provider run an S3-compatible store next to `vaultd`, such as
+SeaweedFS in Docker.
 
-[storage.metadata]
+```toml
+[storage.vaults]                  # authoritative vault data
+kind = "s3"                       # S3-compatible only (see below)
+bucket = "my-vaults"
+endpoint = "https://s3.eu-west-1.amazonaws.com"   # any S3-compatible store that passes the conditional-write probe
+prefix = "vaults/"
+
+[storage.accounts]                # accounts, access, caches
 kind = "sqlite"                   # "sqlite" | "postgres"
-path = "/var/lib/vaultd/meta.db"
+path = "/var/lib/vaultd/accounts.db"
 # kind = "postgres"
 # url = "postgres://…"
 ```
 
-- **Blobs** are keyed by `sha256`, written once, never modified. This suits S3 well:
-  no overwrite races, and they can be cached forever.
-- The **metadata store** holds users, vaults, memberships, tokens, revisions, manifests
-  and the change log. It needs transactions for per-file CAS and rev ordering, so it is
-  not kept in object storage.
-- **GC:** blobs not reachable from any manifest inside the retention window are deleted
-  by a periodic mark-and-sweep.
-- **Backups:** for self-hosting, back up the metadata DB plus the blob store, or use
-  `vaultd export <vault>`, which writes a plain folder of markdown plus a history archive.
+### Vault store layout (per vault)
+
+```
+<prefix><vault-id>/vault.json                 # format version, vault id, created; written once
+<prefix><vault-id>/blobs/<sha256>             # file contents, immutable
+<prefix><vault-id>/log/<rev, 12 digits>.json  # one change per revision (04-sync.md), immutable
+<prefix><vault-id>/snapshots/<rev>.json       # full manifest (path → hash) at rev, every 100 revs, and the client change ids of the last 1000 revs
+<prefix><vault-id>/trash/<sha256>             # blobs GC has marked unreachable; deleted on a later GC run
+<prefix><vault-id>/gc/lease/<epoch, 12 digits>.json  # the GC lease epochs, each created with a conditional write (R-3.5.10)
+<prefix>.probe/                               # the conditional-write probe's keys
+```
+
+- **Commit = create the log object.** A revision exists once `log/<rev>.json` is created with a
+  create-only conditional write: `If-None-Match: *` on S3. Blobs are uploaded before the log object that refers to it. The server acknowledges a
+  push only after the log object is written.
+- **Several replicas are safe.** If two replicas race for the same revision, only one create
+  succeeds. The loser re-reads the head, re-checks the per-file CAS (04), and retries at the next
+  revision.
+- **Conditional-write probe.** On start, and when a store is configured, `vaultd` writes a probe key
+  twice and requires the second write to be refused. It refuses to run against a store that accepts
+  both, because ordering would silently break (E13).
+- **Durability:** the store is the durable copy. Turning on bucket versioning and the provider's
+  server-side encryption is recommended in the setup guide.
+- **The account database** holds users, vaults (id, name, owner), memberships, roles, tokens and
+  invites, and (once built) the server index, a cache derived from the store and rebuilt from
+  snapshots and the log when missing or stale. It holds no copy of a vault's head: each `vaultd`
+  process keeps each vault's head revision and manifest in memory, rebuilt from the latest snapshot
+  and the log whenever it is missing, and never trusted for a refusal (decision
+  2026-11-25-vaultd-sync-api-in-memory-head-cache-streamed-blobs-sse-even). The client change ids
+  a retry is recognised by (R-3.9.13) come with it from the snapshot, so a cold load reads only the
+  log after the snapshot (decision
+  2026-11-26-vaultd-snapshots-carry-the-client-change-ids-of-the-retry-wi).
+- **GC:** blobs not reachable from any snapshot or log entry inside the retention window are deleted
+  by a periodic mark-and-sweep under a lease. The lease is itself an object created with a
+  conditional write.
+- **Backups:** the vault store is self-describing. Back up the account database for accounts and
+  access. `vaultd export <vault>` writes a plain folder of markdown plus a history archive.
 
 ## Deployment
 
-- **Self-host:** a single container (`vaultd` with SQLite and fs) is the minimal setup.
-  Adding S3 makes the server stateless apart from the SQLite file. With Postgres it can
+- **Self-host:** the minimal setup is a compose file with `vaultd` (SQLite) and SeaweedFS. All vault
+  data is in the store, and only the SQLite account file is local to `vaultd`. With Postgres it can
   run several replicas, and the notifier fans out through Postgres `LISTEN/NOTIFY`.
 - **SaaS:** the same binary with Postgres and S3, plus multi-tenant config:
   quotas, billing hooks and signup. Tenancy is the account: a vault belongs to one
-  account, and its members can come from any account.
+  account, and its members can come from any account. That account is its creator's until an
+  explicit transfer to another owner; until then its account owner can be neither demoted nor
+  removed, so quotas and billing never silently follow a user who left (R-3.8.15).
 
 ## Identity and auth
 
@@ -62,7 +96,7 @@ path = "/var/lib/vaultd/meta.db"
 
 ## Sharing
 
-- **Unit of sharing: the vault.** Roles:
+- **Unit of sharing: the vault.** Roles (see docs/SPEC.md section 2):
   - `owner`: manage members and settings, delete the vault;
   - `editor`: read and write all files;
   - `viewer`: read only.

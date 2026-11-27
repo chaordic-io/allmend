@@ -1,0 +1,1268 @@
+//! The core commands (`core_*`): the UI's `CoreApi` (`app/src/core/api.ts`) mapped onto one
+//! `vault_core::session::Session` per open vault (SPEC 3.10). The shell holds no format logic: it
+//! opens folders, keeps the sessions, runs each vault's file watcher, and forwards events.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Runtime, State};
+use vault_core::history::Actor;
+use vault_core::index::{LinkRef, LinkTarget};
+use vault_core::model::Span;
+use vault_core::paths::VaultPath;
+use vault_core::session::api::{
+    ApplyResult, Backlink, CapturePreview, CaptureRequest, CaptureResult, ChangeEntry, FolderEntry,
+    HistoryFilter, NoteDocument, NoteSummary, Op, ProjectSummary, SearchHit, SearchKind,
+    StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult, VaultLocation, VaultSummary,
+};
+use vault_core::session::{ApiError, Session, merge};
+use vault_core::vault::{
+    NativeFs, OsIdGen, SystemClock, VaultConfig, VaultEnv, WatchEvent, WatchOptions, Watcher,
+};
+
+/// The event every `CoreEvent` goes out as (`app/src/core/tauri.ts` `CORE_EVENT`).
+pub const CORE_EVENT: &str = "core://event";
+
+/// Every write the app makes is attributed to it (CLAUDE.md "Every write has an actor").
+const ACTOR: Actor = Actor::App;
+
+/// Which vaults a read covers (`app/src/core/types.ts` `VaultScope`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Scope {
+    /// Every open vault.
+    All,
+    /// One vault.
+    Vault {
+        /// Its id.
+        vault: String,
+    },
+}
+
+/// What the core pushes to the UI (`CoreEvent`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CoreEvent {
+    /// Files changed outside the app (an agent, another editor).
+    VaultChanged {
+        /// The vault.
+        vault: String,
+        /// The files.
+        paths: Vec<VaultPath>,
+    },
+    /// The device's time zone changed while the app runs, so today, overdue and every time
+    /// shown are the new zone's (R-3.6.32): the UI loads its lists again.
+    TimeZoneChanged,
+}
+
+/// The mounted folders remembered on this device (R-3.6.33), in `mounts.json` in the app's
+/// config folder, never in a vault.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Mounts {
+    /// The vault folders, in the order they were opened.
+    folders: Vec<PathBuf>,
+}
+
+/// One open vault: its folder, its session and its watcher.
+pub struct OpenVault {
+    /// The vault's id (its folder).
+    pub id: String,
+    root: PathBuf,
+    session: Mutex<Session>,
+    stop: Arc<AtomicBool>,
+    watcher: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl std::fmt::Debug for OpenVault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenVault")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenVault {
+    /// The session, also after a panic in another command (the session itself stays valid).
+    pub fn session(&self) -> MutexGuard<'_, Session> {
+        self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The vault's folder, as opened (absolute, links resolved).
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn summary(&self) -> VaultSummary {
+        VaultSummary {
+            id: self.id.clone(),
+            name: self.session().config().name.clone(),
+            location: VaultLocation::Folder {
+                path: self.root.display().to_string(),
+            },
+        }
+    }
+
+    fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self
+            .watcher
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            // The thread notices the flag within one poll; a watcher that failed already ended.
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The open vaults, in the order they were opened (the first is where new things go).
+#[derive(Debug, Default)]
+pub struct Vaults {
+    list: Mutex<Vec<Arc<OpenVault>>>,
+    /// The folders the user gave the shell (the folder dialog, the command line, remembered
+    /// mounts): the only ones the webview may open (R-3.6.34).
+    granted: Mutex<HashSet<PathBuf>>,
+    /// Where the mounted folders are remembered (R-3.6.33); `None` remembers nothing.
+    mounts_file: Mutex<Option<PathBuf>>,
+    /// Remembered folders that couldn't be reached or opened at start: still remembered, not
+    /// open, until they open on a retry or the user closes them (R-3.6.33).
+    unavailable: Mutex<Vec<PathBuf>>,
+    /// Every remembered folder, open or unavailable, in the remembered order: what the mounts
+    /// file holds. A folder keeps its place while unavailable and when it opens again; only a
+    /// newly opened one is added, at the end (R-3.6.33).
+    remembered: Mutex<Vec<PathBuf>>,
+    /// Held across a save's snapshot, write and rename, so concurrent opens and closes never
+    /// write an older list over a newer one or share the temporary file.
+    saving: Mutex<()>,
+    /// Whether the startup opens (remembered folders, then the command-line folder) still run;
+    /// listing the vaults waits for them ([`Vaults::start_begins`]).
+    starting: Mutex<bool>,
+    started: std::sync::Condvar,
+}
+
+/// Marks the startup opens done when dropped, also when they panicked
+/// ([`Vaults::start_ends`]).
+pub struct Starting<'a>(&'a Vaults);
+
+impl std::fmt::Debug for Starting<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Starting").finish_non_exhaustive()
+    }
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.starting) = false;
+        self.0.started.notify_all();
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The folder as the shell knows it: absolute, links resolved, without the Windows verbatim
+/// prefix.
+fn canonical(folder: &Path) -> Result<PathBuf, ApiError> {
+    folder
+        .canonicalize()
+        .map(simplified)
+        .map_err(|e| ApiError::not_found(format!("{}: {e}", folder.display())))
+}
+
+/// The nearest folder at or above `folder` that has a `.vault/` folder, as the CLI finds its
+/// vault (R-3.3.54).
+fn enclosing_vault(folder: &Path) -> Option<&Path> {
+    folder.ancestors().find(|d| d.join(".vault").is_dir())
+}
+
+/// How many folder levels below a plain folder [`nested_vault`] finds a vault (R-3.6.28):
+/// `a/b/c` is three.
+pub const NESTED_VAULT_DEPTH: usize = 8;
+
+/// How many entries (files and folders) [`nested_vault`] reads at most (R-3.6.28).
+pub const NESTED_VAULT_ENTRIES: usize = 20_000;
+
+/// A folder below `folder` that has a `.vault/` folder, looked for breadth first, at most
+/// `max_depth` folder levels down and `max_entries` entries read (R-3.6.28). Symbolic links are not
+/// followed, `.vault/` folders are not looked into, and a folder that can't be read is passed
+/// over. `None` when none was found within the bound.
+fn nested_vault(folder: &Path, max_depth: usize, max_entries: usize) -> Option<PathBuf> {
+    let mut queue = std::collections::VecDeque::from([(folder.to_path_buf(), 0usize)]);
+    let mut read = 0usize;
+    while let Some((dir, depth)) = queue.pop_front() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            read += 1;
+            if read > max_entries {
+                return None;
+            }
+            // `file_type` does not follow a symbolic link: a link to a folder is not a folder here.
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let path = entry.path();
+            if entry.file_name() == ".vault" {
+                if dir != folder {
+                    return Some(dir);
+                }
+                continue;
+            }
+            if depth < max_depth {
+                queue.push_back((path, depth + 1));
+            }
+        }
+    }
+    None
+}
+
+impl Vaults {
+    /// Marks the startup opens begun. They index whole vaults and so run off the main thread,
+    /// so the window paints and answers meanwhile; until they end ([`Vaults::start_ends`]),
+    /// [`Vaults::listed`] waits, so the UI still gets the vaults only once they are open
+    /// (R-3.6.28, R-3.6.33).
+    pub fn start_begins(&self) {
+        *lock(&self.starting) = true;
+    }
+
+    /// A guard that marks the startup opens ended when dropped, also on a panic.
+    pub fn start_ends(&self) -> Starting<'_> {
+        Starting(self)
+    }
+
+    /// The open vaults, once the startup opens are done ([`Vaults::start_begins`]).
+    pub fn listed(&self) -> Vec<Arc<OpenVault>> {
+        let mut starting = lock(&self.starting);
+        while *starting {
+            starting = self
+                .started
+                .wait(starting)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(starting);
+        self.all()
+    }
+
+    fn all(&self) -> Vec<Arc<OpenVault>> {
+        self.list
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Result<Arc<OpenVault>, ApiError> {
+        self.all()
+            .into_iter()
+            .find(|v| v.id == id)
+            .ok_or_else(|| ApiError::not_found(format!("no open vault {id}")))
+    }
+
+    fn scoped(&self, scope: &Scope) -> Result<Vec<Arc<OpenVault>>, ApiError> {
+        match scope {
+            Scope::All => Ok(self.all()),
+            Scope::Vault { vault } => Ok(vec![self.get(vault)?]),
+        }
+    }
+
+    /// Lets the webview open `folder` ([`Vaults::open_granted`]): the shell got it from the
+    /// user (R-3.6.34). A folder that can't be resolved is not granted; opening it fails anyway.
+    pub fn grant(&self, folder: &Path) {
+        if let Ok(root) = canonical(folder) {
+            lock(&self.granted).insert(root);
+        }
+    }
+
+    /// [`Vaults::open`] for a folder the webview names: only one the user gave the shell
+    /// ([`Vaults::grant`]), so script in the webview can't mount or initialise any other
+    /// (R-3.6.34).
+    ///
+    /// # Errors
+    /// `invalid` for a folder the shell didn't get from the user; else as [`Vaults::open`].
+    pub fn open_granted<R: Runtime>(
+        &self,
+        folder: &Path,
+        app: Option<AppHandle<R>>,
+    ) -> Result<Arc<OpenVault>, ApiError> {
+        let root = canonical(folder)?;
+        if !lock(&self.granted).contains(&root) {
+            return Err(ApiError::invalid(format!(
+                "{} was not picked by the user",
+                root.display()
+            )));
+        }
+        self.open(&root, app)
+    }
+
+    /// Opens the vault `folder` belongs to, indexes it and starts its watcher; opening an open
+    /// vault again returns it. A folder inside a vault (at or below a folder with a `.vault/`)
+    /// opens that vault, as the CLI does (R-3.3.54); a folder in no vault becomes one (its
+    /// `.vault/` is created, R-3.3.3), unless a vault is inside it: an open one, or a `.vault/`
+    /// found by [`nested_vault`] within [`NESTED_VAULT_DEPTH`] and [`NESTED_VAULT_ENTRIES`]
+    /// (R-3.6.28).
+    ///
+    /// A remembered folder that is unavailable opens as [`Vaults::retry`] would: only once its
+    /// `.vault/` can be seen, never initialised (R-3.6.33).
+    ///
+    /// # Errors
+    /// The folder can't be read, or isn't a directory; `invalid` for a folder in no vault that
+    /// holds a vault; `notFound` for an unavailable folder whose `.vault/` still can't be seen.
+    pub fn open<R: Runtime>(
+        &self,
+        folder: &Path,
+        app: Option<AppHandle<R>>,
+    ) -> Result<Arc<OpenVault>, ApiError> {
+        if let Some(entry) = self.unavailable_entry(folder) {
+            return self.retry(&entry, app);
+        }
+        self.open_as(folder, app, None)
+    }
+
+    /// The remembered unavailable entry `folder` names: the entry itself, or the folder it
+    /// resolves to.
+    fn unavailable_entry(&self, folder: &Path) -> Option<PathBuf> {
+        let unavailable = lock(&self.unavailable).clone();
+        if let Some(entry) = unavailable.iter().find(|f| *f == folder) {
+            return Some(entry.clone());
+        }
+        let root = canonical(folder).ok()?;
+        unavailable
+            .into_iter()
+            .find(|f| *f == root || canonical(f).is_ok_and(|c| c == root))
+    }
+
+    /// [`Vaults::open`] for a folder remembered as `remembered_as`: the opened vault takes that
+    /// entry's place in the remembered order (R-3.6.33).
+    fn open_as<R: Runtime>(
+        &self,
+        folder: &Path,
+        app: Option<AppHandle<R>>,
+        remembered_as: Option<&Path>,
+    ) -> Result<Arc<OpenVault>, ApiError> {
+        let folder = canonical(folder)?;
+        if !folder.is_dir() {
+            return Err(ApiError::invalid(format!(
+                "{} is not a folder",
+                folder.display()
+            )));
+        }
+        let root = if let Some(root) = enclosing_vault(&folder) {
+            root.to_path_buf()
+        } else {
+            if let Some(inner) = self.all().into_iter().find(|v| v.root.starts_with(&folder)) {
+                return Err(ApiError::invalid(format!(
+                    "{} holds the open vault {}",
+                    folder.display(),
+                    inner.id
+                )));
+            }
+            if let Some(inner) = nested_vault(&folder, NESTED_VAULT_DEPTH, NESTED_VAULT_ENTRIES) {
+                return Err(ApiError::invalid(format!(
+                    "{} holds the vault {}: open that vault instead",
+                    folder.display(),
+                    inner.display()
+                )));
+            }
+            folder
+        };
+        let id = root.display().to_string();
+        if let Ok(open) = self.get(&id) {
+            if remembered_as.is_some_and(|f| f != open.root) {
+                self.remember(&open.root, remembered_as);
+                self.save_mounts();
+            }
+            return Ok(open);
+        }
+        let session = open_session(&id, &root)?;
+        let watcher = Watcher::start(session.vault().clone(), &root, WatchOptions::default())
+            .map_err(|e| ApiError::io(e.to_string()))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let open = Arc::new(OpenVault {
+            id,
+            root,
+            session: Mutex::new(session),
+            stop: Arc::clone(&stop),
+            watcher: Mutex::new(None),
+        });
+        let thread = std::thread::spawn({
+            let open = Arc::clone(&open);
+            move || watch(&open, &watcher, &stop, app.as_ref())
+        });
+        *open.watcher.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
+        // Remembered before it is listed: a close can't run before this and leave it remembered.
+        self.remember(&open.root, remembered_as);
+        self.list
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::clone(&open));
+        lock(&self.unavailable).retain(|f| *f != open.root);
+        self.save_mounts();
+        Ok(open)
+    }
+
+    /// Puts the open vault `root` in the remembered order: where it already is, else in the
+    /// place of `remembered_as` (the entry it was opened from), else at the end. An entry for
+    /// `remembered_as` other than `root` goes.
+    fn remember(&self, root: &Path, remembered_as: Option<&Path>) {
+        let mut remembered = lock(&self.remembered);
+        let alias = remembered_as.filter(|f| *f != root);
+        if remembered.iter().any(|f| f == root) {
+            if let Some(alias) = alias {
+                remembered.retain(|f| f != alias);
+            }
+        } else if let Some(at) = alias.and_then(|a| remembered.iter().position(|f| f == a)) {
+            root.clone_into(&mut remembered[at]);
+        } else {
+            remembered.push(root.to_path_buf());
+        }
+    }
+
+    /// Remembers the mounted folders in `file` from now on (R-3.6.33).
+    pub fn remember_in(&self, file: PathBuf) {
+        *lock(&self.mounts_file) = Some(file);
+    }
+
+    /// Opens the folders remembered in the mounts file, in their order, and lets the webview
+    /// open them again (R-3.6.33, R-3.6.34). A folder whose `.vault/` can't be seen (a drive
+    /// that isn't mounted, a share that isn't connected, a folder deleted or no longer a vault)
+    /// is never initialised: it stays remembered as unavailable ([`Vaults::unavailable`]), as
+    /// does one that can't be opened, until a retry opens it or the user closes it. Returns the
+    /// vaults opened.
+    pub fn restore<R: Runtime>(&self, app: Option<&AppHandle<R>>) -> Vec<Arc<OpenVault>> {
+        let Some(file) = lock(&self.mounts_file).clone() else {
+            return Vec::new();
+        };
+        let mounts: Mounts = match std::fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                tracing::warn!(file = %file.display(), "remembered folders unreadable, forgotten: {e}");
+                Mounts::default()
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Mounts::default(),
+            Err(e) => {
+                tracing::warn!(file = %file.display(), "remembered folders unreadable: {e}");
+                return Vec::new();
+            }
+        };
+        lock(&self.unavailable).clear();
+        {
+            // The whole remembered order first, so saves during these opens keep every folder
+            // in its place, also the ones not tried yet.
+            let mut remembered = lock(&self.remembered);
+            remembered.clear();
+            for folder in &mounts.folders {
+                if !remembered.contains(folder) {
+                    remembered.push(folder.clone());
+                }
+            }
+        }
+        let mut opened = Vec::new();
+        for folder in mounts.folders {
+            if !folder.join(".vault").is_dir() {
+                tracing::info!(folder = %folder.display(), "a remembered folder can't be reached, kept as unavailable");
+                self.keep_unavailable(folder);
+                continue;
+            }
+            match self.open_as(&folder, app.cloned(), Some(&folder)) {
+                Ok(open) => {
+                    self.grant(&open.root);
+                    opened.push(open);
+                }
+                Err(e) => {
+                    tracing::warn!(folder = %folder.display(), "a remembered folder can't be opened, kept as unavailable: {e}");
+                    self.keep_unavailable(folder);
+                }
+            }
+        }
+        self.save_mounts();
+        opened
+    }
+
+    fn keep_unavailable(&self, folder: PathBuf) {
+        let open = self.all().iter().any(|v| v.root == folder);
+        if open {
+            return;
+        }
+        let mut unavailable = lock(&self.unavailable);
+        if !unavailable.contains(&folder) {
+            unavailable.push(folder);
+        }
+    }
+
+    /// The remembered folders that are not open because they couldn't be reached or opened
+    /// at start (R-3.6.33), in their order; once the startup opens are done.
+    pub fn unavailable(&self) -> Vec<PathBuf> {
+        drop(self.listed());
+        lock(&self.unavailable).clone()
+    }
+
+    /// Opens a remembered folder that was unavailable (R-3.6.33), now that its `.vault/` can be
+    /// seen, and lets the webview open it again; it is never initialised.
+    ///
+    /// # Errors
+    /// `invalid` for a folder that isn't a remembered unavailable one; `notFound` while its
+    /// `.vault/` still can't be seen (it stays unavailable); else as [`Vaults::open`].
+    pub fn retry<R: Runtime>(
+        &self,
+        folder: &Path,
+        app: Option<AppHandle<R>>,
+    ) -> Result<Arc<OpenVault>, ApiError> {
+        if !lock(&self.unavailable).iter().any(|f| f == folder) {
+            return Err(ApiError::invalid(format!(
+                "{} is not a remembered folder that is unavailable",
+                folder.display()
+            )));
+        }
+        if !folder.join(".vault").is_dir() {
+            return Err(ApiError::not_found(format!(
+                "{} can't be reached, or is no longer a vault",
+                folder.display()
+            )));
+        }
+        let open = self.open_as(folder, app, Some(folder))?;
+        self.grant(&open.root);
+        // Opened under another name (a link resolved differently now): the remembered one goes,
+        // and the vault took its place in the remembered order.
+        lock(&self.unavailable).retain(|f| f != folder);
+        self.save_mounts();
+        Ok(open)
+    }
+
+    /// Forgets a remembered folder that is unavailable: the user closed it (R-3.6.33).
+    ///
+    /// # Errors
+    /// `notFound` for a folder that isn't a remembered unavailable one.
+    pub fn forget(&self, folder: &Path) -> Result<(), ApiError> {
+        let mut unavailable = lock(&self.unavailable);
+        let before = unavailable.len();
+        unavailable.retain(|f| f != folder);
+        if unavailable.len() == before {
+            return Err(ApiError::not_found(format!(
+                "{} is not a remembered folder that is unavailable",
+                folder.display()
+            )));
+        }
+        drop(unavailable);
+        lock(&self.remembered).retain(|f| f != folder);
+        self.save_mounts();
+        Ok(())
+    }
+
+    /// Writes the remembered folders, open and unavailable, to the mounts file in their order,
+    /// replacing it in one step.
+    fn save_mounts(&self) {
+        let Some(file) = lock(&self.mounts_file).clone() else {
+            return;
+        };
+        // The snapshot is taken under the lock: whoever saves last saves the newest list.
+        let _saving = lock(&self.saving);
+        // In the remembered order: an unavailable folder keeps its place (R-3.6.33).
+        let mounts = Mounts {
+            folders: lock(&self.remembered).clone(),
+        };
+        let write = || -> std::io::Result<()> {
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let temp = file.with_extension("json.tmp");
+            std::fs::write(&temp, serde_json::to_vec_pretty(&mounts)?)?;
+            std::fs::rename(&temp, &file)
+        };
+        if let Err(e) = write() {
+            tracing::error!(file = %file.display(), "remembering the open folders failed: {e}");
+        }
+    }
+
+    /// Closes a vault: stops its watcher and forgets it; the folder is untouched.
+    ///
+    /// # Errors
+    /// The vault isn't open.
+    pub fn close(&self, id: &str) -> Result<(), ApiError> {
+        let open = self.get(id)?;
+        self.list
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|v| v.id != id);
+        lock(&self.remembered).retain(|f| *f != open.root);
+        open.stop();
+        self.save_mounts();
+        Ok(())
+    }
+}
+
+impl Drop for Vaults {
+    fn drop(&mut self) {
+        for open in self.all() {
+            open.stop();
+        }
+    }
+}
+
+/// `path` without the verbatim prefix Windows' `canonicalize` adds (`\\?\C:\…` becomes
+/// `C:\…`, `\\?\UNC\server\share` becomes `\\server\share`), so the vault id and the path
+/// in Settings are the path the user knows (portable paths, docs/spec/01-vault-format.md).
+/// Other paths are returned as they are.
+#[must_use]
+pub fn simplified(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(without_verbatim_prefix) {
+        Some(plain) => PathBuf::from(plain),
+        None => path,
+    }
+}
+
+/// The text of a verbatim Windows path without its prefix, when it has one that can be dropped
+/// (a drive letter or a UNC share); `None` otherwise.
+#[must_use]
+pub fn without_verbatim_prefix(path: &str) -> Option<String> {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{rest}"));
+    }
+    let rest = path.strip_prefix(r"\\?\")?;
+    let bytes = rest.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    drive.then(|| rest.to_owned())
+}
+
+fn open_session(id: &str, root: &Path) -> Result<Session, ApiError> {
+    let env = || -> Result<VaultEnv, ApiError> {
+        Ok(VaultEnv {
+            clock: Arc::new(SystemClock),
+            id_gen: Box::new(OsIdGen::new().map_err(|e| ApiError::internal(e.to_string()))?),
+        })
+    };
+    let fs = Arc::new(NativeFs::new(root));
+    let session = match Session::open(id, fs.clone(), env()?) {
+        Ok(session) => session,
+        // A plain folder of notes becomes a vault (R-3.3.3), named after the folder.
+        Err(e) if e.code == "notFound" => {
+            let name = root
+                .file_name()
+                .map_or_else(|| "Vault".to_owned(), |n| n.to_string_lossy().into_owned());
+            // A new vault's timezone is UTC, as `vault init` writes (R-3.3.4); what the app
+            // shows and counts as today follows the device's zone (R-3.6.32).
+            Session::init(id, fs, VaultConfig::new(name, "UTC"), &ACTOR, env()?)?
+        }
+        Err(e) => return Err(e),
+    };
+    // A failed compaction never stops the open (R-3.3.12), but is reported (E9).
+    if let Some(e) = session.vault().compaction_error() {
+        tracing::warn!("history compaction failed, history was left as it was: {e}");
+    }
+    // Today, the days timed tasks fall on and the zone local times are stored from (R-3.2.5,
+    // R-3.1.62) are the device's at the time of asking, so a change of zone is followed
+    // (R-3.6.32, `ZoneWatch`).
+    Ok(session.with_now(Box::new(jiff::ZonedDateTime::now)))
+}
+
+/// Notices a change of the device's time zone while the app runs (R-3.6.32). jiff keeps the
+/// system zone for up to five minutes; [`ZoneWatch::check`] asks the OS again.
+#[derive(Debug)]
+pub struct ZoneWatch {
+    last: Mutex<jiff::tz::TimeZone>,
+}
+
+impl Default for ZoneWatch {
+    fn default() -> Self {
+        Self {
+            last: Mutex::new(jiff::tz::TimeZone::system()),
+        }
+    }
+}
+
+impl ZoneWatch {
+    /// Whether `current` differs from the zone seen last; it becomes the one seen last.
+    pub fn changed(&self, current: jiff::tz::TimeZone) -> bool {
+        let mut last = lock(&self.last);
+        if *last == current {
+            return false;
+        }
+        *last = current;
+        true
+    }
+
+    /// Reads the device's zone afresh (also for every session's today) and tells the UI when it
+    /// changed.
+    pub fn check<R: Runtime>(&self, app: &AppHandle<R>) {
+        jiff::tz::reset_system_time_zone_cache();
+        if self.changed(jiff::tz::TimeZone::system()) {
+            // Emitting fails only while the app shuts down.
+            let _ = app.emit(CORE_EVENT, CoreEvent::TimeZoneChanged);
+        }
+    }
+}
+
+/// The watcher thread: outside changes go into the session, then to the UI as one event.
+fn watch<R: Runtime>(
+    open: &OpenVault,
+    watcher: &Watcher,
+    stop: &AtomicBool,
+    app: Option<&AppHandle<R>>,
+) {
+    while !stop.load(Ordering::SeqCst) {
+        let first = match watcher.events().recv_timeout(Duration::from_millis(200)) {
+            Ok(event) => event,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let events: Vec<WatchEvent> = std::iter::once(first)
+            .chain(watcher.events().try_iter())
+            .collect();
+        let Some(paths) = take_in(open, events) else {
+            continue;
+        };
+        if let Some(app) = app {
+            // Emitting fails only while the app shuts down.
+            let _ = app.emit(
+                CORE_EVENT,
+                CoreEvent::VaultChanged {
+                    vault: open.id.clone(),
+                    paths,
+                },
+            );
+        }
+    }
+}
+
+/// Takes a batch of watcher events into the session; returns the paths to tell the UI about,
+/// or `None` when there is nothing to tell.
+///
+/// A failed check (`WatchEvent::Error`) can leave changes the watcher already recorded in
+/// history unreported, and nothing retries them, so the whole vault is re-read
+/// ([`Session::reload`], R-3.10.1) and every note is reported changed. Failures are logged
+/// once, at error level, where they are handled (E9).
+pub fn take_in(open: &OpenVault, events: Vec<WatchEvent>) -> Option<Vec<VaultPath>> {
+    let mut paths = Vec::new();
+    let mut failed = false;
+    for event in events {
+        match event {
+            WatchEvent::FileChanged { path, .. } => paths.push(path),
+            WatchEvent::Error(error) => {
+                tracing::error!(vault = %open.id, "checking outside changes failed: {error}");
+                failed = true;
+            }
+        }
+    }
+    let mut session = open.session();
+    if failed {
+        if let Err(e) = session.reload() {
+            tracing::error!(vault = %open.id, "re-reading the vault failed: {e}");
+        }
+        return Some(session.notes().map(|n| n.path.clone()).collect());
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    // A note that cannot be re-read keeps its last version and is re-read on the next change
+    // (R-3.10.1).
+    if let Err(e) = session.file_changed(&paths) {
+        tracing::error!(vault = %open.id, "re-reading changed notes failed: {e}");
+    }
+    Some(paths)
+}
+
+fn note_path(path: &str) -> Result<VaultPath, ApiError> {
+    VaultPath::new(path).map_err(|e| ApiError::invalid(e.to_string()))
+}
+
+// ---- Commands ----
+
+/// The open vaults.
+#[tauri::command(async)]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes managed state by value.
+pub fn core_list_vaults(vaults: State<'_, Vaults>) -> Vec<VaultSummary> {
+    vaults.listed().iter().map(|v| v.summary()).collect()
+}
+
+/// Opens the vault a folder belongs to; only a folder the user gave the shell (R-3.6.34).
+///
+/// # Errors
+/// As [`Vaults::open_granted`].
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_open_vault<R: Runtime>(
+    app: AppHandle<R>,
+    vaults: State<'_, Vaults>,
+    folder: String,
+) -> Result<VaultSummary, ApiError> {
+    Ok(vaults
+        .open_granted(Path::new(&folder), Some(app))?
+        .summary())
+}
+
+/// The remembered folders that couldn't be reached or opened at start (R-3.6.33).
+#[tauri::command(async)]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes managed state by value.
+pub fn core_unavailable_vaults(vaults: State<'_, Vaults>) -> Vec<String> {
+    vaults
+        .unavailable()
+        .iter()
+        .map(|f| f.display().to_string())
+        .collect()
+}
+
+/// Tries a remembered unavailable folder again (R-3.6.33).
+///
+/// # Errors
+/// As [`Vaults::retry`].
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_retry_vault<R: Runtime>(
+    app: AppHandle<R>,
+    vaults: State<'_, Vaults>,
+    folder: String,
+) -> Result<VaultSummary, ApiError> {
+    Ok(vaults.retry(Path::new(&folder), Some(app))?.summary())
+}
+
+/// Forgets a remembered unavailable folder: the user closed it (R-3.6.33).
+///
+/// # Errors
+/// As [`Vaults::forget`].
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_forget_vault(vaults: State<'_, Vaults>, folder: String) -> Result<(), ApiError> {
+    vaults.forget(Path::new(&folder))
+}
+
+/// Closes a vault.
+///
+/// # Errors
+/// The vault isn't open.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_close_vault(vaults: State<'_, Vaults>, vault: String) -> Result<(), ApiError> {
+    vaults.close(&vault)
+}
+
+/// Tasks for a query, across the scope's vaults, merged by the first vault's view; a vault
+/// whose query fails is listed beside the others' tasks (R-3.6.30, R-3.6.31). `status` is the
+/// list's "To do · Done · All" choice (R-3.10.18); none lists what the query asks for.
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_query_tasks(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+    query: TaskQuery,
+    status: Option<StatusChoice>,
+) -> Result<TaskQueryResult, ApiError> {
+    let scoped = vaults.scoped(&scope)?;
+    merge::task_results(scoped.iter().map(|open| {
+        (
+            open.id.clone(),
+            open.session().query_tasks_with(&query, status),
+        )
+    }))
+}
+
+/// The notes tree (R-3.10.14): the vault's folders with their direct notes, or one folder's
+/// subtree with `root`.
+///
+/// # Errors
+/// An unknown vault or root.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_list_folders(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    root: Option<String>,
+) -> Result<Vec<FolderEntry>, ApiError> {
+    vaults.get(&vault)?.session().list_folders(root.as_deref())
+}
+
+/// One task with its detail.
+///
+/// # Errors
+/// An unknown vault or task.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_get_task(vaults: State<'_, Vaults>, task: TaskAddress) -> Result<TaskDetail, ApiError> {
+    vaults.get(&task.vault)?.session().get_task(&task)
+}
+
+/// Projects across the scope.
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_list_projects(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+) -> Result<Vec<ProjectSummary>, ApiError> {
+    Ok(vaults
+        .scoped(&scope)?
+        .iter()
+        .flat_map(|v| v.session().list_projects())
+        .collect())
+}
+
+/// Notes across the scope.
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_list_notes(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+) -> Result<Vec<NoteSummary>, ApiError> {
+    Ok(vaults
+        .scoped(&scope)?
+        .iter()
+        .flat_map(|v| v.session().list_notes())
+        .collect())
+}
+
+/// Saved views across the scope.
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_list_views(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+) -> Result<Vec<NoteSummary>, ApiError> {
+    Ok(vaults
+        .scoped(&scope)?
+        .iter()
+        .flat_map(|v| v.session().list_views())
+        .collect())
+}
+
+/// Assignee handles in use across the scope, once each.
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_list_assignees(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+) -> Result<Vec<String>, ApiError> {
+    Ok(merge::assignees(
+        vaults
+            .scoped(&scope)?
+            .iter()
+            .map(|v| v.session().list_assignees()),
+    ))
+}
+
+/// A note with the core's parse.
+///
+/// # Errors
+/// An unknown vault or note.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_read_note(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    path: String,
+) -> Result<NoteDocument, ApiError> {
+    vaults.get(&vault)?.session().read_note(&note_path(&path)?)
+}
+
+/// What links to a note.
+///
+/// # Errors
+/// An unknown vault, or a path that isn't one.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_backlinks(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    path: String,
+) -> Result<Vec<Backlink>, ApiError> {
+    Ok(vaults.get(&vault)?.session().backlinks(&note_path(&path)?))
+}
+
+/// What a link written in the note `from` points at (R-3.2.22), for the editor's Ctrl/Cmd-click
+/// (R-3.6.19); `null` when nothing matches.
+///
+/// # Errors
+/// An unknown vault, or a path that isn't one.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_resolve_link(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    from: String,
+    link: LinkRef,
+) -> Result<Option<LinkTarget>, ApiError> {
+    Ok(vaults
+        .get(&vault)?
+        .session()
+        .resolve_link(&note_path(&from)?, &link))
+}
+
+/// Notes, headings and tasks matching text, across the scope.
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_search(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+    text: String,
+    kinds: Vec<SearchKind>,
+) -> Result<Vec<SearchHit>, ApiError> {
+    Ok(vaults
+        .scoped(&scope)?
+        .iter()
+        .flat_map(|v| v.session().search(&text, &kinds))
+        .collect())
+}
+
+/// Applies ops as the app.
+///
+/// # Errors
+/// As the session's `apply_ops`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_apply_ops(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    ops: Vec<Op>,
+) -> Result<ApplyResult, ApiError> {
+    vaults.get(&vault)?.session().apply_ops(&ops, &ACTOR)
+}
+
+/// Undoes a change as the app.
+///
+/// # Errors
+/// As the session's `undo`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_undo(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    change: String,
+) -> Result<ApplyResult, ApiError> {
+    vaults.get(&vault)?.session().undo(&change, &ACTOR)
+}
+
+/// Parses capture text with the first vault's settings (its week start, today).
+///
+/// # Errors
+/// No vault is open; an unknown locale.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_capture_preview(
+    vaults: State<'_, Vaults>,
+    text: String,
+    ignored: Vec<Span>,
+    locale: String,
+    vault: Option<String>,
+) -> Result<CapturePreview, ApiError> {
+    // The vault a `#Name` is looked up in (R-3.7.15): the one named, else the first.
+    let open = match vault {
+        Some(id) => vaults.get(&id)?,
+        None => vaults
+            .all()
+            .into_iter()
+            .next()
+            .ok_or_else(|| ApiError::unavailable("no vault is open"))?,
+    };
+    let session = open.session();
+    session.capture_preview(&text, &ignored, &locale)
+}
+
+/// Saves a capture as the app.
+///
+/// # Errors
+/// As the session's `capture`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_capture(
+    vaults: State<'_, Vaults>,
+    request: CaptureRequest,
+) -> Result<CaptureResult, ApiError> {
+    vaults
+        .get(&request.vault)?
+        .session()
+        .capture(&request, &ACTOR)
+}
+
+/// The Changes feed across the scope, newest first.
+///
+/// # Errors
+/// An unknown vault; history can't be read.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_history(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+    filter: HistoryFilter,
+) -> Result<Vec<ChangeEntry>, ApiError> {
+    let mut lists = Vec::new();
+    for open in vaults.scoped(&scope)? {
+        lists.push(open.session().history(&filter)?);
+    }
+    Ok(merge::history(lists, filter.limit))
+}
+
+/// Review mode doesn't exist in the core yet (every change comes back reviewed).
+///
+/// # Errors
+/// Always `unavailable`.
+#[tauri::command(async)]
+pub fn core_acknowledge(vault: String, changes: Vec<String>) -> Result<(), ApiError> {
+    let _ = (vault, changes);
+    Err(ApiError::unavailable("review mode is not in the core yet"))
+}
+
+/// Conflict callouts, once the core lists them; none until then.
+#[tauri::command(async)]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_list_conflicts(scope: Scope) -> Vec<serde_json::Value> {
+    let _ = scope;
+    Vec::new()
+}
+
+/// The sync status: on this device only, until a server is connected.
+#[tauri::command(async)]
+#[must_use]
+pub fn core_sync_status() -> serde_json::Value {
+    serde_json::json!({ "state": "local" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Vaults, ZoneWatch, nested_vault, open_session, simplified, without_verbatim_prefix,
+    };
+    use std::path::{Path, PathBuf};
+
+    // R-3.3.12, E9: a history compaction that fails while the app opens a vault never stops
+    // the open, and is one warning in the shell's log, no error. A compaction marker that is a
+    // directory stands in for storage that fails.
+    #[test]
+    fn r_3_3_12_a_failed_compaction_is_logged_as_one_warning() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let root = dir.path();
+        // A plain folder becomes a vault (R-3.3.3).
+        let created = crate::logged(|| {
+            open_session("v", root).unwrap_or_else(|e| panic!("{e}"));
+        });
+        assert_eq!(created, "");
+        let marker = root.join(vault_core::history::COMPACTED_PATH);
+        let _ = std::fs::remove_file(&marker);
+        std::fs::create_dir_all(&marker).unwrap_or_else(|e| panic!("{e}"));
+        let log = crate::logged(|| {
+            open_session("v", root).unwrap_or_else(|e| panic!("{e}"));
+        });
+        test_support::assert_one_warning(
+            &log,
+            "history compaction failed, history was left as it was: ",
+        );
+    }
+
+    // Portable paths (docs/spec/01-vault-format.md): the path the user sees has no verbatim
+    // prefix.
+    #[test]
+    fn verbatim_prefixes_are_dropped() {
+        assert_eq!(
+            without_verbatim_prefix(r"\\?\C:\Users\me\Notes").as_deref(),
+            Some(r"C:\Users\me\Notes")
+        );
+        assert_eq!(
+            without_verbatim_prefix(r"\\?\UNC\server\share\Notes").as_deref(),
+            Some(r"\\server\share\Notes")
+        );
+        assert_eq!(without_verbatim_prefix(r"\\?\Volume{x}\Notes"), None);
+        assert_eq!(without_verbatim_prefix("/home/me/Notes"), None);
+        assert_eq!(
+            simplified(PathBuf::from("/home/me/Notes")),
+            PathBuf::from("/home/me/Notes")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_opened_folder_is_named_without_the_verbatim_prefix() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let vaults = Vaults::default();
+        let open = vaults
+            .open::<tauri::Wry>(dir.path(), None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!open.id.starts_with(r"\\?\"), "{}", open.id);
+        vaults.close(&open.id).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    // R-3.6.28: the walk for a vault below a plain folder, and its bound.
+    #[test]
+    fn r_3_6_28_nested_vaults_are_found_within_the_bound() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("a/b/c/.vault"))?;
+        std::fs::write(root.join("a/note.md"), "x")?;
+        assert_eq!(nested_vault(root, 8, 1000), Some(root.join("a/b/c")));
+        // Deeper than the bound: not found, so the folder may become a vault (assumed).
+        // `a/b/c` is three levels down.
+        assert_eq!(nested_vault(root, 2, 1000), None);
+        assert_eq!(nested_vault(root, 3, 1000), Some(root.join("a/b/c")));
+        // More entries than the bound: not found.
+        assert_eq!(nested_vault(root, 8, 2), None);
+        // The folder's own `.vault/` is not one below it.
+        let own = tempfile::tempdir()?;
+        std::fs::create_dir(own.path().join(".vault"))?;
+        assert_eq!(nested_vault(own.path(), 8, 1000), None);
+        Ok(())
+    }
+
+    // R-3.6.28: a symbolic link to a vault elsewhere is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn r_3_6_28_links_are_not_followed() -> std::io::Result<()> {
+        let elsewhere = tempfile::tempdir()?;
+        std::fs::create_dir(elsewhere.path().join(".vault"))?;
+        let dir = tempfile::tempdir()?;
+        std::os::unix::fs::symlink(elsewhere.path(), dir.path().join("link"))?;
+        assert_eq!(nested_vault(dir.path(), 8, 1000), None);
+        Ok(())
+    }
+
+    #[test]
+    fn opening_a_missing_folder_is_not_found() {
+        let vaults = Vaults::default();
+        let error = vaults
+            .open::<tauri::Wry>(Path::new("/no/such/folder"), None)
+            .err();
+        assert_eq!(error.map(|e| e.code), Some("notFound"));
+    }
+
+    // R-3.6.32: a change of the device's zone is noticed once, and a zone seen before again
+    // is a change back.
+    #[test]
+    fn r_3_6_32_a_change_of_zone_is_noticed_once() -> Result<(), jiff::Error> {
+        let watch = ZoneWatch::default();
+        assert!(
+            !watch.changed(jiff::tz::TimeZone::system()),
+            "the zone at start"
+        );
+        let berlin = jiff::tz::TimeZone::get("Europe/Berlin")?;
+        let tokyo = jiff::tz::TimeZone::get("Asia/Tokyo")?;
+        // A fixed offset no device zone is, then Berlin: a change either way.
+        assert!(watch.changed(jiff::tz::TimeZone::fixed(jiff::tz::offset(13))));
+        assert!(watch.changed(berlin.clone()));
+        assert!(!watch.changed(berlin.clone()));
+        assert!(watch.changed(tokyo));
+        assert!(watch.changed(berlin));
+        Ok(())
+    }
+}

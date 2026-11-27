@@ -1,0 +1,885 @@
+//! One open vault as every client uses it (R-3.10.1 to R-3.10.8): the vault on any storage
+//! ([`Fs`]), its parsed notes and index kept up to date file by file, and the requests clients
+//! make: lists and queries, notes, search and backlinks, operations written through
+//! compare-and-swap as a given actor, capture, history and undo. The desktop and mobile shells,
+//! the web client (`vault-wasm`), the CLI and MCP all use it, with the shapes in [`api`] (E2).
+//!
+//! Pure apart from the storage: the clock, randomness and the viewer's local time come in.
+
+mod access;
+pub mod api;
+mod attach;
+mod capture_save;
+mod error;
+mod files;
+mod lists;
+pub mod merge;
+mod write;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use jiff::civil::{Date, DateTime};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
+
+use crate::format::ParsedNote;
+use crate::history::{Actor, ActorKind, ChangeFilter, ChangeRecord};
+use crate::ids::TaskId;
+use crate::index::{BacklinkTarget, Index, IndexConfig, LinkRef, LinkTarget, TaskRef as IndexTask};
+use crate::model::Span;
+use crate::ops::TaskRef;
+use crate::paths::VaultPath;
+use crate::query::{Expr, Group, ProjectSpec, Query, ResolvedQuery, TaskView, Term};
+use crate::vault::{ContentHash, Fs, Stamp, Vault, VaultConfig, VaultEnv, VaultError};
+
+pub use access::{Applied, NoteWrite, OpFn, RETRIES, SessionError, WriteMode};
+use api::{
+    Backlink, BacklinkTask, ChangeEntry, HistoryFilter, NoteDocument, NoteSummary, ProjectBrief,
+    ProjectSummary, SearchHit, SearchKind, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
+    TaskRow, TitleMark, TitleMarkKind, VaultLocation, VaultSummary,
+};
+pub use attach::{MAX_ATTACHMENT_BYTES, attachment_name, embed_link};
+pub use capture_save::PreparedCapture;
+pub use error::ApiError;
+
+/// The current moment in the viewer's time zone (R-3.2.5, R-3.6.32); the platform supplies it,
+/// read afresh on every call so a change of the device's zone is followed.
+pub type Now = Box<dyn Fn() -> ZonedDateTime + Send + Sync>;
+
+/// Whether a re-read may skip a file by its stamp ([`crate::vault::Stamp`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stamps {
+    /// Skip a file whose settled stamp is unchanged since it was read.
+    Trust,
+    /// Read every file.
+    Ignore,
+}
+
+/// One open vault.
+pub struct Session {
+    id: String,
+    vault: Vault,
+    notes: BTreeMap<VaultPath, ParsedNote>,
+    /// The stamp each note had when it was last read, so a re-read skips unchanged files.
+    stamps: BTreeMap<VaultPath, Stamp>,
+    index: Index,
+    /// The files that are not notes (attachments, R-3.1.59), for links to resolve to.
+    files: crate::ops::FileTable,
+    now: Option<Now>,
+    /// The zone the vault clock is read in when no [`Now`] is given: the vault's `timezone`
+    /// when `None` (server-side work), the system's for the CLI.
+    zone: Option<TimeZone>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Session {
+    /// Opens the vault in `fs` and indexes every note. `id` is how clients name the vault.
+    ///
+    /// # Errors
+    /// `notFound` when the storage holds no vault; storage errors.
+    pub fn open(id: &str, fs: Arc<dyn Fs>, env: VaultEnv) -> Result<Self, ApiError> {
+        Ok(Self::from_vault(id, Vault::open(fs, env)?))
+    }
+
+    /// Creates a vault in `fs` (R-3.3.3) as `actor` and opens it.
+    ///
+    /// # Errors
+    /// `invalid` when the storage already holds a vault; storage errors.
+    pub fn init(
+        id: &str,
+        fs: Arc<dyn Fs>,
+        config: VaultConfig,
+        actor: &Actor,
+        env: VaultEnv,
+    ) -> Result<Self, ApiError> {
+        Ok(Self::from_vault(id, Vault::init(fs, config, actor, env)?))
+    }
+
+    /// A session over a vault that is already open.
+    #[must_use]
+    pub fn from_vault(id: &str, vault: Vault) -> Self {
+        let config = IndexConfig {
+            vault: vault.config().name.clone(),
+            projects_dir: vault.config().projects.as_str().to_owned(),
+            ..IndexConfig::default()
+        };
+        let mut session = Self {
+            id: id.to_owned(),
+            vault,
+            notes: BTreeMap::new(),
+            stamps: BTreeMap::new(),
+            index: Index::new(config),
+            files: crate::ops::FileTable::default(),
+            now: None,
+            zone: None,
+        };
+        // A note that cannot be read now is read on the next `file_changed` or `reload`, which
+        // report the error; opening a vault does not fail on one unreadable note.
+        let _ = session.reload();
+        session
+    }
+
+    /// The open vault.
+    #[must_use]
+    pub fn vault(&self) -> &Vault {
+        &self.vault
+    }
+
+    /// The index.
+    #[must_use]
+    pub fn index(&self) -> &Index {
+        &self.index
+    }
+
+    /// Takes the viewer's current moment and zone from `now` instead of the vault's clock and
+    /// timezone (the app on a device, R-3.2.5, R-3.6.32).
+    #[must_use]
+    pub fn with_now(mut self, now: Now) -> Self {
+        self.now = Some(now);
+        self
+    }
+
+    /// Reads the vault's clock in `zone` instead of the vault's `timezone` (the CLI, which
+    /// works in the system's zone, R-3.1.62).
+    #[must_use]
+    pub fn with_zone(mut self, zone: TimeZone) -> Self {
+        self.zone = Some(zone);
+        self
+    }
+
+    /// The current moment in the viewer's zone: the one [`Session::with_now`] gave, else the
+    /// vault clock's in the zone [`Session::with_zone`] gave, else in the vault's timezone (UTC
+    /// if the zone is unknown).
+    #[must_use]
+    pub fn now_zoned(&self) -> ZonedDateTime {
+        if let Some(now) = &self.now {
+            return now();
+        }
+        let tz = self.zone.clone().unwrap_or_else(|| {
+            TimeZone::get(&self.vault.config().timezone).unwrap_or(TimeZone::UTC)
+        });
+        self.vault.clock().now().to_zoned_datetime(tz)
+    }
+
+    /// The viewer's zone, in which times are shown, days counted and local times given to the
+    /// session stored in UTC (R-3.1.62).
+    #[must_use]
+    pub fn zone(&self) -> TimeZone {
+        self.now_zoned().time_zone().clone()
+    }
+
+    /// The current local date and time, as [`Session::now_zoned`] sees it.
+    #[must_use]
+    pub fn now(&self) -> DateTime {
+        self.now_zoned().datetime()
+    }
+
+    /// Today, as [`Session::now_zoned`] sees it.
+    #[must_use]
+    pub fn today(&self) -> Date {
+        self.now_zoned().date()
+    }
+
+    /// The vault's settings.
+    #[must_use]
+    pub fn config(&self) -> &VaultConfig {
+        self.vault.config()
+    }
+
+    /// Every file of the vault, and the names the listing skipped (lint).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn listing(&self) -> Result<crate::vault::Listing, ApiError> {
+        Ok(self.vault.fs().list()?)
+    }
+
+    /// Every note as last read, in path order.
+    pub fn notes(&self) -> impl Iterator<Item = &ParsedNote> {
+        self.notes.values()
+    }
+
+    /// One note as last read.
+    #[must_use]
+    pub fn note(&self, path: &VaultPath) -> Option<&ParsedNote> {
+        self.notes.get(path)
+    }
+
+    /// A note's rev (the SHA-256 of its text) as last read.
+    #[must_use]
+    pub fn rev(&self, path: &VaultPath) -> Option<ContentHash> {
+        self.index.hash(path).copied()
+    }
+
+    /// Re-reads every note from the storage (R-3.10.1): after a watcher overflow, or when the
+    /// storage may have changed in ways nobody reported. Every file is read, whatever its stamp.
+    ///
+    /// # Errors
+    /// `io` when the storage could not be listed or a note could not be read; every note that
+    /// could be read is still re-read, and a note that could not be keeps its last version.
+    pub fn reload(&mut self) -> Result<(), ApiError> {
+        Ok(self.reload_all(Stamps::Ignore)?)
+    }
+
+    /// Re-reads the notes that may have changed (R-3.10.1, R-3.3.44): what a long-running
+    /// server does before each request. A file whose stamp (size, modification and
+    /// status-change time, identity; [`crate::vault::Stamp`]) is settled and unchanged since it
+    /// was read is not read again; every other file is.
+    ///
+    /// # Errors
+    /// As [`Session::reload`].
+    pub fn refresh(&mut self) -> Result<(), ApiError> {
+        Ok(self.reload_all(Stamps::Trust)?)
+    }
+
+    /// [`Session::reload`] or [`Session::refresh`] with the vault's error.
+    pub(crate) fn reload_all(&mut self, stamps: Stamps) -> Result<(), VaultError> {
+        let listed = self.vault.fs().list();
+        let mut paths: Vec<VaultPath> = listed
+            .as_ref()
+            .map_or_else(|_| Vec::new(), |l| l.files.clone());
+        if let Ok(l) = &listed {
+            self.set_files(&l.files);
+        }
+        paths.extend(self.notes.keys().cloned());
+        paths.sort();
+        paths.dedup();
+        let read = self.reread(&paths, stamps);
+        listed?;
+        read
+    }
+
+    /// Re-reads `paths` from the storage into the parsed notes and the index (R-3.10.1): the
+    /// shells call it for their watcher's events, after the watcher has recorded them in
+    /// history. Paths that are not markdown are ignored; missing files (and files that are not
+    /// UTF-8 text) are dropped.
+    ///
+    /// # Errors
+    /// `io` when a note could not be read: that note keeps its last parsed version (a storage
+    /// hiccup is not a deletion, R-3.10.1), every other path is still re-read, and the first
+    /// error is returned for the caller to report.
+    pub fn file_changed(&mut self, paths: &[VaultPath]) -> Result<(), ApiError> {
+        // A reported change is always read: a sync tool can deliver new content under the old
+        // stamp; the hash still spares the parse when nothing changed.
+        self.reread_files(paths);
+        Ok(self.reread(paths, Stamps::Ignore)?)
+    }
+
+    /// [`Session::file_changed`] with the vault's error; with [`Stamps::Trust`], a file whose
+    /// settled stamp is unchanged is skipped unread.
+    pub(crate) fn reread(&mut self, paths: &[VaultPath], stamps: Stamps) -> Result<(), VaultError> {
+        // The projects are recomputed once, after every file is read (R-3.2.28).
+        let index = &mut self.index;
+        let (vault, notes, own_stamps) = (&self.vault, &mut self.notes, &mut self.stamps);
+        index.bulk(|ix| Self::reread_into(ix, vault, notes, own_stamps, paths, stamps))
+    }
+
+    fn reread_into(
+        index: &mut Index,
+        vault: &Vault,
+        notes: &mut BTreeMap<VaultPath, ParsedNote>,
+        own_stamps: &mut BTreeMap<VaultPath, Stamp>,
+        paths: &[VaultPath],
+        stamps: Stamps,
+    ) -> Result<(), VaultError> {
+        let mut first_error = None;
+        for path in paths.iter().filter(|p| p.is_markdown()) {
+            // A stamp that could not be taken only means the file is read in full.
+            let stamp = vault.fs().stamp(path).ok().flatten();
+            if stamps == Stamps::Trust
+                && stamp.is_some()
+                && notes.contains_key(path)
+                && own_stamps.get(path) == stamp.as_ref()
+            {
+                continue;
+            }
+            match vault.read(path) {
+                Ok(Some(v)) => {
+                    match stamp {
+                        Some(st) => own_stamps.insert(path.clone(), st),
+                        None => own_stamps.remove(path),
+                    };
+                    if index.hash(path) == Some(&v.hash) {
+                        continue;
+                    }
+                    let parsed = ParsedNote::parse(path.clone(), v.content.clone());
+                    index.upsert(path.clone(), v.content);
+                    notes.insert(path.clone(), parsed);
+                }
+                Ok(None) | Err(VaultError::NotUtf8(_)) => {
+                    index.remove(path);
+                    notes.remove(path);
+                    own_stamps.remove(path);
+                }
+                Err(e) => {
+                    own_stamps.remove(path);
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// Re-reads `path` after this session wrote it. The write itself succeeded, so a failed
+    /// re-read is not the write's error: the note keeps its last parsed version until the next
+    /// [`Session::file_changed`] or [`Session::reload`], which report the failure.
+    pub(crate) fn reread_written(&mut self, paths: &[VaultPath]) {
+        // Not an error of the write; see the doc comment.
+        let _ = self.reread(paths, Stamps::Ignore);
+    }
+
+    /// Takes in files changed outside the vault's write path that nobody has recorded yet (the
+    /// web client's refresh, a flush conflict): records each in history as `actor` (normally
+    /// [`Actor::External`]) and re-indexes it (R-3.10.1).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn external_changes(&mut self, paths: &[VaultPath], actor: &Actor) -> Result<(), ApiError> {
+        for path in paths {
+            if !crate::vault::is_watch_ignored(path.as_str()) {
+                self.vault.record_external(path, actor)?;
+            }
+        }
+        self.vault.history().refresh()?;
+        self.file_changed(paths)
+    }
+
+    /// The address of the task with this `@id`, if any.
+    #[must_use]
+    pub fn task_by_id(&self, id: &TaskId) -> Option<TaskAddress> {
+        self.index.task_by_id(id).map(|t| self.address(&t))
+    }
+
+    fn address(&self, t: &IndexTask<'_>) -> TaskAddress {
+        TaskAddress {
+            vault: self.id.clone(),
+            path: t.note_path().clone(),
+            line: t.line(),
+            id: t.id().cloned(),
+        }
+    }
+
+    /// The vault's summary, in the browser (the desktop shell names its folder instead).
+    #[must_use]
+    pub fn summary(&self) -> VaultSummary {
+        VaultSummary {
+            id: self.id.clone(),
+            name: self.vault.config().name.clone(),
+            location: VaultLocation::Browser,
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Reads
+
+    /// A task as a row, its dates and times on the viewer's days and clock (R-3.1.62).
+    pub(crate) fn row(&self, t: &IndexTask<'_>) -> TaskRow {
+        self.row_at(t, &self.now_zoned())
+    }
+
+    /// [`Session::row`] at `now`, the viewer's moment and zone, read once for a whole list.
+    pub(crate) fn row_at(&self, t: &IndexTask<'_>, now: &ZonedDateTime) -> TaskRow {
+        let zone = now.time_zone();
+        let t = &t.clone().in_zone(zone);
+        let due_time = t
+            .due_local()
+            .and_then(|(_, time)| time)
+            .map(|time| format!("{:02}:{:02}", time.hour(), time.minute()));
+        TaskRow {
+            vault: self.id.clone(),
+            path: t.note_path().clone(),
+            line: t.line(),
+            id: t.id().cloned(),
+            status: t.status(),
+            title: TaskView::title(t).to_owned(),
+            title_marks: self
+                .notes
+                .get(t.note_path())
+                .map_or_else(Vec::new, |n| title_marks(n, t.position())),
+            tags: t.tags().map(str::to_owned).collect(),
+            due: t.due(),
+            due_time,
+            due_value: t.due_value(),
+            start: t.start(),
+            done: t.done(),
+            priority: t.priority(),
+            assignees: t.assignees().map(str::to_owned).collect(),
+            project: t.project_brief().map(|(key, title)| ProjectBrief {
+                key: key.to_owned(),
+                title: title.to_owned(),
+            }),
+            note_title: t.note_title().to_owned(),
+            heading_path: t.heading_path().to_vec(),
+            cancelled: t.cancelled(),
+            recurring: t.field_values("every").next().is_some(),
+            recurrence: lists::recurrence(
+                t.field_values("every").next(),
+                t.field_values("due").next(),
+                now.date(),
+                zone,
+            ),
+            group: None,
+        }
+    }
+
+    fn rows(&self, query: &ResolvedQuery) -> Vec<TaskRow> {
+        let group = query.group.filter(|g| *g != Group::None);
+        let now = self.now_zoned();
+        self.index
+            .query(query, "", now.time_zone())
+            .iter()
+            .filter_map(|h| self.index.task(&h.path, h.task))
+            .map(|t| TaskRow {
+                group,
+                ..self.row_at(&t, &now)
+            })
+            .collect()
+    }
+
+    fn resolve(&self, query: &Query) -> ResolvedQuery {
+        query.resolve_dates(self.today(), self.vault.config().week_start)
+    }
+
+    /// The query of a built-in view: the first `query` block of the vault's `views/<Name>.md`,
+    /// or the default one when the note is missing or has none (02, R-3.10.5).
+    fn builtin_text(&self, name: &str, default_note: &str) -> String {
+        let from = |parsed: &ParsedNote| parsed.query_blocks.first().map(|q| q.query.clone());
+        VaultPath::new(&format!("views/{name}.md"))
+            .ok()
+            .and_then(|p| self.notes.get(&p))
+            .and_then(from)
+            .or_else(|| {
+                let path = VaultPath::new("views/default.md").ok()?;
+                from(&ParsedNote::parse(path, default_note))
+            })
+            .unwrap_or_default()
+    }
+
+    /// The tasks of a list (R-3.10.5).
+    ///
+    /// # Errors
+    /// Never for now; the result carries a query's parse error.
+    pub fn query_tasks(&self, query: &TaskQuery) -> Result<TaskQueryResult, ApiError> {
+        self.query_tasks_with(query, None)
+    }
+
+    /// Open tasks due from `from` to `to`, both included, by due date then priority (R-3.2.26).
+    #[must_use]
+    pub fn agenda(&self, from: Date, to: Date) -> Vec<TaskRow> {
+        let now = self.now_zoned();
+        self.index
+            .agenda(from, to, "", now.time_zone())
+            .iter()
+            .filter_map(|h| self.index.task(&h.path, h.task))
+            .map(|t| self.row_at(&t, &now))
+            .collect()
+    }
+
+    /// The task a request names: by `@id` when it has one, else by note and line. An address
+    /// for another vault is `notFound`, as for every request that names a vault. An address
+    /// with an `@id` the vault no longer has is `notFound` too: the task is gone, and the line
+    /// it was on may now hold another task, which must not be changed in its place.
+    pub(crate) fn locate(&self, address: &TaskAddress) -> Result<TaskRef, ApiError> {
+        self.check_vault(&address.vault)?;
+        if let Some(id) = &address.id
+            && let Some(t) = self.index.task_by_id(id)
+        {
+            return Ok(TaskRef {
+                path: t.note_path().clone(),
+                index: t.position(),
+            });
+        }
+        let note = self
+            .notes
+            .get(&address.path)
+            .ok_or_else(|| ApiError::not_found(format!("no note `{}`", address.path)))?;
+        let index = note
+            .tasks
+            .iter()
+            .position(|t| t.location.line == address.line)
+            .ok_or_else(|| {
+                ApiError::not_found(format!(
+                    "no task on line {} of `{}`",
+                    address.line, address.path
+                ))
+            })?;
+        if let Some(id) = &address.id
+            && note.tasks[index].id().as_ref() != Some(id)
+        {
+            return Err(ApiError::not_found(format!("the task `{id}` is gone")));
+        }
+        Ok(TaskRef {
+            path: address.path.clone(),
+            index,
+        })
+    }
+
+    /// The task detail panel.
+    ///
+    /// # Errors
+    /// `notFound`; storage errors.
+    pub fn get_task(&self, address: &TaskAddress) -> Result<TaskDetail, ApiError> {
+        let at = self.locate(address)?;
+        let t = self
+            .index
+            .task(&at.path, at.index)
+            .ok_or_else(|| ApiError::not_found("the task is gone"))?;
+        let note = self
+            .notes
+            .get(&at.path)
+            .ok_or_else(|| ApiError::not_found("the note is gone"))?;
+        let task = note
+            .tasks
+            .get(at.index)
+            .ok_or_else(|| ApiError::not_found("the task is gone"))?;
+        let subtasks = task
+            .subtasks
+            .iter()
+            .filter_map(|i| self.index.task(&at.path, *i))
+            .map(|s| self.row(&s))
+            .collect();
+        let backlinks = match t.id() {
+            Some(id) => self.backlinks_to(&BacklinkTarget::Task(id.clone())),
+            None => Vec::new(),
+        };
+        let history = self.history(&HistoryFilter {
+            path: Some(at.path.clone()),
+            limit: Some(20),
+            ..HistoryFilter::default()
+        })?;
+        Ok(TaskDetail {
+            task: self.row(&t),
+            description: task.description.iter().map(|d| d.text.clone()).collect(),
+            subtasks,
+            backlinks,
+            history,
+            attachments: self.files_linked_in(note, task.location.span),
+            reminders: t.field_values("remind").map(str::to_owned).collect(),
+        })
+    }
+
+    /// Every project with its count of open tasks.
+    #[must_use]
+    pub fn list_projects(&self) -> Vec<ProjectSummary> {
+        let projects = self.index.projects();
+        let keys: Vec<&str> = projects.iter().map(|p| p.key.as_str()).collect();
+        let counts = self.index.open_task_counts(&keys);
+        projects
+            .into_iter()
+            .zip(counts)
+            .map(|(p, open_tasks)| ProjectSummary {
+                vault: self.id.clone(),
+                open_tasks,
+                key: p.key,
+                title: p.title,
+                folder: p.folder.as_str().to_owned(),
+                index: p.has_index.then(|| p.path.clone()),
+                path: p.path,
+            })
+            .collect()
+    }
+
+    /// Every note.
+    #[must_use]
+    pub fn list_notes(&self) -> Vec<NoteSummary> {
+        self.index
+            .notes()
+            .into_iter()
+            .map(|n| NoteSummary {
+                vault: self.id.clone(),
+                path: n.path,
+                title: n.title,
+            })
+            .collect()
+    }
+
+    /// The saved views: notes under `views/`.
+    #[must_use]
+    pub fn list_views(&self) -> Vec<NoteSummary> {
+        self.index
+            .views()
+            .into_iter()
+            .map(|v| NoteSummary {
+                vault: self.id.clone(),
+                path: v.path,
+                title: v.title,
+            })
+            .collect()
+    }
+
+    /// Every assignee handle in use, sorted, each once.
+    #[must_use]
+    pub fn list_assignees(&self) -> Vec<String> {
+        let mut all = BTreeSet::new();
+        for t in self.index.tasks() {
+            all.extend(t.assignees().map(str::to_owned));
+        }
+        all.into_iter().collect()
+    }
+
+    /// A note's text, hash and parse.
+    ///
+    /// # Errors
+    /// `notFound`.
+    pub fn read_note(&self, path: &VaultPath) -> Result<NoteDocument, ApiError> {
+        let parsed = self
+            .notes
+            .get(path)
+            .ok_or_else(|| ApiError::not_found(format!("no note `{path}`")))?;
+        Ok(NoteDocument {
+            vault: self.id.clone(),
+            text: parsed.source().to_owned(),
+            hash: ContentHash::of(parsed.source().as_bytes()),
+            parsed: parsed.clone(),
+        })
+    }
+
+    /// Notes and tasks linking to a note.
+    #[must_use]
+    pub fn backlinks(&self, path: &VaultPath) -> Vec<Backlink> {
+        self.backlinks_to(&BacklinkTarget::Note(path.clone()))
+    }
+
+    /// What a link written in the note `from` points at (R-3.2.22), for the editor's
+    /// Ctrl/Cmd-click (R-3.6.19) and its embeds: the index's own resolution, so the UI never
+    /// re-implements it; a link naming no note names a file that is not a note, if one matches
+    /// (R-3.1.59).
+    #[must_use]
+    pub fn resolve_link(&self, from: &VaultPath, link: &LinkRef) -> Option<LinkTarget> {
+        self.index
+            .resolve_link(from, link)
+            .or_else(|| self.resolve_file_link(from, link))
+    }
+
+    fn backlinks_to(&self, target: &BacklinkTarget) -> Vec<Backlink> {
+        self.index
+            .backlinks(target)
+            .into_iter()
+            .filter_map(|b| {
+                let source = self.notes.get(&b.source)?;
+                let text = source.source();
+                let line_start = text[..b.span.start].rfind('\n').map_or(0, |i| i + 1);
+                let line_end = text[b.span.start..]
+                    .find('\n')
+                    .map_or(text.len(), |i| b.span.start + i);
+                let line = text[..b.span.start].matches('\n').count() + 1;
+                let task = b
+                    .task
+                    .and_then(|i| source.tasks.get(i))
+                    .map(|t| BacklinkTask {
+                        title: t.title.clone(),
+                        status: t.status,
+                    });
+                Some(Backlink {
+                    vault: self.id.clone(),
+                    path: b.source.clone(),
+                    title: source.title.clone(),
+                    line: u32::try_from(line).unwrap_or(u32::MAX),
+                    excerpt: text[line_start..line_end].trim().to_owned(),
+                    task,
+                })
+            })
+            .collect()
+    }
+
+    /// `[[` autocomplete and search (R-3.10.5): notes by title and text, headings, and tasks
+    /// with an `@id` (only those can be linked).
+    #[must_use]
+    pub fn search(&self, text: &str, kinds: &[SearchKind]) -> Vec<SearchHit> {
+        use crate::index::SearchKind as Ix;
+        let mut out = Vec::new();
+        if kinds.contains(&SearchKind::Notes) {
+            for h in self.index.search(text, Ix::Notes) {
+                out.push(SearchHit {
+                    kind: SearchKind::Notes,
+                    vault: self.id.clone(),
+                    insert: h.title.clone(),
+                    label: h.title,
+                    path: h.path,
+                });
+            }
+        }
+        if kinds.contains(&SearchKind::Headings) {
+            for h in self.index.search_headings(text) {
+                out.push(SearchHit {
+                    kind: SearchKind::Headings,
+                    vault: self.id.clone(),
+                    insert: format!("{}#{}", h.note_title, h.text),
+                    label: h.text,
+                    path: h.path,
+                });
+            }
+        }
+        if kinds.contains(&SearchKind::Tasks) {
+            for h in self.index.search(text, Ix::Tasks) {
+                let Some(id) = h
+                    .task
+                    .and_then(|i| self.index.task(&h.path, i))
+                    .and_then(|t| t.id().cloned())
+                else {
+                    continue;
+                };
+                out.push(SearchHit {
+                    kind: SearchKind::Tasks,
+                    vault: self.id.clone(),
+                    insert: format!("@{id}"),
+                    label: h.title,
+                    path: h.path,
+                });
+            }
+        }
+        out
+    }
+
+    /// The Changes feed, newest first (R-3.10.7).
+    ///
+    /// # Errors
+    /// `invalid` for a bad `since`; storage errors.
+    pub fn history(&self, filter: &HistoryFilter) -> Result<Vec<ChangeEntry>, ApiError> {
+        let since = filter
+            .since
+            .as_deref()
+            .map(|s| {
+                s.parse::<Timestamp>()
+                    .map_err(|e| ApiError::invalid(e.to_string()))
+            })
+            .transpose()?;
+        // The feed's actor filters (R-3.10.7): `app` and `cli` count as people, since a person
+        // drove them; `system` matches no filter.
+        let kind: Option<fn(&Actor) -> bool> = match filter.actor_kind.as_deref() {
+            None => None,
+            Some("people") => Some(|a| matches!(a, Actor::User(_) | Actor::App | Actor::Cli)),
+            Some("agents") => Some(|a| a.kind() == ActorKind::Agent),
+            Some("devices") => Some(|a| a.kind() == ActorKind::Device),
+            Some("apps") => Some(|a| a.kind() == ActorKind::External),
+            Some(other) => return Err(ApiError::invalid(format!("unknown actor kind `{other}`"))),
+        };
+        let history = self.vault.history();
+        history.refresh()?;
+        let records = history.list(&ChangeFilter {
+            since,
+            actor: None,
+            path: filter.path.clone(),
+        })?;
+        Ok(records
+            .into_iter()
+            .rev()
+            .filter(|r| kind.is_none_or(|k| k(&r.actor)))
+            .map(|r| self.entry(&r))
+            .filter(|e| !filter.unreviewed || !e.reviewed)
+            .take(filter.limit.unwrap_or(usize::MAX))
+            .collect())
+    }
+
+    fn entry(&self, r: &ChangeRecord) -> ChangeEntry {
+        let latest = self.vault.history().latest(&r.path);
+        ChangeEntry {
+            id: r.id.clone(),
+            vault: self.id.clone(),
+            actor: r.actor.clone(),
+            at: r.time.to_string(),
+            op: r.op,
+            paths: r
+                .from
+                .iter()
+                .cloned()
+                .chain(std::iter::once(r.path.clone()))
+                .collect(),
+            undoable: latest == Some(r.after),
+            reviewed: true,
+        }
+    }
+}
+
+/// `project:<key>`, as a query that keeps the key literal.
+fn project_query(key: &str) -> Query {
+    Query {
+        filter: Some(Expr::Term(Term::Project(ProjectSpec::Named(
+            key.to_owned(),
+        )))),
+        sort: vec![],
+        group: None,
+    }
+}
+
+/// The links and tags of task `index`, as byte spans of its title (R-3.10.5). The title is the
+/// text after the checkbox with tokens cut out and the pieces between them trimmed and joined by
+/// one space (R-3.1.15); each mark's bytes in the note are mapped into the piece holding them.
+fn title_marks(note: &ParsedNote, index: usize) -> Vec<TitleMark> {
+    let Some(task) = note.tasks.get(index) else {
+        return Vec::new();
+    };
+    let line_span = task.location.line_span;
+    let Some(line) = note.source().get(line_span.range()) else {
+        return Vec::new();
+    };
+    let Some(parsed) = crate::format::parse_task_line(line) else {
+        return Vec::new();
+    };
+    // (start in the line, length, start in the title) of each piece of the title.
+    let mut pieces: Vec<(usize, usize, usize)> = Vec::new();
+    let mut title_len = 0;
+    let mut cursor = (parsed.checkbox + 2).min(line.len());
+    let ends = parsed
+        .tokens
+        .iter()
+        .map(|t| (t.span.start, t.span.end))
+        .chain([(line.len(), line.len())]);
+    for (start, end) in ends {
+        let raw = line.get(cursor..start.max(cursor)).unwrap_or("");
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            if title_len > 0 {
+                title_len += 1;
+            }
+            let lead = raw.len() - raw.trim_start().len();
+            pieces.push((cursor + lead, trimmed.len(), title_len));
+            title_len += trimmed.len();
+        }
+        cursor = end;
+    }
+    let to_title = |span: Span| -> Option<Span> {
+        let start = span.start.checked_sub(line_span.start)?;
+        let len = span.len();
+        pieces
+            .iter()
+            .find(|(p, l, _)| *p <= start && start + len <= p + l)
+            .map(|(p, _, t)| Span::new(t + start - p, t + start - p + len))
+    };
+    let mut marks: Vec<TitleMark> = task
+        .links
+        .iter()
+        .filter_map(|l| {
+            Some(TitleMark {
+                kind: TitleMarkKind::Link,
+                span: to_title(l.span)?,
+                target: l.target.clone(),
+            })
+        })
+        .chain(
+            note.tags
+                .iter()
+                .filter(|o| line_span.contains(o.span))
+                .filter_map(|o| {
+                    Some(TitleMark {
+                        kind: TitleMarkKind::Tag,
+                        span: to_title(o.span)?,
+                        target: o.tag.as_str().to_owned(),
+                    })
+                }),
+        )
+        .collect();
+    marks.sort_by_key(|m| m.span.start);
+    marks
+}

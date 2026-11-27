@@ -33,17 +33,19 @@ The same tools are available over two transports:
 | Tool | Input (summary) | Notes |
 |------|-----------------|-------|
 | `list_vaults` | — | mounted or accessible vaults |
-| `query_tasks` | `query`, `sort?`, `group?`, `limit?` | 02-queries.md language; returns ids, titles, fields, path, line |
-| `get_task` | `id` | includes description, subtasks, backlinks |
-| `create_task` | `text` (may contain tokens), `note?` (default inbox), `under?` (parent task id), `fields?` | returns the id |
-| `update_task` | `id`, `title?`, `fields?` (set/unset), `expected_rev?` | `expected_rev` gives optimistic concurrency |
+| `query_tasks` | `query`, `sort?`, `group?`, `limit?` | 02-queries.md language; returns ids, titles, fields, path, line; `due_value` as written, `due` and `due_local` in the vault `timezone` |
+| `get_task` | `id` | includes description, subtasks, backlinks; `local`: each time in UTC in the vault `timezone` |
+| `create_task` | `text` (may contain tokens), `note?` (default inbox), `project?` (key, or title or folder name), `under?` (parent task id), `fields?` | returns the id; times are local in the vault `timezone`, stored in UTC (SPEC R-3.1.62) |
+| `update_task` | `id`, `title?`, `fields?` (set/unset), `expected_rev?` | `expected_rev` gives optimistic concurrency; times as for `create_task` |
 | `complete_task` | `id`, `date?` | handles recurrence |
 | `move_task` | `id`, `note`, `under?` | moves the line and its subtree |
 | `search` | `query`, `kind?: notes\|tasks\|all` | full text plus fields |
 | `read_note` | `path` or `id` | returns markdown and the rev |
-| `write_note` | `path`, `content`, `expected_rev?` | full replace; rejected on rev mismatch |
-| `edit_note` | `path`, `edits: [{find, replace}]`, `expected_rev?` | targeted edits, preferred over `write_note` |
+| `write_note` | `path`, `content`, `expected_rev?` | full replace; rejected on rev mismatch; marked destructive |
+| `edit_note` | `path`, `edits: [{find, replace}]`, `expected_rev?` | targeted edits, preferred over `write_note`; marked destructive |
 | `append_to_note` | `path`, `content`, `heading?` | append, optionally under a heading |
+| `add_attachment` | `note`, `file_name`, `content_base64`, `heading?` | copies a file (at most 5 MiB; not a `.md` file, which is a note) into `attachments/` and appends its `![[…]]` link to the note |
+| `list_attachments` | `note?` | files that are not notes: path, size, linking notes; never the bytes |
 | `get_backlinks` | `path` or `task id` | |
 | `agenda` | `from`, `to` | due, start and reminder items by day |
 | `recent_changes` | `since?`, `actor?` | lets agents see what changed |
@@ -58,6 +60,8 @@ Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`.
 - On `expected_rev` mismatch the tool returns the current rev and content, so the agent
   can retry against them.
 - A viewer-role token gets the read tools only.
+- Only `write_note` and `edit_note` carry `destructiveHint: true` (they can replace or delete a
+  note's text), so clients may ask before those calls; the read tools carry `readOnlyHint: true`.
 
 ## CLI
 
@@ -65,11 +69,16 @@ Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`.
 vault init [path]                     # create a vault and AGENTS.md
 vault clone <server>/<vault> [path]   # local folder that syncs
 vault sync | vault watch [--as actor] # one-shot or continuous sync, plus the file watcher
-vault add "Call Bob tomorrow 3pm #work p1"   # natural-language capture
+vault add "Call Bob tomorrow 3pm #work p1"   # natural-language capture (#work: the project)
+vault project new <name> [--key K]    # a project folder projects/<name>/ with its index.md
 vault ls [query] [--json]             # query tasks
 vault show <id> | vault done <id> | vault edit <id> --due 2026-12-01
 vault search <text>
-vault lint [--fix]
+vault lint [--fix]                    # --fix also moves single-note projects into projects/<Name>/
+vault attach <file> --note <note>     # copy a file into attachments/ and link it from the note
+vault attachments [--note <note>]     # files that are not notes, with the notes linking to them
+vault note new <title> [--folder F]   # a note titled <title> (file name made portable)
+vault folder new <path>               # a folder, with its index.md
 vault mcp                             # stdio MCP server
 vault token create --name claude-laptop --role editor   # agent token (needs server)
 ```

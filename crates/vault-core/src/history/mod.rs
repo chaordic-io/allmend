@@ -1,0 +1,667 @@
+//! The local change history: who changed which file, with the content before and after
+//! (R-3.3.9 to R-3.3.12; docs/decisions/2026-11-25-clients-index-in-memory-and-keep-local-history-as-files-with.md).
+//!
+//! History lives in `.vault/local/history/` (never synced): `log.jsonl`, one JSON record per
+//! change, appended under the vault's write lock, and `blobs/<sha256>`, the contents by hash.
+//! The vault's write path ([`crate::vault::Vault`]) appends; this module reads, filters, groups
+//! the records into the changes feed ([`feed`]) and compacts them ([`compact`]).
+
+pub mod actor;
+pub mod compact;
+pub mod feed;
+
+pub use actor::{Actor, ActorError, ActorKind};
+pub use compact::{CompactReport, Retention, compact_records};
+pub use feed::{FeedGroup, group_feed};
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use jiff::Timestamp;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::merge::{DroppedDuplicate, FieldResolution};
+use crate::paths::VaultPath;
+use crate::vault::{ContentHash, Fs, FsError};
+
+/// The history folder.
+pub const HISTORY_DIR: &str = ".vault/local/history";
+
+/// The change log.
+pub const LOG_PATH: &str = ".vault/local/history/log.jsonl";
+
+/// When compaction was last considered (R-3.3.12): an RFC 3339 time.
+pub const COMPACTED_PATH: &str = ".vault/local/history/compacted";
+
+/// The blobs a compaction found no record refers to and has not removed yet (one hash per
+/// line), written before it rewrites the log, so a removal that fails or never runs (the
+/// process ends) is done by the next compaction (R-3.3.12).
+pub const UNREFERENCED_PATH: &str = ".vault/local/history/unreferenced";
+
+/// How often [`History::compact_if_due`] considers compacting.
+pub const COMPACT_EVERY: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
+
+/// The folder of content blobs, each named by its SHA-256.
+pub const BLOBS_DIR: &str = ".vault/local/history/blobs";
+
+/// A change's id: `c-`, 12 hex digits of the Unix time in milliseconds, then 10 random hex
+/// digits, so ids sort roughly by time and two processes never pick the same one (R-3.3.9).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ChangeId(String);
+
+/// Why a string is not a change id.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{0}` is not a change id")]
+pub struct ChangeIdError(pub String);
+
+impl ChangeId {
+    /// A new id for a change at `time`, with `random` bits.
+    #[must_use]
+    pub fn new(time: Timestamp, random: u64) -> Self {
+        let millis = u64::try_from(time.as_millisecond()).unwrap_or(0) & 0xffff_ffff_ffff;
+        Self(format!("c-{millis:012x}{:010x}", random & 0xff_ffff_ffff))
+    }
+
+    /// Validates `s` as a change id: `c-` and 22 lowercase hex digits.
+    ///
+    /// # Errors
+    /// The string has another form.
+    pub fn parse(s: &str) -> Result<Self, ChangeIdError> {
+        let ok = s.strip_prefix("c-").is_some_and(|body| {
+            body.len() == 22
+                && body
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+        if ok {
+            Ok(Self(s.to_owned()))
+        } else {
+            Err(ChangeIdError(s.to_owned()))
+        }
+    }
+
+    /// The id as written.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ChangeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Serialize for ChangeId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for ChangeId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        Self::parse(&s).map_err(serde::de::Error::custom)
+    }
+}
+
+/// What a change did to its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChangeOp {
+    /// The file did not exist before.
+    Create,
+    /// The file's content changed.
+    Modify,
+    /// The file was removed.
+    Delete,
+    /// The file moved from [`ChangeRecord::from`] to [`ChangeRecord::path`], content unchanged.
+    Rename,
+}
+
+impl ChangeOp {
+    /// The op a content change from `before` to `after` is.
+    #[must_use]
+    pub fn between(before: Option<&ContentHash>, after: Option<&ContentHash>) -> Self {
+        match (before, after) {
+            (None, _) => Self::Create,
+            (Some(_), None) => Self::Delete,
+            (Some(_), Some(_)) => Self::Modify,
+        }
+    }
+}
+
+/// One change, as one line of `log.jsonl` (R-3.3.9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeRecord {
+    /// The change's id.
+    pub id: ChangeId,
+    /// When it was made.
+    #[serde(with = "timestamp_text")]
+    pub time: Timestamp,
+    /// Who made it.
+    pub actor: Actor,
+    /// What it did.
+    pub op: ChangeOp,
+    /// The file (for a rename, the new path).
+    pub path: VaultPath,
+    /// For a rename, the old path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<VaultPath>,
+    /// The content's hash before (`None`: the file did not exist).
+    pub before: Option<ContentHash>,
+    /// The content's hash after (`None`: the file was removed).
+    pub after: Option<ContentHash>,
+    /// The change this one undid, if it is an undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undoes: Option<ChangeId>,
+    /// How many changes compaction merged into this record (0: an original record).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub merged: u32,
+    /// For a sync merge's write: the losing field values and the dropped recurrence
+    /// duplicates (R-3.4.6, R-3.4.12; docs/decisions/2026-11-27-the-sync-merge-records-its-losing-values-in-history.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<Box<MergeNote>>,
+    /// Fields this version does not know (written by a newer one), kept as they are so a
+    /// rewrite of the log never drops them (R-3.3.12).
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// What a sync merge decided that the merged file no longer shows (R-3.4.6, R-3.4.12, E13): the
+/// task fields a winner rule decided, with the losing values, and the recurrence duplicates it
+/// dropped, with their text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeNote {
+    /// The fields a winner rule decided.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resolutions: Vec<FieldResolution>,
+    /// The duplicates dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_duplicates: Vec<DroppedDuplicate>,
+}
+
+impl MergeNote {
+    /// Whether the merge decided nothing worth recording.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.resolutions.is_empty() && self.dropped_duplicates.is_empty()
+    }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+mod timestamp_text {
+    use jiff::Timestamp;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(t: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(t)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Timestamp, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl ChangeRecord {
+    /// The record as one log line, ending in `\n` (R-3.3.9).
+    #[must_use]
+    pub fn to_line(&self) -> String {
+        // Serialising plain data with string keys cannot fail.
+        let mut line = serde_json::to_string(self).unwrap_or_default();
+        line.push('\n');
+        line
+    }
+
+    /// Whether the change touched `path` (as its file or a rename's old path).
+    #[must_use]
+    pub fn touches(&self, path: &VaultPath) -> bool {
+        self.path == *path || self.from.as_ref() == Some(path)
+    }
+}
+
+/// The records in a log's bytes, how many bytes were complete lines, and how many complete lines
+/// could not be read (R-3.3.9). A last line without `\n` is still being written and is left for
+/// the next read.
+#[must_use]
+pub fn parse_log(bytes: &[u8]) -> (Vec<ChangeRecord>, usize, usize) {
+    let (lines, consumed) = parse_lines(bytes);
+    let mut records = Vec::new();
+    let mut corrupt = 0;
+    for line in lines {
+        match line {
+            LogLine::Record(record) => records.push(*record),
+            LogLine::Unreadable(_) => corrupt += 1,
+        }
+    }
+    (records, consumed, corrupt)
+}
+
+/// One complete, non-blank line of the log.
+enum LogLine<'a> {
+    /// A record this version reads.
+    Record(Box<ChangeRecord>),
+    /// A line it cannot read (a newer version's record, or damage), without its `\n`.
+    Unreadable(&'a [u8]),
+}
+
+/// The complete lines of a log's bytes, and how many bytes they took.
+fn parse_lines(bytes: &[u8]) -> (Vec<LogLine<'_>>, usize) {
+    let mut lines = Vec::new();
+    let mut consumed = 0;
+    while let Some(len) = bytes[consumed..].iter().position(|&b| b == b'\n') {
+        let line = &bytes[consumed..consumed + len];
+        consumed += len + 1;
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        lines.push(match serde_json::from_slice::<ChangeRecord>(line) {
+            Ok(record) => LogLine::Record(Box::new(record)),
+            Err(_) => LogLine::Unreadable(line),
+        });
+    }
+    (lines, consumed)
+}
+
+/// The content hashes an unreadable line names as `before` or `after`, as far as it is JSON, so
+/// compaction keeps the blobs a newer version's record needs.
+fn hashes_named(line: &[u8]) -> Vec<ContentHash> {
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(line) else {
+        return Vec::new();
+    };
+    ["before", "after"]
+        .into_iter()
+        .filter_map(|k| fields.get(k)?.as_str()?.parse().ok())
+        .collect()
+}
+
+/// Which records [`History::list`] returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChangeFilter {
+    /// Only changes at or after this time.
+    pub since: Option<Timestamp>,
+    /// Only changes by this actor.
+    pub actor: Option<Actor>,
+    /// Only changes that touched this path.
+    pub path: Option<VaultPath>,
+}
+
+impl ChangeFilter {
+    /// Whether `record` passes the filter.
+    #[must_use]
+    pub fn matches(&self, record: &ChangeRecord) -> bool {
+        self.since.is_none_or(|t| record.time >= t)
+            && self.actor.as_ref().is_none_or(|a| record.actor == *a)
+            && self.path.as_ref().is_none_or(|p| record.touches(p))
+    }
+}
+
+#[derive(Debug, Default)]
+struct LogState {
+    records: Vec<ChangeRecord>,
+    /// Bytes of the log read so far (complete lines only).
+    offset: u64,
+    /// The last complete line read, to notice when another process rewrote the log.
+    tail: Vec<u8>,
+    corrupt: usize,
+    /// The newest known content hash per path (`None`: removed).
+    latest: HashMap<VaultPath, Option<ContentHash>>,
+}
+
+impl LogState {
+    fn absorb(&mut self, records: Vec<ChangeRecord>) {
+        for record in &records {
+            if let Some(from) = &record.from {
+                self.latest.insert(from.clone(), None);
+            }
+            self.latest.insert(record.path.clone(), record.after);
+        }
+        self.records.extend(records);
+    }
+}
+
+/// The history of one vault: reads the log incrementally and keeps the blobs (R-3.3.9).
+pub struct History {
+    fs: Arc<dyn Fs>,
+    state: Mutex<LogState>,
+}
+
+impl fmt::Debug for History {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("History").finish_non_exhaustive()
+    }
+}
+
+fn fixed(path: &str) -> VaultPath {
+    // The history paths are constants that are valid vault paths.
+    VaultPath::new(path).unwrap_or_else(|_| unreachable!())
+}
+
+/// The log's path.
+#[must_use]
+pub fn log_path() -> VaultPath {
+    fixed(LOG_PATH)
+}
+
+/// A blob's path.
+#[must_use]
+pub fn blob_path(hash: &ContentHash) -> VaultPath {
+    fixed(&format!("{BLOBS_DIR}/{hash}"))
+}
+
+impl History {
+    /// The history kept on `fs`. Nothing is read until it is first needed.
+    #[must_use]
+    pub fn new(fs: Arc<dyn Fs>) -> Self {
+        Self {
+            fs,
+            state: Mutex::new(LogState::default()),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, LogState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads what was appended to the log since the last read, by any process. If another
+    /// process rewrote the log (compaction), reads it again from the start.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn refresh(&self) -> Result<(), FsError> {
+        let mut state = self.state();
+        let tail_len = state.tail.len() as u64;
+        let start = state.offset.saturating_sub(tail_len);
+        let Some(bytes) = self.fs.read_from(&log_path(), start)? else {
+            *state = LogState::default();
+            return Ok(());
+        };
+        let (rest, base) = if bytes.starts_with(&state.tail) {
+            (&bytes[state.tail.len()..], state.offset)
+        } else {
+            // Rewritten underneath us: start over.
+            *state = LogState::default();
+            return self.reload(state);
+        };
+        let (records, consumed, corrupt) = parse_log(rest);
+        if consumed > 0 {
+            state.tail = last_line(&rest[..consumed]).to_vec();
+        }
+        state.offset = base + consumed as u64;
+        state.corrupt += corrupt;
+        state.absorb(records);
+        Ok(())
+    }
+
+    fn reload(&self, mut state: MutexGuard<'_, LogState>) -> Result<(), FsError> {
+        let bytes = self.fs.read(&log_path())?.unwrap_or_default();
+        let (records, consumed, corrupt) = parse_log(&bytes);
+        state.tail = last_line(&bytes[..consumed]).to_vec();
+        state.offset = consumed as u64;
+        state.corrupt = corrupt;
+        state.absorb(records);
+        Ok(())
+    }
+
+    /// Every record, oldest first, after a [`History::refresh`].
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn records(&self) -> Result<Vec<ChangeRecord>, FsError> {
+        self.refresh()?;
+        Ok(self.state().records.clone())
+    }
+
+    /// The records that pass `filter`, oldest first (R-3.3.10).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn list(&self, filter: &ChangeFilter) -> Result<Vec<ChangeRecord>, FsError> {
+        self.refresh()?;
+        Ok(self
+            .state()
+            .records
+            .iter()
+            .filter(|r| filter.matches(r))
+            .cloned()
+            .collect())
+    }
+
+    /// The record with this id.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn get(&self, id: &ChangeId) -> Result<Option<ChangeRecord>, FsError> {
+        self.refresh()?;
+        Ok(self.state().records.iter().find(|r| r.id == *id).cloned())
+    }
+
+    /// The newest recorded hash of `path`: `None` if history has no record of it, `Some(None)`
+    /// if its last record removed it. Call [`History::refresh`] first for other processes'
+    /// records.
+    #[must_use]
+    pub fn latest(&self, path: &VaultPath) -> Option<Option<ContentHash>> {
+        self.state().latest.get(path).copied()
+    }
+
+    /// Every path history knows to exist now, after a [`History::refresh`].
+    #[must_use]
+    pub fn known_paths(&self) -> Vec<VaultPath> {
+        let mut paths: Vec<VaultPath> = self
+            .state()
+            .latest
+            .iter()
+            .filter(|(_, hash)| hash.is_some())
+            .map(|(path, _)| path.clone())
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    /// How many complete log lines could not be read (R-3.3.9).
+    #[must_use]
+    pub fn corrupt_lines(&self) -> usize {
+        self.state().corrupt
+    }
+
+    /// Stores `content` as a blob (once per hash) and returns its hash.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn store_blob(&self, content: &[u8]) -> Result<ContentHash, FsError> {
+        let hash = ContentHash::of(content);
+        let path = blob_path(&hash);
+        if self.fs.hash(&path)? != Some(hash) {
+            self.fs.write_atomic(&path, content)?;
+        }
+        Ok(hash)
+    }
+
+    /// The blob with this hash, if history still has it.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn blob(&self, hash: &ContentHash) -> Result<Option<Vec<u8>>, FsError> {
+        self.fs.read(&blob_path(hash))
+    }
+
+    /// Appends a record. The caller holds the vault's write lock ([`Fs::with_lock`]), so the log
+    /// order is the order of the writes (R-3.3.9).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn append(&self, record: &ChangeRecord) -> Result<(), FsError> {
+        self.fs.append(&log_path(), record.to_line().as_bytes())
+    }
+
+    /// Compacts ([`History::compact`]) when it is due (R-3.3.12): at most once per
+    /// [`COMPACT_EVERY`], and only when the oldest record is older than `retention.full`.
+    /// Returns what it did, `None` when it was not due. Each time it looks it notes the time
+    /// in [`COMPACTED_PATH`], so opening a vault reads the whole log at most once a day for it.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn compact_if_due(
+        &self,
+        now: Timestamp,
+        retention: &Retention,
+    ) -> Result<Option<CompactReport>, FsError> {
+        let marker = fixed(COMPACTED_PATH);
+        let last: Option<Timestamp> = self
+            .fs
+            .read(&marker)?
+            .and_then(|b| String::from_utf8(b).ok())
+            .and_then(|t| t.trim().parse().ok());
+        // A time after now is a clock that stepped back: look again rather than never.
+        let due = last.is_none_or(|t| t > now || now.duration_since(t) >= COMPACT_EVERY);
+        if !due {
+            return Ok(None);
+        }
+        let cutoff = now.checked_sub(retention.full).unwrap_or(Timestamp::MIN);
+        self.refresh()?;
+        let old = self.state().records.iter().any(|r| r.time < cutoff);
+        let report = if old {
+            Some(self.compact(now, retention)?)
+        } else {
+            None
+        };
+        self.fs.write_atomic(&marker, now.to_string().as_bytes())?;
+        Ok(report)
+    }
+
+    /// Applies the retention rules (R-3.3.12): records younger than `retention.full` stay as they
+    /// are; older ones are merged into one record per file and day, and blobs nothing refers to
+    /// any more are removed. Lines this version cannot read stay as they are, in their place,
+    /// and so do the blobs they name. Takes the write lock.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn compact(&self, now: Timestamp, retention: &Retention) -> Result<CompactReport, FsError> {
+        let mut report = CompactReport::default();
+        self.fs.with_lock(&mut || {
+            let bytes = self.fs.read(&log_path())?.unwrap_or_default();
+            let (lines, _) = parse_lines(&bytes);
+            let records: Vec<ChangeRecord> = lines
+                .iter()
+                .filter_map(|l| match l {
+                    LogLine::Record(r) => Some((**r).clone()),
+                    LogLine::Unreadable(_) => None,
+                })
+                .collect();
+            let kept = compact::compact_indexed(&records, now, retention);
+            report = CompactReport {
+                records_before: records.len(),
+                records_after: kept.len(),
+                blobs_removed: 0,
+                unreadable_kept: lines.len() - records.len(),
+            };
+            let unchanged =
+                kept.len() == records.len() && kept.iter().map(|(_, r)| r).eq(records.iter());
+            let unreferenced = fixed(UNREFERENCED_PATH);
+            // Left by a compaction whose removals failed or never ran.
+            let pending = self
+                .fs
+                .read(&unreferenced)?
+                .as_deref()
+                .map_or_else(Vec::new, noted_hashes);
+            if unchanged && pending.is_empty() {
+                return Ok(());
+            }
+            let mut referenced: std::collections::HashSet<ContentHash> = kept
+                .iter()
+                .flat_map(|(_, r)| [r.before, r.after])
+                .flatten()
+                .collect();
+            // The log again, each unreadable line where it was, each kept record at its place.
+            let mut text: Vec<u8> = Vec::with_capacity(bytes.len());
+            let mut next = kept.iter().peekable();
+            let mut index = 0;
+            for line in &lines {
+                match line {
+                    LogLine::Unreadable(raw) => {
+                        referenced.extend(hashes_named(raw));
+                        text.extend_from_slice(raw);
+                        text.push(b'\n');
+                    }
+                    LogLine::Record(_) => {
+                        while let Some((_, record)) = next.next_if(|(at, _)| *at == index) {
+                            text.extend_from_slice(record.to_line().as_bytes());
+                        }
+                        index += 1;
+                    }
+                }
+            }
+            let mut dropped: Vec<ContentHash> = records
+                .iter()
+                .flat_map(|r| [r.before, r.after])
+                .flatten()
+                .chain(pending.iter().copied())
+                .filter(|h| !referenced.contains(h))
+                .collect();
+            dropped.sort();
+            dropped.dedup();
+            if !unchanged {
+                // Noted before the log stops naming them: the next compaction finishes a
+                // removal this one doesn't.
+                if !dropped.is_empty() {
+                    let mut list = String::new();
+                    for hash in &dropped {
+                        list.push_str(&hash.to_string());
+                        list.push('\n');
+                    }
+                    self.fs.write_atomic(&unreferenced, list.as_bytes())?;
+                }
+                self.fs.write_atomic(&log_path(), &text)?;
+            }
+            let noted = !dropped.is_empty() || !pending.is_empty();
+            // Each one tried, so one that fails leaves only itself to the next compaction.
+            let mut failed = None;
+            for hash in dropped {
+                match self.fs.remove(&blob_path(&hash)) {
+                    Ok(()) => report.blobs_removed += 1,
+                    Err(FsError::NotFound(_)) => {}
+                    Err(e) => failed = failed.or(Some(e)),
+                }
+            }
+            if let Some(e) = failed {
+                return Err(e);
+            }
+            if noted {
+                match self.fs.remove(&unreferenced) {
+                    Ok(()) | Err(FsError::NotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            *self.state() = LogState::default();
+            self.refresh()
+        })?;
+        Ok(report)
+    }
+}
+
+/// The hashes noted in [`UNREFERENCED_PATH`], one per line; lines that are none are passed over.
+fn noted_hashes(bytes: &[u8]) -> Vec<ContentHash> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect()
+}
+
+fn last_line(bytes: &[u8]) -> &[u8] {
+    if bytes.is_empty() {
+        return bytes;
+    }
+    let body = &bytes[..bytes.len() - 1];
+    let start = body.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    &bytes[start..]
+}
+
+#[cfg(test)]
+mod tests;

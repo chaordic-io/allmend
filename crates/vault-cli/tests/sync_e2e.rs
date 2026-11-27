@@ -1,0 +1,551 @@
+//! End to end (E5): the `vault` binary's server commands against a real `vaultd` (built from
+//! this workspace, SQLite accounts) on a real S3 store (`SeaweedFS`), through
+//! `test-support`. Docker or Podman is required; this test never skips.
+
+#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+
+use std::fs;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use test_support::{Method, Seaweed, Vaultd, api};
+
+const BIN: &str = env!("CARGO_BIN_EXE_vault");
+const EMAIL: &str = "owner@example.com";
+const PASSWORD: &str = "correct horse battery";
+
+/// Runs `vault` with the keychain off and the user's config folder in `home`.
+fn vault(home: &Path, args: &[&str]) -> Output {
+    Command::new(BIN)
+        .args(args)
+        .env("VAULT_KEYRING", "off")
+        .env("XDG_CONFIG_HOME", home)
+        .env("VAULT_PASSWORD", PASSWORD)
+        .env("VAULT_LOG", "error")
+        .output()
+        .unwrap()
+}
+
+/// Runs a command that must succeed without logging an error it did not expect (E9).
+fn ok(home: &Path, args: &[&str]) -> String {
+    let o = vault(home, args);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.success(),
+        "{args:?}: {}{stderr}",
+        String::from_utf8_lossy(&o.stdout),
+    );
+    let errors = test_support::error_log_lines(&stderr);
+    assert!(errors.is_empty(), "{args:?} logged errors: {errors:#?}");
+    String::from_utf8(o.stdout).unwrap()
+}
+
+/// Starts `vault watch` and waits until it says it is watching; returns the child, its printed
+/// lines and the lines read so far.
+fn start_watch(
+    home: &Path,
+    args: &[&str],
+) -> (std::process::Child, mpsc::Receiver<String>, Vec<String>) {
+    let mut watch = Command::new(BIN)
+        .args(args)
+        .env("VAULT_KEYRING", "off")
+        .env("XDG_CONFIG_HOME", home)
+        .env("VAULT_LOG", "error")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let lines = stdout_lines(&mut watch);
+    let mut seen = Vec::new();
+    wait_for(&lines, &mut seen, |l| l.starts_with("Watching "));
+    (watch, lines, seen)
+}
+
+/// The lines a child prints on stdout, read on a thread as they come.
+fn stdout_lines(child: &mut std::process::Child) -> mpsc::Receiver<String> {
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// Waits, up to a deadline, for a printed line that `wanted` accepts; keeps every line read in
+/// `seen`. A readiness signal instead of a fixed sleep, so a slow machine only waits longer.
+fn wait_for(lines: &mpsc::Receiver<String>, seen: &mut Vec<String>, wanted: impl Fn(&str) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match lines.recv_timeout(left) {
+            Ok(line) => {
+                let found = wanted(&line);
+                seen.push(line);
+                if found {
+                    return;
+                }
+            }
+            Err(e) => panic!("the line never came ({e}); printed: {seen:#?}"),
+        }
+    }
+}
+
+/// The rest of what a stopped child printed.
+fn rest(lines: &mpsc::Receiver<String>, seen: &mut Vec<String>) -> String {
+    while let Ok(line) = lines.recv_timeout(Duration::from_secs(10)) {
+        seen.push(line);
+    }
+    let mut all = seen.join("\n");
+    all.push('\n');
+    all
+}
+
+fn code(home: &Path, args: &[&str]) -> i32 {
+    vault(home, args).status.code().unwrap_or(-1)
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one scenario against one server, step by step
+fn r_3_3_61_login_clone_sync_watch_and_tokens_against_vaultd() {
+    // R-3.3.61 R-3.3.62 R-3.3.63 R-3.3.64 R-3.3.65 R-3.3.66 R-3.3.53
+    let store = Seaweed::start(false);
+    let server = Vaultd::start(&store, &format!("cli-{}", std::process::id()));
+    let url = server.url.clone();
+    api(
+        Method::POST,
+        &format!("{url}/auth/signup"),
+        None,
+        &json!({"email": EMAIL, "password": PASSWORD}),
+    );
+    let admin = api(
+        Method::POST,
+        &format!("{url}/auth/login"),
+        None,
+        &json!({"email": EMAIL, "password": PASSWORD, "device_name": "setup"}),
+    );
+    let admin_token = admin["token"].as_str().unwrap().to_owned();
+    let created = api(
+        Method::POST,
+        &format!("{url}/vaults"),
+        Some(&admin_token),
+        &json!({"name": "Shared"}),
+    );
+    let vault_id = created["vault"]["id"].as_str().unwrap().to_owned();
+
+    let home = tempfile::tempdir().unwrap();
+    let home_dir = home.path();
+    let laptop = tempfile::tempdir().unwrap();
+    let a = laptop.path().to_str().unwrap().to_owned();
+
+    // Errors before anything is set up.
+    assert_eq!(code(home_dir, &["--vault", &a, "sync"]), 3);
+    ok(home_dir, &["init", &a, "--name", "Shared"]);
+    assert_eq!(code(home_dir, &["--vault", &a, "sync"]), 1);
+    assert_eq!(
+        code(home_dir, &["--vault", &a, "remote", "add", "not-a-url/x"]),
+        1
+    );
+    let wrong = Command::new(BIN)
+        .args(["--vault", &a, "login", &url, "--email", EMAIL])
+        .env("VAULT_KEYRING", "off")
+        .env("XDG_CONFIG_HOME", home_dir)
+        .env("VAULT_PASSWORD", "wrong")
+        .output()
+        .unwrap();
+    assert_eq!(wrong.status.code(), Some(1));
+    assert_eq!(
+        code(
+            home_dir,
+            &[
+                "--vault",
+                &a,
+                "login",
+                "http://127.0.0.1:9",
+                "--email",
+                EMAIL
+            ]
+        ),
+        6
+    );
+
+    // Login inside the vault: no keychain here, so the vault's credentials file, mode 0600.
+    let o = vault(
+        home_dir,
+        &[
+            "--vault",
+            &a,
+            "login",
+            &format!("{url}/"),
+            "--email",
+            EMAIL,
+            "--device-name",
+            "laptop",
+        ],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).starts_with("warning: no OS keychain"));
+    let creds = laptop.path().join(".vault/local/credentials");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&creds).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&creds).unwrap()).unwrap();
+    assert_eq!(stored[&url]["device_name"], "laptop");
+
+    // Attach, write, sync.
+    let remote = format!("{url}/{vault_id}");
+    assert_eq!(
+        ok(home_dir, &["--vault", &a, "remote", "add", &remote]),
+        format!("Remote set to {remote}\n")
+    );
+    assert_eq!(
+        code(home_dir, &["--vault", &a, "remote", "add", &remote]),
+        1
+    );
+    ok(home_dir, &["--vault", &a, "add", "Hello from the laptop"]);
+    let out = ok(home_dir, &["--vault", &a, "sync"]);
+    assert!(out.starts_with("Synced at rev "), "{out}");
+    let v: Value = serde_json::from_str(&ok(home_dir, &["--vault", &a, "--json", "sync"])).unwrap();
+    assert_eq!(v["pushed"], 0);
+
+    // Clone on a second device: login without a vault keeps the token in the user's file.
+    ok(
+        home_dir,
+        &["login", &url, "--email", EMAIL, "--device-name", "desk"],
+    );
+    assert!(home_dir.join("vault/credentials").is_file());
+    let desk = tempfile::tempdir().unwrap();
+    let b = desk.path().join("shared");
+    let bs = b.to_str().unwrap().to_owned();
+    let out = ok(home_dir, &["clone", &remote, &bs]);
+    assert!(
+        out.starts_with(&format!("Cloned into {bs}\nSynced at rev ")),
+        "{out}"
+    );
+    assert!(
+        fs::read_to_string(b.join("Inbox.md"))
+            .unwrap()
+            .contains("Hello from the laptop")
+    );
+    assert_eq!(
+        fs::read(b.join(".vault/config.toml")).unwrap(),
+        fs::read(laptop.path().join(".vault/config.toml")).unwrap()
+    );
+    assert!(b.join(".vault/local/credentials").is_file());
+    assert_eq!(code(home_dir, &["clone", &remote, &bs]), 1);
+    assert_eq!(
+        code(
+            home_dir,
+            &[
+                "clone",
+                "http://127.0.0.1:1/zzz",
+                &desk.path().join("x").display().to_string()
+            ]
+        ),
+        1
+    );
+
+    // A clone whose first sync fails is left set up, and says how to finish it (R-3.3.63): here
+    // the stored device id is broken, which only the sync notices.
+    let user_file = home_dir.join("vault/credentials");
+    let good = fs::read_to_string(&user_file).unwrap();
+    let mut broken: Value = serde_json::from_str(&good).unwrap();
+    broken[&url]["device_id"] = json!("");
+    fs::write(&user_file, broken.to_string()).unwrap();
+    let half = desk.path().join("half");
+    let o = vault(home_dir, &["clone", &remote, half.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "the vault is set up; run `vault sync` in {} to finish",
+            half.display()
+        )),
+        "{stderr}"
+    );
+    assert!(half.join(".vault/local/remote.json").is_file());
+    fs::write(&user_file, &good).unwrap();
+    fs::write(half.join(".vault/local/credentials"), &good).unwrap();
+    let out = ok(home_dir, &["--vault", half.to_str().unwrap(), "sync"]);
+    assert!(out.starts_with("Synced at rev "), "{out}");
+    assert!(
+        fs::read_to_string(half.join("Inbox.md"))
+            .unwrap()
+            .contains("Hello from the laptop")
+    );
+
+    // An agent token for this vault.
+    let v: Value = serde_json::from_str(&ok(
+        home_dir,
+        &[
+            "--vault",
+            &bs,
+            "--json",
+            "token",
+            "create",
+            "--name",
+            "claude-laptop",
+            "--role",
+            "viewer",
+        ],
+    ))
+    .unwrap();
+    assert!(v["token"].as_str().is_some_and(|t| !t.is_empty()), "{v}");
+    let text = ok(
+        home_dir,
+        &["--vault", &bs, "token", "create", "--name", "claude-desk"],
+    );
+    assert!(text.starts_with("Created agent token claude-desk (editor). It is shown only once:\n"));
+    assert_eq!(
+        code(
+            home_dir,
+            &[
+                "--vault", &bs, "token", "create", "--name", "x", "--role", "owner"
+            ]
+        ),
+        1
+    );
+    assert_eq!(
+        code(
+            home_dir,
+            &["--vault", &bs, "token", "create", "--name", "bad name!"]
+        ),
+        1
+    );
+    let tokens = api(
+        Method::GET,
+        &format!("{url}/agent-tokens"),
+        Some(&admin_token),
+        &json!({}),
+    );
+    assert_eq!(
+        tokens.as_array().map_or_else(
+            || tokens["agent_tokens"].as_array().map_or(0, Vec::len),
+            Vec::len
+        ),
+        2,
+        "{tokens}"
+    );
+
+    // Watch: an outside edit on the laptop is recorded as the watcher's actor and synced.
+    let (mut watch, lines, mut seen) =
+        start_watch(home_dir, &["--vault", &a, "watch", "--as", "agent:sandbox"]);
+    fs::create_dir_all(laptop.path().join("notes")).unwrap();
+    fs::write(
+        laptop.path().join("notes/w.md"),
+        "# Written while watching\n",
+    )
+    .unwrap();
+    // The watcher reports the edit (after its debounce); a sync round may push it before that.
+    wait_for(&lines, &mut seen, |l| l.contains("changed notes/w.md"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        ok(home_dir, &["--vault", &bs, "sync"]);
+        if b.join("notes/w.md").is_file() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the watched edit never reached the server"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let status = Command::new("kill")
+        .args(["-INT", &watch.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let waited = Instant::now();
+    let exit = loop {
+        if let Some(s) = watch.try_wait().unwrap() {
+            break s;
+        }
+        assert!(
+            waited.elapsed() < Duration::from_secs(20),
+            "watch did not stop on Ctrl-C"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(exit.success());
+    let printed = rest(&lines, &mut seen);
+    assert!(
+        printed.starts_with(&format!("Watching {a} and syncing\n"))
+            && printed.contains("changed notes/w.md (agent:sandbox)")
+            && printed.ends_with("Stopped\n"),
+        "{printed}"
+    );
+    let history: Value = serde_json::from_str(&ok(
+        home_dir,
+        &["--vault", &a, "--json", "history", "--path", "notes/w.md"],
+    ))
+    .unwrap();
+    assert_eq!(history["changes"][0]["actor"], "agent:sandbox");
+
+    // A second, empty vault on the server: clone writes a default config and pushes it.
+    let empty = api(
+        Method::POST,
+        &format!("{url}/vaults"),
+        Some(&admin_token),
+        &json!({"name": "Empty"}),
+    );
+    let empty_id = empty["vault"]["id"].as_str().unwrap().to_owned();
+    let fresh = desk.path().join("fresh");
+    let v: Value = serde_json::from_str(&ok(
+        home_dir,
+        &[
+            "--json",
+            "clone",
+            &format!("{url}/{empty_id}"),
+            fresh.to_str().unwrap(),
+        ],
+    ))
+    .unwrap();
+    assert_eq!(v["pushed"], 1, "{v}");
+    assert!(
+        fs::read_to_string(fresh.join(".vault/config.toml"))
+            .unwrap()
+            .contains(&format!("name = \"{empty_id}\""))
+    );
+    // A token for named vaults.
+    let v: Value = serde_json::from_str(&ok(
+        home_dir,
+        &[
+            "--vault",
+            &bs,
+            "--json",
+            "token",
+            "create",
+            "--name",
+            "both",
+            "--vault-id",
+            &vault_id,
+            "--vault-id",
+            &empty_id,
+        ],
+    ))
+    .unwrap();
+    assert!(v["token"].is_string());
+
+    // Login: the password from stdin; no email is a usage error.
+    let mut child = Command::new(BIN)
+        .args(["login", &url, "--email", EMAIL])
+        .env("VAULT_KEYRING", "off")
+        .env("XDG_CONFIG_HOME", home_dir)
+        .env_remove("VAULT_PASSWORD")
+        .env_remove("HOSTNAME")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{PASSWORD}").unwrap();
+    assert!(child.wait().unwrap().success());
+    // R-3.3.61: without --device-name the device is named after the host, even where the
+    // shell does not export HOSTNAME.
+    #[cfg(target_os = "linux")]
+    {
+        let stored: Value =
+            serde_json::from_str(&fs::read_to_string(home_dir.join("vault/credentials")).unwrap())
+                .unwrap();
+        let host = fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        assert_eq!(stored[&url]["device_name"], host.trim());
+    }
+    assert_eq!(code(home_dir, &["login", &url]), 2);
+    // With the keychain on but no Secret Service reachable, the token still lands in the file.
+    #[cfg(target_os = "linux")]
+    {
+        let o = Command::new(BIN)
+            .args(["--vault", &bs, "login", &url, "--email", EMAIL])
+            .env("XDG_CONFIG_HOME", home_dir)
+            .env("VAULT_PASSWORD", PASSWORD)
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert!(String::from_utf8_lossy(&o.stderr).contains("no OS keychain"));
+    }
+
+    // R-3.3.53: a device the owner revoked is refused, which is exit 1 (not 6), with a hint.
+    let devices = api(
+        Method::GET,
+        &format!("{url}/me/devices"),
+        Some(&admin_token),
+        &json!({}),
+    );
+    let laptop_device = devices["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == "laptop")
+        .unwrap_or_else(|| panic!("{devices}"))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let revoked = reqwest::blocking::Client::new()
+        .delete(format!("{url}/me/devices/{laptop_device}"))
+        .bearer_auth(&admin_token)
+        .send()
+        .unwrap();
+    assert!(revoked.status().is_success(), "{}", revoked.status());
+    let refused = vault(home_dir, &["--vault", &a, "sync"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("vault login"));
+
+    server.assert_no_error_lines();
+
+    // The server gone: sync cannot reach it.
+    drop(server);
+    assert_eq!(code(home_dir, &["--vault", &a, "sync"]), 6);
+}
+
+#[test]
+fn r_3_3_65_watch_without_a_remote_only_watches() {
+    // R-3.3.65
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_str().unwrap().to_owned();
+    ok(home.path(), &["init", &d]);
+    let (mut watch, lines, mut seen) = start_watch(home.path(), &["--vault", &d, "watch"]);
+    fs::write(dir.path().join("x.md"), "x\n").unwrap();
+    wait_for(&lines, &mut seen, |l| l.contains("changed x.md"));
+    Command::new("kill")
+        .args(["-TERM", &watch.id().to_string()])
+        .status()
+        .unwrap();
+    let exit = watch.wait().unwrap();
+    assert!(exit.success());
+    let printed = rest(&lines, &mut seen);
+    assert!(
+        printed.starts_with(&format!("Watching {d}\n"))
+            && printed.contains("changed x.md (external)"),
+        "{printed}"
+    );
+    assert_eq!(
+        code(home.path(), &["--vault", &d, "watch", "--as", "robot"]),
+        1
+    );
+    assert_eq!(
+        code(
+            home.path(),
+            &["--vault", &d, "token", "create", "--name", "x"]
+        ),
+        1
+    );
+    // A remote file that cannot be read.
+    fs::write(dir.path().join(".vault/local/remote.json"), "not json").unwrap();
+    assert_eq!(code(home.path(), &["--vault", &d, "sync"]), 3);
+    // `watch` does not quietly stop syncing over it either.
+    assert_eq!(code(home.path(), &["--vault", &d, "watch"]), 3);
+}

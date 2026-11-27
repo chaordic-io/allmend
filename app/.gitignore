@@ -1,0 +1,5 @@
+# Build output
+dist/
+coverage/
+test-results/
+playwright-report/

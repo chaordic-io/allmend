@@ -1,0 +1,2 @@
+# Local secrets for compose (see .env.example).
+.env

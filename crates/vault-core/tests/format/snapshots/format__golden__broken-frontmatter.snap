@@ -1,0 +1,84 @@
+---
+source: crates/vault-core/tests/format/golden.rs
+expression: json
+---
+{
+  "path": "broken-frontmatter.md",
+  "title": "broken-frontmatter",
+  "frontmatter": {
+    "span": {
+      "start": 0,
+      "end": 25
+    },
+    "yaml_span": {
+      "start": 4,
+      "end": 21
+    },
+    "fields": {},
+    "keys": [
+      {
+        "key": "title",
+        "span": {
+          "start": 4,
+          "end": 21
+        }
+      }
+    ],
+    "error": "while parsing a flow sequence, expected ',' or ']' at byte 17 line 2 column 1"
+  },
+  "headings": [],
+  "code_blocks": [],
+  "query_blocks": [],
+  "list_items": [
+    {
+      "line": 4,
+      "last_line": 4,
+      "line_span": {
+        "start": 25,
+        "end": 60
+      },
+      "span": {
+        "start": 25,
+        "end": 61
+      },
+      "parent": null,
+      "task": 0,
+      "marker_span": {
+        "start": 25,
+        "end": 26
+      },
+      "checkbox_span": {
+        "start": 27,
+        "end": 30
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "status": "open",
+      "title": "Task after broken frontmatter",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "broken-frontmatter.md",
+        "line": 4,
+        "last_line": 4,
+        "line_span": {
+          "start": 25,
+          "end": 60
+        },
+        "span": {
+          "start": 25,
+          "end": 61
+        },
+        "heading_path": []
+      }
+    }
+  ],
+  "links": [],
+  "tags": []
+}

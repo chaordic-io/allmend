@@ -1,0 +1,813 @@
+//! The request and response shapes every client shares (R-3.10.2). Field names and
+//! enum spellings follow `app/src/core/types.ts`; where a core type already has a serde shape
+//! (`ParsedNote`, `ChangeRecord`, `Actor`, `ParseError`, spans, ids, paths, dates) it is used
+//! as is, so there is one definition of each shape.
+
+use crate::format::ParsedNote;
+use crate::history::{Actor, ChangeId, ChangeOp};
+use crate::ids::TaskId;
+use crate::merge::ConflictInfo;
+use crate::model::{DateValue, Span, TaskStatus};
+use crate::ops::{FieldChange, NewTask, Target};
+use crate::paths::VaultPath;
+use crate::query::{Group, ParseError, SortKey};
+use crate::vault::ContentHash;
+use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
+
+/// Dates as `YYYY-MM-DD` strings (the core's convention), written as the query's dates are and
+/// read with the vault format's own date parser (R-3.1.17, R-3.10.2), so a request date is
+/// exactly `YYYY-MM-DD`: forms `jiff` would also take (`20261128`, `+002026-11-28`, a date
+/// with a time) are refused.
+pub(crate) mod date_text {
+    use jiff::civil::Date;
+    use serde::Deserializer;
+
+    use crate::model::DateValue;
+
+    pub use crate::query::ast::date_serde::opt::serialize;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Date>, D::Error> {
+        crate::query::ast::date_serde::opt::deserialize_with(d, |text| match text.parse() {
+            Ok(DateValue::Date(date)) => Ok(date),
+            _ => Err("expected a date as YYYY-MM-DD"),
+        })
+    }
+}
+
+/// A mounted vault.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultSummary {
+    /// The id the app gave the vault when it opened it.
+    pub id: String,
+    /// The vault's name (`.vault/config.toml`).
+    pub name: String,
+    /// Where it lives.
+    pub location: VaultLocation,
+}
+
+/// Where a vault lives (`app/src/core/types.ts` `VaultSummary.location`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VaultLocation {
+    /// In the browser: a picked folder or OPFS (the web client).
+    Browser,
+    /// A folder on local disk (the desktop shell).
+    Folder {
+        /// Its absolute path, as the user knows it.
+        path: String,
+    },
+}
+
+/// A task, addressed by note and line, and by id when it has one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskAddress {
+    /// The vault id.
+    pub vault: String,
+    /// The note.
+    pub path: VaultPath,
+    /// The task's line, 1-based.
+    pub line: u32,
+    /// Its `@id`, if any; preferred over the line when the task moved.
+    pub id: Option<TaskId>,
+}
+
+/// What a title mark is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleMarkKind {
+    /// A link (`[[…]]` or a markdown link).
+    Link,
+    /// A `#tag`.
+    Tag,
+}
+
+/// A link or tag inside a task's title, as byte offsets into the title (R-3.10.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TitleMark {
+    /// Link or tag.
+    pub kind: TitleMarkKind,
+    /// Bytes in the title.
+    pub span: Span,
+    /// The link's target as written, or the tag without `#`.
+    pub target: String,
+}
+
+/// A project, briefly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectBrief {
+    /// Its key.
+    pub key: String,
+    /// Its title.
+    pub title: String,
+}
+
+/// One row of a task list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRow {
+    /// The vault id.
+    pub vault: String,
+    /// The note.
+    pub path: VaultPath,
+    /// The line, 1-based.
+    pub line: u32,
+    /// `@id`.
+    pub id: Option<TaskId>,
+    /// Status.
+    pub status: TaskStatus,
+    /// Title (tokens removed; tags and links kept).
+    pub title: String,
+    /// Links and tags in the title, by their bytes in it.
+    pub title_marks: Vec<TitleMark>,
+    /// Tags on the task line.
+    pub tags: Vec<String>,
+    /// The day it is due on for the viewer: a time in UTC or with an offset on the viewer's
+    /// zone's day, a date or floating time as written (R-3.1.62, R-3.2.5).
+    #[serde(with = "date_text")]
+    pub due: Option<Date>,
+    /// `HH:MM` when the due token has a time: in the viewer's zone, or as written when floating.
+    pub due_time: Option<String>,
+    /// `@due` as written in the note (`2026-11-28T12:00Z`), `None` without one.
+    pub due_value: Option<DateValue>,
+    /// Start date, on the viewer's day.
+    #[serde(with = "date_text")]
+    pub start: Option<Date>,
+    /// Done date.
+    #[serde(with = "date_text")]
+    pub done: Option<Date>,
+    /// Priority 1 to 4.
+    pub priority: Option<u8>,
+    /// Assignees.
+    pub assignees: Vec<String>,
+    /// The project.
+    pub project: Option<ProjectBrief>,
+    /// The title of the note the task is in.
+    pub note_title: String,
+    /// Headings the task is under.
+    pub heading_path: Vec<String>,
+    /// Cancelled date.
+    #[serde(with = "date_text")]
+    pub cancelled: Option<Date>,
+    /// Has an `@every` rule.
+    pub recurring: bool,
+    /// The `@every` rule as data a client can word, when it reads as a rule (R-3.10.21).
+    pub recurrence: Option<Recurrence>,
+    /// How the list this row is in is grouped (its query's `group:` line), so a client can head
+    /// each group: by `due` date or by `project`; `None` when the list is not grouped (R-3.6.30).
+    pub group: Option<Group>,
+}
+
+/// A task's `@every` rule as data (R-3.10.21): the canonical text, what it repeats on, and the
+/// due date completing the task today would give its next instance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recurrence {
+    /// The canonical rule text (`monday,friday`, `2w!`).
+    pub rule: String,
+    /// What it repeats on.
+    pub repeat: RepeatData,
+    /// `!`: counted from the completion date.
+    pub from_completion: bool,
+    /// The next instance's due date if the task were completed today.
+    #[serde(with = "date_text")]
+    pub next: Option<Date>,
+}
+
+/// What a rule repeats on ([`crate::recurrence::Repeat`]), for clients.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepeatData {
+    /// Every day.
+    Day,
+    /// Monday to Friday.
+    Weekday,
+    /// The listed days, in week order.
+    Weekdays {
+        /// `mon` … `sun`.
+        days: Vec<String>,
+    },
+    /// Every `n` units.
+    Interval {
+        /// How many.
+        n: u32,
+        /// `day`, `week`, `month` or `year`.
+        unit: String,
+    },
+    /// That day of every month.
+    MonthOn {
+        /// 1 to 31.
+        day: u8,
+    },
+    /// That date every year.
+    YearOn {
+        /// 1 to 12.
+        month: u8,
+        /// 1 to 31.
+        day: u8,
+    },
+}
+
+/// Which tasks a list shows by status: the "To do · Done · All" choice (R-3.10.18). It replaces
+/// the query's own status term.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusChoice {
+    /// Open tasks.
+    Open,
+    /// Done and cancelled tasks, by completion, newest first.
+    Done,
+    /// Every task.
+    All,
+}
+
+/// The fields a task added to a list takes from it (R-3.10.19): from the "Add task" row's list,
+/// or the simple fields a view's query fixes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskDefaults {
+    /// `@due`, `YYYY-MM-DD`.
+    #[serde(default, with = "date_text", skip_serializing_if = "Option::is_none")]
+    pub due: Option<Date>,
+    /// A project key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// A tag, without `#`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// 1 to 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+}
+
+impl TaskDefaults {
+    /// Whether no field is set.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// A folder of the notes tree (R-3.6.38): its direct subfolders and notes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderEntry {
+    /// The vault id.
+    pub vault: String,
+    /// The folder, `""` for the vault's root.
+    pub path: String,
+    /// Its name (the vault's name for the root).
+    pub name: String,
+    /// Its direct subfolders, by path, alphabetical.
+    pub folders: Vec<String>,
+    /// Its direct notes, by title.
+    pub notes: Vec<NoteSummary>,
+}
+
+/// A built-in view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuiltinView {
+    /// Inbox (06).
+    Inbox,
+    /// Today: `views/Today.md`'s query, or the default one.
+    Today,
+    /// Upcoming: `views/Upcoming.md`'s query, or the default one.
+    Upcoming,
+}
+
+/// What to list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TaskQuery {
+    /// A built-in view.
+    Builtin {
+        /// Which.
+        view: BuiltinView,
+    },
+    /// A project's tasks (with its sub-projects').
+    Project {
+        /// The project key.
+        key: String,
+    },
+    /// A query in the 02 language.
+    Query {
+        /// Its text.
+        text: String,
+    },
+}
+
+/// A task list, or why the query does not parse.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskQueryResult {
+    /// Whether the query parsed.
+    pub ok: bool,
+    /// The tasks, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Vec<TaskRow>>,
+    /// The parse error, when it did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ParseError>,
+    /// The query's `sort:` keys, so the lists of several vaults can be merged into one order
+    /// (`merge::task_results`); empty when the list is in path order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sort: Vec<SortKey>,
+    /// The query's `group:` (R-3.6.30), absent when the list is not grouped; the merge of
+    /// several vaults' lists groups every row by the first vault's (`merge::task_results`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Group>,
+    /// Whether the query names a status other than open, so the status choice does not apply
+    /// (R-3.10.18).
+    #[serde(default)]
+    pub status_fixed: bool,
+    /// The fields a task added to this list takes (R-3.10.19), when the list fixes any.
+    #[serde(default)]
+    pub defaults: Option<TaskDefaults>,
+    /// In a list merged from several vaults ("All vaults"), each vault whose query did not
+    /// parse, in vault order; the list holds the other vaults' tasks (R-3.6.31). Empty for one
+    /// vault's own list, whose error is `error`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<VaultQueryError>,
+}
+
+/// A vault whose query did not parse, in a list merged from several vaults (R-3.6.31).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultQueryError {
+    /// The vault.
+    pub vault: String,
+    /// Its parse error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ParseError>,
+}
+
+/// The task detail panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskDetail {
+    /// The task.
+    pub task: TaskRow,
+    /// Its description lines.
+    pub description: Vec<String>,
+    /// Its direct subtasks.
+    pub subtasks: Vec<TaskRow>,
+    /// Links to the task (by its id).
+    pub backlinks: Vec<Backlink>,
+    /// Changes to its note, newest first.
+    pub history: Vec<ChangeEntry>,
+    /// The files that are not notes linked from the task's line and its subtree, resolved, in
+    /// order of appearance, each once (R-3.10.12).
+    pub attachments: Vec<VaultPath>,
+    /// Its `@remind` values, as written.
+    pub reminders: Vec<String>,
+}
+
+/// A file added to the vault (R-3.10.10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddedAttachment {
+    /// Where it is (an existing file with the same bytes, when there was one).
+    pub path: VaultPath,
+    /// The text to insert into the note: `![[<path>]]`.
+    pub link: String,
+}
+
+/// A file in the vault that is not a note, with the notes linking to it (R-3.10.11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentInfo {
+    /// The file.
+    pub path: VaultPath,
+    /// Its size in bytes.
+    pub size: u64,
+    /// The notes with a link resolving to it, in path order.
+    pub linked_from: Vec<VaultPath>,
+}
+
+/// The task a backlink is written in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacklinkTask {
+    /// Its title.
+    pub title: String,
+    /// Its status.
+    pub status: TaskStatus,
+}
+
+/// A note or task linking here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backlink {
+    /// The vault id.
+    pub vault: String,
+    /// The linking note.
+    pub path: VaultPath,
+    /// Its title.
+    pub title: String,
+    /// The link's line, 1-based.
+    pub line: u32,
+    /// The linking line's text.
+    pub excerpt: String,
+    /// The task the link is in, if any.
+    pub task: Option<BacklinkTask>,
+}
+
+/// A project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    /// The vault id.
+    pub vault: String,
+    /// Its key.
+    pub key: String,
+    /// Its title.
+    pub title: String,
+    /// Its `index.md` (`<folder>/index.md`), whether or not it exists yet.
+    pub path: VaultPath,
+    /// Its folder.
+    pub folder: String,
+    /// Its `index.md`, when it exists.
+    pub index: Option<VaultPath>,
+    /// Open tasks in it and its sub-projects.
+    pub open_tasks: usize,
+}
+
+/// A note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteSummary {
+    /// The vault id.
+    pub vault: String,
+    /// The path.
+    pub path: VaultPath,
+    /// The title.
+    pub title: String,
+}
+
+/// A note's text, hash and parse.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NoteDocument {
+    /// The vault id.
+    pub vault: String,
+    /// The text.
+    pub text: String,
+    /// Its hash, to pass back as `expected`.
+    pub hash: ContentHash,
+    /// The core's parse, with spans.
+    pub parsed: ParsedNote,
+}
+
+/// What a search looks in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchKind {
+    /// Note titles and text.
+    Notes,
+    /// Headings.
+    Headings,
+    /// Tasks.
+    Tasks,
+}
+
+/// A search result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHit {
+    /// What it is.
+    pub kind: SearchKind,
+    /// The vault id.
+    pub vault: String,
+    /// The note.
+    pub path: VaultPath,
+    /// The note title, heading or task title.
+    pub label: String,
+    /// What to write inside `[[…]]`.
+    pub insert: String,
+}
+
+/// A change the app asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Op {
+    /// Mark done (a recurring task gets its next instance).
+    Complete {
+        /// The task.
+        task: TaskAddress,
+    },
+    /// Mark cancelled.
+    Cancel {
+        /// The task.
+        task: TaskAddress,
+    },
+    /// Mark open again.
+    Reopen {
+        /// The task.
+        task: TaskAddress,
+    },
+    /// Replace the title.
+    SetTitle {
+        /// The task.
+        task: TaskAddress,
+        /// The new title.
+        title: String,
+    },
+    /// Set or clear the due date; a time the task's `@due` has is kept (R-3.6.14).
+    SetDue {
+        /// The task.
+        task: TaskAddress,
+        /// `YYYY-MM-DD`, or `None` to clear.
+        #[serde(with = "date_text")]
+        due: Option<Date>,
+    },
+    /// Set or clear the time of the task's `@due`, keeping only its date as the caller sees
+    /// it: the time is local in the caller's zone and written in UTC (R-3.6.14, R-3.1.62).
+    SetDueTime {
+        /// The task.
+        task: TaskAddress,
+        /// `HH:MM`, or `None` to keep only the date.
+        time: Option<String>,
+    },
+    /// Set or clear the priority.
+    SetPriority {
+        /// The task.
+        task: TaskAddress,
+        /// 1 to 4, or `None`.
+        priority: Option<u8>,
+    },
+    /// Triage into a project (01 "Triage").
+    SetProject {
+        /// The task.
+        task: TaskAddress,
+        /// The project key.
+        project: String,
+    },
+    /// Move a task with its subtree to the end of a note.
+    Move {
+        /// The task.
+        task: TaskAddress,
+        /// Not supported yet: must be `None`.
+        before: Option<TaskAddress>,
+        /// The note.
+        note: VaultPath,
+    },
+    /// Change a task's title and tokens; untouched text and unknown tokens stay.
+    UpdateTask {
+        /// The task.
+        task: TaskAddress,
+        /// The changes, in order.
+        changes: Vec<FieldChange>,
+    },
+    /// Add a task (it gets an `@id`) to the inbox, a note, a project or under a task.
+    CreateTask {
+        /// The task.
+        task: NewTask,
+        /// Where it goes.
+        target: Target,
+    },
+    /// Targeted find/replace edits to a note; each `find` must occur exactly once.
+    EditNote {
+        /// The note.
+        path: VaultPath,
+        /// The hash the caller read, if it wants the edit refused when the note changed.
+        expected: Option<ContentHash>,
+        /// The edits, applied in order.
+        edits: Vec<FindReplace>,
+    },
+    /// Append text to a note (created if missing), optionally under a heading.
+    AppendToNote {
+        /// The note.
+        path: VaultPath,
+        /// The text.
+        text: String,
+        /// The heading (added at the end if missing).
+        heading: Option<String>,
+    },
+    /// Turn a task into a note.
+    PromoteToNote {
+        /// The task.
+        task: TaskAddress,
+    },
+    /// Set or clear a task's `@every` rule from its parts (R-3.10.21); the core writes the
+    /// canonical text.
+    SetRepeat {
+        /// The task.
+        task: TaskAddress,
+        /// What it repeats on, as `TaskRow.recurrence.repeat`; `None` removes the rule.
+        repeat: Option<RepeatData>,
+        /// `!`: count from the completion date.
+        #[serde(default)]
+        from_completion: bool,
+    },
+    /// Remove a task with its subtree and description.
+    DeleteTask {
+        /// The task.
+        task: TaskAddress,
+    },
+    /// Replace a task's description lines (`[]` removes them).
+    SetDescription {
+        /// The task.
+        task: TaskAddress,
+        /// The lines, without indentation.
+        lines: Vec<String>,
+    },
+    /// Create a project folder with its `index.md` (R-3.3.58).
+    CreateProject {
+        /// The project's name: the folder's name and the note's title.
+        name: String,
+    },
+    /// Create a note titled `name` in `folder` (`""`: the vault's root).
+    CreateNote {
+        /// The folder.
+        folder: String,
+        /// The title; the file name is made portable from it.
+        name: String,
+    },
+    /// Create a folder, with an `index.md` titled with its name.
+    CreateFolder {
+        /// The folder.
+        path: String,
+    },
+    /// Rename a note; links to it are rewritten (R-3.1.49).
+    RenameNote {
+        /// The note.
+        path: VaultPath,
+        /// Its new path.
+        to: VaultPath,
+    },
+    /// Move a note into a folder, keeping its file name; links are rewritten.
+    MoveNote {
+        /// The note.
+        path: VaultPath,
+        /// The folder (`""`: the root).
+        folder: String,
+    },
+    /// Rename or move a folder with every file in it; links are rewritten.
+    RenameFolder {
+        /// The folder.
+        from: String,
+        /// Its new path.
+        to: String,
+    },
+    /// Rename a note in its folder to a name as typed (R-3.6.42): the core makes the file name
+    /// portable as `create_note` does (R-3.10.15), then renames it as `rename_note` does, and
+    /// rewrites its first `# ` heading to the name when that heading is its title; the new path
+    /// is returned in `created`.
+    RenameNoteAs {
+        /// The note.
+        path: VaultPath,
+        /// The new name, without `.md`.
+        name: String,
+    },
+    /// Rename a folder in its parent to a name as typed (R-3.6.42): the core makes the name
+    /// portable as `create_folder` does (R-3.10.15), then renames it as `rename_folder` does; the
+    /// new path is returned in `created`.
+    RenameFolderAs {
+        /// The folder.
+        from: String,
+        /// The new name.
+        name: String,
+    },
+    /// Delete a note through history (undoable).
+    DeleteNote {
+        /// The note.
+        path: VaultPath,
+    },
+    /// Delete a folder with every file in it through history (undoable).
+    DeleteFolder {
+        /// The folder.
+        path: String,
+    },
+    /// Replace a note's text. `expected` is the hash the text was edited from; when the note
+    /// has changed since, the edit is merged onto the current text (R-3.10.6).
+    WriteNote {
+        /// The vault id.
+        vault: String,
+        /// The note.
+        path: VaultPath,
+        /// The hash the app read; `None` creates the note.
+        expected: Option<ContentHash>,
+        /// The new text.
+        text: String,
+    },
+}
+
+/// A change to a note that may not have reached the storage: its text before and after
+/// (`None`: no note). Replayed with [`crate::session::Session::replay`] (R-3.10.9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteIntent {
+    /// The note.
+    pub path: VaultPath,
+    /// Its text before the change.
+    pub base: Option<String>,
+    /// Its text after the change.
+    pub text: Option<String>,
+}
+
+/// One find/replace edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindReplace {
+    /// Text that must occur exactly once.
+    pub find: String,
+    /// Its replacement.
+    pub replace: String,
+}
+
+/// A note whose write was merged onto a newer version (R-3.10.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NoteMerge {
+    /// The note.
+    pub path: VaultPath,
+    /// The conflict callouts the merge wrote into it.
+    pub conflicts: Vec<ConflictInfo>,
+}
+
+/// A written file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WrittenFile {
+    /// The file.
+    pub path: VaultPath,
+    /// Its new hash (`None`: removed).
+    pub hash: Option<ContentHash>,
+}
+
+/// What applying ops did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ApplyResult {
+    /// The files written, in order.
+    pub files: Vec<WrittenFile>,
+    /// The last history change, for undo.
+    pub change: Option<ChangeId>,
+    /// Every history change the ops made, in order; undo them newest first.
+    pub changes: Vec<ChangeId>,
+    /// The next instance of a completed recurring task.
+    pub next: Option<TaskRow>,
+    /// The note a promotion or create made; the new path of a note or folder renamed to a name
+    /// (`rename_note_as`, `rename_folder_as`).
+    pub created: Option<VaultPath>,
+    /// The task the last op acted on or created, where it is now.
+    pub task: Option<TaskAddress>,
+    /// Writes that were merged onto a newer version of their note.
+    pub merges: Vec<NoteMerge>,
+}
+
+/// Quick capture parsed as typed: the capture module's own shape (SPEC 3.7).
+pub type CapturePreview = crate::capture::Capture;
+
+/// A capture to save.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureRequest {
+    /// The vault id.
+    pub vault: String,
+    /// What was typed.
+    pub text: String,
+    /// Chips turned back into text.
+    pub ignored: Vec<Span>,
+    /// The locale whose grammar parses it.
+    pub locale: String,
+    /// The fields the list it was added in gives it (R-3.10.19); what was typed wins.
+    #[serde(default)]
+    pub defaults: Option<TaskDefaults>,
+}
+
+/// A saved capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureResult {
+    /// The new task.
+    pub task: TaskAddress,
+    /// The key of the project a `#Name` created, if it did.
+    pub created_project: Option<String>,
+    /// Whether the task went to the vault's Inbox (no `>Name`, `#Name` or list project), so
+    /// the app says where it went from what was saved, not from a preview.
+    pub inbox: bool,
+    /// Every history change the save made, in order.
+    pub changes: Vec<ChangeId>,
+}
+
+/// One entry of the Changes feed: the history record, plus what the feed shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeEntry {
+    /// The change id.
+    pub id: ChangeId,
+    /// The vault id.
+    pub vault: String,
+    /// Who made it (the core's actor string: `app`, `agent:<name>`, …).
+    pub actor: Actor,
+    /// When, RFC 3339 in UTC.
+    pub at: String,
+    /// What it did to the file.
+    pub op: ChangeOp,
+    /// The files it touched (a rename lists the old path too).
+    pub paths: Vec<VaultPath>,
+    /// Whether undo can still restore the before-version directly.
+    pub undoable: bool,
+    /// Review mode does not exist yet: always `true`.
+    pub reviewed: bool,
+}
+
+/// Which changes to list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryFilter {
+    /// RFC 3339; only changes at or after it.
+    pub since: Option<String>,
+    /// `people` (`user:` actors, and `app` and `cli`, which a person drives), `agents`, `devices`
+    /// or `apps` (other apps: `external` edits the watcher saw). `system` changes are listed
+    /// only unfiltered (R-3.10.7).
+    pub actor_kind: Option<String>,
+    /// Only changes that touched this note.
+    pub path: Option<VaultPath>,
+    /// Only changes in review mode not yet marked as reviewed (R-3.6.23), applied before `limit`.
+    #[serde(default)]
+    pub unreviewed: bool,
+    /// At most this many (newest first), after every other filter; the feed pages by asking for
+    /// more (R-3.6.23).
+    pub limit: Option<usize>,
+}

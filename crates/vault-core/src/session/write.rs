@@ -1,0 +1,432 @@
+//! The app's write requests ([`Op`], undo, capture) over the session's write path
+//! (R-3.10.4 to R-3.10.8).
+
+use std::ops::Range;
+
+use super::access::{Applied, OpFn, WriteMode};
+use super::api::{
+    ApplyResult, CapturePreview, FindReplace, NoteMerge, Op, TaskAddress, WrittenFile,
+};
+use super::{ApiError, Session};
+use crate::capture::{self, CaptureContext, Grammar};
+use crate::format::{Edit, find_replace_edits};
+use crate::history::{Actor, ChangeId};
+use crate::model::Span;
+use crate::ops::{self, FieldChange, FileChange, Target, TriageMode};
+use crate::paths::VaultPath;
+use crate::vault::{ContentHash, UndoOutcome};
+
+impl ApplyResult {
+    /// Records a written change: its file, and its id for undo.
+    pub(crate) fn record(&mut self, r: &crate::history::ChangeRecord) {
+        self.files.push(WrittenFile {
+            path: r.path.clone(),
+            hash: r.after,
+        });
+        self.change = Some(r.id.clone());
+        self.changes.push(r.id.clone());
+    }
+}
+
+impl Session {
+    /// A new task's `@start`, `@due` and `@remind` times as they are stored: what the viewer
+    /// typed is a local time in their zone, written in UTC (R-3.1.62, R-3.7.1).
+    pub(crate) fn store_times(&self, task: &mut ops::NewTask) {
+        task.store_times(&self.zone());
+    }
+
+    /// Sets or clears the time of a task's `@due` (`HH:MM`, local in the viewer's zone, stored
+    /// in UTC), keeping its date as the viewer sees it (R-3.1.62).
+    fn set_due_time(
+        &mut self,
+        task: &TaskAddress,
+        time: Option<&str>,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let time = time
+            .map(|t| {
+                jiff::civil::Time::strptime("%H:%M", t).map_err(|_| {
+                    ApiError::invalid(format!("`{t}` is not a time as HH:MM")).with_field("time")
+                })
+            })
+            .transpose()?;
+        let at = self.locate(task)?;
+        let zone = self.zone();
+        self.run(
+            &|s, g| ops::set_due_time(s, &at, time, &zone, g),
+            actor,
+            result,
+        )?;
+        Ok(())
+    }
+
+    /// Where `move` puts a task (R-3.6.16): before the task `before`, which must be in `note`,
+    /// or at the end of `note`.
+    fn move_target(
+        &self,
+        before: Option<&TaskAddress>,
+        note: &VaultPath,
+    ) -> Result<Target, ApiError> {
+        Ok(match before {
+            Some(b) => {
+                let b = self.locate(b)?;
+                if &b.path != note {
+                    return Err(ApiError::invalid(format!(
+                        "the task to move before is in `{}`, not in `{note}`",
+                        b.path
+                    )));
+                }
+                Target::Before { task: b }
+            }
+            None => Target::Note {
+                path: note.clone(),
+                heading: None,
+            },
+        })
+    }
+
+    /// Runs an op and adds what it wrote to `result`.
+    pub(super) fn run(
+        &mut self,
+        op: &OpFn<'_>,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<Applied, ApiError> {
+        let applied = self.run_op(actor, None, op)?;
+        for r in &applied.written {
+            result.record(r);
+        }
+        if let Some(id) = &applied.outcome.task_id {
+            result.task = self.task_by_id(id);
+        }
+        Ok(applied)
+    }
+
+    /// Applies ops in order as `actor` (R-3.10.4). Each op works on the notes as the previous
+    /// one left them; on an error, the ops before it stay applied.
+    ///
+    /// # Errors
+    /// `notFound`, `invalid`, `conflict`, `unavailable`; storage errors.
+    pub fn apply_ops(&mut self, list: &[Op], actor: &Actor) -> Result<ApplyResult, ApiError> {
+        let mut result = ApplyResult::default();
+        for op in list {
+            self.apply_one(op, actor, &mut result)?;
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn check_vault(&self, vault: &str) -> Result<(), ApiError> {
+        if vault == self.id {
+            Ok(())
+        } else {
+            Err(ApiError::not_found(format!("no vault `{vault}` here")))
+        }
+    }
+
+    fn apply_one(
+        &mut self,
+        op: &Op,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let now = self.now_zoned();
+        let (today, zone) = (now.date(), now.time_zone().clone());
+        if self.apply_note_op(op, actor, result)? || self.apply_file_op(op, actor, result)? {
+            return Ok(());
+        }
+        if let Some((task, changes)) = field_changes(op)? {
+            let at = self.locate(task)?;
+            // Times given without a zone are the viewer's local ones, stored in UTC (R-3.1.62).
+            self.run(
+                &|set, g| {
+                    let (_, t) = set.task(&at)?;
+                    let changes = ops::stored_changes(&changes, Some(t), &zone);
+                    ops::update_task(set, &at, &changes, g)
+                },
+                actor,
+                result,
+            )?;
+            return Ok(());
+        }
+        match op {
+            Op::SetDue { task, due } => {
+                let at = self.locate(task)?;
+                self.run(&|s, g| ops::set_due(s, &at, *due, &zone, g), actor, result)?;
+            }
+            Op::SetDueTime { task, time } => {
+                self.set_due_time(task, time.as_deref(), actor, result)?;
+            }
+            Op::Complete { task } => {
+                let at = self.locate(task)?;
+                let applied = self.run(
+                    &|s, g| ops::complete(s, &at, today, &zone, g),
+                    actor,
+                    result,
+                )?;
+                result.next = applied
+                    .outcome
+                    .created_id
+                    .and_then(|id| self.index.task_by_id(&id).map(|t| self.row(&t)));
+            }
+            Op::Cancel { task } => {
+                let at = self.locate(task)?;
+                self.run(&|s, g| ops::cancel(s, &at, today, g), actor, result)?;
+            }
+            Op::Reopen { task } => {
+                let at = self.locate(task)?;
+                self.run(&|s, g| ops::reopen(s, &at, today, g), actor, result)?;
+            }
+            Op::SetProject { task, project } => {
+                let at = self.locate(task)?;
+                self.run(
+                    &|s, g| ops::triage(s, &at, project, TriageMode::Auto, g),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::Move { task, before, note } => {
+                let at = self.locate(task)?;
+                let target = self.move_target(before.as_ref(), note)?;
+                self.run(&|s, g| ops::move_task(s, &at, &target, g), actor, result)?;
+            }
+            Op::PromoteToNote { task } => {
+                let at = self.locate(task)?;
+                let applied =
+                    self.run(&|s, g| ops::promote_to_note(s, &at, None, g), actor, result)?;
+                result.created = applied.outcome.changes.iter().find_map(|c| match c {
+                    FileChange::Create { path, .. } => Some(path.clone()),
+                    FileChange::Edit { .. } => None,
+                });
+            }
+            Op::DeleteTask { task } => {
+                let at = self.locate(task)?;
+                self.run(&|s, _| ops::delete_task(s, &at), actor, result)?;
+                result.task = None;
+            }
+            Op::SetDescription { task, lines } => {
+                let at = self.locate(task)?;
+                self.run(&|s, _| ops::set_description(s, &at, lines), actor, result)?;
+            }
+            Op::CreateProject { name } => {
+                self.create_project_named(name, actor, result)?;
+            }
+            Op::CreateNote { .. }
+            | Op::CreateFolder { .. }
+            | Op::RenameNote { .. }
+            | Op::MoveNote { .. }
+            | Op::RenameFolder { .. }
+            | Op::RenameNoteAs { .. }
+            | Op::RenameFolderAs { .. }
+            | Op::DeleteNote { .. }
+            | Op::DeleteFolder { .. }
+            | Op::CreateTask { .. }
+            | Op::AppendToNote { .. }
+            | Op::EditNote { .. }
+            | Op::WriteNote { .. }
+            | Op::SetTitle { .. }
+            | Op::SetPriority { .. }
+            | Op::UpdateTask { .. }
+            | Op::SetRepeat { .. } => {}
+        }
+        Ok(())
+    }
+
+    /// The ops that address notes rather than existing tasks; `false` for the others.
+    fn apply_note_op(
+        &mut self,
+        op: &Op,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<bool, ApiError> {
+        match op {
+            Op::CreateTask { task, target } => {
+                // Its times are local in the caller's zone, stored in UTC (R-3.1.62).
+                let mut task = task.clone();
+                self.store_times(&mut task);
+                self.run(&|s, g| ops::create_task(s, &task, target, g), actor, result)?;
+            }
+            Op::AppendToNote {
+                path,
+                text,
+                heading,
+            } => {
+                self.run(
+                    &|s, _| ops::append_to_note(s, path, text, heading.as_deref()),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::EditNote {
+                path,
+                expected,
+                edits,
+            } => {
+                self.find_replace(path, expected.as_ref(), edits, actor, result)?;
+            }
+            Op::WriteNote {
+                vault,
+                path,
+                expected,
+                text,
+            } => {
+                self.check_vault(vault)?;
+                let w = self.write_note(path, expected.as_ref(), text, actor, WriteMode::Merge)?;
+                if let Some(r) = w.change {
+                    result.files.push(WrittenFile {
+                        path: path.clone(),
+                        hash: r.after,
+                    });
+                    result.change = Some(r.id);
+                }
+                if let Some(conflicts) = w.merged {
+                    result.merges.push(NoteMerge {
+                        path: path.clone(),
+                        conflicts,
+                    });
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Find/replace edits (R-3.10.6) with the one implementation MCP uses too
+    /// ([`find_replace_edits`]): each `find` is non-empty and occurs exactly once in the note's
+    /// current text, and the matches do not overlap.
+    fn find_replace(
+        &mut self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        edits: &[FindReplace],
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        if self.vault.read(path)?.is_none() {
+            return Err(ApiError::not_found(format!("no note `{path}`")));
+        }
+        let compute = |text: &str| -> Result<Vec<Edit>, ApiError> {
+            find_replace_edits(
+                text,
+                edits.iter().map(|e| (e.find.as_str(), e.replace.as_str())),
+            )
+            .map_err(|e| ApiError::invalid(format!("{e} (`{path}`)")))
+        };
+        let w = self.edit_note(path, expected, actor, &compute)?;
+        if let Some(r) = w.change {
+            result.files.push(WrittenFile {
+                path: path.clone(),
+                hash: r.after,
+            });
+            result.change = Some(r.id);
+        }
+        Ok(())
+    }
+
+    /// Undoes one change as `actor` (R-3.10.7); see [`Session::undo_change`].
+    ///
+    /// # Errors
+    /// `invalid` id, `notFound`, `conflict` when the file has moved on in the same place;
+    /// storage errors.
+    pub fn undo(&mut self, change: &str, actor: &Actor) -> Result<ApplyResult, ApiError> {
+        let id = ChangeId::parse(change).map_err(|e| ApiError::invalid(e.to_string()))?;
+        let record = match self.undo_change(&id, actor)? {
+            UndoOutcome::Undone(r) | UndoOutcome::Merged(r) => r,
+            UndoOutcome::MovedOn { .. } => {
+                return Err(ApiError::conflict(
+                    "the file has changed in the same place since; undo it by hand",
+                ));
+            }
+        };
+        Ok(ApplyResult {
+            files: vec![WrittenFile {
+                path: record.path.clone(),
+                hash: record.after,
+            }],
+            change: Some(record.id),
+            ..ApplyResult::default()
+        })
+    }
+
+    fn capture_context(&self, locale: &str) -> Result<CaptureContext, ApiError> {
+        let grammar = Grammar::for_locale(locale)
+            .ok_or_else(|| ApiError::invalid(format!("no capture grammar for `{locale}` yet")))?;
+        Ok(CaptureContext::new(
+            self.now(),
+            self.vault.config().week_start,
+            grammar,
+        ))
+    }
+
+    /// Quick capture parsed as typed (SPEC 3.7), without writing, with its `#Name` project
+    /// looked up (R-3.7.15).
+    ///
+    /// # Errors
+    /// `invalid` for a locale with no grammar.
+    pub fn capture_preview(
+        &self,
+        text: &str,
+        ignored: &[Span],
+        locale: &str,
+    ) -> Result<CapturePreview, ApiError> {
+        let ctx = self.capture_context(locale)?;
+        let ranges: Vec<Range<usize>> = ignored.iter().map(|s| s.range()).collect();
+        let mut preview = capture::parse_with_ignored(text, &ctx, &ranges);
+        self.resolve_capture_project(&mut preview);
+        Ok(preview)
+    }
+
+    pub(super) fn capture_target(&self, name: &str) -> Result<Target, ApiError> {
+        // A project by title, folder name or key, ignoring case and accents (R-3.7.15).
+        if let Some((key, _)) = self.project_named(name) {
+            return Ok(Target::Project { key, section: None });
+        }
+        self.index
+            .resolve_name(name)
+            .map(|path| Target::Note {
+                path,
+                heading: None,
+            })
+            .ok_or_else(|| ApiError::not_found(format!("no note or project is called `{name}`")))
+    }
+}
+
+/// The token changes a field op stands for, with its task; `None` for other ops.
+fn field_changes(op: &Op) -> Result<Option<(&TaskAddress, Vec<FieldChange>)>, ApiError> {
+    let field = |key: &str, value: Option<String>| match value {
+        Some(v) => FieldChange::Set {
+            key: key.to_owned(),
+            value: Some(v),
+        },
+        None => FieldChange::Remove {
+            key: key.to_owned(),
+        },
+    };
+    Ok(match op {
+        Op::SetTitle { task, title } => Some((
+            task,
+            vec![FieldChange::Title {
+                title: title.clone(),
+            }],
+        )),
+        Op::SetPriority { task, priority } => {
+            if priority.is_some_and(|p| !(1..=4).contains(&p)) {
+                return Err(ApiError::invalid("the priority must be 1 to 4"));
+            }
+            Some((task, vec![field("p", priority.map(|p| p.to_string()))]))
+        }
+        Op::UpdateTask { task, changes } => Some((task, changes.clone())),
+        Op::SetRepeat {
+            task,
+            repeat,
+            from_completion,
+        } => {
+            let value = repeat
+                .as_ref()
+                .map(|r| super::lists::rule_text(r, *from_completion))
+                .transpose()?;
+            Some((task, vec![field("every", value)]))
+        }
+        _ => None,
+    })
+}

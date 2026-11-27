@@ -1,0 +1,25 @@
+# vaultd's user-facing text (the OAuth sign-in and consent pages). One file per locale, same keys;
+# `{name}` placeholders are filled in by the server and HTML-escaped. A locale without a file
+# falls back to en-US. Keys are checked by the tests in src/catalogue.rs.
+
+lang = "fi"
+sign_in_title = "Kirjaudu sisään, niin voit yhdistää sovelluksen {client}"
+sign_in_intro = "{client} haluaa käyttää vaultejasi. Kirjaudu sisään ja valitse, mitä vaulteja se saa käyttää ja mitä se saa niissä tehdä."
+redirect_notice = "Kun olet tehnyt päätöksen, sinut ohjataan takaisin osoitteeseen {host}."
+loopback_warning = "Tämä sovellus vastaanottaa vastauksen omalla tietokoneellasi ({host}). Jatka vain, jos aloitit tämän sovelluksesta, johon luotat."
+email = "Sähköposti"
+password = "Salasana"
+sign_in = "Kirjaudu sisään"
+sign_in_failed = "Väärä sähköposti tai salasana."
+consent_title = "Yhdistä {client} vaulteihisi"
+consent_intro = "Valitse vaultit, joita {client} saa käyttää. Voit perua käyttöoikeuden milloin tahansa kohdassa ”Agenttien tunnukset”."
+vaults = "Vaultit"
+no_vaults = "Sinulla ei ole vaultia, jonka voisit yhdistää."
+access = "Käyttöoikeus"
+read_only = "Vain luku"
+read_write = "Luku ja kirjoitus"
+allow = "Salli"
+deny = "Estä"
+error_title = "Tätä yhteyspyyntöä ei voi käyttää"
+error_body = "Sovellus, joka ohjasi sinut tänne, on tuntematon, tai sen paluuosoite ei ole mikään sen rekisteröimistä osoitteista. Sulje tämä sivu ja yritä uudelleen sovelluksesta."
+expired = "Tämä sivu on vanhentunut. Aloita uudelleen sovelluksesta."

@@ -1,0 +1,101 @@
+// A stand-in for vault-wasm's module, for tests of the web core (core/wasm.ts) and of what is
+// built on it (runtime.ts): vaults that record their calls, and clients whose writes and
+// refreshes fail as a test asks.
+import type { ClientLike, WasmModule, WebVaultLike } from "../core/wasm";
+
+export function fakeVault(id: string): WebVaultLike & { calls: string[] } {
+  const calls: string[] = [];
+  const record = (name: string, value: unknown) => {
+    calls.push(name);
+    return value;
+  };
+  return {
+    calls,
+    summary: () => ({ id, name: id, location: { kind: "browser" } }),
+    queryTasks: (q) => record("queryTasks", (q as { kind: string }).kind === "query" ? { ok: false, error: { kind: "unknown_key", start: 0, end: 1 } } : { ok: true, tasks: [{ title: `${id} task` }] }),
+    getTask: () => record("getTask", { task: { title: "t" } }),
+    listProjects: () => record("listProjects", [{ key: "p" }]),
+    listNotes: () => record("listNotes", [{ path: "a.md" }]),
+    listViews: () => record("listViews", []),
+    listAssignees: () => record("listAssignees", ["sam", "mia"]),
+    readNote: (n) => record("readNote", { text: n }),
+    backlinks: () => record("backlinks", []),
+    resolveLink: (from, link) => record("resolveLink", { note: `${from}>${(link as { target: string }).target}` }),
+    search: () => record("search", [{ label: "x" }]),
+    addAttachment: (note, name, bytes) => record("addAttachment", { path: `attachments/${name}`, link: `![[attachments/${name}]]`, note, size: bytes.length }),
+    readFile: (path) => record("readFile", new TextEncoder().encode(path)),
+    listAttachments: (note) => record("listAttachments", [{ path: "attachments/a.png", size: 3, linkedFrom: note === null ? [] : [note] }]),
+    history: () => record("history", [{ at: "2026-11-25T10:00:00Z" }, { at: "2026-11-25T12:00:00Z" }]),
+    capturePreview: (t) => record("capturePreview", { title: t }),
+    applyOps: () => record("applyOps", { files: [] }),
+    undo: () => record("undo", { files: [] }),
+    capture: () => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- vault-wasm throws the core's ApiError as a plain {code, message} value
+      throw { code: "invalid", message: "empty" };
+    },
+    // The root is named after the vault, as session::files names it (R-3.10.14).
+    listFolders: (root) => record("listFolders", [{ vault: id, path: root ?? "", name: root === null ? id : root.slice(root.lastIndexOf("/") + 1), folders: [], notes: [] }]),
+    flush: () => Promise.resolve({ conflicts: [] }),
+    refresh: () => Promise.resolve({ changed: [] }),
+    hasPending: () => false,
+    walEntries: () => [],
+    replay: () => [],
+  };
+}
+
+export function fakeModule(
+  options: { replayed?: unknown[]; conflicts?: string[]; changed?: string[]; failWith?: unknown; refreshFailsFor?: string; refreshFails?: Readonly<Record<string, unknown>> } = {},
+) {
+  const opened: { id: string; storage: unknown; init: unknown }[] = [];
+  const vaults: (WebVaultLike & { calls: string[] })[] = [];
+  const wals: string[] = [];
+  const module: WasmModule = {
+    openOpfs: (id) => Promise.resolve({ opfs: id }),
+    folderId: (storage) => Promise.resolve((storage as { folderId?: string }).folderId ?? "f0"),
+    openVault: (id, storage, opts) => {
+      opened.push({ id, storage, init: opts });
+      const vault = fakeVault(id);
+      vaults.push(vault);
+      return Promise.resolve(vault);
+    },
+    // A stand-in for vault-wasm's merge functions (vault_core::session::merge, tested there and
+    // in crates/vault-wasm/js/test/wasm.test.ts): concatenation with the failing vaults named,
+    // sorted handles, newest first.
+    merge: {
+      taskResults: (results) => {
+        const all = results.map((r) => ({ vault: r.vault, ...(r.result as { ok: boolean; tasks?: unknown[]; error?: unknown }) }));
+        const parsed = all.filter((r) => r.ok);
+        const failed = all.filter((r) => !r.ok).map((r) => ({ vault: r.vault, error: r.error }));
+        if (parsed.length === 0) return all[0] === undefined ? { ok: true, tasks: [] } : { ok: false, error: all[0].error };
+        return { ok: true, tasks: parsed.flatMap((r) => r.tasks ?? []), ...(failed.length > 0 ? { failed } : {}) };
+      },
+      assignees: (lists) => [...new Set(lists.flat())].sort(),
+      history: (lists, limit) => {
+        const entries = (lists.flat() as { at: string }[]).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+        return entries.slice(0, limit ?? entries.length);
+      },
+    },
+    createClient: (vault, walId): ClientLike => {
+      wals.push(walId);
+      return {
+        read: (f) => Promise.resolve().then(() => f(vault)),
+        write: (f) =>
+          Promise.resolve().then(() => {
+            // eslint-disable-next-line @typescript-eslint/only-throw-error -- vault-wasm throws the core's ApiError as a plain {code, message} value
+            if (options.failWith !== undefined) throw options.failWith;
+            return { result: f(vault), conflicts: options.conflicts ?? [] };
+          }),
+        refresh: () =>
+          options.refreshFails?.[(vault.summary() as { id: string }).id] !== undefined
+            ? // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- vault-wasm rejects with the core's ApiError as a plain {code, message} value
+              Promise.reject(options.refreshFails[(vault.summary() as { id: string }).id])
+            : options.failWith !== undefined || options.refreshFailsFor === (vault.summary() as { id: string }).id
+            ? // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- vault-wasm rejects with the core's ApiError as a plain {code, message} value
+              Promise.reject(options.failWith ?? { code: "io", message: "permission lapsed" })
+            : Promise.resolve({ changed: options.changed ?? [] }),
+        recover: () => Promise.resolve(options.replayed ?? []),
+      };
+    },
+  };
+  return { module, opened, vaults, wals };
+}

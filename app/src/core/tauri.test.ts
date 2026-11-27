@@ -1,0 +1,158 @@
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CoreError } from "./errors";
+import { CORE_COMMANDS, CORE_EVENT, createTauriCore } from "./tauri";
+import type { CoreEvent, NotePath, TaskId, VaultId } from "./types";
+
+afterEach(() => {
+  clearMocks();
+});
+
+const vault = "v-1" as VaultId;
+const all = { kind: "all" } as const;
+
+describe("the Tauri core adapter", () => {
+  it("sends each CoreApi call to its command with named arguments", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, payload) => {
+      calls.push([cmd, payload]);
+      return [];
+    });
+    const core = createTauriCore();
+    const ref = { vault, path: "Inbox.md" as NotePath, line: 3, id: "t-1" as TaskId };
+    const ops = [{ kind: "complete", task: ref }] as const;
+    await core.listVaults();
+    await core.openVault("/home/me/Vault");
+    await core.closeVault(vault);
+    await core.listUnavailableVaults();
+    await core.retryVault("/media/usb/Notes");
+    await core.forgetVault("/media/usb/Notes");
+    await core.queryTasks(all, { kind: "builtin", view: "today" });
+    await core.getTask(ref);
+    await core.listProjects(all);
+    await core.listNotes(all);
+    await core.listViews(all);
+    await core.listAssignees(all);
+    await core.readNote(vault, "Inbox.md" as NotePath);
+    await core.backlinks(vault, "Inbox.md" as NotePath);
+    await core.resolveLink(vault, "Inbox.md" as NotePath, { kind: "note", syntax: "wiki", target: "Plan" });
+    await core.addAttachment(vault, "Inbox.md" as NotePath, "a.png", new Uint8Array([1]));
+    await core.readFile(vault, "attachments/a.png" as NotePath);
+    await core.listAttachments(vault);
+    await core.search(all, "Land", ["notes"]);
+    await core.applyOps(vault, ops);
+    await core.undo(vault, "c-1");
+    await core.capturePreview("Call Bob", [{ start: 0, end: 4 }], "en-US");
+    await core.capture({ vault, text: "Call Bob", ignored: [], locale: "en-US" });
+    await core.history(all, { limit: 5 });
+    await core.acknowledge(vault, ["c-1"]);
+    await core.listConflicts(all);
+    await core.syncStatus();
+    await core.listFolders(vault, "projects/Website" as NotePath);
+    expect(calls.map(([cmd]) => cmd)).toEqual(Object.values(CORE_COMMANDS));
+    const args = Object.fromEntries(calls);
+    expect(args["core_open_vault"]).toEqual({ folder: "/home/me/Vault" });
+    expect(args["core_retry_vault"]).toEqual({ folder: "/media/usb/Notes" });
+    expect(args["core_forget_vault"]).toEqual({ folder: "/media/usb/Notes" });
+    expect(args["core_query_tasks"]).toEqual({ scope: all, query: { kind: "builtin", view: "today" } });
+    expect(args["core_apply_ops"]).toEqual({ vault, ops });
+    expect(args["core_resolve_link"]).toEqual({ vault, from: "Inbox.md", link: { kind: "note", syntax: "wiki", target: "Plan" } });
+    expect(args["core_capture_preview"]).toEqual({ text: "Call Bob", ignored: [{ start: 0, end: 4 }], locale: "en-US", vault: null });
+    expect(args["core_capture"]).toEqual({ request: { vault, text: "Call Bob", ignored: [], locale: "en-US" } });
+    expect(args["core_search"]).toEqual({ scope: all, text: "Land", kinds: ["notes"] });
+    expect(args["core_list_folders"]).toEqual({ vault, root: "projects/Website" });
+  });
+
+  it("sends an attachment's bytes as the raw body, its other arguments as encoded headers", async () => {
+    const seen: { payload: unknown; headers: unknown }[] = [];
+    mockIPC((cmd) => {
+      if (cmd === CORE_COMMANDS.readFile) return new Uint8Array([7, 8]).buffer;
+      if (cmd === CORE_COMMANDS.addAttachment) return { path: "attachments/ä b.png", link: "![[attachments/ä b.png]]" };
+      return [];
+    });
+    // mockIPC hands its handler no options: the headers are seen where invoke passes them on.
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown, options?: { headers?: unknown }) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const mocked = internals.invoke;
+    internals.invoke = (cmd, args, options) => {
+      if (cmd === CORE_COMMANDS.addAttachment) seen.push({ payload: args, headers: options?.headers });
+      return mocked(cmd, args, options);
+    };
+    const core = createTauriCore();
+    const bytes = new Uint8Array([0, 255, 10]);
+    expect(await core.addAttachment(vault, "Notes/ä.md" as NotePath, "ä b.png", bytes)).toEqual({ path: "attachments/ä b.png", link: "![[attachments/ä b.png]]" });
+    expect(seen).toEqual([{ payload: bytes, headers: { "x-vault": "v-1", "x-note": "Notes%2F%C3%A4.md", "x-file-name": "%C3%A4%20b.png" } }]);
+    expect(await core.readFile(vault, "attachments/a.png" as NotePath)).toEqual(new Uint8Array([7, 8]));
+  });
+
+  it("sends a list's status choice and the capture preview's vault only as given (R-3.6.45, R-3.7.15)", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, payload) => {
+      calls.push([cmd, payload]);
+      return [];
+    });
+    const core = createTauriCore();
+    await core.queryTasks(all, { kind: "builtin", view: "today" }, "done");
+    await core.capturePreview("Buy #Website", [], "en-US", vault);
+    expect(calls).toEqual([
+      [CORE_COMMANDS.queryTasks, { scope: all, query: { kind: "builtin", view: "today" }, status: "done" }],
+      [CORE_COMMANDS.capturePreview, { text: "Buy #Website", ignored: [], locale: "en-US", vault }],
+    ]);
+  });
+
+  it("asks for one note's attachments, or the vault's (null)", async () => {
+    const calls: unknown[] = [];
+    mockIPC((cmd, payload) => {
+      if (cmd === CORE_COMMANDS.listAttachments) calls.push(payload);
+      return [];
+    });
+    const core = createTauriCore();
+    await core.listAttachments(vault);
+    await core.listAttachments(vault, "Inbox.md" as NotePath);
+    expect(calls).toEqual([
+      { vault, note: null },
+      { vault, note: "Inbox.md" },
+    ]);
+  });
+
+  it("keeps the field an invalid error names (an attachment over the limit)", async () => {
+    mockIPC(() => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Tauri rejects invoke with the command's serialized error value, not an Error
+      throw { code: "invalid", message: "larger than 32 MiB", field: "bytes" };
+    });
+    await expect(createTauriCore().addAttachment(vault, "Inbox.md" as NotePath, "a.bin", new Uint8Array())).rejects.toMatchObject({ code: "invalid", field: "bytes" });
+  });
+
+  it("rejects with the shell's error code", async () => {
+    mockIPC(() => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Tauri rejects invoke with the command's serialized error value, not an Error
+      throw { code: "conflict", message: "Inbox.md changed" };
+    });
+    const error: unknown = await createTauriCore().openVault("/x").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CoreError);
+    expect((error as CoreError).code).toBe("conflict");
+  });
+
+  it("maps a command the shell doesn't have yet to an internal error", async () => {
+    mockIPC(() => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Tauri rejects an unknown command with a plain string
+      throw "command core_list_vaults not found";
+    });
+    await expect(createTauriCore().listVaults()).rejects.toMatchObject({ code: "internal" });
+  });
+
+  it("delivers core events until unsubscribed", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const core = createTauriCore();
+    const seen = vi.fn<(event: CoreEvent) => void>();
+    const stop = core.subscribe(seen);
+    await vi.waitFor(async () => {
+      await emit(CORE_EVENT, { kind: "syncStatus", status: { state: "synced" } });
+      expect(seen).toHaveBeenCalledWith({ kind: "syncStatus", status: { state: "synced" } });
+    });
+    stop();
+    seen.mockClear();
+    await emit(CORE_EVENT, { kind: "syncStatus", status: { state: "error" } });
+    expect(seen).not.toHaveBeenCalled();
+  });
+});

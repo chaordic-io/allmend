@@ -1,0 +1,739 @@
+//! Reading the index: tasks through [`TaskView`], queries with sorting and grouping, search,
+//! the built-in lists (agenda, inbox, projects, views).
+
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap};
+
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use serde::{Deserialize, Serialize};
+
+use super::Index;
+use super::derived::{Doc, fold, words};
+use super::links::LinkTarget;
+use super::order::{self, GroupOrder, OrderKeys};
+use super::record::{FileEntry, TaskRecord};
+use crate::ids::{NoteId, TaskId};
+use crate::model::{DateValue, TaskStatus};
+use crate::paths::VaultPath;
+use crate::query::ast::date_serde;
+use crate::query::{
+    Comparison, DateAnchor, DateField, DateSpec, Expr, Group, ParseError, ProjectRef, Query,
+    ResolvedQuery, SortKey, TaskView, Term, parse,
+};
+
+/// A task in the index, readable through [`TaskView`].
+#[derive(Debug, Clone)]
+pub struct TaskRef<'a> {
+    index: &'a Index,
+    entry: &'a FileEntry,
+    position: usize,
+    task: &'a TaskRecord,
+    /// The viewer's zone, in which its dates fall on days (R-3.2.5): UTC until
+    /// [`TaskRef::in_zone`] says otherwise.
+    zone: TimeZone,
+    /// Computed on first use: most queries never ask.
+    projects: OnceCell<Vec<ProjectRef<'a>>>,
+    links: OnceCell<Vec<&'a str>>,
+}
+
+impl<'a> TaskRef<'a> {
+    fn new(index: &'a Index, entry: &'a FileEntry, position: usize, task: &'a TaskRecord) -> Self {
+        Self {
+            index,
+            entry,
+            position,
+            task,
+            zone: TimeZone::UTC,
+            projects: OnceCell::new(),
+            links: OnceCell::new(),
+        }
+    }
+
+    /// The task as a viewer in `zone` sees it: its dates on that zone's days (R-3.2.5,
+    /// R-3.1.62).
+    #[must_use]
+    pub fn in_zone(mut self, zone: &TimeZone) -> Self {
+        self.zone = zone.clone();
+        self
+    }
+
+    /// `@due` as written.
+    #[must_use]
+    pub fn due_value(&self) -> Option<DateValue> {
+        self.task.due
+    }
+
+    /// `@due`'s local date and time in the task's zone (R-3.1.62): a floating time as written.
+    #[must_use]
+    pub fn due_local(&self) -> Option<(Date, Option<jiff::civil::Time>)> {
+        self.task.due.map(|d| d.local(&self.zone))
+    }
+
+    /// `@cancelled`'s date, when it has one.
+    #[must_use]
+    pub fn cancelled(&self) -> Option<Date> {
+        self.task.cancelled.map(|d| d.local_date(&self.zone))
+    }
+
+    /// When the task was completed: `@done`, else `@cancelled` (R-3.2.25).
+    #[must_use]
+    pub fn completed(&self) -> Option<Date> {
+        self.done().or_else(|| self.cancelled())
+    }
+
+    fn project_refs(&self) -> &[ProjectRef<'a>] {
+        self.projects.get_or_init(|| self.compute_projects())
+    }
+
+    fn link_names(&self) -> &[&'a str] {
+        self.links.get_or_init(|| self.compute_links())
+    }
+
+    fn compute_projects(&self) -> Vec<ProjectRef<'a>> {
+        let index = self.index;
+        let project = index.task_project(&self.entry.path, self.position);
+        index
+            .project_chain(project)
+            .into_iter()
+            .map(|p| ProjectRef {
+                key: p.key.as_str(),
+                title: &p.title,
+            })
+            .collect()
+    }
+
+    fn compute_links(&self) -> Vec<&'a str> {
+        let (index, entry) = (self.index, self.entry);
+        let mut links = Vec::new();
+        for l in entry.links.iter().filter(|l| l.task == Some(self.position)) {
+            if matches!(
+                l.kind,
+                crate::model::LinkKind::Task | crate::model::LinkKind::External
+            ) {
+                continue;
+            }
+            links.push(l.target.as_str());
+            if let Some(LinkTarget::Note(p)) = index.resolve(&entry.path, l)
+                && let Some((key, target)) = index.files.get_key_value(&p)
+            {
+                // Every name that resolves to the note (R-3.2.22), of its title, its path with
+                // and without `.md`, its file name and its stem: a stem or title another note
+                // shares resolves to the first in path order, so it names only that one.
+                let s = key.as_str();
+                let names = [
+                    target.title.as_str(),
+                    s,
+                    s.strip_suffix(".md").unwrap_or(s),
+                    key.file_name(),
+                    key.file_stem(),
+                ];
+                links.extend(
+                    names
+                        .into_iter()
+                        .filter(|n| index.resolve_name(n).as_ref() == Some(key)),
+                );
+            }
+        }
+        links
+    }
+
+    /// The note the task is in.
+    #[must_use]
+    pub fn note_path(&self) -> &'a VaultPath {
+        &self.entry.path
+    }
+
+    /// The task's position in its note's task list.
+    #[must_use]
+    pub fn position(&self) -> usize {
+        self.position
+    }
+
+    /// The task's line (1-based).
+    #[must_use]
+    pub fn line(&self) -> u32 {
+        self.task.line
+    }
+
+    /// `@id`, if present and valid.
+    #[must_use]
+    pub fn id(&self) -> Option<&'a TaskId> {
+        self.task.id.as_ref()
+    }
+
+    /// The headings the task is under, outermost first.
+    #[must_use]
+    pub fn heading_path(&self) -> &'a [String] {
+        &self.task.heading_path
+    }
+
+    /// The project note the task belongs to (R-3.2.21).
+    #[must_use]
+    pub fn project(&self) -> Option<&'a VaultPath> {
+        self.index
+            .task_project(&self.entry.path, self.position)
+            .map(|p| &p.note)
+    }
+
+    /// The key and title of the project the task belongs to.
+    #[must_use]
+    pub fn project_brief(&self) -> Option<(&'a str, &'a str)> {
+        self.index
+            .task_project(&self.entry.path, self.position)
+            .map(|p| (p.key.as_str(), p.title.as_str()))
+    }
+
+    fn hit(&self, group: Option<GroupKey>) -> TaskHit {
+        self.hit_in(group, self.project().cloned())
+    }
+
+    /// [`TaskRef::hit`] with the task's project already looked up.
+    fn hit_in(&self, group: Option<GroupKey>, project: Option<VaultPath>) -> TaskHit {
+        TaskHit {
+            path: self.entry.path.clone(),
+            task: self.position,
+            line: self.task.line,
+            id: self.task.id.clone(),
+            title: self.task.title.clone(),
+            status: self.task.status,
+            due: self.due(),
+            due_value: self.task.due,
+            due_local: self
+                .due_local()
+                .and_then(|(d, t)| t.map(|t| format!("{d}T{:02}:{:02}", t.hour(), t.minute()))),
+            priority: self.task.priority,
+            project,
+            group,
+        }
+    }
+}
+
+impl TaskView for TaskRef<'_> {
+    fn status(&self) -> TaskStatus {
+        self.task.status
+    }
+    fn due(&self) -> Option<Date> {
+        self.task.due.map(|d| d.local_date(&self.zone))
+    }
+    fn start(&self) -> Option<Date> {
+        self.task.start.map(|d| d.local_date(&self.zone))
+    }
+    fn done(&self) -> Option<Date> {
+        self.task.done.map(|d| d.local_date(&self.zone))
+    }
+    fn priority(&self) -> Option<u8> {
+        self.task.priority
+    }
+    fn tags(&self) -> impl Iterator<Item = &str> {
+        self.task.tags.iter().map(String::as_str)
+    }
+    fn path(&self) -> &str {
+        self.entry.path.as_str()
+    }
+    fn note_title(&self) -> &str {
+        &self.entry.title
+    }
+    fn projects(&self) -> impl Iterator<Item = ProjectRef<'_>> {
+        self.project_refs().iter().copied()
+    }
+    fn links(&self) -> impl Iterator<Item = &str> {
+        self.link_names().iter().copied()
+    }
+    fn assignees(&self) -> impl Iterator<Item = &str> {
+        self.task.assignees.iter().map(String::as_str)
+    }
+    fn vault(&self) -> &str {
+        &self.index.config.vault
+    }
+    fn field_values(&self, name: &str) -> impl Iterator<Item = &str> {
+        self.task
+            .tokens
+            .iter()
+            .filter(move |(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_deref().unwrap_or(""))
+    }
+    fn title(&self) -> &str {
+        &self.task.title
+    }
+    fn description(&self) -> &str {
+        &self.task.description
+    }
+}
+
+/// A task in a result list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskHit {
+    /// The note the task is in.
+    pub path: VaultPath,
+    /// Its position in the note's task list.
+    pub task: usize,
+    /// Its line, 1-based.
+    pub line: u32,
+    /// `@id`, if any.
+    pub id: Option<TaskId>,
+    /// The title.
+    pub title: String,
+    /// The status.
+    pub status: TaskStatus,
+    /// The day it is due on in the query's zone (R-3.2.5).
+    #[serde(with = "date_serde::opt")]
+    pub due: Option<Date>,
+    /// `@due` as written: `Z` and offset times are instants, others floating (R-3.1.62).
+    pub due_value: Option<DateValue>,
+    /// `@due`'s local date and time in the query's zone (`YYYY-MM-DDTHH:MM`), when it has a
+    /// time; a floating time as written.
+    pub due_local: Option<String>,
+    /// The priority, 1 to 4.
+    pub priority: Option<u8>,
+    /// The project note it belongs to.
+    pub project: Option<VaultPath>,
+    /// Its group, when the query has `group: project` or `group: due`.
+    pub group: Option<GroupKey>,
+}
+
+/// The group a task falls in (R-3.2.25).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupKey {
+    /// `group: project`: the project note, or `None` for tasks with no project.
+    Project(Option<VaultPath>),
+    /// `group: due`: the due date, or `None` for tasks with no due date.
+    Due(#[serde(with = "date_serde::opt")] Option<Date>),
+    /// `group: done`: the completion date, or `None` for tasks not completed.
+    Done(#[serde(with = "date_serde::opt")] Option<Date>),
+}
+
+/// Which documents [`Index::search`] looks in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchKind {
+    /// Notes only (title and body).
+    Notes,
+    /// Tasks only (title and description).
+    Tasks,
+    /// Both.
+    All,
+}
+
+/// A full-text search result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHit {
+    /// The note.
+    pub path: VaultPath,
+    /// The task, for a task hit.
+    pub task: Option<usize>,
+    /// The note's or task's title.
+    pub title: String,
+}
+
+/// A heading found by [`Index::search_headings`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeadingHit {
+    /// The note.
+    pub path: VaultPath,
+    /// The note's title.
+    pub note_title: String,
+    /// The heading's line, 1-based.
+    pub line: u32,
+    /// The heading's text.
+    pub text: String,
+}
+
+/// A note's summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteInfo {
+    /// The path.
+    pub path: VaultPath,
+    /// The title.
+    pub title: String,
+    /// The frontmatter `id`.
+    pub id: Option<NoteId>,
+    /// The frontmatter `type`.
+    pub note_type: Option<String>,
+    /// Frontmatter and body tags, each once.
+    pub tags: Vec<String>,
+    /// How many tasks it holds.
+    pub tasks: usize,
+}
+
+/// A project note (R-3.2.21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    /// The project's `index.md`, whether or not it exists yet.
+    pub path: VaultPath,
+    /// Whether its `index.md` exists.
+    pub has_index: bool,
+    /// Its title.
+    pub title: String,
+    /// Its key (from the frontmatter, or generated from the title by `crate::project`).
+    pub key: String,
+    /// The frontmatter `status`.
+    pub status: Option<String>,
+    /// Its folder.
+    pub folder: VaultPath,
+    /// The project it rolls up into.
+    pub parent: Option<VaultPath>,
+}
+
+/// A saved view: a note under the views folder with its `query` blocks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewInfo {
+    /// The note.
+    pub path: VaultPath,
+    /// Its title (the view's name).
+    pub title: String,
+    /// Its `query` blocks, in order.
+    pub queries: Vec<ViewQuery>,
+}
+
+/// One `query` block of a view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewQuery {
+    /// The block's first line in the note.
+    pub line: u32,
+    /// The block's text.
+    pub text: String,
+    /// The parsed query, or why it does not parse.
+    pub parsed: Result<Query, ParseError>,
+}
+
+impl Index {
+    /// Every task, in path and document order.
+    pub fn tasks(&self) -> impl Iterator<Item = TaskRef<'_>> {
+        self.files.values().flat_map(move |e| {
+            e.tasks
+                .iter()
+                .enumerate()
+                .map(move |(i, t)| TaskRef::new(self, e, i, t))
+        })
+    }
+
+    /// One task by note and position.
+    #[must_use]
+    pub fn task(&self, path: &VaultPath, position: usize) -> Option<TaskRef<'_>> {
+        let e = self.files.get(path)?;
+        e.tasks
+            .get(position)
+            .map(|t| TaskRef::new(self, e, position, t))
+    }
+
+    /// The task with this `@id` (the first in path order if two share it).
+    #[must_use]
+    pub fn task_by_id(&self, id: &TaskId) -> Option<TaskRef<'_>> {
+        let (p, i) = self.derived.task_ids.get(id)?.first()?;
+        self.task(p, *i)
+    }
+
+    /// For each name in `keys`, how many open tasks `project:<name>` matches (R-3.2.11: a task
+    /// counts for its project and every ancestor; a name matches a project's key or title,
+    /// ignoring case), in one pass over the tasks instead of one query per project.
+    #[must_use]
+    pub fn open_task_counts(&self, keys: &[&str]) -> Vec<usize> {
+        let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, k) in keys.iter().enumerate() {
+            by_name.entry(fold(k)).or_default().push(i);
+        }
+        let mut counts = vec![0; keys.len()];
+        let mut hit = BTreeSet::new();
+        for t in self.tasks().filter(|t| t.status() == TaskStatus::Open) {
+            hit.clear();
+            for p in t.projects() {
+                for name in [p.key, p.title] {
+                    hit.extend(by_name.get(&fold(name)).into_iter().flatten().copied());
+                }
+            }
+            for &i in &hit {
+                counts[i] += 1;
+            }
+        }
+        counts
+    }
+
+    /// The tasks matching `query`, sorted and grouped by its `sort:` and `group:` lines
+    /// (R-3.2.25). `me` is the caller's handle for `assign:me`; `zone` is the viewer's, whose
+    /// days timed values fall on (R-3.2.5).
+    #[must_use]
+    pub fn query(&self, query: &ResolvedQuery, me: &str, zone: &TimeZone) -> Vec<TaskHit> {
+        let by_title = query.sort.contains(&SortKey::Title);
+        let by_project = query.sort.contains(&SortKey::Project);
+        // Each row's sort and group keys are computed once, not in every comparison, and each
+        // project's folded title once per query.
+        let mut project_titles: HashMap<&VaultPath, String> = HashMap::new();
+        let need_project = by_project || query.group == Some(Group::Project);
+        let mut rows: Vec<(
+            TaskRef<'_>,
+            Option<GroupKey>,
+            Option<VaultPath>,
+            OrderKeys<'_>,
+        )> = self
+            .tasks()
+            .map(|t| t.in_zone(zone))
+            .filter(|t| query.matches(t, me))
+            .map(|t| {
+                let project = if need_project {
+                    self.task_project(&t.entry.path, t.position)
+                } else {
+                    None
+                };
+                let project_title = project.map(|p| {
+                    project_titles
+                        .entry(&p.note)
+                        .or_insert_with(|| fold(&p.title))
+                        .clone()
+                });
+                let completed = t.completed();
+                let (group, order) = match query.group {
+                    Some(Group::Project) => (
+                        Some(GroupKey::Project(project.map(|p| p.note.clone()))),
+                        Some(GroupOrder::Project(project.map(|p| p.key.as_str()))),
+                    ),
+                    Some(Group::Due) => {
+                        (Some(GroupKey::Due(t.due())), Some(GroupOrder::Due(t.due())))
+                    }
+                    Some(Group::Done) => (
+                        Some(GroupKey::Done(completed)),
+                        Some(GroupOrder::Done(completed)),
+                    ),
+                    Some(Group::None) | None => (None, None),
+                };
+                let keys = OrderKeys {
+                    group: order,
+                    due: t.due(),
+                    start: t.start(),
+                    done: t.done(),
+                    completed,
+                    priority: t.task.priority,
+                    title: if by_title {
+                        fold(&t.task.title)
+                    } else {
+                        String::new()
+                    },
+                    path: &t.entry.path,
+                    project_title,
+                };
+                (t, group, project.map(|p| p.note.clone()), keys)
+            })
+            .collect();
+        // The path and position make the order total, so an unstable sort gives the same order.
+        rows.sort_unstable_by(|(a, _, _, ka), (b, _, _, kb)| {
+            order::compare(&query.sort, ka, kb)
+                .then_with(|| a.entry.path.cmp(&b.entry.path))
+                .then_with(|| a.position.cmp(&b.position))
+        });
+        rows.into_iter()
+            .map(|(t, g, project, _)| {
+                if need_project {
+                    t.hit_in(g, project)
+                } else {
+                    t.hit(g)
+                }
+            })
+            .collect()
+    }
+
+    /// The tasks of one note, in document order, whatever their status.
+    #[must_use]
+    pub fn tasks_in_note(&self, path: &VaultPath) -> Vec<TaskHit> {
+        self.files.get(path).map_or_else(Vec::new, |e| {
+            e.tasks
+                .iter()
+                .enumerate()
+                .map(|(i, t)| TaskRef::new(self, e, i, t).hit(None))
+                .collect()
+        })
+    }
+
+    /// Open tasks due from `from` to `to`, both included, sorted by due date (R-3.2.26).
+    #[must_use]
+    pub fn agenda(&self, from: Date, to: Date, me: &str, zone: &TimeZone) -> Vec<TaskHit> {
+        let due = |op, d| {
+            Expr::Term(Term::Date {
+                field: DateField::Due,
+                spec: DateSpec::Compare {
+                    op,
+                    anchor: DateAnchor::Date(d),
+                },
+            })
+        };
+        let q = Query {
+            filter: Some(Expr::And(vec![
+                due(Comparison::Ge, from),
+                due(Comparison::Le, to),
+            ])),
+            sort: vec![SortKey::Due, SortKey::Priority],
+            group: None,
+        };
+        self.query(
+            &q.resolve_dates(from, jiff::civil::Weekday::Monday),
+            me,
+            zone,
+        )
+    }
+
+    /// The Inbox (06): open tasks with no project and no `@start` after `today` (R-3.2.26).
+    #[must_use]
+    pub fn inbox(&self, today: Date, me: &str, zone: &TimeZone) -> Vec<TaskHit> {
+        let q = Query::inbox().resolve_dates(today, jiff::civil::Weekday::Monday);
+        self.query(&q, me, zone)
+    }
+
+    /// The resolved projects (R-3.1.36).
+    #[must_use]
+    pub fn projects_resolved(&self) -> &crate::project::Projects {
+        &self.projects
+    }
+
+    /// Every project note, in path order.
+    #[must_use]
+    pub fn projects(&self) -> Vec<ProjectInfo> {
+        self.projects
+            .list
+            .iter()
+            .map(|p| ProjectInfo {
+                path: p.note.clone(),
+                title: p.title.clone(),
+                key: p.key.as_str().to_owned(),
+                status: p.status.clone(),
+                folder: p.folder.clone(),
+                has_index: p.has_index,
+                parent: self.parent_project(p).map(|q| q.note.clone()),
+            })
+            .collect()
+    }
+
+    /// The notes under the views folder, with their `query` blocks parsed (R-3.2.26).
+    #[must_use]
+    pub fn views(&self) -> Vec<ViewInfo> {
+        let prefix = format!("{}/", self.config.views_dir.trim_end_matches('/'));
+        self.files
+            .values()
+            .filter(|e| e.path.as_str().starts_with(&prefix))
+            .map(|e| ViewInfo {
+                path: e.path.clone(),
+                title: e.title.clone(),
+                queries: e
+                    .queries
+                    .iter()
+                    .map(|(line, text)| ViewQuery {
+                        line: *line,
+                        text: text.clone(),
+                        parsed: parse(text),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// A note's summary.
+    #[must_use]
+    pub fn note(&self, path: &VaultPath) -> Option<NoteInfo> {
+        self.files.get(path).map(|e| NoteInfo {
+            path: e.path.clone(),
+            title: e.title.clone(),
+            id: e.id.clone(),
+            note_type: e.note_type.clone(),
+            tags: e.tags.clone(),
+            tasks: e.tasks.len(),
+        })
+    }
+
+    /// Every note's summary, in path order.
+    #[must_use]
+    pub fn notes(&self) -> Vec<NoteInfo> {
+        self.files.keys().filter_map(|p| self.note(p)).collect()
+    }
+
+    /// A note's text as indexed.
+    #[must_use]
+    pub fn source(&self, path: &VaultPath) -> Option<&str> {
+        self.files.get(path).map(|e| e.source.as_str())
+    }
+
+    /// Headings whose words start with every word of `text` (as [`Index::search`] matches),
+    /// in path and line order (R-3.2.24).
+    #[must_use]
+    pub fn search_headings(&self, text: &str) -> Vec<HeadingHit> {
+        let wanted = words(text);
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for e in self.files.values() {
+            for (line, heading) in &e.headings {
+                let have = words(heading);
+                if wanted
+                    .iter()
+                    .all(|w| have.iter().any(|h| h.starts_with(w.as_str())))
+                {
+                    out.push(HeadingHit {
+                        path: e.path.clone(),
+                        note_title: e.title.clone(),
+                        line: *line,
+                        text: heading.clone(),
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Every note carrying `tag` or a tag nested under it, case-insensitively, in path order.
+    #[must_use]
+    pub fn notes_tagged(&self, tag: &str) -> Vec<VaultPath> {
+        let q = fold(tag);
+        self.files
+            .values()
+            .filter(|e| {
+                e.tags
+                    .iter()
+                    .any(|t| crate::model::fold::nested_within(&fold(t), &q))
+            })
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    /// Full-text search (R-3.2.24): every word of `text` must start a word of the document.
+    /// Results are in path order, each note before its tasks.
+    #[must_use]
+    pub fn search(&self, text: &str, kind: SearchKind) -> Vec<SearchHit> {
+        let mut result: Option<BTreeSet<&Doc>> = None;
+        for word in words(text) {
+            let docs: BTreeSet<&Doc> = self
+                .derived
+                .terms
+                .range::<str, _>((
+                    std::ops::Bound::Included(word.as_str()),
+                    std::ops::Bound::Unbounded,
+                ))
+                .take_while(|(term, _)| term.starts_with(&word))
+                .flat_map(|(_, docs)| docs.iter())
+                .collect();
+            result = Some(match result {
+                None => docs,
+                Some(prev) => prev.intersection(&docs).copied().collect(),
+            });
+        }
+        result
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, task)| match kind {
+                SearchKind::Notes => task.is_none(),
+                SearchKind::Tasks => task.is_some(),
+                SearchKind::All => true,
+            })
+            .filter_map(|(path, task)| {
+                let e = self.files.get(path)?;
+                let title = match task {
+                    Some(i) => e.tasks.get(*i)?.title.clone(),
+                    None => e.title.clone(),
+                };
+                Some(SearchHit {
+                    path: path.clone(),
+                    task: *task,
+                    title,
+                })
+            })
+            .collect()
+    }
+}

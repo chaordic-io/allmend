@@ -10,7 +10,7 @@ One filter language is used by saved views, the search bar, the CLI and MCP.
 | Term | Matches |
 |------|---------|
 | `is:open` / `is:done` / `is:cancelled` | status (default for task views: `is:open`) |
-| `due:today` / `due:overdue` / `due:tomorrow` / `due:none` | due date buckets |
+| `due:today` / `due:overdue` / `due:tomorrow` / `due:none` | due date buckets (a time in UTC counts on its day in the viewer's zone, SPEC R-3.2.5) |
 | `due:<=2026-12-01`, `due:>=today`, `due:next7d`, `due:this-week` | ranges |
 | `start:<=today` | actionable (the default for Today, Upcoming and Inbox) |
 | `done:last7d` | completed in the last 7 days |
@@ -26,7 +26,10 @@ One filter language is used by saved views, the search bar, the CLI and MCP.
 | `has:due`, `has:remind`, `has:every` | the token is present |
 | `field:est>1h` | custom or built-in fields |
 
-Sorting and grouping are separate parameters (`sort: due, p`; `group: project | due | none`).
+Sorting and grouping are separate parameters (`sort: due, p`; `group: project | due | done | none`).
+`sort: completed` orders by completion date (`@done`, else `@cancelled`), newest first; `group: done`
+groups by completion day, newest first. The app's "Done" choice on a list uses both (SPEC R-3.2.25,
+R-3.10.18).
 
 ## Saved views are markdown files
 
@@ -47,4 +50,6 @@ group: project
   box in one updates the source line in the task's own file.
 - Notes under `views/` (configurable) appear in the sidebar as views.
 - Built-in views (Inbox, Today, Upcoming) are defaults that can be overridden by
-  creating a file with the same name.
+  creating a file with the same name. Upcoming lists every open task with a due date, overdue
+  ones first, grouped by day; `vault init` also writes a "By project" view of every open task,
+  grouped by project (R-3.3.3).

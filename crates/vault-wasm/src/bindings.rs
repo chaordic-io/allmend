@@ -1,0 +1,749 @@
+//! The `wasm-bindgen` exports (R-3.12.1 to R-3.12.5). Every request is a synchronous call on the
+//! in-memory session; `flush` and `refresh` are the only asynchronous calls, and the only ones
+//! that touch the browser storage. Values cross as JSON-compatible JavaScript values in the
+//! serde shapes of [`crate::api`]; errors are `{ code, message }` objects.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
+use js_sys::{Function, Promise, Uint8Array};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::future_to_promise;
+
+use vault_core::model::Span;
+use vault_core::paths::VaultPath;
+use vault_core::vault::{Clock, Fs, OsIdGen, VaultConfig, VaultEnv};
+
+use vault_core::history::Actor;
+use vault_core::index::LinkRef;
+use vault_core::session::api::{
+    CaptureRequest, ChangeEntry, HistoryFilter, NoteIntent, Op, SearchKind, StatusChoice,
+    TaskAddress, TaskQuery, TaskQueryResult,
+};
+use vault_core::session::{ApiError, Session, merge};
+
+use crate::mirror::{Flush, FlushReport, MirrorFs, Pending, RefreshReport, Verdict};
+
+/// Every write the web client makes is the app's (R-3.12.5).
+const APP: Actor = Actor::App;
+
+#[wasm_bindgen(typescript_custom_section)]
+const STORAGE_TS: &'static str = r#"
+/** The browser storage a vault lives in: see js/storage.ts (`VaultStorage`). */
+export interface VaultStorageLike {
+  list(): Promise<{ path: string; size: number; modified: number }[]>;
+  read(path: string): Promise<Uint8Array | null>;
+  write(path: string, data: Uint8Array): Promise<void>;
+  append(path: string, data: Uint8Array): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  remove(path: string): Promise<void>;
+  acquire(): Promise<() => Promise<void> | void>;
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
+const REPORTS_TS: &'static str = crate::mirror::REPORTS_TS;
+
+#[wasm_bindgen]
+extern "C" {
+    /// The JavaScript storage adapter (`VaultStorage` in `js/storage.ts`).
+    #[wasm_bindgen(typescript_type = "VaultStorageLike")]
+    pub type JsStorage;
+
+    #[wasm_bindgen(method, catch)]
+    async fn list(this: &JsStorage) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn read(this: &JsStorage, path: &str) -> Result<JsValue, JsValue>;
+    // `data` is a JS-owned copy: a `&[u8]` would reach JS as a view into this module's memory,
+    // which Rust may reuse or grow while the storage awaits, so the storage could write other
+    // bytes than these (WebKit wrote memory garbage into notes).
+    #[wasm_bindgen(method, catch)]
+    async fn write(this: &JsStorage, path: &str, data: Uint8Array) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn append(this: &JsStorage, path: &str, data: Uint8Array) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn rename(this: &JsStorage, from: &str, to: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn remove(this: &JsStorage, path: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn acquire(this: &JsStorage) -> Result<JsValue, JsValue>;
+}
+
+/// The browser's clock.
+struct WebClock;
+
+impl Clock for WebClock {
+    fn now(&self) -> Timestamp {
+        #[allow(clippy::cast_possible_truncation)] // milliseconds since 1970 fit an i64
+        let ms = js_sys::Date::now() as i64;
+        Timestamp::from_millisecond(ms).unwrap_or(Timestamp::UNIX_EPOCH)
+    }
+}
+
+/// The browser's time zone (R-3.6.32): its IANA name from `Intl`, else the fixed offset the
+/// browser reports for now ([`crate::zone::zone_from`]).
+fn browser_zone(now: &js_sys::Date) -> TimeZone {
+    let format = js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new());
+    let name = js_sys::Reflect::get(&format.resolved_options(), &JsValue::from_str("timeZone"))
+        .ok()
+        .and_then(|v| v.as_string());
+    crate::zone::zone_from(name.as_deref(), now.get_timezone_offset())
+}
+
+/// The viewer's current moment in the browser's zone (R-3.2.5, R-3.1.62).
+fn local_now() -> ZonedDateTime {
+    let d = js_sys::Date::new_0();
+    #[allow(clippy::cast_possible_truncation)] // milliseconds since 1970 fit an i64
+    let ms = d.get_time() as i64;
+    Timestamp::from_millisecond(ms)
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(browser_zone(&d))
+}
+
+fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
+    value
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|e| err(&ApiError::internal(e.to_string())))
+}
+
+fn from_js<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
+    serde_wasm_bindgen::from_value(value).map_err(|e| err(&ApiError::invalid(e.to_string())))
+}
+
+fn err(e: &ApiError) -> JsValue {
+    e.serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .unwrap_or_else(|_| JsValue::from_str(&e.to_string()))
+}
+
+fn js_err(e: &JsValue) -> JsValue {
+    let message = e
+        .dyn_ref::<js_sys::Error>()
+        .map(|x| String::from(x.message()))
+        .or_else(|| e.as_string())
+        .unwrap_or_else(|| "storage error".to_owned());
+    err(&ApiError::io(message))
+}
+
+fn path(s: &str) -> Result<VaultPath, JsValue> {
+    VaultPath::new(s).map_err(|e| err(&ApiError::invalid(e.to_string())))
+}
+
+fn bytes(v: &JsValue) -> Option<Vec<u8>> {
+    v.dyn_ref::<Uint8Array>().map(Uint8Array::to_vec)
+}
+
+#[derive(serde::Deserialize)]
+struct Stat {
+    path: String,
+    size: f64,
+    modified: f64,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct OpenOptions {
+    /// Create the vault with this name and timezone if the storage holds none.
+    init: Option<InitOptions>,
+}
+
+#[derive(serde::Deserialize)]
+struct InitOptions {
+    name: String,
+    timezone: String,
+}
+
+struct State {
+    mirror: Arc<MirrorFs>,
+    session: RefCell<Session>,
+    storage: JsStorage,
+    stats: RefCell<BTreeMap<String, (f64, f64)>>,
+    /// Local files this tab appended to (history's log), with their size right after: a refresh
+    /// that finds that size knows only this tab wrote them and need not read them again.
+    appended: RefCell<BTreeMap<String, f64>>,
+    busy: Cell<bool>,
+}
+
+/// An open vault in the browser.
+#[wasm_bindgen]
+pub struct WebVault {
+    state: Rc<State>,
+}
+
+/// How many files a vault's open reads at once.
+const LOAD_BATCH: usize = 64;
+
+async fn load(
+    storage: &JsStorage,
+) -> Result<(Vec<(VaultPath, Vec<u8>)>, BTreeMap<String, (f64, f64)>), JsValue> {
+    let listed: Vec<Stat> = from_js(storage.list().await.map_err(|e| js_err(&e))?)?;
+    let listed: Vec<(VaultPath, Stat)> = listed
+        .into_iter()
+        .filter_map(|s| Some((VaultPath::new(&s.path).ok()?, s)))
+        .collect();
+    let mut files = Vec::new();
+    let mut stats = BTreeMap::new();
+    // Read in batches, not one file after another: the browser storage's calls are slow one by
+    // one, and opening a vault of 10,000 notes must stay within the open budget (R-3.2.28).
+    for batch in listed.chunks(LOAD_BATCH) {
+        let reads = batch.iter().map(|(_, s)| storage.read(&s.path));
+        let read = futures_util::future::join_all(reads).await;
+        for ((p, s), data) in batch.iter().zip(read) {
+            if let Some(data) = bytes(&data.map_err(|e| js_err(&e))?) {
+                files.push((p.clone(), data));
+                stats.insert(s.path.clone(), (s.size, s.modified));
+            }
+        }
+    }
+    Ok((files, stats))
+}
+
+/// One vault's answer to `mergeTaskResults`.
+#[derive(serde::Deserialize)]
+struct VaultTaskResult {
+    vault: String,
+    result: TaskQueryResult,
+}
+
+/// `mergeTaskResults`: every open vault's `{ vault, result }` for one query, in the order the
+/// vaults were opened, as one (`vault_core::session::merge`, the rule the desktop shell uses
+/// too).
+#[wasm_bindgen(js_name = mergeTaskResults)]
+pub fn merge_task_results(results: JsValue) -> Result<JsValue, JsValue> {
+    let results: Vec<VaultTaskResult> = from_js(results)?;
+    to_js(
+        &merge::task_results(results.into_iter().map(|r| (r.vault, Ok(r.result))))
+            .map_err(|e| err(&e))?,
+    )
+}
+
+/// `mergeAssignees`: every open vault's assignee handles, sorted, each once.
+#[wasm_bindgen(js_name = mergeAssignees)]
+pub fn merge_assignees(lists: JsValue) -> Result<JsValue, JsValue> {
+    let lists: Vec<Vec<String>> = from_js(lists)?;
+    to_js(&merge::assignees(lists))
+}
+
+/// `mergeHistory`: every open vault's Changes feed, newest first by time, at most `limit`.
+#[wasm_bindgen(js_name = mergeHistory)]
+pub fn merge_history(lists: JsValue, limit: Option<u32>) -> Result<JsValue, JsValue> {
+    let lists: Vec<Vec<ChangeEntry>> = from_js(lists)?;
+    let limit = limit.map(|l| usize::try_from(l).unwrap_or(usize::MAX));
+    to_js(&merge::history(lists, limit))
+}
+
+/// Opens the vault kept in `storage` (a `VaultStorage`), loading every file into memory.
+/// `options.init = { name, timezone }` creates a vault when the storage holds none.
+/// `id` is how the app names the vault. Resolves to a `WebVault`.
+#[wasm_bindgen(js_name = openVault)]
+pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
+    future_to_promise(async move {
+        let options: OpenOptions = if options.is_undefined() || options.is_null() {
+            OpenOptions::default()
+        } else {
+            from_js(options)?
+        };
+        let (files, stats) = load(&storage).await?;
+        let fs = Arc::new(MirrorFs::load(files).map_err(|e| err(&e.into()))?);
+        let env = || -> Result<VaultEnv, JsValue> {
+            let id_gen = OsIdGen::new().map_err(|e| err(&ApiError::internal(e.to_string())))?;
+            Ok(VaultEnv {
+                clock: Arc::new(WebClock),
+                id_gen: Box::new(id_gen),
+            })
+        };
+        let session = match Session::open(&id, fs.clone(), env()?) {
+            Ok(s) => s,
+            Err(e) if e.code == "notFound" => match options.init {
+                Some(init) => {
+                    let config = VaultConfig::new(init.name, init.timezone);
+                    Session::init(&id, fs.clone(), config, &APP, env()?).map_err(|e| err(&e))?
+                }
+                None => return Err(err(&e)),
+            },
+            Err(e) => return Err(err(&e)),
+        };
+        let session = session.with_now(Box::new(local_now));
+        let vault = WebVault {
+            state: Rc::new(State {
+                mirror: fs,
+                session: RefCell::new(session),
+                storage,
+                stats: RefCell::new(stats),
+                appended: RefCell::new(BTreeMap::new()),
+                busy: Cell::new(false),
+            }),
+        };
+        Ok(JsValue::from(vault))
+    })
+}
+
+macro_rules! read_session {
+    ($self:ident, |$s:ident| $body:expr) => {{
+        let $s = $self
+            .state
+            .session
+            .try_borrow()
+            .map_err(|_| err(&ApiError::unavailable("busy")))?;
+        $body
+    }};
+}
+
+macro_rules! write_session {
+    ($self:ident, |$s:ident| $body:expr) => {{
+        let mut $s = $self
+            .state
+            .session
+            .try_borrow_mut()
+            .map_err(|_| err(&ApiError::unavailable("busy")))?;
+        $body
+    }};
+}
+
+#[wasm_bindgen]
+impl WebVault {
+    /// The vault's summary (`VaultSummary`).
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.summary()))
+    }
+
+    /// `queryTasks`: a `TaskQuery` and the status choice (`"open"`, `"done"`, `"all"`, or
+    /// `null`/`undefined` for what the query asks for, R-3.10.18) to a `TaskQueryResult`.
+    #[wasm_bindgen(js_name = queryTasks)]
+    pub fn query_tasks(&self, query: JsValue, status: Option<JsValue>) -> Result<JsValue, JsValue> {
+        let q: TaskQuery = from_js(query)?;
+        let status: Option<StatusChoice> = match status {
+            Some(v) if !v.is_null() && !v.is_undefined() => Some(from_js(v)?),
+            _ => None,
+        };
+        read_session!(self, |s| to_js(
+            &s.query_tasks_with(&q, status).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `listFolders`: the notes tree (R-3.10.14), or one folder's subtree with `root`.
+    #[wasm_bindgen(js_name = listFolders)]
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
+    pub fn list_folders(&self, root: Option<String>) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(
+            &s.list_folders(root.as_deref()).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `getTask`: a `TaskRef` to a `TaskDetail`.
+    #[wasm_bindgen(js_name = getTask)]
+    pub fn get_task(&self, task: JsValue) -> Result<JsValue, JsValue> {
+        let t: TaskAddress = from_js(task)?;
+        read_session!(self, |s| to_js(&s.get_task(&t).map_err(|e| err(&e))?))
+    }
+
+    /// `listProjects`.
+    #[wasm_bindgen(js_name = listProjects)]
+    pub fn list_projects(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.list_projects()))
+    }
+
+    /// `listNotes`.
+    #[wasm_bindgen(js_name = listNotes)]
+    pub fn list_notes(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.list_notes()))
+    }
+
+    /// `listViews`.
+    #[wasm_bindgen(js_name = listViews)]
+    pub fn list_views(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.list_views()))
+    }
+
+    /// `listAssignees`.
+    #[wasm_bindgen(js_name = listAssignees)]
+    pub fn list_assignees(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.list_assignees()))
+    }
+
+    /// `readNote`: a note's text, hash and `ParsedNote`.
+    #[wasm_bindgen(js_name = readNote)]
+    pub fn read_note(&self, note: &str) -> Result<JsValue, JsValue> {
+        let p = path(note)?;
+        read_session!(self, |s| to_js(&s.read_note(&p).map_err(|e| err(&e))?))
+    }
+
+    /// `backlinks` of a note.
+    pub fn backlinks(&self, note: &str) -> Result<JsValue, JsValue> {
+        let p = path(note)?;
+        read_session!(self, |s| to_js(&s.backlinks(&p)))
+    }
+
+    /// `resolveLink`: what a link (`{kind, syntax, target}`) written in the note `from` points
+    /// at (R-3.2.22), `{note: path}`, `{task: [path, index]}`, `{file: path}` (a file that is not
+    /// a note, R-3.1.59) or `null`.
+    #[wasm_bindgen(js_name = resolveLink)]
+    pub fn resolve_link(&self, from: &str, link: JsValue) -> Result<JsValue, JsValue> {
+        let p = path(from)?;
+        let l: LinkRef = from_js(link)?;
+        read_session!(self, |s| to_js(&s.resolve_link(&p, &l)))
+    }
+
+    /// `addAttachment`: copies a file into the attachments folder (R-3.10.10) and returns
+    /// `{path, link}`; the note is not changed (the editor inserts `link`). Writes to memory;
+    /// call `flush` afterwards.
+    #[wasm_bindgen(js_name = addAttachment)]
+    pub fn add_attachment(
+        &self,
+        note: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<JsValue, JsValue> {
+        let p = path(note)?;
+        write_session!(self, |s| to_js(
+            &s.add_attachment(&p, file_name, bytes, &APP)
+                .map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `readFile`: the bytes of a vault file that is not a note (R-3.10.11), as a `Uint8Array`.
+    #[wasm_bindgen(js_name = readFile)]
+    pub fn read_file(&self, file: &str) -> Result<Vec<u8>, JsValue> {
+        let p = path(file)?;
+        read_session!(self, |s| s.read_file(&p).map_err(|e| err(&e)))
+    }
+
+    /// `listAttachments`: the files that are not notes, with `{path, size, linkedFrom}`
+    /// (R-3.10.11); with `note` (a path, or `null`/`undefined` for all), only those it links to.
+    #[wasm_bindgen(js_name = listAttachments)]
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
+    pub fn list_attachments(&self, note: Option<String>) -> Result<JsValue, JsValue> {
+        let p = note.as_deref().map(path).transpose()?;
+        read_session!(self, |s| to_js(
+            &s.list_attachments(p.as_ref()).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `search`: `kinds` is a list of `notes`, `headings`, `tasks`.
+    pub fn search(&self, text: &str, kinds: JsValue) -> Result<JsValue, JsValue> {
+        let k: Vec<SearchKind> = from_js(kinds)?;
+        read_session!(self, |s| to_js(&s.search(text, &k)))
+    }
+
+    /// `history`: a `HistoryFilter` to `ChangeEntry`s, newest first.
+    pub fn history(&self, filter: JsValue) -> Result<JsValue, JsValue> {
+        let f: HistoryFilter = if filter.is_undefined() {
+            HistoryFilter::default()
+        } else {
+            from_js(filter)?
+        };
+        read_session!(self, |s| to_js(&s.history(&f).map_err(|e| err(&e))?))
+    }
+
+    /// `capturePreview`.
+    #[wasm_bindgen(js_name = capturePreview)]
+    pub fn capture_preview(
+        &self,
+        text: &str,
+        ignored: JsValue,
+        locale: &str,
+    ) -> Result<JsValue, JsValue> {
+        let ig: Vec<Span> = from_js(ignored)?;
+        read_session!(self, |s| to_js(
+            &s.capture_preview(text, &ig, locale).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `applyOps`: writes to memory; call `flush` to write them to the storage.
+    #[wasm_bindgen(js_name = applyOps)]
+    pub fn apply_ops(&self, ops: JsValue) -> Result<JsValue, JsValue> {
+        let list: Vec<Op> = from_js(ops)?;
+        write_session!(self, |s| to_js(
+            &s.apply_ops(&list, &APP).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `undo` of one change; call `flush` afterwards.
+    pub fn undo(&self, change: &str) -> Result<JsValue, JsValue> {
+        write_session!(self, |s| to_js(&s.undo(change, &APP).map_err(|e| err(&e))?))
+    }
+
+    /// `capture`; call `flush` afterwards.
+    pub fn capture(&self, request: JsValue) -> Result<JsValue, JsValue> {
+        let r: CaptureRequest = from_js(request)?;
+        write_session!(self, |s| to_js(&s.capture(&r, &APP).map_err(|e| err(&e))?))
+    }
+
+    /// The notes changed since the last completed flush, as `NoteIntent`s: store them durably
+    /// before calling `flush`, and pass them to `replay` after a reopen (R-3.12.6).
+    #[wasm_bindgen(js_name = walEntries, unchecked_return_type = "NoteIntent[]")]
+    pub fn wal_entries(&self) -> Result<JsValue, JsValue> {
+        to_js(&self.state.mirror.intents())
+    }
+
+    /// Replays write-ahead `NoteIntent`s left by a flush that did not complete (R-3.10.9); call
+    /// `flush` afterwards. Returns the notes written, with any merge conflict callouts.
+    pub fn replay(&self, intents: JsValue) -> Result<JsValue, JsValue> {
+        let list: Vec<NoteIntent> = from_js(intents)?;
+        write_session!(self, |s| {
+            let done = s.replay(&list, &APP).map_err(|e| err(&e.into()))?;
+            to_js(&done)
+        })
+    }
+
+    /// Whether changes wait to be flushed.
+    #[wasm_bindgen(js_name = hasPending)]
+    pub fn has_pending(&self) -> bool {
+        self.state.mirror.has_pending()
+    }
+
+    /// Writes the pending changes to the storage under its lock (R-3.12.2). Resolves to a
+    /// `FlushReport`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<FlushReport>")]
+    pub fn flush(&self) -> Promise {
+        let state = self.state.clone();
+        future_to_promise(async move {
+            let report = exclusive(&state, flush(&state)).await?;
+            to_js(&report)
+        })
+    }
+
+    /// Takes in changes made to the storage outside this tab (R-3.12.3). Resolves to a
+    /// `RefreshReport`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<RefreshReport>")]
+    pub fn refresh(&self) -> Promise {
+        let state = self.state.clone();
+        future_to_promise(async move {
+            let report = exclusive(&state, refresh(&state)).await?;
+            to_js(&report)
+        })
+    }
+}
+
+/// Runs `f` unless a flush or refresh is already running.
+async fn exclusive<T>(
+    state: &State,
+    f: impl Future<Output = Result<T, JsValue>>,
+) -> Result<T, JsValue> {
+    if state.busy.replace(true) {
+        return Err(err(&ApiError::unavailable("busy")));
+    }
+    let out = f.await;
+    state.busy.set(false);
+    out
+}
+
+async fn flush(state: &State) -> Result<FlushReport, JsValue> {
+    let mirror = state.mirror.clone();
+    let release: Function = state
+        .storage
+        .acquire()
+        .await
+        .map_err(|e| js_err(&e))?
+        .unchecked_into();
+    let outcome = flush_locked(state, &mirror).await;
+    let released = release
+        .call0(&JsValue::NULL)
+        .map(|p| p.dyn_into::<Promise>().ok());
+    if let Ok(Some(p)) = released {
+        wasm_bindgen_futures::JsFuture::from(p)
+            .await
+            .map_err(|e| js_err(&e))?;
+    }
+    outcome
+}
+
+async fn run_steps(
+    state: &State,
+    mirror: &MirrorFs,
+    flush: &mut Flush,
+    report: &mut FlushReport,
+) -> Result<(), JsValue> {
+    while let Some(step) = flush.next_step() {
+        let mut now = None;
+        if let Some(p) = &step.check {
+            now = bytes(
+                &state
+                    .storage
+                    .read(p.as_str())
+                    .await
+                    .map_err(|e| js_err(&e))?,
+            );
+        }
+        let mut target = None;
+        if let Some(t) = &step.check_target {
+            target = bytes(
+                &state
+                    .storage
+                    .read(t.as_str())
+                    .await
+                    .map_err(|e| js_err(&e))?,
+            );
+        }
+        match flush
+            .check(mirror, now.as_deref(), target.as_deref())
+            .map_err(|e| err(&e.into()))?
+        {
+            Verdict::Write => {}
+            Verdict::Conflict | Verdict::Skip => continue,
+        }
+        let s = &state.storage;
+        let written = match &step.change {
+            Pending::Write { path, data } => {
+                s.write(path.as_str(), Uint8Array::from(&data[..])).await
+            }
+            Pending::Append { path, data } => {
+                s.append(path.as_str(), Uint8Array::from(&data[..])).await
+            }
+            Pending::Rename { from, to } => s.rename(from.as_str(), to.as_str()).await,
+            Pending::Remove { path } => s.remove(path.as_str()).await,
+        };
+        written.map_err(|e| js_err(&e))?;
+        flush.done(mirror);
+        report.written += 1;
+        if let Pending::Append { path, .. } = &step.change
+            && let Ok(Some(all)) = mirror.read(path)
+        {
+            #[allow(clippy::cast_precision_loss)] // file sizes stay far below 2^52 bytes
+            let size = all.len() as f64;
+            state
+                .appended
+                .borrow_mut()
+                .insert(path.as_str().to_owned(), size);
+        }
+    }
+    Ok(())
+}
+
+async fn flush_locked(state: &State, mirror: &Arc<MirrorFs>) -> Result<FlushReport, JsValue> {
+    let mut report = FlushReport::default();
+    // A conflict adopts the stored note and records it in history, which journals more
+    // changes; those are flushed in the next round (bounded: they are history appends).
+    for _ in 0..3 {
+        if !mirror.has_pending() {
+            break;
+        }
+        let mut flush = mirror.begin_flush();
+        let ran = run_steps(state, mirror, &mut flush, &mut report).await;
+        // What the flush decided before any failure still stands: the conflicts it found were
+        // adopted into the mirror already, so the session and history must take them in, and
+        // the caller must hear of them (R-3.12.2), whether or not a later step failed.
+        let settled = settle(state, mirror, &flush, &mut report).await;
+        if let Err(e) = ran {
+            // The steps not done go back to the journal; the write-ahead copy still holds them.
+            mirror.requeue(flush);
+            return Err(with_conflicts(e, &report.conflicts));
+        }
+        settled.map_err(|e| with_conflicts(e, &report.conflicts))?;
+    }
+    Ok(report)
+}
+
+/// Takes the storage's version of the flush's follow-ups into the mirror and records its
+/// conflicts and follow-ups as outside changes, adding them to `report`.
+async fn settle(
+    state: &State,
+    mirror: &MirrorFs,
+    flush: &Flush,
+    report: &mut FlushReport,
+) -> Result<(), JsValue> {
+    for p in flush.follow_ups() {
+        let now = bytes(
+            &state
+                .storage
+                .read(p.as_str())
+                .await
+                .map_err(|e| js_err(&e))?,
+        );
+        mirror
+            .adopt(p, now.as_deref())
+            .map_err(|e| err(&e.into()))?;
+    }
+    let conflicts: Vec<VaultPath> = flush
+        .conflicts()
+        .iter()
+        .chain(flush.follow_ups())
+        .cloned()
+        .collect();
+    if !conflicts.is_empty() {
+        report.conflicts.extend(conflicts.iter().cloned());
+        state
+            .session
+            .try_borrow_mut()
+            .map_err(|_| err(&ApiError::unavailable("busy")))?
+            .external_changes(&conflicts, &Actor::External)
+            .map_err(|e| err(&e))?;
+    }
+    Ok(())
+}
+
+/// A flush's error with the conflicts it found before failing, as `conflicts` on the error
+/// object, so the client can report them (R-3.12.2, R-3.12.4).
+fn with_conflicts(e: JsValue, conflicts: &[VaultPath]) -> JsValue {
+    if !conflicts.is_empty() && e.is_object() {
+        let list: js_sys::Array = conflicts
+            .iter()
+            .map(|p| JsValue::from_str(p.as_str()))
+            .collect();
+        // Setting a property on a plain error object cannot fail.
+        let _ = js_sys::Reflect::set(&e, &JsValue::from_str("conflicts"), &list);
+    }
+    e
+}
+
+async fn refresh(state: &State) -> Result<RefreshReport, JsValue> {
+    let mirror = state.mirror.clone();
+    if mirror.has_pending() {
+        flush(state).await?;
+    }
+    let listed: Vec<Stat> = from_js(state.storage.list().await.map_err(|e| js_err(&e))?)?;
+    let mut changed = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for s in listed {
+        let Ok(p) = VaultPath::new(&s.path) else {
+            continue;
+        };
+        seen.insert(p.clone());
+        let known = state.stats.borrow().get(&s.path).copied();
+        if known == Some((s.size, s.modified)) {
+            continue;
+        }
+        // An append-only local file at the size this tab's own appends left it: unchanged by
+        // anyone else, so not read again (it grows with history, R-3.3.12).
+        let own_size = state.appended.borrow_mut().remove(&s.path);
+        if own_size == Some(s.size) {
+            state
+                .stats
+                .borrow_mut()
+                .insert(s.path, (s.size, s.modified));
+            continue;
+        }
+        let data = bytes(&state.storage.read(&s.path).await.map_err(|e| js_err(&e))?);
+        if mirror
+            .observe(&p, data.as_deref())
+            .map_err(|e| err(&e.into()))?
+        {
+            changed.push(p);
+        }
+        state
+            .stats
+            .borrow_mut()
+            .insert(s.path, (s.size, s.modified));
+    }
+    for p in mirror.stored_paths() {
+        if !seen.contains(&p) && mirror.observe(&p, None).map_err(|e| err(&e.into()))? {
+            state.stats.borrow_mut().remove(p.as_str());
+            changed.push(p);
+        }
+    }
+    if !changed.is_empty() {
+        state
+            .session
+            .try_borrow_mut()
+            .map_err(|_| err(&ApiError::unavailable("busy")))?
+            .external_changes(&changed, &Actor::External)
+            .map_err(|e| err(&e))?;
+        flush(state).await?;
+    }
+    changed.retain(|p| !vault_core::vault::is_local(p.as_str()));
+    Ok(RefreshReport { changed })
+}

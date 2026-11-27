@@ -1,0 +1,296 @@
+// The CoreApi for the web build: vault-core compiled to WASM (crates/vault-wasm, SPEC 3.12),
+// driven through its `VaultClient`, with the vault in a folder the user picked (Chromium-based
+// browsers) or in the browser's own storage (OPFS). The WASM module (several MB) loads only when a
+// vault opens. The UI never parses markdown; every call is the core's (E12).
+// The client and its write-ahead log are small and in the main bundle anyway (conflictsOf is used
+// up front); only the WASM glue and binary are loaded lazily.
+import { conflictsOf, VaultClient, type WebVaultLike as ClientVault } from "@vault-wasm/js/src/client";
+import { folderIdOf, openOpfs, type VaultStorage } from "@vault-wasm/js/src/storage";
+import { IdbWal } from "@vault-wasm/js/src/wal";
+import type { CoreApi } from "./api";
+import { CoreError, toCoreError } from "./errors";
+import type { CoreEvent, NotePath, VaultId, VaultScope, VaultSummary } from "./types";
+import { BROWSER_VAULT, rememberVault, rememberedVault, takeFolder } from "./webStorage";
+
+/** How often the web client takes in changes made outside this tab (R-3.12.2). */
+export const REFRESH_MS = 3000;
+
+/** What the web core needs from vault-wasm; the real module is imported lazily. */
+export interface WasmModule {
+  openVault(id: string, storage: unknown, options: unknown): Promise<WebVaultLike>;
+  openOpfs(id: string): Promise<unknown>;
+  /** The id a picked folder is known by on this device, kept in the folder (R-3.12.6). */
+  folderId(storage: unknown): Promise<string>;
+  /** A `VaultClient` whose write-ahead copy lives in IndexedDB under `walId` (R-3.12.6). */
+  createClient(vault: WebVaultLike, walId: string): ClientLike;
+  /** The core's rules for combining open vaults (vault_core::session::merge, as on desktop). */
+  merge: CoreMerge;
+}
+
+/** vault-wasm's `mergeTaskResults`, `mergeAssignees` and `mergeHistory`. */
+export interface CoreMerge {
+  /** Each open vault's answer with its id, in the order the vaults were opened. */
+  taskResults(results: readonly { readonly vault: VaultId; readonly result: unknown }[]): unknown;
+  assignees(lists: readonly (readonly string[])[]): string[];
+  history(lists: readonly (readonly unknown[])[], limit: number | undefined): unknown[];
+}
+
+/** The WebVault methods the adapter calls (crates/vault-wasm/pkg/vault_wasm.d.ts). */
+export interface WebVaultLike {
+  summary(): unknown;
+  /** `status`: the list's status toggle (R-3.6.45), or null for the query's own. */
+  queryTasks(query: unknown, status: string | null): unknown;
+  getTask(task: unknown): unknown;
+  listProjects(): unknown;
+  listNotes(): unknown;
+  listViews(): unknown;
+  listAssignees(): unknown;
+  readNote(note: string): unknown;
+  backlinks(note: string): unknown;
+  resolveLink(from: string, link: unknown): unknown;
+  addAttachment(note: string, fileName: string, bytes: Uint8Array): unknown;
+  readFile(path: string): unknown;
+  listAttachments(note: string | null): unknown;
+  search(text: string, kinds: unknown): unknown;
+  history(filter: unknown): unknown;
+  capturePreview(text: string, ignored: unknown, locale: string): unknown;
+  applyOps(ops: unknown): unknown;
+  undo(change: string): unknown;
+  capture(request: unknown): unknown;
+  listFolders(root: string | null): unknown;
+  flush(): Promise<unknown>;
+  refresh(): Promise<unknown>;
+  hasPending(): boolean;
+  walEntries(): unknown;
+  replay(intents: unknown): unknown;
+}
+
+/** vault-wasm/js `VaultClient`, as used here. */
+export interface ClientLike {
+  read<T>(f: (v: WebVaultLike) => T): Promise<T>;
+  write<T>(f: (v: WebVaultLike) => T): Promise<{ result: T; conflicts: readonly string[] }>;
+  refresh(): Promise<{ changed: string[] }>;
+  /** Replays a flush that didn't complete: the notes replayed, with any conflicts. */
+  recover(): Promise<unknown>;
+}
+
+async function loadModule(): Promise<WasmModule> {
+  const glue = await import("@vault-wasm/pkg/vault_wasm.js");
+  await glue.default();
+  return {
+    openVault: (id, store, options) => glue.openVault(id, store as never, options) as Promise<WebVaultLike>,
+    openOpfs: (id) => openOpfs(id),
+    folderId: (storage) => folderIdOf(storage as VaultStorage),
+    createClient: (vault, id) => new VaultClient(vault as unknown as ClientVault, new IdbWal(id)) as unknown as ClientLike,
+    merge: {
+      taskResults: (results) => glue.mergeTaskResults(results) as unknown,
+      assignees: (lists) => glue.mergeAssignees(lists) as string[],
+      history: (lists, limit) => glue.mergeHistory(lists, limit) as unknown[],
+    },
+  };
+}
+
+interface Open {
+  readonly summary: VaultSummary;
+  readonly client: ClientLike;
+  /** The write-ahead copy's key: what identifies the storage across picks and visits. */
+  readonly walId: string;
+}
+
+/** A new vault's timezone: UTC, as `vault init` writes it; what the app shows follows the device's zone (R-3.6.32). */
+const NEW_VAULT_TIMEZONE = "UTC";
+
+/** The device's time zone, as the browser has it now. */
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** What the web core is told besides how to load vault-wasm. */
+export interface WasmCoreOptions {
+  /** Gets every failure no caller sees (a refresh on the timer or on focus), so an internal one reaches the platform's error report (R-3.6.35). */
+  readonly report?: (error: unknown, operation: string) => void;
+  /** The device's time zone now (R-3.6.32). */
+  readonly zone?: () => string;
+}
+
+export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { report = () => undefined, zone: currentZone = deviceZone }: WasmCoreOptions = {}): CoreApi {
+  const open = new Map<string, Open>();
+  const listeners = new Set<(event: CoreEvent) => void>();
+  let module: Promise<WasmModule> | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const wasm = () => (module ??= load());
+  const emit = (event: CoreEvent) => {
+    for (const listener of listeners) listener(event);
+  };
+  const get = (vault: VaultId): Open => {
+    const found = open.get(vault);
+    if (found === undefined) throw new CoreError("notFound", `no open vault ${vault}`);
+    return found;
+  };
+  const scoped = (scope: VaultScope): Open[] => (scope.kind === "all" ? [...open.values()] : [get(scope.vault)]);
+  const call = async <T>(f: () => Promise<T>): Promise<T> => {
+    try {
+      return await f();
+    } catch (raw: unknown) {
+      throw toCoreError(raw);
+    }
+  };
+  const read = <T>(vault: Open, f: (v: WebVaultLike) => unknown) => vault.client.read((v) => f(v) as T);
+  const changed = (vault: Open, paths: readonly string[]) => {
+    if (paths.length > 0) emit({ kind: "vaultChanged", vault: vault.summary.id, paths: paths as NotePath[] });
+  };
+  const write = async <T>(vault: Open, f: (v: WebVaultLike) => unknown): Promise<T> => {
+    try {
+      const { result, conflicts } = await vault.client.write((v) => f(v) as T);
+      changed(vault, conflicts);
+      return result;
+    } catch (error) {
+      // A failed write (or its flush) can still have found notes changed outside the tab.
+      changed(vault, conflictsOf(error));
+      throw error;
+    }
+  };
+  const each = <T>(scope: VaultScope, f: (v: WebVaultLike) => unknown) => Promise.all(scoped(scope).map((vault) => read<T>(vault, f)));
+  const all = async <T>(scope: VaultScope, f: (v: WebVaultLike) => unknown) => (await each<readonly T[]>(scope, f)).flat();
+
+  // Changes made in another tab, or to the folder by another program, come in on a timer and
+  // when the window gets focus (R-3.12.2).
+  // Each vault on its own: one whose refresh fails (a folder whose permission lapsed) never
+  // keeps the others from taking in their changes. Every vault's failure goes to the report, so
+  // an internal one is not hidden behind an expected one of another vault (R-3.6.35).
+  // One refresh at a time: the client runs calls one after another, so a tick or focus that came
+  // while one is running would queue another refresh ahead of the user's writes. It joins the
+  // running one instead, and reports nothing of it twice.
+  let refreshing: Promise<void> | null = null;
+  const refreshAll = (): void => {
+    refreshing ??= refreshEach()
+      .then((failures) => {
+        for (const failure of failures) report(failure, "refresh");
+      })
+      .finally(() => {
+        refreshing = null;
+      });
+  };
+  const refreshEach = async (): Promise<unknown[]> => {
+    const outcomes = await Promise.allSettled(
+      [...open.values()].map(async (vault) => {
+        try {
+          changed(vault, (await vault.client.refresh()).changed);
+        } catch (error) {
+          changed(vault, conflictsOf(error));
+          throw error;
+        }
+      }),
+    );
+    return outcomes.flatMap((o) => (o.status === "rejected" ? [o.reason as unknown] : []));
+  };
+  // The device's zone is checked with every refresh: today and overdue are the core's, in the
+  // browser's zone at the time of asking, so a change means the lists are loaded again (R-3.6.32).
+  let zone = currentZone();
+  const checkZone = () => {
+    const now = currentZone();
+    if (now === zone) return;
+    zone = now;
+    emit({ kind: "timeZoneChanged" });
+  };
+  const tick = () => {
+    checkZone();
+    refreshAll();
+  };
+  const startRefresh = () => {
+    if (timer !== null) return;
+    timer = setInterval(tick, REFRESH_MS);
+    window.addEventListener("focus", tick);
+  };
+
+  const openStorage = async (key: string): Promise<VaultSummary> => {
+    const m = await wasm();
+    const folder = key === BROWSER_VAULT ? { name: "Vault", storage: await m.openOpfs(BROWSER_VAULT) } : takeFolder(key);
+    if (folder === undefined) throw new CoreError("notFound", `no picked folder ${key}`);
+    // The write-ahead copy is keyed by what identifies the storage across visits: the browser
+    // vault's fixed id, or the id kept in a picked folder, never the page's key for it, which
+    // another folder can get on the next visit (R-3.12.6, E13).
+    const walId = key === BROWSER_VAULT ? BROWSER_VAULT : `folder:${await m.folderId(folder.storage)}`;
+    // The same folder picked again is the vault already open: a second session over the same
+    // files would list every task twice and share one write-ahead copy (E13).
+    const already = [...open.values()].find((o) => o.walId === walId);
+    if (already !== undefined) return already.summary;
+    const vault = await m.openVault(key, folder.storage, { init: { name: folder.name, timezone: NEW_VAULT_TIMEZONE } });
+    const summary = vault.summary() as VaultSummary;
+    const client = m.createClient(vault, walId);
+    // A write the last visit didn't finish is replayed first; its notes count as changed.
+    const replayed = (await client.recover()) as readonly { path: string; conflicts: readonly unknown[] }[];
+    open.set(summary.id, { summary, client, walId });
+    if (replayed.length > 0) emit({ kind: "vaultChanged", vault: summary.id, paths: replayed.map((r) => r.path as NotePath) });
+    rememberVault(key);
+    startRefresh();
+    return summary;
+  };
+
+  return {
+    listVaults: () =>
+      call(async () => {
+        // The browser-storage vault opens by itself once it has been used.
+        if (open.size === 0 && rememberedVault() === BROWSER_VAULT) await openStorage(BROWSER_VAULT);
+        return [...open.values()].map((v) => v.summary);
+      }),
+    openVault: (folder) => call(() => openStorage(folder)),
+    closeVault: (vault) =>
+      call(() => {
+        get(vault);
+        open.delete(vault);
+        // Only closing the browser vault forgets it; closing a folder leaves it to reopen on the
+        // next visit (R-3.6.29).
+        if (vault === BROWSER_VAULT) rememberVault(null);
+        return Promise.resolve();
+      }),
+    // The web remembers no folder that can be out of reach (R-3.6.29): none is unavailable.
+    listUnavailableVaults: () => Promise.resolve([]),
+    retryVault: (folder) => Promise.reject(new CoreError("notFound", `${folder} is not a remembered folder`)),
+    forgetVault: (folder) => Promise.reject(new CoreError("notFound", `${folder} is not a remembered folder`)),
+    queryTasks: (scope, query, status) =>
+      call(async () => {
+        // With each vault's id, so a vault whose query fails is named beside the others' tasks (R-3.6.31).
+        const results = await Promise.all(scoped(scope).map(async (vault) => ({ vault: vault.summary.id, result: await read<unknown>(vault, (w) => w.queryTasks(query, status ?? null)) })));
+        return (await wasm()).merge.taskResults(results) as never;
+      }),
+    getTask: (task) => call(() => read(get(task.vault), (v) => v.getTask(task))),
+    listProjects: (scope) => call(() => all(scope, (v) => v.listProjects())),
+    listNotes: (scope) => call(() => all(scope, (v) => v.listNotes())),
+    listViews: (scope) => call(() => all(scope, (v) => v.listViews())),
+    listAssignees: (scope) => call(async () => (await wasm()).merge.assignees(await each<readonly string[]>(scope, (v) => v.listAssignees()))),
+    readNote: (vault, path) => call(() => read(get(vault), (v) => v.readNote(path))),
+    backlinks: (vault, path) => call(() => read(get(vault), (v) => v.backlinks(path))),
+    resolveLink: (vault, from, link) => call(() => read(get(vault), (v) => v.resolveLink(from, link))),
+    addAttachment: (vault, note, fileName, bytes) => call(() => write(get(vault), (v) => v.addAttachment(note, fileName, bytes))),
+    readFile: (vault, path) => call(() => read<Uint8Array>(get(vault), (v) => v.readFile(path))),
+    listAttachments: (vault, note) => call(() => read(get(vault), (v) => v.listAttachments(note ?? null))),
+    search: (scope, text, kinds) => call(() => all(scope, (v) => v.search(text, kinds))),
+    applyOps: (vault, ops) => call(() => write(get(vault), (v) => v.applyOps(ops))),
+    undo: (vault, change) => call(() => write(get(vault), (v) => v.undo(change))),
+    capturePreview: (text, ignored, locale, vault) =>
+      call(() => {
+        // The vault whose projects a `#Name` matches (R-3.7.15); else the first open one.
+        const first = vault === undefined ? open.values().next().value : get(vault);
+        if (first === undefined) throw new CoreError("unavailable", "no vault is open");
+        return read(first, (v) => v.capturePreview(text, ignored, locale));
+      }),
+    capture: (request) => call(() => write(get(request.vault), (v) => v.capture(request))),
+    listFolders: (vault, root) => call(() => read(get(vault), (v) => v.listFolders(root ?? null))),
+    history: (scope, filter) =>
+      call(async () => {
+        // Newest first by time, not by the text of `at` (R-3.10.7): the core's rule.
+        const lists = await each<readonly unknown[]>(scope, (v) => v.history(filter));
+        return (await wasm()).merge.history(lists, filter.limit ?? undefined) as never;
+      }),
+    acknowledge: () => Promise.reject(new CoreError("unavailable", "review mode is not in the core yet")),
+    // TODO(core-api): conflict callouts aren't listed by the core yet.
+    listConflicts: () => Promise.resolve([]),
+    syncStatus: () => Promise.resolve({ state: "local" }),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

@@ -1,0 +1,8 @@
+# discipline: append-only files, merged by keeping both sides
+.claude/review/ledger.jsonl merge=union
+.claude/review/history.jsonl merge=union
+.claude/review/trees.jsonl merge=union
+.agents/HISTORY.md merge=union
+docs/DECISIONS.md merge=union
+# Golden corpus: keep exact bytes (one file is CRLF on purpose)
+crates/vault-core/tests/format/golden/*.md -text

@@ -1,0 +1,629 @@
+//! What each command does (R-3.3.53 to R-3.3.60).
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use vault_core::format::ParsedNote;
+use vault_core::history::Actor;
+use vault_core::lint::{self, Severity};
+use vault_core::ops::NoteSet;
+use vault_core::ops::OpError;
+use vault_core::paths::VaultPath;
+use vault_core::session::api::Op;
+use vault_core::session::{ApiError, MAX_ATTACHMENT_BYTES, Session};
+use vault_core::vault::{NativeFs, UndoOutcome, Vault, VaultConfig, VaultEnv, VaultError};
+use vault_mcp::{McpServer, ToolError, VaultService};
+
+use crate::cli::{Args, Command, FolderCommand, HistoryCommand, NoteCommand, ProjectCommand};
+use crate::output;
+use crate::remote;
+
+/// A command that did not succeed: the message for stderr and the exit code.
+#[derive(Debug)]
+pub struct Failure {
+    /// What went wrong.
+    pub message: String,
+    /// The exit code (R-3.3.53).
+    pub exit: u8,
+}
+
+pub(crate) fn fail(exit: u8, message: impl Into<String>) -> Failure {
+    Failure {
+        message: message.into(),
+        exit,
+    }
+}
+
+impl From<ToolError> for Failure {
+    fn from(e: ToolError) -> Self {
+        let exit = match e.code {
+            "conflict" | "partial_write" => 4,
+            "vault_error" => 3,
+            _ => 1,
+        };
+        fail(exit, e.message)
+    }
+}
+
+impl From<std::io::Error> for Failure {
+    fn from(e: std::io::Error) -> Self {
+        fail(1, e.to_string())
+    }
+}
+
+/// A session error as the exit codes of R-3.3.53: a conflict that kept conflicting is 4, not
+/// found or invalid 1, and only a vault that cannot be read 3.
+fn api_failure(e: ApiError) -> Failure {
+    ToolError::from(e).into()
+}
+
+fn vault_failure(e: &VaultError) -> Failure {
+    fail(3, e.to_string())
+}
+
+/// The vault folder (R-3.3.54): `--vault`, else the nearest folder at or above the current one
+/// with a `.vault/` folder.
+pub(crate) fn find_root(given: Option<&Path>) -> Result<PathBuf, Failure> {
+    if let Some(p) = given {
+        return Ok(p.to_path_buf());
+    }
+    let cwd = std::env::current_dir()?;
+    cwd.ancestors()
+        .find(|d| d.join(".vault").is_dir())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            fail(
+                3,
+                "no vault here or in any folder above; pass --vault <path> or run `vault init`",
+            )
+        })
+}
+
+fn env() -> Result<VaultEnv, Failure> {
+    VaultEnv::system().map_err(|e| vault_failure(&e))
+}
+
+fn open_vault(given: Option<&Path>) -> Result<Vault, Failure> {
+    let root = find_root(given)?;
+    let vault =
+        Vault::open(Arc::new(NativeFs::new(root)), env()?).map_err(|e| vault_failure(&e))?;
+    warn_compaction(&vault);
+    Ok(vault)
+}
+
+/// The vault for a command: its times read and given in the system's zone (R-3.1.62).
+fn open(given: Option<&Path>) -> Result<VaultService, Failure> {
+    let vault = open_vault(given)?;
+    let name = vault.config().name.clone();
+    Ok(VaultService::from_session(
+        Session::from_vault(&name, vault).with_zone(jiff::tz::TimeZone::system()),
+    ))
+}
+
+/// Reports a history compaction that failed while the vault opened, which never stops the
+/// command (R-3.3.12, E9).
+pub(crate) fn warn_compaction(vault: &Vault) {
+    if let Some(e) = vault.compaction_error() {
+        tracing::warn!("history compaction failed, history was left as it was: {e}");
+    }
+}
+
+pub(crate) fn print(
+    out: &mut dyn Write,
+    json: bool,
+    value: &Value,
+    text: impl FnOnce(&Value) -> String,
+) -> Result<(), Failure> {
+    if json {
+        writeln!(
+            out,
+            "{}",
+            serde_json::to_string_pretty(value).unwrap_or_default()
+        )?;
+    } else {
+        write!(out, "{}", text(value))?;
+    }
+    Ok(())
+}
+
+/// Runs a command and returns its exit code.
+///
+/// # Errors
+/// A [`Failure`] with its message and exit code.
+pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
+    let json = args.json;
+    let given = args.vault.as_deref();
+    let mut tool = |name: &str, a: Value, text: fn(&Value) -> String| -> Result<u8, Failure> {
+        let v = open(given)?.call(name, a, &Actor::Cli, false)?;
+        print(out, json, &v, text)?;
+        Ok(0)
+    };
+    match args.command {
+        Command::Init {
+            path,
+            name,
+            timezone,
+        } => init(given, path, name, &timezone, json, out),
+        Command::Add { text, locale } => tool(
+            "capture",
+            json!({ "text": text.join(" "), "locale": locale }),
+            output::added,
+        ),
+        Command::Ls { query, sort, limit } => tool(
+            "query_tasks",
+            json!({ "query": query.join(" "), "sort": sort, "limit": limit }),
+            output::tasks,
+        ),
+        Command::Show { id } => tool("get_task", json!({ "id": id }), output::task),
+        Command::Done { id, date } => tool(
+            "complete_task",
+            json!({ "id": id, "date": date }),
+            output::done,
+        ),
+        Command::Edit {
+            id,
+            title,
+            due,
+            start,
+            p,
+            project,
+            set,
+            unset,
+        } => {
+            let fields = fields(
+                [
+                    ("due", due),
+                    ("start", start),
+                    ("p", p),
+                    ("project", project),
+                ],
+                set,
+                unset,
+            );
+            if fields.is_empty() && title.is_none() {
+                return Err(fail(2, NOTHING_TO_EDIT));
+            }
+            tool(
+                "update_task",
+                json!({ "id": id, "title": title, "fields": fields }),
+                output::updated,
+            )
+        }
+        Command::Search { text, kind } => tool(
+            "search",
+            json!({ "query": text.join(" "), "kind": kind }),
+            output::hits,
+        ),
+        Command::Lint { fix } => lint_cmd(given, fix, json, out),
+        Command::Attach {
+            file,
+            note,
+            heading,
+        } => attach(given, &file, &note, heading.as_deref(), json, out),
+        // The MCP tool's output, so `--json` is `attachments` as R-3.3.49 has it (R-3.3.68).
+        Command::Attachments { note } => tool(
+            "list_attachments",
+            json!({ "note": note }),
+            output::attachments,
+        ),
+        Command::Mcp { read_only } => mcp(given, read_only),
+        Command::Project {
+            command: ProjectCommand::New { title, key },
+        } => project_new(given, &title, key.as_deref(), json, out),
+        Command::Note {
+            command: NoteCommand::New { title, folder },
+        } => {
+            let op = Op::CreateNote {
+                folder,
+                name: title,
+            };
+            create(given, &op, json, out)
+        }
+        Command::Folder {
+            command: FolderCommand::New { path },
+        } => create(given, &Op::CreateFolder { path }, json, out),
+        command @ Command::History { .. } => history(command, given, json, out),
+        Command::Undo { change } => undo(given, &change, json, out),
+        command @ (Command::Login { .. }
+        | Command::Clone { .. }
+        | Command::Remote { .. }
+        | Command::Sync
+        | Command::Watch { .. }
+        | Command::Token { .. }) => remote::run(command, given, json, out),
+    }
+}
+
+/// `vault edit` with no change (R-3.3.57).
+const NOTHING_TO_EDIT: &str =
+    "nothing to change: give --title, --due, --start, --p, --project, --set or --unset";
+
+/// `vault mcp` (R-3.3.40): the MCP server on stdio.
+fn mcp(given: Option<&Path>, read_only: bool) -> Result<u8, Failure> {
+    // An agent's times are read in the vault's timezone, as on the server (R-3.1.62).
+    let s = VaultService::new(open_vault(given)?);
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime
+        .block_on(vault_mcp::serve_stdio(McpServer::new(s, read_only)))
+        .map_err(|e| fail(1, e.to_string()))?;
+    Ok(0)
+}
+
+/// The `fields` of `update_task` from `edit`'s options (R-3.3.57): named options and
+/// `--set key=value` set, `--set key` sets a flag, `--unset key` removes.
+fn fields(
+    named: [(&str, Option<String>); 4],
+    set: Vec<String>,
+    unset: Vec<String>,
+) -> serde_json::Map<String, Value> {
+    let mut fields = serde_json::Map::new();
+    for (k, v) in named {
+        if let Some(v) = v {
+            fields.insert(k.to_owned(), json!(v));
+        }
+    }
+    for s in set {
+        match s.split_once('=') {
+            Some((k, v)) => fields.insert(k.trim().to_owned(), json!(v)),
+            None => fields.insert(s.trim().to_owned(), json!(true)),
+        };
+    }
+    for k in unset {
+        fields.insert(k, Value::Null);
+    }
+    fields
+}
+
+fn init(
+    given: Option<&Path>,
+    path: Option<PathBuf>,
+    name: Option<String>,
+    timezone: &str,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let root = match (path, given) {
+        (Some(p), _) => p,
+        (None, Some(g)) => g.to_path_buf(),
+        (None, None) => std::env::current_dir()?,
+    };
+    std::fs::create_dir_all(&root)?;
+    let root = root.canonicalize()?;
+    let name = name.unwrap_or_else(|| {
+        root.file_name()
+            .map_or_else(|| "Vault".to_owned(), |n| n.to_string_lossy().into_owned())
+    });
+    if jiff::tz::TimeZone::get(timezone).is_err() {
+        return Err(fail(
+            1,
+            format!("`{timezone}` is not a known IANA timezone"),
+        ));
+    }
+    let config = VaultConfig::new(name.clone(), timezone);
+    Vault::init(Arc::new(NativeFs::new(&root)), config, &Actor::Cli, env()?).map_err(
+        |e| match e {
+            VaultError::AlreadyInitialised => fail(1, e.to_string()),
+            e => vault_failure(&e),
+        },
+    )?;
+    let v = json!({ "path": root.display().to_string(), "name": name });
+    print(out, json, &v, |v| {
+        format!(
+            "Initialised vault {} at {}\n",
+            v["name"].as_str().unwrap_or(""),
+            v["path"].as_str().unwrap_or("")
+        )
+    })?;
+    Ok(0)
+}
+
+fn lint_cmd(
+    given: Option<&Path>,
+    fix: bool,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let service = open(given)?;
+    let mut session = service.session();
+    let mut fixed = None;
+    if fix {
+        let now = session.now_zoned();
+        let mut v = VaultService::run_op(&mut session, &Actor::Cli, None, &|set, g| {
+            lint::fix(set, now.date(), now.time_zone(), g)
+        })?;
+        // R-3.1.56: single-note projects move into their own folders, links rewritten. A
+        // conflict that outlasted the retries exits 4, as other writes do (R-3.3.53).
+        let moved = session
+            .fix_project_notes(&Actor::Cli)
+            .map_err(api_failure)?;
+        // The old paths of moved files: a file is counted once under its new path.
+        let mut moved_from: Vec<String> = Vec::new();
+        if let Some(changes) = v["changes"].as_array_mut() {
+            // One file can take several changes (its `key:` set, then the move), so each
+            // change is listed with its own record's path and rev.
+            for id in &moved.changes {
+                let record = session
+                    .vault()
+                    .history()
+                    .get(id)
+                    .map_err(|e| vault_failure(&e.into()))?
+                    .ok_or_else(|| fail(3, format!("change {id} is not in history")))?;
+                moved_from.extend(record.from.as_ref().map(|f| f.as_str().to_owned()));
+                changes.push(json!({
+                    "path": record.path,
+                    "change": id.to_string(),
+                    "rev": record.after.as_ref().map(vault_core::vault::ContentHash::to_hex),
+                }));
+            }
+        }
+        if !json {
+            // Files, not changes: a file changed twice is counted once.
+            let files: std::collections::BTreeSet<&str> = v["changes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c["path"].as_str())
+                .filter(|p| !moved_from.iter().any(|f| f == p))
+                .collect();
+            writeln!(out, "Fixed {} file(s)", files.len())?;
+        }
+        fixed = Some(v);
+    }
+    let listing = session.listing().map_err(|e| fail(3, e.message))?;
+    let mut files: Vec<String> = listing
+        .files
+        .iter()
+        .map(|p| p.as_str().to_owned())
+        .collect();
+    files.extend(listing.skipped.iter().map(|k| k.path.clone()));
+    let notes: Vec<ParsedNote> = session.notes().cloned().collect();
+    let set = NoteSet::configured(
+        &notes,
+        session.config().inbox.clone(),
+        &session.config().projects,
+    );
+    let diagnostics = lint::lint_vault(&set, &files, &session.config().attachments);
+    let problems = diagnostics
+        .iter()
+        .filter(|d| d.severity != Severity::Info)
+        .count();
+    let mut v = json!({ "problems": problems, "diagnostics": diagnostics });
+    // R-3.3.59: with --fix, what was rewritten, with the change ids `vault undo` takes.
+    if let Some(fixed) = fixed {
+        v["fixed"] = fixed;
+    }
+    print(out, json, &v, output::diagnostics)?;
+    Ok(if problems > 0 { 5 } else { 0 })
+}
+
+fn note_arg(note: &str) -> Result<VaultPath, Failure> {
+    VaultPath::new(note).map_err(|e| fail(1, format!("`{note}` is not a vault path: {e}")))
+}
+
+/// `vault attach <file> --note <note>` (R-3.3.68): copies the file into the attachments folder
+/// (or finds the same bytes there) and appends its link to the note, as the actor `cli`.
+fn attach(
+    given: Option<&Path>,
+    file: &Path,
+    note: &str,
+    heading: Option<&str>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let note = note_arg(note)?;
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| fail(1, format!("`{}` names no file", file.display())))?;
+    let unreadable = |e: std::io::Error| fail(1, format!("cannot read `{}`: {e}", file.display()));
+    // Refused before reading, so a huge file is never loaded.
+    let len = std::fs::metadata(file).map_err(unreadable)?.len();
+    if len > MAX_ATTACHMENT_BYTES as u64 {
+        return Err(fail(
+            1,
+            format!(
+                "`{}` is {len} bytes; an attachment can be at most 32 MiB ({MAX_ATTACHMENT_BYTES} bytes)",
+                file.display()
+            ),
+        ));
+    }
+    let bytes = std::fs::read(file).map_err(unreadable)?;
+    let service = open(given)?;
+    let mut session = service.session();
+    let (added, _) = session
+        .attach_to_note(&note, &name, &bytes, heading, &Actor::Cli)
+        .map_err(ToolError::from)?;
+    let v = json!({ "path": added.path, "link": added.link, "note": note });
+    print(out, json, &v, |v| {
+        format!(
+            "Attached {} to {}\n",
+            v["path"].as_str().unwrap_or(""),
+            v["note"].as_str().unwrap_or("")
+        )
+    })?;
+    Ok(0)
+}
+
+/// `vault project new` (R-3.3.58): vault-core plans the project folder and its `index.md`
+/// (path, key, text) and creates it.
+fn project_new(
+    given: Option<&Path>,
+    title: &str,
+    key: Option<&str>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let s = open(given)?;
+    let mut session = s.session();
+    let plan = {
+        let folder = session.config().projects.clone();
+        let set = NoteSet::configured(session.notes(), session.config().inbox.clone(), &folder);
+        vault_core::ops::plan_project(&set, title, key).map_err(|e| match e {
+            OpError::Exists(path) => fail(1, format!("a project at `{path}` already exists")),
+            OpError::InvalidHeading(_) => fail(1, "the title must be one non-empty line"),
+            e => fail(1, e.to_string()),
+        })?
+    };
+    let v = VaultService::run_op(&mut session, &Actor::Cli, None, &|set, _| {
+        vault_core::ops::create_project(set, &plan)
+    })?;
+    let rev = v["changes"][0]["rev"].clone();
+    let v = json!({ "path": plan.path, "key": plan.key, "rev": rev });
+    print(out, json, &v, |v| {
+        format!(
+            "Created project {} ({})\n",
+            v["key"].as_str().unwrap_or(""),
+            v["path"].as_str().unwrap_or("")
+        )
+    })?;
+    Ok(0)
+}
+
+/// `vault note new` and `vault folder new` (R-3.3.69, R-3.3.70): the session creates the note
+/// as the actor `cli`.
+fn create(given: Option<&Path>, op: &Op, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
+    let s = open(given)?;
+    let mut session = s.session();
+    let r = session
+        .apply_ops(std::slice::from_ref(op), &Actor::Cli)
+        .map_err(ToolError::from)?;
+    let change = r.change.as_ref().map(ToString::to_string);
+    let v = json!({ "path": r.created, "change": change });
+    print(out, json, &v, |v| {
+        format!("Created {}\n", v["path"].as_str().unwrap_or(""))
+    })?;
+    Ok(0)
+}
+
+fn undo(
+    given: Option<&Path>,
+    change: &str,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let s = open(given)?;
+    let id = vault_core::history::ChangeId::parse(change).map_err(|e| fail(1, e.to_string()))?;
+    let outcome = s.undo(&id, &Actor::Cli)?;
+    match outcome {
+        UndoOutcome::Undone(r) | UndoOutcome::Merged(r) => {
+            let v = json!({ "undone": change, "change": r.id.to_string(), "path": r.path });
+            print(out, json, &v, |v| {
+                format!(
+                    "Undid {change} as {} ({})\n",
+                    v["change"].as_str().unwrap_or(""),
+                    v["path"].as_str().unwrap_or("")
+                )
+            })?;
+            Ok(0)
+        }
+        UndoOutcome::MovedOn {
+            change: c, diff, ..
+        } => {
+            let v = json!({ "moved_on": true, "path": c.path, "diff": diff });
+            print(out, json, &v, |v| {
+                format!(
+                    "{} has changed since {change}; not undone. The changes since then:\n{}",
+                    v["path"].as_str().unwrap_or(""),
+                    v["diff"].as_str().unwrap_or("")
+                )
+            })?;
+            Ok(4)
+        }
+    }
+}
+
+/// `vault history` (R-3.3.60) and its `compact` (R-3.3.12).
+fn history(
+    command: Command,
+    given: Option<&Path>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let Command::History {
+        command,
+        actor,
+        since,
+        path,
+        limit,
+    } = command
+    else {
+        unreachable!("only `history` is passed here")
+    };
+    if let Some(HistoryCommand::Compact) = command {
+        return compact_history(given, json, out);
+    }
+    let v = open(given)?.call(
+        "recent_changes",
+        json!({ "actor": actor, "since": since, "path": path, "limit": limit }),
+        &Actor::Cli,
+        false,
+    )?;
+    print(out, json, &v, output::changes)?;
+    Ok(0)
+}
+
+/// `vault history compact` (R-3.3.12, R-3.3.60): applies the retention rules now, whenever
+/// they last ran, and prints what they did.
+fn compact_history(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
+    let root = find_root(given)?;
+    // Without the daily compaction an open runs, which would leave this one nothing to report.
+    let vault = Vault::open_without_compaction(Arc::new(NativeFs::new(root)), env()?)
+        .map_err(|e| vault_failure(&e))?;
+    let now = vault.clock().now();
+    let r = vault
+        .history()
+        .compact(now, &vault_core::history::Retention::default())
+        .map_err(|e| vault_failure(&e.into()))?;
+    let v = json!({
+        "records_before": r.records_before,
+        "records_after": r.records_after,
+        "blobs_removed": r.blobs_removed,
+        "unreadable_kept": r.unreadable_kept,
+    });
+    print(out, json, &v, |v| {
+        format!(
+            "History compacted: {} change(s) to {}, {} stored version(s) removed, {} unreadable line(s) kept\n",
+            v["records_before"], v["records_after"], v["blobs_removed"], v["unreadable_kept"]
+        )
+    })?;
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn r_3_3_53_session_errors_exit_with_their_codes() {
+        // R-3.3.53: `lint --fix` moving a project maps its errors as every other write does.
+        assert_eq!(api_failure(ApiError::conflict("kept conflicting")).exit, 4);
+        assert_eq!(api_failure(ApiError::not_found("gone")).exit, 1);
+        assert_eq!(api_failure(ApiError::invalid("bad")).exit, 1);
+    }
+
+    #[test]
+    fn r_3_3_57_edit_options_become_update_fields() {
+        let named = [
+            ("due", Some("tomorrow".to_owned())),
+            ("p", None),
+            ("start", None),
+            ("every", None),
+        ];
+        let f = fields(
+            named,
+            vec![
+                " est = 2h".to_owned(),
+                "waiting".to_owned(),
+                "due=friday".to_owned(),
+            ],
+            vec!["remind".to_owned()],
+        );
+        assert_eq!(f["est"], json!(" 2h"));
+        assert_eq!(f["waiting"], json!(true));
+        // `--set` comes after the named options, so it wins on the same key.
+        assert_eq!(f["due"], json!("friday"));
+        assert_eq!(f["remind"], Value::Null);
+        assert!(!f.contains_key("p"));
+    }
+}

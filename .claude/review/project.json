@@ -1,0 +1,11 @@
+{
+  "_comment": "This project's settings for the review-loop workflow; the workflow itself is generic. Every field is optional: a missing one uses the workflow's generic default. A worked example is in /discipline:stack (reference/examples/go-react-postgres.md).",
+  "name": "markdown-native tasks and notes (working name)",
+  "docs": "CLAUDE.md and docs/SPEC.md",
+  "gate": "make check",
+  "fixGate": "`make lint`, `make dup` (the gate fails on any copied block, tests included) and `make discipline-check`",
+  "affectedTests": "Rust: `cargo test -p <crate>` for each crate you changed and the crates depending on it (`cargo tree -i <crate>`); app: `npx vitest related <files>` in app/",
+  "targetedChecks": "Rust: `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>`; app: `npx tsc --noEmit`, `npx eslint <files>`, `npx vitest run <files>`",
+  "scriptCheckable": "lockfiles (Cargo.lock, package-lock.json: check them through the manifest, `git diff` and targeted searches) and translation catalogues (app/src/i18n/locales/*.json: check keys with the i18n completeness test, not by reading)",
+  "deltaFocus": "bugs or regressions introduced, new code without tests (or tests that don't assert the behaviour), and tests weakened or re-pinned to match the code without a spec change or decision behind it"
+}

@@ -1,0 +1,7 @@
+//! The sync client (`docs/SPEC.md` 3.4.1): its state machine under random interleavings against
+//! the in-process server, and end to end against a real `vaultd` on a real S3 store (E5).
+
+#![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+
+mod e2e;
+mod props;

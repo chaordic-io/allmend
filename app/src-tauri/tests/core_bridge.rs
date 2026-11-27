@@ -1,0 +1,1520 @@
+//! The core commands through Tauri's IPC layer, on a real vault folder (a copy of the end-to-end
+//! fixture, `app/src/test/e2e/vault`): what the UI sends is what the session gets (SPEC 3.10).
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tauri::http::HeaderMap;
+use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
+use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
+use tauri::webview::{InvokeRequest, WebviewWindowBuilder};
+use tauri::{App, Listener, Manager, WebviewUrl, WebviewWindow};
+use vault_app::core::Vaults;
+use vault_app::quick_capture::Registration;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Fields drop in order: the app (and its watchers) before the folder it watches.
+struct Fixture {
+    webview: WebviewWindow<MockRuntime>,
+    app: App<MockRuntime>,
+    root: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+/// The log of every thread that has no log of its own: the shell's commands and watcher
+/// threads log here, for every test in this file (E9).
+fn shared_log() -> &'static test_support::LogBuffer {
+    static LOG: std::sync::OnceLock<test_support::LogBuffer> = std::sync::OnceLock::new();
+    LOG.get_or_init(|| {
+        let buffer = test_support::LogBuffer::default();
+        let writer = buffer.clone();
+        // Fails only if a subscriber is installed already; then nothing would be captured, and
+        // the check on drop could not see an error: fail loudly instead.
+        tracing::subscriber::set_global_default(vault_app::log_subscriber(move || writer.clone()))
+            .unwrap_or_else(|e| panic!("{e}"));
+        buffer
+    })
+}
+
+/// `f` with its own thread's log captured: for a test that drives a failure path and asserts
+/// the one error log it expects, so that log is not taken as unexpected elsewhere.
+fn logged<T>(f: impl FnOnce() -> T) -> (T, String) {
+    let buffer = test_support::LogBuffer::default();
+    let writer = buffer.clone();
+    let out =
+        tracing::subscriber::with_default(vault_app::log_subscriber(move || writer.clone()), f);
+    (out, buffer.text())
+}
+
+impl Drop for Fixture {
+    // Tests fail on error logs they did not expect (E9): none of these tests expects one in
+    // the shared log.
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        let log = shared_log().text();
+        let errors = test_support::error_log_lines(&log);
+        assert!(
+            errors.is_empty(),
+            "unexpected error logs:\n{}",
+            errors.join("\n")
+        );
+    }
+}
+
+impl Fixture {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        shared_log();
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("Personal");
+        copy_dir(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/test/e2e/vault"),
+            &root,
+        )?;
+        let app = vault_app::with_commands(mock_builder())
+            .build(tauri::generate_context!(test = true))?;
+        app.manage(Registration { registered: false });
+        let webview = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build()?;
+        Ok(Self {
+            _dir: dir,
+            root,
+            app,
+            webview,
+        })
+    }
+
+    /// The command's answer; a rejection becomes an error carrying the core's error JSON.
+    fn invoke(&self, cmd: &str, args: Value) -> Result<Value, String> {
+        self.call(cmd, args).map_err(|e| e.to_string())
+    }
+
+    /// The `code` of the core error a command rejects with, if it does.
+    fn error_code(&self, cmd: &str, args: Value) -> Option<Value> {
+        self.call(cmd, args).err().map(|e| e["code"].clone())
+    }
+
+    fn call(&self, cmd: &str, args: Value) -> Result<Value, Value> {
+        self.call_raw(cmd, InvokeBody::Json(args), HeaderMap::default())
+            .map(|body| body.deserialize::<Value>().unwrap_or(Value::Null))
+    }
+
+    /// A command invoked with any body and headers, as `invoke(cmd, bytes, { headers })` does.
+    fn call_raw(
+        &self,
+        cmd: &str,
+        body: InvokeBody,
+        headers: HeaderMap,
+    ) -> Result<InvokeResponseBody, Value> {
+        let request = InvokeRequest {
+            cmd: cmd.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "tauri://localhost".parse().map_err(|_| json!("url"))?,
+            body,
+            headers,
+            invoke_key: INVOKE_KEY.to_owned(),
+        };
+        get_ipc_response(&self.webview, request)
+    }
+
+    /// `core_add_attachment` as `app/src/core/tauri.ts` calls it: the bytes as the raw body,
+    /// the rest percent-encoded in headers.
+    fn add_attachment(
+        &self,
+        vault: &str,
+        note: &str,
+        file_name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Value, Value> {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("x-vault", vault),
+            ("x-note", note),
+            ("x-file-name", file_name),
+        ] {
+            let encoded: String = value
+                .bytes()
+                .map(|b| {
+                    if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+                        char::from(b).to_string()
+                    } else {
+                        format!("%{b:02X}")
+                    }
+                })
+                .collect();
+            headers.insert(name, encoded.parse().map_err(|_| json!("header"))?);
+        }
+        self.call_raw("core_add_attachment", InvokeBody::Raw(bytes), headers)
+            .map(|body| body.deserialize::<Value>().unwrap_or(Value::Null))
+    }
+
+    /// Opens a folder through the webview's command, as the user's pick does: the shell grants
+    /// it first (R-3.6.34).
+    fn open_folder(&self, folder: &Path) -> Result<String, String> {
+        self.app.state::<Vaults>().grant(folder);
+        let summary = self.invoke("core_open_vault", json!({ "folder": folder }))?;
+        Ok(summary["id"].as_str().unwrap_or_default().to_owned())
+    }
+
+    fn open(&self) -> Result<String, String> {
+        self.open_folder(&self.root)
+    }
+}
+
+fn titles(result: &Value) -> Vec<String> {
+    result["tasks"].as_array().map_or_else(Vec::new, |tasks| {
+        tasks
+            .iter()
+            .filter_map(|t| t["title"].as_str().map(str::to_owned))
+            .collect()
+    })
+}
+
+#[test]
+fn r_3_6_28_opens_a_plain_folder_as_a_vault_and_lists_it() -> TestResult {
+    let f = Fixture::new()?;
+    assert_eq!(f.invoke("core_list_vaults", json!({}))?, json!([]));
+    let id = f.open()?;
+    let listed = f.invoke("core_list_vaults", json!({}))?;
+    assert_eq!(listed[0]["name"], "Personal");
+    assert_eq!(listed[0]["location"]["kind"], "folder");
+    assert!(f.root.join(".vault").is_dir(), "the folder got its .vault/");
+    // R-3.3.4, R-3.6.32: a vault the app creates is in UTC, as `vault init` makes it; what the
+    // app shows follows the device's zone instead.
+    let config = std::fs::read_to_string(f.root.join(".vault/config.toml"))?;
+    assert!(config.contains("timezone = \"UTC\""), "{config}");
+    // Opening it again returns the same vault.
+    assert_eq!(f.open()?, id);
+    f.invoke("core_close_vault", json!({ "vault": id }))?;
+    assert_eq!(f.invoke("core_list_vaults", json!({}))?, json!([]));
+    assert_eq!(
+        f.error_code("core_close_vault", json!({ "vault": id })),
+        Some(json!("notFound"))
+    );
+    Ok(())
+}
+
+#[test]
+fn reads_go_to_the_session() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let all = json!({ "kind": "all" });
+    let inbox = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": all, "query": { "kind": "builtin", "view": "inbox" } }),
+    )?;
+    assert!(
+        titles(&inbox).contains(&"Buy a birthday present for Mia".to_owned()),
+        "{inbox}"
+    );
+    let bad = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": all, "query": { "kind": "query", "text": "nosuchkey:x" } }),
+    )?;
+    assert_eq!(bad["ok"], false);
+    assert_eq!(bad["error"]["kind"], "unknown_key");
+    let projects = f.invoke("core_list_projects", json!({ "scope": all }))?;
+    assert_eq!(projects[0]["key"], "website");
+    assert!(
+        f.invoke("core_list_notes", json!({ "scope": all }))?
+            .as_array()
+            .is_some_and(|n| n.len() >= 4)
+    );
+    let views = f.invoke("core_list_views", json!({ "scope": all }))?;
+    assert!(
+        views
+            .as_array()
+            .is_some_and(|v| v.iter().any(|x| x["path"] == "views/Writing.md")),
+        "{views}"
+    );
+    assert_eq!(
+        f.invoke("core_list_assignees", json!({ "scope": all }))?,
+        json!(["sam"])
+    );
+    let note = f.invoke(
+        "core_read_note",
+        json!({ "vault": id, "path": "projects/Website relaunch/index.md" }),
+    )?;
+    assert_eq!(note["parsed"]["title"], "Website relaunch");
+    assert!(note["parsed"]["list_items"][0]["checkbox_span"].is_object());
+    let hits = f.invoke(
+        "core_search",
+        json!({ "scope": all, "text": "Landing", "kinds": ["notes"] }),
+    )?;
+    assert!(
+        hits.as_array()
+            .is_some_and(|h| h.iter().any(|x| x["label"] == "Landing page")),
+        "{hits}"
+    );
+    let links = f.invoke(
+        "core_backlinks",
+        json!({ "vault": id, "path": "Landing page.md" }),
+    )?;
+    assert_eq!(links[0]["path"], "projects/Website relaunch/index.md");
+    // R-3.2.22, R-3.6.19: the core resolves a link, also by words that are only in its path.
+    let link = |target: &str| json!({ "kind": "note", "syntax": "wiki", "target": target });
+    assert_eq!(
+        f.invoke(
+            "core_resolve_link",
+            json!({ "vault": id, "from": "Inbox.md", "link": link("projects/Website relaunch/index") }),
+        )?,
+        json!({ "note": "projects/Website relaunch/index.md" })
+    );
+    assert_eq!(
+        f.invoke(
+            "core_resolve_link",
+            json!({ "vault": id, "from": "Inbox.md", "link": link("No such note") }),
+        )?,
+        Value::Null
+    );
+    let task = f.invoke("core_get_task", json!({ "task": { "vault": id, "path": "projects/Website relaunch/index.md", "line": 11, "id": "t-1a2b" } }))?;
+    assert_eq!(task["task"]["title"], "Pick a CMS #web");
+    assert_eq!(
+        f.error_code("core_read_note", json!({ "vault": "nope", "path": "a.md" })),
+        Some(json!("notFound"))
+    );
+    assert_eq!(
+        f.error_code("core_read_note", json!({ "vault": id, "path": "../x.md" })),
+        Some(json!("invalid"))
+    );
+    Ok(())
+}
+
+// R-3.10.18 to R-3.10.21, R-3.7.15, R-3.10.14: the calls the projects, tasks and notes work added
+// cross the bridge with the argument names the UI sends.
+#[test]
+fn status_choice_folders_projects_and_capture_defaults_cross_the_bridge() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let all = json!({ "kind": "all" });
+    let project = json!({ "kind": "project", "key": "website" });
+    let done = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": all, "query": project, "status": "done" }),
+    )?;
+    assert_eq!(titles(&done), ["Book photographer"]);
+    assert_eq!(done["status_fixed"], false);
+    assert_eq!(done["defaults"]["project"], "website");
+    let open = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": all, "query": project, "status": null }),
+    )?;
+    assert!(!titles(&open).contains(&"Book photographer".to_owned()));
+    let projects = f.invoke("core_list_projects", json!({ "scope": all }))?;
+    assert_eq!(projects[0]["folder"], "projects/Website relaunch");
+    assert_eq!(projects[0]["index"], "projects/Website relaunch/index.md");
+    let folders = f.invoke("core_list_folders", json!({ "vault": id, "root": null }))?;
+    assert_eq!(folders[0]["path"], "");
+    assert!(
+        folders.as_array().is_some_and(|f| f
+            .iter()
+            .all(|e| e["path"] != "projects" && e["path"] != "views")),
+        "{folders}"
+    );
+    let inside = f.invoke(
+        "core_list_folders",
+        json!({ "vault": id, "root": "projects/Website relaunch" }),
+    )?;
+    assert_eq!(
+        inside[0]["notes"][0]["path"],
+        "projects/Website relaunch/index.md"
+    );
+    let preview = f.invoke(
+        "core_capture_preview",
+        json!({ "text": "Ship it #website", "ignored": [], "locale": "en-US", "vault": id }),
+    )?;
+    assert_eq!(preview["project"]["key"], "website");
+    assert_eq!(preview["project"]["exists"], true);
+    let saved = f.invoke(
+        "core_capture",
+        json!({ "request": { "vault": id, "text": "Plan launch", "ignored": [], "locale": "en-US", "defaults": { "due": "2026-12-01", "project": "website" } } }),
+    )?;
+    assert_eq!(saved["task"]["path"], "projects/Website relaunch/index.md");
+    let index = std::fs::read_to_string(f.root.join("projects/Website relaunch/index.md"))?;
+    assert!(
+        index.contains("- [ ] Plan launch @due(2026-12-01)"),
+        "{index}"
+    );
+    let created = f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "create_note", "folder": "", "name": "Ideas" }] }),
+    )?;
+    assert_eq!(created["created"], "Ideas.md");
+    assert_eq!(created["changes"].as_array().map(Vec::len), Some(1));
+    Ok(())
+}
+
+#[test]
+fn capture_ops_history_and_undo_write_the_files_as_the_app() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let preview = f.invoke(
+        "core_capture_preview",
+        json!({ "text": "Call Bob p1", "ignored": [], "locale": "en-US" }),
+    )?;
+    assert_eq!(preview["p"], "1");
+    assert_eq!(preview["chips"][0]["field"], "priority");
+    let captured = f.invoke("core_capture", json!({ "request": { "vault": id, "text": "Call Bob p1", "ignored": [], "locale": "en-US" } }))?;
+    let inbox = std::fs::read_to_string(f.root.join("Inbox.md"))?;
+    assert!(inbox.contains("- [ ] Call Bob @p(1)"), "{inbox}");
+    let applied = f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "complete", "task": captured["task"] }] }),
+    )?;
+    assert!(std::fs::read_to_string(f.root.join("Inbox.md"))?.contains("- [x] Call Bob"));
+    let history = f.invoke(
+        "core_history",
+        json!({ "scope": { "kind": "all" }, "filter": { "limit": 5 } }),
+    )?;
+    assert_eq!(history[0]["actor"], "app");
+    assert_eq!(history[0]["paths"][0], "Inbox.md");
+    f.invoke(
+        "core_undo",
+        json!({ "vault": id, "change": applied["change"] }),
+    )?;
+    assert!(std::fs::read_to_string(f.root.join("Inbox.md"))?.contains("- [ ] Call Bob"));
+    assert_eq!(
+        f.error_code("core_acknowledge", json!({ "vault": id, "changes": [] })),
+        Some(json!("unavailable"))
+    );
+    assert_eq!(
+        f.invoke("core_list_conflicts", json!({ "scope": { "kind": "all" } }))?,
+        json!([])
+    );
+    assert_eq!(
+        f.invoke("core_sync_status", json!({}))?,
+        json!({ "state": "local" })
+    );
+    Ok(())
+}
+
+#[test]
+fn capture_preview_needs_an_open_vault() -> TestResult {
+    let f = Fixture::new()?;
+    assert_eq!(
+        f.error_code(
+            "core_capture_preview",
+            json!({ "text": "x", "ignored": [], "locale": "en-US" })
+        ),
+        Some(json!("unavailable"))
+    );
+    Ok(())
+}
+
+#[test]
+fn r_3_6_20_an_outside_edit_reaches_the_session_and_the_ui() -> TestResult {
+    let f = Fixture::new()?;
+    let (tx, rx) = mpsc::channel();
+    f.app.listen_any(vault_app::core::CORE_EVENT, move |event| {
+        let _ = tx.send(event.payload().to_owned());
+    });
+    let vaults = f.app.state::<Vaults>();
+    let id = vaults
+        .open(&f.root, Some(f.app.handle().clone()))?
+        .id
+        .clone();
+    let inbox = f.root.join("Inbox.md");
+    std::fs::write(
+        &inbox,
+        format!(
+            "{}- [ ] Added by an agent\n",
+            std::fs::read_to_string(&inbox)?
+        ),
+    )?;
+    // Wait for the event that carries the edited file. (Opening a fresh folder can also report
+    // untouched files in subfolders as outside changes: a vault-core watcher issue, reported.)
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let payload: Value = serde_json::from_str(
+            &rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))?,
+        )?;
+        assert_eq!(payload["kind"], "vaultChanged");
+        assert_eq!(payload["vault"], json!(id));
+        if payload["paths"]
+            .as_array()
+            .is_some_and(|p| p.contains(&json!("Inbox.md")))
+        {
+            break;
+        }
+    }
+    let tasks = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": { "kind": "all" }, "query": { "kind": "builtin", "view": "inbox" } }),
+    )?;
+    assert!(titles(&tasks).contains(&"Added by an agent".to_owned()));
+    vaults.close(&id)?;
+    Ok(())
+}
+
+// R-3.6.28: the desktop app opens the folder named on its command line.
+#[test]
+fn r_3_6_28_the_folder_argument_is_the_first_non_flag_argument() {
+    let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        vault_app::folder_argument(args(&["vault-app", "/home/me/Notes"])),
+        Some("/home/me/Notes".into())
+    );
+    assert_eq!(
+        vault_app::folder_argument(args(&["vault-app", "--flag", "/v"])),
+        Some("/v".into())
+    );
+    assert_eq!(vault_app::folder_argument(args(&["vault-app"])), None);
+}
+
+// R-3.6.28: an argument that is not valid UTF-8 leaves the app without a vault; it never
+// stops the app.
+#[cfg(unix)]
+#[test]
+fn r_3_6_28_a_folder_argument_that_is_not_utf8_opens_nothing() -> TestResult {
+    use std::os::unix::ffi::OsStringExt as _;
+    let f = Fixture::new()?;
+    let raw = std::ffi::OsString::from_vec(b"/home/me/Notizen\xff".to_vec());
+    assert_eq!(
+        vault_app::folder_argument([std::ffi::OsString::from("vault-app"), raw.clone()]),
+        Some(raw.clone().into())
+    );
+    vault_app::open_argument(f.app.handle(), [std::ffi::OsString::from("vault-app"), raw]);
+    assert_eq!(f.invoke("core_list_vaults", json!({}))?, json!([]));
+    Ok(())
+}
+
+#[test]
+fn r_3_6_28_open_argument_opens_the_folder_or_leaves_the_app_without_one() -> TestResult {
+    let f = Fixture::new()?;
+    let handle = f.app.handle();
+    vault_app::open_argument(
+        handle,
+        ["vault-app".to_owned(), "/no/such/folder".to_owned()],
+    );
+    assert_eq!(f.invoke("core_list_vaults", json!({}))?, json!([]));
+    vault_app::open_argument(
+        handle,
+        ["vault-app".to_owned(), f.root.display().to_string()],
+    );
+    assert_eq!(
+        f.invoke("core_list_vaults", json!({}))?[0]["name"],
+        "Personal"
+    );
+    Ok(())
+}
+
+/// The command names the UI calls (`CORE_COMMANDS` in `app/src/core/tauri.ts`).
+fn ui_core_commands() -> Vec<String> {
+    let source = include_str!("../../src/core/tauri.ts");
+    let start = source
+        .find("export const CORE_COMMANDS = {")
+        .unwrap_or_else(|| panic!("CORE_COMMANDS is in tauri.ts"));
+    let block = &source[start..];
+    let block = &block[..block.find("} as const").unwrap_or(block.len())];
+    block
+        .split('"')
+        .filter(|s| s.starts_with("core_"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The shell command names the UI's platform adapter calls (`SHELL_COMMANDS` in
+/// `app/src/platform/tauri.ts`): every quoted value in that object.
+fn ui_shell_commands() -> Vec<String> {
+    let source = include_str!("../../src/platform/tauri.ts");
+    let start = source
+        .find("export const SHELL_COMMANDS = {")
+        .unwrap_or_else(|| panic!("SHELL_COMMANDS is in platform/tauri.ts"));
+    let block = &source[start..];
+    let block = &block[..block.find("} as const").unwrap_or(block.len())];
+    block
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+// R-3.6.35, R-3.10.13: the shell registers every shell command the UI's platform adapter calls,
+// with the argument names it sends; `reportError` swallows its failures, so a rename would
+// otherwise stop error reports without a sign.
+#[test]
+fn every_shell_command_the_ui_calls_is_registered() -> TestResult {
+    let f = Fixture::new()?;
+    let names = ui_shell_commands();
+    for expected in [
+        "app_info",
+        "pick_vault_folder",
+        "report_client_error",
+        "core_open_file",
+    ] {
+        assert!(names.iter().any(|n| n == expected), "{expected}: {names:?}");
+    }
+    let handlers = include_str!("../src/lib.rs");
+    let handlers = &handlers[handlers.find("generate_handler![").unwrap_or(0)..];
+    for name in &names {
+        assert!(
+            handlers.contains(&format!("::{name},")),
+            "{name} is not in the shell's invoke handler"
+        );
+    }
+    // Invoked with the arguments the adapter sends (the folder picker would show a dialog).
+    assert!(f.call("app_info", json!({})).is_ok());
+    f.invoke(
+        "report_client_error",
+        json!({ "code": "notFound", "operation": "readNote", "detail": "expected" }),
+    )?;
+    assert_eq!(
+        f.error_code(
+            "core_open_file",
+            json!({ "vault": "/no/such/vault", "path": "a.pdf" })
+        ),
+        Some(json!("notFound"))
+    );
+    Ok(())
+}
+
+// R-3.10.2: the shell registers every command the UI calls; a name renamed or added on one side
+// only fails here instead of at runtime.
+#[test]
+fn every_command_the_ui_calls_is_registered() -> TestResult {
+    let f = Fixture::new()?;
+    let names = ui_core_commands();
+    assert!(names.len() >= 20, "{names:?}");
+    let unknown = |name: &str| match f.call(name, json!({})) {
+        Err(Value::String(message)) => message.contains("not found") && message.contains(name),
+        _ => false,
+    };
+    assert!(
+        unknown("core_no_such_command"),
+        "an unregistered name is refused as one"
+    );
+    for name in &names {
+        assert!(!unknown(name), "{name} is not registered by the shell");
+    }
+    Ok(())
+}
+
+/// The fixture vault copied into a second folder next to the first.
+fn second_vault(f: &Fixture, name: &str) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let root = f.root.with_file_name(name);
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/test/e2e/vault"),
+        &root,
+    )?;
+    Ok(root)
+}
+
+// R-3.7.15: the capture preview matches `#Name` against the vault the capture is for (the first
+// open vault when none is named), so a project only the second vault has is found there, not
+// offered as new; an unknown vault is not found.
+#[test]
+fn r_3_7_15_the_capture_preview_reads_the_vault_it_is_for() -> TestResult {
+    let f = Fixture::new()?;
+    f.open()?;
+    let other = second_vault(&f, "Team")?;
+    std::fs::create_dir_all(other.join("projects/Garage"))?;
+    std::fs::write(other.join("projects/Garage/index.md"), "# Garage\n")?;
+    let second = f.open_folder(&other)?;
+    let args = |vault: Value| json!({ "text": "Fix the door #Garage", "ignored": [], "locale": "en-US", "vault": vault });
+    let preview = f.invoke("core_capture_preview", args(json!(second)))?;
+    assert_eq!(preview["project"]["exists"], true);
+    assert_eq!(preview["project"]["key"], "garage");
+    let first = f.invoke("core_capture_preview", args(Value::Null))?;
+    assert_eq!(first["project"]["exists"], false);
+    assert_eq!(
+        f.error_code("core_capture_preview", args(json!("nope"))),
+        Some(json!("notFound"))
+    );
+    Ok(())
+}
+
+// 06-ux "All vaults" and the scope of every read: one vault's scope reads only that vault, an
+// unknown vault is not found, and the merged lists combine both vaults.
+#[test]
+fn scopes_read_one_vault_or_merge_all() -> TestResult {
+    let f = Fixture::new()?;
+    let first = f.open()?;
+    let other = second_vault(&f, "Team")?;
+    let second = f.open_folder(&other)?;
+    assert_ne!(first, second);
+    let inbox = json!({ "kind": "builtin", "view": "inbox" });
+    let vaults_of = |result: &Value| -> Vec<String> {
+        let mut v: Vec<String> = result["tasks"].as_array().map_or_else(Vec::new, |t| {
+            t.iter()
+                .filter_map(|x| x["vault"].as_str().map(str::to_owned))
+                .collect()
+        });
+        v.sort();
+        v.dedup();
+        v
+    };
+    let one = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": { "kind": "vault", "vault": second }, "query": inbox }),
+    )?;
+    assert_eq!(vaults_of(&one), std::slice::from_ref(&second));
+    let all = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": { "kind": "all" }, "query": inbox }),
+    )?;
+    let mut both = vec![first.clone(), second.clone()];
+    both.sort();
+    assert_eq!(vaults_of(&all), both);
+    assert_eq!(
+        titles(&all).len(),
+        2 * titles(&one).len(),
+        "both vaults' inboxes"
+    );
+    assert_eq!(
+        f.error_code(
+            "core_query_tasks",
+            json!({ "scope": { "kind": "vault", "vault": "nope" }, "query": inbox })
+        ),
+        Some(json!("notFound"))
+    );
+    // The same assignee in both vaults is listed once.
+    assert_eq!(
+        f.invoke("core_list_assignees", json!({ "scope": { "kind": "all" } }))?,
+        json!(["sam"])
+    );
+    // The newest change across both vaults comes first; the limit keeps only it.
+    f.invoke(
+        "core_capture",
+        json!({ "request": { "vault": first, "text": "Older", "ignored": [], "locale": "en-US" } }),
+    )?;
+    std::thread::sleep(Duration::from_millis(20));
+    f.invoke("core_capture", json!({ "request": { "vault": second, "text": "Newer", "ignored": [], "locale": "en-US" } }))?;
+    let newest = f.invoke(
+        "core_history",
+        json!({ "scope": { "kind": "all" }, "filter": { "limit": 1 } }),
+    )?;
+    assert_eq!(newest.as_array().map(Vec::len), Some(1));
+    assert_eq!(newest[0]["vault"], json!(second));
+    // Capture preview uses the first vault opened.
+    assert!(
+        f.invoke(
+            "core_capture_preview",
+            json!({ "text": "x", "ignored": [], "locale": "en-US" })
+        )
+        .is_ok()
+    );
+    Ok(())
+}
+
+// A closed vault's watcher stops: an edit after closing sends no event and writes no history.
+#[test]
+fn closing_a_vault_stops_its_watcher() -> TestResult {
+    let f = Fixture::new()?;
+    let (tx, rx) = mpsc::channel();
+    f.app.listen_any(vault_app::core::CORE_EVENT, move |event| {
+        let _ = tx.send(event.payload().to_owned());
+    });
+    let vaults = f.app.state::<Vaults>();
+    let id = vaults
+        .open(&f.root, Some(f.app.handle().clone()))?
+        .id
+        .clone();
+    vaults.close(&id)?;
+    // Whatever the watcher reported before the close is drained first.
+    while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
+    let log = f.root.join(".vault/local/history/log.jsonl");
+    let before = std::fs::read_to_string(&log).unwrap_or_default();
+    let inbox = f.root.join("Inbox.md");
+    std::fs::write(
+        &inbox,
+        format!("{}- [ ] After closing\n", std::fs::read_to_string(&inbox)?),
+    )?;
+    assert!(
+        rx.recv_timeout(Duration::from_secs(2)).is_err(),
+        "no event for a closed vault"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap_or_default(),
+        before,
+        "no history for a closed vault"
+    );
+    Ok(())
+}
+
+// R-3.1.62, R-3.6.32: an app session reads local times and counts days in the device's zone,
+// not the vault's `timezone`; a vault in another zone than the device's tells the two apart.
+#[test]
+fn an_app_session_takes_its_zone_from_the_device() -> TestResult {
+    let f = Fixture::new()?;
+    let vaults = f.app.state::<Vaults>();
+    let open = vaults.open::<MockRuntime>(&f.root, None)?;
+    vaults.close(&open.id)?;
+    drop(open);
+    let path = f.root.join(".vault/config.toml");
+    let config = std::fs::read_to_string(&path)?;
+    assert!(config.contains("timezone = \"UTC\""), "{config}");
+    std::fs::write(
+        &path,
+        config.replace("timezone = \"UTC\"", "timezone = \"Pacific/Kiritimati\""),
+    )?;
+    let open = vaults.open::<MockRuntime>(&f.root, None)?;
+    let session = open.session();
+    assert_eq!(session.vault().config().timezone, "Pacific/Kiritimati");
+    assert_eq!(session.zone(), jiff::tz::TimeZone::system());
+    Ok(())
+}
+
+// R-3.10.1: when the watcher reports a failed check, the shell re-reads the whole vault, so a
+// change it recorded but never reported still reaches the session, and the UI hears about it.
+#[test]
+fn a_failed_watcher_check_reloads_the_vault() -> TestResult {
+    let f = Fixture::new()?;
+    let vaults = f.app.state::<Vaults>();
+    let open = vaults.open::<MockRuntime>(&f.root, None)?;
+    let inbox = f.root.join("Inbox.md");
+    std::fs::write(
+        &inbox,
+        format!(
+            "{}- [ ] Seen after a failed check\n",
+            std::fs::read_to_string(&inbox)?
+        ),
+    )?;
+    let (paths, log) = logged(|| {
+        vault_app::core::take_in(
+            &open,
+            vec![vault_core::vault::WatchEvent::Error(
+                "history append failed".into(),
+            )],
+        )
+    });
+    let paths = paths.unwrap_or_default();
+    // The one error log this failure path writes (E9).
+    let errors = test_support::error_log_lines(&log);
+    assert_eq!(errors.len(), 1, "{log}");
+    assert!(
+        errors[0].contains("checking outside changes failed"),
+        "{log}"
+    );
+    assert!(paths.iter().any(|p| p.as_str() == "Inbox.md"), "{paths:?}");
+    let tasks = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": { "kind": "all" }, "query": { "kind": "builtin", "view": "inbox" } }),
+    )?;
+    assert!(titles(&tasks).contains(&"Seen after a failed check".to_owned()));
+    // A batch with nothing in it reports nothing.
+    assert_eq!(vault_app::core::take_in(&open, Vec::new()), None);
+    vaults.close(&open.id)?;
+    Ok(())
+}
+
+// R-3.6.33, R-3.6.28: the startup opens run off the main thread (they index whole vaults), and
+// the UI's list of vaults waits for them, so it still lists the remembered folders, then the
+// command-line folder, at once.
+#[test]
+fn startup_opens_run_on_a_worker_and_the_list_waits_for_them() -> TestResult {
+    let f = Fixture::new()?;
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("mounts.json");
+    let team_root = second_vault(&f, "Team")?;
+    std::fs::create_dir_all(team_root.join(".vault"))?;
+    std::fs::write(
+        &file,
+        serde_json::to_string(&json!({ "folders": [team_root] }))?,
+    )?;
+    let (release, gate) = mpsc::channel::<()>();
+    let args = vec![
+        std::ffi::OsString::from("vault-app"),
+        f.root.clone().into_os_string(),
+    ];
+    let worker = vault_app::start_vaults(f.app.handle(), move |handle| {
+        // Held until the test has asked for the list: the opens are still running then.
+        let _ = gate.recv_timeout(Duration::from_secs(5));
+        let vaults = handle.state::<Vaults>();
+        vaults.remember_in(file);
+        vaults.restore(Some(handle));
+        vault_app::open_argument(handle, args);
+    });
+    let listing = std::thread::spawn({
+        let handle = f.app.handle().clone();
+        move || {
+            handle
+                .state::<Vaults>()
+                .listed()
+                .iter()
+                .map(|v| v.id.clone())
+                .collect::<Vec<_>>()
+        }
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        !listing.is_finished(),
+        "the list waits for the startup opens"
+    );
+    release.send(())?;
+    worker.join().map_err(|_| "the startup opens panicked")?;
+    let ids = listing.join().map_err(|_| "listing panicked")?;
+    let canonical = |p: &Path| p.canonicalize().map(|c| c.display().to_string());
+    assert_eq!(ids, [canonical(&team_root)?, canonical(&f.root)?]);
+    assert_eq!(
+        f.invoke("core_list_vaults", json!({}))?
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    for id in ids {
+        f.app.state::<Vaults>().close(&id)?;
+    }
+    Ok(())
+}
+
+// R-3.6.33: opens and closes that run at once (the commands are async) never forget a mount or
+// leave the remembered list half-written: it always ends as the open vaults.
+#[test]
+fn concurrent_opens_and_closes_remember_the_open_vaults() -> TestResult {
+    let f = Fixture::new()?;
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("mounts.json");
+    let vaults = f.app.state::<Vaults>();
+    vaults.remember_in(file.clone());
+    let mut roots = Vec::new();
+    for n in 0..6 {
+        let root = second_vault(&f, &format!("V{n}"))?;
+        std::fs::create_dir_all(root.join(".vault"))?;
+        roots.push(root);
+    }
+    std::thread::scope(|scope| {
+        for root in &roots {
+            let handle = f.app.handle().clone();
+            scope.spawn(move || {
+                let vaults = handle.state::<Vaults>();
+                let open = vaults
+                    .open::<MockRuntime>(root, None)
+                    .unwrap_or_else(|e| panic!("{e:?}"));
+                // Every other one is closed again at once.
+                if root.ends_with("V1") || root.ends_with("V3") || root.ends_with("V5") {
+                    vaults.close(&open.id).unwrap_or_else(|e| panic!("{e:?}"));
+                }
+            });
+        }
+    });
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    let mut remembered: Vec<String> = saved["folders"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    remembered.sort();
+    let mut open: Vec<String> = vaults.listed().iter().map(|v| v.id.clone()).collect();
+    open.sort();
+    assert_eq!(open.len(), 3, "{open:?}");
+    assert_eq!(remembered, open);
+    assert!(!file.with_extension("json.tmp").exists());
+    for id in open {
+        vaults.close(&id)?;
+    }
+    Ok(())
+}
+
+// R-3.6.34: the webview opens only folders the user gave the shell; any other path is refused
+// before anything is read or written there.
+#[test]
+fn r_3_6_34_the_webview_opens_only_folders_the_user_gave() -> TestResult {
+    let f = Fixture::new()?;
+    assert_eq!(
+        f.error_code("core_open_vault", json!({ "folder": f.root })),
+        Some(json!("invalid"))
+    );
+    assert!(!f.root.join(".vault").exists(), "nothing written");
+    assert_eq!(f.invoke("core_list_vaults", json!({}))?, json!([]));
+    // A missing folder is still not found, granted or not.
+    assert_eq!(
+        f.error_code("core_open_vault", json!({ "folder": "/no/such/folder" })),
+        Some(json!("notFound"))
+    );
+    // Granted by the dialog or the command line (here: directly), it opens.
+    f.open()?;
+    // The command-line folder is granted too, so the UI can open it again after closing it.
+    let other = second_vault(&f, "Team")?;
+    vault_app::open_argument(
+        f.app.handle(),
+        ["vault-app".to_owned(), other.display().to_string()],
+    );
+    let team = f.invoke("core_list_vaults", json!({}))?[1]["id"].clone();
+    f.invoke("core_close_vault", json!({ "vault": team }))?;
+    f.invoke("core_open_vault", json!({ "folder": other }))?;
+    Ok(())
+}
+
+// R-3.6.28: regression, opening a folder inside an open vault initialised a second vault in it
+// (its own .vault/, Inbox.md and views/), whose files then showed up in the first vault too.
+#[test]
+fn r_3_6_28_a_folder_inside_a_vault_opens_that_vault() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let inner = f.root.join("projects");
+    assert!(inner.is_dir());
+    assert_eq!(f.open_folder(&inner)?, id, "the enclosing vault");
+    assert!(!inner.join(".vault").exists(), "no nested vault");
+    assert!(!inner.join("Inbox.md").exists());
+    assert_eq!(
+        f.invoke("core_list_vaults", json!({}))?
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    // Also when the enclosing vault is not open yet: the vault opens, not a new one inside it.
+    f.invoke("core_close_vault", json!({ "vault": id }))?;
+    assert_eq!(f.open_folder(&inner)?, id);
+    assert!(!inner.join(".vault").exists());
+    Ok(())
+}
+
+// R-3.6.28: a plain folder that holds an open vault is not made a vault around it.
+#[test]
+fn r_3_6_28_a_folder_around_an_open_vault_is_refused() -> TestResult {
+    let f = Fixture::new()?;
+    f.open()?;
+    let around = f
+        .root
+        .parent()
+        .ok_or("the fixture has a parent")?
+        .to_path_buf();
+    f.app.state::<Vaults>().grant(&around);
+    assert_eq!(
+        f.error_code("core_open_vault", json!({ "folder": around })),
+        Some(json!("invalid"))
+    );
+    assert!(!around.join(".vault").exists());
+    Ok(())
+}
+
+// R-3.6.28 (docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md):
+// regression, a plain folder holding a vault that isn't open became a vault around it, which
+// then indexed and wrote the inner vault's notes too.
+#[test]
+fn r_3_6_28_a_folder_around_a_closed_vault_is_refused() -> TestResult {
+    let f = Fixture::new()?;
+    let around = tempfile::tempdir()?;
+    let inner = around.path().join("Work/team");
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/test/e2e/vault"),
+        &inner,
+    )?;
+    // Made a vault, then closed: it isn't open when the folder around it is opened.
+    let id = f.open_folder(&inner)?;
+    f.invoke("core_close_vault", json!({ "vault": id }))?;
+    assert!(inner.join(".vault").is_dir());
+    f.app.state::<Vaults>().grant(around.path());
+    assert_eq!(
+        f.error_code("core_open_vault", json!({ "folder": around.path() })),
+        Some(json!("invalid"))
+    );
+    assert!(!around.path().join(".vault").exists(), "not initialised");
+    assert!(!around.path().join("Inbox.md").exists());
+    // A plain folder with no vault in it still becomes one.
+    let plain = tempfile::tempdir()?;
+    std::fs::create_dir_all(plain.path().join("a/b"))?;
+    f.app.state::<Vaults>().grant(plain.path());
+    f.invoke("core_open_vault", json!({ "folder": plain.path() }))?;
+    assert!(plain.path().join(".vault").is_dir());
+    Ok(())
+}
+
+// R-3.6.33 (docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md): the
+// open folders are remembered on this device and reopened at the next start; a folder that
+// can't be reached then (gone, or no longer a vault) stays remembered as unavailable, never
+// initialised, until a retry opens it or the user closes it.
+#[test]
+fn r_3_6_33_mounted_folders_are_remembered_and_reopened() -> TestResult {
+    let f = Fixture::new()?;
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("config/mounts.json");
+    let vaults = f.app.state::<Vaults>();
+    vaults.remember_in(file.clone());
+    let personal = f.open()?;
+    let team_root = second_vault(&f, "Team")?;
+    let team = f.open_folder(&team_root)?;
+    let gone_root = second_vault(&f, "Gone")?;
+    let gone = f.open_folder(&gone_root)?;
+    let plain_root = second_vault(&f, "Plain")?;
+    f.open_folder(&plain_root)?;
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    assert_eq!(
+        saved["folders"].as_array().map(Vec::len),
+        Some(4),
+        "{saved}"
+    );
+    f.invoke("core_close_vault", json!({ "vault": gone }))?;
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    assert_eq!(
+        saved["folders"].as_array().map(Vec::len),
+        Some(3),
+        "closing forgets it"
+    );
+    // The app quits (every watcher stops); before the next start one remembered folder is
+    // deleted and another loses its .vault/.
+    for v in f
+        .invoke("core_list_vaults", json!({}))?
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+    {
+        vaults.close(v["id"].as_str().unwrap_or_default())?;
+    }
+    std::fs::write(
+        &file,
+        serde_json::to_string(&json!({ "folders": [team_root, plain_root, gone_root, f.root] }))?,
+    )?;
+    // "Gone" is on a drive that is unplugged: moved away, to come back later.
+    let unplugged = gone_root.with_file_name("Unplugged");
+    std::fs::rename(&gone_root, &unplugged)?;
+    std::fs::remove_dir_all(plain_root.join(".vault"))?;
+    let next = Fixture::new()?;
+    let restored = next.app.state::<Vaults>();
+    restored.remember_in(file.clone());
+    let opened = restored.restore::<MockRuntime>(None);
+    let ids: Vec<&str> = opened.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(ids, [team.as_str(), personal.as_str()], "in their order");
+    assert!(
+        !plain_root.join(".vault").exists(),
+        "never initialised again"
+    );
+    assert!(!gone_root.exists());
+    // Both stay remembered, as unavailable (the expectation was "dropped" before the decision).
+    assert_eq!(
+        next.invoke("core_unavailable_vaults", json!({}))?,
+        json!([plain_root, gone_root])
+    );
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    assert_eq!(
+        saved["folders"].as_array().map(Vec::len),
+        Some(4),
+        "{saved}"
+    );
+    retry_and_close_unavailable(&next, &gone_root, &unplugged, &plain_root, &gone)?;
+    next.invoke("core_close_vault", json!({ "vault": gone }))?;
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    assert_eq!(
+        saved["folders"].as_array().map(Vec::len),
+        Some(2),
+        "{saved}"
+    );
+    // Reopened folders may be opened again from the webview.
+    for v in &opened {
+        next.invoke("core_close_vault", json!({ "vault": v.id }))?;
+    }
+    next.invoke("core_open_vault", json!({ "folder": team_root }))?;
+    // No file yet, or an unreadable one: nothing is reopened.
+    let empty = tempfile::tempdir()?;
+    restored.remember_in(empty.path().join("mounts.json"));
+    assert!(restored.restore::<MockRuntime>(None).is_empty());
+    std::fs::write(empty.path().join("mounts.json"), "not json")?;
+    assert!(restored.restore::<MockRuntime>(None).is_empty());
+    Ok(())
+}
+
+/// The folders the mounts file `file` remembers, in its order.
+fn remembered(file: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(file)?)?;
+    Ok(saved["folders"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect())
+}
+
+/// Starts the app again on the mounts file `file` with the first folder of [A, B] unplugged
+/// (moved to `unplugged`), as in [`r_3_6_33_an_unavailable_folder_keeps_its_place`].
+fn start_with_first_unplugged(
+    file: &Path,
+    a: &Path,
+    b: &Path,
+    unplugged: &Path,
+) -> Result<Fixture, Box<dyn std::error::Error>> {
+    std::fs::write(file, serde_json::to_string(&json!({ "folders": [a, b] }))?)?;
+    std::fs::rename(a, unplugged)?;
+    let next = Fixture::new()?;
+    let vaults = next.app.state::<Vaults>();
+    vaults.remember_in(file.to_path_buf());
+    let opened = vaults.restore::<MockRuntime>(None);
+    assert_eq!(opened.len(), 1);
+    Ok(next)
+}
+
+// R-3.6.33: regression, an unavailable folder was saved after the open ones, so one start with
+// A unplugged turned the remembered [A, B] into [B, A] for good, and B became the default vault.
+// It keeps its place, also after a retry or an "Open folder" opens it again.
+#[test]
+fn r_3_6_33_an_unavailable_folder_keeps_its_place() -> TestResult {
+    let f = Fixture::new()?;
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("mounts.json");
+    let a = second_vault(&f, "A")?;
+    let b = second_vault(&f, "B")?;
+    // Made vaults once, then closed.
+    for folder in [&a, &b] {
+        let id = f.open_folder(folder)?;
+        f.invoke("core_close_vault", json!({ "vault": id }))?;
+    }
+    let unplugged = a.with_file_name("Unplugged");
+    let order = vec![a.display().to_string(), b.display().to_string()];
+
+    // A retry once the drive is back.
+    let next = start_with_first_unplugged(&file, &a, &b, &unplugged)?;
+    assert_eq!(
+        remembered(&file)?,
+        order,
+        "saved as [A, B] while A is unavailable"
+    );
+    std::fs::rename(&unplugged, &a)?;
+    next.invoke("core_retry_vault", json!({ "folder": a }))?;
+    assert_eq!(
+        remembered(&file)?,
+        order,
+        "A is still first after the retry"
+    );
+    // A newly opened folder is added at the end.
+    let c = second_vault(&f, "C")?;
+    next.open_folder(&c)?;
+    let mut with_c = order.clone();
+    with_c.push(c.display().to_string());
+    assert_eq!(remembered(&file)?, with_c);
+    next.app.state::<Vaults>().close(&c.display().to_string())?;
+    assert_eq!(remembered(&file)?, order);
+    for id in [&a, &b] {
+        next.app
+            .state::<Vaults>()
+            .close(&id.display().to_string())?;
+    }
+
+    // "Open folder" on the unavailable folder instead of a retry.
+    let again = start_with_first_unplugged(&file, &a, &b, &unplugged)?;
+    std::fs::rename(&unplugged, &a)?;
+    again.open_folder(&a)?;
+    assert_eq!(
+        remembered(&file)?,
+        order,
+        "A is still first after Open folder"
+    );
+    assert_eq!(
+        again.invoke("core_unavailable_vaults", json!({}))?,
+        json!([])
+    );
+    let ids: Vec<String> = again
+        .invoke("core_list_vaults", json!({}))?
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v["id"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(ids.len(), 2);
+    for id in ids {
+        again.app.state::<Vaults>().close(&id)?;
+    }
+    Ok(())
+}
+
+/// R-3.6.33: the unavailable folders of [`r_3_6_33_mounted_folders_are_remembered_and_reopened`]
+/// are retried (`gone_root` comes back from `unplugged`) and closed (`plain_root`).
+fn retry_and_close_unavailable(
+    next: &Fixture,
+    gone_root: &Path,
+    unplugged: &Path,
+    plain_root: &Path,
+    gone: &str,
+) -> TestResult {
+    // A retry while it still can't be reached is notFound, and it stays unavailable; nothing is
+    // initialised.
+    assert_eq!(
+        next.error_code("core_retry_vault", json!({ "folder": gone_root })),
+        Some(json!("notFound"))
+    );
+    assert!(!gone_root.exists());
+    assert_eq!(
+        next.error_code("core_retry_vault", json!({ "folder": plain_root })),
+        Some(json!("notFound"))
+    );
+    assert!(!plain_root.join(".vault").exists());
+    // Only a remembered unavailable folder can be retried from the webview.
+    assert_eq!(
+        next.error_code("core_retry_vault", json!({ "folder": "/somewhere/else" })),
+        Some(json!("invalid"))
+    );
+    // The drive is back: a retry opens it, and it is an open vault again.
+    std::fs::rename(unplugged, gone_root)?;
+    let back = next.invoke("core_retry_vault", json!({ "folder": gone_root }))?;
+    assert_eq!(back["id"], json!(gone));
+    assert_eq!(
+        next.invoke("core_unavailable_vaults", json!({}))?,
+        json!([plain_root])
+    );
+    // Closed by the user, it is forgotten.
+    next.invoke("core_forget_vault", json!({ "folder": plain_root }))?;
+    assert_eq!(
+        next.invoke("core_unavailable_vaults", json!({}))?,
+        json!([])
+    );
+    assert_eq!(
+        next.error_code("core_forget_vault", json!({ "folder": plain_root })),
+        Some(json!("notFound"))
+    );
+    Ok(())
+}
+
+// R-3.6.31: with two vaults open, one whose Today view doesn't parse is reported beside the
+// other vault's tasks instead of hiding them.
+#[test]
+fn r_3_6_31_a_failing_vault_is_listed_beside_the_others_tasks() -> TestResult {
+    let f = Fixture::new()?;
+    let personal = f.open()?;
+    let team_root = second_vault(&f, "Team")?;
+    std::fs::create_dir_all(team_root.join("views"))?;
+    std::fs::write(
+        team_root.join("views/Today.md"),
+        "# Today\n\n```query\nnosuchkey:x\n```\n",
+    )?;
+    let team = f.open_folder(&team_root)?;
+    let merged = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": { "kind": "all" }, "query": { "kind": "builtin", "view": "today" } }),
+    )?;
+    assert_eq!(merged["ok"], true, "{merged}");
+    assert_eq!(merged["failed"][0]["vault"], json!(team), "{merged}");
+    assert_eq!(merged["failed"][0]["error"]["kind"], "unknown_key");
+    let vaults_listed: Vec<&str> = merged["tasks"].as_array().map_or_else(Vec::new, |t| {
+        t.iter().filter_map(|x| x["vault"].as_str()).collect()
+    });
+    assert!(!vaults_listed.is_empty(), "{merged}");
+    assert!(vaults_listed.iter().all(|v| *v == personal), "{merged}");
+    Ok(())
+}
+
+// R-3.10.10 to R-3.10.13: an attachment added as raw bytes is written into the attachments
+// folder, read back byte for byte as an ArrayBuffer, listed with the note that links to it
+// once the UI inserted the link, and opened only through the checked path.
+#[test]
+fn r_3_10_10_attachments_cross_the_bridge_as_raw_bytes() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(70_000).collect();
+    let added = f
+        .add_attachment(&id, "Inbox.md", "Scan é #1.pdf", bytes.clone())
+        .map_err(|e| e.to_string())?;
+    assert_eq!(added["path"], "attachments/Scan é -1.pdf", "{added}");
+    assert_eq!(added["link"], "![[attachments/Scan é -1.pdf]]");
+    assert_eq!(
+        std::fs::read(f.root.join("attachments/Scan é -1.pdf"))?,
+        bytes
+    );
+    let read = f
+        .call_raw(
+            "core_read_file",
+            InvokeBody::Json(json!({ "vault": id, "path": added["path"] })),
+            HeaderMap::default(),
+        )
+        .map_err(|e| e.to_string())?;
+    match read {
+        InvokeResponseBody::Raw(b) => assert_eq!(b, bytes),
+        InvokeResponseBody::Json(j) => panic!("expected raw bytes, got JSON {j}"),
+    }
+    // The UI inserts the link through its normal write; then the list names the note.
+    let inbox = std::fs::read_to_string(f.root.join("Inbox.md"))?;
+    let note = f.invoke("core_read_note", json!({ "vault": id, "path": "Inbox.md" }))?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "write_note", "vault": id, "path": "Inbox.md",
+            "expected": note["hash"], "text": format!("{inbox}{}\n", added["link"].as_str().unwrap_or_default()) }] }),
+    )?;
+    let listed = f.invoke(
+        "core_list_attachments",
+        json!({ "vault": id, "note": "Inbox.md" }),
+    )?;
+    assert_eq!(
+        listed,
+        json!([{ "path": "attachments/Scan é -1.pdf", "size": 70_000, "linkedFrom": ["Inbox.md"] }])
+    );
+    let all = f.invoke("core_list_attachments", json!({ "vault": id }))?;
+    assert_eq!(all, listed);
+    let target = f.invoke(
+        "core_resolve_link",
+        json!({ "vault": id, "from": "Inbox.md", "link": { "kind": "embed", "syntax": "wiki", "target": "attachments/Scan é -1.pdf" } }),
+    )?;
+    assert_eq!(target, json!({ "file": "attachments/Scan é -1.pdf" }));
+    // Too large: refused before anything is written, naming the field.
+    let too_big = f
+        .add_attachment(&id, "Inbox.md", "big.bin", vec![0; 32 * 1024 * 1024 + 1])
+        .err()
+        .unwrap_or(Value::Null);
+    assert_eq!(too_big["code"], "invalid");
+    assert_eq!(too_big["field"], "bytes");
+    assert!(!f.root.join("attachments/big.bin").exists());
+    // A JSON body is not the file.
+    assert_eq!(
+        f.error_code("core_add_attachment", json!({ "vault": id })),
+        Some(json!("invalid"))
+    );
+    // Opening goes through the checked path, and only there.
+    let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = opened.clone();
+    f.app
+        .state::<vault_app::attach::FileOpener>()
+        .replace(move |p| {
+            log.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(p.to_path_buf());
+            Ok(())
+        });
+    f.invoke(
+        "core_open_file",
+        json!({ "vault": id, "path": "attachments/Scan é -1.pdf" }),
+    )?;
+    assert_eq!(
+        f.error_code("core_open_file", json!({ "vault": id, "path": "Inbox.md" })),
+        Some(json!("invalid"))
+    );
+    assert_eq!(
+        f.error_code("core_open_file", json!({ "vault": id, "path": "../x.pdf" })),
+        Some(json!("invalid"))
+    );
+    let opened = opened
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(opened.len(), 1);
+    assert!(
+        opened[0].ends_with("attachments/Scan é -1.pdf"),
+        "{opened:?}"
+    );
+    Ok(())
+}
+
+/// Closes every vault open in `f`.
+fn close_every_vault(f: &Fixture) -> TestResult {
+    let vaults = f.app.state::<Vaults>();
+    for open in vaults.listed() {
+        vaults.close(&open.id)?;
+    }
+    Ok(())
+}
+
+/// Folders `a` and `b`, made vaults once (opened in `f`, then closed).
+fn made_vaults(f: &Fixture) -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
+    let a = second_vault(f, "A")?;
+    let b = second_vault(f, "B")?;
+    for folder in [&a, &b] {
+        f.open_folder(folder)?;
+    }
+    close_every_vault(f)?;
+    Ok((a, b))
+}
+
+// R-3.6.33: regression, "Open folder" on an unavailable folder whose .vault/ can't be seen (an
+// empty mount point while the drive is unplugged, a folder whose .vault/ was deleted) made it a
+// new vault and dropped it from the unavailable list. It opens as "Try again" would: never
+// initialised, still unavailable.
+#[test]
+fn r_3_6_33_open_folder_never_initialises_an_unavailable_folder() -> TestResult {
+    let f = Fixture::new()?;
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("mounts.json");
+    let (a, b) = made_vaults(&f)?;
+    let unplugged = a.with_file_name("Unplugged");
+    let next = start_with_first_unplugged(&file, &a, &b, &unplugged)?;
+    // The empty mount point the drive is mounted on.
+    std::fs::create_dir(&a)?;
+    next.app.state::<Vaults>().grant(&a);
+    assert_eq!(
+        next.error_code("core_open_vault", json!({ "folder": a })),
+        Some(json!("notFound"))
+    );
+    assert!(!a.join(".vault").exists(), "never initialised");
+    assert_eq!(
+        next.invoke("core_unavailable_vaults", json!({}))?,
+        json!([a])
+    );
+    assert_eq!(
+        remembered(&file)?,
+        [a.display().to_string(), b.display().to_string()]
+    );
+    // The drive is back: "Open folder" opens it, and it keeps its place.
+    std::fs::remove_dir(&a)?;
+    std::fs::rename(&unplugged, &a)?;
+    next.open_folder(&a)?;
+    assert_eq!(
+        next.invoke("core_unavailable_vaults", json!({}))?,
+        json!([])
+    );
+    assert_eq!(
+        remembered(&file)?,
+        [a.display().to_string(), b.display().to_string()]
+    );
+    close_every_vault(&next)
+}
+
+// R-3.6.33: a remembered entry that resolves to another folder (a link to vault A) is replaced
+// by A in its place, or dropped when A is remembered too, opened first or not; a retry of an
+// unavailable link that now resolves to an open vault drops the link.
+#[cfg(unix)]
+#[test]
+fn r_3_6_33_a_remembered_link_gives_way_to_its_vault() -> TestResult {
+    let f = Fixture::new()?;
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("mounts.json");
+    let (a, b) = made_vaults(&f)?;
+    let link = a.with_file_name("Link");
+    std::os::unix::fs::symlink(&a, &link)?;
+    let expected = [a.display().to_string(), b.display().to_string()];
+    let start = |folders: Value| -> Result<Fixture, Box<dyn std::error::Error>> {
+        std::fs::write(
+            &file,
+            serde_json::to_string(&json!({ "folders": folders }))?,
+        )?;
+        let next = Fixture::new()?;
+        let vaults = next.app.state::<Vaults>();
+        vaults.remember_in(file.clone());
+        vaults.restore::<MockRuntime>(None);
+        Ok(next)
+    };
+    for (folders, why) in [
+        (json!([link, b]), "the link's place"),
+        (json!([link, a, b]), "the link goes, A is remembered too"),
+        (json!([a, link, b]), "the link goes, A is open already"),
+    ] {
+        let next = start(folders)?;
+        assert_eq!(remembered(&file)?, expected, "{why}");
+        assert_eq!(next.app.state::<Vaults>().listed().len(), 2, "{why}");
+        close_every_vault(&next)?;
+    }
+    // The link doesn't resolve at start; once it resolves to the open A, a retry drops it.
+    std::fs::remove_file(&link)?;
+    std::os::unix::fs::symlink(a.with_file_name("Missing"), &link)?;
+    let next = start(json!([link, a, b]))?;
+    assert_eq!(
+        next.invoke("core_unavailable_vaults", json!({}))?,
+        json!([link])
+    );
+    std::fs::remove_file(&link)?;
+    std::os::unix::fs::symlink(&a, &link)?;
+    let back = next.invoke("core_retry_vault", json!({ "folder": link }))?;
+    assert_eq!(back["id"], json!(a.display().to_string()));
+    assert_eq!(remembered(&file)?, expected);
+    assert_eq!(
+        next.invoke("core_unavailable_vaults", json!({}))?,
+        json!([])
+    );
+    close_every_vault(&next)
+}

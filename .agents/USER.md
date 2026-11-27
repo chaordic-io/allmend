@@ -1,0 +1,14 @@
+# The team
+
+- **People and roles:** the product owner (the repository owner) owns the product, makes every product
+  decision and answers review questions. They are also the first user. No other people yet.
+- **Expertise:** technical; designs the product together with the agent and wants recommendations
+  with the reasoning, not surveys of options.
+- **Market:** first the product owner's own work; then individuals and small teams in English-speaking
+  countries and Europe (en-US, en-GB, de-DE, de-CH, fr, it, es, nl, sv, da, nb, fi), self-hosted or SaaS.
+
+## Standing preferences (in the team's own words)
+
+- Agents don't commit, branch or push; the product owner commits (chosen 2026-11-25).
+- Review loop: standing permission for agents to run it at the end of each phase or sizeable feature
+  (chosen 2026-11-25).

@@ -1,0 +1,325 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CoreEvent, NotePath, VaultId } from "./types";
+import { createWasmCore, REFRESH_MS, type ClientLike } from "./wasm";
+import { fakeModule } from "../test/fakeWasm";
+import { BROWSER_VAULT, registerFolder } from "./webStorage";
+
+afterEach(() => {
+  vi.useRealTimers();
+  // Each test starts with no remembered vault, whatever ran before it.
+  window.localStorage.clear();
+});
+
+const all = { kind: "all" } as const;
+
+/** On fake timers, the browser vault open in a core whose every refresh finds `Inbox.md`
+ * changed outside the tab; the events the core emits. */
+async function browserVaultWithOutsideChange(): Promise<CoreEvent[]> {
+  vi.useFakeTimers();
+  const fake = fakeModule({ changed: ["Inbox.md"] });
+  const core = createWasmCore(() => Promise.resolve(fake.module));
+  const events: CoreEvent[] = [];
+  core.subscribe((e) => events.push(e));
+  await core.openVault(BROWSER_VAULT);
+  return events;
+}
+
+describe("R-3.6.29: the web core over vault-wasm", () => {
+  it("has no vault until one is opened, then keeps the browser vault for the next visit", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    expect(await core.listVaults()).toEqual([]);
+    const summary = await core.openVault(BROWSER_VAULT);
+    expect(summary.id).toBe("browser");
+    // A new vault is in UTC, as `vault init` makes it (R-3.3.4; was the browser's zone before
+    // docs/decisions/2026-11-27-new-vaults-are-in-utc-and-the-app-shows-the-device-s-time-zo.md).
+    expect(fake.opened[0]).toEqual({ id: "browser", storage: { opfs: "browser" }, init: { init: { name: "Vault", timezone: "UTC" } } });
+    expect(window.localStorage.getItem("web-vault")).toBe("browser");
+    // A new page opens it by itself.
+    const next = createWasmCore(() => Promise.resolve(fakeModule().module));
+    expect((await next.listVaults()).map((v) => v.id)).toEqual(["browser"]);
+    await next.closeVault("browser" as VaultId);
+    expect(window.localStorage.getItem("web-vault")).toBeNull();
+    await expect(next.closeVault("browser" as VaultId)).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("R-3.6.33: the web has no remembered folder that is out of reach", async () => {
+    const core = createWasmCore(() => Promise.resolve(fakeModule().module));
+    expect(await core.listUnavailableVaults()).toEqual([]);
+    await expect(core.retryVault("/x")).rejects.toMatchObject({ code: "notFound" });
+    await expect(core.forgetVault("/x")).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("opens a picked folder by the key the platform registered, once", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const key = registerFolder("Notes", { picked: true });
+    expect((await core.openVault(key)).id).toBe(key);
+    expect(fake.opened[0]?.storage).toEqual({ picked: true });
+    await expect(core.openVault(key)).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("opens the same folder picked twice once: one session, one write-ahead copy (E13)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const first = await core.openVault(registerFolder("Notes", { folderId: "id-notes" }));
+    const again = await core.openVault(registerFolder("Notes", { folderId: "id-notes" }));
+    expect(again.id).toBe(first.id);
+    expect(fake.opened).toHaveLength(1);
+    expect(fake.wals).toEqual(["folder:id-notes"]);
+    expect(await core.listVaults()).toHaveLength(1);
+  });
+
+  it("keys each picked folder's write-ahead copy by the folder's own id, never by the page's key (R-3.12.6)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const a = registerFolder("A", { folderId: "id-a" });
+    const b = registerFolder("B", { folderId: "id-b" });
+    await core.openVault(a);
+    await core.openVault(b);
+    await core.openVault(BROWSER_VAULT);
+    expect(fake.wals).toEqual(["folder:id-a", "folder:id-b", "browser"]);
+    // The folder's name names a new vault.
+    expect(fake.opened.map((o) => (o.init as { init: { name: string } }).init.name)).toEqual(["A", "B", "Vault"]);
+  });
+
+  it("forgets the browser vault only when the browser vault is closed (R-3.6.29)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    await core.openVault(BROWSER_VAULT);
+    const folder = (await core.openVault(registerFolder("Notes", { folderId: "n" }))).id;
+    await core.closeVault(folder);
+    expect(window.localStorage.getItem("web-vault")).toBe("browser");
+    await core.closeVault(BROWSER_VAULT as VaultId);
+    expect(window.localStorage.getItem("web-vault")).toBeNull();
+  });
+
+  it("reports the conflicts a failed write or refresh found (R-3.12.2)", async () => {
+    vi.useFakeTimers();
+    const failure = { code: "io", message: "quota", conflicts: ["Inbox.md"] };
+    const fake = fakeModule({ failWith: failure });
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const events: CoreEvent[] = [];
+    core.subscribe((e) => events.push(e));
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    await expect(core.applyOps(v, [])).rejects.toMatchObject({ code: "io" });
+    expect(events).toEqual([{ kind: "vaultChanged", vault: v, paths: ["Inbox.md"] }]);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    expect(events).toHaveLength(2);
+  });
+
+  it("passes a list's status choice to each vault, null when the list has none (R-3.6.45)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    await core.openVault(BROWSER_VAULT);
+    const seen: unknown[] = [];
+    const vault = fake.vaults[0];
+    if (vault === undefined) throw new Error("no vault opened");
+    vault.queryTasks = (_query, status) => {
+      seen.push(status);
+      return { ok: true, tasks: [] };
+    };
+    await core.queryTasks(all, { kind: "builtin", view: "today" }, "all");
+    await core.queryTasks(all, { kind: "builtin", view: "today" });
+    expect(seen).toEqual(["all", null]);
+  });
+
+  it("maps every read to the vault, across the scope", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    await expect(core.capturePreview("x", [], "en-US")).rejects.toMatchObject({ code: "unavailable" });
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    const scope = { kind: "vault", vault: v } as const;
+    expect(await core.queryTasks(all, { kind: "builtin", view: "today" })).toEqual({ ok: true, tasks: [{ title: "browser task" }] });
+    expect(await core.queryTasks(scope, { kind: "query", text: "bad:" })).toMatchObject({ ok: false });
+    expect(await core.listProjects(all)).toEqual([{ key: "p" }]);
+    expect(await core.listNotes(all)).toEqual([{ path: "a.md" }]);
+    expect(await core.listViews(all)).toEqual([]);
+    expect(await core.listAssignees(all)).toEqual(["mia", "sam"]);
+    expect(await core.readNote(v, "a.md" as NotePath)).toEqual({ text: "a.md" });
+    expect(await core.backlinks(v, "a.md" as NotePath)).toEqual([]);
+    expect(await core.resolveLink(v, "a.md" as NotePath, { kind: "note", syntax: "wiki", target: "b" })).toEqual({ note: "a.md>b" });
+    expect(await core.search(all, "x", ["notes"])).toEqual([{ label: "x" }]);
+    expect(await core.readFile(v, "attachments/a.png" as NotePath)).toEqual(new TextEncoder().encode("attachments/a.png"));
+    expect(await core.listAttachments(v)).toEqual([{ path: "attachments/a.png", size: 3, linkedFrom: [] }]);
+    expect(await core.listAttachments(v, "a.md" as NotePath)).toEqual([{ path: "attachments/a.png", size: 3, linkedFrom: ["a.md"] }]);
+    expect(await core.getTask({ vault: v, path: "a.md" as NotePath, line: 1, id: null })).toEqual({ task: { title: "t" } });
+    expect((await core.history(all, { limit: 1 })).map((e) => e.at)).toEqual(["2026-11-25T12:00:00Z"]);
+    expect(await core.capturePreview("Call", [], "en-US")).toEqual({ title: "Call" });
+    await expect(core.readNote("nope" as VaultId, "a.md" as NotePath)).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("writes through the client, reports flush conflicts and replayed notes as changes, and maps core errors", async () => {
+    const fake = fakeModule({ conflicts: ["a.md"], replayed: [{ path: "b.md", conflicts: [] }] });
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const events: CoreEvent[] = [];
+    const stop = core.subscribe((e) => events.push(e));
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    expect(events).toEqual([{ kind: "vaultChanged", vault: v, paths: ["b.md"] }]);
+    expect(await core.applyOps(v, [])).toEqual({ files: [] });
+    expect(await core.undo(v, "c")).toEqual({ files: [] });
+    // Adding an attachment is a write: it goes through the client, with the file's bytes as given.
+    expect(await core.addAttachment(v, "a.md" as NotePath, "x.png", new Uint8Array([1, 2]))).toEqual({ path: "attachments/x.png", link: "![[attachments/x.png]]", note: "a.md", size: 2 });
+    expect(events.at(-1)).toEqual({ kind: "vaultChanged", vault: v, paths: ["a.md"] });
+    await expect(core.capture({ vault: v, text: "", ignored: [], locale: "en-US" })).rejects.toMatchObject({ code: "invalid", message: "empty" });
+    await expect(core.acknowledge(v, [])).rejects.toMatchObject({ code: "unavailable" });
+    expect(await core.listConflicts(all)).toEqual([]);
+    expect(await core.syncStatus()).toEqual({ state: "local" });
+    stop();
+  });
+
+  it("lists a vault's folders, or one folder's subtree (the project Notes tab)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    // The root is named after the vault (R-3.10.14); a root asked for lists that folder.
+    expect(await core.listFolders(v)).toEqual([{ vault: "browser", path: "", name: "browser", folders: [], notes: [] }]);
+    expect(await core.listFolders(v, "projects/Website" as NotePath)).toMatchObject([{ path: "projects/Website", name: "Website" }]);
+    await expect(core.listFolders("nope" as VaultId)).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("previews a capture against the vault it is for, else the first open one (R-3.7.15)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    await core.openVault(BROWSER_VAULT);
+    const second = (await core.openVault(registerFolder("Notes", { folderId: "n" }))).id;
+    const [first, other] = fake.vaults;
+    const previews = (v: { calls: string[] } | undefined) => v?.calls.filter((c) => c === "capturePreview").length;
+    await core.capturePreview("Fix #Website", [], "en-US", second);
+    expect([previews(first), previews(other)]).toEqual([0, 1]);
+    await core.capturePreview("Fix #Website", [], "en-US");
+    expect([previews(first), previews(other)]).toEqual([1, 1]);
+    await expect(core.capturePreview("x", [], "en-US", "nope" as VaultId)).rejects.toMatchObject({ code: "notFound" });
+    expect([previews(first), previews(other)]).toEqual([1, 1]);
+  });
+
+  it("keeps refreshing every vault when one of them fails (R-3.12.2)", async () => {
+    vi.useFakeTimers();
+    const folder = registerFolder("Notes", { picked: true });
+    const fake = fakeModule({ changed: ["Inbox.md"], refreshFailsFor: folder });
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const events: CoreEvent[] = [];
+    core.subscribe((e) => events.push(e));
+    await core.openVault(folder);
+    await core.openVault(BROWSER_VAULT);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    expect(events).toContainEqual({ kind: "vaultChanged", vault: "browser", paths: ["Inbox.md"] });
+  });
+
+  it("R-3.6.31: names each vault whose query fails, with the others' tasks", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const folder = (await core.openVault(registerFolder("Notes", { picked: true }))).id;
+    await core.openVault(BROWSER_VAULT);
+    const vault = fake.vaults[0];
+    if (vault === undefined) throw new Error("no vault");
+    vault.queryTasks = () => ({ ok: false, error: { kind: "unknown_key", start: 0, end: 1 } });
+    expect(await core.queryTasks(all, { kind: "builtin", view: "today" })).toEqual({
+      ok: true,
+      tasks: [{ title: "browser task" }],
+      failed: [{ vault: folder, error: { kind: "unknown_key", start: 0, end: 1 } }],
+    });
+  });
+
+  it("R-3.6.32: tells the UI when the device's time zone changes, on the timer and on focus", async () => {
+    vi.useFakeTimers();
+    let zone = "Europe/Berlin";
+    const core = createWasmCore(() => Promise.resolve(fakeModule().module), { zone: () => zone });
+    const events: CoreEvent[] = [];
+    core.subscribe((e) => events.push(e));
+    await core.openVault(BROWSER_VAULT);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    expect(events).toEqual([]);
+    zone = "Asia/Tokyo";
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    expect(events).toEqual([{ kind: "timeZoneChanged" }]);
+    zone = "Europe/Berlin";
+    window.dispatchEvent(new Event("focus"));
+    expect(events).toEqual([{ kind: "timeZoneChanged" }, { kind: "timeZoneChanged" }]);
+  });
+
+  it("R-3.6.35: passes a refresh failure no caller sees to the report", async () => {
+    vi.useFakeTimers();
+    const report = vi.fn();
+    const fake = fakeModule({ failWith: { code: "internal", message: "bug" } });
+    const core = createWasmCore(() => Promise.resolve(fake.module), { report });
+    await core.openVault(BROWSER_VAULT);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    expect(report).toHaveBeenCalledWith({ code: "internal", message: "bug" }, "refresh");
+  });
+
+  it("R-3.6.35: reports every vault's refresh failure, so an internal one isn't hidden behind another's", async () => {
+    vi.useFakeTimers();
+    const report = vi.fn();
+    const folder = registerFolder("Notes", { picked: true });
+    // The folder's permission lapsed (expected); the browser vault's refresh hits a bug.
+    const fake = fakeModule({ refreshFails: { [folder]: { code: "io", message: "permission lapsed" }, browser: { code: "internal", message: "bug" } } });
+    const core = createWasmCore(() => Promise.resolve(fake.module), { report });
+    await core.openVault(folder);
+    await core.openVault(BROWSER_VAULT);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    expect(report.mock.calls).toEqual([
+      [{ code: "io", message: "permission lapsed" }, "refresh"],
+      [{ code: "internal", message: "bug" }, "refresh"],
+    ]);
+  });
+
+  it("gives each picked folder its own vault, whatever the folders are called", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const first = await core.openVault(registerFolder("Notes-2", { folderId: "id-1" }));
+    const second = await core.openVault(registerFolder("Notes", { folderId: "id-2" }));
+    expect(second.id).not.toBe(first.id);
+    expect((await core.listVaults()).map((v) => v.id)).toEqual([first.id, second.id]);
+    // Whatever the counter: a name ending like a key never meets another key.
+    const keys = ["A#3", "A", "A#3#4", "A"].map((name) => registerFolder(name, {}));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("takes in changes from outside the tab when the window gets focus (R-3.12.3)", async () => {
+    const events = await browserVaultWithOutsideChange();
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events).toContainEqual({ kind: "vaultChanged", vault: "browser", paths: ["Inbox.md"] });
+  });
+
+  it("runs one refresh per vault at a time, however long one takes", async () => {
+    vi.useFakeTimers();
+    const fake = fakeModule();
+    let running = 0;
+    let most = 0;
+    let started = 0;
+    const slow = (): ClientLike["refresh"] => () => {
+      started += 1;
+      running += 1;
+      most = Math.max(most, running);
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          running -= 1;
+          resolve({ changed: [] });
+        }, 4 * REFRESH_MS);
+      });
+    };
+    const { module } = fake;
+    const create = module.createClient.bind(module);
+    module.createClient = (vault, walId) => ({ ...create(vault, walId), refresh: slow() });
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    await core.openVault(BROWSER_VAULT);
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(3 * REFRESH_MS);
+    expect(started).toBe(1);
+    expect(most).toBe(1);
+    // Once it is done, the next tick refreshes again.
+    await vi.advanceTimersByTimeAsync(2 * REFRESH_MS);
+    expect(started).toBe(2);
+    expect(most).toBe(1);
+  });
+
+  it("takes in changes from outside the tab on a timer", async () => {
+    const events = await browserVaultWithOutsideChange();
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+    expect(events).toContainEqual({ kind: "vaultChanged", vault: "browser", paths: ["Inbox.md"] });
+  });
+});

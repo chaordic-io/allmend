@@ -1,0 +1,505 @@
+// An in-memory CoreApi for component tests and the screenshot demo only. It holds
+// already-structured data (what the real core would return); it never parses markdown (E12).
+// Production code never imports it (app/src/architecture.test.ts).
+import type { CoreApi } from "../core/api";
+import { CoreError } from "../core/errors";
+import { applyFolderOp, listFolders } from "./fakeFolders";
+import type {
+  ApplyResult,
+  Backlink,
+  LinkTarget,
+  CaptureDefaults,
+  CapturePreview,
+  CaptureRequest,
+  ChangeEntry,
+  Conflict,
+  ContentHash,
+  CoreEvent,
+  FolderEntry,
+  NotePath,
+  NoteSummary,
+  Op,
+  ParsedNote,
+  ProjectSummary,
+  RuleRepeat,
+  SearchHit,
+  SortKey,
+  StatusChoice,
+  Span,
+  SyncStatus,
+  TaskDetail,
+  TaskId,
+  TaskQuery,
+  TaskRef,
+  TaskRow,
+  VaultId,
+  VaultSummary,
+} from "../core/types";
+
+export interface FakeNote {
+  text: string;
+  parsed: ParsedNote;
+  hash: string;
+}
+
+export interface FakeData {
+  vaults: VaultSummary[];
+  /** Remembered folders that couldn't be reached at start (R-3.6.33). */
+  unavailable: string[];
+  /** Task lists by query: `inbox`, `today`, `upcoming`, `project:<key>`, or a query's text. */
+  tasks: Record<string, TaskRow[]>;
+  /** The `sort:` keys the core answers with, by the same keys as `tasks` (none: file order). */
+  sorts: Record<string, SortKey[]>;
+  /** The lists whose query names a status of its own (no toggle, R-3.6.45), by the same keys. */
+  statusFixed: string[];
+  /** The "Add task" defaults the core answers each list with, by the same keys (§Q8). */
+  defaults: Record<string, CaptureDefaults>;
+  /** Query texts that fail to parse, with the core's error. */
+  badQueries: Record<string, { kind: string; start: number; end: number }>;
+  /** Vaults whose query fails beside the others' tasks in an "All vaults" list (R-3.6.31), by query. */
+  failedIn: Record<string, { vault: VaultId; error?: { kind: string; start: number; end: number } }[]>;
+  details: Record<string, TaskDetail>;
+  projects: ProjectSummary[];
+  notes: Record<string, FakeNote>;
+  noteList: NoteSummary[];
+  views: NoteSummary[];
+  assignees: string[];
+  backlinks: Record<string, Backlink[]>;
+  /** What `resolveLink` answers, by `<vault>|<from>|<target>`: the core's resolution, given. */
+  links: Record<string, LinkTarget>;
+  search: SearchHit[];
+  history: ChangeEntry[];
+  conflicts: Conflict[];
+  sync: SyncStatus;
+  /** Vault files that are not notes, by path: what `readFile` answers and `addAttachment` writes. */
+  files: Record<string, Uint8Array>;
+  /** Which notes link to each file, by its path (what the core's index would say). */
+  linkedFrom: Record<string, NotePath[]>;
+  /** The notes tree, as `listFolders` answers it; the notes, folder and project ops change it (./fakeFolders.ts). */
+  folders: FolderEntry[];
+  /** The folders `listFolders` leaves out without a root (the projects folder, views/, attachments). */
+  hiddenFolders: string[];
+}
+
+export const VAULT: VaultSummary = {
+  id: "v-personal" as VaultId,
+  name: "Personal",
+  location: { kind: "folder", path: "/home/me/Personal" },
+};
+
+let line = 0;
+
+export function task(title: string, extra: Partial<TaskRow> = {}): TaskRow {
+  line += 1;
+  return {
+    vault: VAULT.id,
+    path: "Inbox.md" as NotePath,
+    line,
+    id: `t-${line.toString(36)}` as TaskId,
+    status: "open",
+    title,
+    title_marks: [],
+    tags: [],
+    due: null,
+    due_time: null,
+    due_value: null,
+    start: null,
+    done: null,
+    priority: null,
+    assignees: [],
+    project: null,
+    note_title: "Inbox",
+    heading_path: [],
+    recurring: false,
+    recurrence: null,
+    cancelled: null,
+    group: null,
+    ...extra,
+  };
+}
+
+export const refOf = (row: TaskRow): TaskRef => ({ vault: row.vault, path: row.path, line: row.line, id: row.id });
+export const keyOf = (ref: TaskRef): string => `${ref.path}:${String(ref.line)}`;
+
+export function detailOf(row: TaskRow, extra: Partial<TaskDetail> = {}): TaskDetail {
+  return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], reminders: [], ...extra };
+}
+
+export interface FakeCore extends CoreApi {
+  readonly data: FakeData;
+  readonly captured: CaptureRequest[];
+  readonly applied: { vault: VaultId; ops: readonly Op[] }[];
+  readonly undone: string[];
+  readonly acknowledged: string[];
+  readonly previews: { text: string; ignored: readonly Span[]; locale: string; vault?: VaultId }[];
+  /** Every queryTasks call's query and status choice, in order. */
+  readonly queried: { query: TaskQuery; status: StatusChoice | undefined }[];
+  /** Unavailable folders a retry still can't reach (R-3.6.33). */
+  readonly unreachable: Set<string>;
+  /** Every addAttachment call, in order. */
+  readonly attached: { vault: VaultId; note: NotePath; fileName: string; size: number }[];
+  /** What capturePreview answers; the default has the text as title and no chips. */
+  preview: (text: string, ignored: readonly Span[]) => CapturePreview;
+  /** What applyOps answers. */
+  result: (ops: readonly Op[]) => ApplyResult;
+  /** Makes the next call of a method reject with this error. */
+  failNext(method: keyof CoreApi, error: CoreError): void;
+  emit(event: CoreEvent): void;
+  /** Replaces a note's text and parse, as an external editor would, and tells the UI. */
+  editExternally(path: string, note: { text: string; parsed: ParsedNote }): void;
+}
+
+export type FakeInit = { readonly [K in keyof FakeData]?: FakeData[K] };
+
+export const emptyPreview = (text: string, ignored: readonly Span[] = []): CapturePreview => ({
+  title: text,
+  due: null,
+  start: null,
+  remind: [],
+  every: null,
+  p: null,
+  assign: [],
+  target: null,
+  chips: [],
+  ignored,
+});
+
+/** Whether a `set_repeat` op's parts make a rule, as session `rule_text` checks them (R-3.10.21). */
+function isRule(repeat: RuleRepeat): boolean {
+  const days = (month: number) => new Date(Date.UTC(2024, month, 0)).getUTCDate();
+  switch (repeat.kind) {
+    case "day":
+    case "weekday":
+      return true;
+    case "weekdays":
+      return repeat.days.length > 0;
+    case "interval":
+      return Number.isInteger(repeat.n) && repeat.n >= 1;
+    case "month_on":
+      return Number.isInteger(repeat.day) && repeat.day >= 1 && repeat.day <= 31;
+    case "year_on":
+      return Number.isInteger(repeat.month) && repeat.month >= 1 && repeat.month <= 12 && Number.isInteger(repeat.day) && repeat.day >= 1 && repeat.day <= days(repeat.month);
+  }
+}
+
+/** The core's limit for one added file (R-3.1.59): 32 MiB. */
+const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
+
+export const okResult = (extra: Partial<ApplyResult> = {}): ApplyResult => ({ files: [], change: "c-applied", next: null, created: null, merges: [], changes: [], ...extra });
+
+// Like vault-core's `Grammar::for_locale`: only these grammars exist, any other locale is refused.
+const GRAMMARS = ["en-us", "en-gb"];
+function refuseWithoutGrammar(locale: string): void {
+  if (!GRAMMARS.includes(locale.toLowerCase().replace("_", "-"))) throw new CoreError("invalid");
+}
+
+/**
+ * As the core answers a status choice (R-3.6.45): "open" the open tasks, "done" the done and
+ * cancelled ones by completion, newest first, a due-grouped list grouped by completion day;
+ * "all" every task; none, the list as given.
+ */
+function byStatus(rows: readonly TaskRow[], status: StatusChoice | undefined): TaskRow[] {
+  if (status === undefined || status === "all") return [...rows];
+  if (status === "open") return rows.filter((r) => r.status === "open");
+  const closed = (r: TaskRow) => r.done ?? r.cancelled ?? "";
+  return rows
+    .filter((r) => r.status !== "open")
+    .sort((a, b) => (closed(a) < closed(b) ? 1 : closed(a) > closed(b) ? -1 : 0))
+    .map((r) => (r.group === "due" ? { ...r, group: "done" as const } : r));
+}
+
+function queryKey(query: TaskQuery): string {
+  switch (query.kind) {
+    case "builtin":
+      return query.view;
+    case "project":
+      return `project:${query.key}`;
+    case "query":
+      return query.text;
+  }
+}
+
+export function createFakeCore(initial: FakeInit = {}): FakeCore {
+  const data: FakeData = {
+    vaults: [],
+    unavailable: [],
+    tasks: {},
+    sorts: {},
+    statusFixed: [],
+    defaults: {},
+    badQueries: {},
+    failedIn: {},
+    details: {},
+    projects: [],
+    notes: {},
+    noteList: [],
+    views: [],
+    assignees: [],
+    backlinks: {},
+    links: {},
+    search: [],
+    history: [],
+    conflicts: [],
+    sync: { state: "local" },
+    files: {},
+    linkedFrom: {},
+    folders: [],
+    hiddenFolders: ["projects", "views", "attachments"],
+    ...structuredClone(initial),
+  };
+  const failures = new Map<keyof CoreApi, CoreError>();
+  const listeners = new Set<(event: CoreEvent) => void>();
+  let revision = 0;
+  /** Each folder-op change's file and its hash after the change: undo checks it (R-3.3.11). */
+  const afters = new Map<string, { readonly path: NotePath; readonly hash: string | null }>();
+
+  function answer<T>(method: keyof CoreApi, value: () => T): Promise<T> {
+    const failure = failures.get(method);
+    if (failure !== undefined) {
+      failures.delete(method);
+      return Promise.reject(failure);
+    }
+    try {
+      return Promise.resolve(value());
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  /** Opens `folder` as a vault, which is then no longer unavailable. */
+  function mount(folder: string): VaultSummary {
+    data.unavailable = data.unavailable.filter((f) => f !== folder);
+    const vault: VaultSummary = { id: `v-${folder}` as VaultId, name: folder.split("/").at(-1) ?? folder, location: { kind: "folder", path: folder } };
+    data.vaults.push(vault);
+    return vault;
+  }
+
+  const core: FakeCore = {
+    data,
+    unreachable: new Set(),
+    captured: [],
+    applied: [],
+    undone: [],
+    acknowledged: [],
+    previews: [],
+    queried: [],
+    attached: [],
+    preview: (text, ignored) => emptyPreview(text, ignored),
+    result: () => okResult(),
+    failNext: (method, error) => failures.set(method, error),
+    emit: (event) => {
+      for (const listener of listeners) listener(event);
+    },
+    editExternally(path, note) {
+      revision += 1;
+      data.notes[path] = { ...note, hash: `h-ext-${String(revision)}` };
+      core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: [path as NotePath] });
+    },
+    listVaults: () => answer("listVaults", () => data.vaults),
+    openVault: (folder) =>
+      answer("openVault", () => {
+        // As the shell does (R-3.6.33): a remembered unavailable folder opens as "Try again"
+        // would, never while it can't be reached, and is then no longer unavailable.
+        if (core.unreachable.has(folder) && data.unavailable.includes(folder)) {
+          throw new CoreError("notFound", `${folder} can't be reached`);
+        }
+        return mount(folder);
+      }),
+    closeVault: (vault) =>
+      answer("closeVault", () => {
+        data.vaults = data.vaults.filter((v) => v.id !== vault);
+      }),
+    listUnavailableVaults: () => answer("listUnavailableVaults", () => [...data.unavailable]),
+    retryVault: (folder) =>
+      answer("retryVault", () => {
+        if (!data.unavailable.includes(folder)) throw new CoreError("invalid");
+        if (core.unreachable.has(folder)) throw new CoreError("notFound", `${folder} can't be reached`);
+        return mount(folder);
+      }),
+    forgetVault: (folder) =>
+      answer("forgetVault", () => {
+        if (!data.unavailable.includes(folder)) throw new CoreError("notFound");
+        data.unavailable = data.unavailable.filter((f) => f !== folder);
+      }),
+    queryTasks: (scope, query, status) =>
+      answer("queryTasks", () => {
+        core.queried.push({ query, status });
+        const key = queryKey(query);
+        const error = data.badQueries[key];
+        // As the core answers a query that doesn't parse: no tasks, no status choice, no defaults.
+        if (error !== undefined) return { ok: false, error, status_fixed: false, defaults: null };
+        const fixed = data.statusFixed.includes(key);
+        const tasks = fixed ? (data.tasks[key] ?? []) : byStatus(data.tasks[key] ?? [], status);
+        const sort = data.sorts[key];
+        const failed = data.failedIn[key];
+        const defaults = data.defaults[key];
+        return {
+          ok: true,
+          status_fixed: fixed,
+          defaults: defaults ?? null,
+          tasks: scope.kind === "all" ? tasks : tasks.filter((t) => t.vault === scope.vault),
+          ...(sort === undefined ? {} : { sort }),
+          ...(failed === undefined ? {} : { failed }),
+        };
+      }),
+    getTask: (ref) =>
+      answer("getTask", () => {
+        const detail = data.details[keyOf(ref)];
+        if (detail === undefined) throw new CoreError("notFound");
+        return detail;
+      }),
+    listProjects: () => answer("listProjects", () => data.projects),
+    listNotes: () => answer("listNotes", () => data.noteList),
+    listViews: () => answer("listViews", () => data.views),
+    listFolders: (vault, root) => answer("listFolders", () => listFolders(data, vault, root)),
+    listAssignees: () => answer("listAssignees", () => data.assignees),
+    readNote: (vault, path) =>
+      answer("readNote", () => {
+        const note = data.notes[path];
+        if (note === undefined) throw new CoreError("notFound");
+        return { vault, text: note.text, hash: note.hash as ContentHash, parsed: note.parsed };
+      }),
+    backlinks: (_vault, path) => answer("backlinks", () => data.backlinks[path] ?? []),
+    resolveLink: (vault, from, link) => answer("resolveLink", () => data.links[`${vault}|${from}|${link.target}`] ?? null),
+    // As the core names an added file (session `add_attachment`): `attachments/<name>`, ` 2`, ` 3`…
+    // before the extension when taken, the same bytes reused. The fake takes names as given.
+    addAttachment: (vault, note, fileName, bytes) =>
+      answer("addAttachment", () => {
+        core.attached.push({ vault, note, fileName, size: bytes.length });
+        if (fileName.toLowerCase().endsWith(".md")) throw new CoreError("invalid", "notes are added as notes", "file_name");
+        if (bytes.length > MAX_ATTACHMENT_BYTES) throw new CoreError("invalid", "larger than 32 MiB", "bytes");
+        const dot = fileName.lastIndexOf(".");
+        const [stem, ext] = dot > 0 ? [fileName.slice(0, dot), fileName.slice(dot)] : [fileName, ""];
+        const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+        let path = `attachments/${fileName}`;
+        for (let n = 2; ; n += 1) {
+          const taken = data.files[path];
+          if (taken === undefined || same(taken, bytes)) break;
+          path = `attachments/${stem} ${String(n)}${ext}`;
+        }
+        data.files[path] = bytes.slice();
+        return { path: path as NotePath, link: `![[${path}]]` };
+      }),
+    readFile: (_vault, path) =>
+      answer("readFile", () => {
+        if (path.endsWith(".md")) throw new CoreError("invalid");
+        const bytes = data.files[path];
+        if (bytes === undefined) throw new CoreError("notFound");
+        return bytes.slice();
+      }),
+    listAttachments: (_vault, note) =>
+      answer("listAttachments", () =>
+        Object.entries(data.files)
+          .map(([path, bytes]) => ({ path: path as NotePath, size: bytes.length, linkedFrom: data.linkedFrom[path] ?? [] }))
+          .filter((a) => note === undefined || a.linkedFrom.includes(note))
+          .sort((a, b) => (a.path < b.path ? -1 : 1)),
+      ),
+    // As the core searches (index/view.rs): every word of the query is a prefix of a word of the
+    // hit's title or of its note's text, in the scope's vaults, in path order.
+    search: (scope, text, kinds) =>
+      answer("search", () => {
+        const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w !== "");
+        const wanted = words(text);
+        return data.search
+          .filter((hit) => kinds.includes(hit.kind) && (scope.kind === "all" || hit.vault === scope.vault))
+          .filter((hit) => {
+            const have = [...words(hit.label), ...words(data.notes[hit.path]?.text ?? "")];
+            return wanted.every((w) => have.some((h) => h.startsWith(w)));
+          })
+          .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      }),
+    applyOps: (vault, ops) =>
+      answer("applyOps", () => {
+        core.applied.push({ vault, ops });
+        for (const op of ops) {
+          // As the core refuses parts no rule has (R-3.10.21); the core writes the `@every` text.
+          if (op.kind === "set_repeat" && op.repeat !== null && !isRule(op.repeat)) throw new CoreError("invalid", "not a repeat rule", "repeat");
+          if (op.kind === "write_note") {
+            const note = data.notes[op.path];
+            revision += 1;
+            // The fake can't parse: a written note keeps its old structure only if unchanged.
+            if (note !== undefined) data.notes[op.path] = { text: op.text, parsed: op.text === note.text ? note.parsed : { ...note.parsed, headings: [], tasks: [], links: [], tags: [], query_blocks: [], code_blocks: [], list_items: [] }, hash: `h-${String(revision)}` };
+          }
+          if (op.kind === "append_to_note") {
+            // As ops::append_to_note with no heading: the text goes at the end, on lines of its own;
+            // a missing note is created holding only the text, as the core does (R-3.1.57).
+            const note = data.notes[op.path] ?? { text: "", parsed: { path: op.path, title: op.path.replace(/^.*\//, "").replace(/\.md$/, ""), frontmatter: null, headings: [], code_blocks: [], query_blocks: [], list_items: [], tasks: [], links: [], tags: [] }, hash: "" };
+            revision += 1;
+            const sep = note.text === "" || note.text.endsWith("\n") ? "" : "\n";
+            data.notes[op.path] = { ...note, text: `${note.text}${sep}${op.text}\n`, hash: `h-${String(revision)}` };
+          }
+        }
+        // The notes, folder and project ops change the fake's tree, each with its own changes.
+        const made = ops.map((op) => applyFolderOp(data, vault, op, () => `c-${String((revision += 1))}`)).filter((m) => m !== null);
+        const result = core.result(ops);
+        if (made.length === 0) return result;
+        const files = made.flatMap((m) => m.files.map((path) => ({ path, hash: (data.notes[path]?.hash ?? null) as ContentHash | null })));
+        const changes = made.flatMap((m) => m.changes);
+        changes.forEach((id, i) => {
+          const file = files[i];
+          if (file !== undefined) afters.set(id, file);
+        });
+        return { ...result, files, created: made.at(-1)?.created ?? null, changes, change: changes.at(-1) ?? null };
+      }),
+    undo: (_vault, change) =>
+      answer("undo", () => {
+        // R-3.3.11: a change is undone only while its file is as the change left it.
+        const after = afters.get(change);
+        const now = after === undefined ? undefined : data.notes[after.path]?.hash;
+        if (now !== undefined && after?.hash !== null && now !== after?.hash)
+          throw new CoreError("conflict", "the file has changed in the same place since; undo it by hand");
+        core.undone.push(change);
+        return okResult({ change: null });
+      }),
+    capturePreview: (text, ignored, locale, vault) =>
+      answer("capturePreview", () => {
+        core.previews.push({ text, ignored, locale, ...(vault === undefined ? {} : { vault }) });
+        refuseWithoutGrammar(locale);
+        return core.preview(text, ignored);
+      }),
+    capture: (request) =>
+      answer("capture", () => {
+        core.captured.push(request);
+        refuseWithoutGrammar(request.locale);
+        // A `#Name` the preview says is new becomes a project, as the core creates it (R-3.7.15).
+        const parsed = core.preview(request.text, request.ignored);
+        const project = parsed.project ?? null;
+        const created = project !== null && !project.exists ? project.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-") : null;
+        if (project !== null && created !== null) {
+          const folder = `projects/${project.name}`;
+          data.projects.push({ vault: request.vault, key: created, title: project.name, path: `${folder}/index.md` as NotePath, open_tasks: 1, folder, index: `${folder}/index.md` as NotePath });
+        }
+        // Where it went, as the core decides it from what was saved: a `>` target, a `#` project, or a list's project.
+        const placed = parsed.target !== null || project !== null || (request.defaults?.project ?? null) !== null;
+        return { task: { vault: request.vault, path: "Inbox.md" as NotePath, line: 1, id: "t-new" as TaskId }, created_project: created, inbox: !placed, changes: ["c-captured"] };
+      }),
+    history: (_scope, filter) =>
+      answer("history", () =>
+        data.history
+          .filter((entry) => {
+            if (filter.path !== undefined && !entry.paths.includes(filter.path)) return false;
+            if (filter.unreviewed === true && entry.reviewed) return false;
+            // As vault-core filters (session `history`, R-3.10.7): `app` and `cli` count as people,
+            // `external` is other apps, `system` is in no filter.
+            if (filter.actorKind === "agents") return entry.actor.startsWith("agent:");
+            if (filter.actorKind === "people") return entry.actor.startsWith("user:") || entry.actor === "app" || entry.actor === "cli";
+            if (filter.actorKind === "devices") return entry.actor.startsWith("device:");
+            if (filter.actorKind === "apps") return entry.actor === "external";
+            return true;
+          })
+          .slice(0, filter.limit),
+      ),
+    acknowledge: (_vault, changes) =>
+      answer("acknowledge", () => {
+        core.acknowledged.push(...changes);
+        data.history = data.history.map((e) => (changes.includes(e.id) ? { ...e, reviewed: true } : e));
+      }),
+    listConflicts: () => answer("listConflicts", () => data.conflicts),
+    syncStatus: () => answer("syncStatus", () => data.sync),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  return core;
+}

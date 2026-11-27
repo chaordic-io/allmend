@@ -1,0 +1,294 @@
+// The built WASM package in Node, over the memory adapter (R-3.12.1 to R-3.12.5). Needs
+// `crates/vault-wasm/pkg/` (see crates/vault-wasm/README section in docs/SPEC.md 3.12: build with
+// cargo and wasm-bindgen --target web). Real browsers (picked folder, OPFS) are a gap: no
+// headless browser runs here yet.
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+import { VaultClient } from "../src/client";
+import { MemoryStorage } from "../src/storage";
+import { MemoryWal } from "../src/wal";
+
+const pkg = fileURLToPath(new URL("../../pkg/", import.meta.url));
+type Wasm = typeof import("../../pkg/vault_wasm.js");
+type WebVault = import("../../pkg/vault_wasm.js").WebVault;
+let wasm: Wasm;
+let memory: WebAssembly.Memory;
+
+beforeAll(async () => {
+  if (!existsSync(`${pkg}vault_wasm_bg.wasm`)) {
+    throw new Error(`build the package first: ${pkg} is missing (see docs/SPEC.md 3.12)`);
+  }
+  wasm = (await import("../../pkg/vault_wasm.js")) as Wasm;
+  memory = wasm.initSync({ module: readFileSync(`${pkg}vault_wasm_bg.wasm`) }).memory;
+});
+
+const text = (b: Uint8Array | null | undefined) => (b ? new TextDecoder().decode(b) : null);
+
+/** What `f` throws, or `undefined` when it returns. */
+function thrown(f: () => unknown): unknown {
+  try {
+    f();
+  } catch (e) {
+    return e;
+  }
+  return undefined;
+}
+
+async function fresh(storage = new MemoryStorage()) {
+  const vault = (await wasm.openVault("v1", storage, { init: { name: "Web", timezone: "UTC" } })) as WebVault;
+  return { vault, storage, client: new VaultClient(vault) };
+}
+
+describe("vault-wasm in Node", () => {
+  it("creates a vault in the storage and opens it again (R-3.12.1)", async () => {
+    const { vault, storage } = await fresh();
+    expect(vault.summary()).toEqual({ id: "v1", name: "Web", location: { kind: "browser" } });
+    expect(vault.hasPending()).toBe(true);
+    const report = await vault.flush();
+    expect(report.conflicts).toEqual([]);
+    expect(storage.files.has(".vault/config.toml")).toBe(true);
+    expect(storage.files.has(".vault/local/history/log.jsonl")).toBe(true);
+    const again = (await wasm.openVault("v1", storage, undefined)) as WebVault;
+    expect(again.listNotes()).toEqual(vault.listNotes());
+    await expect(wasm.openVault("v2", new MemoryStorage(), null)).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("writes ops as the app and flushes them (R-3.12.5)", async () => {
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    const inbox = vault.readNote("Inbox.md") as { hash: string; text: string };
+    const written = await client.write((v) =>
+      v.applyOps([
+        { kind: "write_note", vault: "v1", path: "Inbox.md", expected: inbox.hash, text: "# Inbox\n\n- [ ] Call Bob @p(1)\n" },
+      ]),
+    );
+    expect(written.conflicts).toEqual([]);
+    expect(text(storage.files.get("Inbox.md")?.data)).toBe("# Inbox\n\n- [ ] Call Bob @p(1)\n");
+    const result = vault.queryTasks({ kind: "builtin", view: "inbox" }) as { ok: boolean; tasks: { title: string; priority: number }[] };
+    expect(result.tasks.map((t) => [t.title, t.priority])).toEqual([["Call Bob", 1]]);
+    const bad = vault.queryTasks({ kind: "query", text: "bogus:1" }) as { ok: boolean; error: { kind: string } };
+    // R-3.10.19, R-3.10.18: `status_fixed` and `defaults` are always present.
+    expect(bad).toEqual({ ok: false, error: { kind: "unknown_key", start: 0, end: 5 }, status_fixed: false, defaults: null });
+    await client.write((v) => v.applyOps([{ kind: "complete", task: { vault: "v1", path: "Inbox.md", line: 3, id: null } }]));
+    expect(text(storage.files.get("Inbox.md")?.data)).toMatch(/- \[x\] Call Bob/);
+    const feed = vault.history({ limit: 1 }) as { actor: string }[];
+    expect(feed[0]?.actor).toBe("app");
+    expect(() => vault.applyOps([{ kind: "nonsense" }])).toThrow();
+    let missing: unknown = null;
+    expect(() => {
+      try {
+        vault.readNote("missing.md");
+      } catch (e) {
+        missing = e;
+        throw e;
+      }
+    }).toThrow();
+    expect(missing).toMatchObject({ code: "notFound" });
+  });
+
+  it("never overwrites a note changed outside the tab (R-3.12.2, R-3.12.3)", async () => {
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    const inbox = vault.readNote("Inbox.md") as { hash: string };
+    vault.applyOps([{ kind: "write_note", vault: "v1", path: "Inbox.md", expected: inbox.hash, text: "# Inbox\n\n- [ ] Mine\n" }]);
+    await storage.write("Inbox.md", new TextEncoder().encode("# Inbox\n\n- [ ] Theirs\n"));
+    const report = await client.flush();
+    expect(report.conflicts).toEqual(["Inbox.md"]);
+    expect(text(storage.files.get("Inbox.md")?.data)).toBe("# Inbox\n\n- [ ] Theirs\n");
+    expect((vault.readNote("Inbox.md") as { text: string }).text).toBe("# Inbox\n\n- [ ] Theirs\n");
+    // An agent edits a note directly; a refresh takes it in.
+    await storage.write("Agent.md", new TextEncoder().encode("# Agent\n\n- [ ] From the agent\n"));
+    const refreshed = await client.refresh();
+    expect(refreshed.changed).toEqual(["Agent.md"]);
+    const tasks = vault.queryTasks({ kind: "query", text: "agent" }) as { tasks: { title: string }[] };
+    expect(tasks.tasks.map((t) => t.title)).toEqual(["From the agent"]);
+    expect((vault.history({ limit: 1 }) as { actor: string }[])[0]?.actor).toBe("external");
+    expect((await client.refresh()).changed).toEqual([]);
+  });
+
+  it("previews and saves captures, searches and lists (R-3.12.5)", async () => {
+    const { vault, storage, client } = await fresh();
+    const preview = vault.capturePreview("Call Bob tomorrow p1", [], "en-GB") as { title: string; chips: { field: string }[] };
+    expect(preview.title).toBe("Call Bob");
+    expect(preview.chips.map((c) => c.field)).toContain("due");
+    const saved = await client.write((v) => v.capture({ vault: "v1", text: "Call Bob tomorrow p1", ignored: [], locale: "en-GB" }));
+    expect(saved.result).toMatchObject({ task: { vault: "v1", path: "Inbox.md" } });
+    expect((vault.search("call", ["tasks"]) as unknown[]).length).toBe(1);
+    // `vault init` writes Today, Upcoming and By project (R-3.3.3; was 2 before
+    // docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md).
+    expect((vault.listViews() as { title: string }[]).map((v) => v.title).sort()).toEqual(["By project", "Today", "Upcoming"]);
+    expect(vault.listProjects()).toEqual([]);
+    expect(vault.listAssignees()).toEqual([]);
+    expect(vault.backlinks("Inbox.md")).toEqual([]);
+    // R-3.2.22, R-3.6.19: links resolve in the core, also by words only in the path.
+    await storage.write("areas/web/index.md", new TextEncoder().encode("# Overview\n"));
+    await client.refresh();
+    expect(vault.search("areas", ["notes"])).toEqual([]);
+    expect(vault.resolveLink("Inbox.md", { kind: "note", syntax: "wiki", target: "areas/web/index" })).toEqual({ note: "areas/web/index.md" });
+    expect(vault.resolveLink("Inbox.md", { kind: "note", syntax: "wiki", target: "Nowhere" })).toBeNull();
+    // A task link: `{task: [path, index]}`, the tuple app/src/core/types.ts LinkTarget reads.
+    await storage.write("areas/web/tasks.md", new TextEncoder().encode("- [ ] Ship it @id(t-8f2k)\n"));
+    await client.refresh();
+    expect(vault.resolveLink("Inbox.md", { kind: "task", syntax: "wiki", target: "t-8f2k" })).toEqual({ task: ["areas/web/tasks.md", 0] });
+  });
+
+  it("reads the browser's time zone for times typed in a capture and stores them in UTC (R-3.1.62)", async () => {
+    // The zone comes from Intl's resolved time zone (bindings.rs browser_zone); Node follows TZ.
+    const before = process.env.TZ;
+    process.env.TZ = "Europe/Berlin";
+    try {
+      expect(new Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("Europe/Berlin");
+      const { storage, client } = await fresh();
+      // "Tomorrow" is read from the clock during the capture, so a run that crosses midnight
+      // in Berlin accepts the day after either side of it.
+      const tomorrowAt1pm = (now: Date) =>
+        `@due(${new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 13, 0).toISOString().slice(0, 16)}Z)`;
+      const dueBefore = tomorrowAt1pm(new Date());
+      await client.write((v) => v.capture({ vault: "v1", text: "Call Bob tomorrow 1pm", ignored: [], locale: "en-GB" }));
+      await client.flush();
+      const dueAfter = tomorrowAt1pm(new Date());
+      const inbox = text(storage.files.get("Inbox.md")?.data) ?? "";
+      expect([dueBefore, dueAfter].some((due) => inbox.includes(due)), inbox).toBe(true);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
+  it("lists by status, folders and projects, and saves with list defaults (R-3.10.19, R-3.10.18, R-3.10.14)", async () => {
+    const { vault, storage, client } = await fresh();
+    await storage.write("projects/Web/index.md", new TextEncoder().encode("# Web\n- [ ] Open one\n- [x] Shipped @done(2026-11-20)\n"));
+    await storage.write("notes/Ideas.md", new TextEncoder().encode("# Ideas\n"));
+    await client.refresh();
+    const project = { kind: "project", key: "web" };
+    const done = vault.queryTasks(project, "done") as { tasks: { title: string }[]; status_fixed: boolean; defaults: { project: string } };
+    expect(done.tasks.map((t) => t.title)).toEqual(["Shipped"]);
+    expect(done.status_fixed).toBe(false);
+    expect(done.defaults).toEqual({ project: "web" });
+    const open = vault.queryTasks(project, null) as { tasks: { title: string }[] };
+    expect(open.tasks.map((t) => t.title)).toEqual(["Open one"]);
+    expect((vault.queryTasks(project, undefined) as { tasks: unknown[] }).tasks.length).toBe(1);
+    // A bad status or root crosses the boundary as the `invalid` error the app reads `code` from.
+    expect(thrown(() => vault.queryTasks(project, "sideways"))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => vault.listFolders("../x"))).toMatchObject({ code: "invalid" });
+    const folders = vault.listFolders(null) as { path: string; folders: string[] }[];
+    expect(folders.map((f) => f.path)).toEqual(["", "notes"]);
+    expect((vault.listFolders("projects/Web") as { notes: { path: string }[] }[])[0]?.notes.map((n) => n.path)).toEqual(["projects/Web/index.md"]);
+    expect(vault.listProjects()).toMatchObject([{ key: "web", folder: "projects/Web", index: "projects/Web/index.md" }]);
+    const preview = vault.capturePreview("Fix bug #web", [], "en-GB") as { project: { key: string; exists: boolean } };
+    expect(preview.project).toEqual({ name: "web", key: "web", exists: true });
+    const saved = await client.write((v) => v.capture({ vault: "v1", text: "Plan", ignored: [], locale: "en-GB", defaults: { project: "web", due: "2026-12-01" } }));
+    expect(saved.result).toMatchObject({ task: { path: "projects/Web/index.md" }, created_project: null });
+  });
+
+  it("adds, reads and lists attachments as bytes (R-3.10.10, R-3.10.11)", async () => {
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    const bytes = new Uint8Array(70_000).map((_, i) => i % 251);
+    const added = await client.write((v) => v.addAttachment("Inbox.md", "Scan 1.png", bytes));
+    expect(added.result).toEqual({ path: "attachments/Scan 1.png", link: "![[attachments/Scan 1.png]]" });
+    expect(storage.files.get("attachments/Scan 1.png")?.data).toEqual(bytes);
+    const read = vault.readFile("attachments/Scan 1.png");
+    expect(read).toBeInstanceOf(Uint8Array);
+    expect(read).toEqual(bytes);
+    // The same bytes again: the file is reused, not copied.
+    const again = await client.write((v) => v.addAttachment("Inbox.md", "other.png", bytes));
+    expect(again.result).toEqual(added.result);
+    const inbox = vault.readNote("Inbox.md") as { hash: string; text: string };
+    await client.write((v) =>
+      v.applyOps([{ kind: "write_note", vault: "v1", path: "Inbox.md", expected: inbox.hash, text: `${inbox.text}${added.result.link}\n` }]),
+    );
+    expect(vault.listAttachments("Inbox.md")).toEqual([{ path: "attachments/Scan 1.png", size: 70_000, linkedFrom: ["Inbox.md"] }]);
+    expect(vault.listAttachments(null)).toEqual(vault.listAttachments(undefined));
+    expect(vault.resolveLink("Inbox.md", { kind: "embed", syntax: "wiki", target: "attachments/Scan 1.png" })).toEqual({ file: "attachments/Scan 1.png" });
+    expect(() => vault.readFile("Inbox.md")).toThrow();
+    let tooBig: unknown = null;
+    try {
+      vault.addAttachment("Inbox.md", "big.bin", new Uint8Array(32 * 1024 * 1024 + 1));
+    } catch (e) {
+      tooBig = e;
+    }
+    expect(tooBig).toMatchObject({ code: "invalid", field: "bytes" });
+  });
+
+  it("a flush cut short is replayed after reopening (R-3.12.6)", async () => {
+    const storage = new MemoryStorage();
+    const wal = new MemoryWal();
+    const { vault, client } = await fresh(storage);
+    await client.flush();
+    // The tab dies during the flush: the storage takes no more writes.
+    const write = storage.write.bind(storage);
+    let dead = false;
+    storage.write = (path, data) => (dead ? Promise.reject(new Error("tab closed")) : write(path, data));
+    const crashing = new VaultClient(vault, wal);
+    const inbox = vault.readNote("Inbox.md") as { hash: string };
+    dead = true;
+    await expect(
+      crashing.write((v) =>
+        v.applyOps([{ kind: "write_note", vault: "v1", path: "Inbox.md", expected: inbox.hash, text: "# Inbox\n\n- [ ] Keep me\n" }]),
+      ),
+    ).rejects.toMatchObject({ code: "io" });
+    expect(text(storage.files.get("Inbox.md")?.data)).not.toContain("Keep me");
+    expect(wal.intents.map((i) => i.path)).toEqual(["Inbox.md"]);
+    // Reopen from the storage with the same write-ahead log.
+    dead = false;
+    const reopened = (await wasm.openVault("v1", storage, null)) as WebVault;
+    const recovered = new VaultClient(reopened, wal);
+    await recovered.recover();
+    expect(text(storage.files.get("Inbox.md")?.data)).toBe("# Inbox\n\n- [ ] Keep me\n");
+    expect(wal.intents).toEqual([]);
+  });
+});
+
+// Regression (R-3.12.2): the bytes a flush hands to the storage were a view into the module's
+// memory, which Rust may reuse or grow while the storage awaits; WebKit then wrote memory garbage
+// into notes. The storage must get its own copy of exactly the bytes.
+describe("the bytes a flush writes", () => {
+  class LateStorage extends MemoryStorage {
+    readonly views: boolean[] = [];
+    override async write(path: string, data: Uint8Array): Promise<void> {
+      this.views.push(data.buffer === memory.buffer);
+      // Like DirectoryStorage: the bytes are used only after an await.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await super.write(path, data);
+    }
+    override async append(path: string, data: Uint8Array): Promise<void> {
+      this.views.push(data.buffer === memory.buffer);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await super.append(path, data);
+    }
+  }
+
+  it("are the storage's own, so a storage that awaits first still writes the right text", async () => {
+    const storage = new LateStorage();
+    const { vault, client } = await fresh(storage);
+    await client.flush();
+    const inbox = vault.readNote("Inbox.md") as { hash: string };
+    const body = "# Inbox\n\n- [ ] Call Bob @p(1)\n";
+    await client.write((v) => v.applyOps([{ kind: "write_note", vault: "v1", path: "Inbox.md", expected: inbox.hash, text: body }]));
+    expect(storage.views.length).toBeGreaterThan(0);
+    expect(storage.views.every((isView) => !isView)).toBe(true);
+    expect(text(storage.files.get("Inbox.md")?.data)).toBe(body);
+  });
+
+  it("merges open vaults' answers with the core's rules (vault_core::session::merge)", () => {
+    const entry = (at: string) => ({ id: "c-000000000000000000000a", vault: "v", actor: "app", at, op: "modify", paths: [], undoable: true, reviewed: true });
+    const merged = wasm.mergeHistory([[entry("2026-11-25T10:00:05.12Z"), entry("2026-11-25T10:00:05Z")], [entry("2026-11-25T10:00:05.1234Z")]], 2) as { at: string }[];
+    // By time, not by text: as text, "05Z" and "05.12Z" would sort after "05.1234Z".
+    expect(merged.map((e) => e.at)).toEqual(["2026-11-25T10:00:05.1234Z", "2026-11-25T10:00:05.12Z"]);
+    expect(wasm.mergeAssignees([["sam", "ann"], ["sam"]])).toEqual(["ann", "sam"]);
+    // R-3.6.31: a vault whose query fails is listed beside the other vaults' tasks.
+    const failing = { ok: false, error: { kind: "unknown_key", start: 0, end: 1 } };
+    expect(wasm.mergeTaskResults([{ vault: "a", result: { ok: true, tasks: [], group: "due" } }, { vault: "b", result: failing }])).toEqual({
+      ok: true,
+      tasks: [],
+      group: "due",
+      // R-3.10.18: whether the first list's query fixes a status, always present.
+      status_fixed: false,
+      defaults: null,
+      failed: [{ vault: "b", error: failing.error }],
+    });
+    expect(wasm.mergeTaskResults([{ vault: "b", result: failing }])).toMatchObject({ ok: false });
+  });
+});

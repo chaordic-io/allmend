@@ -1,0 +1,360 @@
+//! End to end (E5): two client vaults on real folders sync through a real `vaultd` (built from
+//! this workspace, SQLite accounts) on a real S3 store (`SeaweedFS` in Docker), over the HTTP
+//! transport. Docker or Podman is required (`test-support`); this test never skips.
+
+use std::fs;
+use std::sync::Arc;
+
+use serde_json::json;
+use test_support::{Method, Seaweed, Vaultd, api};
+use vault_core::history::Actor;
+use vault_core::paths::VaultPath;
+use vault_core::sync::wire::{BlobHash, Op, VaultId};
+use vault_core::sync::{
+    HttpTransport, PushOutcome, ServerEvent, SyncClient, SyncError, SyncOptions, SyncStatus,
+    SyncTransport, TransportError, is_synced,
+};
+use vault_core::vault::{
+    CONFIG_PATH, Fs, NativeFs, NewContent, Vault, VaultConfig, VaultEnv, WriteOutcome,
+};
+
+struct Client {
+    dir: tempfile::TempDir,
+    vault: Vault,
+    sync: SyncClient,
+    transport: Arc<HttpTransport>,
+}
+
+fn client(server: &Vaultd, vault_id: &VaultId, token: &str, device: &str, init: bool) -> Client {
+    let dir = tempfile::tempdir().unwrap();
+    let fs_impl: Arc<dyn Fs> = Arc::new(NativeFs::new(dir.path()));
+    let config = VaultConfig::new("Shared", "Europe/London");
+    let vault = if init {
+        Vault::init(fs_impl, config, &Actor::System, VaultEnv::system().unwrap()).unwrap()
+    } else {
+        fs_impl
+            .write_atomic(
+                &VaultPath::new(CONFIG_PATH).unwrap(),
+                config.to_toml().as_bytes(),
+            )
+            .unwrap();
+        Vault::open(fs_impl, VaultEnv::system().unwrap()).unwrap()
+    };
+    let transport = Arc::new(HttpTransport::new(&server.url, vault_id, token).unwrap());
+    let sync = SyncClient::new(
+        vault.clone(),
+        transport.clone(),
+        SyncOptions::new(device.parse().unwrap(), format!("{device} (e2e)")),
+    );
+    Client {
+        dir,
+        vault,
+        sync,
+        transport,
+    }
+}
+
+impl Client {
+    fn put(&self, path: &str, text: &str) {
+        let path = VaultPath::new(path).unwrap();
+        let current = self.vault.read(&path).unwrap().map(|v| v.hash);
+        let out = self
+            .vault
+            .write(
+                &path,
+                current.as_ref(),
+                &NewContent::Text(text.into()),
+                &Actor::Cli,
+            )
+            .unwrap();
+        assert!(matches!(out, WriteOutcome::Written(_)));
+    }
+
+    fn text(&self, path: &str) -> String {
+        fs::read_to_string(self.dir.path().join(path)).unwrap()
+    }
+
+    fn files(&self) -> Vec<(String, Vec<u8>)> {
+        let fs_impl = NativeFs::new(self.dir.path());
+        fs_impl
+            .list()
+            .unwrap()
+            .files
+            .into_iter()
+            .filter(|p| is_synced(p.as_str()))
+            .map(|p| (p.to_string(), fs_impl.read(&p).unwrap().unwrap()))
+            .collect()
+    }
+}
+
+/// An owner signed up on `server` with two devices logged in (the laptop's and the phone's
+/// tokens) and a vault "Shared" the laptop created.
+fn owner_with_vault(server: &Vaultd) -> (String, String, VaultId) {
+    let url = &server.url;
+    api(
+        Method::POST,
+        &format!("{url}/auth/signup"),
+        None,
+        &json!({"email": "owner@example.com", "password": "correct horse battery"}),
+    );
+    let login = |device: &str| {
+        api(
+            Method::POST,
+            &format!("{url}/auth/login"),
+            None,
+            &json!({"email": "owner@example.com", "password": "correct horse battery", "device_name": device}),
+        )["token"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (token_a, token_b) = (login("laptop"), login("phone"));
+    let created = api(
+        Method::POST,
+        &format!("{url}/vaults"),
+        Some(&token_a),
+        &json!({"name": "Shared"}),
+    );
+    let vault_id = created["vault"]["id"].as_str().unwrap().parse().unwrap();
+    (token_a, token_b, vault_id)
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one scenario against one server, checked step by step
+fn r_3_4_28_two_devices_sync_through_a_real_vaultd() {
+    // R-3.4.21 to R-3.4.28
+    let store = Seaweed::start(false);
+    let server = Vaultd::start(&store, &format!("e2e-{}", std::process::id()));
+    let url = &server.url;
+    let (token_a, token_b, vault_id) = owner_with_vault(&server);
+    let (token_a, token_b) = (token_a.as_str(), token_b.as_str());
+    let a = client(&server, &vault_id, token_a, "laptop", true);
+    let b = client(&server, &vault_id, token_b, "phone", false);
+
+    // First push and clone.
+    a.put("notes/plan.md", "one\ntwo\nthree\n");
+    let first = a.sync.sync().unwrap();
+    assert_eq!(first.pushed.len(), 1);
+    b.sync.sync().unwrap();
+    assert_eq!(a.files(), b.files());
+
+    // B listens for announcements.
+    let mut events = b.transport.events().unwrap();
+    assert!(matches!(
+        events.next().unwrap().unwrap(),
+        ServerEvent::Head(_)
+    ));
+
+    // Offline edits on both sides (nothing synced meanwhile), one of them a clash.
+    a.put("Inbox.md", "# Inbox\n- [ ] from the laptop\n");
+    a.put("notes/plan.md", "one\nTWO from laptop\nthree\n");
+    b.put("Inbox.md", "# Inbox\n\n- [ ] from the phone\n");
+    b.put("notes/plan.md", "one\nTwo from phone\nthree\n");
+    b.put("notes/phone.md", "only on the phone\n");
+    // An unreachable server: offline, with the pending changes counted.
+    let dead = HttpTransport::new("http://127.0.0.1:9", &vault_id, token_b).unwrap();
+    let offline = SyncClient::new(
+        b.vault.clone(),
+        Arc::new(dead),
+        SyncOptions::new("phone".parse().unwrap(), "phone"),
+    );
+    assert!(matches!(
+        offline.sync(),
+        Err(SyncError::Transport(TransportError::Offline(_)))
+    ));
+    assert_eq!(offline.status(), SyncStatus::Offline { pending: 3 });
+
+    // Back online: A pushes, B gets the announcement, pulls, merges, pushes; A pulls.
+    let pushed = a.sync.sync().unwrap().pushed;
+    assert_eq!(events.next().unwrap().unwrap(), ServerEvent::Rev(pushed[0]));
+    let report = b.sync.sync().unwrap();
+    assert_eq!(report.merged.len(), 2, "{report:?}");
+    assert_eq!(report.pushed.len(), 1);
+    a.sync.sync().unwrap();
+    assert_eq!(a.files(), b.files(), "the devices converge");
+    let inbox = a.text("Inbox.md");
+    assert!(
+        inbox.contains("from the laptop") && inbox.contains("from the phone"),
+        "{inbox}"
+    );
+    let plan = a.text("notes/plan.md");
+    assert!(
+        plan.contains("TWO from laptop") && plan.contains("Two from phone"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("[!conflict]"),
+        "the clash is a callout: {plan}"
+    );
+    assert_eq!(a.text("notes/phone.md"), "only on the phone\n");
+
+    // A lost answer: the same change pushed again with the same id is replayed, not doubled.
+    let content = b"retried\n";
+    let hash = BlobHash::of(content);
+    a.transport.put_blob(&hash, content).unwrap();
+    let ops = vec![Op::Put {
+        path: "notes/retry.md".parse().unwrap(),
+        hash,
+        base_hash: None,
+    }];
+    let first = a.transport.push(&ops, "laptop-retry-1").unwrap();
+    let again = a.transport.push(&ops, "laptop-retry-1").unwrap();
+    assert!(matches!(first, PushOutcome::Committed(_)));
+    assert_eq!(first, again);
+    let head = a.transport.head().unwrap();
+    let PushOutcome::Committed(rev) = first else {
+        unreachable!()
+    };
+    assert_eq!(head, rev, "nothing was committed twice");
+    // The same id with other ops is refused.
+    let other = vec![Op::Put {
+        path: "notes/other.md".parse().unwrap(),
+        hash,
+        base_hash: None,
+    }];
+    assert!(matches!(
+        a.transport.push(&other, "laptop-retry-1"),
+        Err(TransportError::Server { status: 422, .. })
+    ));
+    a.sync.sync().unwrap();
+    b.sync.sync().unwrap();
+    assert_eq!(b.text("notes/retry.md"), "retried\n");
+    assert_eq!(a.files(), b.files());
+
+    // A stale CAS from the wire is a conflict listing the path.
+    let stale = vec![Op::Put {
+        path: "notes/retry.md".parse().unwrap(),
+        hash,
+        base_hash: Some(BlobHash::of(b"something else")),
+    }];
+    match a.transport.push(&stale, "laptop-stale").unwrap() {
+        PushOutcome::Conflict(conflicts) => {
+            assert_eq!(conflicts[0].path.as_str(), "notes/retry.md");
+        }
+        other => panic!("{other:?}"),
+    }
+    // A push before its blobs are uploaded names the missing ones (R-3.4.28: 422
+    // `blobs_missing`).
+    let unsent = BlobHash::of(b"not uploaded\n");
+    let early = vec![Op::Put {
+        path: "notes/early.md".parse().unwrap(),
+        hash: unsent,
+        base_hash: None,
+    }];
+    assert_eq!(
+        a.transport.push(&early, "laptop-early").unwrap(),
+        PushOutcome::BlobsMissing(vec![unsent])
+    );
+    // A path the server cannot hold (R-3.9.5): 422 `invalid_path`.
+    let under = vec![Op::Put {
+        path: "notes/retry.md/inside.md".parse().unwrap(),
+        hash,
+        base_hash: None,
+    }];
+    assert_eq!(
+        a.transport.push(&under, "laptop-under"),
+        Err(TransportError::Server {
+            status: 422,
+            code: "invalid_path".into()
+        })
+    );
+    // E13, R-3.9.5: A's file `proj` reaches the server first; B leaves its `proj/a.md` out,
+    // reports both, and its other edits still sync.
+    a.put("proj", "a file\n");
+    a.sync.sync().unwrap();
+    b.put("proj/a.md", "# In a folder\n");
+    b.put("notes/after.md", "after the clash\n");
+    let report = b.sync.sync().unwrap();
+    assert_eq!(report.skipped, ["proj", "proj/a.md"]);
+    assert_eq!(b.sync.status(), SyncStatus::Synced { rev: report.rev });
+    a.sync.sync().unwrap();
+    assert_eq!(a.text("notes/after.md"), "after the clash\n");
+    // A vault the token has no access to (R-3.4.28: 403 and 404 are forbidden).
+    let elsewhere: VaultId = "no-such-vault".parse().unwrap();
+    let other_vault = HttpTransport::new(url, &elsewhere, token_a).unwrap();
+    assert_eq!(other_vault.head(), Err(TransportError::Forbidden));
+    // A wrong token.
+    let bad = HttpTransport::new(url, &vault_id, "vd_dev_wrong").unwrap();
+    assert_eq!(bad.head(), Err(TransportError::Unauthorized));
+    let (rev, files) = a.transport.manifest(None).unwrap();
+    assert_eq!(rev, a.transport.head().unwrap());
+    assert_eq!(files, a.sync.state().unwrap().bases);
+    assert!(format!("{:?}", a.transport).contains("HttpTransport"));
+    assert!(
+        !format!("{:?}", a.transport).contains(token_a),
+        "the token stays out of Debug"
+    );
+
+    assert_eq!(
+        server.error_lines(),
+        Vec::<String>::new(),
+        "vaultd logged errors"
+    );
+    drop(server);
+    drop(store);
+}
+
+#[test]
+fn r_3_10_10_a_20_mib_attachment_syncs_unchanged_and_a_larger_one_never_leaves() {
+    // R-3.10.10, R-3.1.59 (proposal attachments §5, §Q7(a)): a 20 MiB file added on device A
+    // reaches device B byte for byte through a real vaultd; one over 32 MiB is refused when it
+    // is added, so nothing is uploaded.
+    use vault_core::session::{MAX_ATTACHMENT_BYTES, Session};
+    let store = Seaweed::start(false);
+    let server = Vaultd::start(&store, &format!("e2e-att-{}", std::process::id()));
+    let (token_a, token_b, vault_id) = owner_with_vault(&server);
+    let a = client(&server, &vault_id, &token_a, "laptop", true);
+    let b = client(&server, &vault_id, &token_b, "phone", false);
+    a.sync.sync().unwrap();
+    b.sync.sync().unwrap();
+
+    let mut session = Session::from_vault("a", a.vault.clone());
+    // 20 MiB that do not compress: a simple generator, so a byte that changes is found.
+    let mut x: u32 = 0x1234_5678;
+    let bytes: Vec<u8> = (0..20 * 1024 * 1024)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x.to_le_bytes()[0]
+        })
+        .collect();
+    let added = session
+        .attach_to_note(
+            &VaultPath::new("Inbox.md").unwrap(),
+            "scan.tiff",
+            &bytes,
+            None,
+            &Actor::App,
+        )
+        .unwrap()
+        .0;
+    assert_eq!(added.path.as_str(), "attachments/scan.tiff");
+    let pushed = a.sync.sync().unwrap();
+    assert_eq!(pushed.pushed.len(), 1, "{pushed:?}");
+    assert!(
+        pushed.too_large.is_empty() && pushed.skipped.is_empty(),
+        "{pushed:?}"
+    );
+    let pulled = b.sync.sync().unwrap();
+    assert!(pulled.updated.contains(&added.path), "{pulled:?}");
+    let on_b = fs::read(b.dir.path().join("attachments/scan.tiff")).unwrap();
+    assert!(on_b == bytes, "the file changed on its way");
+    assert!(b.text("Inbox.md").contains("![[attachments/scan.tiff]]"));
+
+    // Over the limit: refused before anything is written, so the next sync pushes nothing.
+    let big = vec![7u8; MAX_ATTACHMENT_BYTES + 1];
+    let e = session
+        .add_attachment(
+            &VaultPath::new("Inbox.md").unwrap(),
+            "big.bin",
+            &big,
+            &Actor::App,
+        )
+        .unwrap_err();
+    assert_eq!((e.code, e.field), ("invalid", Some("bytes")));
+    assert!(!a.dir.path().join("attachments/big.bin").exists());
+    assert_eq!(a.sync.sync().unwrap().pushed, []);
+    b.sync.sync().unwrap();
+    assert!(!b.dir.path().join("attachments/big.bin").exists());
+}

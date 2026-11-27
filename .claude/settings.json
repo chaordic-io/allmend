@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "chaordic": {
+      "source": {
+        "source": "github",
+        "repo": "chaordic-io/discipline"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "discipline@chaordic": true
+  }
+}

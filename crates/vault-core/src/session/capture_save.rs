@@ -1,0 +1,266 @@
+//! Saving quick capture (R-3.7.15, R-3.10.8): the `#Name` project, the list's defaults, and new
+//! projects made on the way (R-3.3.58).
+
+use super::api::{ApplyResult, CapturePreview, CaptureRequest, CaptureResult, TaskDefaults};
+use super::{ApiError, Session};
+use crate::history::{Actor, ChangeId};
+use crate::model::Span;
+use crate::model::fold::eq_loose;
+use crate::ops::{self, NewTask, OpError, Target};
+use crate::paths::VaultPath;
+
+/// A capture ready to be written: the task, where it goes, and what preparing it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedCapture {
+    /// The task.
+    pub task: NewTask,
+    /// Where it goes.
+    pub target: Target,
+    /// The key of the project its `#Name` created, if it did.
+    pub created_project: Option<String>,
+    /// The history changes creating that project made.
+    pub changes: Vec<ChangeId>,
+}
+
+impl Session {
+    /// The project named `name` (R-3.7.15): its title, folder name or key, ignoring case and
+    /// accents, first in path order.
+    pub(crate) fn project_named(&self, name: &str) -> Option<(String, VaultPath)> {
+        self.index
+            .projects_resolved()
+            .by_name(name)
+            .map(|p| (p.key.as_str().to_owned(), p.note.clone()))
+    }
+
+    /// Fills in a capture's `#Name` project: whether it exists, and its key (R-3.7.15).
+    pub(crate) fn resolve_capture_project(&self, preview: &mut CapturePreview) {
+        if let Some(p) = &mut preview.project {
+            let found = self.project_named(&p.name);
+            p.exists = found.is_some();
+            p.key = found.map(|(key, _)| key);
+        }
+    }
+
+    /// Creates the project `name` (R-3.3.58): `<projects folder>/<name>/index.md` titled
+    /// `# <name>`. Returns its `index.md` and its key.
+    ///
+    /// # Errors
+    /// `invalid` when a project of that name exists or a note is in its folder already, or the
+    /// name is not one non-empty line; storage errors.
+    pub(crate) fn create_project_named(
+        &mut self,
+        name: &str,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(VaultPath, String), ApiError> {
+        let plan = self.plan_new_project(name).map_err(refusal)?;
+        // A note written into its folder meanwhile: refused like a taken name.
+        self.run(&|s, _| ops::create_project(s, &plan), actor, result)
+            .map_err(|e| match e.code {
+                "conflict" => ApiError::invalid(e.message),
+                _ => e,
+            })?;
+        result.created = Some(plan.path.clone());
+        let key = self
+            .index
+            .projects_resolved()
+            .list
+            .iter()
+            .find(|p| p.note == plan.path)
+            .map_or(plan.key, |p| p.key.as_str().to_owned());
+        Ok((plan.path, key))
+    }
+
+    /// The project [`Session::create_project_named`] would create for `name` (R-3.3.58).
+    fn plan_new_project(&self, name: &str) -> Result<ops::NewProject, OpError> {
+        let folder = self.vault.config().projects.clone();
+        let set = ops::NoteSet::configured(
+            self.notes.values(),
+            self.vault.config().inbox.clone(),
+            &folder,
+        );
+        ops::plan_project(&set, name, None)
+    }
+
+    /// Whether a capture's `>target` names the project its `#name` is about to create, as
+    /// [`crate::project::Projects::by_name`] will once it exists (R-3.7.15): its title, its
+    /// folder's portable name or its planned key, ignoring case and accents.
+    fn names_planned_project(&self, name: &str, target: &str) -> bool {
+        let plan = self.plan_new_project(name).ok();
+        let folder = plan.as_ref().and_then(|p| p.path.parent());
+        crate::project::is_named(
+            target,
+            name.trim(),
+            folder.as_ref().map(VaultPath::file_name),
+            plan.as_ref().map(|p| p.key.as_str()),
+        )
+    }
+
+    /// The task a capture stands for and where it goes (R-3.7.15, R-3.10.8), creating the
+    /// project a new `#Name` names, as `actor`. What was typed wins over `defaults`: a typed
+    /// date, priority or `#Name`; the list's project is used only when neither `#Name` nor
+    /// `>Name` was typed. With `>Name` and `#Name`, the task goes to the `>` target with a
+    /// `@project` token for the `#` project.
+    ///
+    /// # Errors
+    /// `invalid` for a locale with no grammar or a bad default; `notFound` for an unknown
+    /// target or default project; storage errors.
+    pub fn prepare_capture(
+        &mut self,
+        text: &str,
+        ignored: &[Span],
+        locale: &str,
+        defaults: Option<&TaskDefaults>,
+        actor: &Actor,
+    ) -> Result<PreparedCapture, ApiError> {
+        let preview = self.capture_preview(text, ignored, locale)?;
+        let mut task = preview.to_new_task(text);
+        self.store_times(&mut task);
+        let defaults = defaults.cloned().unwrap_or_default();
+        apply_defaults(&mut task, &defaults)?;
+        // Every lookup that can fail runs before a new project is written, so a refused capture
+        // leaves nothing behind. A `>Name` naming the project this `#Name` creates is looked up
+        // once that project exists.
+        let new_project = preview
+            .project
+            .as_ref()
+            .filter(|p| p.key.is_none())
+            .map(|p| p.name.as_str());
+        let typed_target = match &preview.target {
+            Some(name) if !new_project.is_some_and(|p| self.names_planned_project(p, name)) => {
+                Some(self.capture_target(name)?)
+            }
+            _ => None,
+        };
+        let mut result = ApplyResult::default();
+        let mut created_project = None;
+        let project = match preview.project.as_ref().map(|p| (&p.name, &p.key)) {
+            Some((_, Some(key))) => Some(key.clone()),
+            Some((name, None)) => {
+                let (_, key) = self.create_project_named(name, actor, &mut result)?;
+                created_project = Some(key.clone());
+                Some(key)
+            }
+            None => None,
+        };
+        let target = match (&preview.target, project) {
+            (Some(name), project) => {
+                let target = match typed_target {
+                    Some(target) => target,
+                    None => self.capture_target(name)?,
+                };
+                if let Some(key) = project
+                    && !matches!(&target, Target::Project { key: k, .. } if *k == key)
+                {
+                    task.tokens.push(("project".to_owned(), Some(key)));
+                }
+                target
+            }
+            (None, Some(key)) => Target::Project { key, section: None },
+            (None, None) => match &defaults.project {
+                Some(key) => {
+                    if self.index.projects_resolved().by_key(key).is_none() {
+                        return Err(
+                            ApiError::not_found(format!("no project has the key `{key}`"))
+                                .with_field("defaults"),
+                        );
+                    }
+                    Target::Project {
+                        key: key.clone(),
+                        section: None,
+                    }
+                }
+                None => Target::Inbox,
+            },
+        };
+        Ok(PreparedCapture {
+            task,
+            target,
+            created_project,
+            changes: result.changes,
+        })
+    }
+
+    /// Saves a capture as `actor` (R-3.10.8, R-3.7.15).
+    ///
+    /// # Errors
+    /// As [`Session::prepare_capture`]; `notFound` for another vault.
+    pub fn capture(
+        &mut self,
+        request: &CaptureRequest,
+        actor: &Actor,
+    ) -> Result<CaptureResult, ApiError> {
+        self.check_vault(&request.vault)?;
+        let prepared = self.prepare_capture(
+            &request.text,
+            &request.ignored,
+            &request.locale,
+            request.defaults.as_ref(),
+            actor,
+        )?;
+        let mut result = ApplyResult {
+            changes: prepared.changes,
+            ..ApplyResult::default()
+        };
+        self.run(
+            &|s, g| ops::create_task(s, &prepared.task, &prepared.target, g),
+            actor,
+            &mut result,
+        )?;
+        let task = result
+            .task
+            .ok_or_else(|| ApiError::internal("the new task is not indexed"))?;
+        Ok(CaptureResult {
+            task,
+            created_project: prepared.created_project,
+            inbox: matches!(prepared.target, Target::Inbox),
+            changes: result.changes,
+        })
+    }
+}
+
+/// A refused project plan as the app sees it: a taken name is `invalid`, not a conflict.
+fn refusal(e: OpError) -> ApiError {
+    match e {
+        OpError::Exists(path) => {
+            ApiError::invalid(format!("a project or note at `{path}` already exists"))
+        }
+        e => e.into(),
+    }
+}
+
+/// Adds the list's fields the capture did not type (R-3.10.8): `@due`, `@p`, and a `#tag` at
+/// the end of the title unless the title has it.
+fn apply_defaults(task: &mut NewTask, defaults: &TaskDefaults) -> Result<(), ApiError> {
+    let has = |task: &NewTask, key: &str| task.tokens.iter().any(|(k, _)| k == key);
+    if let Some(due) = defaults.due
+        && !has(task, "due")
+    {
+        task.tokens.push(("due".to_owned(), Some(due.to_string())));
+    }
+    if let Some(p) = defaults.priority {
+        if !(1..=4).contains(&p) {
+            return Err(ApiError::invalid("the priority must be 1 to 4").with_field("defaults"));
+        }
+        if !has(task, "p") {
+            task.tokens.push(("p".to_owned(), Some(p.to_string())));
+        }
+    }
+    if let Some(tag) = &defaults.tag {
+        let tag = crate::model::Tag::new(tag)
+            .map_err(|e| ApiError::invalid(e.to_string()).with_field("defaults"))?;
+        let written = format!("#{}", tag.as_str());
+        let present = task
+            .title
+            .split_whitespace()
+            .any(|w| eq_loose(w.trim_end_matches([',', '.', ';', ':', '!', '?']), &written));
+        if !present {
+            task.title = if task.title.is_empty() {
+                written
+            } else {
+                format!("{} {written}", task.title)
+            };
+        }
+    }
+    Ok(())
+}

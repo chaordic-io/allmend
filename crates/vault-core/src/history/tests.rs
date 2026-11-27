@@ -1,0 +1,1187 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+
+use std::sync::Arc;
+
+use jiff::{SignedDuration, Timestamp};
+use proptest::prelude::*;
+
+use super::*;
+use crate::vault::MemoryFs;
+
+fn ts(s: &str) -> Timestamp {
+    s.parse().unwrap()
+}
+
+fn p(s: &str) -> VaultPath {
+    VaultPath::new(s).unwrap()
+}
+
+fn h(s: &str) -> ContentHash {
+    ContentHash::of(s.as_bytes())
+}
+
+fn rec(
+    n: u64,
+    time: &str,
+    actor: Actor,
+    path: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> ChangeRecord {
+    let before = before.map(h);
+    let after = after.map(h);
+    ChangeRecord {
+        id: ChangeId::new(ts(time), n),
+        time: ts(time),
+        actor,
+        op: ChangeOp::between(before.as_ref(), after.as_ref()),
+        path: p(path),
+        from: None,
+        before,
+        after,
+        undoes: None,
+        merged: 0,
+        merge: None,
+        extra: std::collections::BTreeMap::new(),
+    }
+}
+
+fn agent(name: &str) -> Actor {
+    Actor::Agent(name.into())
+}
+
+#[test]
+fn r_3_3_9_change_ids() {
+    // R-3.3.9
+    let id = ChangeId::new(ts("2026-11-25T10:00:00Z"), 0xabc);
+    assert_eq!(id.as_str().len(), 24);
+    assert!(id.as_str().starts_with("c-01"));
+    assert!(id.as_str().ends_with("0000000abc"));
+    assert_eq!(ChangeId::parse(id.as_str()).unwrap(), id);
+    assert_eq!(id.to_string(), id.as_str());
+    for bad in [
+        "",
+        "c-",
+        "x-0000000000000000000000",
+        "c-000000000000000000000G",
+        "c-00",
+    ] {
+        assert!(ChangeId::parse(bad).is_err(), "{bad}");
+    }
+    assert!(
+        ChangeId::parse("c-xyz")
+            .unwrap_err()
+            .to_string()
+            .contains("c-xyz")
+    );
+    assert!(serde_json::from_str::<ChangeId>("\"nope\"").is_err());
+    let later = ChangeId::new(ts("2026-11-25T10:00:01Z"), 0);
+    assert!(later > id);
+}
+
+#[test]
+fn r_3_3_9_record_line_format() {
+    // R-3.3.9
+    let mut r = rec(
+        1,
+        "2026-11-25T10:00:00Z",
+        agent("claude"),
+        "Inbox.md",
+        None,
+        Some("a"),
+    );
+    let line = r.to_line();
+    assert!(line.ends_with('\n'));
+    assert_eq!(line.matches('\n').count(), 1);
+    let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["actor"], "agent:claude");
+    assert_eq!(v["op"], "create");
+    assert_eq!(v["path"], "Inbox.md");
+    assert_eq!(v["time"], "2026-11-25T10:00:00Z");
+    assert!(v["before"].is_null());
+    assert_eq!(v["after"], h("a").to_string());
+    assert!(v.get("from").is_none() && v.get("undoes").is_none() && v.get("merged").is_none());
+    r.op = ChangeOp::Rename;
+    r.from = Some(p("old.md"));
+    r.undoes = Some(r.id.clone());
+    r.merged = 2;
+    let back: ChangeRecord = serde_json::from_str(&r.to_line()).unwrap();
+    assert_eq!(back, r);
+    assert!(back.touches(&p("old.md")) && back.touches(&p("Inbox.md")));
+    assert!(!back.touches(&p("x.md")));
+    assert!(
+        serde_json::from_str::<ChangeRecord>(&line.replace("2026-11-25T10:00:00Z", "yesterday"))
+            .is_err()
+    );
+}
+
+#[test]
+fn r_3_3_9_parse_log_skips_bad_lines_and_waits_for_partial_ones() {
+    // R-3.3.9
+    let a = rec(
+        1,
+        "2026-11-25T10:00:00Z",
+        Actor::Cli,
+        "a.md",
+        None,
+        Some("a"),
+    );
+    let b = rec(
+        2,
+        "2026-11-25T10:00:01Z",
+        Actor::Cli,
+        "a.md",
+        Some("a"),
+        Some("b"),
+    );
+    let text = format!(
+        "{}not json\n\n{}{}",
+        a.to_line(),
+        b.to_line(),
+        &b.to_line()[..10]
+    );
+    let (records, consumed, corrupt) = parse_log(text.as_bytes());
+    assert_eq!(records, vec![a, b.clone()]);
+    assert_eq!(corrupt, 1);
+    assert_eq!(consumed, text.len() - 10);
+    assert_eq!(parse_log(b""), (Vec::new(), 0, 0));
+}
+
+fn arb_record() -> impl Strategy<Value = ChangeRecord> {
+    (
+        0u64..u64::MAX,
+        0i64..4_000_000_000,
+        prop_oneof![
+            Just(Actor::External),
+            Just(Actor::Cli),
+            "[a-z0-9-]{1,12}".prop_map(Actor::Agent),
+            "[a-z0-9]{1,8}".prop_map(Actor::User)
+        ],
+        "[a-zA-Z0-9 äéü_-]{1,12}(/[a-zA-Z0-9_-]{1,8}){0,2}\\.md",
+        proptest::option::of(".{0,20}"),
+        proptest::option::of(".{0,20}"),
+        proptest::option::of("[a-z]{1,8}\\.md"),
+        0u32..5,
+        proptest::option::of(arb_note()),
+        arb_extra(),
+    )
+        .prop_filter_map(
+            "portable path",
+            |(n, secs, actor, path, before, after, from, merged, merge, extra)| {
+                let path = VaultPath::new(&path).ok()?;
+                let time = Timestamp::from_second(secs).ok()?;
+                let before = before.map(|b| h(&b));
+                let after = after.map(|a| h(&a));
+                Some(ChangeRecord {
+                    id: ChangeId::new(time, n),
+                    time,
+                    actor,
+                    op: ChangeOp::between(before.as_ref(), after.as_ref()),
+                    path,
+                    from: from.and_then(|f| VaultPath::new(&f).ok()),
+                    before,
+                    after,
+                    undoes: (n % 3 == 0).then(|| ChangeId::new(time, n / 3)),
+                    merged,
+                    merge: merge.map(Box::new),
+                    extra,
+                })
+            },
+        )
+}
+
+/// A small merge note: a resolution and a dropped duplicate, either of them or both.
+fn arb_note() -> impl Strategy<Value = MergeNote> {
+    use crate::merge::{DroppedDuplicate, FieldResolution, Side, WinnerRule};
+    (
+        proptest::option::of((
+            "t-[a-z0-9]{1,6}",
+            prop_oneof![Just("due"), Just("priority"), Just("done")],
+            any::<bool>(),
+            prop_oneof![
+                Just(WinnerRule::CompletionOverReopen),
+                Just(WinnerRule::LaterDone),
+                Just(WinnerRule::LaterEdit)
+            ],
+            ".{0,12}",
+            ".{0,12}",
+        )),
+        proptest::option::of(("t-[a-z0-9]{1,6}", ".{0,20}")),
+    )
+        .prop_filter_map("a note decides something", |(resolution, dropped)| {
+            let note = MergeNote {
+                resolutions: resolution
+                    .map(|(task, field, local, rule, kept, lost)| FieldResolution {
+                        task,
+                        field: field.into(),
+                        winner: if local { Side::Local } else { Side::Remote },
+                        rule,
+                        kept,
+                        lost,
+                    })
+                    .into_iter()
+                    .collect(),
+                dropped_duplicates: dropped
+                    .map(|(id, text)| DroppedDuplicate {
+                        prev: format!("{id}-0"),
+                        kept: format!("{id}-1"),
+                        dropped: id,
+                        text,
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            (!note.is_empty()).then_some(note)
+        })
+}
+
+/// Fields a newer version may write: names this version does not use (theirs have no `-`),
+/// with text, number or object values.
+fn arb_extra() -> impl Strategy<Value = std::collections::BTreeMap<String, serde_json::Value>> {
+    proptest::collection::btree_map(
+        "x-[a-z]{1,6}",
+        prop_oneof![
+            ".{0,10}".prop_map(serde_json::Value::from),
+            any::<i64>().prop_map(serde_json::Value::from),
+            ("[a-z]{1,4}", ".{0,6}").prop_map(|(k, v)| serde_json::json!({ k: v })),
+        ],
+        0..3,
+    )
+}
+
+proptest! {
+    #[test]
+    fn r_3_3_9_log_round_trips(records in proptest::collection::vec(arb_record(), 0..20), cut in 0usize..400) {
+        // R-3.3.9: append then parse gives the records back; a cut-off last line is left for later.
+        let text: String = records.iter().map(ChangeRecord::to_line).collect();
+        let (parsed, consumed, corrupt) = parse_log(text.as_bytes());
+        prop_assert_eq!(&parsed, &records);
+        prop_assert_eq!(consumed, text.len());
+        prop_assert_eq!(corrupt, 0);
+        let cut = cut.min(text.len());
+        let (prefix, consumed, corrupt) = parse_log(&text.as_bytes()[..cut]);
+        prop_assert_eq!(corrupt, 0);
+        prop_assert_eq!(&prefix[..], &records[..prefix.len()]);
+        prop_assert!(consumed <= cut);
+        let rest = parse_log(&text.as_bytes()[consumed..]).0;
+        prop_assert_eq!([prefix, rest].concat(), records);
+    }
+}
+
+fn history_with(records: &[ChangeRecord]) -> (Arc<MemoryFs>, History) {
+    let fs = Arc::new(MemoryFs::new());
+    let history = History::new(fs.clone());
+    for r in records {
+        history.append(r).unwrap();
+    }
+    (fs, history)
+}
+
+#[test]
+fn r_3_3_10_list_filters() {
+    // R-3.3.10
+    let a = rec(
+        1,
+        "2026-11-25T10:00:00Z",
+        agent("claude"),
+        "a.md",
+        None,
+        Some("a"),
+    );
+    let b = rec(
+        2,
+        "2026-11-25T11:00:00Z",
+        Actor::External,
+        "b.md",
+        None,
+        Some("b"),
+    );
+    let mut c = rec(
+        3,
+        "2026-11-25T12:00:00Z",
+        agent("claude"),
+        "c.md",
+        Some("b"),
+        Some("b"),
+    );
+    c.op = ChangeOp::Rename;
+    c.from = Some(p("b.md"));
+    let (_, history) = history_with(&[a.clone(), b.clone(), c.clone()]);
+    assert_eq!(
+        history.list(&ChangeFilter::default()).unwrap(),
+        vec![a.clone(), b.clone(), c.clone()]
+    );
+    let since = ChangeFilter {
+        since: Some(ts("2026-11-25T11:00:00Z")),
+        ..Default::default()
+    };
+    assert_eq!(history.list(&since).unwrap(), vec![b.clone(), c.clone()]);
+    let by = ChangeFilter {
+        actor: Some(agent("claude")),
+        ..Default::default()
+    };
+    assert_eq!(history.list(&by).unwrap(), vec![a.clone(), c.clone()]);
+    let on = ChangeFilter {
+        path: Some(p("b.md")),
+        ..Default::default()
+    };
+    assert_eq!(history.list(&on).unwrap(), vec![b, c.clone()]);
+    assert_eq!(history.get(&c.id).unwrap(), Some(c));
+    assert_eq!(
+        history
+            .get(&ChangeId::new(ts("2026-01-01T00:00:00Z"), 9))
+            .unwrap(),
+        None
+    );
+    assert_eq!(history.latest(&p("b.md")), Some(None));
+    assert_eq!(history.latest(&p("c.md")), Some(Some(h("b"))));
+    assert_eq!(history.latest(&p("zzz.md")), None);
+    assert_eq!(history.known_paths(), vec![p("a.md"), p("c.md")]);
+    assert!(format!("{history:?}").contains("History"));
+}
+
+#[test]
+fn r_3_3_9_refresh_reads_appends_and_notices_rewrites() {
+    // R-3.3.9
+    let a = rec(
+        1,
+        "2026-11-25T10:00:00Z",
+        Actor::Cli,
+        "a.md",
+        None,
+        Some("a"),
+    );
+    let b = rec(
+        2,
+        "2026-11-25T10:00:01Z",
+        Actor::Cli,
+        "a.md",
+        Some("a"),
+        Some("b"),
+    );
+    let (fs, history) = history_with(std::slice::from_ref(&a));
+    assert_eq!(history.records().unwrap(), vec![a.clone()]);
+    // Another process appends, partly at first.
+    let line = b.to_line();
+    fs.append(&log_path(), &line.as_bytes()[..5]).unwrap();
+    assert_eq!(history.records().unwrap(), vec![a.clone()]);
+    fs.append(&log_path(), &line.as_bytes()[5..]).unwrap();
+    assert_eq!(history.records().unwrap(), vec![a.clone(), b.clone()]);
+    fs.append(&log_path(), b"garbage\n").unwrap();
+    assert_eq!(history.records().unwrap().len(), 2);
+    assert_eq!(history.corrupt_lines(), 1);
+    // Another process rewrites the log (compaction) with different content.
+    fs.write_atomic(&log_path(), b.to_line().as_bytes())
+        .unwrap();
+    assert_eq!(history.records().unwrap(), vec![b.clone()]);
+    assert_eq!(history.corrupt_lines(), 0);
+    // The log is removed.
+    fs.remove(&log_path()).unwrap();
+    assert_eq!(history.records().unwrap(), Vec::new());
+}
+
+#[test]
+fn r_3_3_9_blobs_are_content_addressed() {
+    // R-3.3.9
+    let (fs, history) = history_with(&[]);
+    let hash = history.store_blob(b"hello").unwrap();
+    assert_eq!(hash, ContentHash::of(b"hello"));
+    assert_eq!(history.store_blob(b"hello").unwrap(), hash);
+    assert_eq!(history.blob(&hash).unwrap().unwrap(), b"hello");
+    assert_eq!(blob_path(&hash).as_str(), format!("{BLOBS_DIR}/{hash}"));
+    assert!(
+        fs.list().unwrap().files.is_empty(),
+        "history is under .vault/local"
+    );
+    assert_eq!(history.blob(&ContentHash::of(b"x")).unwrap(), None);
+}
+
+#[test]
+fn r_3_3_10_feed_groups_by_actor_and_window() {
+    // R-3.3.10
+    let claude = agent("claude");
+    let records = vec![
+        rec(
+            1,
+            "2026-11-25T10:42:00Z",
+            claude.clone(),
+            "a.md",
+            Some("1"),
+            Some("2"),
+        ),
+        rec(
+            2,
+            "2026-11-25T10:43:00Z",
+            Actor::External,
+            "x.md",
+            Some("1"),
+            Some("2"),
+        ),
+        rec(
+            3,
+            "2026-11-25T10:44:00Z",
+            claude.clone(),
+            "b.md",
+            Some("1"),
+            Some("2"),
+        ),
+        rec(
+            4,
+            "2026-11-25T10:45:00Z",
+            claude.clone(),
+            "a.md",
+            Some("2"),
+            Some("3"),
+        ),
+        // More than the window after the last one: a new group.
+        rec(
+            5,
+            "2026-11-25T11:30:00Z",
+            claude.clone(),
+            "c.md",
+            Some("1"),
+            Some("2"),
+        ),
+    ];
+    let mut shuffled = records.clone();
+    shuffled.reverse();
+    let groups = group_feed(&shuffled, SignedDuration::from_mins(10));
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[0].actor, claude);
+    assert_eq!(groups[0].changes, vec![records[4].id.clone()]);
+    assert_eq!(groups[1].actor, claude);
+    assert_eq!(groups[1].start, ts("2026-11-25T10:42:00Z"));
+    assert_eq!(groups[1].end, ts("2026-11-25T10:45:00Z"));
+    assert_eq!(
+        groups[1].changes,
+        vec![
+            records[0].id.clone(),
+            records[2].id.clone(),
+            records[3].id.clone()
+        ]
+    );
+    assert_eq!(groups[1].files, vec![p("a.md"), p("b.md")]);
+    assert_eq!(groups[2].actor, Actor::External);
+    let mut moved = rec(
+        6,
+        "2026-11-25T12:00:00Z",
+        Actor::Cli,
+        "new.md",
+        Some("1"),
+        Some("1"),
+    );
+    moved.op = ChangeOp::Rename;
+    moved.from = Some(p("old.md"));
+    assert_eq!(
+        group_feed(&[moved], SignedDuration::from_mins(1))[0].files,
+        vec![p("new.md"), p("old.md")]
+    );
+    assert_eq!(group_feed(&[], SignedDuration::from_mins(1)), Vec::new());
+}
+
+#[test]
+fn r_3_3_12_compaction_keeps_recent_and_daily_snapshots() {
+    // R-3.3.12
+    let now = ts("2026-11-25T12:00:00Z");
+    let old_day = "2026-10-01";
+    let at = |hm: &str| format!("{old_day}T{hm}:00Z");
+    let recent = rec(
+        9,
+        "2026-11-20T09:00:00Z",
+        Actor::Cli,
+        "a.md",
+        Some("3"),
+        Some("4"),
+    );
+    let r1 = rec(1, &at("09:00"), Actor::Cli, "a.md", None, Some("1"));
+    let r2 = rec(2, &at("10:00"), agent("x"), "a.md", Some("1"), Some("2"));
+    let r3 = rec(3, &at("11:00"), agent("y"), "a.md", Some("2"), Some("3"));
+    // A change on b.md that is reverted the same day: dropped.
+    let b1 = rec(4, &at("09:30"), Actor::Cli, "b.md", Some("b0"), Some("b1"));
+    let b2 = rec(5, &at("09:40"), Actor::Cli, "b.md", Some("b1"), Some("b0"));
+    // A single change on another day is kept as it is.
+    let c1 = rec(
+        6,
+        "2026-10-02T08:00:00Z",
+        Actor::Cli,
+        "c.md",
+        None,
+        Some("c"),
+    );
+    // A rename splits runs and is kept.
+    let mut mv = rec(
+        7,
+        "2026-10-02T09:00:00Z",
+        Actor::Cli,
+        "d.md",
+        Some("c"),
+        Some("c"),
+    );
+    mv.op = ChangeOp::Rename;
+    mv.from = Some(p("c.md"));
+    let c2 = rec(
+        8,
+        "2026-10-02T10:00:00Z",
+        Actor::Cli,
+        "c.md",
+        None,
+        Some("c2"),
+    );
+    let records = vec![
+        r1.clone(),
+        b1,
+        r2,
+        b2,
+        r3.clone(),
+        c1.clone(),
+        mv.clone(),
+        c2.clone(),
+        recent.clone(),
+    ];
+    let kept = compact_records(&records, now, &Retention::default());
+    let mut merged = r3.clone();
+    merged.before = None;
+    merged.op = ChangeOp::Create;
+    merged.merged = 3;
+    assert_eq!(kept, vec![merged, c1, mv, c2, recent]);
+    // Idempotent.
+    assert_eq!(compact_records(&kept, now, &Retention::default()), kept);
+    // A longer retention keeps everything.
+    let long = Retention {
+        full: SignedDuration::from_hours(24 * 365),
+    };
+    assert_eq!(compact_records(&records, now, &long), records);
+    assert_eq!(Retention::default().full, SignedDuration::from_hours(720));
+}
+
+#[test]
+fn r_3_3_12_compact_rewrites_log_and_removes_unreferenced_blobs() {
+    // R-3.3.12
+    let (fs, history) = history_with(&[]);
+    for (i, text) in ["one", "two", "three"].iter().enumerate() {
+        history.store_blob(text.as_bytes()).unwrap();
+        let before = if i == 0 {
+            None
+        } else {
+            Some(["one", "two"][i - 1])
+        };
+        let r = rec(
+            i as u64,
+            &format!("2026-10-01T0{i}:00:00Z"),
+            Actor::Cli,
+            "a.md",
+            before,
+            Some(text),
+        );
+        history.append(&r).unwrap();
+    }
+    let now = ts("2026-11-25T00:00:00Z");
+    let report = history.compact(now, &Retention::default()).unwrap();
+    assert_eq!(
+        report,
+        CompactReport {
+            records_before: 3,
+            records_after: 1,
+            blobs_removed: 2,
+            unreadable_kept: 0,
+        }
+    );
+    assert_eq!(history.records().unwrap().len(), 1);
+    assert!(history.blob(&h("three")).unwrap().is_some());
+    assert!(history.blob(&h("one")).unwrap().is_none());
+    assert!(history.blob(&h("two")).unwrap().is_none());
+    // Nothing left to do.
+    let again = history.compact(now, &Retention::default()).unwrap();
+    assert_eq!(
+        again,
+        CompactReport {
+            records_before: 1,
+            records_after: 1,
+            blobs_removed: 0,
+            unreadable_kept: 0,
+        }
+    );
+    let parsed = parse_log(&fs.read(&log_path()).unwrap().unwrap());
+    assert_eq!(parsed.0.len(), 1);
+}
+
+#[test]
+fn r_3_3_12_a_blob_a_compaction_failed_to_remove_is_removed_by_the_next() {
+    // R-3.3.12: regression, compaction rewrote the log and then removed the blobs it no longer
+    // named; a removal that failed (or a process that ended) left the blob for good, as no later
+    // compaction saw a record naming it.
+    let fs = Arc::new(crate::vault::TestFs::default());
+    let history = History::new(fs.clone());
+    for (i, text) in ["one", "two", "three"].iter().enumerate() {
+        history.store_blob(text.as_bytes()).unwrap();
+        let before = (i > 0).then(|| ["one", "two"][i - 1]);
+        let time = format!("2026-10-01T0{i}:00:00Z");
+        history
+            .append(&rec(
+                i as u64,
+                &time,
+                Actor::Cli,
+                "a.md",
+                before,
+                Some(text),
+            ))
+            .unwrap();
+    }
+    let now = ts("2026-11-25T00:00:00Z");
+    *fs.fail_remove.lock().unwrap() = Some(blob_path(&h("two")));
+    assert!(history.compact(now, &Retention::default()).is_err());
+    assert_eq!(history.records().unwrap().len(), 1, "the log is compacted");
+    assert!(history.blob(&h("two")).unwrap().is_some(), "left behind");
+    assert!(
+        history.blob(&h("one")).unwrap().is_none(),
+        "the others removed"
+    );
+    let report = history.compact(now, &Retention::default()).unwrap();
+    assert_eq!(
+        report,
+        CompactReport {
+            records_before: 1,
+            records_after: 1,
+            blobs_removed: 1,
+            unreadable_kept: 0,
+        }
+    );
+    assert!(history.blob(&h("one")).unwrap().is_none());
+    assert!(history.blob(&h("two")).unwrap().is_none());
+    assert!(history.blob(&h("three")).unwrap().is_some());
+    assert!(!fs.exists(&fixed(UNREFERENCED_PATH)).unwrap(), "done");
+    // A noted blob a record names again (the same content came back) stays.
+    fs.write_atomic(
+        &fixed(UNREFERENCED_PATH),
+        format!("{}\n", h("three")).as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        history
+            .compact(now, &Retention::default())
+            .unwrap()
+            .blobs_removed,
+        0
+    );
+    assert!(history.blob(&h("three")).unwrap().is_some());
+}
+
+/// Each existing path's newest hash, as reloading the log computes it. A path the log never
+/// names and one it names as removed read the same (`record_version`: no file either way), so
+/// removed paths are left out: a run that created and removed a file is dropped whole.
+fn latest_of(records: &[ChangeRecord]) -> HashMap<VaultPath, ContentHash> {
+    let mut state = LogState::default();
+    state.absorb(records.to_vec());
+    state
+        .latest
+        .into_iter()
+        .filter_map(|(p, h)| Some((p, h?)))
+        .collect()
+}
+
+/// Whether each record's `before` is the previous record's `after` for its file (`None` for a
+/// file not seen yet), in log order.
+fn chain_holds(records: &[ChangeRecord]) -> bool {
+    let mut latest: HashMap<VaultPath, Option<ContentHash>> = HashMap::new();
+    records.iter().all(|r| {
+        let at = r.from.as_ref().unwrap_or(&r.path);
+        let ok = latest.get(at).copied().flatten() == r.before;
+        if let Some(from) = &r.from {
+            latest.insert(from.clone(), None);
+        }
+        latest.insert(r.path.clone(), r.after);
+        ok
+    })
+}
+
+fn renamed(n: u64, time: &str, from: &str, to: &str, content: &str) -> ChangeRecord {
+    let mut r = rec(n, time, Actor::Cli, to, Some(content), Some(content));
+    r.op = ChangeOp::Rename;
+    r.from = Some(p(from));
+    r
+}
+
+#[test]
+fn r_3_3_12_compaction_keeps_log_order_on_equal_times() {
+    // R-3.3.9, R-3.3.12: regression, compaction sorted by time and then the random id, so an
+    // edit written in the same millisecond as the rename before it could move ahead of it.
+    let now = ts("2026-11-25T12:00:00Z");
+    let t = "2026-10-01T09:00:00Z";
+    let records = vec![
+        rec(5, t, Actor::Cli, "a.md", None, Some("1")),
+        renamed(9, t, "a.md", "b.md", "1"),
+        rec(1, t, Actor::Cli, "b.md", Some("1"), Some("2")),
+    ];
+    let kept = compact_records(&records, now, &Retention::default());
+    assert_eq!(kept, records);
+    assert_eq!(latest_of(&kept), latest_of(&records));
+    assert_eq!(latest_of(&kept)[&p("b.md")], h("2"));
+}
+
+#[test]
+fn r_3_3_12_compaction_keeps_log_order_when_the_clock_steps() {
+    // R-3.3.9, R-3.3.12: the clock stepped back across midnight between two writes, and a
+    // record with a future time stayed recent while later ones turned old.
+    let now = ts("2026-11-25T12:00:00Z");
+    let records = vec![
+        rec(
+            1,
+            "2026-10-02T00:10:00Z",
+            Actor::Cli,
+            "a.md",
+            None,
+            Some("1"),
+        ),
+        rec(
+            2,
+            "2026-10-01T23:55:00Z",
+            Actor::Cli,
+            "a.md",
+            Some("1"),
+            Some("2"),
+        ),
+        rec(
+            3,
+            "2026-10-02T00:20:00Z",
+            Actor::Cli,
+            "a.md",
+            Some("2"),
+            Some("3"),
+        ),
+        rec(
+            4,
+            "2026-12-01T00:00:00Z",
+            Actor::Cli,
+            "a.md",
+            Some("3"),
+            Some("4"),
+        ),
+        rec(
+            5,
+            "2026-10-02T00:30:00Z",
+            Actor::Cli,
+            "a.md",
+            Some("4"),
+            Some("5"),
+        ),
+        rec(
+            6,
+            "2026-10-02T00:40:00Z",
+            Actor::Cli,
+            "a.md",
+            Some("5"),
+            Some("6"),
+        ),
+    ];
+    let kept = compact_records(&records, now, &Retention::default());
+    assert!(chain_holds(&kept), "{kept:#?}");
+    assert_eq!(latest_of(&kept), latest_of(&records));
+    // The last two are one day's run after the recent record: merged into one.
+    let merged: Vec<u32> = kept.iter().map(|r| r.merged).collect();
+    assert_eq!(merged, [0, 0, 0, 0, 2]);
+    assert_eq!(kept[3], records[3]);
+}
+
+/// A valid log: content changes chained per file, renames to free paths, deletes, and times
+/// from a small set (ties, steps back, some recent), in random order.
+fn arb_log() -> impl Strategy<Value = Vec<ChangeRecord>> {
+    const TIMES: [&str; 6] = [
+        "2026-10-01T10:00:00Z",
+        "2026-10-01T10:00:00Z",
+        "2026-10-01T23:00:00Z",
+        "2026-10-02T01:00:00Z",
+        "2026-11-20T10:00:00Z",
+        "2026-11-21T10:00:00Z",
+    ];
+    proptest::collection::vec(
+        (
+            0u8..4,
+            0usize..3,
+            0usize..3,
+            0usize..6,
+            any::<u64>(),
+            0u8..6,
+        ),
+        0..40,
+    )
+    .prop_map(|steps| {
+        let paths = ["a.md", "b.md", "c.md"];
+        let mut state: HashMap<&str, Option<String>> = HashMap::new();
+        let mut out = Vec::new();
+        for (kind, i, j, t, n, decor) in steps {
+            let (path, time) = (paths[i], TIMES[t]);
+            let current = state.get(path).cloned().flatten();
+            if kind == 3 {
+                let to = paths[j];
+                let (Some(content), None) = (&current, state.get(to).cloned().flatten()) else {
+                    continue;
+                };
+                out.push(renamed(n, time, path, to, content));
+                state.insert(to, Some(content.clone()));
+                state.insert(path, None);
+                continue;
+            }
+            // Values from a small set, so some runs end where they started.
+            let next = (kind != 2).then(|| format!("{}", j + usize::from(kind)));
+            if next == current {
+                continue;
+            }
+            let mut record = rec(
+                n,
+                time,
+                Actor::Cli,
+                path,
+                current.as_deref(),
+                next.as_deref(),
+            );
+            // Some content changes are a sync merge's, with a note only they carry (its task
+            // is the record's place); some carry fields of a newer version.
+            match decor {
+                0 => record.merge = Some(Box::new(note_at(out.len()))),
+                1 => {
+                    record
+                        .extra
+                        .insert("x-newer".into(), serde_json::json!(out.len()));
+                }
+                _ => {}
+            }
+            out.push(record);
+            state.insert(path, next);
+        }
+        out
+    })
+}
+
+/// A merge note no other record of an [`arb_log`] carries: its task is `t-<at>`.
+fn note_at(at: usize) -> MergeNote {
+    use crate::merge::{DroppedDuplicate, FieldResolution, Side, WinnerRule};
+    let task = format!("t-{at}");
+    MergeNote {
+        resolutions: vec![FieldResolution {
+            task: task.clone(),
+            field: "due".into(),
+            winner: Side::Remote,
+            rule: WinnerRule::LaterEdit,
+            kept: "@due(2026-12-02)".into(),
+            lost: "@due(2026-12-01)".into(),
+        }],
+        dropped_duplicates: vec![DroppedDuplicate {
+            prev: format!("{task}-0"),
+            kept: task.clone(),
+            dropped: format!("{task}-2"),
+            text: format!("- [ ] Water @id({task}-2)\n"),
+        }],
+    }
+}
+
+/// Every resolution's task and every dropped duplicate's id the records' notes carry, in order.
+fn notes_of(records: &[ChangeRecord]) -> (Vec<String>, Vec<String>) {
+    let notes = || records.iter().filter_map(|r| r.merge.as_deref());
+    (
+        notes()
+            .flat_map(|n| n.resolutions.iter().map(|r| r.task.clone()))
+            .collect(),
+        notes()
+            .flat_map(|n| n.dropped_duplicates.iter().map(|d| d.dropped.clone()))
+            .collect(),
+    )
+}
+
+proptest! {
+    /// R-3.3.9, R-3.3.12: compaction keeps each file's newest hash and the before/after chain,
+    /// leaves recent records as they are and in order, and a second run changes nothing.
+    #[test]
+    fn r_3_3_12_compaction_keeps_latest_and_the_chain(records in arb_log()) {
+        // R-3.3.9, R-3.3.12
+        let now = ts("2026-11-25T12:00:00Z");
+        let retention = Retention::default();
+        prop_assert!(chain_holds(&records));
+        let kept = compact_records(&records, now, &retention);
+        prop_assert_eq!(latest_of(&kept), latest_of(&records));
+        prop_assert!(chain_holds(&kept), "{:#?}", kept);
+        let cutoff = now.checked_sub(retention.full).unwrap();
+        let recent = |rs: &[ChangeRecord]| -> Vec<ChangeRecord> {
+            rs.iter().filter(|r| r.time >= cutoff).cloned().collect()
+        };
+        prop_assert_eq!(recent(&kept), recent(&records));
+        prop_assert_eq!(compact_records(&kept, now, &retention), kept);
+    }
+
+    /// R-3.3.12, R-3.4.6, R-3.4.24: compaction keeps a record with fields it does not know as it
+    /// is, never duplicates a merge note, carries only notes it was given, and keeps every note:
+    /// a run that ends where it started is dropped only when it carries none.
+    #[test]
+    fn r_3_3_12_compaction_keeps_unknown_fields_and_merge_notes(records in arb_log()) {
+        // R-3.3.12, R-3.4.6
+        let now = ts("2026-11-25T12:00:00Z");
+        let kept = compact_records(&records, now, &Retention::default());
+        let unknown = |rs: &[ChangeRecord]| -> Vec<ChangeRecord> {
+            rs.iter().filter(|r| !r.extra.is_empty()).cloned().collect()
+        };
+        prop_assert_eq!(unknown(&kept), unknown(&records));
+        let (tasks, dropped) = notes_of(&kept);
+        let (all_tasks, all_dropped) = notes_of(&records);
+        let mut once = tasks.clone();
+        once.sort();
+        once.dedup();
+        prop_assert_eq!(once.len(), tasks.len(), "a note duplicated: {:?}", tasks);
+        let sorted = |mut v: Vec<String>| {
+            v.sort();
+            v
+        };
+        prop_assert_eq!(&once, &sorted(all_tasks));
+        prop_assert_eq!(sorted(dropped.clone()), sorted(all_dropped));
+        // Compacting the log again carries the same notes.
+        let again = compact_records(&kept, now, &Retention::default());
+        prop_assert_eq!(notes_of(&again), (tasks, dropped));
+    }
+}
+
+#[test]
+fn r_3_3_12_compaction_keeps_unreadable_lines_and_unknown_fields() {
+    // R-3.3.12, docs/decisions/2026-11-27-history-compaction-keeps-what-it-cannot-read.md:
+    // regression, compaction rewrote the log from the records it could parse, so a newer
+    // version's records (an op or a field this version does not know) were deleted for good.
+    let fs = Arc::new(MemoryFs::new());
+    let history = History::new(fs.clone());
+    for text in ["one", "two", "future", "kept"] {
+        history.store_blob(text.as_bytes()).unwrap();
+    }
+    let old = |n: u64, before: Option<&str>, after: &str| {
+        rec(
+            n,
+            "2026-10-01T09:00:00Z",
+            Actor::Cli,
+            "a.md",
+            before,
+            Some(after),
+        )
+    };
+    // A newer version's op this one cannot read, naming a blob of its own.
+    let unreadable = format!(
+        r#"{{"id":"c-0000000000000000000009","time":"2026-10-01T09:30:00Z","actor":"cli","op":"copy","path":"c.md","before":null,"after":"{}"}}"#,
+        h("future")
+    );
+    // A record with a field this version does not know: kept whole, and not merged away.
+    let mut unknown = rec(
+        7,
+        "2026-10-01T10:00:00Z",
+        Actor::Cli,
+        "b.md",
+        None,
+        Some("kept"),
+    );
+    unknown
+        .extra
+        .insert("losing".into(), serde_json::json!({"due": "2026-12-01"}));
+    let text = [
+        old(1, None, "one").to_line(),
+        format!("{unreadable}\n"),
+        old(2, Some("one"), "two").to_line(),
+        unknown.to_line(),
+    ]
+    .concat();
+    assert!(
+        unknown
+            .to_line()
+            .contains(r#""losing":{"due":"2026-12-01"}"#)
+    );
+    fs.write_atomic(&log_path(), text.as_bytes()).unwrap();
+    let report = history
+        .compact(ts("2026-11-25T00:00:00Z"), &Retention::default())
+        .unwrap();
+    assert_eq!(
+        report,
+        CompactReport {
+            records_before: 3,
+            records_after: 2,
+            blobs_removed: 1,
+            unreadable_kept: 1,
+        }
+    );
+    let after = String::from_utf8(fs.read(&log_path()).unwrap().unwrap()).unwrap();
+    let lines: Vec<&str> = after.lines().collect();
+    assert_eq!(lines.len(), 3, "{after}");
+    assert_eq!(lines[0], unreadable, "kept verbatim, in its place");
+    let merged: ChangeRecord = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(
+        (merged.before, merged.after, merged.merged),
+        (None, Some(h("two")), 2)
+    );
+    assert_eq!(
+        format!("{}\n", lines[2]),
+        unknown.to_line(),
+        "unknown fields kept"
+    );
+    assert_eq!(
+        serde_json::from_str::<ChangeRecord>(lines[2]).unwrap(),
+        unknown
+    );
+    assert!(
+        history.blob(&h("future")).unwrap().is_some(),
+        "its blob stays"
+    );
+    assert!(history.blob(&h("one")).unwrap().is_none());
+    assert_eq!(history.corrupt_lines(), 1);
+}
+
+#[test]
+fn r_3_3_12_unknown_fields_end_a_run() {
+    // R-3.3.12: a record with fields this version does not know is never merged into another.
+    let now = ts("2026-11-25T12:00:00Z");
+    let t = "2026-10-01T09:00:00Z";
+    let mut middle = rec(2, t, Actor::Cli, "a.md", Some("1"), Some("2"));
+    middle.extra.insert("x".into(), serde_json::json!(1));
+    let records = vec![
+        rec(1, t, Actor::Cli, "a.md", None, Some("1")),
+        middle,
+        rec(3, t, Actor::Cli, "a.md", Some("2"), Some("3")),
+    ];
+    assert_eq!(
+        compact_records(&records, now, &Retention::default()),
+        records
+    );
+}
+
+#[test]
+fn r_3_3_12_merged_records_keep_every_merge_note() {
+    // R-3.3.12, R-3.4.6: the losing values of a day's merges survive compaction.
+    use crate::merge::{DroppedDuplicate, FieldResolution, Side, WinnerRule};
+    let now = ts("2026-11-25T12:00:00Z");
+    let t = "2026-10-01T09:00:00Z";
+    let resolution = FieldResolution {
+        task: "t-1".into(),
+        field: "due".into(),
+        winner: Side::Remote,
+        rule: WinnerRule::LaterEdit,
+        kept: "@due(2026-12-02)".into(),
+        lost: "@due(2026-12-01)".into(),
+    };
+    let dropped = DroppedDuplicate {
+        prev: "t-0".into(),
+        kept: "t-1".into(),
+        dropped: "t-2".into(),
+        text: "- [ ] Water @id(t-2)\n".into(),
+    };
+    let mut first = rec(1, t, Actor::Cli, "a.md", Some("0"), Some("1"));
+    first.merge = Some(Box::new(MergeNote {
+        resolutions: vec![resolution.clone()],
+        dropped_duplicates: Vec::new(),
+    }));
+    let mut second = rec(2, t, Actor::Cli, "a.md", Some("1"), Some("2"));
+    second.merge = Some(Box::new(MergeNote {
+        resolutions: Vec::new(),
+        dropped_duplicates: vec![dropped.clone()],
+    }));
+    let kept = compact_records(&[first, second], now, &Retention::default());
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        kept[0].merge.as_deref(),
+        Some(&MergeNote {
+            resolutions: vec![resolution],
+            dropped_duplicates: vec![dropped],
+        })
+    );
+    // The note round-trips through a log line.
+    let back: ChangeRecord = serde_json::from_str(kept[0].to_line().trim_end()).unwrap();
+    assert_eq!(back, kept[0]);
+    // A plain record has no `merge` key.
+    assert!(
+        !rec(3, t, Actor::Cli, "a.md", None, Some("x"))
+            .to_line()
+            .contains("merge\"")
+    );
+}
+
+#[test]
+fn r_3_3_12_a_run_back_to_its_start_keeps_its_merge_notes() {
+    // R-3.3.12, R-3.4.24: a day's run that ends where it started is dropped, but not when one of
+    // its records carries a merge note: one record with the same before and after keeps the
+    // notes ("as recommended." (product owner, 2026-11-27);
+    // docs/decisions/2026-11-27-the-sync-merge-records-its-losing-values-in-history.md).
+    let now = ts("2026-11-25T12:00:00Z");
+    let t = "2026-10-01T09:00:00Z";
+    // A user edit v0 -> v1, a sync merge this side won (before = after) with its losing values,
+    // and an undo of the edit back to v0.
+    let edit = rec(1, t, Actor::Cli, "a.md", Some("v0"), Some("v1"));
+    let mut merge = rec(2, t, Actor::Cli, "a.md", Some("v1"), Some("v1"));
+    merge.merge = Some(Box::new(note_at(7)));
+    let mut undo = rec(3, t, Actor::Cli, "a.md", Some("v1"), Some("v0"));
+    undo.undoes = Some(edit.id.clone());
+    let records = [edit, merge, undo.clone()];
+    let kept = compact_records(&records, now, &Retention::default());
+    assert_eq!(kept.len(), 1, "{kept:#?}");
+    let one = &kept[0];
+    assert_eq!(one.merge.as_deref(), Some(&note_at(7)));
+    assert_eq!((one.before, one.after), (Some(h("v0")), Some(h("v0"))));
+    assert_eq!(
+        (one.id.clone(), one.merged, one.undoes.clone()),
+        (undo.id, 3, None)
+    );
+    // A second compaction changes nothing.
+    assert_eq!(compact_records(&kept, now, &Retention::default()), kept);
+    // Without a note, the same run is still dropped.
+    let plain: Vec<_> = records
+        .iter()
+        .cloned()
+        .map(|mut r| {
+            r.merge = None;
+            r
+        })
+        .collect();
+    assert_eq!(
+        compact_records(&plain, now, &Retention::default()),
+        Vec::new()
+    );
+}
+
+#[test]
+fn r_3_3_12_compaction_runs_at_most_once_a_day_and_only_when_due() {
+    // R-3.3.12: compaction at open runs when the oldest record is past the retention period,
+    // and looks at most once a day.
+    let (fs, history) = history_with(&[
+        rec(
+            1,
+            "2026-10-01T09:00:00Z",
+            Actor::Cli,
+            "a.md",
+            None,
+            Some("1"),
+        ),
+        rec(
+            2,
+            "2026-10-01T10:00:00Z",
+            Actor::Cli,
+            "a.md",
+            Some("1"),
+            Some("2"),
+        ),
+    ]);
+    let retention = Retention::default();
+    // Young history: nothing to do, but the look is noted.
+    let early = ts("2026-10-02T00:00:00Z");
+    assert_eq!(history.compact_if_due(early, &retention).unwrap(), None);
+    let marker = VaultPath::new(COMPACTED_PATH).unwrap();
+    assert_eq!(
+        fs.read(&marker).unwrap().unwrap(),
+        early.to_string().into_bytes()
+    );
+    // Old enough, but looked less than a day ago: not again.
+    let later = ts("2026-11-25T00:00:00Z");
+    fs.write_atomic(&marker, ts("2026-11-24T12:00:00Z").to_string().as_bytes())
+        .unwrap();
+    assert_eq!(history.compact_if_due(later, &retention).unwrap(), None);
+    assert_eq!(history.records().unwrap().len(), 2);
+    // A day later it runs.
+    let report = history
+        .compact_if_due(ts("2026-11-25T12:00:00Z"), &retention)
+        .unwrap()
+        .unwrap();
+    assert_eq!((report.records_before, report.records_after), (2, 1));
+    // A marker after now (a clock that stepped back) does not stop it for good.
+    fs.write_atomic(&marker, b"2099-01-01T00:00:00Z").unwrap();
+    assert!(history.compact_if_due(later, &retention).unwrap().is_some());
+    // Nor does an unreadable one.
+    fs.write_atomic(&marker, b"yesterday").unwrap();
+    assert!(history.compact_if_due(later, &retention).unwrap().is_some());
+}

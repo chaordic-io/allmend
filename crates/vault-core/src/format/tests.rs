@@ -1,0 +1,706 @@
+//! Parser unit tests. Each test names the `docs/SPEC.md` 3.1 rules it pins.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+
+use super::*;
+use crate::model::{KnownKey, LinkKind};
+
+fn parse(text: &str) -> ParsedNote {
+    ParsedNote::parse(VaultPath::new("notes/Plan.md").unwrap(), text)
+}
+
+fn titles(n: &ParsedNote) -> Vec<&str> {
+    n.tasks.iter().map(|t| t.title.as_str()).collect()
+}
+
+#[test]
+fn r_3_1_4_crlf_spans_exclude_the_terminator() {
+    // R-3.1.4
+    let text = "# T\r\n\r\n- [ ] A @p(1)\r\n  desc\r\n";
+    let n = parse(text);
+    let t = &n.tasks[0];
+    assert_eq!(&text[t.location.line_span.range()], "- [ ] A @p(1)");
+    assert_eq!(t.priority().unwrap().level(), 1);
+    assert_eq!(t.description[0].text, "desc");
+    assert_eq!(
+        &text[t.location.span.range()],
+        "- [ ] A @p(1)\r\n  desc\r\n"
+    );
+    assert_eq!(n.title, "T");
+    assert_eq!(n.lines().len(), 4);
+    assert_eq!(n.line(3).unwrap().start, 7);
+    assert!(n.line(0).is_none() && n.line(5).is_none());
+}
+
+#[test]
+fn r_3_1_5_body_starts_after_frontmatter() {
+    // R-3.1.5
+    let n = parse("---\ntitle: x\n- [ ] not a task\n---\n- [ ] Real\n");
+    assert_eq!(titles(&n), ["Real"]);
+    assert!(n.frontmatter.as_ref().unwrap().error.is_some());
+    // An unclosed fence is no frontmatter: everything is body (a thematic break, then text).
+    let m = parse("---\n- [ ] A\n");
+    assert!(m.frontmatter.is_none());
+    assert_eq!(titles(&m), ["A"]);
+}
+
+#[test]
+fn r_3_1_6_note_model_from_frontmatter() {
+    // R-3.1.6
+    let n = parse(
+        "---\nid: n-4k2p9x\ntype: project\nkey: website\nstatus: active\ntags: [work]\ntasks_heading: Todo\n---\n# Website relaunch\n",
+    );
+    let note = n.note();
+    assert_eq!(note.id.as_ref().unwrap().as_str(), "n-4k2p9x");
+    assert!(note.is_project());
+    assert_eq!(note.key.as_deref(), Some("website"));
+    assert_eq!(note.status.as_deref(), Some("active"));
+    assert_eq!(note.tags[0].as_str(), "work");
+    assert_eq!(note.tasks_heading.as_deref(), Some("Todo"));
+    assert_eq!(note.title, "Website relaunch");
+    let bare = parse("x").note();
+    assert_eq!((bare.id, bare.note_type, bare.tags.len()), (None, None, 0));
+}
+
+#[test]
+fn r_3_1_7_title_is_first_h1_or_file_stem() {
+    // R-3.1.7
+    assert_eq!(parse("## Two\n# One\n# Later\n").title, "One");
+    assert_eq!(parse("One *em* `code`\n===\n").title, "One em code");
+    assert_eq!(parse("## Only h2\n").title, "Plan");
+    assert_eq!(parse("#\n").title, "Plan");
+    assert_eq!(parse("").title, "Plan");
+}
+
+#[test]
+fn r_3_1_8_code_blocks_hold_no_tasks_links_or_tags() {
+    // R-3.1.8
+    let text = "```\n- [ ] fenced [[A]] #a\n```\n\n~~~md\n- [ ] tilde\n~~~\n\n    - [ ] indented [[B]] #b\n\nText `[[C]] #c @x` [[D]]\n";
+    let n = parse(text);
+    assert_eq!(n.tasks.len(), 0);
+    assert_eq!(n.links.len(), 1);
+    assert_eq!(n.links[0].target, "D");
+    assert_eq!(n.tags.len(), 0);
+    assert_eq!(n.code_blocks.len(), 3);
+    let c = &n.code_blocks[0];
+    assert!(c.fenced && c.info.is_none());
+    assert_eq!(&text[c.span.range()], "```\n- [ ] fenced [[A]] #a\n```\n");
+    assert_eq!(&text[c.content_span.range()], "- [ ] fenced [[A]] #a\n");
+    assert_eq!((c.line, c.last_line), (1, 3));
+    assert_eq!(n.code_blocks[1].info.as_deref(), Some("md"));
+    let ind = &n.code_blocks[2];
+    assert!(!ind.fenced);
+    assert_eq!(&text[ind.span.range()], "    - [ ] indented [[B]] #b\n");
+    // An empty fenced block has an empty content span after its opening fence.
+    let e = parse("```\n```\n");
+    assert_eq!(e.code_blocks[0].content_span, Span::new(4, 4));
+}
+
+#[test]
+fn r_3_1_9_query_blocks() {
+    // R-3.1.9
+    let text = "```query\ntag:x due:<7d\n```\n```query sort:due\n```\n```queryx\nno\n```\n";
+    let n = parse(text);
+    assert_eq!(n.query_blocks.len(), 2);
+    let q = &n.query_blocks[0];
+    assert_eq!(q.query, "tag:x due:<7d\n");
+    assert_eq!(q.line, 1);
+    assert_eq!(&text[q.span.range()], "```query\ntag:x due:<7d\n```\n");
+    assert_eq!(n.query_blocks[1].query, "");
+}
+
+#[test]
+fn r_3_1_10_headings_and_heading_path() {
+    // R-3.1.10
+    let text = "# Project\n- [ ] top\n## Tasks\n- [ ] a\n### Sub #x\n- [ ] b\n## Design\n- [ ] c\n\nSetext\n---\n- [ ] d\n";
+    let n = parse(text);
+    let paths: Vec<Vec<&str>> = n
+        .tasks
+        .iter()
+        .map(|t| t.location.heading_path.iter().map(String::as_str).collect())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            vec!["Project"],
+            vec!["Project", "Tasks"],
+            vec!["Project", "Tasks", "Sub #x"],
+            vec!["Project", "Design"],
+            vec!["Project", "Setext"],
+        ]
+    );
+    let h = &n.headings[2];
+    assert_eq!((h.level, h.text.as_str(), h.line), (3, "Sub #x", 5));
+    assert_eq!(&text[h.span.range()], "### Sub #x\n");
+    assert_eq!(&text[n.headings[4].span.range()], "Setext\n---\n");
+    // Without a blank line, "Setext" continues the list item lazily and `---` is a rule.
+    let lazy = parse("## Design\n- [ ] c\nSetext\n---\n- [ ] d\n");
+    assert_eq!(lazy.tasks[1].location.heading_path, ["Design"]);
+    assert_eq!(n.tags[0].tag.as_str(), "x");
+}
+
+#[test]
+fn r_3_1_11_tasks_in_lists_only_outside_quotes() {
+    // R-3.1.11
+    let text = "- [ ] a\n* [x] b\n1. [-] c\n- plain\n> - [ ] quoted\n- - [ ] same line\nNot - [ ] inline\n-  [ ] two spaces\n";
+    let n = parse(text);
+    assert_eq!(titles(&n), ["a", "b", "c", "two spaces"]);
+    // "Not - [ ] inline" is a lazy continuation line of the "same line" item.
+    assert_eq!(n.list_items.len(), 8);
+    assert_eq!(n.list_items[3].task, None);
+    assert_eq!(n.list_items[0].task, Some(0));
+}
+
+#[test]
+fn r_3_1_11_regression_tab_indented_nested_task() {
+    // R-3.1.11
+    // pulldown-cmark starts this nested item's range at the previous line's newline; the task
+    // must still be found on its own line.
+    let n = parse("- [y] not a task\n\t- [ ] Tab task\n- a\n    - [ ] four\n");
+    assert_eq!(titles(&n), ["Tab task", "four"]);
+    assert_eq!(n.tasks[0].location.line, 2);
+    assert_eq!(n.list_items[1].line, 2);
+    let crlf = parse("- a\r\n\t- [ ] t\r\n");
+    assert_eq!(titles(&crlf), ["t"]);
+}
+
+#[test]
+fn r_3_1_13_tokens_have_absolute_spans() {
+    // R-3.1.13
+    let text = "intro\n  - [ ] Draft [[Landing page]] #writing @due(2026-11-28) @p(1) @energy(low) @id(t-8f2k)\n";
+    let n = parse(text);
+    let t = &n.tasks[0];
+    assert_eq!(t.title, "Draft [[Landing page]] #writing");
+    let got: Vec<_> = t.tokens.iter().map(|k| &text[k.span.range()]).collect();
+    assert_eq!(
+        got,
+        ["@due(2026-11-28)", "@p(1)", "@energy(low)", "@id(t-8f2k)"]
+    );
+    assert_eq!(t.tags[0].as_str(), "writing");
+    assert_eq!(t.links[0].target, "Landing page");
+    assert_eq!(t.id().unwrap().as_str(), "t-8f2k");
+    assert_eq!(t.location.line, 2);
+}
+
+#[test]
+fn r_3_1_14_tags_and_links_inside_token_values_are_not_body_tags() {
+    // R-3.1.14
+    let n = parse("- [ ] A @k(x #inner [[L]]) #outer\n");
+    let t = &n.tasks[0];
+    assert_eq!(
+        t.token("k").unwrap().value.as_deref(),
+        Some("x #inner [[L]]")
+    );
+    assert_eq!(
+        t.tags
+            .iter()
+            .map(crate::model::Tag::as_str)
+            .collect::<Vec<_>>(),
+        ["outer"]
+    );
+    assert!(t.links.is_empty() && n.links.is_empty());
+    assert_eq!(n.tags.len(), 1);
+}
+
+#[test]
+fn r_3_1_19_structure_parent_and_subtasks() {
+    // R-3.1.19
+    let text = "- [ ] Plan offsite @due(2026-12-10) @id(t-a1b2)\n  Budget is ~£2k, see [[Offsite 2026]].\n  - [ ] Book venue @id(t-c3d4)\n    - [ ] Call\n  - note\n    - [ ] Under a bullet\n  - [ ] Send invites\n\n- [ ] Next\n";
+    let n = parse(text);
+    assert_eq!(
+        titles(&n),
+        [
+            "Plan offsite",
+            "Book venue",
+            "Call",
+            "Under a bullet",
+            "Send invites",
+            "Next"
+        ]
+    );
+    let parents: Vec<_> = n.tasks.iter().map(|t| t.parent).collect();
+    assert_eq!(parents, [None, Some(0), Some(1), Some(0), Some(0), None]);
+    assert_eq!(n.tasks[0].subtasks, [1, 3, 4]);
+    assert_eq!(n.tasks[1].subtasks, [2]);
+    let loc = &n.tasks[0].location;
+    assert_eq!((loc.line, loc.last_line), (1, 7));
+    assert!(text[loc.span.range()].ends_with("  - [ ] Send invites\n"));
+    assert_eq!(n.tasks[5].location.line, 9);
+    // The task's own links and tags are only those on its line.
+    assert_eq!(n.tasks[0].links.len(), 0);
+    assert_eq!(n.links[0].target, "Offsite 2026");
+}
+
+#[test]
+fn r_3_1_20_description_lines() {
+    // R-3.1.20
+    let text = "- [ ] Plan\n  Budget is ~£2k.\n\n  Second paragraph\n  - [ ] Sub\n    sub description\n  - a bullet\n      deeper\n  after\n";
+    let n = parse(text);
+    let d: Vec<_> = n.tasks[0]
+        .description
+        .iter()
+        .map(|l| (l.line, l.text.as_str()))
+        .collect();
+    assert_eq!(
+        d,
+        [
+            (2, "Budget is ~£2k."),
+            (4, "Second paragraph"),
+            (7, "- a bullet"),
+            (8, "    deeper"),
+            (9, "after")
+        ]
+    );
+    assert_eq!(n.tasks[1].description[0].text, "sub description");
+    assert_eq!(
+        &text[n.tasks[0].description[0].span.range()],
+        "  Budget is ~£2k."
+    );
+}
+
+#[test]
+fn r_3_1_23_and_r_3_1_24_links_of_every_kind() {
+    // R-3.1.23 R-3.1.24
+    use LinkSyntax::{Markdown as M, Wiki as W};
+    let text = "[[Note]] [[a/b]] [[Note#Head]] [[@t-8f2k]] ![[img.png]] [t](rel/My%20Note.md) [h](n.md#sec) [s](#local) ![alt](pic.png) <https://x.org> [m](mailto:a@b.c) <a@b.c> [r][ref] ![e](https://e.org/i.png) [p](//cdn/x)\n\n[ref]: other.md\n";
+    let n = parse(text);
+    let got: Vec<_> = n
+        .links
+        .iter()
+        .map(|l| {
+            (
+                l.kind,
+                l.syntax,
+                l.target.as_str(),
+                l.heading.as_deref(),
+                l.text.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (LinkKind::Note, W, "Note", None, None),
+            (LinkKind::Note, W, "a/b", None, None),
+            (LinkKind::Heading, W, "Note", Some("Head"), None),
+            (LinkKind::Task, W, "t-8f2k", None, None),
+            (LinkKind::Embed, W, "img.png", None, None),
+            (LinkKind::Note, M, "rel/My Note.md", None, Some("t")),
+            (LinkKind::Heading, M, "n.md", Some("sec"), Some("h")),
+            (LinkKind::Heading, M, "", Some("local"), Some("s")),
+            (LinkKind::Embed, M, "pic.png", None, Some("alt")),
+            (
+                LinkKind::External,
+                M,
+                "https://x.org",
+                None,
+                Some("https://x.org")
+            ),
+            (LinkKind::External, M, "mailto:a@b.c", None, Some("m")),
+            (LinkKind::External, M, "a@b.c", None, Some("a@b.c")),
+            (LinkKind::Note, M, "other.md", None, Some("r")),
+            (
+                LinkKind::External,
+                M,
+                "https://e.org/i.png",
+                None,
+                Some("e")
+            ),
+            (LinkKind::External, M, "//cdn/x", None, Some("p")),
+        ]
+    );
+    assert_eq!(n.links[3].task_id().unwrap().as_str(), "t-8f2k");
+    assert_eq!(&text[n.links[5].span.range()], "[t](rel/My%20Note.md)");
+}
+
+#[test]
+fn r_3_1_24_link_text_and_nesting() {
+    // R-3.1.24
+    let n =
+        parse("[a `code` b\nc](x.md) [![img](i.png)](t.md) [bad%ZZ%](p%C3%A9.md) [inv](%FF.md)\n");
+    let texts: Vec<_> = n
+        .links
+        .iter()
+        .map(|l| (l.target.as_str(), l.text.as_deref()))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            ("x.md", Some("a code b c")),
+            ("t.md", Some("img")),
+            ("i.png", Some("img")),
+            ("pé.md", Some("bad%ZZ%")),
+            ("%FF.md", Some("inv")),
+        ]
+    );
+    assert!(
+        has_scheme("a+b.c-d:x") && !has_scheme("1a:x") && !has_scheme("a b:x") && !has_scheme("x")
+    );
+}
+
+#[test]
+fn r_3_1_21_tags_in_body() {
+    // R-3.1.21
+    let n = parse("# H #head\nText #a, #b/c and x#no `#code` \\#esc\n- [ ] T #t\n");
+    let tags: Vec<_> = n.tags.iter().map(|t| t.tag.as_str()).collect();
+    assert_eq!(tags, ["head", "a", "b/c", "t"]);
+    assert_eq!(n.tasks[0].tags[0].as_str(), "t");
+}
+
+#[test]
+fn r_3_1_27_note_level_token_edits_touch_one_line() {
+    // R-3.1.27
+    let text = "# T\n- [ ] A @p(2)\n- [ ] B\n";
+    let n = parse(text);
+    let e = n
+        .set_task_token(1, KnownKey::Due.as_str(), Some("2026-11-28"))
+        .unwrap();
+    assert_eq!(
+        n.apply(&[e]).unwrap(),
+        "# T\n- [ ] A @p(2)\n- [ ] B @due(2026-11-28)\n"
+    );
+    let e = n.add_task_token(0, "assign", Some("sam")).unwrap();
+    assert_eq!(
+        n.apply(&[e]).unwrap(),
+        "# T\n- [ ] A @p(2) @assign(sam)\n- [ ] B\n"
+    );
+    let e = n.remove_task_token(0, "p").unwrap();
+    assert_eq!(n.apply(&[e]).unwrap(), "# T\n- [ ] A\n- [ ] B\n");
+    let e = n.set_task_status(0, TaskStatus::Done).unwrap();
+    assert_eq!(n.apply(&[e]).unwrap(), "# T\n- [x] A @p(2)\n- [ ] B\n");
+    assert_eq!(
+        n.set_task_token(9, "p", None),
+        Err(FormatError::NoSuchTask(9))
+    );
+    assert!(matches!(
+        n.set_task_token(0, "p", Some("(")),
+        Err(FormatError::InvalidValue(_))
+    ));
+    for e in [
+        FormatError::NotATask("x".into()),
+        FormatError::InvalidKey("x".into()),
+        FormatError::InvalidValue("x".into()),
+        FormatError::Unrepresentable("x".into()),
+        FormatError::InvalidFrontmatter("x".into()),
+        FormatError::NoSuchTask(1),
+        FormatError::Edit(EditError::NotCharBoundary { start: 0, end: 1 }),
+    ] {
+        assert_ne!(e.to_string(), "");
+    }
+}
+
+#[test]
+fn r_3_1_31_frontmatter_field_edits() {
+    // R-3.1.31
+    // Replace an existing key, keeping its terminator.
+    let n = parse("---\r\nid: n-1111\r\ntags:\r\n- a\r\n---\r\nbody\r\n");
+    let e = n.set_frontmatter_field("tags", "x y").unwrap();
+    assert_eq!(
+        n.apply(&[e]).unwrap(),
+        "---\r\nid: n-1111\r\ntags: x y\r\n---\r\nbody\r\n"
+    );
+    // Add a key before the closing fence.
+    let n = parse("---\nid: n-1111\n---\nbody\n");
+    let e = n.set_frontmatter_field("key", "website").unwrap();
+    assert_eq!(
+        n.apply(&[e]).unwrap(),
+        "---\nid: n-1111\nkey: website\n---\nbody\n"
+    );
+    // Add a frontmatter block, after a byte order mark if there is one.
+    let n = parse("\u{FEFF}# T\n");
+    let e = n.set_frontmatter_field("id", "n-2222").unwrap();
+    assert_eq!(
+        n.apply(&[e]).unwrap(),
+        "\u{FEFF}---\nid: n-2222\n---\n# T\n"
+    );
+    let n = parse("# T\n");
+    let e = n.set_frontmatter_field("title", "true").unwrap();
+    assert_eq!(n.apply(&[e]).unwrap(), "---\ntitle: \"true\"\n---\n# T\n");
+    // Refuse broken YAML and bad keys.
+    let n = parse("---\na: [\n---\n");
+    assert!(matches!(
+        n.set_frontmatter_field("id", "x"),
+        Err(FormatError::InvalidFrontmatter(_))
+    ));
+    assert!(matches!(
+        n.set_frontmatter_field("a b", "x"),
+        Err(FormatError::InvalidKey(_))
+    ));
+}
+
+#[test]
+fn r_3_1_31_field_edits_keep_block_values_with_gaps_and_refuse_flow_mappings() {
+    // R-3.1.31: a key's lines include a blank line inside its value; an edit never turns valid
+    // frontmatter into invalid frontmatter or changes other fields.
+    let n = parse("---\nz: |\n  a\n\n  b\nid: n-1111\n---\n");
+    let e = n.set_frontmatter_field("z", "v").unwrap();
+    assert_eq!(n.apply(&[e]).unwrap(), "---\nz: v\nid: n-1111\n---\n");
+    let n = parse("---\ntags:\n- a\n\n- b\n---\n");
+    let e = n.set_frontmatter_field("tags", "c").unwrap();
+    assert_eq!(n.apply(&[e]).unwrap(), "---\ntags: c\n---\n");
+    let n = parse("---\n{type: project}\n---\n# P\n");
+    assert!(matches!(
+        n.set_frontmatter_field("key", "web"),
+        Err(FormatError::Unrepresentable(_))
+    ));
+}
+
+#[test]
+fn r_3_1_25_parsed_note_serialises_without_source() {
+    // R-3.1.25
+    let n = parse("# T\n- [ ] A #x @p(1)\n");
+    let v = serde_json::to_value(&n).unwrap();
+    assert!(v.get("source").is_none() && v.get("lines").is_none());
+    assert_eq!(v["path"], "notes/Plan.md");
+    assert_eq!(v["tasks"][0]["status"], "open");
+    assert_eq!(v["tasks"][0]["tokens"][0]["key"], "p");
+    assert_eq!(n.source(), "# T\n- [ ] A #x @p(1)\n");
+}
+
+#[test]
+fn helpers_are_total() {
+    assert_eq!(percent_decode("%"), "%");
+    assert_eq!(percent_decode("%4"), "%4");
+    assert_eq!(percent_decode("a%41"), "aA");
+    assert_eq!(line_no(usize::MAX), u32::MAX);
+    for (lvl, n) in [
+        (pulldown_cmark::HeadingLevel::H4, 4),
+        (pulldown_cmark::HeadingLevel::H5, 5),
+        (pulldown_cmark::HeadingLevel::H6, 6),
+    ] {
+        assert_eq!(heading_level(lvl), n);
+    }
+}
+
+#[test]
+fn r_3_1_58_marker_spans() {
+    // R-3.1.58
+    let src = "# Title\n\nSub\n===\n\n  ## Two ##\n\n- [ ] a\n  1. [x] b\n* plain\n12) [-] c\n\n> quote\n> > nested\nlazy\n\n```rust\ncode\n````\n\n~~~\nopen\n";
+    let n = parse(src);
+    let text = |s: Span| &src[s.range()];
+    let h: Vec<&str> = n.headings.iter().map(|h| text(h.marker_span)).collect();
+    assert_eq!(h, ["#", "===", "##"]);
+    let items: Vec<(&str, Option<&str>)> = n
+        .list_items
+        .iter()
+        .map(|i| (text(i.marker_span), i.checkbox_span.map(text)))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("-", Some("[ ]")),
+            ("1.", Some("[x]")),
+            ("*", None),
+            ("12)", Some("[-]"))
+        ]
+    );
+    let quotes: Vec<usize> = n.quote_markers.iter().map(|s| s.start).collect();
+    let q = src.find("> quote").unwrap();
+    assert_eq!(quotes, [q, q + 8, q + 10]);
+    let fences: Vec<Vec<&str>> = n
+        .code_blocks
+        .iter()
+        .map(|c| c.fence_spans.iter().map(|s| text(*s)).collect())
+        .collect();
+    assert_eq!(fences, [vec!["```", "````"], vec!["~~~"]]);
+    // Regression: a multi-byte character where a quote's column falls on a later line.
+    let n = parse(" > a\né\n > > b\n\u{feff}\n");
+    assert_eq!(
+        n.quote_markers,
+        [Span::new(1, 2), Span::new(9, 10), Span::new(11, 12)]
+    );
+    // Empty fields stay out of the JSON; the always-present spans are in it.
+    let v = serde_json::to_value(parse("- a\n")).unwrap();
+    assert!(v.get("quote_markers").is_none());
+    assert!(v["list_items"][0].get("checkbox_span").is_none());
+    assert_eq!(
+        v["list_items"][0]["marker_span"],
+        serde_json::json!({"start": 0, "end": 1})
+    );
+    let v = serde_json::to_value(parse("    code\n")).unwrap();
+    assert!(v["code_blocks"][0].get("fence_spans").is_none());
+}
+
+#[test]
+fn r_3_1_4_a_byte_order_mark_is_invisible() {
+    // R-3.1.4 (docs/decisions/2026-11-27-a-leading-byte-order-mark-is-invisible.md): the first
+    // line's heading or task is read after a leading BOM, as without one.
+    let n = parse("\u{FEFF}# Plan\n- [ ] Buy milk\n");
+    assert_eq!(n.title, "Plan");
+    assert_eq!(n.headings[0].span.start, 3);
+    let n = parse("\u{FEFF}- [ ] Buy milk @due(2026-12-01)\n");
+    assert_eq!(titles(&n), ["Buy milk"]);
+    assert_eq!(
+        n.tasks[0].location.line_span,
+        Span::new(3, n.source().len() - 1)
+    );
+    assert_eq!(n.list_items[0].marker_span, Span::new(3, 4));
+    // An edit of the first line keeps the BOM.
+    let e = n.set_task_status(0, TaskStatus::Done).unwrap();
+    assert!(n.apply(&[e]).unwrap().starts_with("\u{FEFF}- [x] Buy milk"));
+    // With frontmatter, unchanged: the frontmatter starts after the BOM.
+    let n = parse("\u{FEFF}---\nid: n-1111\n---\n# T\n");
+    assert_eq!(n.frontmatter.as_ref().unwrap().span.start, 3);
+    assert_eq!(n.title, "T");
+    // A BOM that is not first is text.
+    let n = parse("# A\n\u{FEFF}- [ ] x\n");
+    assert_eq!(n.tasks, []);
+}
+
+mod marker_props {
+    use super::*;
+    use proptest::prelude::*;
+
+    const LINES: [&str; 30] = [
+        "\u{feff}> é quote",
+        "Zürich — café",
+        "> 東京 > x",
+        "  > ünder",
+        "# H",
+        "###### H6",
+        "  ## Indented ##",
+        "Setext",
+        "===",
+        "---",
+        "- [ ] t @p(1)",
+        "* [x] done",
+        "+ plain",
+        "1. [ ] num",
+        "10) item",
+        "  - [-] nested",
+        "\t- [ ] tab",
+        "> quote",
+        "> > deep",
+        "> - [ ] quoted item",
+        "> # quoted heading",
+        "lazy text",
+        "```",
+        "~~~~",
+        "```query",
+        "  ```",
+        "> ```",
+        "",
+        "- > quote in item",
+        "#nospace",
+    ];
+
+    fn note() -> impl Strategy<Value = String> {
+        (
+            proptest::collection::vec(proptest::sample::select(&LINES[..]), 0..24),
+            any::<bool>(),
+        )
+            .prop_map(|(lines, crlf)| {
+                let eol = if crlf { "\r\n" } else { "\n" };
+                lines.iter().flat_map(|l| [*l, eol]).collect()
+            })
+    }
+
+    fn within(inner: Span, outer: Span) -> bool {
+        outer.start <= inner.start && inner.end <= outer.end
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+
+        /// R-3.1.58: every marker span lies within its element's line and holds the marker.
+        #[test]
+        fn r_3_1_58_marker_spans_hold_their_markers(src in note()) {
+            // R-3.1.58
+            let n = parse(&src);
+            let line_of = |at: usize| {
+                n.lines().iter().copied().find(|l| l.start <= at && at <= l.content_end).unwrap()
+            };
+            for h in &n.headings {
+                let m = &src[h.marker_span.range()];
+                prop_assert!(within(h.marker_span, h.span), "{h:?}");
+                let l = line_of(h.marker_span.start);
+                prop_assert!(h.marker_span.end <= l.content_end);
+                let atx = (1..=6).contains(&m.len()) && m.bytes().all(|b| b == b'#');
+                let setext = !m.is_empty()
+                    && (m.bytes().all(|b| b == b'=') || m.bytes().all(|b| b == b'-'));
+                prop_assert!(atx || setext, "heading marker {m:?} in {src:?}");
+                if atx {
+                    prop_assert_eq!(usize::from(h.level), m.len());
+                }
+            }
+            for i in &n.list_items {
+                prop_assert!(within(i.marker_span, i.line_span), "{i:?} in {src:?}");
+                let m = &src[i.marker_span.range()];
+                let ok = matches!(m, "-" | "*" | "+")
+                    || (m.len() >= 2
+                        && m[..m.len() - 1].bytes().all(|b| b.is_ascii_digit())
+                        && (m.ends_with('.') || m.ends_with(')')));
+                prop_assert!(ok, "list marker {m:?} in {src:?}");
+                prop_assert_eq!(i.checkbox_span.is_some(), i.task.is_some());
+                if let (Some(c), Some(t)) = (i.checkbox_span, i.task) {
+                    prop_assert!(within(c, i.line_span));
+                    prop_assert!(c.start > i.marker_span.end);
+                    let text = &src[c.range()];
+                    prop_assert_eq!(text, format!("[{}]", n.tasks[t].status.marker()).as_str()
+                        .replace("[x]", if text == "[X]" { "[X]" } else { "[x]" }));
+                }
+            }
+            for c in &n.code_blocks {
+                prop_assert_eq!(c.fence_spans.is_empty(), !c.fenced);
+                for (k, f) in c.fence_spans.iter().enumerate() {
+                    prop_assert!(within(*f, c.span));
+                    let l = line_of(f.start);
+                    prop_assert!(f.end <= l.content_end);
+                    let m = &src[f.range()];
+                    prop_assert!(m.len() >= 3 && (m.bytes().all(|b| b == b'`') || m.bytes().all(|b| b == b'~')), "fence {m:?} in {src:?}");
+                    if k == 1 {
+                        let open = &src[c.fence_spans[0].range()];
+                        prop_assert!(m.len() >= open.len() && m.as_bytes()[0] == open.as_bytes()[0]);
+                    }
+                }
+            }
+            for w in n.quote_markers.windows(2) {
+                prop_assert!(w[0].start < w[1].start);
+            }
+            for q in &n.quote_markers {
+                prop_assert_eq!(&src[q.range()], ">");
+                let l = line_of(q.start);
+                prop_assert!(q.end <= l.content_end);
+            }
+        }
+    }
+}
+
+#[test]
+fn r_3_1_14_an_open_bracket_pair_that_is_no_link_hides_no_tokens() {
+    // R-3.1.14, R-3.1.23: `[[milk]` is no wiki link, so the token after it counts.
+    let n = parse("- [ ] Buy [[milk] @due(2026-11-28) and [[eggs]]\n");
+    let t = &n.tasks[0];
+    assert!(t.due().is_some());
+    assert_eq!(t.title, "Buy [[milk] and [[eggs]]");
+    assert_eq!(n.links.len(), 1);
+    assert_eq!(n.links[0].target, "eggs");
+}
+
+#[test]
+fn r_3_1_25_crafted_bracket_and_backtick_runs_parse_in_linear_time() {
+    // R-3.1.25: parsing a large hostile note stays fast (it was quadratic).
+    let brackets = format!(
+        "- [ ] x {}\n{}\n",
+        "[".repeat(1 << 20),
+        "[[".repeat(1 << 19)
+    );
+    let mut ticks = String::from("- [ ] x ");
+    let mut para = String::new();
+    for n in 1..1200 {
+        ticks.push_str(&"`".repeat(n));
+        ticks.push(' ');
+        para.push_str(&"`".repeat(n % 7 + 1));
+        para.push_str(" a ");
+    }
+    for text in [brackets, format!("{ticks}\n\n{para}\n")] {
+        let started = std::time::Instant::now();
+        let n = parse(&text);
+        assert_eq!(n.tasks.len(), 1);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+}

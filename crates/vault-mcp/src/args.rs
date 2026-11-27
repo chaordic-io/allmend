@@ -1,0 +1,226 @@
+//! Tool inputs. Each struct is one tool's arguments; its JSON schema (from schemars) is what
+//! `tools/list` advertises, so the doc comments here are the documentation agents see.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// `list_vaults`: no arguments.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoArgs {}
+
+/// `query_tasks`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QueryTasks {
+    /// A query in the vault's filter language, e.g. `is:open due:<=today #work`. Empty means
+    /// every open task.
+    #[serde(default)]
+    pub query: String,
+    /// Sort keys, e.g. `due, p` (same as a `sort:` line).
+    pub sort: Option<String>,
+    /// `project`, `due` or `none` (same as a `group:` line).
+    pub group: Option<String>,
+    /// The most tasks to return (default 100).
+    pub limit: Option<usize>,
+}
+
+/// `get_task`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskById {
+    /// The task's id, e.g. `t-8f2k`.
+    pub id: String,
+}
+
+/// `create_task`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateTask {
+    /// The task text after the checkbox; `@key(value)` tokens in it are read as fields, e.g.
+    /// `Draft copy for [[Landing page]] #writing @due(2026-11-28) @p(1)`. A time without a
+    /// zone (`@due(2026-11-28T15:00)`) is local in the vault's timezone and stored in UTC
+    /// (`Z`); one with `Z` or an offset is that instant.
+    pub text: String,
+    /// The note to add it to (a vault path). Default: the inbox.
+    pub note: Option<String>,
+    /// A heading in `note` to add it under (created if missing).
+    pub heading: Option<String>,
+    /// A project key: the task goes under the project's tasks heading.
+    pub project: Option<String>,
+    /// A parent task id: the task becomes its last subtask.
+    pub under: Option<String>,
+    /// More fields: token key to value (a string), `true` for a flag.
+    #[serde(default)]
+    pub fields: BTreeMap<String, serde_json::Value>,
+}
+
+/// `capture`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Capture {
+    /// Natural language, e.g. `Call Bob tomorrow 3pm #work p1 every friday`.
+    pub text: String,
+    /// The language of the text, a BCP 47 tag (`en-US`, `en-GB`). Default `en-US`.
+    pub locale: Option<String>,
+}
+
+/// `update_task`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateTask {
+    /// The task's id.
+    pub id: String,
+    /// A new title (tokens stay as they are).
+    pub title: Option<String>,
+    /// Fields to change: token key to a string value (set), `true` (a flag) or `null` (remove).
+    /// `start`, `due` and `remind` times without a zone are local in the vault's timezone and
+    /// stored in UTC (`Z`); with `Z` or an offset they are that instant.
+    #[serde(default)]
+    pub fields: BTreeMap<String, serde_json::Value>,
+    /// The rev of the task's note from `get_task` or `read_note`; if the note changed since, the
+    /// call fails with the current rev and content.
+    pub expected_rev: Option<String>,
+}
+
+/// `complete_task`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompleteTask {
+    /// The task's id.
+    pub id: String,
+    /// The completion date, `YYYY-MM-DD`. Default: today in the vault's timezone.
+    pub date: Option<String>,
+}
+
+/// `move_task`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveTask {
+    /// The task's id.
+    pub id: String,
+    /// The note to move it to (a vault path).
+    pub note: Option<String>,
+    /// A heading in `note` to move it under.
+    pub heading: Option<String>,
+    /// A parent task id to move it under (instead of `note`).
+    pub under: Option<String>,
+}
+
+/// `search`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Search {
+    /// The words to look for.
+    pub query: String,
+    /// `notes`, `tasks` or `all` (default).
+    pub kind: Option<String>,
+    /// The most hits to return (default 50).
+    pub limit: Option<usize>,
+}
+
+/// `read_note`, `get_backlinks`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoteRef {
+    /// A vault path, e.g. `projects/Website relaunch.md`.
+    pub path: Option<String>,
+    /// A note id (`n-…`) or, for `get_backlinks`, a task id (`t-…`).
+    pub id: Option<String>,
+}
+
+/// `write_note`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WriteNote {
+    /// A vault path.
+    pub path: String,
+    /// The whole new content.
+    pub content: String,
+    /// The rev from `read_note`. Required when the note exists; omit it to create a note.
+    pub expected_rev: Option<String>,
+}
+
+/// One targeted edit.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FindReplace {
+    /// Text that occurs exactly once in the note.
+    pub find: String,
+    /// What to put in its place.
+    pub replace: String,
+}
+
+/// `edit_note`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditNote {
+    /// A vault path.
+    pub path: String,
+    /// The edits, applied to the same version of the note; they may not overlap.
+    pub edits: Vec<FindReplace>,
+    /// The rev from `read_note`; without it the edits apply to the current content.
+    pub expected_rev: Option<String>,
+}
+
+/// `append_to_note`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AppendToNote {
+    /// A vault path (the note is created if missing).
+    pub path: String,
+    /// The text to append.
+    pub content: String,
+    /// A heading to append under (created if missing).
+    pub heading: Option<String>,
+}
+
+/// `add_attachment`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddAttachment {
+    /// The note to link the file from, a vault path (created if missing). The link
+    /// `![[<path>]]`, with the `path` the file got in the vault's attachments folder
+    /// (`attachments` by default), is appended to it as a line of its own.
+    pub note: String,
+    /// The file's name, e.g. `receipt.pdf`; made portable, with ` 2`, ` 3`, … added when taken.
+    pub file_name: String,
+    /// The file's bytes, base64 (RFC 4648, standard alphabet, padded); at most 5 MiB decoded.
+    pub content_base64: String,
+    /// A heading in the note to append the link under (created if missing).
+    pub heading: Option<String>,
+}
+
+/// `list_attachments`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListAttachments {
+    /// Only the files this note links to (a vault path). Default: every file that is not a note.
+    pub note: Option<String>,
+}
+
+/// `agenda`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Agenda {
+    /// First day, `YYYY-MM-DD`. Default: today.
+    pub from: Option<String>,
+    /// Last day, `YYYY-MM-DD`. Default: seven days after `from`.
+    pub to: Option<String>,
+}
+
+/// `recent_changes`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecentChanges {
+    /// Only changes at or after this RFC 3339 time, e.g. `2026-11-25T09:00:00Z`.
+    pub since: Option<String>,
+    /// Only changes by this actor, e.g. `agent:claude` or `external`.
+    pub actor: Option<String>,
+    /// Only changes to this vault path.
+    pub path: Option<String>,
+    /// The most changes to return, newest last (default 50).
+    pub limit: Option<usize>,
+}

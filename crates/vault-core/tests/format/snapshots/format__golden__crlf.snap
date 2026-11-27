@@ -1,0 +1,244 @@
+---
+source: crates/vault-core/tests/format/golden.rs
+expression: json
+---
+{
+  "path": "crlf.md",
+  "title": "CRLF note",
+  "frontmatter": {
+    "span": {
+      "start": 0,
+      "end": 37
+    },
+    "yaml_span": {
+      "start": 5,
+      "end": 32
+    },
+    "fields": {
+      "id": "n-cr1f",
+      "tags": "windows"
+    },
+    "keys": [
+      {
+        "key": "id",
+        "span": {
+          "start": 5,
+          "end": 17
+        }
+      },
+      {
+        "key": "tags",
+        "span": {
+          "start": 17,
+          "end": 32
+        }
+      }
+    ],
+    "error": null
+  },
+  "headings": [
+    {
+      "level": 1,
+      "text": "CRLF note",
+      "line": 5,
+      "span": {
+        "start": 37,
+        "end": 50
+      },
+      "marker_span": {
+        "start": 37,
+        "end": 38
+      }
+    }
+  ],
+  "code_blocks": [],
+  "query_blocks": [],
+  "list_items": [
+    {
+      "line": 7,
+      "last_line": 9,
+      "line_span": {
+        "start": 52,
+        "end": 92
+      },
+      "span": {
+        "start": 52,
+        "end": 134
+      },
+      "parent": null,
+      "task": 0,
+      "marker_span": {
+        "start": 52,
+        "end": 53
+      },
+      "checkbox_span": {
+        "start": 54,
+        "end": 57
+      }
+    },
+    {
+      "line": 9,
+      "last_line": 9,
+      "line_span": {
+        "start": 114,
+        "end": 132
+      },
+      "span": {
+        "start": 114,
+        "end": 134
+      },
+      "parent": 0,
+      "task": 1,
+      "marker_span": {
+        "start": 116,
+        "end": 117
+      },
+      "checkbox_span": {
+        "start": 118,
+        "end": 121
+      }
+    },
+    {
+      "line": 10,
+      "last_line": 10,
+      "line_span": {
+        "start": 134,
+        "end": 146
+      },
+      "span": {
+        "start": 134,
+        "end": 148
+      },
+      "parent": null,
+      "task": 2,
+      "marker_span": {
+        "start": 134,
+        "end": 135
+      },
+      "checkbox_span": {
+        "start": 136,
+        "end": 139
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "status": "open",
+      "title": "First",
+      "tags": [],
+      "links": [],
+      "tokens": [
+        {
+          "key": "due",
+          "value": "2026-11-28",
+          "span": {
+            "start": 64,
+            "end": 80
+          }
+        },
+        {
+          "key": "id",
+          "value": "t-cr01",
+          "span": {
+            "start": 81,
+            "end": 92
+          }
+        }
+      ],
+      "parent": null,
+      "subtasks": [
+        1
+      ],
+      "description": [
+        {
+          "line": 8,
+          "span": {
+            "start": 94,
+            "end": 112
+          },
+          "text": "description line"
+        }
+      ],
+      "location": {
+        "path": "crlf.md",
+        "line": 7,
+        "last_line": 9,
+        "line_span": {
+          "start": 52,
+          "end": 92
+        },
+        "span": {
+          "start": 52,
+          "end": 134
+        },
+        "heading_path": [
+          "CRLF note"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Child #sub",
+      "tags": [
+        "sub"
+      ],
+      "links": [],
+      "tokens": [],
+      "parent": 0,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "crlf.md",
+        "line": 9,
+        "last_line": 9,
+        "line_span": {
+          "start": 114,
+          "end": 132
+        },
+        "span": {
+          "start": 114,
+          "end": 134
+        },
+        "heading_path": [
+          "CRLF note"
+        ]
+      }
+    },
+    {
+      "status": "done",
+      "title": "Second",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "crlf.md",
+        "line": 10,
+        "last_line": 10,
+        "line_span": {
+          "start": 134,
+          "end": 146
+        },
+        "span": {
+          "start": 134,
+          "end": 148
+        },
+        "heading_path": [
+          "CRLF note"
+        ]
+      }
+    }
+  ],
+  "links": [],
+  "tags": [
+    {
+      "tag": "sub",
+      "span": {
+        "start": 128,
+        "end": 132
+      }
+    }
+  ]
+}

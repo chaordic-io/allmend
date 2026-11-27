@@ -1,0 +1,68 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import type { PlainDate, VaultId } from "../../core/types";
+import { task } from "../../test/fakeCore";
+import { present } from "../../test/render";
+import { addDays } from "./dates";
+import { groupHeading, headingsFor, sameGroup } from "./groups";
+
+const today = "2026-11-25" as PlainDate;
+
+describe("R-3.6.30: group headings", () => {
+  it("head due groups as overdue, today, tomorrow, a day or no date", () => {
+    const due = (d: PlainDate | null) => groupHeading(task("x", { group: "due", due: d }), today);
+    expect(due(addDays(today, -9))).toEqual({ kind: "overdue" });
+    expect(due(addDays(today, -1))).toEqual({ kind: "overdue" });
+    expect(due(today)).toEqual({ kind: "today" });
+    expect(due(addDays(today, 1))).toEqual({ kind: "tomorrow" });
+    expect(due(addDays(today, 40))).toEqual({ kind: "day", date: "2027-01-04" });
+    expect(due(null)).toEqual({ kind: "noDate" });
+  });
+
+  it("head project groups by the project, and rows of an ungrouped list not at all", () => {
+    const web = { key: "web", title: "Website" };
+    expect(groupHeading(task("x", { group: "project", project: web }), today)).toEqual({ kind: "project", key: "web", title: "Website" });
+    expect(groupHeading(task("x", { group: "project" }), today)).toEqual({ kind: "noProject" });
+    expect(groupHeading(task("x", { due: today }), today)).toBeNull();
+  });
+
+  it("head a list shown with Done by completion day, a cancelled task by its cancel date (R-3.6.45)", () => {
+    const done = groupHeading(task("x", { group: "done", status: "done", done: today }), today);
+    expect(done).toEqual({ kind: "completed", date: today });
+    expect(groupHeading(task("x", { group: "done", status: "cancelled", cancelled: addDays(today, -2) }), today)).toEqual({ kind: "completed", date: addDays(today, -2) });
+    const rows = [0, 0, -1].map((n, i) => task(`d${String(i)}`, { line: i + 1, group: "done", status: "done", done: addDays(today, n) }));
+    expect(headingsFor(rows, today).map((h) => h?.kind ?? null)).toEqual(["completed", null, "completed"]);
+  });
+
+  it("put one heading above all overdue days, then one per day", () => {
+    const rows = [-3, -1, 0, 0, 2].map((n, i) => task(`t${String(i)}`, { line: i + 1, group: "due", due: addDays(today, n) }));
+    expect(headingsFor(rows, today).map((h) => h?.kind ?? null)).toEqual(["overdue", null, "today", null, "day"]);
+  });
+
+  it("head the overdue tasks of every vault once, as the core merges them", () => {
+    // vault_core::session::merge orders the vaults' rows together, so a task from another vault
+    // joins the same run (and heading) instead of starting a second one.
+    const team = "v-team" as VaultId;
+    const rows = [
+      task("Team, 3 days late", { vault: team, group: "due", due: addDays(today, -3) }),
+      task("Mine, yesterday", { group: "due", due: addDays(today, -1) }),
+      task("Mine, next week", { group: "due", due: addDays(today, 7) }),
+    ];
+    expect(headingsFor(rows, today).map((h) => h?.kind ?? null)).toEqual(["overdue", null, "day"]);
+  });
+
+  it("start a heading exactly where the group changes", () => {
+    fc.assert(
+      fc.property(fc.array(fc.integer({ min: -5, max: 5 }), { maxLength: 30 }), (offsets) => {
+        const rows = [...offsets].sort((a, b) => a - b).map((n, i) => task(`t${String(i)}`, { line: i + 1, group: "due", due: addDays(today, n) }));
+        const headings = headingsFor(rows, today);
+        rows.forEach((row, i) => {
+          const mine = groupHeading(row, today);
+          const before = i === 0 ? null : groupHeading(present(rows[i - 1]), today);
+          const starts = mine !== null && (before === null || !sameGroup(before, mine));
+          expect(headings[i] !== null).toBe(starts);
+        });
+      }),
+    );
+  });
+});

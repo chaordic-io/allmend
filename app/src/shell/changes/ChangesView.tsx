@@ -1,0 +1,167 @@
+import { useId, useState } from "react";
+import { useIntl } from "react-intl";
+import { useCore } from "../../core/CoreProvider";
+import type { ChangeEntry, HistoryFilter } from "../../core/types";
+import { useT } from "../../i18n/useT";
+import { useAppState } from "../AppState";
+import { EmptyState } from "../EmptyState";
+import { CoreErrorMessage, useReportError } from "../CoreErrorMessage";
+import { formatInstant } from "../format";
+import { useToast } from "../Toast";
+import { useLoad } from "../useLoad";
+import { ActorName, ChangeText, changeText } from "./describe";
+import { groupChanges, type ChangeGroup } from "./group";
+
+type ActorFilter = NonNullable<HistoryFilter["actorKind"]> | "all";
+const ACTOR_FILTERS = ["all", "people", "agents", "devices", "apps"] as const;
+const FILTER_LABELS = {
+  all: "changes.filterAll",
+  people: "changes.filterPeople",
+  agents: "changes.filterAgents",
+  devices: "changes.filterDevices",
+  apps: "changes.filterApps",
+} as const;
+/** The feed lists this many changes at first, and this many more each time older ones are asked for (R-3.6.23). */
+export const CHANGES_PAGE = 200;
+
+function Entry({ entry }: { readonly entry: ChangeEntry }) {
+  const t = useT();
+  const intl = useIntl();
+  const core = useCore();
+  const toast = useToast();
+  const { bump } = useAppState();
+  const fail = useReportError();
+  return (
+    <li className="change">
+      <div className="change__head">
+        <span className="change__time">{intl.formatTime(new Date(entry.at), { timeStyle: "short" })}</span>
+        {!entry.reviewed && <span className="badge">{t("changes.unreviewed")}</span>}
+      </div>
+      <p className="change__items">
+        <ChangeText entry={entry} />
+      </p>
+      <div className="change__actions">
+        {!entry.reviewed && (
+          <button type="button" className="button" onClick={() => void core.acknowledge(entry.vault, [entry.id]).then(bump, fail)}>
+            {t("changes.markReviewed")}
+          </button>
+        )}
+        <button
+          type="button"
+          className="button"
+          disabled={!entry.undoable}
+          aria-label={t("changes.undoThis", { change: changeText(t, entry) })}
+          title={entry.undoable ? undefined : t("changes.cannotUndo")}
+          onClick={() =>
+            void core.undo(entry.vault, entry.id).then(() => {
+              bump();
+              toast({ text: t("changes.undone") });
+            }, fail)
+          }
+        >
+          {t("changes.undo")}
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function Group({ group }: { readonly group: ChangeGroup }) {
+  const t = useT();
+  const intl = useIntl();
+  const headingId = useId();
+  return (
+    <section className="change-group" aria-labelledby={headingId}>
+      <h2 id={headingId} className="change-group__title">
+        <ActorName actor={group.actor} />
+        <span className="change-group__summary">
+          {t("changes.groupSummary", { edits: group.entries.length, files: group.files, time: formatInstant(intl, group.at) })}
+        </span>
+      </h2>
+      <ul className="change-group__entries">
+        {group.entries.map((entry) => (
+          <Entry key={entry.id} entry={entry} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** 06 "Changes feed": grouped by actor and time, task-aware, with undo and review mode. */
+export function ChangesView() {
+  const t = useT();
+  const core = useCore();
+  const { scope, revision } = useAppState();
+  const [actor, setActor] = useState<ActorFilter>("all");
+  const [unreviewedOnly, setUnreviewedOnly] = useState(false);
+  // The pages shown belong to the scope they were shown in: another scope starts at its first
+  // page again (R-3.6.23).
+  const scopeKey = scope.kind === "all" ? "all" : `vault:${scope.vault}`;
+  const [paging, setPaging] = useState({ scope: scopeKey, pages: 1 });
+  const pages = paging.scope === scopeKey ? paging.pages : 1;
+  const setPages = (next: number) => {
+    setPaging({ scope: scopeKey, pages: next });
+  };
+  // The core filters (actor kind, unreviewed) before it limits, so no filtered change is pushed out
+  // by others; one more than shown says whether there are older ones.
+  const shown = pages * CHANGES_PAGE;
+  const history = useLoad(
+    () => core.history(scope, { ...(actor === "all" ? {} : { actorKind: actor }), ...(unreviewedOnly ? { unreviewed: true } : {}), limit: shown + 1 }),
+    [core, scope, actor, unreviewedOnly, shown, revision],
+  );
+
+  const entries = history.status === "ready" ? history.value.slice(0, shown) : [];
+  const more = history.status === "ready" && history.value.length > shown;
+  return (
+    <>
+      <div className="filters" role="group" aria-label={t("changes.filters")}>
+        <label className="filters__item">
+          <span>{t("changes.filterActor")}</span>
+          <select
+            value={actor}
+            onChange={(event) => {
+              setActor(event.target.value as ActorFilter);
+              setPages(1);
+            }}
+          >
+            {ACTOR_FILTERS.map((f) => (
+              <option key={f} value={f}>
+                {t(FILTER_LABELS[f])}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="filters__item">
+          <input
+            type="checkbox"
+            checked={unreviewedOnly}
+            onChange={(event) => {
+              setUnreviewedOnly(event.target.checked);
+              setPages(1);
+            }}
+          />
+          <span>{t("changes.filterUnreviewed")}</span>
+        </label>
+      </div>
+      {history.status === "loading" && <p className="section__status">{t("list.loading")}</p>}
+      {history.status === "error" && (
+        <CoreErrorMessage error={history.error} />
+      )}
+      {history.status === "ready" && entries.length === 0 && <EmptyState title={t("empty.changes.title")} body={t("empty.changes.body")} />}
+      {groupChanges(entries).map((group) => (
+        <Group key={group.entries[0]?.id ?? group.at} group={group} />
+      ))}
+      {more && (
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            setPages(pages + 1);
+          }}
+        >
+          {t("changes.showOlder")}
+        </button>
+      )}
+    </>
+  );
+}

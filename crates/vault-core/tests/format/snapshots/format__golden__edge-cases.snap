@@ -1,0 +1,445 @@
+---
+source: crates/vault-core/tests/format/golden.rs
+expression: json
+---
+{
+  "path": "edge-cases.md",
+  "title": "Setext heading",
+  "frontmatter": null,
+  "headings": [
+    {
+      "level": 1,
+      "text": "Setext heading",
+      "line": 14,
+      "span": {
+        "start": 311,
+        "end": 341
+      },
+      "marker_span": {
+        "start": 326,
+        "end": 340
+      }
+    },
+    {
+      "level": 3,
+      "text": "Heading with code and #tag",
+      "line": 17,
+      "span": {
+        "start": 342,
+        "end": 375
+      },
+      "marker_span": {
+        "start": 342,
+        "end": 345
+      }
+    }
+  ],
+  "code_blocks": [],
+  "query_blocks": [],
+  "list_items": [
+    {
+      "line": 3,
+      "last_line": 4,
+      "line_span": {
+        "start": 50,
+        "end": 83
+      },
+      "span": {
+        "start": 50,
+        "end": 115
+      },
+      "parent": null,
+      "task": null,
+      "marker_span": {
+        "start": 52,
+        "end": 53
+      }
+    },
+    {
+      "line": 6,
+      "last_line": 6,
+      "line_span": {
+        "start": 116,
+        "end": 121
+      },
+      "span": {
+        "start": 116,
+        "end": 122
+      },
+      "parent": null,
+      "task": 0,
+      "marker_span": {
+        "start": 116,
+        "end": 117
+      },
+      "checkbox_span": {
+        "start": 118,
+        "end": 121
+      }
+    },
+    {
+      "line": 7,
+      "last_line": 7,
+      "line_span": {
+        "start": 122,
+        "end": 133
+      },
+      "span": {
+        "start": 122,
+        "end": 134
+      },
+      "parent": null,
+      "task": 1,
+      "marker_span": {
+        "start": 122,
+        "end": 123
+      },
+      "checkbox_span": {
+        "start": 124,
+        "end": 127
+      }
+    },
+    {
+      "line": 8,
+      "last_line": 8,
+      "line_span": {
+        "start": 134,
+        "end": 168
+      },
+      "span": {
+        "start": 134,
+        "end": 169
+      },
+      "parent": null,
+      "task": 2,
+      "marker_span": {
+        "start": 134,
+        "end": 135
+      },
+      "checkbox_span": {
+        "start": 137,
+        "end": 140
+      }
+    },
+    {
+      "line": 9,
+      "last_line": 10,
+      "line_span": {
+        "start": 169,
+        "end": 219
+      },
+      "span": {
+        "start": 169,
+        "end": 248
+      },
+      "parent": null,
+      "task": null,
+      "marker_span": {
+        "start": 169,
+        "end": 170
+      }
+    },
+    {
+      "line": 9,
+      "last_line": 10,
+      "line_span": {
+        "start": 169,
+        "end": 219
+      },
+      "span": {
+        "start": 169,
+        "end": 248
+      },
+      "parent": 4,
+      "task": null,
+      "marker_span": {
+        "start": 171,
+        "end": 172
+      }
+    },
+    {
+      "line": 11,
+      "last_line": 12,
+      "line_span": {
+        "start": 248,
+        "end": 284
+      },
+      "span": {
+        "start": 248,
+        "end": 310
+      },
+      "parent": null,
+      "task": null,
+      "marker_span": {
+        "start": 248,
+        "end": 249
+      }
+    },
+    {
+      "line": 12,
+      "last_line": 12,
+      "line_span": {
+        "start": 285,
+        "end": 309
+      },
+      "span": {
+        "start": 285,
+        "end": 310
+      },
+      "parent": 6,
+      "task": 3,
+      "marker_span": {
+        "start": 286,
+        "end": 287
+      },
+      "checkbox_span": {
+        "start": 288,
+        "end": 291
+      }
+    },
+    {
+      "line": 19,
+      "last_line": 19,
+      "line_span": {
+        "start": 376,
+        "end": 400
+      },
+      "span": {
+        "start": 376,
+        "end": 401
+      },
+      "parent": null,
+      "task": 4,
+      "marker_span": {
+        "start": 376,
+        "end": 377
+      },
+      "checkbox_span": {
+        "start": 378,
+        "end": 381
+      }
+    },
+    {
+      "line": 20,
+      "last_line": 20,
+      "line_span": {
+        "start": 401,
+        "end": 425
+      },
+      "span": {
+        "start": 401,
+        "end": 426
+      },
+      "parent": null,
+      "task": 5,
+      "marker_span": {
+        "start": 401,
+        "end": 402
+      },
+      "checkbox_span": {
+        "start": 403,
+        "end": 406
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "status": "open",
+      "title": "",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "edge-cases.md",
+        "line": 6,
+        "last_line": 6,
+        "line_span": {
+          "start": 116,
+          "end": 121
+        },
+        "span": {
+          "start": 116,
+          "end": 122
+        },
+        "heading_path": []
+      }
+    },
+    {
+      "status": "open",
+      "title": "",
+      "tags": [],
+      "links": [],
+      "tokens": [
+        {
+          "key": "p",
+          "value": "1",
+          "span": {
+            "start": 128,
+            "end": 133
+          }
+        }
+      ],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "edge-cases.md",
+        "line": 7,
+        "last_line": 7,
+        "line_span": {
+          "start": 122,
+          "end": 133
+        },
+        "span": {
+          "start": 122,
+          "end": 134
+        },
+        "heading_path": []
+      }
+    },
+    {
+      "status": "open",
+      "title": "Two spaces after the marker",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "edge-cases.md",
+        "line": 8,
+        "last_line": 8,
+        "line_span": {
+          "start": 134,
+          "end": 168
+        },
+        "span": {
+          "start": 134,
+          "end": 169
+        },
+        "heading_path": []
+      }
+    },
+    {
+      "status": "open",
+      "title": "Tab-indented task",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "edge-cases.md",
+        "line": 12,
+        "last_line": 12,
+        "line_span": {
+          "start": 285,
+          "end": 309
+        },
+        "span": {
+          "start": 285,
+          "end": 310
+        },
+        "heading_path": []
+      }
+    },
+    {
+      "status": "open",
+      "title": "Trailing spaces",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "edge-cases.md",
+        "line": 19,
+        "last_line": 19,
+        "line_span": {
+          "start": 376,
+          "end": 400
+        },
+        "span": {
+          "start": 376,
+          "end": 401
+        },
+        "heading_path": [
+          "Setext heading",
+          "Heading with code and #tag"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Hard break at end\\",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "edge-cases.md",
+        "line": 20,
+        "last_line": 20,
+        "line_span": {
+          "start": 401,
+          "end": 425
+        },
+        "span": {
+          "start": 401,
+          "end": 426
+        },
+        "heading_path": [
+          "Setext heading",
+          "Heading with code and #tag"
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "kind": "note",
+      "syntax": "wiki",
+      "target": "Quoted link",
+      "heading": null,
+      "text": null,
+      "span": {
+        "start": 86,
+        "end": 101
+      }
+    }
+  ],
+  "tags": [
+    {
+      "tag": "tag",
+      "span": {
+        "start": 31,
+        "end": 35
+      }
+    },
+    {
+      "tag": "tag",
+      "span": {
+        "start": 370,
+        "end": 374
+      }
+    }
+  ],
+  "quote_markers": [
+    {
+      "start": 50,
+      "end": 51
+    },
+    {
+      "start": 84,
+      "end": 85
+    }
+  ]
+}

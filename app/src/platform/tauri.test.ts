@@ -1,0 +1,132 @@
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CoreError } from "../core/errors";
+import type { NotePath, VaultId } from "../core/types";
+import fixture from "./fixtures/app-info.json";
+import { createTauriPlatform, QUICK_CAPTURE_EVENT, SHELL_COMMANDS } from "./tauri";
+import { createWebPlatform } from "./web";
+
+afterEach(() => {
+  clearMocks();
+});
+
+describe("the Tauri platform adapter", () => {
+  it("bridges app_info to Rust and checks the reply", async () => {
+    mockIPC((cmd) => (cmd === SHELL_COMMANDS.appInfo ? fixture : null));
+    expect(await createTauriPlatform().appInfo()).toEqual(fixture);
+    mockIPC(() => ({ appVersion: 3 }));
+    await expect(createTauriPlatform().appInfo()).rejects.toThrow(TypeError);
+  });
+
+  it("returns the picked folder, or null when cancelled", async () => {
+    let answer: unknown = "/home/me/Vault";
+    mockIPC((cmd) => (cmd === SHELL_COMMANDS.pickFolder ? answer : undefined));
+    const platform = createTauriPlatform();
+    expect(platform.canPickFolder).toBe(true);
+    expect(await platform.pickFolder()).toBe("/home/me/Vault");
+    answer = null;
+    expect(await platform.pickFolder()).toBeNull();
+    answer = 42;
+    await expect(platform.pickFolder()).rejects.toThrow(TypeError);
+  });
+
+  it("R-3.6.35: reports an error into the shell's log, and never fails when it can't", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      throw new Error("shell gone");
+    });
+    createTauriPlatform().reportError(new CoreError("internal", "index broken"), "queryTasks");
+    await vi.waitFor(() => {
+      expect(calls).toEqual([{ cmd: SHELL_COMMANDS.reportError, args: { code: "internal", operation: "queryTasks", detail: "index broken" } }]);
+    });
+  });
+
+  it("R-3.10.13: opens a file through the shell with the vault and path, and rejects as the core does", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    let refuse: unknown = null;
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Tauri rejects invoke with the command's serialized error value, not an Error
+      if (cmd === SHELL_COMMANDS.openFile && refuse !== null) throw refuse;
+      return null;
+    });
+    const platform = createTauriPlatform();
+    await platform.openFile?.("/home/me/Notes" as VaultId, "attachments/a.pdf" as NotePath);
+    expect(calls).toEqual([{ cmd: SHELL_COMMANDS.openFile, args: { vault: "/home/me/Notes", path: "attachments/a.pdf" } }]);
+    // A program or script is refused with the shell's code and field; expected, so not reported.
+    refuse = { code: "invalid", message: "`run.exe` is a program or script", field: "path" };
+    calls.length = 0;
+    const refused = platform.openFile?.("/home/me/Notes" as VaultId, "run.exe" as NotePath);
+    await expect(refused).rejects.toBeInstanceOf(CoreError);
+    await expect(refused).rejects.toMatchObject({ code: "invalid", field: "path" });
+    expect(calls.map((c) => c.cmd)).toEqual([SHELL_COMMANDS.openFile]);
+  });
+
+  it("R-3.6.35: reports an internal failure to open a file, once, and still rejects with it", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Tauri rejects invoke with the command's serialized error value, not an Error
+      if (cmd === SHELL_COMMANDS.openFile) throw { code: "internal", message: "session poisoned" };
+      return null;
+    });
+    await expect(createTauriPlatform().openFile?.("v" as VaultId, "a.pdf" as NotePath)).rejects.toMatchObject({ code: "internal" });
+    await vi.waitFor(() => {
+      expect(calls).toEqual([
+        { cmd: SHELL_COMMANDS.openFile, args: { vault: "v", path: "a.pdf" } },
+        { cmd: SHELL_COMMANDS.reportError, args: { code: "internal", operation: "openFile", detail: "session poisoned" } },
+      ]);
+    });
+  });
+
+  it("R-3.6.4: calls back when the global quick-capture hotkey fires, until stopped", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const listener = vi.fn();
+    const stop = createTauriPlatform().onQuickCapture(listener);
+    await vi.waitFor(async () => {
+      await emit(QUICK_CAPTURE_EVENT);
+      expect(listener).toHaveBeenCalled();
+    });
+    stop();
+    listener.mockClear();
+    await emit(QUICK_CAPTURE_EVENT);
+    expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe("the web platform", () => {
+  it("offers the folder picker where the browser has one, and the browser's own storage where it keeps files", async () => {
+    const picked = { storage: true };
+    const web = createWebPlatform(true, { can: () => true, pick: () => Promise.resolve(picked) });
+    expect(web.kind).toBe("web");
+    expect(web.canPickFolder).toBe(true);
+    expect(web.browserStorage).toBe(true);
+    expect(web.privateWindow).toBe(false);
+    expect(await web.appInfo()).toBeNull();
+    expect(await web.pickFolder()).toMatch(/^folder:vault/);
+    expect(web.onQuickCapture(() => undefined)).not.toThrow();
+    // R-3.6.35: no server is connected, so an error is reported nowhere.
+    expect(() => {
+      web.reportError(new CoreError("internal"), "listNotes");
+    }).not.toThrow();
+    // A picked folder's own name names its vault.
+    const named = createWebPlatform(true, { can: () => true, pick: () => Promise.resolve({ name: "Notizen" }) });
+    expect(await named.pickFolder()).toMatch(/^folder:Notizen/);
+  });
+
+  it("treats a closed picker as cancelled, and passes other failures on", async () => {
+    const closed = createWebPlatform(true, { can: () => true, pick: () => Promise.reject(new DOMException("closed", "AbortError")) });
+    expect(await closed.pickFolder()).toBeNull();
+    const broken = createWebPlatform(true, { can: () => false, pick: () => Promise.reject(new Error("denied")) });
+    expect(broken.canPickFolder).toBe(false);
+    await expect(broken.pickFolder()).rejects.toThrow("denied");
+  });
+
+  it("R-3.12.7: in a browser that keeps no files (a private window) offers no browser storage and says so", () => {
+    const web = createWebPlatform(false, { can: () => false, pick: () => Promise.reject(new Error("none")) });
+    expect(web.browserStorage).toBe(false);
+    expect(web.privateWindow).toBe(true);
+  });
+});

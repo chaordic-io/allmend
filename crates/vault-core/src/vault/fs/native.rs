@@ -1,0 +1,881 @@
+//! The native [`Fs`]: a real folder on local disk.
+//!
+//! Atomic writes go through a temporary file in the target's folder, flushed, then renamed over
+//! the target, and the folder is flushed too (R-3.3.2). The compare-and-swap uses an atomic
+//! exchange of the temporary file and the target (`renameat2(RENAME_EXCHANGE)` on Linux and
+//! Android, `RENAME_SWAP` on Apple platforms), so the content it replaces is exactly the content it
+//! checked, even when another program writes at the same moment (R-3.3.7). Where the exchange is
+//! not available (Windows, or a file system that refuses it) it checks the hash immediately before
+//! a plain rename.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::paths::VaultPath;
+use crate::vault::hash::ContentHash;
+
+use super::{
+    Fs, FsError, LOCAL_DIR, Listing, SkipReason, SkippedPath, Stamp, SwapOutcome, TEMP_MARKER,
+    is_local, is_temp_name,
+};
+
+/// How many times a swap that met another writer tries to put the newest content back.
+const MAX_RESTORE_ROUNDS: usize = 8;
+
+/// The lock file every writer of a vault holds around its writes (R-3.3.7).
+const LOCK_FILE: &str = "write.lock";
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A vault kept as a folder on local disk.
+#[derive(Debug, Clone)]
+pub struct NativeFs {
+    root: PathBuf,
+    atomic_exchange: bool,
+}
+
+impl NativeFs {
+    /// The vault in the folder `root`, using the platform's atomic exchange where it exists.
+    #[must_use]
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            atomic_exchange: cfg!(any(
+                target_os = "linux",
+                target_os = "android",
+                target_vendor = "apple"
+            )),
+        }
+    }
+
+    /// The vault in `root`, using only renames and hard links, as on Windows. The compare-and-swap
+    /// then has a short window in which another program's write can be replaced (R-3.3.7). For
+    /// file systems that refuse the exchange, and for testing the fallback.
+    #[must_use]
+    pub fn portable(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            atomic_exchange: false,
+        }
+    }
+
+    /// The vault's folder.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The absolute path of a vault path.
+    #[must_use]
+    pub fn absolute(&self, path: &VaultPath) -> PathBuf {
+        let mut out = self.root.clone();
+        out.extend(path.segments());
+        out
+    }
+
+    fn parent_dir(&self, path: &VaultPath) -> PathBuf {
+        path.parent()
+            .map_or_else(|| self.root.clone(), |p| self.absolute(&p))
+    }
+
+    /// Removes the folders that held `path` and are empty now, innermost first, up to the vault
+    /// root, outside `.vault/`. An empty folder is not part of the vault (R-3.10.15), and on
+    /// storage that folds case one left behind would keep its spelling for the next file
+    /// created in any spelling of it (R-3.10.16). Best effort: a folder that is not empty, or
+    /// cannot be removed, ends it.
+    fn prune_empty(&self, path: &VaultPath) {
+        if path.as_str().starts_with(".vault/") {
+            return;
+        }
+        let mut folder = path.parent();
+        while let Some(f) = folder {
+            if fs::remove_dir(self.absolute(&f)).is_err() {
+                return;
+            }
+            folder = f.parent();
+        }
+    }
+
+    /// Creates the folder that will hold `path`.
+    fn ensure_parent(&self, op: &'static str, path: &VaultPath) -> Result<PathBuf, FsError> {
+        let dir = self.parent_dir(path);
+        fs::create_dir_all(&dir).map_err(|e| FsError::io(op, path, &e))?;
+        Ok(dir)
+    }
+
+    /// Writes `data` to a new temporary file in `dir`, flushed to disk.
+    fn write_temp(dir: &Path, path: &VaultPath, data: &[u8]) -> Result<PathBuf, FsError> {
+        let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp = dir.join(format!("{TEMP_MARKER}{}-{n}", std::process::id()));
+        let result = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .and_then(|mut file| {
+                file.write_all(data)?;
+                file.sync_all()
+            });
+        match result {
+            Ok(()) => Ok(temp),
+            Err(e) => {
+                let _ = fs::remove_file(&temp); // best effort: the write already failed
+                Err(FsError::io("write", path, &e))
+            }
+        }
+    }
+
+    fn read_abs(path: &VaultPath, abs: &Path) -> Result<Option<Vec<u8>>, FsError> {
+        match fs::read(abs) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(FsError::io("read", path, &e)),
+        }
+    }
+
+    /// Renames `from` to `to` unless `to` exists. `Ok(false)` if it exists.
+    fn rename_no_replace(&self, path: &VaultPath, from: &Path, to: &Path) -> Result<bool, FsError> {
+        if self.atomic_exchange {
+            match platform::rename_no_replace(from, to) {
+                Ok(()) => return Ok(true),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => return Ok(false),
+                Err(e) if !platform::is_unsupported(&e) => {
+                    return Err(FsError::io("rename", path, &e));
+                }
+                Err(_) => {} // fall through to the portable way
+            }
+        }
+        // A hard link fails if the target exists, which makes create-if-absent atomic.
+        match fs::hard_link(from, to) {
+            Ok(()) => {
+                fs::remove_file(from).map_err(|e| FsError::io("rename", path, &e))?;
+                Ok(true)
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
+            Err(_) => {
+                // No hard links on this file system: check, then rename (a short window).
+                if to.symlink_metadata().is_ok() {
+                    return Ok(false);
+                }
+                fs::rename(from, to).map_err(|e| FsError::io("rename", path, &e))?;
+                Ok(true)
+            }
+        }
+    }
+
+    fn sync_dir(dir: &Path) {
+        // Flushes the folder entry of a rename. Best effort: not every platform can open a folder,
+        // and the data itself is already flushed.
+        #[cfg(unix)]
+        if let Ok(d) = File::open(dir) {
+            let _ = d.sync_all();
+        }
+        #[cfg(not(unix))]
+        let _ = dir;
+    }
+
+    fn walk(dir: &Path, prefix: &str, out: &mut Listing) -> Result<(), FsError> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound && prefix.is_empty() => return Ok(()),
+            Err(e) => return Err(FsError::io("list", prefix, &e)),
+        };
+        let mut found = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| FsError::io("list", prefix, &e))?;
+            found.push(entry);
+        }
+        for entry in found {
+            let os_name = entry.file_name();
+            let Some(name) = os_name.to_str() else {
+                out.skipped.push(SkippedPath {
+                    path: format!("{prefix}{}", os_name.to_string_lossy()),
+                    reason: SkipReason::NotUtf8,
+                });
+                continue;
+            };
+            let rel = format!("{prefix}{name}");
+            if is_local(&rel) || is_temp_name(name) {
+                continue;
+            }
+            let kind = entry
+                .file_type()
+                .map_err(|e| FsError::io("list", &rel, &e))?;
+            if kind.is_symlink() {
+                out.skipped.push(SkippedPath {
+                    path: rel,
+                    reason: SkipReason::Symlink,
+                });
+            } else if kind.is_dir() {
+                Self::walk(&entry.path(), &format!("{rel}/"), out)?;
+            } else {
+                match VaultPath::new(&rel) {
+                    Ok(p) if p.as_str() == rel => out.files.push(p),
+                    Ok(_) => out.skipped.push(SkippedPath {
+                        path: rel,
+                        reason: SkipReason::NotNfc,
+                    }),
+                    Err(e) => out.skipped.push(SkippedPath {
+                        path: rel,
+                        reason: SkipReason::NotPortable(e),
+                    }),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Replace with an existing file: exchange where possible, else check and rename.
+    fn swap_replace(
+        &self,
+        path: &VaultPath,
+        target: &Path,
+        expected: &ContentHash,
+        data: &[u8],
+    ) -> Result<SwapOutcome, FsError> {
+        let dir = self.ensure_parent("write", path)?;
+        let temp = Self::write_temp(&dir, path, data)?;
+        let result = self.swap_replace_from(path, target, &temp, expected, data);
+        let _ = fs::remove_file(&temp); // already gone unless the swap left content in it
+        Self::sync_dir(&dir);
+        result
+    }
+
+    fn swap_replace_from(
+        &self,
+        path: &VaultPath,
+        target: &Path,
+        temp: &Path,
+        expected: &ContentHash,
+        data: &[u8],
+    ) -> Result<SwapOutcome, FsError> {
+        if self.atomic_exchange {
+            match platform::exchange(temp, target) {
+                Ok(()) => {
+                    let displaced = Self::read_abs(path, temp)?.unwrap_or_default();
+                    if ContentHash::of(&displaced) == *expected {
+                        return Ok(SwapOutcome::Swapped {
+                            replaced: Some(displaced),
+                        });
+                    }
+                    return Self::restore(path, target, temp, displaced, ContentHash::of(data));
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    return Ok(SwapOutcome::Mismatch {
+                        current: Self::read_abs(path, target)?,
+                        superseded: Vec::new(),
+                    });
+                }
+                Err(e) if !platform::is_unsupported(&e) => {
+                    return Err(FsError::io("write", path, &e));
+                }
+                Err(_) => {} // fall through to the portable way
+            }
+        }
+        // Check immediately before the rename; another program's write in between is replaced.
+        let current = Self::read_abs(path, target)?;
+        if current.as_deref().map(ContentHash::of).as_ref() != Some(expected) {
+            return Ok(SwapOutcome::Mismatch {
+                current,
+                superseded: Vec::new(),
+            });
+        }
+        fs::rename(temp, target).map_err(|e| FsError::io("write", path, &e))?;
+        Ok(SwapOutcome::Swapped { replaced: current })
+    }
+
+    /// After an exchange displaced content another program wrote (`keep`, now in `temp`), puts
+    /// the newest content written by others back and reports what it could not keep.
+    fn restore(
+        path: &VaultPath,
+        target: &Path,
+        temp: &Path,
+        mut keep: Vec<u8>,
+        mut expect_back: ContentHash,
+    ) -> Result<SwapOutcome, FsError> {
+        let mut superseded = Vec::new();
+        for _ in 0..MAX_RESTORE_ROUNDS {
+            platform::exchange(temp, target).map_err(|e| FsError::io("write", path, &e))?;
+            let got = Self::read_abs(path, temp)?.unwrap_or_default();
+            if ContentHash::of(&got) == expect_back {
+                return Ok(SwapOutcome::Mismatch {
+                    current: Some(keep),
+                    superseded,
+                });
+            }
+            // A newer write arrived meanwhile: it is the one to keep.
+            expect_back = ContentHash::of(&keep);
+            superseded.push(std::mem::replace(&mut keep, got));
+        }
+        let current = Self::read_abs(path, target)?;
+        if let Some(rest) = Self::read_abs(path, temp)? {
+            superseded.push(rest);
+        }
+        Ok(SwapOutcome::Mismatch {
+            current,
+            superseded,
+        })
+    }
+}
+
+/// How long after its last modification a file's stamp is trusted: a write within the
+/// filesystem's timestamp granularity of the stamp could keep the same size and time.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The status-change time and the file's identity ([`Stamp`]), where the platform has them.
+#[cfg(unix)]
+fn identity(meta: &fs::Metadata) -> (i128, (u64, u64)) {
+    use std::os::unix::fs::MetadataExt as _;
+    let changed = i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec());
+    (changed, (meta.dev(), meta.ino()))
+}
+
+/// No status-change time or file identity off Unix: the size and modification time alone.
+#[cfg(not(unix))]
+fn identity(_meta: &fs::Metadata) -> (i128, (u64, u64)) {
+    (0, (0, 0))
+}
+
+impl Fs for NativeFs {
+    fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>, FsError> {
+        self.refuse_symlink(path)?;
+        Self::read_abs(path, &self.absolute(path)).map_err(|e| self.clash(path, e))
+    }
+
+    fn exists(&self, path: &VaultPath) -> Result<bool, FsError> {
+        self.refuse_symlink(path)?;
+        match fs::metadata(self.absolute(path)) {
+            Ok(meta) => Ok(meta.is_file()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(FsError::io("stat", path, &e)),
+        }
+    }
+
+    fn len(&self, path: &VaultPath) -> Result<Option<u64>, FsError> {
+        self.refuse_symlink(path)?;
+        let stat = match fs::metadata(self.absolute(path)) {
+            Ok(meta) if meta.is_file() => return Ok(Some(meta.len())),
+            // A folder at `path` fails as a read of it does.
+            Ok(_) => std::io::Error::from(ErrorKind::IsADirectory),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => e,
+        };
+        Err(self.clash(path, FsError::io("stat", path, &stat)))
+    }
+
+    fn stamp(&self, path: &VaultPath) -> Result<Option<Stamp>, FsError> {
+        self.refuse_symlink(path)?;
+        let meta = match fs::metadata(self.absolute(path)) {
+            Ok(meta) if meta.is_file() => meta,
+            Ok(_) => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(FsError::io("stat", path, &e)),
+        };
+        let Ok(modified) = meta.modified() else {
+            return Ok(None);
+        };
+        let Ok(since_epoch) = modified.duration_since(std::time::UNIX_EPOCH) else {
+            return Ok(None);
+        };
+        let modified_nanos = i128::try_from(since_epoch.as_nanos()).unwrap_or(i128::MAX);
+        let (changed_nanos, file_id) = identity(&meta);
+        // Settled by the later of the two times: ctime moves on every change, also when a tool
+        // set the modification time back to the source's.
+        let latest = modified_nanos.max(changed_nanos);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i128::try_from(d.as_nanos()).unwrap_or(i128::MAX));
+        let settled = now - latest >= i128::try_from(SETTLED.as_nanos()).unwrap_or(i128::MAX);
+        Ok(settled.then_some(Stamp {
+            len: meta.len(),
+            modified_nanos,
+            changed_nanos,
+            file_id,
+        }))
+    }
+
+    fn read_from(&self, path: &VaultPath, offset: u64) -> Result<Option<Vec<u8>>, FsError> {
+        self.refuse_symlink(path)?;
+        let mut file = match File::open(self.absolute(path)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(FsError::io("read", path, &e)),
+        };
+        let mut out = Vec::new();
+        file.seek(SeekFrom::Start(offset))
+            .and_then(|_| file.read_to_end(&mut out))
+            .map_err(|e| FsError::io("read", path, &e))?;
+        Ok(Some(out))
+    }
+
+    fn write_atomic(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
+        self.refuse_symlink(path)?;
+        self.write_atomic_inner(path, data)
+            .map_err(|e| self.clash(path, e))
+    }
+
+    fn append(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
+        self.refuse_symlink(path)?;
+        self.append_inner(path, data)
+            .map_err(|e| self.clash(path, e))
+    }
+
+    fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError> {
+        self.refuse_symlink(from)?;
+        self.refuse_symlink(to)?;
+        self.rename_inner(from, to).map_err(|e| self.clash(to, e))
+    }
+
+    fn remove(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.refuse_symlink(path)?;
+        self.remove_inner(path)
+    }
+
+    fn list(&self) -> Result<Listing, FsError> {
+        let mut out = Listing::default();
+        Self::walk(&self.root, "", &mut out)?;
+        out.files.sort();
+        Ok(out)
+    }
+
+    fn swap(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        new: Option<&[u8]>,
+    ) -> Result<SwapOutcome, FsError> {
+        self.refuse_symlink(path)?;
+        self.swap_inner(path, expected, new)
+            .map_err(|e| self.clash(path, e))
+    }
+
+    fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError> {
+        let dir = self.root.join(LOCAL_DIR);
+        let lock_path = dir.join(LOCK_FILE);
+        let file = fs::create_dir_all(&dir)
+            .and_then(|()| {
+                OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&lock_path)
+            })
+            .map_err(|e| FsError::io("lock", LOCK_FILE, &e))?;
+        file.lock()
+            .map_err(|e| FsError::io("lock", LOCK_FILE, &e))?;
+        let result = f();
+        let _ = file.unlock(); // closing the file releases the lock as well
+        result
+    }
+}
+
+/// The trait's operations, before [`NativeFs::clash`] names their errors.
+impl NativeFs {
+    /// [`FsError::Symlink`] if any segment of `path` is a symbolic link (or, on Windows, a
+    /// junction), so that no read or write by path leaves the vault through one; symbolic links
+    /// are never followed, as the listing skips them (R-3.3.1). The vault's root folder itself
+    /// may be a link. Segments that do not exist yet end the check: a write creates real
+    /// folders.
+    fn refuse_symlink(&self, path: &VaultPath) -> Result<(), FsError> {
+        let mut abs = self.root.clone();
+        for segment in path.segments() {
+            abs.push(segment);
+            match fs::symlink_metadata(&abs) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(FsError::Symlink(path.clone()));
+                }
+                Ok(meta) if meta.is_dir() => {}
+                // A file, nothing there, or unreadable: the operation itself reports it.
+                Ok(_) | Err(_) => return Ok(()),
+            }
+        }
+        Ok(())
+    }
+
+    /// `e`, with a file/folder clash at `path` reported as one kind on every OS: `IsADirectory`
+    /// when a folder stands at `path`, `NotADirectory` when a file stands where one of its
+    /// folders should be. Windows reports these as `PermissionDenied` or `AlreadyExists`.
+    fn clash(&self, path: &VaultPath, e: FsError) -> FsError {
+        let FsError::Io {
+            op,
+            path: shown,
+            kind,
+            message,
+        } = e
+        else {
+            return e;
+        };
+        let kind = if matches!(kind, ErrorKind::NotADirectory | ErrorKind::IsADirectory) {
+            kind
+        } else {
+            self.clash_kind(path).unwrap_or(kind)
+        };
+        FsError::Io {
+            op,
+            path: shown,
+            kind,
+            message,
+        }
+    }
+
+    fn clash_kind(&self, path: &VaultPath) -> Option<ErrorKind> {
+        let abs = self.absolute(path);
+        if fs::metadata(&abs).is_ok_and(|m| m.is_dir()) {
+            return Some(ErrorKind::IsADirectory);
+        }
+        let mut dir = abs.parent();
+        while let Some(d) = dir.filter(|d| *d != self.root) {
+            if fs::metadata(d).is_ok_and(|m| m.is_file()) {
+                return Some(ErrorKind::NotADirectory);
+            }
+            dir = d.parent();
+        }
+        None
+    }
+
+    fn write_atomic_inner(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
+        let dir = self.ensure_parent("write", path)?;
+        let temp = Self::write_temp(&dir, path, data)?;
+        if let Err(e) = fs::rename(&temp, self.absolute(path)) {
+            let _ = fs::remove_file(&temp); // best effort: the rename already failed
+            return Err(FsError::io("write", path, &e));
+        }
+        Self::sync_dir(&dir);
+        Ok(())
+    }
+
+    fn append_inner(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
+        self.ensure_parent("append", path)?;
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.absolute(path))
+            .and_then(|mut file| {
+                file.write_all(data)?;
+                file.sync_data()
+            })
+            .map_err(|e| FsError::io("append", path, &e))
+    }
+
+    fn rename_inner(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError> {
+        let source = self.absolute(from);
+        if source.symlink_metadata().is_err() {
+            return Err(FsError::NotFound(from.clone()));
+        }
+        let dir = self.ensure_parent("rename", to)?;
+        if !self.rename_no_replace(to, &source, &self.absolute(to))? {
+            return Err(FsError::AlreadyExists(to.clone()));
+        }
+        Self::sync_dir(&dir);
+        Self::sync_dir(&self.parent_dir(from));
+        self.prune_empty(from);
+        Ok(())
+    }
+
+    fn remove_inner(&self, path: &VaultPath) -> Result<(), FsError> {
+        match fs::remove_file(self.absolute(path)) {
+            Ok(()) => {
+                self.prune_empty(path);
+                Ok(())
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Err(FsError::NotFound(path.clone())),
+            Err(e) => Err(FsError::io("remove", path, &e)),
+        }
+    }
+
+    fn swap_inner(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        new: Option<&[u8]>,
+    ) -> Result<SwapOutcome, FsError> {
+        let target = self.absolute(path);
+        let current = Self::read_abs(path, &target)?;
+        if current.as_deref().map(ContentHash::of).as_ref() != expected {
+            return Ok(SwapOutcome::Mismatch {
+                current,
+                superseded: Vec::new(),
+            });
+        }
+        match (expected, new) {
+            (Some(expected), Some(data)) => self.swap_replace(path, &target, expected, data),
+            (None, Some(data)) => {
+                let dir = self.ensure_parent("write", path)?;
+                let temp = Self::write_temp(&dir, path, data)?;
+                let created = self.rename_no_replace(path, &temp, &target);
+                let _ = fs::remove_file(&temp); // left behind only when the target existed
+                Self::sync_dir(&dir);
+                if created? {
+                    Ok(SwapOutcome::Swapped { replaced: None })
+                } else {
+                    Ok(SwapOutcome::Mismatch {
+                        current: Self::read_abs(path, &target)?,
+                        superseded: Vec::new(),
+                    })
+                }
+            }
+            (Some(expected), None) => self.swap_remove(path, &target, expected),
+            (None, None) => Ok(SwapOutcome::Swapped { replaced: None }),
+        }
+    }
+}
+
+impl NativeFs {
+    /// Removes a file only if it has the expected hash: it is first moved aside in one step, then
+    /// checked, and put back if it changed.
+    fn swap_remove(
+        &self,
+        path: &VaultPath,
+        target: &Path,
+        expected: &ContentHash,
+    ) -> Result<SwapOutcome, FsError> {
+        let dir = self.parent_dir(path);
+        let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let aside = dir.join(format!("{TEMP_MARKER}{}-{n}", std::process::id()));
+        match fs::rename(target, &aside) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Ok(SwapOutcome::Mismatch {
+                    current: Self::read_abs(path, target)?,
+                    superseded: Vec::new(),
+                });
+            }
+            Err(e) => return Err(FsError::io("remove", path, &e)),
+        }
+        let grabbed = Self::read_abs(path, &aside)?.unwrap_or_default();
+        if ContentHash::of(&grabbed) == *expected {
+            fs::remove_file(&aside).map_err(|e| FsError::io("remove", path, &e))?;
+            Self::sync_dir(&dir);
+            self.prune_empty(path);
+            return Ok(SwapOutcome::Swapped {
+                replaced: Some(grabbed),
+            });
+        }
+        if self.rename_no_replace(path, &aside, target)? {
+            Self::sync_dir(&dir);
+            return Ok(SwapOutcome::Mismatch {
+                current: Some(grabbed),
+                superseded: Vec::new(),
+            });
+        }
+        // Someone created the file again meanwhile: theirs is newer.
+        let _ = fs::remove_file(&aside); // its content is returned as superseded
+        Ok(SwapOutcome::Mismatch {
+            current: Self::read_abs(path, target)?,
+            superseded: vec![grabbed],
+        })
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+mod platform {
+    use std::io;
+    use std::path::Path;
+
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+    pub fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+        renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE).map_err(io::Error::from)
+    }
+
+    pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+        renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+    }
+
+    /// The file system or kernel does not offer the flag.
+    pub fn is_unsupported(e: &io::Error) -> bool {
+        matches!(
+            rustix::io::Errno::from_io_error(e),
+            Some(
+                rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP
+            )
+        )
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+mod platform {
+    use std::io;
+    use std::path::Path;
+
+    pub fn exchange(_: &Path, _: &Path) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    pub fn rename_no_replace(_: &Path, _: &Path) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    pub fn is_unsupported(e: &io::Error) -> bool {
+        e.kind() == io::ErrorKind::Unsupported
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+mod tests {
+    use super::*;
+
+    fn p(s: &str) -> VaultPath {
+        VaultPath::new(s).unwrap()
+    }
+
+    // R-3.3.1: Windows reports a clash as `PermissionDenied` or `AlreadyExists`; it is named
+    // `IsADirectory` or `NotADirectory` as on Unix, and other errors keep their kind.
+    #[test]
+    fn clashes_get_one_kind_whatever_the_os_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = NativeFs::new(dir.path());
+        fs.write_atomic(&p("a/b.md"), b"x").unwrap();
+        let reported = |kind: ErrorKind| FsError::io("write", "x", &std::io::Error::from(kind));
+        let kind_of = |e: FsError| match e {
+            FsError::Io { kind, .. } => kind,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            kind_of(fs.clash(&p("a"), reported(ErrorKind::PermissionDenied))),
+            ErrorKind::IsADirectory
+        );
+        assert_eq!(
+            kind_of(fs.clash(&p("a/b.md/c.md"), reported(ErrorKind::AlreadyExists))),
+            ErrorKind::NotADirectory
+        );
+        assert_eq!(
+            kind_of(fs.clash(&p("a/c.md"), reported(ErrorKind::PermissionDenied))),
+            ErrorKind::PermissionDenied
+        );
+        assert!(matches!(
+            fs.clash(&p("a"), FsError::NotFound(p("a"))),
+            FsError::NotFound(_)
+        ));
+    }
+
+    fn temp_files(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| is_temp_name(n))
+            .collect()
+    }
+
+    /// A fresh vault folder in each mode: plain and portable.
+    fn both_modes() -> [NativeFs; 2] {
+        [
+            NativeFs::new(tempfile::tempdir().unwrap().keep()),
+            NativeFs::portable(tempfile::tempdir().unwrap().keep()),
+        ]
+    }
+
+    /// Writes `content` at `a.md` behind the vault's back, as another program would; returns the
+    /// vault path and the file on disk.
+    fn written_outside(fs_impl: &NativeFs, content: &[u8]) -> (VaultPath, PathBuf) {
+        let path = p("a.md");
+        let target = fs_impl.absolute(&path);
+        fs::write(&target, content).unwrap();
+        (path, target)
+    }
+
+    /// The mismatch a swap reports when it finds `current` and superseded nothing.
+    fn mismatch(current: Option<&[u8]>) -> SwapOutcome {
+        SwapOutcome::Mismatch {
+            current: current.map(<[u8]>::to_vec),
+            superseded: Vec::new(),
+        }
+    }
+
+    /// The exchange displaced content another program wrote after the check: it is put back
+    /// and the swap reports a mismatch (R-3.3.7).
+    #[test]
+    fn r_3_3_7_exchange_puts_outside_content_back() {
+        // R-3.3.7
+        for fs_impl in both_modes() {
+            let (path, target) = written_outside(&fs_impl, b"theirs");
+            let dir = fs_impl.parent_dir(&path);
+            let temp = NativeFs::write_temp(&dir, &path, b"ours").unwrap();
+            // The caller checked "base", but "theirs" arrived before the exchange.
+            let expected = ContentHash::of(b"base");
+            let out = fs_impl
+                .swap_replace_from(&path, &target, &temp, &expected, b"ours")
+                .unwrap();
+            let _ = fs::remove_file(&temp);
+            assert_eq!(out, mismatch(Some(b"theirs")));
+            assert_eq!(fs::read(&target).unwrap(), b"theirs");
+            assert_eq!(temp_files(&dir), Vec::<String>::new());
+            fs::remove_dir_all(fs_impl.root()).unwrap();
+        }
+    }
+
+    /// A delete whose file changed after the check moves it back (R-3.3.7).
+    #[test]
+    fn r_3_3_7_remove_puts_changed_file_back() {
+        // R-3.3.7
+        for fs_impl in both_modes() {
+            let (path, target) = written_outside(&fs_impl, b"theirs");
+            let out = fs_impl
+                .swap_remove(&path, &target, &ContentHash::of(b"base"))
+                .unwrap();
+            assert_eq!(out, mismatch(Some(b"theirs")));
+            assert_eq!(fs::read(&target).unwrap(), b"theirs");
+            // The file vanished before the move: a mismatch with nothing there.
+            fs::remove_file(&target).unwrap();
+            let out = fs_impl
+                .swap_remove(&path, &target, &ContentHash::of(b"theirs"))
+                .unwrap();
+            assert_eq!(out, mismatch(None));
+            assert_eq!(temp_files(fs_impl.root()), Vec::<String>::new());
+            fs::remove_dir_all(fs_impl.root()).unwrap();
+        }
+    }
+
+    /// The target vanished between the check and the exchange (R-3.3.7).
+    #[test]
+    fn r_3_3_7_exchange_with_vanished_target() {
+        // R-3.3.7
+        let fs_impl = NativeFs::new(tempfile::tempdir().unwrap().keep());
+        let path = p("a.md");
+        let target = fs_impl.absolute(&path);
+        let dir = fs_impl.parent_dir(&path);
+        let temp = NativeFs::write_temp(&dir, &path, b"ours").unwrap();
+        let out = fs_impl
+            .swap_replace_from(&path, &target, &temp, &ContentHash::of(b"base"), b"ours")
+            .unwrap();
+        let _ = fs::remove_file(&temp);
+        assert_eq!(out, mismatch(None));
+        fs::remove_dir_all(fs_impl.root()).unwrap();
+    }
+
+    /// The exchange works on the file systems the tests use (overlay /tmp, the workspace).
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn r_3_3_7_platform_exchange_swaps() {
+        // R-3.3.7
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        platform::exchange(&a, &b).unwrap();
+        assert_eq!(fs::read(&a).unwrap(), b"b");
+        assert_eq!(fs::read(&b).unwrap(), b"a");
+        platform::rename_no_replace(&a, &dir.path().join("c")).unwrap();
+        let exists = platform::rename_no_replace(&b, &dir.path().join("c")).unwrap_err();
+        assert_eq!(exists.kind(), ErrorKind::AlreadyExists);
+        assert!(!platform::is_unsupported(&exists));
+        assert!(platform::is_unsupported(
+            &std::io::Error::from_raw_os_error(rustix::io::Errno::INVAL.raw_os_error())
+        ));
+    }
+
+    #[test]
+    fn r_3_3_2_create_when_target_appeared() {
+        // R-3.3.2
+        for fs_impl in both_modes() {
+            let (path, target) = written_outside(&fs_impl, b"there");
+            let temp = NativeFs::write_temp(fs_impl.root(), &path, b"x").unwrap();
+            assert!(!fs_impl.rename_no_replace(&path, &temp, &target).unwrap());
+            fs::remove_file(&temp).unwrap();
+            assert_eq!(fs::read(&target).unwrap(), b"there");
+            fs::remove_dir_all(fs_impl.root()).unwrap();
+        }
+    }
+}

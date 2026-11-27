@@ -1,0 +1,142 @@
+// The app's places, addressed by the URL hash (`#/today`), which works the same in the Tauri
+// shells and in a static web build. Paths inside a vault are carried percent-encoded per segment.
+
+/** The sidebar's places (06-ux "Information architecture"); Capture is an action. */
+export const SECTIONS = ["inbox", "today", "upcoming", "views", "projects", "notes", "changes"] as const;
+export type Section = (typeof SECTIONS)[number];
+
+/** Pages reached from elsewhere: the conflicts list (from the indicator) and settings. */
+export const PAGES = ["conflicts", "settings"] as const;
+export type Page = (typeof PAGES)[number];
+
+/**
+ * A route to something inside a vault carries the vault (`?vault=<id>`) when it was opened from a
+ * list that spans vaults, so a note of the second open vault never opens in the first one. Without
+ * it, the route means the vault new things go to (the first open one).
+ */
+export type Route =
+  | { readonly section: "inbox" | "today" | "upcoming" | "changes" | Page }
+  | { readonly section: "views"; readonly path?: string; readonly vault?: string }
+  /** A note, optionally scrolled to a 1-based line (task `o`, 06). */
+  | { readonly section: "notes"; readonly path?: string; readonly line?: number; readonly vault?: string }
+  | { readonly section: "projects"; readonly key?: string; readonly tab?: "tasks" | "notes"; readonly vault?: string };
+
+/** Where the app opens. */
+export const DEFAULT_ROUTE: Route = { section: "today" };
+
+const ALL: readonly string[] = [...SECTIONS, ...PAGES];
+
+function isKnown(value: string): value is Section | Page {
+  return ALL.includes(value);
+}
+
+function encodePath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+function parseQuery(query: string): Map<string, string> {
+  return new Map(
+    query
+      .split("&")
+      .filter((pair) => pair !== "")
+      .map((pair) => {
+        const [k = "", v = ""] = pair.split("=");
+        return [k, v];
+      }),
+  );
+}
+
+/** The `vault` parameter, decoded; undefined when absent, null when malformed. */
+function vaultParam(params: Map<string, string>): string | undefined | null {
+  const raw = params.get("vault");
+  if (raw === undefined) return undefined;
+  try {
+    const vault = decodeURIComponent(raw);
+    return vault === "" ? null : vault;
+  } catch {
+    return null;
+  }
+}
+
+/** Parses `#/notes/projects/Website.md?line=3` into a route; null for anything that isn't one. */
+export function parseHash(hash: string): Route | null {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!raw.startsWith("/")) return null;
+  const [pathPart = "", query = ""] = raw.slice(1).split("?");
+  const params = parseQuery(query);
+  const [head = "", ...rest] = pathPart.split("/");
+  if (!isKnown(head)) return null;
+  let tail: string;
+  try {
+    tail = rest.map(decodeURIComponent).join("/");
+  } catch {
+    return null; // malformed percent-encoding
+  }
+  const vault = vaultParam(params);
+  if (vault === null) return null;
+  // The parameters other than `vault`.
+  const others = params.size - (vault === undefined ? 0 : 1);
+  const inVault = vault === undefined ? {} : { vault };
+  switch (head) {
+    case "inbox":
+    case "today":
+    case "upcoming":
+    case "changes":
+    case "conflicts":
+    case "settings":
+      return rest.length === 0 && params.size === 0 ? { section: head } : null;
+    case "views":
+      if (others > 0) return null;
+      if (rest.length === 0) return vault === undefined ? { section: head } : null;
+      return tail === "" ? null : { section: head, path: tail, ...inVault };
+    case "notes": {
+      if (rest.length === 0) return params.size === 0 ? { section: head } : null;
+      if (tail === "") return null;
+      const line = params.get("line");
+      if (line === undefined) return others === 0 ? { section: head, path: tail, ...inVault } : null;
+      if (others !== 1 || !/^[1-9][0-9]{0,8}$/.test(line)) return null;
+      return { section: head, path: tail, line: Number(line), ...inVault };
+    }
+    case "projects": {
+      if (rest.length === 0) return params.size === 0 ? { section: head } : null;
+      if (rest.length !== 1 || tail === "") return null;
+      const tab = params.get("tab");
+      if (tab === undefined) return others === 0 ? { section: head, key: tail, ...inVault } : null;
+      if (others !== 1 || (tab !== "tasks" && tab !== "notes")) return null;
+      return { section: head, key: tail, tab, ...inVault };
+    }
+  }
+}
+
+/** `?a=1&b=2` from the parameters that are set, or "" when none is. */
+function queryOf(params: readonly (readonly [string, string | undefined])[]): string {
+  const set = params.filter((p): p is readonly [string, string] => p[1] !== undefined);
+  return set.length === 0 ? "" : `?${set.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&")}`;
+}
+
+export function formatHash(route: Route): string {
+  const base = `#/${route.section}`;
+  switch (route.section) {
+    case "views":
+      return route.path === undefined ? base : `${base}/${encodePath(route.path)}${queryOf([["vault", route.vault]])}`;
+    case "notes":
+      if (route.path === undefined) return base;
+      return `${base}/${encodePath(route.path)}${queryOf([
+        ["line", route.line === undefined ? undefined : String(route.line)],
+        ["vault", route.vault],
+      ])}`;
+    case "projects":
+      if (route.key === undefined) return base;
+      return `${base}/${encodeURIComponent(route.key)}${queryOf([
+        ["tab", route.tab],
+        ["vault", route.vault],
+      ])}`;
+    case "inbox":
+    case "today":
+    case "upcoming":
+    case "changes":
+    case "conflicts":
+    case "settings":
+      return base;
+  }
+}

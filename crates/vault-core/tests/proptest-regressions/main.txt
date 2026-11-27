@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 71964a17ebfc9365b780b5abc5211e377bbc015c757919c811cf116f187d51e7 # shrinks to keys = 1, tasks = 0, deleted = [true, false, false, false, false, false, false, false, false], edited = [false, false, false, false, false, false, false, false, false], inserted = [false, true, false, false, false, false, false, false, false], local_deletes = false
+cc ee2e84aa54195b36a5a4da89786b8c71a1619ee2ae598b0f44ee6b4b984ee0d2 # shrinks to seed = 4010528789848906663, ls = 757534504113960572, rs = 8584984775215138395, la = 9038711096944199241, ra = 7657638419141803419
+cc ed81237720bb2f4e4a10fb072a70849dcb88eea32347ab431030c0a726d03cd2 # shrinks to seed = 8937764520997452330, ls = 3614840609717444781, rs = 2845115805614741950, mix = 7789701400727368521, dt = 0, boms = 1
+cc 48cc535aff5a6a9202199dfe62ea2895142b20bed330f61317456e330634d137 # shrinks to seed = 5746100750419540375, pick = Index(16602069666338596455)
+cc 29aece7af51c596f0680bc24ff1e5fd7f282d900bb09f2d0db251a8a5f6db196 # shrinks to seed = 2528094987559712639, ls = 0, rs = 11965186671219862533, mix = 1535398458096256292, dt = 0, boms = 2
+cc 441311e9035e638af61fbec6fd974e14b01e3023dd7e953da3e02f406ffe4579 # shrinks to seed = 1278098468361953717, ls = 4475945727876768025, rs = 15490480250997315560, mix = 314668293318604513, dt = 0, boms = 2

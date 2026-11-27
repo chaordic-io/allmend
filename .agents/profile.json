@@ -1,0 +1,50 @@
+{
+  "_comment": "The project profile: what kind of product this is. discipline lenses turns it into the review lenses (show / apply / check). Fill it from the bootstrap questions; allowed values are listed in discipline lenses. Re-run `discipline lenses apply` whenever it changes. 'specRules' is null, or switches on the gate check that every business rule in the spec is pinned by a test (see discipline spec-rules). 'ai' lists how the product uses models (rag, assistive, agentic; [] for none); with any mode, 'aiEvals' says where prompts and their eval sets live (see discipline ai-evals). 'decisionsElsewhere' lists folders of decisions recorded before discipline was adopted (e.g. [\"docs/adr\"]), which stay where they are and are searched too. 'overrides' turns a lens on or off by hand, with the reason. 'customLenses' adds the project's own lenses, {name: {checklist, why, secondOpinion?}}: create one with `discipline lenses new`.",
+  "product": "A markdown-native task manager and linked notebook (Todoist-style tasks plus Obsidian-style notes over plain markdown files) for individuals and teams, on web, iOS, Android and desktop (Linux, macOS, Windows), offline-first, which agents can use through the files directly or through MCP; self-hosted or SaaS",
+  "kinds": [
+    "web-app",
+    "mobile-app",
+    "desktop-app",
+    "backend-service",
+    "cli"
+  ],
+  "languages": [
+    "en-US",
+    "en-GB",
+    "de-DE",
+    "de-CH",
+    "fr",
+    "it",
+    "es",
+    "nl",
+    "sv",
+    "da",
+    "nb",
+    "fi"
+  ],
+  "interfaces": [
+    "frontend-backend",
+    "mobile-backend",
+    "public-api"
+  ],
+  "performance": "normal",
+  "data": "Personal data and the free-form content users write (notes and tasks can hold anything, including sensitive data) of several tenants in the SaaS; account data (emails, identities), device and agent tokens",
+  "specRules": {
+    "tests": [
+      "crates/**/*.rs",
+      "app/src/**/*.test.ts",
+      "app/src/**/*.test.tsx",
+      "app/src/**/*.e2e.ts",
+      "crates/vault-wasm/js/test/**/*.ts",
+      "app/src-tauri/**/*.rs"
+    ]
+  },
+  "ai": [],
+  "aiEvals": null,
+  "decisionsElsewhere": [],
+  "customLenses": {},
+  "overrides": {
+    "add": {},
+    "remove": {}
+  }
+}

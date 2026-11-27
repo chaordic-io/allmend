@@ -1,0 +1,121 @@
+//! The cases, each run once per backend.
+
+mod accounts;
+mod agent_tokens;
+mod health;
+mod isolation;
+mod mcp;
+mod mcp_http;
+mod members;
+mod oauth;
+mod process;
+mod sync;
+mod telemetry;
+mod vaults;
+
+use crate::CaseFn;
+
+macro_rules! cases {
+    ($($path:path),* $(,)?) => {
+        vec![$((stringify!($path).replace(' ', ""), (|ctx| Box::pin($path(ctx))) as CaseFn)),*]
+    };
+}
+
+pub fn all() -> Vec<(String, CaseFn)> {
+    cases![
+        accounts::first_user_signs_up_then_signup_is_closed,
+        accounts::open_signup_normalises_and_keeps_emails_unique,
+        accounts::concurrent_first_signups_have_one_winner,
+        accounts::login_issues_a_hashed_device_token,
+        accounts::wrong_email_and_wrong_password_look_the_same,
+        accounts::logout_and_device_revocation,
+        accounts::authentication_errors_are_problems_with_trace_ids,
+        accounts::bodies_routes_and_methods_are_checked,
+        accounts::login_and_signup_are_rate_limited,
+        accounts::token_creation_is_rate_limited,
+        vaults::create_list_rename_delete,
+        vaults::deleted_vaults_disappear_for_everyone,
+        members::invite_and_accept,
+        members::invite_rules,
+        members::invites_expire,
+        members::handles_are_unique_per_vault,
+        members::roles_and_the_last_owner,
+        members::the_last_owner_survives_concurrent_demotions,
+        members::the_account_owner_stays_until_a_transfer,
+        members::a_demoted_or_removed_owners_invites_are_revoked,
+        agent_tokens::create_list_and_revoke,
+        agent_tokens::editors_manage_only_their_own_tokens,
+        agent_tokens::scope_and_creator_role_bound_an_agent,
+        agent_tokens::names_and_scopes_are_validated,
+        isolation::no_vault_endpoint_reaches_another_vault,
+        isolation::ids_from_another_vault_never_match,
+        isolation::repository_calls_are_scoped_by_the_grant,
+        isolation::repository_refuses_wrong_and_stale_grants,
+        isolation::revoking_a_demoted_owner_s_invites_stays_in_its_vault,
+        health::probes,
+        health::migrations_are_idempotent,
+        process::the_binary_migrates_serves_and_stops_gracefully,
+        process::the_binary_refuses_an_unusable_store,
+        process::the_health_check_command_asks_the_server,
+        telemetry::requests_are_traced_and_measured,
+        telemetry::gc_passes_are_traced_and_measured,
+        sync::push_and_pull,
+        sync::agent_tokens_sync_with_their_role,
+        sync::sync_permissions,
+        sync::blob_uploads_are_checked,
+        sync::conflicting_pushes_are_refused_with_their_paths,
+        sync::created_paths_follow_the_format_rules,
+        sync::replicas_push_concurrently_without_gaps,
+        sync::a_failing_store_leaves_nothing_half_done,
+        sync::sync_never_crosses_vaults,
+        sync::events_announce_new_revisions,
+        sync::event_streams_end_once_access_is_lost,
+        sync::an_event_stream_ends_when_its_recheck_fails,
+        sync::event_streams_end_on_shutdown,
+        sync::snapshots_and_verify,
+        sync::a_failed_snapshot_does_not_fail_the_push,
+        sync::gc_keeps_what_history_needs,
+        sync::a_gc_pass_during_a_store_outage_logs_once,
+        sync::a_gc_pass_goes_on_past_one_failing_vault,
+        sync::retried_pushes_are_committed_once,
+        sync::events_reach_other_replicas,
+        sync::malformed_requests_are_problems,
+        sync::a_stale_cache_never_refuses_a_path,
+        sync::a_retry_older_than_the_snapshot_is_recognised_cold,
+        sync::a_cold_push_reads_only_the_log_after_the_snapshot,
+        sync::a_relay_that_lost_its_connection_says_resync,
+        oauth::oauth_metadata,
+        oauth::oauth_registration,
+        oauth::a_code_replayed_during_its_exchange_issues_no_token,
+        oauth::oauth_authorization_code_flow,
+        oauth::oauth_refresh_rotation_and_expiry,
+        oauth::oauth_any_replaced_refresh_token_revokes_the_grant,
+        oauth::oauth_token_names_take_the_next_free_suffix,
+        oauth::oauth_rate_limits_use_the_oauth_error_shape,
+        oauth::oauth_limits_are_apart_from_login_and_token_create,
+        oauth::oauth_authorization_errors,
+        oauth::oauth_consent_refuses_forged_vaults,
+        oauth::oauth_rows_that_no_longer_matter_are_pruned,
+        oauth::concurrent_reuse_leaves_no_working_token,
+        oauth::oauth_token_errors,
+        oauth::a_double_submitted_consent_is_taken_once,
+        mcp::sessions_read_and_write_through_the_store,
+        mcp::store_fs_follows_the_fs_contract,
+        mcp::sessions_respect_scope_role_and_revocation,
+        mcp::mcp_callers_are_agent_tokens,
+        mcp::idle_sessions_and_mirrors_are_evicted,
+        mcp::a_call_opens_only_the_vault_it_uses,
+        oauth::cors_is_limited_to_configured_origins,
+        mcp_http::every_tool_works_over_http,
+        mcp_http::viewer_tokens_get_read_only_tools,
+        mcp_http::mcp_never_crosses_vaults,
+        mcp_http::mcp_requires_a_bearer,
+        mcp_http::mcp_refuses_a_disallowed_origin_for_its_origin,
+        mcp_http::mcp_answers_a_database_outage_with_503,
+        mcp_http::mcp_store_failures_carry_the_request_s_trace_id,
+        mcp_http::mcp_list_vaults_store_failures_are_logged_once,
+        mcp_http::mcp_list_vaults_reports_an_unreadable_or_missing_config,
+        mcp_http::mcp_session_database_failures_are_logged_once,
+        mcp_http::a_committed_write_succeeds_when_the_refresh_after_it_fails,
+    ]
+}

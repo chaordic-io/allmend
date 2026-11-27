@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e9b8624a1ac1557b238e1942b40f896013f6205cd92c36de241f1802951fdb58 # shrinks to base = "- [x] @x", local = "- [ ] @p(2) a", remote = "- [ ] @p(1) b"
+cc 2144678851183ac99a7c3c5979485df2e591778f27be9a6207cbc6de784f31d0 # shrinks to base = "- [x]", local = "- [-] @p(1)", remote = "- [-] @p(1) a @p(1)"
+cc 0eff6a2872f76aee951f481764512abea6ac84765431cbf2cf12a502a056e3e3 # shrinks to base = "- [ ] ` [[ `", local = "- [ ] @p(2) ` @p(1) [[ `", remote = "- [x] ` @p(1) [["

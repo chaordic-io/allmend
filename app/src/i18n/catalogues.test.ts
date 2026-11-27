@@ -1,0 +1,82 @@
+// R-3.6.6: the catalogues are complete and valid in all twelve locales.
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
+import { describe, expect, it } from "vitest";
+import { LOCALES, SOURCE_LOCALE } from "./locales";
+
+const dir = join(import.meta.dirname, "locales");
+const read = (locale: string): Record<string, string> =>
+  JSON.parse(readFileSync(join(dir, `${locale}.json`), "utf8")) as Record<string, string>;
+const source = read(SOURCE_LOCALE);
+const keys = Object.keys(source).sort();
+
+/** The arguments a message uses, with their types: a translation must use the same ones. */
+function argumentsOf(elements: readonly MessageFormatElement[], into = new Set<string>()): Set<string> {
+  for (const element of elements) {
+    if (element.type === TYPE.literal || element.type === TYPE.pound) continue;
+    if (element.type === TYPE.tag) {
+      argumentsOf(element.children, into);
+      continue;
+    }
+    into.add(`${element.value}:${String(element.type)}`);
+    if (element.type === TYPE.plural || element.type === TYPE.select) {
+      for (const option of Object.values(element.options)) argumentsOf(option.value, into);
+    }
+  }
+  return into;
+}
+
+function productionSources(root: string): string[] {
+  return readdirSync(root, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => !relative(root, path).startsWith("test"));
+}
+
+describe("R-3.6.6: message catalogues", () => {
+  it("has exactly one catalogue per launch locale", () => {
+    const files = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, "")).sort();
+    expect(files).toEqual([...LOCALES].sort());
+  });
+
+  it.each(LOCALES)("%s has every key of the source catalogue and no others", (locale) => {
+    expect(Object.keys(read(locale)).sort()).toEqual(keys);
+  });
+
+  it.each(LOCALES)("%s: every message is valid ICU with the source's arguments", (locale) => {
+    const catalogue = read(locale);
+    for (const key of keys) {
+      const message = catalogue[key] ?? "";
+      expect(message.trim(), `${locale} ${key} is empty`).not.toBe("");
+      const parsed = parse(message, { requiresOtherClause: true });
+      expect(argumentsOf(parsed), `${locale} ${key}`).toEqual(argumentsOf(parse(source[key] ?? "")));
+    }
+  });
+
+  it("de-CH never uses ß", () => {
+    for (const [key, message] of Object.entries(read("de-CH"))) expect(message, key).not.toContain("ß");
+  });
+
+  it("every translation is written for its market, not left in English", () => {
+    for (const locale of LOCALES.filter((l) => !l.startsWith("en-"))) {
+      const catalogue = read(locale);
+      const same = keys.filter((key) => catalogue[key] === source[key]);
+      // Words that are the same in the language (Offline, System, Ctrl, Notes, Dutch "Conflict in
+      // {note}") are fine; whole sentences are not. Arguments aren't words.
+      // A plural or select argument nests braces: it is stripped from the inside out, whole.
+      const strip = (message: string): string => {
+        const next = message.replace(/\{[^{}]*\}/g, "");
+        return next === message ? message : strip(next);
+      };
+      const words = (message: string) => strip(message).split(/\s+/).filter((w) => w !== "").length;
+      for (const key of same) expect(words(source[key] ?? ""), `${locale} ${key} is still English`).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it("every key is used by the app (a key the catalogue lacks fails the type check)", () => {
+    const code = productionSources(join(import.meta.dirname, "..")).map((path) => readFileSync(path, "utf8")).join("\n");
+    const unused = keys.filter((key) => !code.includes(`"${key}"`));
+    expect(unused).toEqual([]);
+  });
+});

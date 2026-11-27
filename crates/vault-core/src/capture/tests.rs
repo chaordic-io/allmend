@@ -1,0 +1,1156 @@
+//! Tests for quick capture. Each test names the `docs/SPEC.md` 3.7 rules it pins.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+
+use jiff::civil::{DateTime, Weekday, date};
+use proptest::prelude::*;
+
+use super::*;
+
+/// Wednesday 25 November 2026, 10:00.
+fn now() -> DateTime {
+    date(2026, 11, 25).at(10, 0, 0, 0)
+}
+
+fn ctx(grammar: Grammar) -> CaptureContext {
+    CaptureContext::new(now(), Weekday::Monday, grammar)
+}
+
+fn gb(input: &str) -> Capture {
+    parse(input, &ctx(Grammar::en_gb()))
+}
+
+fn us(input: &str) -> Capture {
+    parse(input, &ctx(Grammar::en_us()))
+}
+
+/// The fields of a capture as `key=value` pairs, for compact table expectations.
+fn fields(c: &Capture) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut one = |k: &str, v: &Option<String>| {
+        if let Some(v) = v {
+            out.push(format!("{k}={v}"));
+        }
+    };
+    one("due", &c.due);
+    one("start", &c.start);
+    one("every", &c.every);
+    one("p", &c.p);
+    one("target", &c.target);
+    one("project", &c.project.as_ref().map(|p| p.name.clone()));
+    out.extend(c.remind.iter().map(|v| format!("remind={v}")));
+    out.extend(c.assign.iter().map(|v| format!("assign={v}")));
+    out
+}
+
+/// Runs a table of `(input, title, fields)` against both English grammars.
+fn table(rows: &[(&str, &str, &[&str])]) {
+    for grammar in [Grammar::en_gb(), Grammar::en_us()] {
+        let ctx = ctx(grammar);
+        for (input, title, want) in rows {
+            let c = parse(input, &ctx);
+            assert_eq!(c.title, *title, "title of {input:?}");
+            assert_eq!(fields(&c), *want, "fields of {input:?}");
+        }
+    }
+}
+
+// R-3.7.1 R-3.7.3
+#[test]
+fn relative_days_and_weekdays() {
+    table(&[
+        ("Call Bob today", "Call Bob", &["due=2026-11-25"]),
+        ("Call Bob tonight", "Call Bob", &["due=2026-11-25T19:00"]),
+        ("Call Bob tomorrow", "Call Bob", &["due=2026-11-26"]),
+        ("Call Bob TOMORROW", "Call Bob", &["due=2026-11-26"]),
+        ("Call Bob friday", "Call Bob", &["due=2026-11-27"]),
+        ("Call Bob fri", "Call Bob", &["due=2026-11-27"]),
+        ("Call Bob monday", "Call Bob", &["due=2026-11-30"]),
+        // Today is a Wednesday: the next instance is next week's.
+        ("Call Bob wednesday", "Call Bob", &["due=2026-12-02"]),
+        ("Call Bob on friday", "Call Bob", &["due=2026-11-27"]),
+        ("Pay rent by friday", "Pay rent", &["due=2026-11-27"]),
+        ("Report due friday", "Report", &["due=2026-11-27"]),
+        ("Call Bob next friday", "Call Bob", &["due=2026-12-04"]),
+        ("Call Bob next monday", "Call Bob", &["due=2026-11-30"]),
+        ("Call Bob next wednesday", "Call Bob", &["due=2026-12-02"]),
+        ("Plan next week", "Plan", &["due=2026-11-30"]),
+        ("Call Bob in 3 days", "Call Bob", &["due=2026-11-28"]),
+        ("Call Bob in 0 days", "Call Bob", &["due=2026-11-25"]),
+        ("Call Bob in 2 weeks", "Call Bob", &["due=2026-12-09"]),
+        ("Call Bob in two weeks", "Call Bob", &["due=2026-12-09"]),
+        ("Call Bob in a month", "Call Bob", &["due=2026-12-25"]),
+        ("Call Bob in 1 year", "Call Bob", &["due=2027-11-25"]),
+    ]);
+}
+
+// R-3.7.3
+#[test]
+fn next_week_follows_the_week_start() {
+    let c = CaptureContext::new(now(), Weekday::Sunday, Grammar::en_gb());
+    let due = |s: &str| parse(s, &c).due;
+    assert_eq!(due("next week").as_deref(), Some("2026-11-29"));
+    assert_eq!(due("next sunday").as_deref(), Some("2026-11-29"));
+    assert_eq!(due("next monday").as_deref(), Some("2026-11-30"));
+    assert_eq!(due("next saturday").as_deref(), Some("2026-12-05"));
+}
+
+// R-3.7.3
+#[test]
+fn month_arithmetic_clamps_to_the_end_of_the_month() {
+    let c = CaptureContext::new(
+        date(2027, 1, 31).at(8, 0, 0, 0),
+        Weekday::Monday,
+        Grammar::en_gb(),
+    );
+    assert_eq!(parse("in 1 month", &c).due.as_deref(), Some("2027-02-28"));
+}
+
+// R-3.7.4
+#[test]
+fn absolute_dates() {
+    table(&[
+        ("Ship 28 nov", "Ship", &["due=2026-11-28"]),
+        ("Ship nov 28", "Ship", &["due=2026-11-28"]),
+        ("Ship 28th november", "Ship", &["due=2026-11-28"]),
+        ("Ship november 28th", "Ship", &["due=2026-11-28"]),
+        ("Ship 28 november 2026", "Ship", &["due=2026-11-28"]),
+        ("Ship november 28, 2026", "Ship", &["due=2026-11-28"]),
+        ("Ship 2026-11-28", "Ship", &["due=2026-11-28"]),
+        ("Ship 2026-11-28T15:00", "Ship", &["due=2026-11-28T15:00"]),
+        ("Ship on 28 nov", "Ship", &["due=2026-11-28"]),
+        // Without a year: the next occurrence on or after today.
+        ("Ship 25 nov", "Ship", &["due=2026-11-25"]),
+        ("Ship 24 nov", "Ship", &["due=2027-11-24"]),
+        ("Ship 1 jan", "Ship", &["due=2027-01-01"]),
+        ("Ship 29 feb", "Ship", &["due=2028-02-29"]),
+        // A year that is given is kept, even in the past.
+        ("Ship 1 jan 2020", "Ship", &["due=2020-01-01"]),
+        // Invalid dates are text.
+        ("Ship 31 feb", "Ship 31 feb", &[]),
+        ("Ship 2026-02-30", "Ship 2026-02-30", &[]),
+        ("Ship 2026-11-28T25:00", "Ship 2026-11-28T25:00", &[]),
+        ("Ship 3/4/20266", "Ship 3/4/20266", &[]),
+    ]);
+}
+
+// R-3.7.4 R-3.7.12
+#[test]
+fn numeric_dates_follow_the_grammar_order() {
+    assert_eq!(gb("Ship 28/11").due.as_deref(), Some("2026-11-28"));
+    assert_eq!(us("Ship 11/28").due.as_deref(), Some("2026-11-28"));
+    assert_eq!(gb("Ship 11/28").due, None);
+    assert_eq!(us("Ship 28/11").due, None);
+    assert_eq!(gb("Ship 03/12").due.as_deref(), Some("2026-12-03"));
+    assert_eq!(us("Ship 03/12").due.as_deref(), Some("2027-03-12"));
+    assert_eq!(gb("Ship 3/4/2027").due.as_deref(), Some("2027-04-03"));
+    assert_eq!(us("Ship 3/4/2027").due.as_deref(), Some("2027-03-04"));
+    // One-digit parts without a year look like fractions: text.
+    assert_eq!(gb("Add 1/2 cup").due, None);
+    assert_eq!(us("Add 1/2 cup").title, "Add 1/2 cup");
+}
+
+// R-3.7.12
+#[test]
+fn grammars_differ_only_by_data() {
+    let mut us_like = Grammar::en_gb();
+    us_like.numeric_date_order = NumericDateOrder::MonthDay;
+    assert_eq!(us_like, Grammar::en_us());
+    assert_eq!(Grammar::for_locale("en-GB"), Some(Grammar::en_gb()));
+    assert_eq!(Grammar::for_locale("en_us"), Some(Grammar::en_us()));
+    assert_eq!(Grammar::for_locale("de-DE"), None);
+}
+
+// R-3.7.5
+#[test]
+fn times() {
+    table(&[
+        ("Call tomorrow 3pm", "Call", &["due=2026-11-26T15:00"]),
+        ("Call tomorrow 3 pm", "Call", &["due=2026-11-26T15:00"]),
+        ("Call tomorrow at 3:30pm", "Call", &["due=2026-11-26T15:30"]),
+        ("Call 3pm tomorrow", "Call", &["due=2026-11-26T15:00"]),
+        ("Call at 3 pm on friday", "Call", &["due=2026-11-27T15:00"]),
+        ("Call tomorrow 15:00", "Call", &["due=2026-11-26T15:00"]),
+        ("Call tomorrow 09:05", "Call", &["due=2026-11-26T09:05"]),
+        ("Lunch tomorrow at noon", "Lunch", &["due=2026-11-26T12:00"]),
+        ("Lunch friday midday", "Lunch", &["due=2026-11-27T12:00"]),
+        ("Call 12am tomorrow", "Call", &["due=2026-11-26T00:00"]),
+        ("Call tomorrow 12pm", "Call", &["due=2026-11-26T12:00"]),
+        ("Call tonight 9pm", "Call", &["due=2026-11-25T21:00"]),
+        // A time alone: today, or tomorrow once it has passed (now is 10:00).
+        ("Call at 3pm", "Call", &["due=2026-11-25T15:00"]),
+        ("Call 10am", "Call", &["due=2026-11-25T10:00"]),
+        ("Call 9am", "Call", &["due=2026-11-26T09:00"]),
+        // A time elsewhere joins a due date that has none.
+        (
+            "Call tomorrow about it 3pm",
+            "Call about it",
+            &["due=2026-11-26T15:00"],
+        ),
+        ("Call tomorrow, 3pm", "Call,", &["due=2026-11-26T15:00"]),
+        // A due date with a time keeps it; the second time is text.
+        (
+            "Call tomorrow 3pm or 4pm",
+            "Call or 4pm",
+            &["due=2026-11-26T15:00"],
+        ),
+        // With a recurrence and no date, a time is text (no first occurrence is invented).
+        ("Stand-up every day 9am", "Stand-up 9am", &["every=day"]),
+        // Not times: a one-digit hour with minutes, scores, bare numbers, bad values.
+        ("Call 9:30", "Call 9:30", &[]),
+        ("Won 3:1", "Won 3:1", &[]),
+        ("Buy 3 apples", "Buy 3 apples", &[]),
+        ("Call 13pm", "Call 13pm", &[]),
+        ("Call 24:00", "Call 24:00", &[]),
+        ("Call 3:60pm", "Call 3:60pm", &[]),
+    ]);
+}
+
+// R-3.7.5
+#[test]
+fn a_time_alone_and_a_time_after_a_date_are_two_chips() {
+    let c = gb("Call tomorrow about it 3pm");
+    assert_eq!(c.chips.len(), 2);
+    assert!(c.chips.iter().all(|chip| chip.field == Field::Due));
+    assert!(c.chips[0].span.start < c.chips[1].span.start);
+}
+
+// R-3.7.5 R-3.7.8 (docs/decisions: capture keeps a lone time beside a start phrase as text)
+#[test]
+fn a_lone_time_beside_a_start_phrase_stays_text() {
+    table(&[
+        // Before the fix "9am" became a due date (today or tomorrow) before the start date.
+        (
+            "Draft talk starting monday 9am",
+            "Draft talk 9am",
+            &["start=2026-11-30"],
+        ),
+        (
+            "Draft talk from friday 3pm",
+            "Draft talk 3pm",
+            &["start=2026-11-27"],
+        ),
+        // A due date without a time still takes the time.
+        (
+            "Draft talk from monday friday about it 3pm",
+            "Draft talk about it",
+            &["due=2026-11-27T15:00", "start=2026-11-30"],
+        ),
+    ]);
+}
+
+// R-3.7.14
+#[test]
+fn a_typed_token_sets_its_field_so_phrases_for_it_stay_text() {
+    table(&[
+        (
+            "Call @due(2026-12-01) tomorrow",
+            "Call @due(2026-12-01) tomorrow",
+            &[],
+        ),
+        ("Fix @p(2) p1", "Fix @p(2) p1", &[]),
+        (
+            "Gym @every(friday) every monday",
+            "Gym @every(friday) every monday",
+            &[],
+        ),
+        (
+            "Draft @start(2026-12-01) from friday",
+            "Draft @start(2026-12-01) from friday",
+            &[],
+        ),
+        // A lone time cannot be placed against a typed due date.
+        (
+            "Call @due(2026-12-01) 3pm",
+            "Call @due(2026-12-01) 3pm",
+            &[],
+        ),
+        // Other fields are still recognised.
+        (
+            "Call @due(2026-12-01) p1",
+            "Call @due(2026-12-01)",
+            &["p=1"],
+        ),
+        // Not a token (R-3.1.14): the phrase still sets the field.
+        (
+            "Call x@due(2026-12-01) tomorrow",
+            "Call x@due(2026-12-01)",
+            &["due=2026-11-26"],
+        ),
+    ]);
+}
+
+/// The saved task of `input` with chips `clicked` turned back into text.
+fn saved(input: &str, clicked: &[usize]) -> NewTask {
+    let ctx = ctx(Grammar::en_gb());
+    let mut c = parse(input, &ctx);
+    for &i in clicked {
+        c = c.without_chip(input, &ctx, i);
+    }
+    c.to_new_task(input)
+}
+
+fn tok(key: &str, value: Option<&str>) -> (String, Option<String>) {
+    (key.to_owned(), value.map(str::to_owned))
+}
+
+// R-3.7.14 R-3.10.8
+#[test]
+fn typed_tokens_are_saved_as_tokens_and_clicked_text_is_escaped() {
+    // Before the fix these saved with the typed text in the title, which `create_task` refused.
+    let t = saved("Plan @due(next week) p2", &[]);
+    assert_eq!(t.title, "Plan");
+    assert_eq!(
+        t.tokens,
+        [tok("due", Some("next week")), tok("p", Some("2"))]
+    );
+    let t = saved("Review PR @due", &[]);
+    assert_eq!(
+        (t.title.as_str(), t.tokens),
+        ("Review PR", vec![tok("due", None)])
+    );
+    let t = saved("Review PR @sam", &[]);
+    assert_eq!(
+        (t.title.as_str(), t.tokens),
+        ("Review PR", vec![tok("assign", Some("sam"))])
+    );
+    let t = saved("Review PR @sam", &[0]);
+    assert_eq!((t.title.as_str(), t.tokens), ("Review PR \\@sam", vec![]));
+    // Clicked text that is not a token is not escaped.
+    let t = saved("Call Bob tomorrow p1", &[0]);
+    assert_eq!(
+        (t.title.as_str(), t.tokens),
+        ("Call Bob tomorrow", vec![tok("p", Some("1"))])
+    );
+    // Typed tokens come first, in their order, then the recognised fields.
+    let t = saved("Call @x(1) tomorrow @x(2) @sam", &[]);
+    assert_eq!(t.title, "Call");
+    assert_eq!(
+        t.tokens,
+        [
+            tok("x", Some("1")),
+            tok("x", Some("2")),
+            tok("due", Some("2026-11-26")),
+            tok("assign", Some("sam")),
+        ]
+    );
+    // A typed due date keeps the phrase in the title.
+    let t = saved("Call @due(2026-12-01) tomorrow", &[]);
+    assert_eq!(
+        (t.title.as_str(), t.tokens),
+        ("Call tomorrow", vec![tok("due", Some("2026-12-01"))])
+    );
+}
+
+// R-3.7.14
+#[test]
+fn typed_tokens_are_read_from_the_input_as_typed() {
+    // Regressions: the saved line used to be re-parsed from the rejoined title. Punctuation left
+    // by the `p1` chip glued onto the typed due token, which then was no token and was lost.
+    let t = saved("Ship tomorrow @due(2026-12-01) p1.", &[]);
+    assert_eq!(
+        (t.title.as_str(), t.tokens),
+        (
+            "Ship tomorrow.",
+            vec![tok("due", Some("2026-12-01")), tok("p", Some("1"))]
+        )
+    );
+    // `@due` before a no-break space is no token as typed, so `tomorrow` is the due date; the
+    // rejoined `Call @due` must not turn it into a second `@due`.
+    let t = saved("Call @due\u{a0}tomorrow", &[]);
+    assert_eq!(
+        (t.title.as_str(), t.tokens),
+        ("Call \\@due", vec![tok("due", Some("2026-11-26"))])
+    );
+}
+
+// R-3.7.6
+#[test]
+fn priority() {
+    table(&[
+        ("Fix bug p1", "Fix bug", &["p=1"]),
+        ("Fix bug P2", "Fix bug", &["p=2"]),
+        ("Fix bug !3", "Fix bug", &["p=3"]),
+        ("Fix bug p4.", "Fix bug.", &["p=4"]),
+        ("Fix bug p5", "Fix bug p5", &[]),
+        ("Fix bug p1x", "Fix bug p1x", &[]),
+        ("Fix bug !0", "Fix bug !0", &[]),
+    ]);
+}
+
+// R-3.7.7
+#[test]
+fn recurrence() {
+    table(&[
+        ("Water plants every day", "Water plants", &["every=day"]),
+        ("Stand-up every weekday", "Stand-up", &["every=weekday"]),
+        ("Sync every monday", "Sync", &["every=monday"]),
+        ("Gym every monday, friday", "Gym", &["every=monday,friday"]),
+        ("Gym every mon and fri", "Gym", &["every=monday,friday"]),
+        (
+            "Gym every monday, wednesday and friday",
+            "Gym",
+            &["every=monday,wednesday,friday"],
+        ),
+        ("Gym every monday, monday", "Gym", &["every=monday"]),
+        // R-3.1.32: the canonical text lists the days in week order, Monday first.
+        (
+            "Gym every friday and monday",
+            "Gym",
+            &["every=monday,friday"],
+        ),
+        ("Review every 2 weeks", "Review", &["every=2w"]),
+        ("Review every two weeks", "Review", &["every=2w"]),
+        ("Review every other week", "Review", &["every=2w"]),
+        ("Review every week", "Review", &["every=1w"]),
+        ("Review every 3 days", "Review", &["every=3d"]),
+        ("Review every month", "Review", &["every=1m"]),
+        ("Review every year", "Review", &["every=1y"]),
+        ("Review every 3d", "Review", &["every=3d"]),
+        ("Rent every month on 1", "Rent", &["every=month on 1"]),
+        (
+            "Rent every month on the 15th",
+            "Rent",
+            &["every=month on 15"],
+        ),
+        (
+            "Gifts every year on 12-24",
+            "Gifts",
+            &["every=year on 12-24"],
+        ),
+        (
+            "Gifts every year on 24 dec",
+            "Gifts",
+            &["every=year on 12-24"],
+        ),
+        (
+            "Gifts every year on december 24th",
+            "Gifts",
+            &["every=year on 12-24"],
+        ),
+        ("Leap every year on 02-29", "Leap", &["every=year on 02-29"]),
+        // From the completion date.
+        ("Haircut every 6 weeks!", "Haircut", &["every=6w!"]),
+        ("Sync every monday!", "Sync", &["every=monday!"]),
+        (
+            "Haircut every 6 weeks from completion",
+            "Haircut",
+            &["every=6w!"],
+        ),
+        ("Water every day after completion", "Water", &["every=day!"]),
+        // What does not complete a rule stays text.
+        ("Rent every month on", "Rent on", &["every=1m"]),
+        ("Gifts every year on 13-40", "Gifts on 13-40", &["every=1y"]),
+        ("Do it every time", "Do it every time", &[]),
+        ("Review every 0 days", "Review every 0 days", &[]),
+        // The 06 example: recurrence next to a due date, priority and a project (`#work`
+        // names a project in capture now, not a tag: R-3.7.15,
+        // docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
+        (
+            "Call Bob tomorrow 3pm #work p1 every friday",
+            "Call Bob",
+            &[
+                "due=2026-11-26T15:00",
+                "every=friday",
+                "p=1",
+                "project=work",
+            ],
+        ),
+    ]);
+}
+
+// R-3.7.8
+#[test]
+fn start_and_remind() {
+    table(&[
+        (
+            "Draft talk from friday",
+            "Draft talk",
+            &["start=2026-11-27"],
+        ),
+        (
+            "Draft talk starting 1 dec",
+            "Draft talk",
+            &["start=2026-12-01"],
+        ),
+        (
+            "Draft talk starting on monday",
+            "Draft talk",
+            &["start=2026-11-30"],
+        ),
+        ("Email from Bob", "Email from Bob", &[]),
+        (
+            "Call Bob remind me at 3pm",
+            "Call Bob",
+            &["remind=2026-11-25T15:00"],
+        ),
+        (
+            "Call Bob remind me at 9am",
+            "Call Bob",
+            &["remind=2026-11-26T09:00"],
+        ),
+        (
+            "Call Bob remind me tomorrow",
+            "Call Bob",
+            &["remind=2026-11-26T09:00"],
+        ),
+        (
+            "Call Bob remind me tonight",
+            "Call Bob",
+            &["remind=2026-11-25T19:00"],
+        ),
+        (
+            "Call Bob remind tomorrow 8am",
+            "Call Bob",
+            &["remind=2026-11-26T08:00"],
+        ),
+        (
+            "Call Bob remind me at 3pm remind me friday 9am",
+            "Call Bob",
+            &["remind=2026-11-25T15:00", "remind=2026-11-27T09:00"],
+        ),
+        (
+            "Remind Bob about the invoice",
+            "Remind Bob about the invoice",
+            &[],
+        ),
+        (
+            "Call Bob friday remind me thursday 5pm",
+            "Call Bob",
+            &["due=2026-11-27", "remind=2026-11-26T17:00"],
+        ),
+    ]);
+}
+
+// R-3.7.8
+#[test]
+fn the_default_remind_time_comes_from_the_context() {
+    let mut c = ctx(Grammar::en_gb());
+    c.default_remind_time = Time::constant(7, 30, 0, 0);
+    assert_eq!(
+        parse("remind me friday", &c).remind,
+        vec!["2026-11-27T07:30".to_owned()]
+    );
+}
+
+// R-3.7.9
+#[test]
+fn assignees_and_targets() {
+    table(&[
+        ("Review PR @sam", "Review PR", &["assign=sam"]),
+        (
+            "Review PR @sam @alex",
+            "Review PR",
+            &["assign=sam", "assign=alex"],
+        ),
+        ("Review PR @sam, @sam", "Review PR,", &["assign=sam"]),
+        ("Review PR @due", "Review PR @due", &[]),
+        ("Mail bob@example.com", "Mail bob@example.com", &[]),
+        ("Pick a CMS >Website", "Pick a CMS", &["target=Website"]),
+        (
+            "Pick a CMS >\"Website relaunch\"",
+            "Pick a CMS",
+            &["target=Website relaunch"],
+        ),
+        (
+            "Pick a CMS >\"Website   relaunch\", now",
+            "Pick a CMS, now",
+            &["target=Website relaunch"],
+        ),
+        ("Pick a CMS >\"unclosed", "Pick a CMS >\"unclosed", &[]),
+        ("Pick a CMS >\"\"", "Pick a CMS >\"\"", &[]),
+        ("Check a > b", "Check a > b", &[]),
+        ("Check a >= b", "Check a >= b", &[]),
+        ("To >A then >B", "To then >B", &["target=A"]),
+    ]);
+}
+
+// R-3.7.2
+#[test]
+fn conservative_matching() {
+    table(&[
+        // A month word is a date only next to a day number.
+        ("Call May", "Call May", &[]),
+        ("Call May 5", "Call", &["due=2027-05-05"]),
+        (
+            "Go on a march on Sunday",
+            "Go on a march",
+            &["due=2026-11-29"],
+        ),
+        // "wed", "sat" and "sun" are words, not weekdays.
+        ("Sat exam in the sun", "Sat exam in the sun", &[]),
+        // Links, code spans and literal tokens are never parsed.
+        (
+            "Read [[Meeting tomorrow]]",
+            "Read [[Meeting tomorrow]]",
+            &[],
+        ),
+        (
+            "Read [notes from friday](x.md)",
+            "Read [notes from friday](x.md)",
+            &[],
+        ),
+        ("Run `deploy p1 tomorrow`", "Run `deploy p1 tomorrow`", &[]),
+        ("Plan @due(next week) p2", "Plan @due(next week)", &["p=2"]),
+        (
+            "Type [[Unfinished tomorrow",
+            "Type [[Unfinished tomorrow",
+            &[],
+        ),
+        // "#tomorrow" is never a date. In capture it names a project, the first one only; a
+        // later `#word` stays in the title (R-3.7.15, which replaced "tags stay in the title":
+        // docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
+        ("Plan #tomorrow #work", "Plan #work", &["project=tomorrow"]),
+        // A phrase never crosses punctuation.
+        ("Call next. Week ahead", "Call next. Week ahead", &[]),
+        (
+            "Call Bob tomorrow. Then email",
+            "Call Bob. Then email",
+            &["due=2026-11-26"],
+        ),
+        // Prefixes stay text when no date follows.
+        ("Lunch on", "Lunch on", &[]),
+        ("Meet at home", "Meet at home", &[]),
+        ("Put it in 2 boxes", "Put it in 2 boxes", &[]),
+        ("Call (tomorrow)", "Call (tomorrow)", &[]),
+    ]);
+}
+
+// R-3.7.10
+#[test]
+fn the_first_phrase_of_a_field_wins() {
+    table(&[
+        ("Call tomorrow friday", "Call friday", &["due=2026-11-26"]),
+        ("Fix p1 p2", "Fix p2", &["p=1"]),
+        (
+            "Gym every monday every friday",
+            "Gym every friday",
+            &["every=monday"],
+        ),
+        (
+            "Draft from friday from monday",
+            "Draft from monday",
+            &["start=2026-11-27"],
+        ),
+    ]);
+}
+
+// R-3.7.1 R-3.7.11
+#[test]
+fn chips_have_spans_and_fields() {
+    let input = "Call Bob tomorrow 3pm #work p1 every friday @sam >Home";
+    let c = gb(input);
+    let chips: Vec<(&str, Field)> = c
+        .chips
+        .iter()
+        .map(|chip| (&input[chip.span.clone()], chip.field))
+        .collect();
+    assert_eq!(
+        chips,
+        vec![
+            ("tomorrow 3pm", Field::Due),
+            // R-3.7.15 (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md): `#work` is a project chip now.
+            ("#work", Field::Project),
+            ("p1", Field::Priority),
+            ("every friday", Field::Every),
+            ("@sam", Field::Assign),
+            (">Home", Field::Target),
+        ]
+    );
+    assert_eq!(c.title, "Call Bob");
+    let bang = "Sync every monday!";
+    let c = gb(bang);
+    assert_eq!(&bang[c.chips[0].span.clone()], "every monday!");
+}
+
+// R-3.7.11
+#[test]
+fn a_clicked_chip_returns_to_the_title() {
+    let ctx = ctx(Grammar::en_gb());
+    let input = "Call Bob tomorrow 3pm p1";
+    let c = parse(input, &ctx);
+    let back = c.without_chip(input, &ctx, 0);
+    assert_eq!(back.title, "Call Bob tomorrow 3pm");
+    assert_eq!(back.due, None);
+    assert_eq!(back.p.as_deref(), Some("1"));
+    assert_eq!(back.ignored, vec![c.chips[0].span.clone()]);
+    // Clicking the next chip keeps the first one ignored.
+    let both = back.without_chip(input, &ctx, 0);
+    assert_eq!(both.title, "Call Bob tomorrow 3pm p1");
+    assert_eq!(both.chips, vec![]);
+    // An index out of range changes nothing.
+    assert_eq!(both.without_chip(input, &ctx, 5), both);
+}
+
+// R-3.7.10 R-3.7.11
+#[test]
+fn clicking_a_chip_lets_a_later_phrase_take_the_field() {
+    let ctx = ctx(Grammar::en_gb());
+    let input = "Call tomorrow friday";
+    let c = parse(input, &ctx).without_chip(input, &ctx, 0);
+    assert_eq!(c.title, "Call tomorrow");
+    assert_eq!(c.due.as_deref(), Some("2026-11-27"));
+}
+
+// R-3.7.11
+#[test]
+fn an_ignored_span_inside_a_phrase_blocks_the_whole_phrase() {
+    let ctx = ctx(Grammar::en_gb());
+    let input = "Call tomorrow 3pm";
+    // Ignoring only "3pm" leaves "tomorrow" as a phrase of its own.
+    let c = parse_with_ignored(input, &ctx, std::slice::from_ref(&(14..17)));
+    assert_eq!(c.due.as_deref(), Some("2026-11-26"));
+    assert_eq!(c.title, "Call 3pm");
+    // A span in the whitespace inside a phrase blocks it too (found by proptest).
+    let c = parse_with_ignored("Ship 29 \u{a0}nov", &ctx, std::slice::from_ref(&(7..8)));
+    assert_eq!(c.due, None);
+    assert_eq!(c.title, "Ship 29 nov");
+    // Empty ranges and ranges off character boundaries are harmless.
+    let c = parse_with_ignored("Café tomorrow", &ctx, &[4..4, 3..4]);
+    assert_eq!(c.due.as_deref(), Some("2026-11-26"));
+}
+
+// R-3.7.13
+#[test]
+fn extreme_dates_are_not_recognised_instead_of_failing() {
+    let end = CaptureContext::new(
+        date(9999, 12, 31).at(23, 59, 0, 0),
+        Weekday::Monday,
+        Grammar::en_gb(),
+    );
+    let c = parse(
+        "Call tomorrow 9am in 2 years next week friday every day p1",
+        &end,
+    );
+    assert_eq!(c.due, None);
+    assert_eq!(c.every.as_deref(), Some("day"));
+    assert_eq!(c.p.as_deref(), Some("1"));
+}
+
+// R-3.7.15
+#[test]
+fn hash_names_a_project() {
+    table(&[
+        (
+            "Buy domain #Website today",
+            "Buy domain",
+            &["due=2026-11-25", "project=Website"],
+        ),
+        (
+            "Plan launch #\"Website   relaunch\" p2",
+            "Plan launch",
+            &["p=2", "project=Website relaunch"],
+        ),
+        // Trailing punctuation is not part of the name.
+        (
+            "Ship it #Website, then rest",
+            "Ship it, then rest",
+            &["project=Website"],
+        ),
+        // Escaped, inside a word, alone, or not starting with a letter or digit: text.
+        ("Fix \\#x now", "Fix \\#x now", &[]),
+        ("Learn C# basics", "Learn C# basics", &[]),
+        ("Item # 3", "Item # 3", &[]),
+        ("Odd #-x", "Odd #-x", &[]),
+        // An unclosed quote is text.
+        ("Plan #\"Website relaunch", "Plan #\"Website relaunch", &[]),
+        // Inside links and code: literal.
+        ("Read [[Note #Website]]", "Read [[Note #Website]]", &[]),
+        ("Run `git #Website`", "Run `git #Website`", &[]),
+        // With a target, both are read.
+        (
+            "Draft >Inbox #Website",
+            "Draft",
+            &["target=Inbox", "project=Website"],
+        ),
+    ]);
+    let c = gb("Buy domain #Website today");
+    assert_eq!(
+        c.project,
+        Some(CaptureProject {
+            name: "Website".into(),
+            key: None,
+            exists: false
+        })
+    );
+}
+
+// R-3.7.15 R-3.7.14
+#[test]
+fn an_escaped_hash_stays_text_on_the_saved_line() {
+    let input = "Fix \\#x now #Website";
+    let c = gb(input);
+    let task = c.to_new_task(input);
+    assert_eq!(task.title, "Fix \\#x now");
+    let line = format!("- [ ] {}", task.title);
+    let parsed = crate::format::ParsedNote::parse(
+        crate::paths::VaultPath::new("a.md").unwrap(),
+        format!("{line}\n"),
+    );
+    assert!(parsed.tags.is_empty(), "{:?}", parsed.tags);
+}
+
+// ---- properties ----
+
+const VOCAB: &[&str] = &[
+    "today",
+    "tonight",
+    "tomorrow",
+    "monday",
+    "fri",
+    "wednesday",
+    "sunday",
+    "next",
+    "week",
+    "in",
+    "a",
+    "two",
+    "3",
+    "12",
+    "31",
+    "0",
+    "days",
+    "weeks",
+    "month",
+    "months",
+    "year",
+    "on",
+    "by",
+    "due",
+    "at",
+    "3pm",
+    "3",
+    "pm",
+    "12am",
+    "3:30pm",
+    "15:00",
+    "9:30",
+    "noon",
+    "midday",
+    "28",
+    "28th",
+    "nov",
+    "november",
+    "may",
+    "feb",
+    "29",
+    "2026",
+    "2026-11-28",
+    "2026-02-29T10:00",
+    "28/11",
+    "11/28",
+    "1/2",
+    "every",
+    "day",
+    "weekday",
+    "other",
+    "and",
+    "the",
+    "1st",
+    "12-24",
+    "!",
+    "from",
+    "starting",
+    "completion",
+    "after",
+    "remind",
+    "me",
+    "p1",
+    "!2",
+    "P4",
+    "p5",
+    "@sam",
+    "@due",
+    "@due(next",
+    "week)",
+    ">Website",
+    ">\"Big",
+    "project\"",
+    "[[Note",
+    "tomorrow]]",
+    "[x",
+    "]",
+    "`p1",
+    "`",
+    "#tag",
+    "#Website",
+    "#\"Big",
+    "\\#x",
+    "#",
+    "C#",
+    "Call",
+    "Bob",
+    "ß",
+    "İstanbul",
+    "日本",
+    "🙂",
+    ",",
+    ".",
+    "monday,",
+    "friday!",
+    "3pm.",
+    "tomorrow,",
+    "2w",
+    "6w!",
+];
+
+fn soup() -> impl Strategy<Value = String> {
+    let word = prop::sample::select(VOCAB);
+    let sep = prop::sample::select(&[" ", "  ", "\t", ", ", "\n", " \u{a0}"][..]);
+    prop::collection::vec((word, sep), 0..14).prop_map(|parts| {
+        parts.into_iter().fold(String::new(), |mut out, (w, s)| {
+            out.push_str(w);
+            out.push_str(s);
+            out
+        })
+    })
+}
+
+fn input() -> impl Strategy<Value = String> {
+    prop_oneof![soup(), any::<String>(), "[ -~]{0,40}"]
+}
+
+fn any_ctx() -> impl Strategy<Value = CaptureContext> {
+    let year = prop_oneof![1990i16..2100, Just(1i16), Just(9999i16)];
+    (
+        year,
+        1i8..=12,
+        1i8..=28,
+        0i8..24,
+        0i8..60,
+        0i8..7,
+        any::<bool>(),
+    )
+        .prop_map(|(y, m, d, h, min, ws, us)| {
+            let grammar = if us {
+                Grammar::en_us()
+            } else {
+                Grammar::en_gb()
+            };
+            let week_start = Weekday::from_monday_zero_offset(ws).unwrap();
+            CaptureContext::new(date(y, m, d).at(h, min, 0, 0), week_start, grammar)
+        })
+}
+
+fn non_ws(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Is `v` a date or floating date-time value, as the vault format's own parser reads it, and
+/// written in its canonical form?
+fn is_date_value(v: &str) -> bool {
+    matches!(
+        v.parse::<crate::model::DateValue>(),
+        Ok(d @ (crate::model::DateValue::Date(_) | crate::model::DateValue::Floating(_))) if d.to_string() == v
+    )
+}
+
+/// Is `v` an `@every` rule, as the vault format's own parser reads it, in its canonical form
+/// (R-3.1.32)?
+fn is_every_rule(v: &str) -> bool {
+    v.parse::<crate::recurrence::Rule>()
+        .is_ok_and(|rule| rule.to_string() == v)
+}
+
+/// Ignores every chip until none is left; returns the final capture.
+fn click_all(input: &str, ctx: &CaptureContext) -> Capture {
+    let mut c = parse(input, ctx);
+    for _ in 0..=input.len() {
+        if c.chips.is_empty() {
+            break;
+        }
+        let mut ignored = c.ignored.clone();
+        ignored.extend(c.chips.iter().map(|chip| chip.span.clone()));
+        c = parse_with_ignored(input, ctx, &ignored);
+    }
+    c
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    // R-3.7.13 R-3.7.11
+    #[test]
+    fn chips_are_ordered_disjoint_and_on_char_boundaries(input in input(), ctx in any_ctx()) {
+        let c = parse(&input, &ctx);
+        let mut last = 0;
+        for chip in &c.chips {
+            prop_assert!(chip.span.start >= last, "overlap or out of order: {:?}", c.chips);
+            prop_assert!(chip.span.start < chip.span.end);
+            prop_assert!(chip.span.end <= input.len());
+            prop_assert!(input.is_char_boundary(chip.span.start));
+            prop_assert!(input.is_char_boundary(chip.span.end));
+            last = chip.span.end;
+        }
+    }
+
+    // R-3.7.15: a project's name is never empty and never holds the `#` that named it.
+    #[test]
+    fn project_names_are_never_empty_and_hold_no_sign(input in input(), ctx in any_ctx()) {
+        let c = parse(&input, &ctx);
+        if let Some(p) = &c.project {
+            prop_assert!(!p.name.is_empty());
+            prop_assert!(!p.name.starts_with('#'), "{:?}", p.name);
+            prop_assert!(!p.exists && p.key.is_none());
+            let chip = c.chips.iter().find(|ch| ch.field == Field::Project);
+            prop_assert!(chip.is_some_and(|ch| input[ch.span.clone()].starts_with('#')));
+        }
+    }
+
+    // R-3.7.1 R-3.7.11
+    #[test]
+    fn title_and_chips_keep_all_the_text(input in input(), ctx in any_ctx()) {
+        let c = parse(&input, &ctx);
+        let mut outside = String::new();
+        let mut pos = 0;
+        for chip in &c.chips {
+            outside.push_str(&input[pos..chip.span.start]);
+            pos = chip.span.end;
+        }
+        outside.push_str(&input[pos..]);
+        prop_assert_eq!(non_ws(&c.title), non_ws(&outside));
+        prop_assert!(!c.title.starts_with(' ') && !c.title.ends_with(' ') && !c.title.contains("  "));
+    }
+
+    // R-3.7.11
+    #[test]
+    fn clicking_every_chip_gives_back_the_input(input in input(), ctx in any_ctx()) {
+        let c = click_all(&input, &ctx);
+        prop_assert!(c.chips.is_empty());
+        prop_assert_eq!(c.title, input.split_whitespace().collect::<Vec<_>>().join(" "));
+        prop_assert_eq!(c.due, None);
+    }
+
+    // R-3.7.14 R-3.10.8
+    #[test]
+    fn a_saved_capture_reads_back_as_saved(input in input(), ctx in any_ctx(), clicks in 0usize..4) {
+        prop_assume!(!input.contains(['\n', '\r']));
+        let mut c = parse(&input, &ctx);
+        for _ in 0..clicks {
+            c = c.without_chip(&input, &ctx, 0);
+        }
+        let task = c.to_new_task(&input);
+        let line = crate::ops::new_task_line("", &task);
+        prop_assert!(line.is_ok(), "{input:?}: {task:?} gives {line:?}");
+        let line = line.unwrap();
+        let back = crate::format::parse_task_line(line.trim_end_matches(['\n', '\r']));
+        prop_assert!(back.is_some(), "{input:?} saved as {line:?}, which is no task line");
+        let back = back.unwrap();
+        let values = |key: &str| -> Vec<Option<String>> {
+            back.tokens.iter().filter(|t| t.key == key).map(|t| t.value.clone()).collect()
+        };
+        // One value per single-valued field, and the recognised ones with their values.
+        for (key, recognised) in [("start", &c.start), ("due", &c.due), ("every", &c.every), ("p", &c.p)] {
+            let typed_twice = crate::format::parse_task_line(&format!("- [ ] {input}"))
+                .is_some_and(|l| l.tokens.iter().filter(|t| t.key == key).count() > 1);
+            prop_assert!(typed_twice || values(key).len() <= 1, "{input:?}: {key} twice in {line:?}");
+            if let Some(v) = recognised {
+                prop_assert_eq!(values(key), vec![Some(v.clone())], "{:?} in {:?}", input, line);
+            }
+        }
+        // Every token typed outside the ignored spans and the chips is on the saved line.
+        let ignored = super::merge_ranges(c.ignored.clone());
+        let chips = super::merge_ranges(c.chips.iter().map(|ch| ch.span.clone()).collect());
+        for t in &super::Typed::of(&input, &ignored).0 {
+            if super::overlaps(&chips, t.span.start, t.span.end) {
+                continue;
+            }
+            prop_assert!(
+                back.tokens.iter().any(|b| b.key == t.key && b.value == t.value),
+                "{input:?}: typed @{}({:?}) lost in {line:?}", t.key, t.value
+            );
+        }
+        prop_assert_eq!(&back.title, &task.title, "{:?} saved as {:?}", input, line);
+    }
+
+    // R-3.7.11
+    #[test]
+    fn chips_never_touch_ignored_spans(
+        input in input(),
+        ctx in any_ctx(),
+        spans in prop::collection::vec((0usize..60, 0usize..8), 0..4),
+    ) {
+        let ignored: Vec<Range<usize>> = spans.iter().map(|(s, l)| *s..s + l).collect();
+        let c = parse_with_ignored(&input, &ctx, &ignored);
+        for chip in &c.chips {
+            for r in ignored.iter().filter(|r| r.start < r.end) {
+                prop_assert!(chip.span.end <= r.start || r.end <= chip.span.start);
+            }
+        }
+    }
+
+    // R-3.7.1
+    #[test]
+    fn values_are_in_the_vault_format(input in input(), ctx in any_ctx()) {
+        let c = parse(&input, &ctx);
+        for v in c.due.iter().chain(&c.remind) {
+            prop_assert!(is_date_value(v), "bad date value {v:?}");
+        }
+        for v in &c.remind {
+            prop_assert!(v.contains('T'), "a reminder has a time: {v:?}");
+        }
+        if let Some(v) = &c.start {
+            prop_assert!(is_date_value(v) && !v.contains('T'), "bad start {v:?}");
+        }
+        if let Some(v) = &c.every {
+            prop_assert!(is_every_rule(v), "bad rule {v:?}");
+        }
+        if let Some(p) = &c.p {
+            prop_assert!(["1", "2", "3", "4"].contains(&p.as_str()));
+        }
+        for a in &c.assign {
+            prop_assert!(!a.is_empty() && !a.contains(char::is_whitespace));
+        }
+    }
+
+    // R-3.7.3 R-3.7.5
+    #[test]
+    fn relative_phrases_are_never_before_today(
+        words in prop::collection::vec(prop::sample::select(&[
+            "today", "tonight", "tomorrow", "monday", "friday", "sunday", "next", "week",
+            "next monday", "next sunday", "in 0 days", "in 3 weeks", "in a month", "in 2 years",
+            "at", "3pm", "9am", "noon", "15:00", "from", "starting", "remind me", "remind",
+            "28 nov", "feb 29", "28/11", "11/28",
+        ][..]), 1..6),
+        ctx in any_ctx(),
+    ) {
+        let input = words.join(" ");
+        let c = parse(&input, &ctx);
+        let today = fmt_date(ctx.now.date());
+        for v in c.due.iter().chain(&c.remind).chain(&c.start) {
+            prop_assert!(v[..10] >= *today, "{input:?} gave {v} before {today}");
+        }
+    }
+}
+
+#[test]
+fn a_large_adversarial_input_parses_in_linear_time() {
+    // Many literal regions and many quoted targets: each word is checked against the regions by
+    // binary search, and each target finds its last word the same way.
+    let ctx = ctx(Grammar::en_gb());
+    let input = "`a` x >\"b\" ".repeat(50_000);
+    let ignored: Vec<Range<usize>> = (0..20_000).map(|i| i * 40..i * 40 + 1).collect();
+    let started = std::time::Instant::now();
+    let c = parse_with_ignored(&input, &ctx, &ignored);
+    assert_ne!(c.title, "");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
+proptest! {
+    // The merged ranges answer exactly what the unmerged list would.
+    #[test]
+    fn overlaps_matches_a_linear_check(
+        ranges in prop::collection::vec((0usize..60, 0usize..10), 0..20),
+        start in 0usize..70,
+        len in 1usize..10,
+    ) {
+        let ranges: Vec<Range<usize>> = ranges.into_iter().map(|(s, l)| s..s + l).filter(|r| r.start < r.end).collect();
+        let end = start + len;
+        let linear = ranges.iter().any(|r| r.start < end && start < r.end);
+        prop_assert_eq!(super::overlaps(&super::merge_ranges(ranges), start, end), linear);
+    }
+}

@@ -1,0 +1,52 @@
+[package]
+name = "vault-core"
+version = "0.1.0"
+description = "The vault format, index, query, merge and sync logic shared by every client and the server"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["watch"]
+# The native file watcher (`vault::Watcher`, through `notify`). Off for the server crates.
+watch = ["dep:notify"]
+# The HTTP sync transport (`sync::HttpTransport`, blocking `reqwest` with rustls). Not default:
+# its TLS stack does not cross-compile for every portability target; native clients turn it on.
+http = ["dep:reqwest"]
+
+[dependencies]
+pulldown-cmark.workspace = true
+jiff = { workspace = true, features = ["serde"] }
+yaml-rust2.workspace = true
+unicode-normalization.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+diffy.workspace = true
+toml = { workspace = true, features = ["parse", "display", "serde", "std"] }
+
+# Vault IO (`vault`, `history`): native-only parts stay off wasm32 so the core still builds for the web.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+notify = { workspace = true, optional = true }
+getrandom = "0.4.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "json"], optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
+
+[dev-dependencies]
+# The HTTP transport for the end-to-end sync tests against a real vaultd (tests/syncclient).
+vault-core = { path = ".", features = ["http"] }
+proptest.workspace = true
+insta.workspace = true
+tempfile.workspace = true
+test-support.workspace = true

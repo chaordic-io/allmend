@@ -1,0 +1,1062 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+
+use std::sync::Arc;
+
+use jiff::Timestamp;
+
+use super::*;
+use crate::format::Edit;
+use crate::history::{ChangeFilter, blob_path, log_path};
+use crate::ids::SeededIdGen;
+use crate::model::Span;
+
+fn p(s: &str) -> VaultPath {
+    VaultPath::new(s).unwrap()
+}
+
+fn h(s: &str) -> ContentHash {
+    ContentHash::of(s.as_bytes())
+}
+
+fn env() -> VaultEnv {
+    VaultEnv {
+        clock: Arc::new(ManualClock::new(
+            "2026-11-25T10:00:00Z".parse::<Timestamp>().unwrap(),
+        )),
+        id_gen: Box::new(SeededIdGen::new(7)),
+    }
+}
+
+fn claude() -> Actor {
+    Actor::Agent("claude".into())
+}
+
+fn new_vault() -> (Arc<MemoryFs>, Vault) {
+    let fs = Arc::new(MemoryFs::new());
+    let vault = Vault::init(
+        fs.clone(),
+        VaultConfig::new("Personal", "Europe/London"),
+        &Actor::System,
+        env(),
+    )
+    .unwrap();
+    (fs, vault)
+}
+
+fn text(s: &str) -> NewContent {
+    NewContent::Text(s.to_owned())
+}
+
+#[test]
+fn r_3_3_3_init_creates_the_layout() {
+    // R-3.3.3; views/By project.md since
+    // docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md.
+    let (fs, vault) = new_vault();
+    let files: Vec<String> = fs
+        .list()
+        .unwrap()
+        .files
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ".vault/config.toml",
+            "AGENTS.md",
+            "Inbox.md",
+            "views/By project.md",
+            "views/Today.md",
+            "views/Upcoming.md"
+        ]
+    );
+    assert_eq!(
+        vault.read(&p("Inbox.md")).unwrap().unwrap().content,
+        INBOX_MD
+    );
+    assert_eq!(
+        vault.read(&p("AGENTS.md")).unwrap().unwrap().content,
+        AGENTS_MD
+    );
+    let config = vault.read(&p(CONFIG_PATH)).unwrap().unwrap().content;
+    assert!(
+        config.contains("name = \"Personal\"") && config.contains("timezone = \"Europe/London\"")
+    );
+    // Each file is a change by the init actor (six files since the By project view).
+    let records = vault.history().records().unwrap();
+    assert_eq!(records.len(), 6);
+    assert!(
+        records
+            .iter()
+            .all(|r| r.actor == Actor::System && r.op == ChangeOp::Create)
+    );
+    assert_eq!(vault.config().name, "Personal");
+    // Again: refused.
+    let again = Vault::init(fs.clone(), VaultConfig::default(), &Actor::System, env());
+    assert_eq!(again.unwrap_err(), VaultError::AlreadyInitialised);
+    assert!(
+        VaultError::AlreadyInitialised
+            .to_string()
+            .contains("already")
+    );
+}
+
+#[test]
+fn r_3_3_3_init_keeps_existing_files_and_uses_the_configured_inbox() {
+    // R-3.3.3
+    let fs = Arc::new(MemoryFs::new());
+    fs.write_atomic(&p("AGENTS.md"), b"my own rules\n").unwrap();
+    let mut config = VaultConfig::new("Work", "UTC");
+    config.inbox = p("Capture/Inbox.md");
+    let vault = Vault::init(fs.clone(), config, &Actor::Cli, env()).unwrap();
+    assert_eq!(
+        fs.read(&p("AGENTS.md")).unwrap().unwrap(),
+        b"my own rules\n"
+    );
+    assert!(fs.read(&p("Capture/Inbox.md")).unwrap().is_some());
+    assert!(fs.read(&p("Inbox.md")).unwrap().is_none());
+    // The existing AGENTS.md was seen and recorded as it was found.
+    let agents = vault
+        .history()
+        .list(&ChangeFilter {
+            path: Some(p("AGENTS.md")),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].actor, Actor::External);
+    assert_eq!(agents[0].after, Some(h("my own rules\n")));
+}
+
+#[test]
+fn r_3_3_3_default_views_are_valid_queries() {
+    // R-3.3.3
+    for view in [TODAY_MD, UPCOMING_MD, BY_PROJECT_MD] {
+        let body = view
+            .split("```query\n")
+            .nth(1)
+            .unwrap()
+            .split("```")
+            .next()
+            .unwrap();
+        crate::query::parse(body).unwrap();
+    }
+    for needle in [
+        "@id",
+        "vault lint",
+        "Inbox.md",
+        "@every",
+        "@prev",
+        ".vault/local",
+        // R-3.1.59 (proposal attachments step 6).
+        "![[attachments/",
+    ] {
+        assert!(AGENTS_MD.contains(needle), "{needle}");
+    }
+}
+
+#[test]
+fn r_3_3_4_open_reads_config_and_keeps_unknown_keys() {
+    // R-3.3.4
+    let fs = Arc::new(MemoryFs::new());
+    assert_eq!(
+        Vault::open(fs.clone(), env()).unwrap_err(),
+        VaultError::NotInitialised
+    );
+    fs.write_atomic(&p(CONFIG_PATH), b"name = \"X\"\nlater = { a = 1 }\n")
+        .unwrap();
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    assert_eq!(vault.config().name, "X");
+    assert!(vault.config().extra.contains_key("later"));
+    assert!(format!("{vault:?}").contains("Vault"));
+    fs.write_atomic(&p(CONFIG_PATH), b"week_start = 1\n")
+        .unwrap();
+    assert!(matches!(
+        Vault::open(fs.clone(), env()),
+        Err(VaultError::Config(_))
+    ));
+    fs.write_atomic(&p(CONFIG_PATH), &[0xff, 0xfe]).unwrap();
+    assert!(matches!(
+        Vault::open(fs, env()),
+        Err(VaultError::NotUtf8(_))
+    ));
+}
+
+#[test]
+fn r_3_3_5_cas_write_create_modify_delete() {
+    // R-3.3.5
+    let (_, vault) = new_vault();
+    let note = p("notes/a.md");
+    let created = vault.write(&note, None, &text("one\n"), &claude()).unwrap();
+    let c = created.change().unwrap().clone();
+    assert_eq!(
+        (c.op, c.before, c.after),
+        (ChangeOp::Create, None, Some(h("one\n")))
+    );
+    assert_eq!(c.actor, claude());
+    // Creating again: conflict with the current content.
+    match vault.write(&note, None, &text("x"), &claude()).unwrap() {
+        WriteOutcome::Conflict {
+            current_hash,
+            current_content,
+        } => {
+            assert_eq!(current_hash, Some(h("one\n")));
+            assert_eq!(current_content.as_deref(), Some("one\n"));
+        }
+        other => panic!("{other:?}"),
+    }
+    // A stale hash: conflict, nothing written.
+    let stale = vault
+        .write(&note, Some(&h("zzz")), &text("two\n"), &claude())
+        .unwrap();
+    assert!(matches!(stale, WriteOutcome::Conflict { .. }));
+    assert!(stale.change().is_none());
+    assert_eq!(vault.read(&note).unwrap().unwrap().content, "one\n");
+    // Edits apply to the expected version.
+    let edits = NewContent::Edits(vec![Edit::replace(Span::new(0, 3), "two")]);
+    let modified = vault
+        .write(&note, Some(&h("one\n")), &edits, &Actor::Cli)
+        .unwrap();
+    assert_eq!(modified.change().unwrap().op, ChangeOp::Modify);
+    let version = vault.read(&note).unwrap().unwrap();
+    assert_eq!(version.content, "two\n");
+    assert_eq!(version.hash, h("two\n"));
+    // Same content: unchanged, not recorded.
+    let before = vault.history().records().unwrap().len();
+    let same = vault
+        .write(&note, Some(&h("two\n")), &text("two\n"), &Actor::Cli)
+        .unwrap();
+    assert_eq!(
+        same,
+        WriteOutcome::Unchanged {
+            hash: Some(h("two\n"))
+        }
+    );
+    assert_eq!(vault.history().records().unwrap().len(), before);
+    // Delete expects the hash.
+    let deleted = vault
+        .write(&note, Some(&h("two\n")), &NewContent::Delete, &Actor::Cli)
+        .unwrap();
+    assert_eq!(deleted.change().unwrap().op, ChangeOp::Delete);
+    assert!(vault.read(&note).unwrap().is_none());
+    // Deleting a missing file that is expected missing: unchanged.
+    assert_eq!(
+        vault
+            .write(&note, None, &NewContent::Delete, &Actor::Cli)
+            .unwrap(),
+        WriteOutcome::Unchanged { hash: None }
+    );
+}
+
+#[test]
+fn r_3_3_5_write_errors() {
+    // R-3.3.5
+    let (fs, vault) = new_vault();
+    let local = p(".vault/local/x.md");
+    assert_eq!(
+        vault
+            .write(&local, None, &text("x"), &Actor::Cli)
+            .unwrap_err(),
+        VaultError::LocalPath(local.clone())
+    );
+    assert!(matches!(
+        vault.write_with_retry(&local, &Actor::Cli, 3, |_| Ok::<_, ()>(None)),
+        Err(RetryError::Vault(VaultError::LocalPath(_)))
+    ));
+    let missing = p("missing.md");
+    let edits = NewContent::Edits(vec![Edit::insert(0, "x")]);
+    assert_eq!(
+        vault
+            .write(&missing, None, &edits, &Actor::Cli)
+            .unwrap_err(),
+        VaultError::EditMissing(missing)
+    );
+    let bad_edit = NewContent::Edits(vec![Edit::insert(999, "x")]);
+    let inbox = vault.read(&p("Inbox.md")).unwrap().unwrap();
+    assert!(matches!(
+        vault.write(&p("Inbox.md"), Some(&inbox.hash), &bad_edit, &Actor::Cli),
+        Err(VaultError::Edit(_))
+    ));
+    fs.write_atomic(&p("bin.md"), &[0xff]).unwrap();
+    assert!(matches!(
+        vault.read(&p("bin.md")),
+        Err(VaultError::NotUtf8(_))
+    ));
+    let conflict = vault
+        .write(&p("bin.md"), None, &text("x"), &Actor::Cli)
+        .unwrap();
+    match conflict {
+        WriteOutcome::Conflict {
+            current_content, ..
+        } => assert_eq!(current_content.as_deref(), Some("\u{fffd}")),
+        other => panic!("{other:?}"),
+    }
+    for e in [
+        VaultError::NotInitialised,
+        VaultError::NotUtf8(p("a.md")),
+        VaultError::EditMissing(p("a.md")),
+        VaultError::UnknownChange(crate::history::ChangeId::new(Timestamp::UNIX_EPOCH, 1)),
+        VaultError::MissingBlob(h("x")),
+        VaultError::LocalPath(p("a.md")),
+        VaultError::Random("none".into()),
+    ] {
+        assert_ne!(e.to_string(), "");
+    }
+}
+
+#[test]
+fn r_3_3_6_write_with_retry_reapplies_the_op() {
+    // R-3.3.6
+    let (_, vault) = new_vault();
+    let inbox = p("Inbox.md");
+    let add = |line: &'static str| {
+        move |current: Option<&str>| {
+            Ok::<_, String>(Some(format!("{}{line}\n", current.unwrap_or_default())))
+        }
+    };
+    let out = vault
+        .write_with_retry(&inbox, &claude(), DEFAULT_RETRIES, add("- [ ] a"))
+        .unwrap();
+    assert_eq!(out.change().unwrap().op, ChangeOp::Modify);
+    let created = vault
+        .write_with_retry(&p("new.md"), &claude(), 0, add("x"))
+        .unwrap();
+    assert_eq!(created.change().unwrap().op, ChangeOp::Create);
+    assert_eq!(
+        vault.read(&inbox).unwrap().unwrap().content,
+        "# Inbox\n- [ ] a\n"
+    );
+    let failed = vault.write_with_retry(&inbox, &claude(), 3, |_| {
+        Err::<Option<String>, _>("nope".to_owned())
+    });
+    assert_eq!(failed.unwrap_err(), RetryError::Op("nope".to_owned()));
+    let removed = vault
+        .write_with_retry(&p("new.md"), &claude(), 3, |_| Ok::<_, ()>(None))
+        .unwrap();
+    assert_eq!(removed.change().unwrap().op, ChangeOp::Delete);
+    let err: RetryError<String> = RetryError::Conflict {
+        path: inbox,
+        attempts: 4,
+        current_hash: None,
+        current_content: None,
+    };
+    assert!(err.to_string().contains("4 attempts"));
+}
+
+#[test]
+fn r_3_3_7_conflicts_record_every_version_seen() {
+    // R-3.3.6, R-3.3.7
+    // Every swap reports that someone else changed the file first.
+    let fs = Arc::new(super::TestFs {
+        contended: true,
+        ..super::TestFs::default()
+    });
+    let vault = Vault::init(fs.clone(), VaultConfig::default(), &Actor::System, env()).unwrap();
+    let path = p("busy.md");
+    let err = vault
+        .write_with_retry(&path, &claude(), 2, |c| {
+            Ok::<_, ()>(Some(format!("{}+", c.unwrap_or_default())))
+        })
+        .unwrap_err();
+    match err {
+        RetryError::Conflict {
+            attempts,
+            current_content,
+            ..
+        } => {
+            assert_eq!(attempts, 3);
+            assert!(current_content.unwrap().starts_with("theirs-"));
+        }
+        other => panic!("{other:?}"),
+    }
+    let records = vault
+        .history()
+        .list(&ChangeFilter {
+            path: Some(path),
+            ..Default::default()
+        })
+        .unwrap();
+    // Each attempt: the displaced version and the current one, both by `external`.
+    assert_eq!(records.len(), 6);
+    assert!(records.iter().all(|r| r.actor == Actor::External));
+    for r in &records {
+        assert!(vault.history().blob(&r.after.unwrap()).unwrap().is_some());
+    }
+}
+
+#[test]
+fn r_3_3_5_rename() {
+    // R-3.3.5
+    let (_, vault) = new_vault();
+    let inbox = vault.read(&p("Inbox.md")).unwrap().unwrap();
+    // Target exists: conflict.
+    let out = vault
+        .rename(&p("Inbox.md"), &p("AGENTS.md"), &inbox.hash, &Actor::Cli)
+        .unwrap();
+    assert!(matches!(out, WriteOutcome::Conflict { .. }));
+    // Stale hash: conflict.
+    let out = vault
+        .rename(&p("Inbox.md"), &p("In.md"), &h("x"), &Actor::Cli)
+        .unwrap();
+    assert!(matches!(out, WriteOutcome::Conflict { .. }));
+    let out = vault
+        .rename(
+            &p("Inbox.md"),
+            &p("archive/In.md"),
+            &inbox.hash,
+            &Actor::Cli,
+        )
+        .unwrap();
+    let change = out.change().unwrap();
+    assert_eq!(change.op, ChangeOp::Rename);
+    assert_eq!(change.from, Some(p("Inbox.md")));
+    assert_eq!(change.before, change.after);
+    assert!(vault.read(&p("Inbox.md")).unwrap().is_none());
+    assert_eq!(
+        vault.read(&p("archive/In.md")).unwrap().unwrap().content,
+        INBOX_MD
+    );
+    assert_eq!(
+        vault
+            .rename(&p(".vault/local/a"), &p("b.md"), &inbox.hash, &Actor::Cli)
+            .unwrap_err(),
+        VaultError::LocalPath(p(".vault/local/a"))
+    );
+}
+
+/// A `TestFs` vault with `notes/plan.md` written, for the case-only rename tests.
+fn case_vault() -> (Arc<super::TestFs>, Vault, VaultPath) {
+    let fs = Arc::new(super::TestFs::default());
+    let vault = Vault::init(fs.clone(), VaultConfig::default(), &Actor::System, env()).unwrap();
+    let plan = p("notes/plan.md");
+    vault
+        .write(&plan, None, &text("# Plan\n"), &claude())
+        .unwrap();
+    (fs, vault, plan)
+}
+
+fn renames(vault: &Vault) -> usize {
+    let all = vault.history().list(&ChangeFilter::default()).unwrap();
+    all.iter().filter(|r| r.op == ChangeOp::Rename).count()
+}
+
+#[test]
+fn r_3_3_5_a_case_only_rename_that_fails_puts_the_file_back_and_records_nothing() {
+    // R-3.3.5, E13: when the second step fails and the move back works, or the first step
+    // fails, the file stays where it was, no record is left and history has no rename.
+    let (fs, vault, plan) = case_vault();
+    let temp = p(&format!("notes/{TEMP_MARKER}rename-plan.md"));
+    for failing in [temp, plan.clone()] {
+        *fs.fail_rename.lock().unwrap() = Some(failing.clone());
+        let hash = vault.read(&plan).unwrap().unwrap().hash;
+        let err = vault.rename(&plan, &p("notes/Plan.md"), &hash, &claude());
+        assert!(err.is_err(), "{failing}: {err:?}");
+        assert_eq!(vault.read(&plan).unwrap().unwrap().content, "# Plan\n");
+        assert!(vault.read(&p("notes/Plan.md")).unwrap().is_none());
+        assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
+        assert_eq!(renames(&vault), 0);
+    }
+}
+
+#[test]
+fn r_3_3_5_a_later_case_only_rename_first_puts_back_one_stopped_half_way() {
+    // R-3.3.5, E13: a case-only rename stopped half way on a vault that stays open is put back
+    // by the next case-only rename, which never overwrites or drops its record; if putting it
+    // back fails, the new rename is refused and the record stays for the next open.
+    let (fs, vault, plan) = case_vault();
+    let todo = p("notes/todo.md");
+    vault
+        .write(&todo, None, &text("# Todo\n"), &claude())
+        .unwrap();
+    let stop = |from: &VaultPath, to: &str| {
+        let hash = vault.read(from).unwrap().unwrap().hash;
+        fs.fail_temp_renames
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let out = vault.rename(from, &p(to), &hash, &claude());
+        fs.fail_temp_renames
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        out
+    };
+    stop(&plan, "notes/Plan.md").unwrap_err();
+    assert!(vault.read(&plan).unwrap().is_none());
+    // The put-back fails too: the new rename is refused and the record still names plan.
+    stop(&todo, "notes/Todo.md").unwrap_err();
+    assert_eq!(vault.read(&todo).unwrap().unwrap().content, "# Todo\n");
+    // Now it works: plan is back, and todo is renamed.
+    let hash = vault.read(&todo).unwrap().unwrap().hash;
+    vault
+        .rename(&todo, &p("notes/Todo.md"), &hash, &claude())
+        .unwrap();
+    assert_eq!(vault.read(&plan).unwrap().unwrap().content, "# Plan\n");
+    assert_eq!(
+        vault.read(&p("notes/Todo.md")).unwrap().unwrap().content,
+        "# Todo\n"
+    );
+    assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
+    // A same-named file in the same folder: its temporary name would be the stuck one's.
+    stop(&plan, "notes/Plan.md").unwrap_err();
+    vault
+        .write(&plan, None, &text("# New plan\n"), &claude())
+        .unwrap();
+    let hash = vault.read(&plan).unwrap().unwrap().hash;
+    vault
+        .rename(&plan, &p("notes/PLAN.md"), &hash, &claude())
+        .unwrap();
+    assert_eq!(
+        vault.read(&p("notes/PLAN.md")).unwrap().unwrap().content,
+        "# New plan\n"
+    );
+    let beside = vault.read(&p("notes/plan 2.md")).unwrap().unwrap();
+    assert_eq!(beside.content, "# Plan\n");
+    assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
+}
+
+#[test]
+fn r_3_3_5_a_case_only_rename_onto_a_letter_case_twin_is_a_conflict_on_the_twin() {
+    // R-3.1.3, R-3.3.5: on case-sensitive storage `notes/Plan.md` may be another file; the
+    // rename fails as a conflict carrying that target, whether its bytes differ or not, and
+    // leaves both files where they are.
+    for twin in ["# Their plan\n", "# Plan\n"] {
+        let (fs, vault, plan) = case_vault();
+        let upper = p("notes/Plan.md");
+        vault.write(&upper, None, &text(twin), &claude()).unwrap();
+        let hash = vault.read(&plan).unwrap().unwrap().hash;
+        let out = vault.rename(&plan, &upper, &hash, &claude()).unwrap();
+        match out {
+            WriteOutcome::Conflict {
+                current_hash,
+                current_content,
+            } => {
+                assert_eq!(current_content.as_deref(), Some(twin));
+                assert_eq!(current_hash, Some(ContentHash::of(twin.as_bytes())));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(vault.read(&plan).unwrap().unwrap().content, "# Plan\n");
+        assert_eq!(vault.read(&upper).unwrap().unwrap().content, twin);
+        assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
+        assert_eq!(renames(&vault), 0);
+    }
+}
+
+#[test]
+fn r_3_3_5_a_case_only_rename_stopped_half_way_is_put_back_at_open() {
+    // R-3.3.5: a case-only rename goes through a temporary name, which no listing shows; one
+    // stopped there (here both later renames fail, as when the disk goes away; a crash leaves
+    // the same state) is put back where history has the note when the vault is next opened.
+    let fs = Arc::new(super::TestFs::default());
+    let vault = Vault::init(fs.clone(), VaultConfig::default(), &Actor::System, env()).unwrap();
+    let plan = p("notes/plan.md");
+    let interrupt = |vault: &Vault| {
+        let hash = vault.read(&plan).unwrap().unwrap().hash;
+        fs.fail_temp_renames
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        vault
+            .rename(&plan, &p("notes/Plan.md"), &hash, &claude())
+            .unwrap_err();
+        fs.fail_temp_renames
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let listed = fs.list().unwrap().files;
+        assert!(
+            !listed.iter().any(|f| f.as_str().starts_with("notes/")),
+            "{listed:?}"
+        );
+    };
+    vault
+        .write(&plan, None, &text("# Plan\n"), &claude())
+        .unwrap();
+    interrupt(&vault);
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    assert_eq!(vault.read(&plan).unwrap().unwrap().content, "# Plan\n");
+    assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
+    let latest = vault.history().list(&ChangeFilter::default()).unwrap();
+    assert_eq!(latest.last().unwrap().path, plan);
+    // A file that took the old name meanwhile is kept; the note goes beside it.
+    interrupt(&vault);
+    fs.write_atomic(&plan, b"# Someone else's\n").unwrap();
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    assert_eq!(
+        vault.read(&plan).unwrap().unwrap().content,
+        "# Someone else's\n"
+    );
+    let beside = vault.read(&p("notes/plan 2.md")).unwrap().unwrap();
+    assert_eq!(beside.content, "# Plan\n");
+    // Once put back, nothing is left to do: the next open changes nothing.
+    let listed = fs.list().unwrap().files;
+    Vault::open(fs.clone(), env()).unwrap();
+    assert_eq!(fs.list().unwrap().files, listed);
+    // A rename that completes leaves no record behind.
+    let hash = vault.read(&plan).unwrap().unwrap().hash;
+    vault
+        .rename(&plan, &p("notes/Plan.md"), &hash, &claude())
+        .unwrap();
+    assert!(fs.read(&p(CASE_RENAME_RECORD)).unwrap().is_none());
+    assert!(vault.read(&p("notes/Plan.md")).unwrap().is_some());
+}
+
+#[test]
+fn r_3_3_11_undo_restores_when_unchanged() {
+    // R-3.3.11
+    let (_, vault) = new_vault();
+    let inbox = p("Inbox.md");
+    let edit = vault
+        .write(
+            &inbox,
+            Some(&h(INBOX_MD)),
+            &text("# Inbox\n- [ ] x\n"),
+            &claude(),
+        )
+        .unwrap();
+    let id = edit.change().unwrap().id.clone();
+    let user = Actor::User("u1".into());
+    match vault.undo(&id, &user).unwrap() {
+        UndoOutcome::Undone(record) => {
+            assert_eq!(record.actor, user);
+            assert_eq!(record.undoes, Some(id.clone()));
+            assert_eq!(record.after, Some(h(INBOX_MD)));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(vault.read(&inbox).unwrap().unwrap().content, INBOX_MD);
+    // Undoing it again: the file has moved on (it no longer has the after-version).
+    match vault.undo(&id, &user).unwrap() {
+        UndoOutcome::MovedOn {
+            change,
+            current_hash,
+            diff,
+        } => {
+            assert_eq!(change.id, id);
+            assert_eq!(current_hash, Some(h(INBOX_MD)));
+            assert!(diff.contains("-- [ ] x"), "{diff}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Undo a create: the file is removed; undo a delete: it comes back.
+    let created = vault
+        .write(&p("n.md"), None, &text("n"), &claude())
+        .unwrap();
+    assert!(matches!(
+        vault.undo(&created.change().unwrap().id, &user).unwrap(),
+        UndoOutcome::Undone(_)
+    ));
+    assert!(vault.read(&p("n.md")).unwrap().is_none());
+    let deleted = vault
+        .write(
+            &p("AGENTS.md"),
+            Some(&h(AGENTS_MD)),
+            &NewContent::Delete,
+            &claude(),
+        )
+        .unwrap();
+    assert!(matches!(
+        vault.undo(&deleted.change().unwrap().id, &user).unwrap(),
+        UndoOutcome::Undone(_)
+    ));
+    assert_eq!(
+        vault.read(&p("AGENTS.md")).unwrap().unwrap().content,
+        AGENTS_MD
+    );
+    // Unknown id.
+    let unknown = crate::history::ChangeId::new(Timestamp::UNIX_EPOCH, 5);
+    assert_eq!(
+        vault.undo(&unknown, &user).unwrap_err(),
+        VaultError::UnknownChange(unknown)
+    );
+}
+
+#[test]
+fn r_3_3_11_undo_merges_through_the_hook() {
+    // R-3.3.11
+    let (_, vault) = new_vault();
+    let path = p("m.md");
+    vault
+        .write(&path, None, &text("a\nb\nc\n"), &Actor::Cli)
+        .unwrap();
+    let edit = vault
+        .write(&path, Some(&h("a\nb\nc\n")), &text("a\nB\nc\n"), &claude())
+        .unwrap();
+    vault
+        .write(
+            &path,
+            Some(&h("a\nB\nc\n")),
+            &text("a\nB\nc\nd\n"),
+            &Actor::Cli,
+        )
+        .unwrap();
+    let id = edit.change().unwrap().id.clone();
+    let seen = std::sync::Mutex::new(None);
+    let merge = |m: UndoMerge<'_>| {
+        *seen.lock().unwrap() =
+            Some((m.base.to_owned(), m.target.to_owned(), m.current.to_owned()));
+        Some("a\nb\nc\nd\n".to_owned())
+    };
+    match vault.undo_with(&id, &Actor::Cli, &merge).unwrap() {
+        UndoOutcome::Merged(record) => assert_eq!(record.undoes, Some(id)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        seen.lock().unwrap().clone().unwrap(),
+        (
+            "a\nB\nc\n".into(),
+            "a\nb\nc\n".into(),
+            "a\nB\nc\nd\n".into()
+        )
+    );
+    assert_eq!(vault.read(&path).unwrap().unwrap().content, "a\nb\nc\nd\n");
+}
+
+#[test]
+fn r_3_3_7_a_rename_first_records_an_unrecorded_outside_edit() {
+    // R-3.3.7: regression, a rename used to skip the outside edit, so its blob was never
+    // stored and the rename's `before` did not continue the file's chain.
+    let (fs, vault) = new_vault();
+    let a = p("a.md");
+    let first = vault.write(&a, None, &text("one\n"), &claude()).unwrap();
+    let first = first.change().unwrap().clone();
+    fs.write_atomic(&a, b"two\n").unwrap();
+    let moved = vault
+        .rename(&a, &p("b.md"), &h("two\n"), &Actor::Cli)
+        .unwrap();
+    let moved = moved.change().unwrap().clone();
+    let records = vault.history().records().unwrap();
+    let at = records.iter().position(|r| r.id == moved.id).unwrap();
+    let external = &records[at - 1];
+    assert_eq!(
+        (&external.path, external.op, &external.actor),
+        (&a, ChangeOp::Modify, &Actor::External)
+    );
+    assert_eq!(external.before, first.after);
+    assert_eq!(external.after, Some(h("two\n")));
+    assert_eq!(moved.before, external.after);
+    assert_eq!(
+        vault.history().blob(&h("two\n")).unwrap().as_deref(),
+        Some(&b"two\n"[..])
+    );
+    // The renamed file changes again: undoing the rename has moved on, it does not miss
+    // a blob.
+    vault
+        .write(&p("b.md"), Some(&h("two\n")), &text("three\n"), &claude())
+        .unwrap();
+    assert!(matches!(
+        vault.undo(&moved.id, &Actor::Cli).unwrap(),
+        UndoOutcome::MovedOn { .. }
+    ));
+}
+
+#[test]
+fn r_3_3_11_undo_rename_and_missing_blob() {
+    // R-3.3.11
+    let (fs, vault) = new_vault();
+    let inbox = vault.read(&p("Inbox.md")).unwrap().unwrap();
+    let moved = vault
+        .rename(&p("Inbox.md"), &p("Old.md"), &inbox.hash, &claude())
+        .unwrap();
+    let id = moved.change().unwrap().id.clone();
+    assert!(matches!(
+        vault.undo(&id, &Actor::Cli).unwrap(),
+        UndoOutcome::Undone(_)
+    ));
+    assert!(vault.read(&p("Inbox.md")).unwrap().is_some());
+    // Renamed back already: moved on.
+    assert!(matches!(
+        vault.undo(&id, &Actor::Cli).unwrap(),
+        UndoOutcome::MovedOn { .. }
+    ));
+    // A blob removed by hand.
+    let edit = vault
+        .write(
+            &p("Inbox.md"),
+            Some(&inbox.hash),
+            &text("changed\n"),
+            &claude(),
+        )
+        .unwrap();
+    fs.remove(&blob_path(&inbox.hash)).unwrap();
+    assert_eq!(
+        vault
+            .undo(&edit.change().unwrap().id, &Actor::Cli)
+            .unwrap_err(),
+        VaultError::MissingBlob(inbox.hash)
+    );
+}
+
+#[test]
+fn r_3_3_13_record_external_and_reconcile() {
+    // R-3.3.13
+    let (fs, vault) = new_vault();
+    let inbox = p("Inbox.md");
+    // Own writes are not external.
+    vault
+        .write(&inbox, Some(&h(INBOX_MD)), &text("mine\n"), &claude())
+        .unwrap();
+    assert_eq!(
+        vault.record_external(&inbox, &Actor::External).unwrap(),
+        None
+    );
+    // Another program edits, creates and removes files.
+    fs.write_atomic(&inbox, b"theirs\n").unwrap();
+    fs.write_atomic(&p("new.md"), b"new\n").unwrap();
+    fs.write_atomic(&p(".git/HEAD"), b"ref\n").unwrap();
+    fs.remove(&p("AGENTS.md")).unwrap();
+    let changes = vault.reconcile(&Actor::External).unwrap();
+    let summary: Vec<(String, ChangeOp)> =
+        changes.iter().map(|c| (c.path.to_string(), c.op)).collect();
+    assert_eq!(
+        summary,
+        [
+            ("AGENTS.md".into(), ChangeOp::Delete),
+            ("Inbox.md".into(), ChangeOp::Modify),
+            ("new.md".into(), ChangeOp::Create)
+        ]
+    );
+    assert!(changes.iter().all(|c| c.actor == Actor::External));
+    assert_eq!(changes[1].before, Some(h("mine\n")));
+    // Nothing new: nothing recorded.
+    assert_eq!(vault.reconcile(&Actor::External).unwrap(), Vec::new());
+    let watcher_actor = Actor::Agent("sandbox".into());
+    fs.write_atomic(&inbox, b"agent\n").unwrap();
+    assert_eq!(
+        vault
+            .record_external(&inbox, &watcher_actor)
+            .unwrap()
+            .unwrap()
+            .actor,
+        watcher_actor
+    );
+    assert_eq!(
+        vault
+            .record_external(&p(".vault/local/x"), &watcher_actor)
+            .unwrap(),
+        None
+    );
+    assert!(fs.read(&log_path()).unwrap().is_some());
+}
+
+#[test]
+fn r_3_3_13_a_path_that_is_a_folder_now_records_no_file() {
+    // R-3.3.13, R-3.10.1: a watcher reports a path as gone and a folder of that name appears
+    // before it is checked (`.vault`, when history's appends recreate it after the vault folder
+    // was removed): not a failure of the check. A file history knew there is recorded removed.
+    let (fs, vault) = new_vault();
+    assert_eq!(
+        vault
+            .record_external(&p(".vault"), &Actor::External)
+            .unwrap(),
+        None
+    );
+    vault
+        .write(&p("plan"), None, &text("a file\n"), &claude())
+        .unwrap();
+    fs.remove(&p("plan")).unwrap();
+    fs.write_atomic(&p("plan/inside.md"), b"x\n").unwrap();
+    let change = vault
+        .record_external(&p("plan"), &Actor::External)
+        .unwrap()
+        .unwrap();
+    assert_eq!(change.op, ChangeOp::Delete);
+}
+
+#[test]
+fn r_3_3_13_watch_ignore_rules() {
+    // R-3.3.13
+    for ignored in [
+        ".vault/local/history/log.jsonl",
+        ".git/HEAD",
+        ".DS_Store",
+        "notes/.a.md.swp",
+        "notes/a.md~",
+        "notes/.vault-tmp-1-2",
+        ".vault/.hidden",
+        "a/.obsidian/x.json",
+    ] {
+        assert!(is_watch_ignored(ignored), "{ignored}");
+    }
+    for watched in [
+        ".vault/config.toml",
+        ".vault/templates/t.md",
+        "Inbox.md",
+        "a/b.md",
+        "a.b/c.md",
+    ] {
+        assert!(!is_watch_ignored(watched), "{watched}");
+    }
+}
+
+#[test]
+fn r_3_3_14_env_supplies_ids() {
+    // R-3.3.14
+    let (_, vault) = new_vault();
+    let a = vault.id_gen().next_u64();
+    let b = vault.id_gen().next_u64();
+    assert_ne!(a, b);
+    assert_eq!(vault.clock().now().to_string(), "2026-11-25T10:00:00Z");
+    assert!(vault.fs().list().is_ok());
+    let system = VaultEnv::system().unwrap();
+    assert!(format!("{system:?}").contains("VaultEnv"));
+}
+
+#[test]
+fn r_3_3_12_opening_a_vault_compacts_old_history() {
+    // R-3.3.12, docs/decisions/2026-11-27-history-compaction-runs-at-vault-open-at-most-once-a-day.md:
+    // regression, nothing ever ran compaction, so history grew without limit on every device.
+    let (fs, vault) = new_vault();
+    let note = p("notes/a.md");
+    let mut expected = None;
+    for i in 0..3 {
+        let body = format!("v{i}\n");
+        vault
+            .write(&note, expected.as_ref(), &text(&body), &claude())
+            .unwrap();
+        expected = Some(h(&body));
+    }
+    let before = vault.history().records().unwrap().len();
+    let later = || VaultEnv {
+        clock: Arc::new(ManualClock::new(
+            "2027-01-10T10:00:00Z".parse::<Timestamp>().unwrap(),
+        )),
+        id_gen: Box::new(SeededIdGen::new(8)),
+    };
+    let reopened = Vault::open(fs.clone(), later()).unwrap();
+    let after = reopened.history().records().unwrap();
+    assert!(after.len() < before, "{before} -> {}", after.len());
+    let merged = after.iter().find(|r| r.path == note).unwrap();
+    assert_eq!((merged.before, merged.after), (None, Some(h("v2\n"))));
+    // Once a day at most: the next open does not look again.
+    assert_eq!(reopened.compact_history_if_due().unwrap(), None);
+}
+
+/// A merge note with one losing due date, as a sync merge where this side won writes it.
+fn losing_due() -> crate::history::MergeNote {
+    use crate::merge::{FieldResolution, Side, WinnerRule};
+    crate::history::MergeNote {
+        resolutions: vec![FieldResolution {
+            task: "t-1".into(),
+            field: "due".into(),
+            winner: Side::Local,
+            rule: WinnerRule::LaterEdit,
+            kept: "@due(2026-12-02)".into(),
+            lost: "@due(2026-12-01)".into(),
+        }],
+        dropped_duplicates: Vec::new(),
+    }
+}
+
+#[test]
+fn r_3_4_24_a_merge_this_side_won_records_its_losing_values() {
+    // R-3.4.24, docs/decisions/2026-11-27-the-sync-merge-records-its-losing-values-in-history.md:
+    // the merged text is the file's text, so nothing is written, but a record with the same
+    // before and after carries the note, after an outside edit not yet recorded.
+    let (fs, vault) = new_vault();
+    let a = p("a.md");
+    let first = vault.write(&a, None, &text("v1\n"), &claude()).unwrap();
+    let first = first.change().unwrap().clone();
+    fs.write_atomic(&a, b"v2\n").unwrap();
+    let before = vault.history().records().unwrap().len();
+    let note = losing_due();
+    let outcome = vault
+        .write_merge(&a, Some(&h("v2\n")), "v2\n", &Actor::Cli, &note)
+        .unwrap();
+    let records = vault.history().records().unwrap();
+    assert_eq!(records.len(), before + 2, "{records:#?}");
+    let (external, merged) = (&records[before], &records[before + 1]);
+    assert_eq!(
+        (
+            &external.path,
+            &external.actor,
+            external.before,
+            external.after
+        ),
+        (&a, &Actor::External, first.after, Some(h("v2\n")))
+    );
+    assert_eq!(
+        (
+            &merged.path,
+            &merged.actor,
+            merged.op,
+            merged.before,
+            merged.after
+        ),
+        (
+            &a,
+            &Actor::Cli,
+            ChangeOp::Modify,
+            Some(h("v2\n")),
+            Some(h("v2\n"))
+        )
+    );
+    assert_eq!(merged.merge.as_deref(), Some(&note));
+    assert_eq!(outcome.change(), Some(merged));
+    assert_eq!(
+        vault.history().blob(&h("v2\n")).unwrap().as_deref(),
+        Some(&b"v2\n"[..])
+    );
+    assert_eq!(fs.read(&a).unwrap().as_deref(), Some(&b"v2\n"[..]));
+    // Nothing decided and nothing changed: nothing is written or recorded.
+    let empty = crate::history::MergeNote::default();
+    assert!(matches!(
+        vault
+            .write_merge(&a, Some(&h("v2\n")), "v2\n", &Actor::Cli, &empty)
+            .unwrap(),
+        WriteOutcome::Unchanged { .. }
+    ));
+    assert_eq!(vault.history().records().unwrap().len(), before + 2);
+    // A merge that changes the text: one ordinary record carrying the note.
+    let changed = vault
+        .write_merge(&a, Some(&h("v2\n")), "v3\n", &Actor::Cli, &note)
+        .unwrap();
+    let changed = changed.change().unwrap();
+    assert_eq!(
+        (changed.before, changed.after, changed.merge.as_deref()),
+        (Some(h("v2\n")), Some(h("v3\n")), Some(&note))
+    );
+    assert_eq!(vault.history().records().unwrap().len(), before + 3);
+    assert_eq!(vault.read(&a).unwrap().unwrap().content, "v3\n");
+}
+
+#[test]
+fn r_3_3_12_a_failed_compaction_at_open_is_kept_for_the_caller() {
+    // R-3.3.12, E9: regression, a compaction that failed at open was dropped unseen, so a
+    // device whose history can't be compacted grew it for good without anyone knowing.
+    let (fs, _) = new_vault();
+    let test_fs = Arc::new(super::TestFs {
+        inner: fs,
+        ..super::TestFs::default()
+    });
+    *test_fs.fail.lock().unwrap() = Some(p(crate::history::COMPACTED_PATH));
+    let vault = Vault::open(test_fs.clone(), env()).unwrap();
+    assert!(
+        matches!(vault.compaction_error(), Some(VaultError::Fs(_))),
+        "{:?}",
+        vault.compaction_error()
+    );
+    // The next open tries again, and has nothing to report.
+    assert_eq!(
+        Vault::open(test_fs, env()).unwrap().compaction_error(),
+        None
+    );
+}
+
+#[test]
+fn r_3_3_60_opening_without_compaction_leaves_history_as_it_is() {
+    // R-3.3.60: `vault history compact` opens without the daily compaction, so it reports what
+    // it compacted itself.
+    let (fs, vault) = new_vault();
+    let note = p("notes/a.md");
+    vault.write(&note, None, &text("v0\n"), &claude()).unwrap();
+    vault
+        .write(&note, Some(&h("v0\n")), &text("v1\n"), &claude())
+        .unwrap();
+    let before = vault.history().records().unwrap();
+    let later = VaultEnv {
+        clock: Arc::new(ManualClock::new(
+            "2027-01-10T10:00:00Z".parse::<Timestamp>().unwrap(),
+        )),
+        id_gen: Box::new(SeededIdGen::new(8)),
+    };
+    let reopened = Vault::open_without_compaction(fs, later).unwrap();
+    assert_eq!(reopened.history().records().unwrap(), before);
+    assert!(
+        reopened.compact_history_if_due().unwrap().is_some(),
+        "still due"
+    );
+}

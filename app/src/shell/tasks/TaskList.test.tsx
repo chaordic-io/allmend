@@ -1,0 +1,737 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { CoreError } from "../../core/errors";
+import type { NotePath, Op, VaultId, VaultSummary } from "../../core/types";
+import en from "../../i18n/locales/en-US.json";
+import { createDemoCore } from "../../test/demoData";
+import { okResult } from "../../test/fakeCore";
+import { scrolledIntoView } from "../../test/setup";
+import { present, renderApp } from "../../test/render";
+import { TOAST_MS } from "../Toast";
+import { addDays, localDate } from "./dates";
+import { createIntl } from "react-intl";
+import { formatDayHeading } from "../format";
+import type { PdfDocument } from "../attachments/pdf";
+
+// pdf.js needs a worker and a canvas, which jsdom lacks (its own tests: attachments/pdf.test.ts).
+vi.mock("../attachments/pdf", () => ({
+  openPdf: (): Promise<PdfDocument> => Promise.resolve({ pages: 1, render: () => Promise.resolve(), destroy: () => undefined }),
+}));
+
+async function openToday() {
+  const core = createDemoCore({ conflicts: false });
+  const view = renderApp({ core });
+  const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+  return { ...view, core, list };
+}
+
+/**
+ * The row's "Details" action: a click on the title edits it in place now, so the panel opens from
+ * the action or the meta line (docs/proposals/projects-tasks-notes-ux.md §3 "Row hover and focus
+ * actions", accepted 2026-11-27).
+ */
+const details = (title: string) => en["task.openDetails"].replace("{title}", title);
+/** A group heading's own text, without its "Add task" button. */
+const headingOf = (el: Element) => el.querySelector(".task-group__title")?.textContent;
+
+const lastOps = (core: { applied: { ops: readonly Op[] }[] }) => core.applied.at(-1)?.ops ?? [];
+
+/** A drag's data as a browser keeps it: what `setData` sets is listed in `types`. */
+function dragData(types: string[] = []) {
+  return {
+    effectAllowed: "",
+    types,
+    setData(type: string) {
+      types.push(type);
+    },
+  };
+}
+
+describe("R-3.6.30: grouped lists", () => {
+  it("head Upcoming's overdue tasks as overdue, above the days to come", async () => {
+    window.location.hash = "#/upcoming";
+    renderApp({ core: createDemoCore({ conflicts: false }) });
+    const list = await screen.findByRole("listbox", { name: en["nav.upcoming"] });
+    const items = within(list).getAllByRole("presentation", { hidden: false });
+    const headings = items.filter((el) => el.classList.contains("task-group")).map(headingOf);
+    expect(headings[0]).toBe(en["tasks.group.overdue"]);
+    expect(headings).toHaveLength(4);
+    // Tomorrow by name, later days by weekday and date through Intl.
+    expect(headings[1]).toBe(en["tasks.group.tomorrow"]);
+    const intl = createIntl({ locale: "en-US", messages: {} });
+    expect(headings[2]).toBe(formatDayHeading(intl, addDays(localDate(new Date()), 3)));
+    const overdue = present(items.find((el) => el.classList.contains("task-group") && headingOf(el) === en["tasks.group.overdue"]));
+    expect(overdue).toHaveClass("task-group--overdue");
+    // The overdue task comes first and is still an option the keys act on.
+    expect(within(list).getAllByRole("option")[0]).toHaveTextContent("Renew the domain");
+  });
+
+  it("head Today's tasks by project title, then the ones with no project", async () => {
+    const { list } = await openToday();
+    const groups = [...list.querySelectorAll(".task-group")];
+    expect(groups.map(headingOf)).toEqual(["Website relaunch", en["tasks.group.noProject"]]);
+    expect(groups[0]).toHaveClass("task-group--project");
+    expect(groups[1]).toHaveClass("task-group--noProject");
+    // Headings are not options: the four tasks stay the listbox's only options.
+    expect(within(list).getAllByRole("option")).toHaveLength(4);
+    expect(groups.every((el) => el.getAttribute("role") === "presentation")).toBe(true);
+  });
+
+  it("show no headings in a list that is not grouped", async () => {
+    // The project page lists its tasks with no `group:` line (TaskQuery::Project).
+    window.location.hash = "#/projects/website?vault=v-personal";
+    renderApp({ core: createDemoCore({ conflicts: false }) });
+    expect(await screen.findByText("Pick a CMS")).toBeInTheDocument();
+    expect(document.querySelectorAll(".task-group")).toHaveLength(0);
+  });
+});
+
+describe("R-3.6.13: task rows", () => {
+  it("show the checkbox with priority colour, title with marks, due chip, place and assignee", async () => {
+    const { list } = await openToday();
+    const rows = within(list).getAllByRole("option");
+    expect(rows).toHaveLength(4);
+    const first = present(rows[0]);
+    expect(within(first).getByRole("checkbox", { name: "Complete “Pick a CMS #web”" })).toHaveClass("task__check--p1");
+    expect(within(first).getByText("#web")).toHaveClass("mark-tag");
+    expect(within(first).getByText("Website relaunch")).toBeInTheDocument();
+    expect(first.querySelector(".chip--today")).not.toBeNull();
+    const second = present(rows[1]);
+    expect(second.querySelector(".chip--overdue")).not.toBeNull();
+    expect(within(second).getByRole("img", { name: "Assigned to sam" })).toHaveTextContent("SA");
+    expect(within(second).getByText("from Inbox")).toBeInTheDocument();
+    const third = present(rows[2]);
+    // The repeat mark is a chip with the rule in words, the next date in its tooltip (proposal §3 "Recurring tasks").
+    const repeat = present(third.querySelector(".chip--repeat"));
+    expect(repeat).toHaveTextContent("every Friday");
+    expect(repeat.getAttribute("title")).toMatch(/^Repeats every Friday\. Next: /);
+    expect(third.querySelector(".chip--due")?.textContent).toMatch(/4:00/);
+  });
+
+  it("show a link in the title by its target, without brackets", async () => {
+    window.location.hash = "#/inbox";
+    renderApp({ core: createDemoCore({ conflicts: false }) });
+    // In the list: the sidebar's notes tree has a "Landing page" too (R-3.6.41).
+    expect(await within(await screen.findByRole("main")).findByText("Landing page")).toHaveClass("mark-link");
+  });
+});
+
+describe("R-3.6.14: keyboard", () => {
+  it("moves with j and k, and acts on the selected row", async () => {
+    const { core, list } = await openToday();
+    list.focus();
+    const today = localDate(new Date());
+    const selected = () => within(list).getAllByRole("option").findIndex((o) => o.getAttribute("aria-selected") === "true");
+    expect(selected()).toBe(0);
+    await userEvent.keyboard("jj");
+    expect(selected()).toBe(2);
+    await userEvent.keyboard("k");
+    expect(selected()).toBe(1);
+    await userEvent.keyboard("{ArrowDown}{ArrowUp}");
+    expect(selected()).toBe(1);
+    await userEvent.keyboard("t");
+    expect(lastOps(core)).toEqual([{ kind: "set_due", task: expect.objectContaining({ line: core.data.tasks["today"]?.[1]?.line }) as unknown, due: today }]);
+    await userEvent.keyboard("m");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: addDays(today, 1) });
+    await userEvent.keyboard("3");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: 3 });
+    await userEvent.keyboard("2");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: null });
+    await userEvent.keyboard("kkkk");
+    expect(selected()).toBe(0);
+    await userEvent.keyboard("jjjjjj");
+    expect(selected()).toBe(3);
+  });
+
+  it("x completes, with an Undo toast", async () => {
+    const { core, list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("x");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "complete" });
+    expect(await screen.findByText(en["task.completed"])).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: en["toast.undo"] }));
+    expect(core.undone).toEqual(["c-applied"]);
+  });
+
+  it("e edits the title in place; Enter saves and Escape cancels", async () => {
+    const { core, list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("e");
+    const field = screen.getByRole("textbox", { name: en["task.editTitle"] });
+    expect(field).toHaveFocus();
+    // Typing in the field never triggers list keys or app shortcuts.
+    await userEvent.clear(field);
+    await userEvent.type(field, "Pick a CMS today{Enter}");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Pick a CMS today" });
+    list.focus();
+    await userEvent.keyboard("e");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: en["task.editTitle"] })).toBeNull();
+    expect(core.applied).toHaveLength(1);
+  });
+
+  it("d picks a due date or clears it", async () => {
+    const { core, list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("d");
+    const dialog = screen.getByRole("dialog", { name: en["task.dueTitle"] });
+    fireEvent.change(within(dialog).getByLabelText(en["task.due"]), { target: { value: "2026-12-24" } });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["task.dueSave"] }));
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: "2026-12-24" });
+    list.focus();
+    await userEvent.keyboard("d");
+    await userEvent.click(screen.getByRole("button", { name: en["task.dueClear"] }));
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: null });
+  });
+
+  it("Save with the date unchanged writes nothing, also for a task with a time or no date", async () => {
+    // R-3.6.14 (docs/decisions/2026-11-27-rescheduling-a-task-keeps-its-due-time.md)
+    const { core, list } = await openToday();
+    list.focus();
+    const saveUnchanged = async () => {
+      await userEvent.keyboard("d");
+      const dialog = screen.getByRole("dialog", { name: en["task.dueTitle"] });
+      await userEvent.click(within(dialog).getByRole("button", { name: en["task.dueSave"] }));
+      expect(screen.queryByRole("dialog", { name: en["task.dueTitle"] })).toBeNull();
+      list.focus();
+    };
+    // "Pick a CMS" (due today), then "Weekly review" (due today at 16:00).
+    await saveUnchanged();
+    await userEvent.keyboard("jj");
+    await saveUnchanged();
+    expect(core.applied).toHaveLength(0);
+    window.location.hash = "#/inbox";
+    const inbox = await screen.findByRole("listbox", { name: en["nav.inbox"] });
+    inbox.focus();
+    await userEvent.keyboard("d");
+    const dialog = screen.getByRole("dialog", { name: en["task.dueTitle"] });
+    expect(within(dialog).getByLabelText(en["task.due"])).toHaveValue("");
+    await userEvent.click(within(dialog).getByRole("button", { name: en["task.dueSave"] }));
+    expect(screen.queryByRole("dialog", { name: en["task.dueTitle"] })).toBeNull();
+    expect(core.applied).toHaveLength(0);
+  });
+
+  it("a key move past either end scrolls nothing, then or later", async () => {
+    const { core, list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("k");
+    await userEvent.keyboard("jjj");
+    scrolledIntoView.length = 0;
+    // On the last row: `j` moves nothing.
+    await userEvent.keyboard("j");
+    // A sync shifts every line, so the selected row's key changes without a key press.
+    const today = core.data.tasks["today"] ?? [];
+    core.data.tasks["today"] = today.map((r) => ({ ...r, line: r.line + 1 }));
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: present(today[0]).vault, paths: [present(today[0]).path] });
+    });
+    await waitFor(() => {
+      expect(list.getAttribute("aria-activedescendant")).toContain(String(present(today.at(-1)).line + 1));
+    });
+    expect(scrolledIntoView).toEqual([]);
+  });
+
+  it("p triages into a project (06 'Triage')", async () => {
+    const { core, list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("p");
+    const dialog = screen.getByRole("dialog", { name: en["task.triageTitle"] });
+    await userEvent.type(within(dialog).getByRole("textbox"), "gard");
+    expect(within(dialog).queryByRole("button", { name: "Website relaunch" })).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Garden" }));
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_project", project: "garden" });
+    list.focus();
+    await userEvent.keyboard("p");
+    await userEvent.type(screen.getByRole("textbox", { name: en["task.triageFilter"] }), "zzz");
+    expect(screen.getByText(en["task.triageEmpty"])).toBeInTheDocument();
+  });
+
+  it("o opens the source note at the task's line", async () => {
+    const { list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("o");
+    // The demo project's tasks are in its folder's index.md (R-3.1.36,
+    // docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
+    expect(window.location.hash).toBe("#/notes/projects/Website%20relaunch/index.md?line=5");
+  });
+
+  it("Enter opens the detail panel", async () => {
+    const { list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { level: 2, name: "Pick a CMS #web" })).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.15: completing", () => {
+  it("a recurring task says when it comes next", async () => {
+    const { core } = await openToday();
+    const recurring = screen.getByRole("checkbox", { name: "Complete “Weekly review”" });
+    await userEvent.click(recurring);
+    expect(await screen.findByText(/^Task completed\. Next: /)).toBeInTheDocument();
+    expect(lastOps(core)[0]).toMatchObject({ kind: "complete" });
+  });
+
+  it("reopens a done task, without a toast", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const today = core.data.tasks["today"] ?? [];
+    core.data.tasks["today"] = today.map((r, i) => (i === 0 ? { ...r, status: "done" } : r));
+    renderApp({ core });
+    // A done task shows with "All" (or "Done"), not in "To do" (R-3.6.45).
+    await userEvent.click(await screen.findByRole("radio", { name: en["tasks.status.all"] }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Reopen “Pick a CMS #web”" }));
+    expect(lastOps(core)[0]).toMatchObject({ kind: "reopen" });
+    expect(screen.queryByRole("button", { name: en["toast.undo"] })).toBeNull();
+  });
+
+  it("says why when the core refuses, and the toast goes away by itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { core } = await openToday();
+      core.failNext("applyOps", new CoreError("conflict"));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Complete “Water the plants”" }));
+      expect(await screen.findByText(en["error.conflict"])).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(TOAST_MS + 10);
+      });
+      expect(screen.queryByText(en["error.conflict"])).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an undo the core refuses is reported", async () => {
+    const { core } = await openToday();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Complete “Water the plants”" }));
+    core.failNext("undo", new CoreError("conflict"));
+    await userEvent.click(await screen.findByRole("button", { name: en["toast.undo"] }));
+    expect(await screen.findByText(en["error.conflict"])).toBeInTheDocument();
+  });
+
+  it("offers no undo when the core recorded no change", async () => {
+    const { core } = await openToday();
+    core.result = () => okResult({ change: null });
+    await userEvent.click(screen.getByRole("checkbox", { name: "Complete “Water the plants”" }));
+    expect(await screen.findByText(en["task.completed"])).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en["toast.undo"] })).toBeNull();
+  });
+});
+
+describe("R-3.6.16: drag to reorder", () => {
+  // Only lists in file order offer the drag (docs/decisions/2026-11-27-drag-to-reorder-only-in-task-lists-that-show-file-order.md):
+  // these tests drag on the project page, which lists its tasks with no `sort:` or `group:` line.
+  async function openProject(core = createDemoCore({ conflicts: false })) {
+    window.location.hash = "#/projects/website?vault=v-personal";
+    renderApp({ core });
+    await screen.findByText("Pick a CMS");
+    const list = screen.getAllByRole("listbox").find((l) => within(l).queryByText("Pick a CMS") !== null);
+    return { core, list: present(list) };
+  }
+
+  it("moves the dragged task before the one it is dropped on, in that task's note", async () => {
+    const { core, list } = await openProject();
+    const rows = within(list).getAllByRole("option");
+    const first = present(rows[0]);
+    const last = present(rows.at(-1));
+    const listed = core.data.tasks["project:website"] ?? [];
+    const data = dragData();
+    expect(first).toHaveAttribute("draggable", "true");
+    fireEvent.dragStart(last, { dataTransfer: data });
+    fireEvent.dragOver(first, { dataTransfer: data });
+    await act(async () => {
+      fireEvent.drop(first, { dataTransfer: data });
+      await Promise.resolve();
+    });
+    fireEvent.dragEnd(last);
+    const ops = lastOps(core);
+    const target = present(listed[0]);
+    expect(ops[0]).toMatchObject({ kind: "move", task: { line: listed.at(-1)?.line }, before: { line: target.line, path: target.path }, note: target.path });
+    // Dropping on itself does nothing.
+    fireEvent.dragStart(first, { dataTransfer: data });
+    fireEvent.drop(first, { dataTransfer: data });
+    expect(core.applied).toHaveLength(1);
+  });
+
+  it("offers no drop on a task of another vault (a task moves only within its vault)", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const mine = core.data.tasks["project:website"] ?? [];
+    const first = present(mine[0]);
+    core.data.tasks["project:website"] = [...mine, { ...first, vault: "v-team" as VaultId, title: "Team task", line: 40, id: null }];
+    window.location.hash = "#/projects/website";
+    renderApp({ core });
+    const team = (await screen.findByText("Team task")).closest<HTMLElement>("[role=option]");
+    const list = present(team?.closest<HTMLElement>("[role=listbox]") ?? undefined);
+    const rows = within(list).getAllByRole("option");
+    const own = present(rows[1]);
+    const data = dragData();
+    fireEvent.dragStart(own, { dataTransfer: data });
+    expect(team).not.toHaveClass("task-drop");
+    // A drop the browser was not offered is still refused.
+    await act(async () => {
+      fireEvent.drop(present(team ?? undefined), { dataTransfer: data });
+      await Promise.resolve();
+    });
+    expect(core.applied).toHaveLength(0);
+    // A row of the same vault is still a target.
+    expect(present(rows[0])).toHaveClass("task-drop");
+  });
+
+  it("never moves a task on a drop that is not the list's own drag", async () => {
+    // A file or a text selection dragged in from outside, while the list still remembers a drag
+    // whose end it never heard (R-3.6.16).
+    const { core, list } = await openProject();
+    const rows = within(list).getAllByRole("option");
+    fireEvent.dragStart(present(rows.at(-1)), { dataTransfer: dragData() });
+    const outside = dragData(["Files"]);
+    const over = fireEvent.dragOver(present(rows[0]), { dataTransfer: outside });
+    expect(over).toBe(true);
+    await act(async () => {
+      fireEvent.drop(present(rows[0]), { dataTransfer: outside });
+      await Promise.resolve();
+    });
+    expect(core.applied).toHaveLength(0);
+    // The remembered drag is dropped with it: no row is offered as a target any more.
+    expect(present(rows[0])).not.toHaveClass("task-drop");
+  });
+
+  it("keeps the dragged row rendered while a scroll takes it out of a long list's window", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const first = present(core.data.tasks["project:website"]?.[0]);
+    core.data.tasks["project:website"] = Array.from({ length: 1000 }, (_, i) => ({ ...first, title: `Step ${String(i)}`, title_marks: [], line: i + 3, id: null }));
+    window.location.hash = "#/projects/website?vault=v-personal";
+    renderApp({ core });
+    const list = present((await screen.findByText("Step 0")).closest<HTMLElement>("[role=listbox]") ?? undefined);
+    const source = present(within(list).getByText("Step 1").closest<HTMLElement>("[role=option]") ?? undefined);
+    const data = dragData();
+    fireEvent.dragStart(source, { dataTransfer: data });
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: -(500 * 58), width: 600, height: 60_000 }));
+    act(() => {
+      fireEvent.scroll(window);
+    });
+    expect(within(list).queryByText("Step 3")).toBeNull();
+    expect(source).toBeInTheDocument();
+    // So its end reaches the list, and a later outside drop finds no drag to apply.
+    fireEvent.dragEnd(source);
+    const target = present(within(list).getByText("Step 500").closest<HTMLElement>("[role=option]") ?? undefined);
+    expect(target).not.toHaveClass("task-drop");
+    await act(async () => {
+      fireEvent.drop(target, { dataTransfer: data });
+      await Promise.resolve();
+    });
+    expect(core.applied).toHaveLength(0);
+  });
+
+  it("is not offered in a sorted or grouped list, where a drop would change nothing the user sees", async () => {
+    // Regression: in Upcoming (sort: due, p; group: due) a drop moved the line in the file, and the
+    // list put the task back in date order.
+    const { core, list } = await openToday();
+    const rows = within(list).getAllByRole("option");
+    const [first, , third] = rows as [HTMLElement, HTMLElement, HTMLElement];
+    for (const row of rows) expect(row).toHaveAttribute("draggable", "false");
+    const data = dragData();
+    fireEvent.dragStart(third, { dataTransfer: data });
+    expect(first).not.toHaveClass("task-drop");
+    await act(async () => {
+      fireEvent.drop(first, { dataTransfer: data });
+      await Promise.resolve();
+    });
+    expect(core.applied).toHaveLength(0);
+  });
+
+  it("is not offered in a list the core sorted, even when it is not grouped", async () => {
+    const core = createDemoCore({ conflicts: false });
+    core.data.sorts["project:website"] = ["title"];
+    const { list } = await openProject(core);
+    for (const row of within(list).getAllByRole("option")) expect(row).toHaveAttribute("draggable", "false");
+  });
+});
+
+describe("R-3.6.17: the task detail panel", () => {
+  it("R-3.6.39: lists the task's attachments; a PDF opens in the viewer", async () => {
+    const { core } = await openToday();
+    const key = Object.keys(core.data.details).find((k) => core.data.details[k]?.task.title === "Pick a CMS #web");
+    const detail = core.data.details[present(key)];
+    core.data.details[present(key)] = { ...present(detail), attachments: ["attachments/cms comparison.pdf", "attachments/shortlist.csv"] as NotePath[] };
+    core.data.files["attachments/cms comparison.pdf"] = new Uint8Array([0x25]);
+    await userEvent.click(screen.getByRole("button", { name: details("Pick a CMS #web") }));
+    const panel = await screen.findByRole("complementary", { name: "Pick a CMS #web" });
+    expect(within(panel).getByRole("heading", { name: en["detail.attachments"] })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Open shortlist.csv" })).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("button", { name: "Open cms comparison.pdf" }));
+    expect(await screen.findByRole("dialog", { name: "cms comparison.pdf" })).toBeInTheDocument();
+  });
+
+  it("R-3.6.39: shows no attachments section for a task without any", async () => {
+    await openToday();
+    await userEvent.click(screen.getByRole("button", { name: details("Pick a CMS #web") }));
+    const panel = await screen.findByRole("complementary", { name: "Pick a CMS #web" });
+    expect(within(panel).queryByRole("heading", { name: en["detail.attachments"] })).toBeNull();
+  });
+
+  it("shows fields, description, subtasks, backlinks and history, and closes", async () => {
+    const { core } = await openToday();
+    await userEvent.click(screen.getByRole("button", { name: details("Pick a CMS #web") }));
+    const panel = await screen.findByRole("complementary", { name: "Pick a CMS #web" });
+    // The fields are controls now, each saving as it changes (proposal §3 "Editable detail panel", §Q9).
+    expect(within(panel).getByLabelText(en["detail.priority"])).toHaveValue("1");
+    expect(within(panel).getByRole("button", { name: en["detail.changeProject"].replace("{project}", "Website relaunch") })).toHaveTextContent("Website relaunch");
+    expect(within(panel).getByRole("link", { name: "Website relaunch, line 5" })).toHaveAttribute("href", "#/notes/projects/Website%20relaunch/index.md?line=5");
+    expect(within(panel).getByText("Compare three options; agents may add notes here.")).toBeInTheDocument();
+    expect(within(panel).getByText("Ask Sam which CMS the agency knows")).toBeInTheDocument();
+    expect(within(panel).getByText(en["detail.noBacklinks"])).toBeInTheDocument();
+    expect(within(panel).getByText("Edited Inbox.md")).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("checkbox", { name: "Complete “Ask Sam which CMS the agency knows”" }));
+    expect(lastOps(core)[0]).toMatchObject({ kind: "complete" });
+    await userEvent.click(within(panel).getByRole("button", { name: en["detail.close"] }));
+    expect(screen.queryByRole("complementary", { name: "Pick a CMS #web" })).toBeNull();
+  });
+
+  it("promotes the task to a note and opens it", async () => {
+    const { core } = await openToday();
+    await userEvent.click(screen.getByRole("button", { name: details("Pick a CMS #web") }));
+    await userEvent.click(await screen.findByRole("button", { name: en["detail.promote"] }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/projects/Website%20relaunch/index.md");
+    });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "promote_to_note" });
+  });
+
+  it("shows other fields as none, assignees and backlinks when present, and errors in words", async () => {
+    const { core, row, key, detail } = secondTodayRow();
+    core.data.details[key] = {
+      ...detail,
+      history: [],
+      backlinks: [{ vault: row.vault, path: row.path, title: "Daily", line: 2, excerpt: "about Bob", task: null }],
+    };
+    renderApp({ core });
+    await userEvent.click(await screen.findByRole("button", { name: details("Call Bob about the invoice") }));
+    const panel = await screen.findByRole("complementary", { name: "Call Bob about the invoice" });
+    expect(within(panel).getByRole("button", { name: en["detail.changeProject"].replace("{project}", en["detail.none"]) })).toHaveTextContent(en["detail.none"]);
+    expect(within(panel).getByRole("button", { name: en["detail.removeAssignee"].replace("{name}", "@sam") })).toBeInTheDocument();
+    expect(within(panel).getByRole("link", { name: "Daily" })).toBeInTheDocument();
+    expect(within(panel).getByText(en["detail.noHistory"])).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("button", { name: en["detail.close"] }));
+    core.failNext("getTask", new CoreError("notFound"));
+    await userEvent.click(screen.getByRole("button", { name: details("Water the plants") }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en["error.notFound"]);
+  });
+});
+
+/** A demo core, its second Today row, and that row's detail and key in the demo data. */
+function secondTodayRow() {
+  const core = createDemoCore({ conflicts: false });
+  const row = core.data.tasks["today"]?.[1];
+  if (row === undefined) throw new Error("demo row");
+  const key = `${row.path}:${String(row.line)}`;
+  const detail = core.data.details[key];
+  if (detail === undefined) throw new Error("demo detail");
+  return { core, row, key, detail };
+}
+
+describe("R-3.6.17: a panel open while lines shift", () => {
+  it("follows its task to its new line, and never shows another task at the old one", async () => {
+    const { core, row, key, detail } = secondTodayRow();
+    renderApp({ core });
+    await userEvent.click(await screen.findByRole("button", { name: details(row.title) }));
+    expect(await screen.findByRole("complementary", { name: row.title })).toBeInTheDocument();
+    // A recurring task above completes: its next instance takes the old line, and this task moves
+    // one line down; the list has not reloaded yet.
+    const other = { ...row, id: null, title: "Weekly sync", line: row.line };
+    core.data.details[key] = { ...detail, task: other };
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: row.vault, paths: [row.path] });
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(en["error.notFound"]);
+    expect(screen.queryByRole("heading", { name: "Weekly sync" })).toBeNull();
+    // The list reloads with the task one line down: the panel follows it there.
+    const moved = { ...row, line: row.line + 1 };
+    core.data.details[`${row.path}:${String(moved.line)}`] = { ...detail, task: moved };
+    const today = core.data.tasks["today"] ?? [];
+    core.data.tasks["today"] = today.map((r) => (r === row ? moved : r));
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: row.vault, paths: [row.path] });
+    });
+    expect(await screen.findByRole("complementary", { name: row.title })).toBeInTheDocument();
+  });
+});
+
+/** Opens the task's panel, then renames the task from the list (e, type, Enter). */
+async function renameFromItsPanel(core: ReturnType<typeof createDemoCore>, title: string, renamed: string) {
+  renderApp({ core });
+  const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+  await userEvent.click(await screen.findByRole("button", { name: details(title) }));
+  expect(await screen.findByRole("complementary", { name: title })).toBeInTheDocument();
+  list.focus();
+  await userEvent.keyboard("e");
+  const field = screen.getByRole("textbox", { name: en["task.editTitle"] });
+  await userEvent.clear(field);
+  await userEvent.type(field, `${renamed}{Enter}`);
+}
+
+describe("R-3.6.17: a panel open while its task is renamed", () => {
+  it("follows a task without an @id to its new title", async () => {
+    const { core, row: demo, key, detail } = secondTodayRow();
+    const row = { ...demo, id: null };
+    core.data.tasks["today"] = (core.data.tasks["today"] ?? []).map((r) => (r === demo ? row : r));
+    core.data.details[key] = { ...detail, task: row };
+    // The core renames the task in its note: the list and the panel read the new title.
+    const applyOps = core.applyOps.bind(core);
+    core.applyOps = async (vault, ops) => {
+      const result = await applyOps(vault, ops);
+      const op = ops[0];
+      if (op?.kind === "set_title") {
+        const renamed = { ...row, title: op.title.trim() };
+        core.data.tasks["today"] = (core.data.tasks["today"] ?? []).map((r) => (r === row ? renamed : r));
+        core.data.details[key] = { ...detail, task: renamed };
+      }
+      return result;
+    };
+    await renameFromItsPanel(core, row.title, "Renamed task");
+    expect(await screen.findByRole("complementary", { name: "Renamed task" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("R-3.6.17: a panel opened while another task's rename is pending", () => {
+  it("keeps its own title when the rename finishes", async () => {
+    const { core, row: demo, key, detail } = secondTodayRow();
+    const third = core.data.tasks["today"]?.[2];
+    if (third === undefined) throw new Error("demo row");
+    const thirdKey = `${third.path}:${String(third.line)}`;
+    const thirdDetail = core.data.details[thirdKey];
+    if (thirdDetail === undefined) throw new Error("demo detail");
+    // Neither task has an @id: each panel follows its task by path and title.
+    const row = { ...demo, id: null };
+    const other = { ...third, id: null };
+    core.data.tasks["today"] = (core.data.tasks["today"] ?? []).map((r) => (r === demo ? row : r === third ? other : r));
+    core.data.details[key] = { ...detail, task: row };
+    core.data.details[thirdKey] = { ...thirdDetail, task: other };
+    // The rename's write is slow: it finishes only when the test lets it.
+    let finish: () => void = () => undefined;
+    const written = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const applyOps = core.applyOps.bind(core);
+    core.applyOps = async (vault, ops) => {
+      const op = ops[0];
+      if (op?.kind === "set_title") await written;
+      return applyOps(vault, ops);
+    };
+    await renameFromItsPanel(core, row.title, "Renamed task");
+    // Before the write finishes, the other task's panel is opened.
+    await userEvent.click(await screen.findByRole("button", { name: details(other.title) }));
+    expect(await screen.findByRole("complementary", { name: other.title })).toBeInTheDocument();
+    await act(async () => {
+      finish();
+      await written;
+    });
+    await waitFor(() => {
+      expect(core.applied.at(-1)?.ops[0]?.kind).toBe("set_title");
+    });
+    expect(screen.getByRole("complementary", { name: other.title })).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Renamed task" })).toBeNull();
+  });
+});
+
+describe("06-ux All vaults: a task of the second open vault", () => {
+  it("opens its source note in that vault, not in the first one", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const [first] = core.data.vaults;
+    const team: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "browser" } };
+    core.data.vaults.push(team);
+    const today = core.data.tasks["today"] ?? [];
+    core.data.tasks["today"] = today.map((row, i) => (i === 0 ? { ...row, vault: team.id } : row));
+    const readNote = vi.spyOn(core, "readNote");
+    renderApp({ core });
+    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+    list.focus();
+    await userEvent.keyboard("o");
+    expect(window.location.hash).toBe("#/notes/projects/Website%20relaunch/index.md?line=5&vault=v-team");
+    await waitFor(() => {
+      expect(readNote).toHaveBeenCalledWith("v-team", "projects/Website relaunch/index.md");
+    });
+    expect(readNote).not.toHaveBeenCalledWith(first?.id, "projects/Website relaunch/index.md");
+  });
+
+  it("offers only that vault's projects when it is moved to a project", async () => {
+    const core = createDemoCore({ conflicts: false });
+    core.data.vaults.push({ id: "v-team" as VaultId, name: "Team", location: { kind: "browser" } });
+    core.data.projects.push({ vault: "v-team" as VaultId, key: "hiring", title: "Hiring", path: "projects/Hiring/index.md" as NotePath, open_tasks: 0, folder: "projects/Hiring", index: null });
+    renderApp({ core });
+    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+    list.focus();
+    await userEvent.keyboard("p");
+    expect(await screen.findByRole("button", { name: "Website relaunch" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Hiring" })).not.toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.14: a long list renders only the rows in view", () => {
+  // 1,000 tasks over 50 days, grouped by due date: 50 headings (R-3.6.30).
+  function longCore() {
+    const core = createDemoCore({ conflicts: false });
+    const first = present(core.data.tasks["today"]?.[0]);
+    const start = localDate(new Date());
+    core.data.tasks["today"] = Array.from({ length: 1000 }, (_, i) => ({
+      ...first,
+      title: `Task ${String(i)}`,
+      title_marks: [],
+      line: i + 3,
+      id: null,
+      project: null,
+      due: addDays(start, 2 + Math.floor(i / 20)),
+      group: "due" as const,
+    }));
+    return core;
+  }
+
+  it("keeps the DOM small, says how long the list is, and heads the groups in view", async () => {
+    renderApp({ core: longCore() });
+    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+    const options = within(list).getAllByRole("option");
+    expect(options.length).toBeLessThan(100);
+    expect(options[0]).toHaveAttribute("aria-setsize", "1000");
+    expect(options[0]).toHaveAttribute("aria-posinset", "1");
+    expect(list.querySelectorAll(".task-group").length).toBeGreaterThan(0);
+    // The rest of the list is a spacer as tall as its rows would be.
+    const spacer = present(list.querySelector<HTMLElement>(".task-spacer:last-child"));
+    expect(parseFloat(spacer.style.height)).toBeGreaterThan(50_000);
+  });
+
+  it("moves the keys over the whole list, keeping the selected row in the DOM and in view", async () => {
+    const core = longCore();
+    renderApp({ core });
+    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+    // Showing the list scrolls nothing (a query block deep in a note leaves the page where it is).
+    expect(scrolledIntoView).toEqual([]);
+    list.focus();
+    for (let i = 0; i < 400; i += 1) fireEvent.keyDown(list, { key: "j" });
+    const id = present(list.getAttribute("aria-activedescendant"));
+    const selected = present(document.getElementById(id));
+    expect(selected).toHaveAttribute("aria-selected", "true");
+    expect(selected).toHaveAttribute("aria-posinset", "401");
+    expect(selected).toHaveTextContent("Task 400");
+    expect(scrolledIntoView.at(-1)).toBe(selected);
+    // The keys act on it like on any row.
+    fireEvent.keyDown(list, { key: "x" });
+    await waitFor(() => {
+      expect(lastOps(core)[0]).toMatchObject({ task: { line: 403 } });
+    });
+  });
+
+  it("renders the rows a scroll brings into view, with their group's heading", async () => {
+    renderApp({ core: longCore() });
+    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+    expect(within(list).queryByText("Task 500")).toBeNull();
+    // jsdom has no layout: the list says it has scrolled 500 estimated rows (and 25 headings) up.
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: -(500 * 58 + 25 * 36), width: 600, height: 60_000 }));
+    act(() => {
+      fireEvent.scroll(window);
+    });
+    expect(within(list).getByText("Task 500")).toBeInTheDocument();
+    expect(within(list).queryByText("Task 5")).toBeNull();
+    const intl = createIntl({ locale: "en-US", messages: {} });
+    expect(within(list).getByText(formatDayHeading(intl, addDays(localDate(new Date()), 27))).closest("li")).toHaveClass("task-group");
+  });
+});

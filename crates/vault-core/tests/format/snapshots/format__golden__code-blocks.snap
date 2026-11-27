@@ -1,0 +1,286 @@
+---
+source: crates/vault-core/tests/format/golden.rs
+expression: json
+---
+{
+  "path": "code-blocks.md",
+  "title": "Code",
+  "frontmatter": null,
+  "headings": [
+    {
+      "level": 1,
+      "text": "Code",
+      "line": 1,
+      "span": {
+        "start": 0,
+        "end": 7
+      },
+      "marker_span": {
+        "start": 0,
+        "end": 1
+      }
+    }
+  ],
+  "code_blocks": [
+    {
+      "fenced": true,
+      "info": null,
+      "line": 3,
+      "last_line": 5,
+      "span": {
+        "start": 8,
+        "end": 67
+      },
+      "content_span": {
+        "start": 12,
+        "end": 63
+      },
+      "fence_spans": [
+        {
+          "start": 8,
+          "end": 11
+        },
+        {
+          "start": 63,
+          "end": 66
+        }
+      ]
+    },
+    {
+      "fenced": true,
+      "info": "python",
+      "line": 7,
+      "last_line": 9,
+      "span": {
+        "start": 68,
+        "end": 111
+      },
+      "content_span": {
+        "start": 78,
+        "end": 107
+      },
+      "fence_spans": [
+        {
+          "start": 68,
+          "end": 71
+        },
+        {
+          "start": 107,
+          "end": 110
+        }
+      ]
+    },
+    {
+      "fenced": false,
+      "info": null,
+      "line": 11,
+      "last_line": 11,
+      "span": {
+        "start": 112,
+        "end": 157
+      },
+      "content_span": {
+        "start": 116,
+        "end": 157
+      }
+    },
+    {
+      "fenced": true,
+      "info": "query",
+      "line": 13,
+      "last_line": 16,
+      "span": {
+        "start": 158,
+        "end": 197
+      },
+      "content_span": {
+        "start": 167,
+        "end": 193
+      },
+      "fence_spans": [
+        {
+          "start": 158,
+          "end": 161
+        },
+        {
+          "start": 193,
+          "end": 196
+        }
+      ]
+    },
+    {
+      "fenced": true,
+      "info": null,
+      "line": 20,
+      "last_line": 22,
+      "span": {
+        "start": 311,
+        "end": 348
+      },
+      "content_span": {
+        "start": 319,
+        "end": 342
+      },
+      "fence_spans": [
+        {
+          "start": 313,
+          "end": 316
+        },
+        {
+          "start": 344,
+          "end": 347
+        }
+      ]
+    }
+  ],
+  "query_blocks": [
+    {
+      "query": "tag:work due:<7d\nsort:due\n",
+      "line": 13,
+      "span": {
+        "start": 158,
+        "end": 197
+      },
+      "content_span": {
+        "start": 167,
+        "end": 193
+      }
+    }
+  ],
+  "list_items": [
+    {
+      "line": 18,
+      "last_line": 18,
+      "line_span": {
+        "start": 198,
+        "end": 267
+      },
+      "span": {
+        "start": 198,
+        "end": 268
+      },
+      "parent": null,
+      "task": 0,
+      "marker_span": {
+        "start": 198,
+        "end": 199
+      },
+      "checkbox_span": {
+        "start": 200,
+        "end": 203
+      }
+    },
+    {
+      "line": 19,
+      "last_line": 22,
+      "line_span": {
+        "start": 268,
+        "end": 310
+      },
+      "span": {
+        "start": 268,
+        "end": 348
+      },
+      "parent": null,
+      "task": 1,
+      "marker_span": {
+        "start": 268,
+        "end": 269
+      },
+      "checkbox_span": {
+        "start": 270,
+        "end": 273
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "status": "open",
+      "title": "A real task with `@due(2026-01-01)` in code and `#nottag`",
+      "tags": [],
+      "links": [],
+      "tokens": [
+        {
+          "key": "p",
+          "value": "3",
+          "span": {
+            "start": 262,
+            "end": 267
+          }
+        }
+      ],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "code-blocks.md",
+        "line": 18,
+        "last_line": 18,
+        "line_span": {
+          "start": 198,
+          "end": 267
+        },
+        "span": {
+          "start": 198,
+          "end": 268
+        },
+        "heading_path": [
+          "Code"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Task with a fence in its description",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [
+        {
+          "line": 20,
+          "span": {
+            "start": 311,
+            "end": 316
+          },
+          "text": "```"
+        },
+        {
+          "line": 21,
+          "span": {
+            "start": 317,
+            "end": 341
+          },
+          "text": "- [ ] still not a task"
+        },
+        {
+          "line": 22,
+          "span": {
+            "start": 342,
+            "end": 347
+          },
+          "text": "```"
+        }
+      ],
+      "location": {
+        "path": "code-blocks.md",
+        "line": 19,
+        "last_line": 22,
+        "line_span": {
+          "start": 268,
+          "end": 310
+        },
+        "span": {
+          "start": 268,
+          "end": 348
+        },
+        "heading_path": [
+          "Code"
+        ]
+      }
+    }
+  ],
+  "links": [],
+  "tags": []
+}

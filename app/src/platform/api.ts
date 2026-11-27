@@ -1,0 +1,65 @@
+// What the UI needs from the platform it runs on, apart from vault content (that is CoreApi):
+// the shell's version, the folder picker, the global quick-capture hotkey, and where internal
+// errors are reported.
+import type { CoreError } from "../core/errors";
+import type { NotePath, VaultId } from "../core/types";
+
+/** The shell's answer to `app_info` (app/src-tauri/src/commands.rs). */
+export interface AppInfo {
+  readonly appVersion: string;
+  /** The vault format version vault-core reads and writes. */
+  readonly formatVersion: number;
+  readonly quickCapture: QuickCaptureShortcut;
+}
+
+/**
+ * The global quick-capture hotkey. It may fail to register: another app holds it, or the desktop
+ * has no global-shortcut API (Wayland without the portal), where the fallback is binding a system
+ * shortcut to `vault add --gui` (docs/spec/06-ux.md "Desktop specifics").
+ */
+export interface QuickCaptureShortcut {
+  readonly accelerator: string;
+  readonly registered: boolean;
+}
+
+export interface PlatformApi {
+  readonly kind: "desktop" | "web";
+  /** Null when the platform has no shell to ask (the web build). */
+  appInfo(): Promise<AppInfo | null>;
+  /** Whether pickFolder can be offered at all. */
+  readonly canPickFolder: boolean;
+  /** Whether a vault can live in the browser's own storage (the web build). */
+  readonly browserStorage: boolean;
+  /** The web build in a browser that refuses its own storage, as a private window does (R-3.12.7). */
+  readonly privateWindow: boolean;
+  /** Asks the user for a vault folder; null when they cancel. */
+  pickFolder(): Promise<string | null>;
+  /**
+   * Opens a vault file that is not a note in the system's app for it (desktop only; the core
+   * refuses notes, `.vault/` and anything outside the vault). Absent on the web, which downloads.
+   */
+  readonly openFile?: (vault: VaultId, path: NotePath) => Promise<void>;
+  /** Called when the global quick-capture hotkey fires. */
+  onQuickCapture(listener: () => void): () => void;
+  /**
+   * Reports an `internal` error (a bug) the UI hit in `operation` (R-3.6.35): into the desktop
+   * shell's log; nowhere on the web until a server is connected. Never throws.
+   */
+  reportError(error: CoreError, operation: string): void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/** Checks the shell's `app_info` reply at the boundary instead of trusting a cast. */
+export function decodeAppInfo(raw: unknown): AppInfo {
+  if (!isRecord(raw)) throw new TypeError("app_info: not an object");
+  const { appVersion, formatVersion, quickCapture } = raw;
+  if (typeof appVersion !== "string") throw new TypeError("app_info: appVersion");
+  if (typeof formatVersion !== "number" || !Number.isInteger(formatVersion)) throw new TypeError("app_info: formatVersion");
+  if (!isRecord(quickCapture)) throw new TypeError("app_info: quickCapture");
+  const { accelerator, registered } = quickCapture;
+  if (typeof accelerator !== "string" || typeof registered !== "boolean") throw new TypeError("app_info: quickCapture fields");
+  return { appVersion, formatVersion, quickCapture: { accelerator, registered } };
+}

@@ -1,0 +1,37 @@
+---
+source: crates/vault-core/tests/format/golden.rs
+expression: "report.join(\"\\n\")"
+---
+Zürich Café 東京.md:4 broken-link nothing at `東京メモ`
+all-links.md:3 broken-link nothing at `Note title`
+all-links.md:3 broken-link nothing at `path/to/note`
+all-links.md:3 broken-link nothing at `Note`
+all-links.md:3 broken-heading-link `all-links.md` has no heading `Local heading`
+all-links.md:4 broken-link nothing at `Doc`
+all-links.md:5 broken-link nothing at `relative/path.md`
+all-links.md:5 broken-link nothing at `My Note.md`
+all-links.md:5 broken-link nothing at `other.md`
+all-links.md:5 broken-heading-link `all-links.md` has no heading `here`
+all-links.md:8 broken-link nothing at `notes/ref.md`
+all-links.md:10 broken-link nothing at `Spec`
+all-tokens.md:3 unknown-project no project has the key `website`
+all-tokens.md:3 floating-time `@due(2026-11-28T15:00)` has no time zone, so it shows as 15:00 wherever it is read; times the app, CLI and MCP write are in UTC
+all-tokens.md:3 floating-time `@remind(2026-11-28T09:00)` has no time zone, so it shows as 09:00 wherever it is read; times the app, CLI and MCP write are in UTC
+all-tokens.md:4 missing-next-instance the recurring task has no next instance
+all-tokens.md:4 non-canonical-task the task line is not in canonical form
+all-tokens.md:7 non-canonical-task the task line is not in canonical form
+all-tokens.md:8 invalid-date `tomorrow` is not a valid value for @due
+all-tokens.md:8 invalid-token-value `9` is not a valid value for @p
+all-tokens.md:8 invalid-token-value `1d` is not a valid value for @est
+all-tokens.md:8 invalid-token-value `t-NOPE` is not a valid value for @id
+all-tokens.md:8 non-canonical-task the task line is not in canonical form
+all-tokens.md:9 malformed-token `@due(unclosed` looks like a token but is not one
+all-tokens.md:10 non-canonical-task the task line is not in canonical form
+broken-frontmatter.md:1 invalid-frontmatter while parsing a flow sequence, expected ',' or ']' at byte 17 line 2 column 1
+edge-cases.md:4 broken-link nothing at `Quoted link`
+edge-cases.md:8 non-canonical-task the task line is not in canonical form
+edge-cases.md:19 non-canonical-task the task line is not in canonical form
+nested-lists.md:4 broken-link nothing at `Offsite 2026`
+nested-lists.md:13 non-canonical-task the task line is not in canonical form
+project-frontmatter.md: single-note-project only folders are projects now; `lint --fix` moves it to `projects/project-frontmatter/index.md`
+project-frontmatter.md:14 broken-link nothing at `Meeting 2026-11-20`

@@ -1,0 +1,111 @@
+// What the editor decorates, derived only from the core's parse (format `ParsedNote` spans,
+// E12): headings, tasks' checkboxes, tokens as chips (`@id` hidden), links, tags, code and
+// `query` blocks. Positions are converted from the core's UTF-8 bytes to the editor's UTF-16.
+import { OffsetMap } from "../../core/spans";
+import type { LinkRef, ParsedNote, Token } from "../../core/types";
+import { fileNameOf, isFileTarget } from "../attachments/files";
+
+export type DecoSpec =
+  | { readonly type: "line"; readonly from: number; readonly cls: string }
+  | { readonly type: "mark"; readonly from: number; readonly to: number; readonly cls: string; readonly target?: string; readonly link?: LinkRef }
+  | { readonly type: "checkbox"; readonly from: number; readonly to: number; readonly checked: boolean; readonly task: number }
+  | { readonly type: "chip"; readonly from: number; readonly to: number; readonly token: Token }
+  | { readonly type: "hide"; readonly from: number; readonly to: number }
+  /** A plain list item's marker, shown as a bullet. */
+  | { readonly type: "bullet"; readonly from: number; readonly to: number }
+  | { readonly type: "query"; readonly from: number; readonly to: number; readonly query: string }
+  /** An embed of a file that is not a note: shown as the image or a card (R-3.6.36). */
+  | { readonly type: "embed"; readonly from: number; readonly to: number; readonly link: LinkRef; readonly alt: string };
+
+/** Where each line in `[from, to)` starts (UTF-16 offsets). Reads line breaks only. */
+function lineStarts(text: string, from: number, to: number): number[] {
+  const starts = [from];
+  for (let i = text.indexOf("\n", from); i !== -1 && i + 1 < to; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+  return starts;
+}
+
+/** Tokens the editor hides: the stable id is for agents and tools, not people (06 "Notes"). */
+const HIDDEN_TOKENS = new Set(["id"]);
+
+export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
+  const map = new OffsetMap(text);
+  const specs: DecoSpec[] = [];
+  if (parsed.frontmatter !== null) {
+    const { from, to } = map.range(parsed.frontmatter.span);
+    for (const start of lineStarts(text, from, to)) specs.push({ type: "line", from: start, cls: "cm-frontmatter" });
+  }
+  for (const heading of parsed.headings) {
+    const { from } = map.range(heading.span);
+    specs.push({ type: "line", from, cls: `cm-heading cm-heading-${String(Math.min(Math.max(heading.level, 1), 6))}` });
+  }
+  const queryStarts = new Set(parsed.query_blocks.map((q) => q.span.start));
+  for (const block of parsed.code_blocks) {
+    if (queryStarts.has(block.span.start)) continue;
+    const { from, to } = map.range(block.span);
+    for (const start of lineStarts(text, from, to)) specs.push({ type: "line", from: start, cls: "cm-code" });
+  }
+  for (const block of parsed.query_blocks) {
+    const { from, to } = map.range(block.span);
+    // The block's last line break stays outside, so the widget replaces whole lines.
+    const end = text[to - 1] === "\n" ? to - 1 : to;
+    specs.push({ type: "query", from, to: end, query: block.query });
+  }
+  // Markers the live preview hides (06: syntax shows only on the line being edited).
+  for (const heading of parsed.headings) {
+    const { from, to } = map.range(heading.marker_span);
+    // The space after a `#` run goes with it.
+    specs.push({ type: "hide", from, to: text[to] === " " ? to + 1 : to });
+  }
+  for (const block of parsed.code_blocks) {
+    if (queryStarts.has(block.span.start)) continue;
+    for (const fence of block.fence_spans ?? []) {
+      const { from, to } = map.range(fence);
+      specs.push({ type: "mark", from, to, cls: "cm-syntax" });
+    }
+  }
+  for (const marker of parsed.quote_markers ?? []) {
+    const { from, to } = map.range(marker);
+    specs.push({ type: "mark", from, to, cls: "cm-syntax" });
+  }
+  for (const item of parsed.list_items) {
+    const task = item.task === null ? undefined : parsed.tasks[item.task];
+    const marker = map.range(item.marker_span);
+    if (task !== undefined && item.task !== null && item.checkbox_span !== undefined) {
+      // A task's `- ` goes; its box becomes a clickable checkbox.
+      specs.push({ type: "hide", from: marker.from, to: text[marker.to] === " " ? marker.to + 1 : marker.to });
+      const { from, to } = map.range(item.checkbox_span);
+      specs.push({ type: "checkbox", from, to, checked: task.status !== "open", task: item.task });
+    } else {
+      specs.push({ type: "bullet", from: marker.from, to: marker.to });
+    }
+  }
+  parsed.tasks.forEach((task) => {
+    if (task.status !== "open") {
+      const { from, to } = map.range(task.location.line_span);
+      specs.push({ type: "mark", from, to, cls: "cm-task-done" });
+    }
+    for (const token of task.tokens) {
+      const { from, to } = map.range(token.span);
+      specs.push(HIDDEN_TOKENS.has(token.key) ? { type: "hide", from, to } : { type: "chip", from, to, token });
+    }
+  });
+  for (const link of parsed.links) {
+    const { from, to } = map.range(link.span);
+    const ref = { kind: link.kind, syntax: link.syntax, target: link.target };
+    specs.push({ type: "mark", from, to, cls: "cm-link", target: link.target, link: ref });
+    if (link.kind === "embed" && isFileTarget(link.target)) {
+      const text = link.text?.trim() ?? "";
+      specs.push({ type: "embed", from, to, link: ref, alt: text === "" ? fileNameOf(link.target) : text });
+    }
+  }
+  for (const tag of parsed.tags) {
+    const { from, to } = map.range(tag.span);
+    specs.push({ type: "mark", from, to, cls: "cm-tag", target: tag.tag });
+  }
+  return specs;
+}
+
+/** The task's `@id`, so an op can address it even after lines moved. */
+export function taskId(parsed: ParsedNote, index: number): string | null {
+  return parsed.tasks[index]?.tokens.find((t) => t.key === "id")?.value ?? null;
+}

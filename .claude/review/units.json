@@ -1,0 +1,539 @@
+{
+  "_comment": "Review units for the review-loop workflow The 'lenses' list is written by `discipline lenses apply` from .agents/profile.json; don't edit it by hand. Each unit is reviewed by the listed lenses; a (unit, lens) pair is re-reviewed only when its content hash changes. 'context' lists, per lens, files outside the unit whose changes also make that lens stale (e.g. the API contract for the contracts lens). Order = priority for never-reviewed units: put security-sensitive units first. Globs are fnmatch patterns on repo-relative paths ('*' matches within one path segment, '**' across segments). 'exclude' wins over 'include'. Every file under 'roots' must belong to exactly one unit (discipline check fails otherwise). Generated files and build output go in globalExclude; lockfiles do not: they belong to the dependencies unit, so a dependency change is reviewed. Planned units, added in the change that creates them: app-ui (app/src), app-shell (app/src-tauri), vault-wasm.",
+  "lenses": [
+    "security",
+    "behaviour",
+    "tests",
+    "architecture",
+    "duplication",
+    "simplicity",
+    "performance",
+    "supply-chain",
+    "contracts",
+    "localisation"
+  ],
+  "globalExclude": [
+    "**/node_modules/**",
+    "**/target/**",
+    "**/dist/**",
+    "**/coverage/**",
+    ".claude/review/**",
+    "**/*.png",
+    "**/*.svg",
+    "**/*.ico",
+    "**/*.icns",
+    "app/src-tauri/icons/**",
+    "app/src-tauri/gen/**"
+  ],
+  "roots": [
+    "Makefile",
+    "mise.toml",
+    ".github/",
+    "scripts/",
+    "crates/",
+    "app/",
+    "Cargo.toml",
+    "Cargo.lock",
+    "package.json",
+    "package-lock.json",
+    "deny.toml",
+    "rust-toolchain.toml",
+    "deploy/"
+  ],
+  "units": [
+    {
+      "id": "test-support",
+      "include": [
+        "crates/test-support/**"
+      ],
+      "exclude": [
+        "crates/test-support/Cargo.toml"
+      ],
+      "lenses": [
+        "security",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity"
+      ]
+    },
+    {
+      "id": "vault-core-session",
+      "include": [
+        "crates/vault-core/src/session/**",
+        "crates/vault-core/tests/session/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vault-wasm",
+      "include": [
+        "crates/vault-wasm/**"
+      ],
+      "exclude": [
+        "crates/vault-wasm/Cargo.toml",
+        "crates/vault-wasm/js/package.json",
+        "crates/vault-wasm/js/package-lock.json",
+        "crates/vault-wasm/js/.npmrc"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "app-ui-tasks",
+      "include": [
+        "app/src/shell/tasks/**",
+        "app/src/shell/views/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts",
+        "localisation"
+      ]
+    },
+    {
+      "id": "app-ui-editor",
+      "include": [
+        "app/src/shell/editor/**",
+        "app/src/shell/changes/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts",
+        "localisation"
+      ]
+    },
+    {
+      "id": "app-ui-core",
+      "include": [
+        "app/src/core/**",
+        "app/src/platform/**",
+        "app/src/routing/**",
+        "app/src/i18n/**",
+        "app/src/shortcuts/**",
+        "app/src/theme/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts",
+        "localisation"
+      ]
+    },
+    {
+      "id": "app-ui",
+      "include": [
+        "app/src/**",
+        "app/index.html",
+        "app/public/**",
+        "app/.npmrc",
+        "app/.gitignore",
+        "app/eslint.config.js",
+        "app/tsconfig*.json",
+        "app/vite.config.ts"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts",
+        "localisation"
+      ],
+      "exclude": [
+        "app/src/core/**",
+        "app/src/i18n/**",
+        "app/src/platform/**",
+        "app/src/routing/**",
+        "app/src/shell/changes/**",
+        "app/src/shell/editor/**",
+        "app/src/shell/tasks/**",
+        "app/src/shell/views/**",
+        "app/src/shortcuts/**",
+        "app/src/theme/**"
+      ]
+    },
+    {
+      "id": "app-shell",
+      "include": [
+        "app/src-tauri/**"
+      ],
+      "exclude": [
+        "app/src-tauri/Cargo.toml"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vaultd-http",
+      "include": [
+        "crates/vaultd/src/http/**",
+        "crates/vaultd/src/oauth.rs",
+        "crates/vaultd/src/token.rs",
+        "crates/vaultd/src/ratelimit.rs",
+        "crates/vaultd/src/password.rs",
+        "crates/vaultd/tests/db/cases/oauth.rs",
+        "crates/vaultd/tests/db/cases/accounts.rs",
+        "crates/vaultd/tests/db/cases/agent_tokens.rs",
+        "crates/vaultd/tests/db/cases/health.rs"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vaultd-db",
+      "include": [
+        "crates/vaultd/src/db/**",
+        "crates/vaultd/migrations/**",
+        "crates/vaultd/src/authz.rs",
+        "crates/vaultd/tests/db/cases/members.rs",
+        "crates/vaultd/tests/db/cases/isolation.rs",
+        "crates/vaultd/tests/db/cases/vaults.rs"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vaultd-mcp",
+      "include": [
+        "crates/vaultd/src/mcp/**",
+        "crates/vaultd/tests/db/cases/mcp.rs",
+        "crates/vaultd/tests/db/cases/mcp_http.rs"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vaultd",
+      "include": [
+        "crates/vaultd/**"
+      ],
+      "exclude": [
+        "crates/vaultd/Cargo.toml",
+        "crates/vaultd/migrations/**",
+        "crates/vaultd/src/authz.rs",
+        "crates/vaultd/src/db/**",
+        "crates/vaultd/src/http/**",
+        "crates/vaultd/src/mcp/**",
+        "crates/vaultd/src/oauth.rs",
+        "crates/vaultd/src/password.rs",
+        "crates/vaultd/src/ratelimit.rs",
+        "crates/vaultd/src/token.rs",
+        "crates/vaultd/tests/db/cases/accounts.rs",
+        "crates/vaultd/tests/db/cases/agent_tokens.rs",
+        "crates/vaultd/tests/db/cases/health.rs",
+        "crates/vaultd/tests/db/cases/isolation.rs",
+        "crates/vaultd/tests/db/cases/mcp.rs",
+        "crates/vaultd/tests/db/cases/mcp_http.rs",
+        "crates/vaultd/tests/db/cases/members.rs",
+        "crates/vaultd/tests/db/cases/oauth.rs",
+        "crates/vaultd/tests/db/cases/vaults.rs"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vault-store",
+      "include": [
+        "crates/vault-store/**"
+      ],
+      "exclude": [
+        "crates/vault-store/Cargo.toml"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vault-core-format",
+      "include": [
+        "crates/vault-core/src/model/**",
+        "crates/vault-core/src/paths/**",
+        "crates/vault-core/src/format/**",
+        "crates/vault-core/src/ids/**",
+        "crates/vault-core/src/recurrence/**",
+        "crates/vault-core/src/project/**",
+        "crates/vault-core/src/ops/**",
+        "crates/vault-core/src/lint/**",
+        "crates/vault-core/src/lib.rs",
+        "crates/vault-core/tests/format/**",
+        "crates/vault-core/proptest-regressions/format/**",
+        "crates/vault-core/proptest-regressions/ops/**",
+        "crates/vault-core/proptest-regressions/recurrence/**",
+        "crates/vault-core/proptest-regressions/project/**",
+        "crates/vault-core/proptest-regressions/lint/**",
+        "crates/vault-core/proptest-regressions/model/**",
+        "crates/vault-core/proptest-regressions/paths/**",
+        "crates/vault-core/proptest-regressions/ids/**",
+        "crates/vault-core/tests/proptest-regressions/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vault-core-capture",
+      "include": [
+        "crates/vault-core/src/capture/**",
+        "crates/vault-core/proptest-regressions/capture/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "localisation"
+      ]
+    },
+    {
+      "id": "vault-core-query-index",
+      "include": [
+        "crates/vault-core/src/query/**",
+        "crates/vault-core/src/index/**",
+        "crates/vault-core/proptest-regressions/query/**",
+        "crates/vault-core/proptest-regressions/index/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vault-core-merge",
+      "include": [
+        "crates/vault-core/src/merge/**",
+        "crates/vault-core/tests/sync/**",
+        "crates/vault-core/proptest-regressions/merge/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vault-core-vault-history",
+      "include": [
+        "crates/vault-core/src/vault/**",
+        "crates/vault-core/src/history/**",
+        "crates/vault-core/tests/vaultio/**",
+        "crates/vault-core/proptest-regressions/vault/**",
+        "crates/vault-core/proptest-regressions/history/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vault-core-sync",
+      "include": [
+        "crates/vault-core/src/sync/**",
+        "crates/vault-core/tests/syncclient/**",
+        "crates/vault-core/proptest-regressions/sync/**"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vault-mcp",
+      "include": [
+        "crates/vault-mcp/**"
+      ],
+      "exclude": [
+        "crates/vault-mcp/Cargo.toml"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "vault-cli",
+      "include": [
+        "crates/vault-cli/**"
+      ],
+      "exclude": [
+        "crates/vault-cli/Cargo.toml"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
+      "id": "dependencies",
+      "include": [
+        "**/Dockerfile",
+        ".github/**",
+        "Cargo.lock",
+        "Cargo.toml",
+        "app/package-lock.json",
+        "app/package.json",
+        "app/src-tauri/Cargo.toml",
+        "crates/*/Cargo.toml",
+        "deny.toml",
+        "mise.toml",
+        "package-lock.json",
+        "package.json",
+        "rust-toolchain.toml",
+        "app/src-tauri/Cargo.toml",
+        "**/Dockerfile",
+        "crates/vault-wasm/js/package.json",
+        "crates/vault-wasm/js/package-lock.json",
+        "crates/vault-wasm/js/.npmrc",
+        "mise.lock"
+      ],
+      "lenses": [
+        "supply-chain",
+        "security"
+      ]
+    },
+    {
+      "id": "infra",
+      "include": [
+        "Makefile",
+        "scripts/**",
+        "deploy/**"
+      ],
+      "lenses": [
+        "security",
+        "architecture",
+        "duplication"
+      ],
+      "exclude": [
+        "deploy/vaultd/Dockerfile"
+      ]
+    }
+  ]
+}

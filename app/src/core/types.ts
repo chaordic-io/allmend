@@ -1,0 +1,613 @@
+// The data the UI receives from the core (crates/vault-core), as JSON.
+//
+// Every shape mirrors a Rust type that exists and serialises this way (the module is named in the
+// comment; most are `vault_core::session::api`, SPEC 3.10), except those marked TODO(core-api),
+// which the core doesn't offer yet. The core's JSON conventions (crates/vault-core/src/model/mod.rs):
+// snake_case fields, lowercase enum strings, `null` for absent optionals, `[]` for empty lists,
+// 1-based lines, and spans as UTF-8 byte offsets into the note's text (./spans.ts for UTF-16).
+// Generating these from Rust is the follow-up (E2).
+//
+// The UI never parses or writes vault markdown (E12): every structure below comes from the core.
+
+/** A value tagged with a phantom brand, so ids of different kinds can't be mixed up. */
+type Brand<T, B extends string> = T & { readonly __brand: B };
+
+/** CONFIRMED (ids): a task's `@id`, e.g. `t-8f2k`. */
+export type TaskId = Brand<string, "TaskId">;
+/** CONFIRMED (ids): a note's `id`, e.g. `n-3k9x`. */
+export type NoteId = Brand<string, "NoteId">;
+/** CONFIRMED (paths `VaultPath`): a portable, `/`-separated path inside a vault. */
+export type NotePath = Brand<string, "NotePath">;
+/** CONFIRMED (index/record.rs `ContentHash`): a file's content hash, used for compare-and-swap. */
+export type ContentHash = Brand<string, "ContentHash">;
+/** session::api: how a client names an open vault (the desktop shell: its folder). */
+export type VaultId = Brand<string, "VaultId">;
+/** CONFIRMED (date `Date` via date_serde): a floating calendar date, `YYYY-MM-DD`. */
+export type PlainDate = Brand<string, "PlainDate">;
+/** CONFIRMED (model `DateValue`): `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` or with an offset. */
+export type DateValueText = Brand<string, "DateValueText">;
+
+/** CONFIRMED (model `Span`): UTF-8 byte offsets into the note's text, end exclusive. */
+export interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** CONFIRMED (model `TaskStatus`). */
+export type TaskStatus = "open" | "done" | "cancelled";
+
+/** CONFIRMED (model `LinkKind`, `LinkSyntax`, `Link`). */
+export type LinkKind = "note" | "heading" | "task" | "embed" | "external";
+export type LinkSyntax = "wiki" | "markdown";
+export interface Link {
+  readonly kind: LinkKind;
+  readonly syntax: LinkSyntax;
+  readonly target: string;
+  readonly heading: string | null;
+  readonly text: string | null;
+  readonly span: Span;
+}
+
+/** CONFIRMED (model `Token`): `@key(value)`, or `@key` with value null. */
+export interface Token {
+  readonly key: string;
+  readonly value: string | null;
+  readonly span: Span;
+}
+
+/** CONFIRMED (model `TagOccurrence`): the tag without `#`. */
+export interface TagOccurrence {
+  readonly tag: string;
+  readonly span: Span;
+}
+
+/** CONFIRMED (model `Location`). */
+export interface Location {
+  readonly path: NotePath;
+  readonly line: number;
+  readonly last_line: number;
+  readonly line_span: Span;
+  readonly span: Span;
+  readonly heading_path: readonly string[];
+}
+
+/** CONFIRMED (model `DescriptionLine`). */
+export interface DescriptionLine {
+  readonly line: number;
+  readonly span: Span;
+  readonly text: string;
+}
+
+/** CONFIRMED (model `Task`). */
+export interface Task {
+  readonly status: TaskStatus;
+  readonly title: string;
+  readonly tags: readonly string[];
+  readonly links: readonly Link[];
+  readonly tokens: readonly Token[];
+  readonly parent: number | null;
+  readonly subtasks: readonly number[];
+  readonly description: readonly DescriptionLine[];
+  readonly location: Location;
+}
+
+/** CONFIRMED (format `Heading`, `CodeBlock`, `QueryBlock`, `ListItem`). */
+export interface Heading {
+  readonly level: number;
+  readonly text: string;
+  readonly line: number;
+  readonly span: Span;
+  /** The `#` run, or a setext underline (R-3.1.58). */
+  readonly marker_span: Span;
+}
+export interface CodeBlock {
+  readonly fenced: boolean;
+  readonly info: string | null;
+  readonly line: number;
+  readonly last_line: number;
+  readonly span: Span;
+  readonly content_span: Span;
+  /** The opening and (when closed) closing fence runs; left out when empty (R-3.1.58). */
+  readonly fence_spans?: readonly Span[];
+}
+export interface QueryBlock {
+  readonly query: string;
+  readonly line: number;
+  readonly span: Span;
+  readonly content_span: Span;
+}
+export interface ListItem {
+  readonly line: number;
+  readonly last_line: number;
+  readonly line_span: Span;
+  readonly span: Span;
+  readonly parent: number | null;
+  readonly task: number | null;
+  /** `-`, `*`, `+`, or `1.` (R-3.1.58). */
+  readonly marker_span: Span;
+  /** A task's `[ ]` with its brackets; left out for a plain item. */
+  readonly checkbox_span?: Span;
+}
+
+/** CONFIRMED (model `Frontmatter`, `FrontmatterKey`). */
+export interface Frontmatter {
+  readonly span: Span;
+  readonly yaml_span: Span;
+  readonly fields: Readonly<Record<string, unknown>>;
+  readonly keys: readonly { readonly key: string; readonly span: Span }[];
+  readonly error: string | null;
+}
+
+/** CONFIRMED (format `ParsedNote`): every element with its span in the note's text. */
+export interface ParsedNote {
+  readonly path: NotePath;
+  readonly title: string;
+  readonly frontmatter: Frontmatter | null;
+  readonly headings: readonly Heading[];
+  readonly code_blocks: readonly CodeBlock[];
+  readonly query_blocks: readonly QueryBlock[];
+  readonly list_items: readonly ListItem[];
+  readonly tasks: readonly Task[];
+  readonly links: readonly Link[];
+  readonly tags: readonly TagOccurrence[];
+  /** Every blockquote `>` marker; left out when empty (R-3.1.58). */
+  readonly quote_markers?: readonly Span[];
+}
+
+/** session::api `NoteDocument`: what `readNote` returns: the text, its hash and the core's parse of it. */
+export interface NoteDocument {
+  readonly vault: VaultId;
+  readonly text: string;
+  readonly hash: ContentHash;
+  readonly parsed: ParsedNote;
+}
+
+/** Which vaults a read covers: one, or all mounted vaults (the default for task views, 06-ux). */
+export type VaultScope = { readonly kind: "all" } | { readonly kind: "vault"; readonly vault: VaultId };
+
+/** session::api `VaultSummary` (the desktop shell reports a folder). */
+export interface VaultSummary {
+  readonly id: VaultId;
+  readonly name: string;
+  readonly location: { readonly kind: "folder"; readonly path: string } | { readonly kind: "browser" };
+}
+
+/** Where a task is, for ops that address it before it has an `@id`. */
+export interface TaskRef {
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  readonly line: number;
+  readonly id: TaskId | null;
+}
+
+/** session::api `TitleMark`: a link or tag in a task's title, bytes into the title (empty for now). */
+export interface TitleMark {
+  readonly kind: "link" | "tag";
+  readonly span: Span;
+  /** The link's target note (`kind: "link"`) or the tag without `#`. */
+  readonly target: string;
+}
+
+/** session::api `TaskRow`. */
+export interface TaskRow {
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  readonly line: number;
+  readonly id: TaskId | null;
+  readonly status: TaskStatus;
+  readonly title: string;
+  readonly title_marks: readonly TitleMark[];
+  readonly tags: readonly string[];
+  /** The day it is due on the device's clock: a `Z` or offset time on its local day, a date or floating time as written (R-3.1.62). */
+  readonly due: PlainDate | null;
+  /** `HH:MM` when the due token has a time: on the device's clock, or as written when floating. */
+  readonly due_time: string | null;
+  /** `@due` as written in the note (`2026-11-28T12:00Z`), or null. */
+  readonly due_value: DateValueText | null;
+  readonly start: PlainDate | null;
+  readonly done: PlainDate | null;
+  readonly priority: 1 | 2 | 3 | 4 | null;
+  readonly assignees: readonly string[];
+  readonly project: { readonly key: string; readonly title: string } | null;
+  /** The note the task is written in (its location), for "from Daily 25 Nov". */
+  readonly note_title: string;
+  readonly heading_path: readonly string[];
+  /** Has an `@every` rule. */
+  readonly recurring: boolean;
+  /** The `@every` rule as data the UI words per locale (R-3.6.13), or null. */
+  readonly recurrence: Recurrence | null;
+  /** The `@cancelled` date, for a cancelled task. */
+  readonly cancelled: PlainDate | null;
+  /**
+   * How the list is grouped (its query's `group:` line), or null when it is not (R-3.6.30);
+   * `done` is a due-grouped list shown with the "Done" toggle: grouped by completion day (R-3.6.45).
+   */
+  readonly group: TaskGroup | null;
+}
+
+/** A weekday in a recurrence rule. */
+export type RuleWeekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+/** How a task list is grouped (R-3.6.30, R-3.6.45). */
+export type TaskGroup = "due" | "project" | "done";
+
+/** session::api (recurrence `Repeat`): what a rule repeats on. */
+export type RuleRepeat =
+  | { readonly kind: "day" }
+  | { readonly kind: "weekday" }
+  | { readonly kind: "weekdays"; readonly days: readonly RuleWeekday[] }
+  | { readonly kind: "interval"; readonly n: number; readonly unit: "day" | "week" | "month" | "year" }
+  | { readonly kind: "month_on"; readonly day: number }
+  | { readonly kind: "year_on"; readonly month: number; readonly day: number };
+
+/** session::api (recurrence `Rule`): a task's `@every` rule, with the next instance's date. */
+export interface Recurrence {
+  /** The canonical rule as written in `@every(…)`, e.g. `monday,friday` or `2w!`. */
+  readonly rule: string;
+  readonly repeat: RuleRepeat;
+  /** `!`: counted from the completion date. */
+  readonly from_completion: boolean;
+  /** The date the next instance would be due if the task were completed today, or null. */
+  readonly next: PlainDate | null;
+}
+
+/** session::api: the status toggle's choice on a task list (06 "Status toggle", R-3.6.45). */
+export type StatusChoice = "open" | "done" | "all";
+
+/** What to list. Built-in views are named, so their definitions stay in the core (02). */
+export type TaskQuery =
+  | { readonly kind: "builtin"; readonly view: "inbox" | "today" | "upcoming" }
+  | { readonly kind: "project"; readonly key: string }
+  /** A query in the 02-queries.md language (a view note or a `query` block). */
+  | { readonly kind: "query"; readonly text: string };
+
+/** CONFIRMED (query/error.rs `ParseError`): a query that doesn't parse; key `query.<kind>`. */
+export interface QueryParseError {
+  readonly kind: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** query::ast `SortKey`: a `sort:` key. */
+export type SortKey = "due" | "start" | "done" | "completed" | "priority" | "title" | "path" | "project";
+
+/** session::api `VaultQueryError`: a vault whose query didn't parse, in an "All vaults" list. */
+export interface VaultQueryError {
+  readonly vault: VaultId;
+  readonly error?: QueryParseError;
+}
+
+/** session::api `TaskQueryResult`: a task list, or why the query doesn't parse. */
+export interface TaskQueryResult {
+  readonly ok: boolean;
+  readonly tasks?: readonly TaskRow[];
+  readonly error?: QueryParseError;
+  /** The query's `sort:` keys, which the core's merge of several vaults' lists orders by. */
+  readonly sort?: readonly SortKey[];
+  /** The list's `group:` (R-3.6.30); absent when it isn't grouped. */
+  readonly group?: TaskGroup;
+  /** In a list of several vaults, each vault whose query didn't parse; `tasks` are the others' (R-3.6.31). */
+  readonly failed?: readonly VaultQueryError[];
+  /** The query names a status other than open (`is:done`…): `status` was ignored, and the list shows no toggle. */
+  readonly status_fixed: boolean;
+  /** The fields the list gives a new task from its "Add task" row (Today: due today; a project: its key; §Q8). */
+  readonly defaults: CaptureDefaults | null;
+}
+
+/** session::api `TaskDetail` (06 "Task detail panel"). */
+export interface TaskDetail {
+  readonly task: TaskRow;
+  /** The description lines (CONFIRMED `DescriptionLine.text`), shown as text. */
+  readonly description: readonly string[];
+  readonly subtasks: readonly TaskRow[];
+  readonly backlinks: readonly Backlink[];
+  readonly history: readonly ChangeEntry[];
+  /** The non-note files linked from the task's line and its subtree, in order, each once. */
+  readonly attachments: readonly NotePath[];
+  /** The task's `@remind` values, in order. */
+  readonly reminders: readonly DateValueText[];
+}
+
+/** session::api `Backlink`. */
+export interface Backlink {
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  readonly title: string;
+  readonly line: number;
+  /** The linking line as plain text, for context. */
+  readonly excerpt: string;
+  /** Set when the link is in a task. */
+  readonly task: { readonly title: string; readonly status: TaskStatus } | null;
+}
+
+/** index `LinkRef`: a link from the core's parse, as `resolveLink` takes it. */
+export type LinkRef = Pick<Link, "kind" | "syntax" | "target">;
+
+/**
+ * index `LinkTarget`: what a link resolves to: a note, a task (its note and its index there), or a
+ * vault file that is not a note (an attachment). A note wins over a file for one target.
+ */
+export type LinkTarget = { readonly note: NotePath } | { readonly task: readonly [NotePath, number] } | { readonly file: NotePath };
+
+/** session `AddedAttachment`: where the core wrote an added file, and the link to insert for it. */
+export interface AddedAttachment {
+  readonly path: NotePath;
+  /** `![[<full vault path>]]`, inserted at the cursor by the caller (R-3.1.59). */
+  readonly link: string;
+}
+
+/** session `AttachmentInfo`: a vault file that is not a note, with the notes that link to it. */
+export interface AttachmentInfo {
+  readonly path: NotePath;
+  /** Bytes. */
+  readonly size: number;
+  readonly linkedFrom: readonly NotePath[];
+}
+
+/** session::api `ProjectSummary`. */
+export interface ProjectSummary {
+  readonly vault: VaultId;
+  readonly key: string;
+  readonly title: string;
+  readonly path: NotePath;
+  readonly open_tasks: number;
+  /** The project's folder (R-3.1.36), e.g. `projects/Website`; `path` is always `<folder>/index.md`. */
+  readonly folder: string;
+  /** The folder's `index.md` when it exists. */
+  readonly index: NotePath | null;
+}
+
+export interface NoteSummary {
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  readonly title: string;
+}
+
+/**
+ * session::api `FolderEntry`: one folder of the notes tree (06 "Notes tree"), from `listFolders`:
+ * every folder holding a note at any depth, parents before children, in path order.
+ */
+export interface FolderEntry {
+  readonly vault: VaultId;
+  /** `""` is the vault's root. */
+  readonly path: string;
+  /** The folder's own name; the vault's name for the root (R-3.10.14). */
+  readonly name: string;
+  /** Its direct child folders' paths, alphabetical. */
+  readonly folders: readonly string[];
+  /** The notes directly in it, by title. */
+  readonly notes: readonly NoteSummary[];
+}
+
+/** session::api `SearchKind`, `SearchHit`: `[[` autocomplete. */
+export type SearchKind = "notes" | "headings" | "tasks";
+export interface SearchHit {
+  readonly kind: SearchKind;
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  /** The note title, heading text or task title. */
+  readonly label: string;
+  /** What to write inside `[[…]]`: `Note`, `Note#Heading`, or a task's `@id` link. */
+  readonly insert: string;
+}
+
+/**
+ * session::api `Op` (the subset the UI uses): the core turns each into minimal line edits
+ * (CLAUDE.md "Minimal writes"), adding an `@id` when it touches a task. `move` places the task
+ * before `before` (which must be in `note`, R-3.6.16), or at the end of `note` when it is null. `resolve_conflict` is TODO(core-api).
+ */
+export type Op =
+  | { readonly kind: "complete"; readonly task: TaskRef }
+  | { readonly kind: "reopen"; readonly task: TaskRef }
+  | { readonly kind: "set_title"; readonly task: TaskRef; readonly title: string }
+  | { readonly kind: "set_due"; readonly task: TaskRef; readonly due: PlainDate | null }
+  /** The time of the task's `@due` (`HH:MM` on the device's clock, stored in UTC; or null for the date alone); the date stays (R-3.1.62). */
+  | { readonly kind: "set_due_time"; readonly task: TaskRef; readonly time: string | null }
+  | { readonly kind: "set_priority"; readonly task: TaskRef; readonly priority: 1 | 2 | 3 | 4 | null }
+  | { readonly kind: "set_project"; readonly task: TaskRef; readonly project: string }
+  /** Sets (or, with `repeat` null, removes) the task's `@every` rule from its parts; the core writes the canonical text (R-3.10.21). */
+  | { readonly kind: "set_repeat"; readonly task: TaskRef; readonly repeat: RuleRepeat | null; readonly from_completion: boolean }
+  /** Changes tokens in place (`@start`, `@remind`, `@assign`, a due with a time); others stay. */
+  | { readonly kind: "update_task"; readonly task: TaskRef; readonly changes: readonly FieldChange[] }
+  /** Replaces the task's description lines (none removes them). */
+  | { readonly kind: "set_description"; readonly task: TaskRef; readonly lines: readonly string[] }
+  /** Deletes the task line with its subtree, through history (undoable). */
+  | { readonly kind: "delete_task"; readonly task: TaskRef }
+  /** Moves the task line (and its subtree) before another task, in the same or another note. */
+  | { readonly kind: "move"; readonly task: TaskRef; readonly before: TaskRef | null; readonly note: NotePath }
+  | { readonly kind: "promote_to_note"; readonly task: TaskRef }
+  /** Appends text to the end of the note (or under `heading`), each line a line of its own (R-3.1.57). */
+  | { readonly kind: "append_to_note"; readonly path: NotePath; readonly text: string; readonly heading: string | null }
+  | { readonly kind: "write_note"; readonly vault: VaultId; readonly path: NotePath; readonly expected: ContentHash; readonly text: string }
+  | { readonly kind: "resolve_conflict"; readonly vault: VaultId; readonly path: NotePath; readonly conflict: string; readonly keep: "mine" | "theirs" | "both" }
+  // Notes, folders and projects (06 "Notes tree", R-3.1.36): `created` names what a create op
+  // made; a name is made portable by the core, ` 2`, ` 3`… when a note's is taken. Each goes
+  // through history (`changes`, undone newest first).
+  /** `projects/<name>/index.md` with `# <name>`; `invalid` when a project or folder has that name. */
+  | { readonly kind: "create_project"; readonly name: string }
+  /** `<folder>/<name>.md` with `# <name>` (`folder` "" is the root). */
+  | { readonly kind: "create_note"; readonly folder: string; readonly name: string }
+  /** Writes `<path>/index.md` titled with the folder's name (an empty folder can't be stored or synced). */
+  | { readonly kind: "create_folder"; readonly path: string }
+  /** Renames a note; links to it are rewritten (R-3.1.49). */
+  | { readonly kind: "rename_note"; readonly path: NotePath; readonly to: NotePath }
+  /** Moves a note into a folder ("" the root), keeping its file name; links are rewritten. */
+  | { readonly kind: "move_note"; readonly path: NotePath; readonly folder: string }
+  /** Renames or moves a folder with every file under it; links are rewritten. */
+  | { readonly kind: "rename_folder"; readonly from: string; readonly to: string }
+  /** Renames a note in its folder to a name as typed, made portable by the core; `created` is its new path (R-3.6.42). */
+  | { readonly kind: "rename_note_as"; readonly path: NotePath; readonly name: string }
+  /** Renames a folder in its parent to a name as typed, made portable by the core; `created` is its new path (R-3.6.42). */
+  | { readonly kind: "rename_folder_as"; readonly from: string; readonly name: string }
+  | { readonly kind: "delete_note"; readonly path: NotePath }
+  | { readonly kind: "delete_folder"; readonly path: string };
+
+/** ops::FieldChange. */
+export type FieldChange =
+  | { readonly kind: "title"; readonly title: string }
+  | { readonly kind: "set"; readonly key: string; readonly value: string | null }
+  | { readonly kind: "add"; readonly key: string; readonly value: string | null }
+  | { readonly kind: "remove"; readonly key: string };
+
+/** session::api `ApplyResult`. */
+/** merge/mod.rs `ConflictInfo`: a conflict callout a merge wrote (R-3.4.13). */
+export interface ConflictInfo {
+  readonly kind: "text" | "title" | "frontmatter";
+  /** 1-based line of the callout's `> [!conflict]` line. */
+  readonly line: number;
+  readonly local: string;
+  readonly remote: string;
+}
+
+/** session::api `NoteMerge`: a write merged onto a newer version of its note (R-3.10.6). */
+export interface NoteMerge {
+  readonly path: NotePath;
+  /** The conflict callouts the merge wrote; empty when it merged cleanly. */
+  readonly conflicts: readonly ConflictInfo[];
+}
+
+export interface ApplyResult {
+  readonly files: readonly { readonly path: NotePath; readonly hash: ContentHash | null }[];
+  /** The history entry, for undo. */
+  readonly change: string | null;
+  /** Completing a recurring task: its next instance (06 "Next: Mon 1 Dec" toast). */
+  readonly next: TaskRow | null;
+  /** promote_to_note and the create ops: the new note (create_project: its index.md). */
+  readonly created: NotePath | null;
+  /** Every history change the call made, in order; a multi-file op (delete_folder, rename_folder) makes several, undone newest first. */
+  readonly changes: readonly string[];
+  /** The task the last op acted on, where it is now. */
+  readonly task?: TaskRef | null;
+  /** Writes merged onto a newer version of their note, with the callouts each merge wrote. */
+  readonly merges: readonly NoteMerge[];
+}
+
+/** capture/mod.rs `Capture`, `Chip`, `Field` (session::api `CapturePreview`). */
+export type CaptureField = "due" | "start" | "remind" | "every" | "priority" | "assign" | "target" | "project";
+export interface CaptureChip {
+  readonly span: Span;
+  readonly field: CaptureField;
+}
+export interface CapturePreview {
+  readonly title: string;
+  readonly due: string | null;
+  readonly start: string | null;
+  readonly remind: readonly string[];
+  readonly every: string | null;
+  readonly p: string | null;
+  readonly assign: readonly string[];
+  readonly target: string | null;
+  /** The `#Name` project typed (R-3.7.15): an existing one (with its key) or a new one. */
+  readonly project?: CaptureProject | null;
+  readonly chips: readonly CaptureChip[];
+  readonly ignored: readonly Span[];
+}
+
+/** capture `CaptureProject`: a `#Name` in capture: the project it names, and whether it exists yet. */
+export interface CaptureProject {
+  readonly name: string;
+  readonly key: string | null;
+  readonly exists: boolean;
+}
+
+/**
+ * session::api `CaptureDefaults`: what a list's "Add task" row gives a new task (06 "Add task"): a due date, a
+ * project (by key), a tag, a priority. A `#Name` typed in the text wins over `project`.
+ */
+export interface CaptureDefaults {
+  readonly due?: PlainDate;
+  readonly project?: string;
+  readonly tag?: string;
+  readonly priority?: 1 | 2 | 3 | 4;
+}
+
+export interface CaptureRequest {
+  readonly vault: VaultId;
+  /** What the user typed; the core parses it again with `ignored` and writes the line. */
+  readonly text: string;
+  /** Byte spans of chips the user turned back into text. */
+  readonly ignored: readonly Span[];
+  /** Picks the capture grammar (R-3.7.12). */
+  readonly locale: string;
+  /** The list's defaults, when added from an "Add task" row. */
+  readonly defaults?: CaptureDefaults | null;
+}
+
+export interface CaptureResult {
+  readonly task: TaskRef;
+  /** The new project's key, when a `#Name` made one. */
+  readonly created_project: string | null;
+  /** Whether the task went to the vault's Inbox. */
+  readonly inbox: boolean;
+  /** Every history change the save made, in order (undo them newest first). */
+  readonly changes: readonly string[];
+}
+
+/**
+ * history `Actor` as the core writes it: `app`, `cli`, `system`, `external`, `user:<id>`,
+ * `device:<id>` or `agent:<name>` (docs/SPEC.md R-3.4.27).
+ */
+export type Actor = string;
+
+/** history `ChangeOp`: what a change did to its file. */
+export type ChangeOp = "create" | "modify" | "delete" | "rename";
+
+/**
+ * session::api `ChangeEntry`. TODO(core-api): a task-aware description (06 "a diff that
+ * understands tasks") and the text diff.
+ */
+export interface ChangeEntry {
+  readonly id: string;
+  readonly vault: VaultId;
+  readonly actor: Actor;
+  /** RFC 3339 in UTC; formatted with Intl. */
+  readonly at: string;
+  readonly op: ChangeOp;
+  /** The files it touched (a rename lists the old path too). */
+  readonly paths: readonly NotePath[];
+  /** False once the file has moved past this change. */
+  readonly undoable: boolean;
+  /** Review mode isn't in the core yet: always true. */
+  readonly reviewed: boolean;
+}
+
+export interface HistoryFilter {
+  readonly since?: string;
+  /** `people` counts `app` and `cli` (a person drove them); `apps` is other apps (`external`) (R-3.10.7). */
+  readonly actorKind?: "people" | "agents" | "devices" | "apps";
+  readonly path?: NotePath;
+  /** Only changes in review mode not yet marked as reviewed, filtered by the core before `limit`. */
+  readonly unreviewed?: boolean;
+  readonly limit?: number;
+}
+
+/** TODO(core-api: no listing yet; merge `ConflictInfo` has kind, line, local, remote): a `> [!conflict]` callout the merge left in a note (04, 06 "Conflicts"). */
+export interface Conflict {
+  readonly id: string;
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  readonly note_title: string;
+  readonly span: Span;
+  readonly mine: ConflictSide;
+  readonly theirs: ConflictSide;
+}
+export interface ConflictSide {
+  readonly text: string;
+  readonly actor: Actor;
+  readonly at: string;
+}
+
+/** 06-ux "Sync status". `local` is a vault with no server (phase 1). */
+export type SyncStatus =
+  | { readonly state: "local" }
+  | { readonly state: "synced" }
+  | { readonly state: "syncing" }
+  | { readonly state: "offline"; readonly pending: number }
+  | { readonly state: "error" };
+
+/** What the core pushes to the UI (the desktop shell's `core://event`; the web client refreshes). */
+export type CoreEvent =
+  | { readonly kind: "vaultChanged"; readonly vault: VaultId; readonly paths: readonly NotePath[] }
+  /** The device's time zone changed: today, overdue and every time shown follow it (R-3.6.32). */
+  | { readonly kind: "timeZoneChanged" }
+  | { readonly kind: "syncStatus"; readonly status: SyncStatus };

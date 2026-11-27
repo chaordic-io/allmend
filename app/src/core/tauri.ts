@@ -1,0 +1,106 @@
+// The CoreApi over Tauri commands (desktop and mobile shells, app/src-tauri). Each method is one
+// command; the shell's commands call vault-core and hold no format logic themselves. Arguments
+// are snake_case like the core's JSON. The shell registers every name in CORE_COMMANDS
+// (app/src-tauri/tests/core_bridge.rs reads this file and checks each one).
+import { invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { CoreApi } from "./api";
+import { toCoreError } from "./errors";
+import type { CoreEvent } from "./types";
+
+/** The name of every core command, in one place. */
+export const CORE_COMMANDS = {
+  listVaults: "core_list_vaults",
+  openVault: "core_open_vault",
+  closeVault: "core_close_vault",
+  listUnavailableVaults: "core_unavailable_vaults",
+  retryVault: "core_retry_vault",
+  forgetVault: "core_forget_vault",
+  queryTasks: "core_query_tasks",
+  getTask: "core_get_task",
+  listProjects: "core_list_projects",
+  listNotes: "core_list_notes",
+  listViews: "core_list_views",
+  listAssignees: "core_list_assignees",
+  readNote: "core_read_note",
+  backlinks: "core_backlinks",
+  resolveLink: "core_resolve_link",
+  addAttachment: "core_add_attachment",
+  readFile: "core_read_file",
+  listAttachments: "core_list_attachments",
+  search: "core_search",
+  applyOps: "core_apply_ops",
+  undo: "core_undo",
+  capturePreview: "core_capture_preview",
+  capture: "core_capture",
+  history: "core_history",
+  acknowledge: "core_acknowledge",
+  listConflicts: "core_list_conflicts",
+  syncStatus: "core_sync_status",
+  listFolders: "core_list_folders",
+} as const satisfies Record<Exclude<keyof CoreApi, "subscribe">, string>;
+
+/** The event the shell emits for every CoreEvent. */
+export const CORE_EVENT = "core://event";
+
+async function call<T>(command: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
+  try {
+    return await invoke<T>(command, args, options);
+  } catch (raw: unknown) {
+    throw toCoreError(raw);
+  }
+}
+
+export function createTauriCore(): CoreApi {
+  const c = CORE_COMMANDS;
+  return {
+    listVaults: () => call(c.listVaults),
+    openVault: (folder) => call(c.openVault, { folder }),
+    closeVault: (vault) => call(c.closeVault, { vault }),
+    listUnavailableVaults: () => call(c.listUnavailableVaults),
+    retryVault: (folder) => call(c.retryVault, { folder }),
+    forgetVault: (folder) => call(c.forgetVault, { folder }),
+    // The status toggle's choice only when the list has one (R-3.6.45): the command's `status` is optional.
+    queryTasks: (scope, query, status) => call(c.queryTasks, { scope, query, ...(status === undefined ? {} : { status }) }),
+    getTask: (task) => call(c.getTask, { task }),
+    listProjects: (scope) => call(c.listProjects, { scope }),
+    listNotes: (scope) => call(c.listNotes, { scope }),
+    listViews: (scope) => call(c.listViews, { scope }),
+    listAssignees: (scope) => call(c.listAssignees, { scope }),
+    readNote: (vault, path) => call(c.readNote, { vault, path }),
+    backlinks: (vault, path) => call(c.backlinks, { vault, path }),
+    resolveLink: (vault, from, link) => call(c.resolveLink, { vault, from, link }),
+    // The file crosses as the raw request body (tauri::ipc::Request), its other arguments as
+    // headers, percent-encoded so any file name survives: no base64, no JSON array of numbers.
+    addAttachment: (vault, note, fileName, bytes) =>
+      call(c.addAttachment, bytes, {
+        headers: { "x-vault": encodeURIComponent(vault), "x-note": encodeURIComponent(note), "x-file-name": encodeURIComponent(fileName) },
+      }),
+    // The shell answers with raw bytes (tauri::ipc::Response), which arrive as an ArrayBuffer.
+    readFile: async (vault, path) => new Uint8Array(await call<ArrayBuffer>(c.readFile, { vault, path })),
+    listAttachments: (vault, note) => call(c.listAttachments, { vault, note: note ?? null }),
+    search: (scope, text, kinds) => call(c.search, { scope, text, kinds }),
+    applyOps: (vault, ops) => call(c.applyOps, { vault, ops }),
+    undo: (vault, change) => call(c.undo, { vault, change }),
+    // `vault`: whose projects a `#Name` matches (R-3.7.15); null for the first open vault's.
+    capturePreview: (text, ignored, locale, vault) => call(c.capturePreview, { text, ignored, locale, vault: vault ?? null }),
+    capture: (request) => call(c.capture, { request }),
+    history: (scope, filter) => call(c.history, { scope, filter }),
+    acknowledge: (vault, changes) => call(c.acknowledge, { vault, changes }),
+    listConflicts: (scope) => call(c.listConflicts, { scope }),
+    syncStatus: () => call(c.syncStatus),
+    listFolders: (vault, root) => call(c.listFolders, { vault, root: root ?? null }),
+    subscribe(listener) {
+      let active = true;
+      const unlisten = listen<CoreEvent>(CORE_EVENT, (event) => {
+        if (active) listener(event.payload);
+      });
+      return () => {
+        active = false;
+        void unlisten.then((stop) => {
+          stop();
+        });
+      };
+    },
+  };
+}

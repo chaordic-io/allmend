@@ -1,0 +1,848 @@
+//! Opening a vault: config, `AGENTS.md`, compare-and-swap writes, history, undo and the file
+//! watcher (`docs/SPEC.md` 3.3.1, R-3.3.1 to R-3.3.14).
+//!
+//! Every write goes through [`Vault::write`] or [`Vault::write_with_retry`]: under the vault's
+//! write lock it checks the file's current hash, swaps the content in atomically and appends a
+//! history record with the actor. A file someone else changed in the meantime is a
+//! [`WriteOutcome::Conflict`], never overwritten.
+
+mod case_rename;
+mod config;
+mod env;
+mod fs;
+mod hash;
+mod templates;
+mod undo;
+#[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
+mod watch;
+
+pub use case_rename::CASE_RENAME_RECORD;
+pub use config::{
+    CONFIG_PATH, ConfigError, DEFAULT_DAILY_NOTE, DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_PROJECTS,
+    DEFAULT_TIMEZONE, KNOWN_KEYS, VaultConfig,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use env::SystemClock;
+pub use env::{Clock, ManualClock, OsIdGen};
+#[cfg(not(target_arch = "wasm32"))]
+pub use fs::NativeFs;
+#[cfg(test)]
+pub(crate) use fs::testing::{FoldingFs, TestFs};
+pub use fs::{
+    Fs, FsError, LOCAL_DIR, Listing, MemoryFs, SkipReason, SkippedPath, Stamp, SwapOutcome,
+    TEMP_MARKER, is_local, is_temp_name, is_unlisted,
+};
+pub use hash::{ContentHash, HashParseError};
+pub use templates::{AGENTS_MD, BY_PROJECT_MD, INBOX_MD, TODAY_MD, UPCOMING_MD};
+pub use undo::{UndoMerge, UndoOutcome};
+#[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
+pub use watch::{WatchEvent, WatchOptions, Watcher};
+
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::format::{Edit, EditError, apply_edits};
+use crate::history::{
+    Actor, ChangeId, ChangeOp, ChangeRecord, CompactReport, History, MergeNote, Retention,
+};
+use crate::ids::IdGen;
+use crate::paths::{PathError, VaultPath};
+
+/// The default number of retries of [`Vault::write_with_retry`] (R-3.3.6).
+pub const DEFAULT_RETRIES: usize = 3;
+
+/// Why a vault operation failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum VaultError {
+    /// The storage failed.
+    #[error(transparent)]
+    Fs(#[from] FsError),
+    /// The config cannot be read.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// A path is not portable.
+    #[error(transparent)]
+    Path(#[from] PathError),
+    /// `init` found an existing `.vault/config.toml`.
+    #[error("this folder is already a vault (`.vault/config.toml` exists)")]
+    AlreadyInitialised,
+    /// `open` found no `.vault/config.toml`.
+    #[error("this folder is not a vault (no `.vault/config.toml`); run `vault init`")]
+    NotInitialised,
+    /// A note is not valid UTF-8.
+    #[error("`{0}` is not valid UTF-8 text")]
+    NotUtf8(VaultPath),
+    /// Span edits do not fit the file's current content.
+    #[error(transparent)]
+    Edit(#[from] EditError),
+    /// Span edits were given for a file that does not exist.
+    #[error("cannot apply edits to `{0}`, which does not exist")]
+    EditMissing(VaultPath),
+    /// No history record has this id.
+    #[error("no change `{0}` in history")]
+    UnknownChange(ChangeId),
+    /// A blob a record refers to is missing (removed by hand, or the log was edited).
+    #[error("history has no content for `{0}`")]
+    MissingBlob(ContentHash),
+    /// Writes under `.vault/local/` go through history and caches, not the vault write path.
+    #[error("`{0}` is under `.vault/local/`, which the vault does not write through this path")]
+    LocalPath(VaultPath),
+    /// A rename that changes only the letter case of a folder, on storage that folds case
+    /// (R-3.10.16), where the folder keeps its spelling.
+    #[error(
+        "`{from}` and `{to}` differ only in letter case, which this storage ignores for folders; \
+         rename the folder to another name first, then to `{to}`"
+    )]
+    FolderCaseOnly {
+        /// The folder as it is.
+        from: VaultPath,
+        /// The spelling asked for.
+        to: VaultPath,
+    },
+    /// The OS offered no randomness for ids.
+    #[error("the operating system offered no randomness: {0}")]
+    Random(String),
+}
+
+/// A file's text and the hash to pass back as `expected` when writing it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileVersion {
+    /// The content.
+    pub content: String,
+    /// Its hash.
+    pub hash: ContentHash,
+}
+
+/// What [`Vault::write`] should make of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewContent {
+    /// Replace the whole content.
+    Text(String),
+    /// Replace the whole content with bytes (attachments, sync).
+    Bytes(Vec<u8>),
+    /// Apply span edits to the current content (the version with the expected hash).
+    Edits(Vec<Edit>),
+    /// Remove the file.
+    Delete,
+}
+
+/// The result of a compare-and-swap write (R-3.3.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteOutcome {
+    /// The file was written and history has the change.
+    Written(ChangeRecord),
+    /// The new content equals the current one; nothing was written or recorded.
+    Unchanged {
+        /// The file's hash (`None`: it does not exist and was not to be created).
+        hash: Option<ContentHash>,
+    },
+    /// The file's hash was not the expected one; nothing was written.
+    Conflict {
+        /// The file's hash now (`None`: it does not exist).
+        current_hash: Option<ContentHash>,
+        /// The file's content now (invalid UTF-8 replaced by U+FFFD).
+        current_content: Option<String>,
+    },
+}
+
+impl WriteOutcome {
+    /// The change, if the write happened.
+    #[must_use]
+    pub fn change(&self) -> Option<&ChangeRecord> {
+        match self {
+            Self::Written(change) => Some(change),
+            _ => None,
+        }
+    }
+}
+
+/// Why [`Vault::write_with_retry`] gave up.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RetryError<E> {
+    /// The operation itself failed.
+    #[error("the operation failed: {0}")]
+    Op(E),
+    /// The vault failed.
+    #[error(transparent)]
+    Vault(VaultError),
+    /// The file kept changing underneath; the last conflict.
+    #[error("`{path}` kept changing while it was written ({attempts} attempts)")]
+    Conflict {
+        /// The file.
+        path: VaultPath,
+        /// How many times the operation was applied.
+        attempts: usize,
+        /// The file's hash at the last attempt.
+        current_hash: Option<ContentHash>,
+        /// The file's content at the last attempt.
+        current_content: Option<String>,
+    },
+}
+
+/// The environment a vault runs in: its clock and its source of randomness (R-3.3.14).
+pub struct VaultEnv {
+    /// The clock history records use.
+    pub clock: Arc<dyn Clock>,
+    /// Randomness for change ids and for the ids ops generate.
+    pub id_gen: Box<dyn IdGen + Send>,
+}
+
+impl fmt::Debug for VaultEnv {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VaultEnv").finish_non_exhaustive()
+    }
+}
+
+impl VaultEnv {
+    /// The system clock and OS randomness.
+    ///
+    /// # Errors
+    /// The OS offered no randomness.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn system() -> Result<Self, VaultError> {
+        Ok(Self {
+            clock: Arc::new(SystemClock),
+            id_gen: Box::new(OsIdGen::new().map_err(|e| VaultError::Random(e.to_string()))?),
+        })
+    }
+}
+
+struct Inner {
+    fs: Arc<dyn Fs>,
+    config: VaultConfig,
+    history: History,
+    clock: Arc<dyn Clock>,
+    id_gen: Mutex<Box<dyn IdGen + Send>>,
+    /// Why the history compaction the open ran failed ([`Vault::compaction_error`]).
+    compaction_error: std::sync::OnceLock<VaultError>,
+}
+
+/// An open vault. Cheap to clone; clones share the storage, history and environment.
+#[derive(Clone)]
+pub struct Vault {
+    inner: Arc<Inner>,
+}
+
+impl fmt::Debug for Vault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Vault")
+            .field("config", &self.inner.config)
+            .finish_non_exhaustive()
+    }
+}
+
+fn to_text(path: &VaultPath, bytes: Option<Vec<u8>>) -> Result<Option<String>, VaultError> {
+    bytes
+        .map(|b| String::from_utf8(b).map_err(|_| VaultError::NotUtf8(path.clone())))
+        .transpose()
+}
+
+fn lossy(bytes: Option<&[u8]>) -> Option<String> {
+    bytes.map(|b| String::from_utf8_lossy(b).into_owned())
+}
+
+fn hash_of(bytes: Option<&[u8]>) -> Option<ContentHash> {
+    bytes.map(ContentHash::of)
+}
+
+fn config_path() -> VaultPath {
+    VaultPath::new(CONFIG_PATH).unwrap_or_else(|_| unreachable!())
+}
+
+impl Vault {
+    /// Creates a vault (R-3.3.3): `.vault/config.toml`, `AGENTS.md`, the inbox and the default
+    /// views. Files that already exist are left as they are; each new file is a change by
+    /// `actor` in history.
+    ///
+    /// # Errors
+    /// [`VaultError::AlreadyInitialised`] if the config exists; storage errors.
+    pub fn init(
+        fs: Arc<dyn Fs>,
+        config: VaultConfig,
+        actor: &Actor,
+        env: VaultEnv,
+    ) -> Result<Self, VaultError> {
+        if fs.read(&config_path())?.is_some() {
+            return Err(VaultError::AlreadyInitialised);
+        }
+        let vault = Self::from_parts(fs, config, env);
+        let config_text = vault.inner.config.to_toml();
+        let mut files: Vec<(VaultPath, &str)> = vec![
+            (config_path(), config_text.as_str()),
+            (vault.inner.config.inbox.clone(), templates::INBOX_MD),
+        ];
+        for (path, text) in templates::INIT_FILES {
+            files.push((VaultPath::new(path)?, text));
+        }
+        for (path, text) in files {
+            match vault.write(&path, None, &NewContent::Text(text.to_owned()), actor)? {
+                WriteOutcome::Conflict { .. } if path == config_path() => {
+                    return Err(VaultError::AlreadyInitialised);
+                }
+                _ => {} // an existing file is kept as it is
+            }
+        }
+        Ok(vault)
+    }
+
+    /// Opens an existing vault: reads `.vault/config.toml` (R-3.3.4).
+    ///
+    /// # Errors
+    /// [`VaultError::NotInitialised`], an unreadable config, storage errors.
+    pub fn open(fs: Arc<dyn Fs>, env: VaultEnv) -> Result<Self, VaultError> {
+        let vault = Self::open_without_compaction(fs, env)?;
+        // History retention runs here, at most once a day (R-3.3.12). It rewrites the log
+        // atomically, so a failure (read-only storage, a full disk) leaves history as it was;
+        // it never stops the vault opening, and the next open tries again. The failure is kept
+        // for the caller to report ([`Vault::compaction_error`], E9).
+        if let Err(e) = vault.compact_history_if_due() {
+            let _ = vault.inner.compaction_error.set(e);
+        }
+        Ok(vault)
+    }
+
+    /// [`Vault::open`] without the history compaction it runs when due: for a caller that
+    /// compacts at once itself and reports what it did (`vault history compact`, R-3.3.60).
+    ///
+    /// # Errors
+    /// As [`Vault::open`].
+    pub fn open_without_compaction(fs: Arc<dyn Fs>, env: VaultEnv) -> Result<Self, VaultError> {
+        let path = config_path();
+        let text = to_text(&path, fs.read(&path)?)?.ok_or(VaultError::NotInitialised)?;
+        let config = VaultConfig::parse(&text)?;
+        let vault = Self::from_parts(fs, config, env);
+        // A case-only rename that stopped between its two steps left a note under a temporary
+        // name; it is put back before anything reads the vault (R-3.3.5).
+        vault.recover_case_rename()?;
+        Ok(vault)
+    }
+
+    /// Why the history compaction [`Vault::open`] ran failed, if it did (R-3.3.12). The vault
+    /// opened anyway; the caller reports it (a warning in its log, E9), as nothing else does.
+    #[must_use]
+    pub fn compaction_error(&self) -> Option<&VaultError> {
+        self.inner.compaction_error.get()
+    }
+
+    /// Compacts history if it is due ([`History::compact_if_due`] with the default retention,
+    /// R-3.3.12); `None` when it was not.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn compact_history_if_due(&self) -> Result<Option<CompactReport>, VaultError> {
+        let now = self.inner.clock.now();
+        Ok(self
+            .inner
+            .history
+            .compact_if_due(now, &Retention::default())?)
+    }
+
+    fn from_parts(fs: Arc<dyn Fs>, config: VaultConfig, env: VaultEnv) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                history: History::new(Arc::clone(&fs)),
+                fs,
+                config,
+                clock: env.clock,
+                id_gen: Mutex::new(env.id_gen),
+                compaction_error: std::sync::OnceLock::new(),
+            }),
+        }
+    }
+
+    /// The settings read at open.
+    #[must_use]
+    pub fn config(&self) -> &VaultConfig {
+        &self.inner.config
+    }
+
+    /// The storage.
+    #[must_use]
+    pub fn fs(&self) -> &Arc<dyn Fs> {
+        &self.inner.fs
+    }
+
+    /// The change history.
+    #[must_use]
+    pub fn history(&self) -> &History {
+        &self.inner.history
+    }
+
+    /// The clock.
+    #[must_use]
+    pub fn clock(&self) -> &Arc<dyn Clock> {
+        &self.inner.clock
+    }
+
+    /// The vault's source of randomness, for ops that generate task or note ids.
+    pub fn id_gen(&self) -> MutexGuard<'_, Box<dyn IdGen + Send>> {
+        self.inner
+            .id_gen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A note's text and hash, or `None` if it does not exist.
+    ///
+    /// # Errors
+    /// [`VaultError::NotUtf8`], storage errors.
+    pub fn read(&self, path: &VaultPath) -> Result<Option<FileVersion>, VaultError> {
+        Ok(
+            to_text(path, self.inner.fs.read(path)?)?.map(|content| FileVersion {
+                hash: ContentHash::of(content.as_bytes()),
+                content,
+            }),
+        )
+    }
+
+    /// A file's bytes, or `None` if it does not exist (attachments, sync).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn read_bytes(&self, path: &VaultPath) -> Result<Option<Vec<u8>>, VaultError> {
+        Ok(self.inner.fs.read(path)?)
+    }
+
+    /// Runs `f` under the vault's write lock (R-3.3.7).
+    fn locked<T>(&self, mut f: impl FnMut() -> Result<T, VaultError>) -> Result<T, VaultError> {
+        let mut out = None;
+        let mut failure = None;
+        self.inner.fs.with_lock(&mut || {
+            match f() {
+                Ok(value) => out = Some(value),
+                Err(e) => failure = Some(e),
+            }
+            Ok(())
+        })?;
+        match (out, failure) {
+            (Some(value), _) => Ok(value),
+            (None, Some(e)) => Err(e),
+            (None, None) => unreachable!("the locked closure always sets one"),
+        }
+    }
+
+    /// Compare-and-swap write (R-3.3.5): if the file's hash is `expected` (`None`: it must not
+    /// exist), writes `change` atomically and records it in history as `actor`'s; otherwise
+    /// returns [`WriteOutcome::Conflict`] with the current content and writes nothing.
+    ///
+    /// # Errors
+    /// Edits that do not fit, a path under `.vault/local/`, storage errors.
+    pub fn write(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        change: &NewContent,
+        actor: &Actor,
+    ) -> Result<WriteOutcome, VaultError> {
+        if is_local(path.as_str()) {
+            return Err(VaultError::LocalPath(path.clone()));
+        }
+        self.locked(|| {
+            let current = self.inner.fs.read(path)?;
+            if hash_of(current.as_deref()).as_ref() != expected {
+                return self.conflict(path, current.as_deref());
+            }
+            let new = match change {
+                NewContent::Text(text) => Some(text.clone().into_bytes()),
+                NewContent::Bytes(bytes) => Some(bytes.clone()),
+                NewContent::Edits(edits) => {
+                    let Some(text) = to_text(path, current.clone())? else {
+                        return Err(VaultError::EditMissing(path.clone()));
+                    };
+                    Some(apply_edits(&text, edits)?.into_bytes())
+                }
+                NewContent::Delete => None,
+            };
+            self.swap_and_record(path, current.as_deref(), new.as_deref(), actor, None, None)
+        })
+    }
+
+    /// [`Vault::write`] for a sync merge: the history record also carries `merge`, what the
+    /// merge decided that the file no longer shows (R-3.4.24). When the merged text is the
+    /// file's current text and `merge` is not empty, a record with the same before and after
+    /// carries it, so the losing values are never lost.
+    ///
+    /// # Errors
+    /// As [`Vault::write`].
+    pub fn write_merge(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        text: &str,
+        actor: &Actor,
+        merge: &MergeNote,
+    ) -> Result<WriteOutcome, VaultError> {
+        if is_local(path.as_str()) {
+            return Err(VaultError::LocalPath(path.clone()));
+        }
+        let merge = (!merge.is_empty()).then_some(merge);
+        self.locked(|| {
+            let current = self.inner.fs.read(path)?;
+            if hash_of(current.as_deref()).as_ref() != expected {
+                return self.conflict(path, current.as_deref());
+            }
+            // This side won everything: the file stays as it is, but what the merge decided
+            // against the other side is still recorded, in a record whose before and after
+            // are the same (R-3.4.24, E13).
+            if let (Some(note), Some(bytes)) = (merge, current.as_deref())
+                && bytes == text.as_bytes()
+            {
+                self.record_version(path, Some(bytes), &Actor::External)?;
+                let hash = Some(ContentHash::of(bytes));
+                let mut record =
+                    self.new_record(ChangeOp::Modify, path, None, hash, hash, actor, None);
+                record.merge = Some(Box::new(note.clone()));
+                self.inner.history.append(&record)?;
+                return Ok(WriteOutcome::Written(record));
+            }
+            self.swap_and_record(
+                path,
+                current.as_deref(),
+                Some(text.as_bytes()),
+                actor,
+                None,
+                merge,
+            )
+        })
+    }
+
+    /// Re-reads the file and re-runs `op` on its current content when the file changed
+    /// underneath, up to `max_retries` times ([`DEFAULT_RETRIES`]) (R-3.3.6). `op` gets the
+    /// current text (`None`: no file) and returns the new text (`None`: remove the file). Runs
+    /// under the write lock, so `op` must be quick and free of side effects.
+    ///
+    /// # Errors
+    /// [`RetryError::Op`] when `op` fails, [`RetryError::Conflict`] when every attempt met a
+    /// changed file, [`RetryError::Vault`] otherwise.
+    pub fn write_with_retry<E>(
+        &self,
+        path: &VaultPath,
+        actor: &Actor,
+        max_retries: usize,
+        op: impl Fn(Option<&str>) -> Result<Option<String>, E>,
+    ) -> Result<WriteOutcome, RetryError<E>> {
+        if is_local(path.as_str()) {
+            return Err(RetryError::Vault(VaultError::LocalPath(path.clone())));
+        }
+        let mut last = (None, None);
+        for _ in 0..=max_retries {
+            let mut op_error = None;
+            let outcome = self
+                .locked(|| {
+                    let current = self.inner.fs.read(path)?;
+                    let text = to_text(path, current.clone())?;
+                    match op(text.as_deref()) {
+                        Ok(new) => self.swap_and_record(
+                            path,
+                            current.as_deref(),
+                            new.as_deref().map(str::as_bytes),
+                            actor,
+                            None,
+                            None,
+                        ),
+                        Err(e) => {
+                            op_error = Some(e);
+                            Ok(WriteOutcome::Unchanged { hash: None })
+                        }
+                    }
+                })
+                .map_err(RetryError::Vault)?;
+            if let Some(e) = op_error {
+                return Err(RetryError::Op(e));
+            }
+            match outcome {
+                WriteOutcome::Conflict {
+                    current_hash,
+                    current_content,
+                } => last = (current_hash, current_content),
+                done => return Ok(done),
+            }
+        }
+        Err(RetryError::Conflict {
+            path: path.clone(),
+            attempts: max_retries + 1,
+            current_hash: last.0,
+            current_content: last.1,
+        })
+    }
+
+    /// Renames a file (R-3.3.5): `from` must have the hash `expected` and `to` must not exist.
+    ///
+    /// # Errors
+    /// Storage errors other than the two conflicts.
+    pub fn rename(
+        &self,
+        from: &VaultPath,
+        to: &VaultPath,
+        expected: &ContentHash,
+        actor: &Actor,
+    ) -> Result<WriteOutcome, VaultError> {
+        self.rename_inner(from, to, expected, actor, None)
+    }
+
+    fn rename_inner(
+        &self,
+        from: &VaultPath,
+        to: &VaultPath,
+        expected: &ContentHash,
+        actor: &Actor,
+        undoes: Option<&ChangeId>,
+    ) -> Result<WriteOutcome, VaultError> {
+        for path in [from, to] {
+            if is_local(path.as_str()) {
+                return Err(VaultError::LocalPath(path.clone()));
+            }
+        }
+        self.locked(|| {
+            let current = self.inner.fs.read(from)?;
+            if hash_of(current.as_deref()).as_ref() != Some(expected) {
+                return self.conflict(from, current.as_deref());
+            }
+            // A rename that changes only letter case (R-3.1.3) names the same file on a
+            // case-insensitive filesystem, so `to` reads as `from` there and is not a clash.
+            let case_only = from.case_key() == to.case_key();
+            if case_only {
+                self.check_case_rename(from, to)?;
+            }
+            // On case-sensitive storage `to` may be another file (a letter-case twin, R-3.1.3):
+            // it reads differently from `from`, and the rename fails as a conflict on it
+            // (R-3.3.5). On folding storage it reads as `from` itself.
+            if let Some(existing) = self.inner.fs.read(to)?
+                && (!case_only || current.as_deref() != Some(existing.as_slice()))
+            {
+                return self.conflict(to, Some(&existing));
+            }
+            // A version another program wrote and nobody recorded yet goes into history (and
+            // its blob into the store) before the rename, as for a write (R-3.3.7).
+            self.record_version(from, current.as_deref(), &Actor::External)?;
+            let moved = if case_only {
+                self.rename_case_only(from, to)
+            } else {
+                self.inner.fs.rename(from, to)
+            };
+            match moved {
+                Ok(()) => {}
+                // A twin with the same bytes, found only when the second step fails.
+                Err(FsError::AlreadyExists(clash)) if case_only && clash == *to => {
+                    return self.conflict(to, self.inner.fs.read(to)?.as_deref());
+                }
+                Err(FsError::AlreadyExists(_) | FsError::NotFound(_)) => {
+                    return self.conflict(from, self.inner.fs.read(from)?.as_deref());
+                }
+                Err(e) => return Err(e.into()),
+            }
+            let record = self.new_record(
+                ChangeOp::Rename,
+                to,
+                Some(from.clone()),
+                Some(*expected),
+                Some(*expected),
+                actor,
+                undoes.cloned(),
+            );
+            self.inner.history.append(&record)?;
+            Ok(WriteOutcome::Written(record))
+        })
+    }
+
+    /// Swaps `new` in for `current` and records the change. Caller holds the lock.
+    fn swap_and_record(
+        &self,
+        path: &VaultPath,
+        current: Option<&[u8]>,
+        new: Option<&[u8]>,
+        actor: &Actor,
+        undoes: Option<&ChangeId>,
+        merge: Option<&MergeNote>,
+    ) -> Result<WriteOutcome, VaultError> {
+        if new == current {
+            return Ok(WriteOutcome::Unchanged {
+                hash: hash_of(current),
+            });
+        }
+        // A version another program wrote and nobody recorded yet goes into history first, so
+        // the feed attributes it and each record's `before` is the previous record's `after`.
+        self.record_version(path, current, &Actor::External)?;
+        let expected = hash_of(current);
+        match self.inner.fs.swap(path, expected.as_ref(), new)? {
+            SwapOutcome::Swapped { replaced } => {
+                let record = self.commit(
+                    path,
+                    replaced.as_deref(),
+                    new,
+                    actor,
+                    undoes.cloned(),
+                    merge,
+                )?;
+                Ok(WriteOutcome::Written(record))
+            }
+            SwapOutcome::Mismatch {
+                current,
+                superseded,
+            } => {
+                for content in &superseded {
+                    self.record_version(path, Some(content), &Actor::External)?;
+                }
+                self.conflict(path, current.as_deref())
+            }
+        }
+    }
+
+    /// A conflict outcome; an unrecorded current version is recorded as `external` first, so
+    /// history keeps every version the vault has seen (R-3.3.7). Caller holds the lock.
+    fn conflict(
+        &self,
+        path: &VaultPath,
+        current: Option<&[u8]>,
+    ) -> Result<WriteOutcome, VaultError> {
+        self.record_version(path, current, &Actor::External)?;
+        Ok(WriteOutcome::Conflict {
+            current_hash: hash_of(current),
+            current_content: lossy(current),
+        })
+    }
+
+    /// Stores the blobs and appends the record of a content change. Caller holds the lock.
+    fn commit(
+        &self,
+        path: &VaultPath,
+        before: Option<&[u8]>,
+        after: Option<&[u8]>,
+        actor: &Actor,
+        undoes: Option<ChangeId>,
+        merge: Option<&MergeNote>,
+    ) -> Result<ChangeRecord, VaultError> {
+        let history = &self.inner.history;
+        let before = before.map(|b| history.store_blob(b)).transpose()?;
+        let after = after.map(|a| history.store_blob(a)).transpose()?;
+        let op = ChangeOp::between(before.as_ref(), after.as_ref());
+        let mut record = self.new_record(op, path, None, before, after, actor, undoes);
+        record.merge = merge.cloned().map(Box::new);
+        history.append(&record)?;
+        Ok(record)
+    }
+
+    #[allow(clippy::too_many_arguments)] // one field each; a builder would only move them
+    fn new_record(
+        &self,
+        op: ChangeOp,
+        path: &VaultPath,
+        from: Option<VaultPath>,
+        before: Option<ContentHash>,
+        after: Option<ContentHash>,
+        actor: &Actor,
+        undoes: Option<ChangeId>,
+    ) -> ChangeRecord {
+        let random = self.id_gen().next_u64();
+        let time = self.inner.clock.now();
+        ChangeRecord {
+            id: ChangeId::new(time, random),
+            time,
+            actor: actor.clone(),
+            op,
+            path: path.clone(),
+            from,
+            before,
+            after,
+            undoes,
+            merged: 0,
+            merge: None,
+            extra: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Records `content` as the file's current version if history's newest record of the
+    /// file says otherwise. Caller holds the lock.
+    fn record_version(
+        &self,
+        path: &VaultPath,
+        content: Option<&[u8]>,
+        actor: &Actor,
+    ) -> Result<Option<ChangeRecord>, VaultError> {
+        let history = &self.inner.history;
+        history.refresh()?;
+        let known = history.latest(path);
+        let now = hash_of(content);
+        if known.unwrap_or(None) == now {
+            return Ok(None);
+        }
+        let before = known.flatten();
+        let after = content.map(|c| history.store_blob(c)).transpose()?;
+        let op = ChangeOp::between(before.as_ref(), after.as_ref());
+        let record = self.new_record(op, path, None, before, after, actor, None);
+        history.append(&record)?;
+        Ok(Some(record))
+    }
+
+    /// Records a change made outside the vault (R-3.3.13): if the file's content differs from
+    /// history's newest record of it, appends a change by `actor` (normally
+    /// [`Actor::External`]; `vault watch --as …` passes its own). Writes made through any
+    /// vault, in any process, are in history already and are not recorded again.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn record_external(
+        &self,
+        path: &VaultPath,
+        actor: &Actor,
+    ) -> Result<Option<ChangeRecord>, VaultError> {
+        if is_local(path.as_str()) {
+            return Ok(None);
+        }
+        self.locked(|| {
+            // A path through a symbolic link is never followed (R-3.3.1): nothing to record.
+            let current = match self.inner.fs.read(path) {
+                Err(FsError::Symlink(_)) => return Ok(None),
+                // A folder stands there now (a watcher reported the path as gone, and something
+                // made a folder of that name since, as history's own appends do for `.vault/`
+                // after the vault folder was removed): no file, so a file history knew there is
+                // recorded as removed; the folder's files are recorded by their own paths.
+                Err(FsError::Io {
+                    kind: std::io::ErrorKind::IsADirectory,
+                    ..
+                }) => None,
+                r => r?,
+            };
+            self.record_version(path, current.as_deref(), actor)
+        })
+    }
+
+    /// Records every file whose content differs from history (R-3.3.13): after a watcher
+    /// overflow, or at start-up for changes made while nothing watched. Files the watcher
+    /// ignores ([`is_watch_ignored`]) are skipped.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn reconcile(&self, actor: &Actor) -> Result<Vec<ChangeRecord>, VaultError> {
+        self.inner.history.refresh()?;
+        let mut paths = self.inner.fs.list()?.files;
+        paths.extend(self.inner.history.known_paths());
+        paths.sort();
+        paths.dedup();
+        let mut out = Vec::new();
+        for path in paths.iter().filter(|p| !is_watch_ignored(p.as_str())) {
+            out.extend(self.record_external(path, actor)?);
+        }
+        Ok(out)
+    }
+}
+
+/// Whether the watcher and [`Vault::reconcile`] leave a path out of history (R-3.3.13):
+/// `.vault/local/`, temporary files, names ending in `~` (editor backups) and anything inside a
+/// hidden folder or named with a leading dot (`.git/`, `.DS_Store`, editor swap files), except
+/// under `.vault/`.
+#[must_use]
+pub fn is_watch_ignored(path: &str) -> bool {
+    if is_unlisted(path) || path.ends_with('~') {
+        return true;
+    }
+    let mut segments = path.split('/');
+    let first = segments.next().unwrap_or_default();
+    if first == ".vault" {
+        return segments.any(|s| s.starts_with('.'));
+    }
+    first.starts_with('.') || segments.any(|s| s.starts_with('.'))
+}
+
+#[cfg(test)]
+mod tests;

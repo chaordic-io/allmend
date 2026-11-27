@@ -1,0 +1,636 @@
+---
+source: crates/vault-core/tests/format/golden.rs
+expression: json
+---
+{
+  "path": "nested-lists.md",
+  "title": "Offsite",
+  "frontmatter": null,
+  "headings": [
+    {
+      "level": 1,
+      "text": "Offsite",
+      "line": 1,
+      "span": {
+        "start": 0,
+        "end": 10
+      },
+      "marker_span": {
+        "start": 0,
+        "end": 1
+      }
+    }
+  ],
+  "code_blocks": [],
+  "query_blocks": [],
+  "list_items": [
+    {
+      "line": 3,
+      "last_line": 10,
+      "line_span": {
+        "start": 11,
+        "end": 58
+      },
+      "span": {
+        "start": 11,
+        "end": 291
+      },
+      "parent": null,
+      "task": 0,
+      "marker_span": {
+        "start": 11,
+        "end": 12
+      },
+      "checkbox_span": {
+        "start": 13,
+        "end": 16
+      }
+    },
+    {
+      "line": 5,
+      "last_line": 7,
+      "line_span": {
+        "start": 100,
+        "end": 130
+      },
+      "span": {
+        "start": 100,
+        "end": 206
+      },
+      "parent": 0,
+      "task": 1,
+      "marker_span": {
+        "start": 102,
+        "end": 103
+      },
+      "checkbox_span": {
+        "start": 104,
+        "end": 107
+      }
+    },
+    {
+      "line": 7,
+      "last_line": 7,
+      "line_span": {
+        "start": 155,
+        "end": 205
+      },
+      "span": {
+        "start": 155,
+        "end": 206
+      },
+      "parent": 1,
+      "task": 2,
+      "marker_span": {
+        "start": 159,
+        "end": 160
+      },
+      "checkbox_span": {
+        "start": 161,
+        "end": 164
+      }
+    },
+    {
+      "line": 8,
+      "last_line": 9,
+      "line_span": {
+        "start": 206,
+        "end": 239
+      },
+      "span": {
+        "start": 206,
+        "end": 270
+      },
+      "parent": 0,
+      "task": null,
+      "marker_span": {
+        "start": 208,
+        "end": 209
+      }
+    },
+    {
+      "line": 9,
+      "last_line": 9,
+      "line_span": {
+        "start": 240,
+        "end": 269
+      },
+      "span": {
+        "start": 240,
+        "end": 270
+      },
+      "parent": 3,
+      "task": 3,
+      "marker_span": {
+        "start": 244,
+        "end": 245
+      },
+      "checkbox_span": {
+        "start": 246,
+        "end": 249
+      }
+    },
+    {
+      "line": 10,
+      "last_line": 10,
+      "line_span": {
+        "start": 270,
+        "end": 290
+      },
+      "span": {
+        "start": 270,
+        "end": 291
+      },
+      "parent": 0,
+      "task": 4,
+      "marker_span": {
+        "start": 272,
+        "end": 273
+      },
+      "checkbox_span": {
+        "start": 274,
+        "end": 277
+      }
+    },
+    {
+      "line": 12,
+      "last_line": 12,
+      "line_span": {
+        "start": 292,
+        "end": 311
+      },
+      "span": {
+        "start": 292,
+        "end": 312
+      },
+      "parent": null,
+      "task": 5,
+      "marker_span": {
+        "start": 292,
+        "end": 294
+      },
+      "checkbox_span": {
+        "start": 295,
+        "end": 298
+      }
+    },
+    {
+      "line": 13,
+      "last_line": 14,
+      "line_span": {
+        "start": 312,
+        "end": 338
+      },
+      "span": {
+        "start": 312,
+        "end": 359
+      },
+      "parent": null,
+      "task": 6,
+      "marker_span": {
+        "start": 312,
+        "end": 314
+      },
+      "checkbox_span": {
+        "start": 315,
+        "end": 318
+      }
+    },
+    {
+      "line": 15,
+      "last_line": 15,
+      "line_span": {
+        "start": 359,
+        "end": 376
+      },
+      "span": {
+        "start": 359,
+        "end": 377
+      },
+      "parent": null,
+      "task": 7,
+      "marker_span": {
+        "start": 359,
+        "end": 360
+      },
+      "checkbox_span": {
+        "start": 361,
+        "end": 364
+      }
+    },
+    {
+      "line": 16,
+      "last_line": 16,
+      "line_span": {
+        "start": 377,
+        "end": 394
+      },
+      "span": {
+        "start": 377,
+        "end": 395
+      },
+      "parent": null,
+      "task": 8,
+      "marker_span": {
+        "start": 377,
+        "end": 378
+      },
+      "checkbox_span": {
+        "start": 379,
+        "end": 382
+      }
+    },
+    {
+      "line": 18,
+      "last_line": 19,
+      "line_span": {
+        "start": 396,
+        "end": 408
+      },
+      "span": {
+        "start": 396,
+        "end": 442
+      },
+      "parent": null,
+      "task": null,
+      "marker_span": {
+        "start": 396,
+        "end": 397
+      }
+    },
+    {
+      "line": 19,
+      "last_line": 19,
+      "line_span": {
+        "start": 409,
+        "end": 441
+      },
+      "span": {
+        "start": 409,
+        "end": 442
+      },
+      "parent": 10,
+      "task": 9,
+      "marker_span": {
+        "start": 411,
+        "end": 412
+      },
+      "checkbox_span": {
+        "start": 413,
+        "end": 416
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "status": "open",
+      "title": "Plan offsite",
+      "tags": [],
+      "links": [],
+      "tokens": [
+        {
+          "key": "due",
+          "value": "2026-12-10",
+          "span": {
+            "start": 30,
+            "end": 46
+          }
+        },
+        {
+          "key": "id",
+          "value": "t-a1b2",
+          "span": {
+            "start": 47,
+            "end": 58
+          }
+        }
+      ],
+      "parent": null,
+      "subtasks": [
+        1,
+        3,
+        4
+      ],
+      "description": [
+        {
+          "line": 4,
+          "span": {
+            "start": 59,
+            "end": 99
+          },
+          "text": "Budget is ~£2k, see [[Offsite 2026]]."
+        },
+        {
+          "line": 8,
+          "span": {
+            "start": 206,
+            "end": 239
+          },
+          "text": "- a plain bullet under the task"
+        }
+      ],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 3,
+        "last_line": 10,
+        "line_span": {
+          "start": 11,
+          "end": 58
+        },
+        "span": {
+          "start": 11,
+          "end": 291
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Book venue",
+      "tags": [],
+      "links": [],
+      "tokens": [
+        {
+          "key": "id",
+          "value": "t-c3d4",
+          "span": {
+            "start": 119,
+            "end": 130
+          }
+        }
+      ],
+      "parent": 0,
+      "subtasks": [
+        2
+      ],
+      "description": [
+        {
+          "line": 6,
+          "span": {
+            "start": 131,
+            "end": 154
+          },
+          "text": "Call before Friday."
+        }
+      ],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 5,
+        "last_line": 7,
+        "line_span": {
+          "start": 100,
+          "end": 130
+        },
+        "span": {
+          "start": 100,
+          "end": 206
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    },
+    {
+      "status": "cancelled",
+      "title": "Ask the old place",
+      "tags": [],
+      "links": [],
+      "tokens": [
+        {
+          "key": "cancelled",
+          "value": "2026-11-20",
+          "span": {
+            "start": 183,
+            "end": 205
+          }
+        }
+      ],
+      "parent": 1,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 7,
+        "last_line": 7,
+        "line_span": {
+          "start": 155,
+          "end": 205
+        },
+        "span": {
+          "start": 155,
+          "end": 206
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Task under a bullet",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": 0,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 9,
+        "last_line": 9,
+        "line_span": {
+          "start": 240,
+          "end": 269
+        },
+        "span": {
+          "start": 240,
+          "end": 270
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Send invites",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": 0,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 10,
+        "last_line": 10,
+        "line_span": {
+          "start": 270,
+          "end": 290
+        },
+        "span": {
+          "start": 270,
+          "end": 291
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Ordered task",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 12,
+        "last_line": 12,
+        "line_span": {
+          "start": 292,
+          "end": 311
+        },
+        "span": {
+          "start": 292,
+          "end": 312
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    },
+    {
+      "status": "done",
+      "title": "Done with capital X",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [
+        {
+          "line": 14,
+          "span": {
+            "start": 339,
+            "end": 358
+          },
+          "text": "lazy description"
+        }
+      ],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 13,
+        "last_line": 14,
+        "line_span": {
+          "start": 312,
+          "end": 338
+        },
+        "span": {
+          "start": 312,
+          "end": 359
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Star bullet",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 15,
+        "last_line": 15,
+        "line_span": {
+          "start": 359,
+          "end": 376
+        },
+        "span": {
+          "start": 359,
+          "end": 377
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Plus bullet",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 16,
+        "last_line": 16,
+        "line_span": {
+          "start": 377,
+          "end": 394
+        },
+        "span": {
+          "start": 377,
+          "end": 395
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    },
+    {
+      "status": "open",
+      "title": "Task inside a plain list",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "nested-lists.md",
+        "line": 19,
+        "last_line": 19,
+        "line_span": {
+          "start": 409,
+          "end": 441
+        },
+        "span": {
+          "start": 409,
+          "end": 442
+        },
+        "heading_path": [
+          "Offsite"
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "kind": "note",
+      "syntax": "wiki",
+      "target": "Offsite 2026",
+      "heading": null,
+      "text": null,
+      "span": {
+        "start": 82,
+        "end": 98
+      }
+    }
+  ],
+  "tags": []
+}

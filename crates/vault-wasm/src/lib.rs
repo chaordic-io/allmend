@@ -1,0 +1,17 @@
+//! `vault-core` for the web client: WASM with JavaScript bindings (`docs/proposals/sync-server.md`
+//! step 6, `docs/SPEC.md` 3.12). The vault itself is `vault_core::session`, the same as on every
+//! other client; this crate adds what only the browser needs:
+//!
+//! - [`mirror`]: the storage bridge, an in-memory mirror of the vault journaled and flushed
+//!   through JavaScript (a picked folder or OPFS);
+//! - `bindings` (wasm32 only): the `wasm-bindgen` exports over the session;
+//! - [`zone`]: the browser's time zone from what it reports.
+
+pub mod mirror;
+pub mod zone;
+
+#[cfg(target_arch = "wasm32")]
+mod bindings;
+
+#[cfg(test)]
+mod tests;

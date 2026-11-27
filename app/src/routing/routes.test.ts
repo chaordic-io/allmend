@@ -1,0 +1,93 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_ROUTE, formatHash, parseHash, SECTIONS, type Route } from "./routes";
+
+const segment = fc.string({ minLength: 1, maxLength: 12 }).filter((s) => !s.includes("/"));
+const path = fc.array(segment, { minLength: 1, maxLength: 4 }).map((parts) => parts.join("/"));
+const route: fc.Arbitrary<Route> = fc.oneof(
+  fc.constantFrom("inbox", "today", "upcoming", "changes", "conflicts", "settings").map((section) => ({ section })),
+  fc.constantFrom("views", "notes").map((section) => ({ section })),
+  fc.record({ section: fc.constantFrom("views", "notes"), path }),
+  fc.record({ section: fc.constant("notes" as const), path, line: fc.integer({ min: 1, max: 999_999_999 }) }),
+  fc.constant({ section: "projects" } as const),
+  fc.record({ section: fc.constant("projects" as const), key: segment }),
+  fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom("tasks" as const, "notes" as const) }),
+);
+
+describe("routes", () => {
+  it("round-trips every route through the hash, whatever the path holds", () => {
+    fc.assert(
+      fc.property(route, (r) => {
+        expect(parseHash(formatHash(r))).toEqual(r);
+      }),
+    );
+  });
+
+  it("never throws on arbitrary hashes", () => {
+    fc.assert(
+      fc.property(fc.string(), (hash) => {
+        const parsed = parseHash(hash);
+        if (parsed !== null) expect(SECTIONS).toContain(parsed.section);
+      }),
+    );
+  });
+
+  it("addresses each section and percent-encodes vault paths", () => {
+    expect(parseHash("#/inbox")).toEqual({ section: "inbox" });
+    expect(formatHash({ section: "notes", path: "Projects/Web site #1.md" })).toBe("#/notes/Projects/Web%20site%20%231.md");
+    expect(parseHash("#/notes/Projects/Web%20site%20%231.md")).toEqual({ section: "notes", path: "Projects/Web site #1.md" });
+    expect(formatHash({ section: "notes", path: "What?.md", line: 12 })).toBe("#/notes/What%3F.md?line=12");
+    expect(parseHash("#/projects/website?tab=notes")).toEqual({ section: "projects", key: "website", tab: "notes" });
+    // A project page's second tab is its folder's notes, no longer its one note
+    // (docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
+    expect(parseHash("#/projects/website?tab=note")).toBeNull();
+  });
+
+  it("rejects what isn't a route", () => {
+    for (const hash of [
+      "",
+      "#",
+      "#today",
+      "#/nowhere",
+      "#/today/extra",
+      "#/today?x=1",
+      "#/notes/",
+      "#/notes?line=2",
+      "#/notes/a.md?line=0",
+      "#/notes/a.md?line=x",
+      "#/notes/a.md?line=2&x=1",
+      "#/notes/a.md?x=1",
+      "#/views?x=1",
+      "#/projects?x=1",
+      "#/projects/a/b",
+      "#/projects/a?tab=x",
+      "#/projects/a?x=1",
+      "#/notes/%E0%A4%A",
+    ]) {
+      expect(parseHash(hash)).toBeNull();
+    }
+  });
+
+  it("carries the vault of a note, view or project, whatever its id holds", () => {
+    const vault = fc.string({ minLength: 1, maxLength: 40 });
+    const inVault: fc.Arbitrary<Route> = fc.oneof(
+      fc.record({ section: fc.constantFrom("views", "notes"), path, vault }),
+      fc.record({ section: fc.constant("notes" as const), path, line: fc.integer({ min: 1, max: 999 }), vault }),
+      fc.record({ section: fc.constant("projects" as const), key: segment, vault }),
+      fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom("tasks" as const, "notes" as const), vault }),
+    );
+    fc.assert(
+      fc.property(inVault, (r) => {
+        expect(parseHash(formatHash(r))).toEqual(r);
+      }),
+    );
+    expect(formatHash({ section: "notes", path: "Inbox.md", line: 3, vault: "/home/me/Team" })).toBe("#/notes/Inbox.md?line=3&vault=%2Fhome%2Fme%2FTeam");
+    for (const hash of ["#/notes/a.md?vault=", "#/notes/a.md?vault=%E0%A4%A", "#/notes?vault=x", "#/today?vault=x", "#/views?vault=x"]) {
+      expect(parseHash(hash)).toBeNull();
+    }
+  });
+
+  it("R-3.6.2: opens on Today", () => {
+    expect(DEFAULT_ROUTE).toEqual({ section: "today" });
+  });
+});
