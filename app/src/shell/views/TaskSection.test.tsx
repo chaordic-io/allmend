@@ -6,7 +6,7 @@ import { createDemoCore } from "../../test/demoData";
 import { task, VAULT } from "../../test/fakeCore";
 import { ready, renderApp } from "../../test/render";
 
-const TEAM: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday" };
+const TEAM: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] };
 
 describe("R-3.6.31: an \"All vaults\" list with a vault whose query fails", () => {
   it("names that vault and its error above the other vaults' tasks", async () => {

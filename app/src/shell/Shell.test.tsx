@@ -3,8 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../core/errors";
 import type { NotePath, VaultId } from "../core/types";
+import de from "../i18n/locales/de-DE.json";
 import en from "../i18n/locales/en-US.json";
 import { media } from "../test/setup";
+import { createDemoCore } from "../test/demoData";
 import { createFakeCore, task, VAULT } from "../test/fakeCore";
 import { createFakePlatform, ready, renderApp } from "../test/render";
 import { onAttachRequest } from "./attachments/attach";
@@ -33,6 +35,30 @@ describe("R-3.6.1: the sidebar", () => {
     const footer = present(document.querySelector<HTMLElement>(".sidebar__footer"));
     expect(within(footer).getByRole("link", { name: en["nav.changes"] })).toHaveAttribute("href", "#/changes");
     expect(within(footer).getByRole("link", { name: en["settings.title"] })).toHaveAttribute("href", "#/settings");
+  });
+
+  // Regression: the Projects list was loaded once, before the remembered vault had opened (the
+  // web build opens it in listVaults), and stayed empty until something in the vault changed.
+  it("R-3.6.43: lists the projects of a vault that opens after the sidebar is shown, and drops a closed vault's", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const remembered = core.data.vaults;
+    core.data.vaults = [];
+    // As the real core: only the mounted vaults' projects; the remembered vault opens on listVaults.
+    const projects = core.data.projects;
+    core.listProjects = () => Promise.resolve(projects.filter((p) => core.data.vaults.some((v) => v.id === p.vault)));
+    core.listVaults = () => {
+      core.data.vaults = remembered;
+      return Promise.resolve(remembered);
+    };
+    renderApp({ core });
+    const list = await screen.findByRole("list", { name: en["nav.projects"] });
+    expect(within(list).getByRole("link", { name: "Website relaunch" })).toBeInTheDocument();
+    // Closing the vault takes its projects out of the sidebar at once.
+    window.location.hash = "#/settings";
+    await userEvent.click(await screen.findByRole("button", { name: en["settings.closeVault"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: "Website relaunch" })).toBeNull();
+    });
   });
 
   it("marks the current place and navigates by hash", async () => {
@@ -90,6 +116,24 @@ describe("R-3.6.10: empty states", () => {
     renderApp({ platform });
     await userEvent.click(await screen.findByRole("button", { name: en["vault.open"] }));
     expect(screen.getByText(en["vault.none.title"])).toBeInTheDocument();
+  });
+
+  // R-3.1.65 (docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md):
+  // a folder the app makes a vault gets the statuses in the user's language.
+  it("opens a folder with the catalogue's default statuses for a vault it creates, in the user's language", async () => {
+    const { core } = renderApp({ languages: ["de-DE"] });
+    await userEvent.click(await screen.findByRole("button", { name: de["vault.open"] }));
+    await waitFor(() => {
+      expect(core.opened).toEqual([{ folder: expect.any(String) as string, created: { statuses: ["In Arbeit", "Blockiert", "Wartet"] } }]);
+    });
+  });
+
+  it("opens the browser vault with the English default statuses in en-US", async () => {
+    const { core } = renderApp({ platform: createFakePlatform("web") });
+    await userEvent.click(await screen.findByRole("button", { name: en["vault.useBrowser"] }));
+    await waitFor(() => {
+      expect(core.opened.map((o) => o.created)).toEqual([{ statuses: ["In progress", "Blocked", "Waiting"] }]);
+    });
   });
 
   it("says why when a folder can't be opened", async () => {
@@ -259,13 +303,17 @@ describe("R-3.6.3: shortcuts", () => {
     expect(screen.getByRole("dialog", { name: en["capture.title"] })).toBeInTheDocument();
   });
 
-  it("offers the actions in the palette: capture, open folder and the themes", async () => {
+  it("offers the actions in the palette: capture, print, open folder and the themes", async () => {
     renderApp({ core: withVault() });
     await ready();
     await userEvent.keyboard("{Control>}k{/Control}");
     const actions = within(screen.getByRole("group", { name: en["palette.group.actions"] })).getAllByRole("option");
+    // Today's list can be printed, so Print and Save as PDF are offered (R-3.6.3, R-3.6.52;
+    // docs/decisions/2026-11-27-print-and-save-as-pdf.md).
     expect(actions.map((o) => o.textContent)).toEqual([
       en["capture.title"],
+      `${en["print.print"]}Ctrl+P`,
+      en["print.savePdf"],
       en["vault.open"],
       en["command.themeSystem"],
       en["command.themeLight"],
@@ -300,6 +348,11 @@ describe("R-3.6.3: shortcuts", () => {
     expect(submit).toHaveFocus();
     await userEvent.tab();
     expect(input).toHaveFocus();
+    // The status button beside the field is the next stop (R-3.6.57,
+    // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md), named
+    // for no status at first (docs/decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md).
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: en["capture.statusNone"] })).toHaveFocus();
     await userEvent.tab();
     expect(cancel).toHaveFocus();
   });

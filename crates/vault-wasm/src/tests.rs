@@ -518,7 +518,7 @@ fn a_session_over_the_mirror_flushes_and_takes_in_outside_edits() {
     assert!(storage.contains_key(&vp(".mimirbase/config.toml")));
     // Opening what was flushed finds the same vault.
     let reopened = Session::open("v1", Arc::new(mirror_of(&storage)), env()).unwrap();
-    assert_eq!(reopened.list_notes(), s.list_notes());
+    assert_eq!(reopened.list_notes(None), s.list_notes(None));
     // This tab edits the inbox while an agent rewrites it in the folder.
     let inbox = vp("Inbox.md");
     write_inbox(&mut s, "# Inbox\n\n- [ ] Mine\n");

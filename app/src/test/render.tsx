@@ -1,9 +1,11 @@
-import { act, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { App } from "../App";
-import type { NotePath, VaultId } from "../core/types";
+import type { NotePath, VaultId, VaultScope, VaultSummary } from "../core/types";
 import type { PlatformApi } from "../platform/api";
 import type { Platform } from "../shortcuts/keymap";
 import { createFakeCore, type FakeCore } from "./fakeCore";
+import { settle } from "./settle";
+import type { AppState } from "../shell/AppState";
 
 export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemoteImage"> {
   picked: string | null;
@@ -11,6 +13,8 @@ export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemote
   openFile?: (vault: VaultId, path: NotePath) => Promise<void>;
   /** Desktop only: a test sets it to answer remote image loads as the shell would. */
   loadRemoteImage?: (url: string) => Promise<Blob>;
+  /** The web addresses `openWebLink` was asked to open, in order. */
+  readonly openedLinks: string[];
   /** The errors reported through `reportError`, with their operation. */
   readonly reported: { readonly code: string; readonly operation: string }[];
   fireQuickCapture(): void;
@@ -26,6 +30,11 @@ export function createFakePlatform(kind: "desktop" | "web" = "desktop"): FakePla
     picked: "/home/me/Personal",
     appInfo: () => Promise.resolve(null),
     pickFolder: () => Promise.resolve(platform.picked),
+    openedLinks: [],
+    openWebLink: (url) => {
+      platform.openedLinks.push(url);
+      return Promise.resolve();
+    },
     reported: [],
     reportError: (error, operation) => {
       platform.reported.push({ code: error.code, operation });
@@ -56,11 +65,36 @@ export function renderApp({
  * none of them updates the app after a short test has ended (a flaky act warning otherwise). */
 export async function ready(): Promise<void> {
   await screen.findByRole("heading", { level: 1 });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  await settle();
 }
 
 /** The value, or a test failure when it is missing. */
 export function present<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("expected a value");
   return value;
+}
+
+/** A notes-tree folder row's chevron, which opens and closes it (a click on the row opens its
+ * index.md when it has one). */
+export function toggleOf(row: HTMLElement): HTMLElement {
+  return present(row.querySelector<HTMLElement>(".tree__toggle"));
+}
+
+/** The app state a component under test sees: `vault` mounted and chosen, in `scope` (that vault
+ * by default), with no reload, folder or error. */
+export function appStateOf(vault: VaultSummary, scope: VaultScope = { kind: "vault", vault: vault.id }): AppState {
+  return {
+    vaults: [vault],
+    vault,
+    scope,
+    revision: 0,
+    bump: () => undefined,
+    vaultError: null,
+    openFolder: () => Promise.resolve(),
+    openBrowserVault: () => Promise.resolve(),
+    closeVault: () => Promise.resolve(),
+    unavailable: [],
+    retryVault: () => Promise.resolve(),
+    forgetVault: () => Promise.resolve(),
+  };
 }

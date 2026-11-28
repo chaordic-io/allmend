@@ -10,10 +10,10 @@ use jiff::civil::Date;
 
 use super::ast::{
     Assignee, Comparison, DateAnchor, DateField, DateSpec, Expr, FieldValue, Group, ProjectSpec,
-    Query, STATUS_NAMES, SortKey, Term,
+    Query, STATUS_NAMES, SortKey, StatusSpec, Term,
 };
 use super::error::{ErrorKind, ParseError};
-use crate::model::{Estimate, Tag};
+use crate::model::{Estimate, Priority, Tag};
 
 /// How deeply parentheses and `-` may nest. Deeper input is rejected, so that hostile input cannot
 /// exhaust the stack.
@@ -24,6 +24,14 @@ pub const MAX_DEPTH: usize = 64;
 /// # Errors
 /// A [`ParseError`] with the byte span of the offending text and its message key.
 pub fn parse(text: &str) -> Result<Query, ParseError> {
+    parse_marking_bare(text).map(|(query, _)| query)
+}
+
+/// [`parse`], and for each text term in source order (the filter's terms in pre-order), whether
+/// it was typed bare (`true`) or as a `"quoted phrase"` (`false`). Ranked
+/// search reads a bare `follow-u` as words, the last one a prefix, and only quotes as a phrase
+/// (R-3.2.29).
+pub(crate) fn parse_marking_bare(text: &str) -> Result<(Query, Vec<bool>), ParseError> {
     let mut tokens = Vec::new();
     let mut sort: Option<Vec<SortKey>> = None;
     let mut group: Option<Group> = None;
@@ -60,6 +68,7 @@ pub fn parse(text: &str) -> Result<Query, ParseError> {
         tokens: &tokens,
         pos: 0,
         depth: 0,
+        bare: Vec::new(),
     };
     let filter = if tokens.is_empty() {
         None
@@ -73,11 +82,14 @@ pub fn parse(text: &str) -> Result<Query, ParseError> {
         }
         Some(expr)
     };
-    Ok(Query {
-        filter,
-        sort: sort.unwrap_or_default(),
-        group,
-    })
+    Ok((
+        Query {
+            filter,
+            sort: sort.unwrap_or_default(),
+            group,
+        },
+        parser.bare,
+    ))
 }
 
 fn sort_line(rest: &str, offset: usize) -> Result<Vec<SortKey>, ParseError> {
@@ -259,6 +271,8 @@ struct Parser<'a> {
     tokens: &'a [Token],
     pos: usize,
     depth: usize,
+    /// Per text term in source order, whether it was typed bare (see [`parse_marking_bare`]).
+    bare: Vec<bool>,
 }
 
 impl Parser<'_> {
@@ -369,7 +383,12 @@ impl Parser<'_> {
             TokenKind::RParen => Err(ParseError::new(ErrorKind::UnexpectedParen, span)),
             TokenKind::Word(segments) => {
                 self.pos += 1;
-                term(self.src, segments, span).map(Expr::Term)
+                let t = term(self.src, segments, span)?;
+                if matches!(t, Term::Text(_)) {
+                    self.bare
+                        .push(!segments.iter().any(|s| matches!(s, Segment::Quoted(_))));
+                }
+                Ok(Expr::Term(t))
             }
         }
     }
@@ -434,18 +453,17 @@ fn term(src: &str, segments: &[Segment], span: Range<usize>) -> Result<Term, Par
         }
         "p" => {
             let (op, rest) = comparison(&value.text);
-            let p = match rest {
-                "1" => 1,
-                "2" => 2,
-                "3" => 3,
-                "4" => 4,
-                _ => return Err(verr(ErrorKind::InvalidPriority)),
-            };
+            let p = rest
+                .parse::<Priority>()
+                .map_err(|()| verr(ErrorKind::InvalidPriority))?;
             if value.literal {
                 return Err(verr(ErrorKind::InvalidPriority));
             }
             Term::Priority { op, value: p }
         }
+        "status" if plain("none") => Term::StatusName(StatusSpec::None),
+        "status" if value.text.trim().is_empty() => return Err(verr(ErrorKind::MissingValue)),
+        "status" => Term::StatusName(StatusSpec::Named(value.text.trim().to_owned())),
         "in" => Term::In(value.text),
         "note" => Term::Note(value.text),
         "vault" => Term::Vault(value.text),

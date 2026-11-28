@@ -30,3 +30,13 @@ export function foldText(text: string, locale: string): string {
 export function filterCommands(commands: readonly Command[], query: string, locale: string): readonly Command[] {
   return commands.filter((command) => matchesWords(command.label, query, locale));
 }
+
+/**
+ * The option an arrow key selects in a list of `count` (the palette's, quick open's): Down the
+ * next, Up the one before, round the ends; null for any other key.
+ */
+export function arrowStep(key: string, selected: number, count: number): number | null {
+  if (key !== "ArrowDown" && key !== "ArrowUp") return null;
+  const step = key === "ArrowDown" ? 1 : -1;
+  return (selected + step + count) % Math.max(count, 1);
+}

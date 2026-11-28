@@ -112,6 +112,8 @@ export interface CodeBlock {
   readonly last_line: number;
   readonly span: Span;
   readonly content_span: Span;
+  /** The code itself, without its lines' indentation or `>` markers, line breaks as `\n` (R-3.6.53). */
+  readonly code: string;
   /** The opening and (when closed) closing fence runs; left out when empty (R-3.1.58). */
   readonly fence_spans?: readonly Span[];
 }
@@ -167,8 +169,21 @@ export interface ParsedNote {
   readonly tags: readonly TagOccurrence[];
   /** Every blockquote `>` marker; left out when empty (R-3.1.58). */
   readonly quote_markers?: readonly Span[];
+  /** Every block quote and thematic break, in order of their start; left out when empty (R-3.1.64). */
+  readonly blocks?: readonly Block[];
   /** Every inline style, in order of their start; left out when empty (R-3.1.63). */
   readonly inline_styles?: readonly InlineStyle[];
+}
+
+/** format `BlockKind` (R-3.1.64). CONFIRMED */
+export type BlockKind = "quote" | "rule";
+
+/** format `Block`: a block quote (lazy lines included; a nested one is its own) or a thematic break, line-aligned. CONFIRMED */
+export interface Block {
+  readonly kind: BlockKind;
+  readonly line: number;
+  readonly last_line: number;
+  readonly span: Span;
 }
 
 /** session::api `NoteDocument`: what `readNote` returns: the text, its hash and the core's parse of it. */
@@ -192,6 +207,20 @@ export interface VaultSummary {
   readonly location: { readonly kind: "folder"; readonly path: string } | { readonly kind: "browser" };
   /** The vault's `week_start` (R-3.3.4), which the date picker's grid starts its weeks on. */
   readonly week_start: WeekdayName;
+  /**
+   * The vault's in-between task statuses in its config's order (R-3.1.65, R-3.10.24), as the
+   * config spells them; `["In progress", "Blocked", "Waiting"]` when the config has no `statuses`.
+   */
+  readonly statuses: readonly string[];
+}
+
+/**
+ * What a vault that an open creates gets (R-3.1.65; docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md):
+ * its in-between statuses, the catalogue's default names in the user's language, written into
+ * its config. An existing vault is opened as it is.
+ */
+export interface NewVault {
+  readonly statuses: readonly string[];
 }
 
 /** Where a task is, for ops that address it before it has an `@id`. */
@@ -202,12 +231,14 @@ export interface TaskRef {
   readonly id: TaskId | null;
 }
 
-/** session::api `TitleMark`: a link or tag in a task's title, bytes into the title (empty for now). */
+/** session::api `TitleMark`: a link or tag in a task's title, bytes into the title. */
 export interface TitleMark {
   readonly kind: "link" | "tag";
   readonly span: Span;
   /** The link's target note (`kind: "link"`) or the tag without `#`. */
   readonly target: string;
+  /** A link as `resolveLink` takes it, so a click can open it (R-3.6.13); absent on a tag. */
+  readonly link?: LinkRef;
 }
 
 /** session::api `TaskRow`. */
@@ -216,7 +247,13 @@ export interface TaskRow {
   readonly path: NotePath;
   readonly line: number;
   readonly id: TaskId | null;
+  /** The checkbox: to do, done or cancelled (R-3.1.65). */
   readonly status: TaskStatus;
+  /**
+   * An open task's in-between status (`@status`, R-3.1.65): as the vault's config spells it, or as
+   * written when the config doesn't define it; null without one and on done or cancelled tasks.
+   */
+  readonly status_name: string | null;
   readonly title: string;
   readonly title_marks: readonly TitleMark[];
   readonly tags: readonly string[];
@@ -231,7 +268,7 @@ export interface TaskRow {
   readonly done: PlainDate | null;
   /** `HH:MM` when `@done` has a time: on the device's clock, or as written when floating. */
   readonly done_time: string | null;
-  readonly priority: 1 | 2 | 3 | 4 | null;
+  readonly priority: Priority | null;
   readonly assignees: readonly string[];
   readonly project: { readonly key: string; readonly title: string } | null;
   /** The note the task is written in (its location), for "from Daily 25 Nov". */
@@ -255,8 +292,11 @@ export interface TaskRow {
 /** A weekday in a recurrence rule. */
 export type RuleWeekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 
-/** How a task list is grouped (R-3.6.30, R-3.6.45). */
-export type TaskGroup = "due" | "project" | "done";
+/** How a task list is grouped (R-3.6.30, R-3.6.45); `status` by `TaskRow.status_name` and the checkbox (R-3.2.25). */
+export type TaskGroup = "due" | "project" | "done" | "status";
+
+/** A task's priority (`@p`, R-3.1.18): three named levels; no token is none. */
+export type Priority = "high" | "medium" | "low";
 
 /** session::api (recurrence `Repeat`): what a rule repeats on. */
 export type RuleRepeat =
@@ -313,6 +353,8 @@ export interface TaskQueryResult {
   readonly sort?: readonly SortKey[];
   /** The list's `group:` (R-3.6.30); absent when it isn't grouped. */
   readonly group?: TaskGroup;
+  /** With `group: status`, the vault's statuses in config order, which the core's merge orders the groups by (R-3.2.25). */
+  readonly statuses?: readonly string[];
   /** In a list of several vaults, each vault whose query didn't parse; `tasks` are the others' (R-3.6.31). */
   readonly failed?: readonly VaultQueryError[];
   /** The query names a status other than open (`is:done`…): `status` was ignored, and the list shows no toggle. */
@@ -371,13 +413,19 @@ export interface AttachmentInfo {
   readonly linkedFrom: readonly NotePath[];
 }
 
+/** A project's status (`status:` in its `index.md`, R-3.1.67); `paused` counts as active. */
+export type ProjectStatus = "active" | "paused" | "done" | "archived";
+
 /** session::api `ProjectSummary`. */
 export interface ProjectSummary {
   readonly vault: VaultId;
   readonly key: string;
   readonly title: string;
   readonly path: NotePath;
+  /** The open tasks the project's own list holds, sub-projects included (R-3.2.31). */
   readonly open_tasks: number;
+  /** Its own status (R-3.1.67); `listProjects` lists every project whatever its status (R-3.10.24). */
+  readonly status: ProjectStatus;
   /** The project's folder (R-3.1.36), e.g. `projects/Website`; `path` is always `<folder>/index.md`. */
   readonly folder: string;
   /** The folder's `index.md` when it exists. */
@@ -402,11 +450,11 @@ export interface FolderEntry {
   readonly name: string;
   /** Its direct child folders' paths, alphabetical. */
   readonly folders: readonly string[];
-  /** The notes directly in it, by title. */
+  /** The notes directly in it, by file name (R-3.6.41). */
   readonly notes: readonly NoteSummary[];
 }
 
-/** session::api `SearchKind`, `SearchHit`: `[[` autocomplete. */
+/** session::api `SearchKind`, `SearchHit`: `[[` autocomplete and the capture pickers (R-3.2.24). */
 export type SearchKind = "notes" | "headings" | "tasks";
 export interface SearchHit {
   readonly kind: SearchKind;
@@ -418,6 +466,60 @@ export interface SearchHit {
   readonly insert: string;
 }
 
+/** session::api `SearchScope`: what a ranked search returns (R-3.2.29). */
+export type SearchScope = "all" | "notes" | "tasks";
+
+/** session::api `SearchRequest`: a ranked search (R-3.2.29; R-3.6.54 quick open, R-3.6.55 search). */
+export interface SearchRequest {
+  /** Words and `"phrases"` for the full text; query-language terms (`#tag`, `due:`, `is:`, 02) filter. */
+  readonly text: string;
+  readonly kind?: SearchScope;
+  /** Quick open: notes by title and path only. */
+  readonly titles?: boolean;
+  /** Tasks' To do · Done · All; null or absent is all. A status term in `text` wins. */
+  readonly status?: StatusChoice | null;
+  /** A vault path prefix (as `in:`). */
+  readonly folder?: string | null;
+  /** A project key; its sub-projects included (as `project:`). */
+  readonly project?: string | null;
+  /** The most hits; null or absent is 20. */
+  readonly limit?: number | null;
+  /** The UI language (a catalogue locale), whose stemmer the device's index uses. */
+  readonly locale?: string | null;
+}
+
+/** session::api `HitKind`. */
+export type HitKind = "note" | "task";
+
+/** session::api `RankedHit`: one hit, best first. */
+export interface RankedHit {
+  readonly kind: HitKind;
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  /** 1-based: the task's line, or the note's first line with a matched word (1 for a title or path match). */
+  readonly line: number;
+  readonly title: string;
+  /** The text around the matched words, whitespace collapsed. */
+  readonly snippet: string;
+  /** The matched words in `snippet`, UTF-8 byte spans in order (./spans.ts for UTF-16). */
+  readonly highlights: readonly Span[];
+  readonly score: number;
+  /** A task hit's row; null for a note. */
+  readonly task: TaskRow | null;
+}
+
+/** session::api `SearchResult`. */
+export interface SearchResult {
+  /** Best first, at most the request's limit (merged across vaults by score). */
+  readonly hits: readonly RankedHit[];
+  /** How many hits there were before the limit. */
+  readonly total: number;
+  /** The words and phrases searched as full text, as typed ("No hits for …"). */
+  readonly words: readonly string[];
+  /** The canonical text of the query-language filter applied, or null. */
+  readonly filter: string | null;
+}
+
 /**
  * session::api `Op` (the subset the UI uses): the core turns each into minimal line edits
  * (CLAUDE.md "Minimal writes"), adding an `@id` when it touches a task. `move` places the task
@@ -426,11 +528,14 @@ export interface SearchHit {
 export type Op =
   | { readonly kind: "complete"; readonly task: TaskRef }
   | { readonly kind: "reopen"; readonly task: TaskRef }
+  | { readonly kind: "cancel"; readonly task: TaskRef }
+  /** R-3.1.66: a status the vault defines, or null (no status); either reopens a closed task first. */
+  | { readonly kind: "set_status"; readonly task: TaskRef; readonly status: string | null }
   | { readonly kind: "set_title"; readonly task: TaskRef; readonly title: string }
   | { readonly kind: "set_due"; readonly task: TaskRef; readonly due: PlainDate | null }
   /** The time of the task's `@due` (`HH:MM` on the device's clock, stored in UTC; or null for the date alone); the date stays (R-3.1.62). */
   | { readonly kind: "set_due_time"; readonly task: TaskRef; readonly time: string | null }
-  | { readonly kind: "set_priority"; readonly task: TaskRef; readonly priority: 1 | 2 | 3 | 4 | null }
+  | { readonly kind: "set_priority"; readonly task: TaskRef; readonly priority: Priority | null }
   | { readonly kind: "set_project"; readonly task: TaskRef; readonly project: string }
   /** Sets (or, with `repeat` null, removes) the task's `@every` rule from its parts; the core writes the canonical text (R-3.10.21). */
   | { readonly kind: "set_repeat"; readonly task: TaskRef; readonly repeat: RuleRepeat | null; readonly from_completion: boolean }
@@ -450,10 +555,21 @@ export type Op =
   // Notes, folders and projects (06 "Notes tree", R-3.1.36): `created` names what a create op
   // made; a name is made portable by the core, ` 2`, ` 3`… when a note's is taken. Each goes
   // through history (`changes`, undone newest first).
-  /** `projects/<name>/index.md` with `# <name>`; `invalid` when a project or folder has that name. */
-  | { readonly kind: "create_project"; readonly name: string }
+  /** `<folder>/<name>/index.md` marked `type: project`, with `# <name>` (`folder` "" is the root,
+   * R-3.6.43); `invalid` when a project or folder has that name. */
+  | { readonly kind: "create_project"; readonly name: string; readonly folder: string }
+  /** Makes a folder a project: `type: project` in its `index.md`, created when missing (`created`; R-3.10.22). */
+  | { readonly kind: "mark_project"; readonly folder: string }
+  /** Makes a project folder a plain folder again; its `index.md` stays (R-3.10.22). */
+  | { readonly kind: "unmark_project"; readonly folder: string }
+  /** R-3.1.67: writes the project's `status:`; with `complete_open` completes its open tasks first, each its own change. */
+  | { readonly kind: "set_project_status"; readonly folder: string; readonly status: ProjectStatus; readonly complete_open: boolean }
   /** `<folder>/<name>.md` with `# <name>` (`folder` "" is the root). */
   | { readonly kind: "create_note"; readonly folder: string; readonly name: string }
+  /** A saved view (R-3.10.23, "Save as view" R-3.6.55): `<views folder>/<name>.md` with `# <name>`
+   * and a `query` block holding `query`; `created` is its path. `invalid` for a query that doesn't
+   * parse (field `query`) or an empty name (field `name`); `conflict` when that view exists. */
+  | { readonly kind: "create_view"; readonly name: string; readonly query: string }
   /** Makes a real, empty folder (no file, no history change); `created` is its path (R-3.10.15). */
   | { readonly kind: "create_folder"; readonly path: string }
   /** Renames a note; links to it are rewritten (R-3.1.49). */
@@ -539,13 +655,16 @@ export interface CaptureProject {
 
 /**
  * session::api `CaptureDefaults`: what a list's "Add task" row gives a new task (06 "Add task"): a due date, a
- * project (by key), a tag, a priority. A `#Name` typed in the text wins over `project`.
+ * project (by key), a tag, a priority, a status. A `#Name` typed in the text wins over `project`,
+ * a typed `@status(…)` over `status` (R-3.6.57).
  */
 export interface CaptureDefaults {
   readonly due?: PlainDate;
   readonly project?: string;
   readonly tag?: string;
-  readonly priority?: 1 | 2 | 3 | 4;
+  readonly priority?: Priority;
+  /** A status the vault defines (R-3.10.24), as its config spells it. */
+  readonly status?: string;
 }
 
 export interface CaptureRequest {
@@ -563,6 +682,8 @@ export interface CaptureRequest {
    * `ymd`, read instead of the locale's order; absent or null: the locale's (R-3.7.12).
    */
   readonly date_order?: DateOrder | null;
+  /** The folder a new `#Name` project is made in (R-3.7.15, R-3.6.43); absent or "": the vault's root. */
+  readonly project_folder?: string;
 }
 
 /** The order of day, month and year in a numeric date (`27.11.2026` is `dmy`). */

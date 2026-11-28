@@ -78,6 +78,25 @@ export class WebDriverSession {
     });
   }
 
+  /** Clicks the left mouse button at a point of the viewport. */
+  async clickAt(x: number, y: number): Promise<void> {
+    await this.call("POST", "/actions", {
+      actions: [
+        {
+          type: "pointer",
+          id: "mouse",
+          parameters: { pointerType: "mouse" },
+          actions: [
+            { type: "pointerMove", origin: "viewport", x: Math.round(x), y: Math.round(y) },
+            { type: "pointerDown", button: 0 },
+            { type: "pointerUp", button: 0 },
+          ],
+        },
+      ],
+    });
+    await this.call("DELETE", "/actions");
+  }
+
   /** Reloads the page; the driver answers once the new one has loaded. */
   async refresh(): Promise<void> {
     await this.call("POST", "/refresh", {});

@@ -22,6 +22,21 @@ macro_rules! cases {
 }
 
 pub fn all() -> Vec<(String, CaseFn)> {
+    let mut all = core();
+    // R-3.8.12: deleting, restoring and purging vaults.
+    all.extend(cases![
+        vaults::the_account_owner_restores_a_deleted_vault_until_its_purge,
+        vaults::a_vault_is_restorable_only_within_its_window,
+        vaults::deleted_vaults_are_purged_after_30_days,
+        vaults::a_restore_never_races_a_purge,
+        vaults::a_restore_granted_before_a_purge_restores_nothing,
+        vaults::a_failed_purge_is_finished_by_the_next_pass,
+        isolation::restoring_a_deleted_vault_stays_in_its_account,
+    ]);
+    all
+}
+
+fn core() -> Vec<(String, CaseFn)> {
     cases![
         accounts::first_user_signs_up_then_signup_is_closed,
         accounts::open_signup_normalises_and_keeps_emails_unique,

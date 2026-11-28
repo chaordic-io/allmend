@@ -34,7 +34,7 @@ export function websiteNote(): ReturnType<NoteBuilder["build"]> {
     .paragraph("Launch the new site before the ", { link: "Q1 review" }, ". Design notes live in ", { link: "Landing page" }, ".")
     .blank()
     .heading(2, "Tasks")
-    .task({ title: ["Pick a CMS ", { tag: "web" }], tokens: [["due", today], ["p", "1"], ["id", "t-1a2b"]] })
+    .task({ title: ["Pick a CMS ", { tag: "web" }], tokens: [["due", today], ["p", "high"], ["id", "t-1a2b"]] })
     .task({ title: ["Draft copy for ", { link: "Landing page" }], tokens: [["due", addDays(today, 3)], ["assign", "sam"], ["id", "t-3c4d"]] })
     .task({ title: ["Book photographer"], status: "done", tokens: [["done", addDays(today, -1)], ["id", "t-5e6f"]] })
     .blank()
@@ -55,12 +55,12 @@ export function demoTasks() {
       path: PROJECT_PATH,
       line: 5,
       due: today,
-      priority: 1,
+      priority: "high",
       project: website,
       note_title: "Website relaunch",
       title_marks: [{ kind: "tag", span: { start: 11, end: 15 }, target: "web" }],
     }),
-    row("Call Bob about the invoice", { due: addDays(today, -1), priority: 2, assignees: ["sam"] }),
+    row("Call Bob about the invoice", { due: addDays(today, -1), priority: "medium", assignees: ["sam"], status_name: "Waiting" }),
     row("Weekly review", {
       due: today,
       due_time: "16:00",
@@ -69,18 +69,18 @@ export function demoTasks() {
       note_title: "Daily 25 Nov",
       path: "daily/2026-11-25.md" as NotePath,
     }),
-    row("Water the plants", { due: today, priority: 4 }),
+    row("Water the plants", { due: today, priority: "low" }),
     // Today is grouped by project (views/Today.md, `group: project`, R-3.6.30): the core lists
     // the project's tasks first, then those with none.
   ].map((r) => ({ ...r, group: "project" as const }));
   const inboxRows = [
     row("Buy a birthday present for Mia", {}),
-    row("Read [[Landing page]] draft", { title_marks: [{ kind: "link", span: { start: 5, end: 21 }, target: "Landing page" }], note_title: "Daily 25 Nov", path: "daily/2026-11-25.md" as NotePath }),
+    row("Read [[Landing page]] draft", { title_marks: [{ kind: "link", span: { start: 5, end: 21 }, target: "Landing page", link: { kind: "note", syntax: "wiki", target: "Landing page" } }], note_title: "Daily 25 Nov", path: "daily/2026-11-25.md" as NotePath }),
     row("Renew passport", { due: addDays(today, 12) }),
   ];
   // Upcoming is grouped by due date, overdue first (R-3.6.30).
   const upcomingRows = [
-    row("Renew the domain", { due: addDays(today, -2), priority: 2 }),
+    row("Renew the domain", { due: addDays(today, -2), priority: "medium" }),
     row("Dentist", { due: addDays(today, 1), due_time: "09:30" }),
     row("Draft copy for [[Landing page]]", {
       path: PROJECT_PATH,
@@ -89,11 +89,11 @@ export function demoTasks() {
       project: website,
       assignees: ["sam"],
       note_title: "Website relaunch",
-      title_marks: [{ kind: "link", span: { start: 15, end: 31 }, target: "Landing page" }],
+      title_marks: [{ kind: "link", span: { start: 15, end: 31 }, target: "Landing page", link: { kind: "note", syntax: "wiki", target: "Landing page" } }],
     }),
     row("Quarterly taxes", {
       due: addDays(today, 9),
-      priority: 1,
+      priority: "high",
       recurring: true,
       recurrence: { rule: "3m", repeat: { kind: "interval", n: 3, unit: "month" }, from_completion: false, next: addDays(today, 100) },
     }),
@@ -157,8 +157,10 @@ export function createDemoCore(options: { readonly conflicts?: boolean } = {}): 
     // What the core gives each list's "Add task" row (Today: due today; a project: its key).
     defaults: { today: { due: localDate(new Date()) }, "project:website": { project: "website" } },
     projects: [
-      { vault: VAULT.id, key: "website", title: "Website relaunch", path: PROJECT_PATH, open_tasks: 2, folder: "projects/Website relaunch", index: PROJECT_PATH },
-      { vault: VAULT.id, key: "garden", title: "Garden", path: "projects/Garden/index.md" as NotePath, open_tasks: 0, folder: "projects/Garden", index: null },
+      { vault: VAULT.id, key: "website", title: "Website relaunch", path: PROJECT_PATH, open_tasks: 2, status: "active", folder: "projects/Website relaunch", index: PROJECT_PATH },
+      // Every project has its index.md: it is what marks the folder (R-3.1.36,
+      // docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+      { vault: VAULT.id, key: "garden", title: "Garden", path: "projects/Garden/index.md" as NotePath, open_tasks: 0, status: "active", folder: "projects/Garden", index: "projects/Garden/index.md" as NotePath },
     ],
     // The notes tree (06 "Notes tree"): folders as listFolders answers them.
     folders: [
@@ -197,8 +199,8 @@ export function createDemoCore(options: { readonly conflicts?: boolean } = {}): 
   });
   for (const r of [...tasks.today, ...tasks.inbox, ...tasks.upcoming]) {
     core.data.details[keyOf(refOf(r))] = detailOf(r, {
-      description: r.priority === 1 ? ["Compare three options; agents may add notes here."] : [],
-      subtasks: r.priority === 1 ? [task("Ask Sam which CMS the agency knows", { path: r.path, line: r.line + 1 })] : [],
+      description: r.priority === "high" ? ["Compare three options; agents may add notes here."] : [],
+      subtasks: r.priority === "high" ? [task("Ask Sam which CMS the agency knows", { path: r.path, line: r.line + 1 })] : [],
       backlinks: [],
       history: demoHistory().slice(2, 3),
     });

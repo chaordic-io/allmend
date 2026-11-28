@@ -400,9 +400,18 @@ fn r_3_10_16_renaming_a_project_folder_keeps_its_key() {
     // generated key (R-3.1.38) is written into its index.md before its folder moves, so
     // `@project(web)` keeps naming it; a project with its key written is left alone.
     let (mut s, fs) = session(&[
+        // Marked, as every project is (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md;
+        // `projects/Web` had no index.md here before it, and the rename created one).
+        ("projects/Web/index.md", "---\ntype: project\n---\n# Web\n"),
         ("projects/Web/plan.md", "# Plan\n\n- [ ] Design\n"),
-        ("projects/Shop/index.md", "# Shop\n"),
-        ("projects/Keyed/index.md", "---\nkey: kd\n---\n# Keyed\n"),
+        (
+            "projects/Shop/index.md",
+            "---\ntype: project\n---\n# Shop\n",
+        ),
+        (
+            "projects/Keyed/index.md",
+            "---\ntype: project\nkey: kd\n---\n# Keyed\n",
+        ),
         ("zeta/web/index.md", "---\ntype: project\n---\n# Zeta web\n"),
         (
             "Home.md",
@@ -425,14 +434,17 @@ fn r_3_10_16_renaming_a_project_folder_keeps_its_key() {
     );
     assert_eq!(
         text(&s, "projects/Website/index.md"),
-        "---\nkey: web\n---\n# Web\n"
+        "---\ntype: project\nkey: web\n---\n# Web\n"
     );
     assert!(!exists(&fs, "projects/Web/index.md"));
     assert_eq!(key_of(&s, "projects/Website"), Some(("web".into(), 2)));
     // The other project numbered after it keeps its key too.
     assert_eq!(key_of(&s, "zeta/web"), Some(("web-2".into(), 0)));
     undo_all(&mut s, &r);
-    assert!(!exists(&fs, "projects/Web/index.md"));
+    assert_eq!(
+        text(&s, "projects/Web/index.md"),
+        "---\ntype: project\n---\n# Web\n"
+    );
     assert!(exists(&fs, "projects/Web/plan.md"));
     // An existing index.md gets the key into its frontmatter; renaming the folder through
     // the tree's typed name works the same way.
@@ -445,7 +457,7 @@ fn r_3_10_16_renaming_a_project_folder_keeps_its_key() {
     );
     assert_eq!(
         text(&s, "projects/Store/index.md"),
-        "---\nkey: shop\n---\n# Shop\n"
+        "---\ntype: project\nkey: shop\n---\n# Shop\n"
     );
     assert_eq!(key_of(&s, "projects/Store"), Some(("shop".into(), 1)));
     // A written key needs nothing: only the file moves.
@@ -493,7 +505,7 @@ fn r_3_10_16_a_project_index_is_never_renamed_to_another_name() {
     let files = [
         (
             "projects/web/index.md",
-            "---\nkey: site\nstatus: active\n---\n# Website\n",
+            "---\ntype: project\nkey: site\nstatus: active\n---\n# Website\n",
         ),
         ("areas/Ops/index.md", "---\ntype: project\n---\n# Ops\n"),
         ("Home.md", "# Home\n\n- [ ] Ship @project(site)\n"),
@@ -747,7 +759,7 @@ fn field_change_json_round_trips_every_variant() {
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(serde_json::from_value::<FieldChange>(v).unwrap(), c);
     }
-    let (mut s, _) = session(&[("n.md", "# N\n\n- [ ] Old @p(2)\n")]);
+    let (mut s, _) = session(&[("n.md", "# N\n\n- [ ] Old @p(medium)\n")]);
     let op: Op = serde_json::from_value(serde_json::json!({
         "kind": "update_task",
         "task": {"vault": "v1", "path": "n.md", "line": 3, "id": null},
@@ -756,7 +768,7 @@ fn field_change_json_round_trips_every_variant() {
     .unwrap();
     s.apply_ops(&[op], &APP).unwrap();
     assert!(text(&s, "n.md").contains("- [ ] x"));
-    assert!(!text(&s, "n.md").contains("@p(2)"));
+    assert!(!text(&s, "n.md").contains("@p(medium)"));
 }
 
 proptest! {
@@ -1192,34 +1204,6 @@ fn r_3_10_16_a_project_rename_that_fails_part_way_undoes_the_keys_it_wrote() {
 }
 
 #[test]
-fn r_3_6_42_a_rename_whose_heading_cannot_be_written_is_undone() {
-    // R-3.6.42: if the heading cannot be written after the rename, the rename and its link
-    // rewrites are undone, so the op's error leaves the vault as it was.
-    let files = [
-        ("notes/Plan.md", "# Plan\n"),
-        ("Home.md", "# Home\n\n[[notes/Plan]]\n"),
-    ];
-    let (mut s, fs) = session_on(Arc::new(crate::vault::TestFs::default()), &files);
-    let before = listed(&*fs);
-    *fs.fail_swap.lock().unwrap() = Some(vp("notes/Road.md"));
-    let e = s
-        .apply_ops(
-            &[Op::RenameNoteAs {
-                path: vp("notes/Plan.md"),
-                name: "Road".into(),
-            }],
-            &APP,
-        )
-        .unwrap_err();
-    assert_ne!(e.code, "conflict", "{}", e.message);
-    assert_eq!(listed(&*fs), before);
-    for (path, body) in files {
-        assert_eq!(text(&s, path), body, "{path}");
-    }
-    assert!(s.note(&vp("notes/Road.md")).is_none());
-}
-
-#[test]
 fn r_3_10_16_a_folder_move_rewrites_every_link_in_one_pass() {
     // R-3.1.49, R-3.1.59: links between moved notes stay as they read, a moved note's links
     // out of the folder get their new relative path, and links into it the new path.
@@ -1251,17 +1235,15 @@ fn r_3_10_16_a_folder_move_rewrites_every_link_in_one_pass() {
 }
 
 #[test]
-fn r_3_6_42_rename_rewrites_the_heading_that_is_the_title() {
-    // Regression (review question, answered "as recommended." 2026-11-27): Rename in the tree
-    // renames the file and, when the first `# ` heading is the old title, that heading too, so
-    // the tree shows the typed name; one undo set restores both.
+fn r_3_6_42_rename_changes_only_the_file_name() {
+    // The file name and the heading change independently: Rename renames the file and leaves
+    // the heading, and so the title, as written (product owner, 2026-11-27, "we do the simple
+    // thing", docs/decisions/2026-11-27-file-names-and-headings-change-independently.md, which
+    // supersedes the heading rewrite of
+    // docs/decisions/2026-11-27-renames-keep-project-keys-and-note-titles-new-projects-write.md).
+    let plan = "---\ntags: [a]\n---\n# Plan   \n\nBody\n# Plan\n";
     let (mut s, _) = session(&[
-        (
-            "notes/Plan.md",
-            "---\ntags: [a]\n---\n# Plan   \n\nBody\n# Plan\n",
-        ),
-        ("notes/Bold.md", "# **Bold**\n"),
-        ("notes/Bare.md", "Just text\n"),
+        ("notes/Plan.md", plan),
         ("Home.md", "# Home\n\n[[notes/Plan]]\n"),
     ]);
     let r = apply(
@@ -1272,48 +1254,55 @@ fn r_3_6_42_rename_rewrites_the_heading_that_is_the_title() {
         },
     );
     assert_eq!(r.created, Some(vp("notes/Road- map.md")));
-    // Only the first heading's text changes; trailing spaces and the rest stay as written.
-    assert_eq!(
-        text(&s, "notes/Road- map.md"),
-        "---\ntags: [a]\n---\n# Road: map   \n\nBody\n# Plan\n"
-    );
-    assert_eq!(
-        s.note(&vp("notes/Road- map.md")).unwrap().title,
-        "Road: map"
-    );
+    assert_eq!(text(&s, "notes/Road- map.md"), plan);
+    assert_eq!(s.note(&vp("notes/Road- map.md")).unwrap().title, "Plan");
     assert_eq!(text(&s, "Home.md"), "# Home\n\n[[notes/Road- map]]\n");
-    assert_eq!(r.changes.len(), 3);
+    // The link rewrite and the rename: nothing else is written.
+    assert_eq!(r.changes.len(), 2);
     undo_all(&mut s, &r);
-    assert_eq!(
-        text(&s, "notes/Plan.md"),
-        "---\ntags: [a]\n---\n# Plan   \n\nBody\n# Plan\n"
-    );
-    // A heading with markup, or a note titled by its file name, keeps its text.
-    for (from, to, body) in [
-        ("notes/Bold.md", "notes/Brave.md", "# **Bold**\n"),
-        ("notes/Bare.md", "notes/Plain.md", "Just text\n"),
-    ] {
-        let name = to.trim_start_matches("notes/").trim_end_matches(".md");
-        let r = apply(
-            &mut s,
-            Op::RenameNoteAs {
-                path: vp(from),
-                name: name.into(),
-            },
-        );
-        assert_eq!(r.created, Some(vp(to)));
-        assert_eq!(text(&s, to), body);
-    }
-    // Renaming to the same file name with a new title rewrites only the heading.
-    let r = apply(
+    assert_eq!(text(&s, "notes/Plan.md"), plan);
+    // The tree lists the note by its file name, which is what it shows (R-3.6.41).
+    apply(
         &mut s,
         Op::RenameNoteAs {
             path: vp("notes/Plan.md"),
-            name: "Plan?".into(),
+            name: "Zebra".into(),
         },
     );
-    assert_eq!(r.created, Some(vp("notes/Plan-.md")));
-    assert!(text(&s, "notes/Plan-.md").contains("# Plan?   \n"));
+    apply(
+        &mut s,
+        Op::CreateNote {
+            folder: "notes".into(),
+            name: "Apple".into(),
+        },
+    );
+    let tree = s.list_folders(Some("notes")).unwrap();
+    let shown: Vec<(&str, &str)> = tree[0]
+        .notes
+        .iter()
+        .map(|n| (n.path.file_name(), n.title.as_str()))
+        .collect();
+    assert_eq!(shown, [("Apple.md", "Apple"), ("Zebra.md", "Plan")]);
+    // Creating a note still writes its name as the first heading.
+    assert_eq!(text(&s, "notes/Apple.md"), "# Apple\n");
+}
+
+#[test]
+fn r_3_6_41_tree_lists_a_name_before_its_longer_variants() {
+    // The tree sorts by the name it shows, without `.md`: "Plan" comes before "Plan 2",
+    // although ' ' sorts before '.' (regression: the sort compared "plan.md" with "plan 2.md").
+    let (s, _) = session(&[
+        ("notes/Plan 2.md", "# Two\n"),
+        ("notes/Plan-b.md", "# B\n"),
+        ("notes/Plan.md", "# Plan\n"),
+        ("notes/Plan (old).md", "# Old\n"),
+    ]);
+    let tree = s.list_folders(Some("notes")).unwrap();
+    let names: Vec<&str> = tree[0].notes.iter().map(|n| n.path.file_name()).collect();
+    assert_eq!(
+        names,
+        ["Plan.md", "Plan (old).md", "Plan 2.md", "Plan-b.md"]
+    );
 }
 
 #[test]

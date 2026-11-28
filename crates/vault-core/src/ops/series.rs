@@ -24,7 +24,7 @@ fn token(key: KnownKey, value: String) -> Token {
 
 /// The next instance of the recurring task on `line` (R-3.1.47), in canonical form: same indent,
 /// marker, title and tokens, open, with `@due` moved to the next date; `@start` and `@remind`
-/// moved by the same number of days; `@done`, `@cancelled`, `@prev` and `@id` dropped; then
+/// moved by the same number of days; `@status`, `@done`, `@cancelled`, `@prev` and `@id` dropped; then
 /// `@prev(done_id)` and `@id(new_id)`. `None` if the line is not a task line or its first
 /// `@every` is missing or invalid. Times in UTC or with an offset are moved in `zone`, the
 /// zone of whoever completes the task, keeping their local time of day (R-3.1.62).
@@ -60,7 +60,8 @@ pub fn next_instance_line(
                 tokens.push(token(KnownKey::Due, next.to_string()));
             }
             Some(
-                KnownKey::Done
+                KnownKey::Status
+                | KnownKey::Done
                 | KnownKey::Cancelled
                 | KnownKey::Prev
                 | KnownKey::Id

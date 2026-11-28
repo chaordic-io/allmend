@@ -65,7 +65,7 @@ fn r_3_10_18_the_status_choice_replaces_the_status_term() {
     assert!(r.status_fixed);
     assert_eq!(titles(&r), ["Done today", "Done before"]);
     let nested = TaskQuery::Query {
-        text: "is:open or p:1".into(),
+        text: "is:open or p:high".into(),
     };
     assert!(list(&s, &nested, None).status_fixed);
     let open = TaskQuery::Query {
@@ -108,7 +108,10 @@ fn r_3_10_18_done_lists_of_several_vaults_merge_newest_first() {
 
 #[test]
 fn r_3_10_19_lists_say_which_fields_a_new_task_takes() {
-    let (s, _) = session(&[("projects/Web/plan.md", "- [ ] x\n")]);
+    let (s, _) = session(&[
+        ("projects/Web/index.md", "---\ntype: project\n---\n"),
+        ("projects/Web/plan.md", "- [ ] x\n"),
+    ]);
     let d = |q: TaskQuery| s.query_tasks(&q).unwrap().defaults;
     assert_eq!(
         d(builtin(BuiltinView::Today)),
@@ -128,16 +131,20 @@ fn r_3_10_19_lists_say_which_fields_a_new_task_takes() {
     );
     let q = |text: &str| d(TaskQuery::Query { text: text.into() });
     assert_eq!(
-        q("due:tomorrow #work p:2 project:Web is:open"),
+        q("due:tomorrow #work p:medium project:Web status:blocked is:open"),
         Some(TaskDefaults {
             due: Some(date(2026, 11, 26)),
             project: Some("web".into()),
             tag: Some("work".into()),
-            priority: Some(2),
+            priority: Some(crate::model::Priority::Medium),
+            status: Some("Blocked".into()),
         })
     );
+    // A status the vault does not define is no default (R-3.10.19).
+    assert_eq!(q("status:Someday"), None);
     // Ambiguous or not a single value: none.
-    assert_eq!(q("#a #b due:<=today p:<=2"), None);
+    assert_eq!(q("#a #b due:<=today p:>=medium"), None);
+    assert_eq!(q("status:Blocked or status:Waiting"), None);
     assert_eq!(q("#a or #b"), None);
     assert_eq!(q("project:nope"), None);
     assert_eq!(
@@ -152,7 +159,7 @@ fn r_3_10_20_a_project_page_lists_index_md_first() {
         ("projects/Web/a.md", "- [ ] from a\n"),
         (
             "projects/Web/index.md",
-            "# Web\n- [ ] first in index\n- [ ] second in index\n",
+            "---\ntype: project\n---\n# Web\n- [ ] first in index\n- [ ] second in index\n",
         ),
         ("projects/Web/z/deep.md", "- [ ] deep\n"),
     ]);
@@ -174,12 +181,10 @@ fn r_3_10_20_a_project_page_lists_index_md_first() {
         ("web", "Web", "projects/Web", "projects/Web/index.md")
     );
     assert_eq!(p.index, Some(vp("projects/Web/index.md")));
+    // A folder without a marked index.md is no project (it was one in `projects/` before
+    // docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
     let (s, _) = session(&[("projects/Bare/a.md", "- [ ] x\n")]);
-    let p = &s.list_projects()[0];
-    assert_eq!(
-        (p.path.as_str(), p.index.as_ref()),
-        ("projects/Bare/index.md", None)
-    );
+    assert_eq!(s.list_projects(), []);
 }
 
 #[test]

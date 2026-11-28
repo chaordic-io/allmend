@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
+use super::state::MemberRole;
 use super::wire::{Actor, BlobHash, Change, DeviceId, Manifest, Op, OpConflict, Rev};
 
 /// One page of `GET /vaults/{id}/changes?since=`.
@@ -136,6 +137,16 @@ pub trait SyncTransport: Send + Sync {
     /// # Errors
     /// Transport errors.
     fn events(&self) -> Result<EventStream, TransportError>;
+
+    /// The caller's role in the vault, as the server reports it (`GET /vaults/{id}`); `None`
+    /// when the server doesn't say (an agent token, which that route doesn't take, or a role
+    /// this version doesn't know). The default is a transport that can't ask.
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn role(&self) -> Result<Option<MemberRole>, TransportError> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -189,6 +200,7 @@ impl MemoryServer {
             actor,
             device,
             online: Arc::new(Mutex::new(true)),
+            role: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -237,9 +249,15 @@ pub struct MemoryTransport {
     actor: Actor,
     device: Option<DeviceId>,
     online: Arc<Mutex<bool>>,
+    role: Arc<Mutex<Option<MemberRole>>>,
 }
 
 impl MemoryTransport {
+    /// Reports `role` as the caller's role from now on (`None`, the default: not reported).
+    pub fn set_role(&self, role: Option<MemberRole>) {
+        *self.role.lock().unwrap_or_else(PoisonError::into_inner) = role;
+    }
+
     /// Switches the connection on or off; while off every call fails as
     /// [`TransportError::Offline`] and open event streams end.
     pub fn set_online(&self, online: bool) {
@@ -441,5 +459,10 @@ impl SyncTransport for MemoryTransport {
         let _ = tx.send(Ok(ServerEvent::Head(head_of(&state))));
         state.subscribers.push(tx);
         Ok(Box::new(rx.into_iter()))
+    }
+
+    fn role(&self) -> Result<Option<MemberRole>, TransportError> {
+        drop(self.check()?);
+        Ok(*self.role.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }

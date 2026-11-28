@@ -3,6 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+import { settle } from "./settle";
 
 /** jsdom has no matchMedia; tests drive `prefers-color-scheme` through this stub. */
 export const media = { dark: false, listeners: new Set<() => void>() };
@@ -77,7 +78,12 @@ beforeEach(() => {
   }
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A test can end while loads the app started are still in flight (a refresh after a write
+  // that the test did not wait for); landing after the test, outside act, each would log an act
+  // warning, failing the test only when the timing made it land late (the flaky "moves a note
+  // dropped onto a folder"). They finish inside act here, before the app is unmounted.
+  await settle();
   cleanup();
   if (unexpected.length > 0) throw new Error(`unexpected log output:\n${unexpected.join("\n")}`);
 });

@@ -41,7 +41,27 @@ fn containers_copy_files_in_and_are_removed_on_drop() {
     });
     assert_eq!(container.exec("cat /greeting.txt"), "hello");
     let name = container.name.clone();
+    // Regression: the image declares a data volume, which outlived the container until `rm -v`.
+    let mounts = std::process::Command::new(engine().program())
+        .args(["inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", &name])
+        .output()
+        .unwrap();
+    let volumes: Vec<String> = String::from_utf8_lossy(&mounts.stdout)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    assert_ne!(volumes, Vec::<String>::new(), "the image declares a volume");
     drop(container);
+    for volume in &volumes {
+        let inspected = std::process::Command::new(engine().program())
+            .args(["volume", "inspect", volume])
+            .output()
+            .unwrap();
+        assert!(
+            !inspected.status.success(),
+            "{volume} outlived its container"
+        );
+    }
     let listed = std::process::Command::new(engine().program())
         .args(["ps", "-a", "--format", "{{.Names}}"])
         .output()

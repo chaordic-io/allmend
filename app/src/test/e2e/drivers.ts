@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ElementHandle, Page } from "@playwright/test";
 import type { AppDriver, Target } from "./app";
-import { LOCATE_SOURCE, locateArgs } from "./locate";
+import { LOCATE_SOURCE, locateArgs, targetArgs, TEXT_SOURCE } from "./locate";
 import { WebDriverSession, type ElementRef } from "./webdriver";
 
 const DEFAULT_TIMEOUT = 10_000;
@@ -23,7 +23,8 @@ async function poll<T>(probe: () => Promise<T | null>, timeoutMs: number, what: 
   }
 }
 
-const describe = (target: Target) => `${target.role} "${String(target.name)}"`;
+const describe = (target: Target): string =>
+  `${target.role} "${String(target.name)}"${target.within === undefined ? "" : ` in ${describe(target.within)}`}`;
 
 // ---- Desktop: tauri-driver ----
 
@@ -100,13 +101,14 @@ export async function startTauriDriver(binary: string, port: number, env: NodeJS
 
 export async function desktopApp(driver: DriverProcess, application: string, args: readonly string[]): Promise<AppDriver> {
   const session = await WebDriverSession.create(driver.url, { browserName: "wry", "tauri:options": { application, args } });
-  const find = (target: Target) => session.execute<ElementRef | null>(`return (${LOCATE_SOURCE}).apply(null, arguments);`, [target.role, ...locateArgs(target.name)]);
+  const find = (target: Target) => session.execute<ElementRef | null>(`return (${LOCATE_SOURCE}).apply(null, arguments);`, targetArgs(target));
   const waitFor = (target: Target, timeoutMs = DEFAULT_TIMEOUT) => poll(() => find(target), timeoutMs, describe(target));
   const app: AppDriver = {
     kind: "desktop",
     click: async (target) => {
       await session.click(await waitFor(target));
     },
+    clickAt: (x, y) => session.clickAt(x, y),
     hover: async (target) => {
       await session.moveTo(await waitFor(target));
     },
@@ -132,13 +134,7 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
       const [source, isRegex, flags] = locateArgs(text);
       await poll(
         async () =>
-          (await session.execute<boolean>(
-            // innerText leaves out shadow roots (the editor lives in one, R-3.6.27); Playwright's
-            // text search on the web looks inside them, so this does too.
-            "function text(root) { var t = ''; for (var c of root.children) t += (c.innerText || '') + '\\n'; for (var e of root.querySelectorAll('*')) if (e.shadowRoot) t += text(e.shadowRoot); return t; }" +
-              "var t = text(document.body); return arguments[1] ? new RegExp(arguments[0], arguments[2]).test(t) : t.indexOf(arguments[0]) >= 0;",
-            [source, isRegex, flags],
-          ))
+          (await session.execute<boolean>(`return (${TEXT_SOURCE}).apply(null, arguments);`, [source, isRegex, flags]))
             ? true
             : null,
         timeoutMs,
@@ -158,7 +154,7 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
 
 export function webApp(page: Page): AppDriver {
   const find = async (target: Target): Promise<ElementHandle | null> => {
-    const args = JSON.stringify([target.role, ...locateArgs(target.name)]);
+    const args = JSON.stringify(targetArgs(target));
     try {
       const handle = await page.evaluateHandle(`(${LOCATE_SOURCE}).apply(null, ${args})`);
       return handle.asElement();
@@ -193,6 +189,7 @@ export function webApp(page: Page): AppDriver {
     click: async (target) => {
       await clickTarget(target);
     },
+    clickAt: (x, y) => page.mouse.click(x, y),
     hover: async (target) => {
       await (await waitFor(target)).hover();
     },

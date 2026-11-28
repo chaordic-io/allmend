@@ -17,13 +17,17 @@ import type {
   ContentHash,
   CoreEvent,
   FolderEntry,
+  NewVault,
   NotePath,
   NoteSummary,
   Op,
   ParsedNote,
   ProjectSummary,
+  RankedHit,
   RuleRepeat,
   SearchHit,
+  SearchRequest,
+  SearchResult,
   SortKey,
   StatusChoice,
   Span,
@@ -34,6 +38,7 @@ import type {
   TaskRef,
   TaskRow,
   VaultId,
+  VaultScope,
   VaultSummary,
 } from "../core/types";
 import { coreDateOrder, coreParse } from "./coreParse";
@@ -70,6 +75,14 @@ export interface FakeData {
   /** What `resolveLink` answers, by `<vault>|<from>|<target>`: the core's resolution, given. */
   links: Record<string, LinkTarget>;
   search: SearchHit[];
+  /**
+   * What ranked search answers (R-3.2.29), by the request's text: the core's hits, best first,
+   * given. The fake then applies only the request's kind, status, scope and limit, as the core
+   * filters them; it ranks nothing and parses no query.
+   */
+  ranked: Record<string, RankedHit[]>;
+  /** The words a ranked search reports as searched, by the request's text (default: the text split at spaces). */
+  rankedWords: Record<string, string[]>;
   history: ChangeEntry[];
   conflicts: Conflict[];
   sync: SyncStatus;
@@ -86,7 +99,7 @@ export interface FakeData {
 export const VAULT: VaultSummary = {
   id: "v-personal" as VaultId,
   name: "Personal",
-  location: { kind: "folder", path: "/home/me/Personal" }, week_start: "monday",
+  location: { kind: "folder", path: "/home/me/Personal" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"],
 };
 
 let line = 0;
@@ -99,6 +112,7 @@ export function task(title: string, extra: Partial<TaskRow> = {}): TaskRow {
     line,
     id: `t-${line.toString(36)}` as TaskId,
     status: "open",
+    status_name: null,
     title,
     title_marks: [],
     tags: [],
@@ -136,10 +150,14 @@ export interface FakeCore extends CoreApi {
   readonly undone: string[];
   readonly acknowledged: string[];
   readonly previews: { text: string; ignored: readonly Span[]; locale: string; vault?: VaultId; dateOrder?: DateOrder | null }[];
+  /** Every ranked search, in order (R-3.6.54, R-3.6.55). */
+  readonly searched: { scope: VaultScope; request: SearchRequest }[];
   /** Every queryTasks call's query and status choice, in order. */
   readonly queried: { query: TaskQuery; status: StatusChoice | undefined }[];
   /** Unavailable folders a retry still can't reach (R-3.6.33). */
   readonly unreachable: Set<string>;
+  /** Every openVault call's folder and what a vault it creates gets (R-3.1.65), in order. */
+  readonly opened: { folder: string; created: NewVault | undefined }[];
   /** Every addAttachment call, in order. */
   readonly attached: { vault: VaultId; note: NotePath; fileName: string; size: number }[];
   /** What capturePreview answers; the default has the text as title and no chips. */
@@ -242,13 +260,15 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     backlinks: {},
     links: {},
     search: [],
+    ranked: {},
+    rankedWords: {},
     history: [],
     conflicts: [],
     sync: { state: "local" },
     files: {},
     linkedFrom: {},
     folders: [],
-    // The projects folder is listed like any folder (R-3.6.41, docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
+    // Project folders are listed like any folder (R-3.6.41, docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
     hiddenFolders: ["views", "attachments"],
     ...structuredClone(initial),
   };
@@ -274,7 +294,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
   /** Opens `folder` as a vault, which is then no longer unavailable. */
   function mount(folder: string): VaultSummary {
     data.unavailable = data.unavailable.filter((f) => f !== folder);
-    const vault: VaultSummary = { id: `v-${folder}` as VaultId, name: folder.split("/").at(-1) ?? folder, location: { kind: "folder", path: folder }, week_start: "monday" };
+    const vault: VaultSummary = { id: `v-${folder}` as VaultId, name: folder.split("/").at(-1) ?? folder, location: { kind: "folder", path: folder }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] };
     data.vaults.push(vault);
     return vault;
   }
@@ -282,12 +302,14 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
   const core: FakeCore = {
     data,
     unreachable: new Set(),
+    opened: [],
     captured: [],
     applied: [],
     undone: [],
     acknowledged: [],
     previews: [],
     queried: [],
+    searched: [],
     attached: [],
     preview: (text, ignored) => emptyPreview(text, ignored),
     result: () => okResult(),
@@ -301,8 +323,9 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
       core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: [path as NotePath] });
     },
     listVaults: () => answer("listVaults", () => data.vaults),
-    openVault: (folder) =>
+    openVault: (folder, created) =>
       answer("openVault", () => {
+        core.opened.push({ folder, created });
         // As the shell does (R-3.6.33): a remembered unavailable folder opens as "Try again"
         // would, never while it can't be reached, and is then no longer unavailable.
         if (core.unreachable.has(folder) && data.unavailable.includes(folder)) {
@@ -354,7 +377,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         return detail;
       }),
     listProjects: () => answer("listProjects", () => data.projects),
-    listNotes: () => answer("listNotes", () => data.noteList),
+    listNotes: (_scope, limit) => answer("listNotes", () => (limit === undefined ? data.noteList : data.noteList.slice(0, limit))),
     listViews: () => answer("listViews", () => data.views),
     listFolders: (vault, root) => answer("listFolders", () => listFolders(data, vault, root)),
     listAssignees: () => answer("listAssignees", () => data.assignees),
@@ -407,8 +430,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
       ),
     // As the core searches (index/view.rs): every word of the query is a prefix of a word of the
     // hit's title or of its note's text, in the scope's vaults, in path order.
-    search: (scope, text, kinds) =>
-      answer("search", () => {
+    suggest: (scope, text, kinds) =>
+      answer("suggest", () => {
         const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w !== "");
         const wanted = words(text);
         return data.search
@@ -419,12 +442,33 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           })
           .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       }),
+    search: (scope, request) =>
+      answer("search", (): SearchResult => {
+        core.searched.push({ scope, request });
+        const hits = (data.ranked[request.text] ?? [])
+          .filter((hit) => scope.kind === "all" || hit.vault === scope.vault)
+          .filter((hit) => (request.kind ?? "all") === "all" || (request.kind === "notes") === (hit.kind === "note"))
+          .filter((hit) => {
+            const status = request.status ?? "all";
+            if (hit.task === null || status === "all") return true;
+            return status === "open" ? hit.task.status === "open" : hit.task.status !== "open";
+          });
+        const words = data.rankedWords[request.text] ?? request.text.split(/\s+/).filter((w) => w !== "");
+        return { hits: hits.slice(0, request.limit ?? 20), total: hits.length, words, filter: null };
+      }),
     applyOps: (vault, ops) =>
       answer("applyOps", () => {
         core.applied.push({ vault, ops });
         for (const op of ops) {
           // As the core refuses parts no rule has (R-3.10.21); the core writes the `@every` text.
           if (op.kind === "set_repeat" && op.repeat !== null && !isRule(op.repeat)) throw new CoreError("invalid", "not a repeat rule", "repeat");
+          // As the core writes a project's `status:` (R-3.1.67): a folder that is no project is refused.
+          if (op.kind === "set_project_status") {
+            const at = data.projects.findIndex((p) => p.vault === vault && p.folder === op.folder);
+            const found = data.projects[at];
+            if (found === undefined) throw new CoreError("invalid", "not a project", "folder");
+            data.projects[at] = { ...found, status: op.status, open_tasks: op.complete_open ? 0 : found.open_tasks };
+          }
           if (op.kind === "write_note") {
             const note = data.notes[op.path];
             revision += 1;
@@ -483,8 +527,9 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         const project = parsed.project ?? null;
         const created = project !== null && !project.exists ? project.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-") : null;
         if (project !== null && created !== null) {
-          const folder = `projects/${project.name}`;
-          data.projects.push({ vault: request.vault, key: created, title: project.name, path: `${folder}/index.md` as NotePath, open_tasks: 1, folder, index: `${folder}/index.md` as NotePath });
+          // In the folder the save was asked for, the vault's root by default (R-3.7.15, R-3.6.43).
+          const folder = request.project_folder === undefined || request.project_folder === "" ? project.name : `${request.project_folder}/${project.name}`;
+          data.projects.push({ vault: request.vault, key: created, title: project.name, path: `${folder}/index.md` as NotePath, open_tasks: 1, status: "active", folder, index: `${folder}/index.md` as NotePath });
         }
         // Where it went, as the core decides it from what was saved: a `>` target, a `#` project, or a list's project.
         const placed = parsed.target !== null || project !== null || (request.defaults?.project ?? null) !== null;

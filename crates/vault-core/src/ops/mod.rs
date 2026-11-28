@@ -24,13 +24,15 @@ pub(crate) use create::new_task_line;
 pub(crate) use create::require_note_path;
 pub use create::{NewTask, Target, append_to_note, create_task};
 pub use links::{relative_path, resolve_relative};
-pub use project::{NewProject, create_project, plan_project};
+pub use project::{
+    NewProject, create_project, mark_project, plan_project, set_project_status, unmark_project,
+};
 pub use relocate::{TriageMode, move_task, promote_to_note, triage};
 pub(crate) use relocate::{UNTITLED, free_path, portable_stem};
 pub use remove::{delete_task, set_description};
 pub use rename::{
     ensure_project_key, keep_project_keys, move_links, rename_file_links, rename_note_links,
-    rename_project_key, retitle_note,
+    rename_project_key,
 };
 pub(crate) use series::prev_targets;
 pub use series::{dedup_recurrence, generate_missing_instances, next_instance_line};
@@ -38,7 +40,7 @@ pub(crate) use series::{needs_next_instance, next_instance_step};
 pub use set::{NoteSet, TaskRef};
 pub use task::{
     FieldChange, cancel, complete, ensure_id, reopen, set_due, set_due_time, set_status,
-    stored_changes, stored_value, update_task,
+    set_task_status, stored_changes, stored_value, update_task,
 };
 
 use std::collections::{BTreeMap, HashSet};
@@ -191,6 +193,21 @@ pub enum OpError {
         /// The project's key.
         key: String,
     },
+    /// The folder is a project already, so it cannot be marked (R-3.10.22).
+    #[error("`{0}` is a project already")]
+    AlreadyProject(VaultPath),
+    /// The folder is no project, so it cannot be unmarked (R-3.10.22).
+    #[error("`{0}` is not a project")]
+    NotAProject(VaultPath),
+    /// The folder's `index.md` has a `type:` naming something else, which marking it would
+    /// replace; it is left as it is (R-3.10.22).
+    #[error("`{note}` is marked `type: {kind}`; it is left as it is, not made a project")]
+    OtherType {
+        /// The folder's `index.md`.
+        note: VaultPath,
+        /// Its `type:` as read (empty when it is not a string).
+        kind: String,
+    },
     /// There is no file (other than a note) at this path.
     #[error("no file at `{0}`")]
     NoSuchFile(VaultPath),
@@ -318,6 +335,26 @@ impl<'a> Ids<'a> {
         self.fresh.insert(id.as_str().to_owned());
         Ok(id)
     }
+}
+
+#[cfg(test)]
+/// Every edit is an insertion at a line boundary, a replacement of one task line's text, or a
+/// deletion of whole lines (R-3.1.41), as every in-place operation's edits are.
+pub(crate) fn line_local(note: &crate::format::ParsedNote, edits: &[crate::format::Edit]) -> bool {
+    let starts: Vec<usize> = note
+        .lines()
+        .iter()
+        .map(|l| l.start)
+        .chain([note.source().len()])
+        .collect();
+    let task_lines: Vec<crate::model::Span> =
+        note.tasks.iter().map(|t| t.location.line_span).collect();
+    edits.iter().all(|e| {
+        let r = e.range;
+        (r.is_empty() && starts.contains(&r.start))
+            || task_lines.contains(&r)
+            || (starts.contains(&r.start) && starts.contains(&r.end) && e.replacement.is_empty())
+    })
 }
 
 #[cfg(test)]

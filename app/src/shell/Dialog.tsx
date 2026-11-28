@@ -1,5 +1,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
+/** What takes focus with Tab in a dialog: every enabled field and button (a folder `<select>`
+ * among them, R-3.7.15). */
+const FIELDS = "input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)";
+
 /**
  * A modal dialog: labelled, closes on Escape and on the backdrop, keeps focus inside while open
  * and returns it to where it was on close.
@@ -24,7 +28,7 @@ export function Dialog({
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const first =
       (initialFocus === undefined ? null : panel.current?.querySelector<HTMLElement>(initialFocus)) ??
-      panel.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled), [tabindex]");
+      panel.current?.querySelector<HTMLElement>(`${FIELDS}, [tabindex]`);
     first?.focus();
     return () => {
       previous?.focus();
@@ -41,7 +45,7 @@ export function Dialog({
       return;
     }
     if (event.key !== "Tab" || panel.current === null) return;
-    const focusable = [...panel.current.querySelectorAll<HTMLElement>("input:not(:disabled), button:not(:disabled), [tabindex='0']")];
+    const focusable = [...panel.current.querySelectorAll<HTMLElement>(`${FIELDS}, [tabindex='0']`)];
     const first = focusable[0];
     const last = focusable.at(-1);
     if (first === undefined || last === undefined) return;

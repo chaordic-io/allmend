@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
-import { createDemoCore } from "../../test/demoData";
+import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { folder } from "../../test/fakeFolders";
 import { NoteBuilder } from "../../test/noteBuilder";
-import { present, renderApp } from "../../test/render";
+import { present, renderApp, toggleOf } from "../../test/render";
 
 // 06 "Notes tree" (docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
 
@@ -53,16 +53,16 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     const { tree, unmount } = await sidebarTree();
     await userEvent.click(item(tree, "daily"));
     expect(item(tree, "daily")).toHaveAttribute("aria-expanded", "true");
-    expect(item(tree, "Daily 25 Nov")).toHaveAttribute("aria-level", "2");
-    await userEvent.click(item(tree, "Daily 25 Nov"));
+    expect(item(tree, "2026-11-25")).toHaveAttribute("aria-level", "2");
+    await userEvent.click(item(tree, "2026-11-25"));
     expect(window.location.hash).toBe("#/notes/daily/2026-11-25.md");
     unmount();
     at("#/notes");
     renderApp({ core: createDemoCore({ conflicts: false }) });
     const again = await screen.findByRole("tree", { name: en["nav.notes"] });
-    expect(await within(again).findByRole("treeitem", { name: "Daily 25 Nov" })).toBeInTheDocument();
+    expect(await within(again).findByRole("treeitem", { name: "2026-11-25" })).toBeInTheDocument();
     await userEvent.click(item(again, "daily"));
-    expect(within(again).queryByRole("treeitem", { name: "Daily 25 Nov" })).toBeNull();
+    expect(within(again).queryByRole("treeitem", { name: "2026-11-25" })).toBeNull();
   });
 
   it("moves with the arrow keys, opens with Enter, and renames with F2", async () => {
@@ -71,7 +71,7 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     await userEvent.keyboard("{ArrowRight}");
     expect(item(tree, "daily")).toHaveAttribute("aria-expanded", "true");
     await userEvent.keyboard("{ArrowRight}");
-    expect(item(tree, "Daily 25 Nov")).toHaveFocus();
+    expect(item(tree, "2026-11-25")).toHaveFocus();
     await userEvent.keyboard("{ArrowLeft}");
     expect(item(tree, "daily")).toHaveFocus();
     await userEvent.keyboard("{ArrowLeft}");
@@ -95,9 +95,8 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     await userEvent.type(name, "Home page{Enter}");
     // The name as typed; the core makes it portable (R-3.6.42).
     expect(core.applied.at(-1)?.ops).toEqual([{ kind: "rename_note_as", path: "Landing page.md", name: "Home page" }]);
-    // R-3.6.42 (review question answered "as recommended." 2026-11-27): the core rewrites the
-    // `# ` heading that was the title, so the row shows the typed name (it used to keep showing
-    // "Landing page", as if the rename had done nothing).
+    // R-3.6.41, R-3.6.42: the row shows the file name, which is what Rename changes
+    // (docs/decisions/2026-11-27-file-names-and-headings-change-independently.md).
     await waitFor(() => {
       expect(core.applied).toHaveLength(1);
     });
@@ -106,14 +105,25 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     expect(within(tree).queryByRole("treeitem", { name: "Landing page" })).toBeNull();
   });
 
-  it("prefills Rename with the shown title, not the file name (R-3.6.42)", async () => {
+  it("shows notes by their file name and prefills Rename with it, not the title (R-3.6.41, R-3.6.42)", async () => {
+    // The file name and the heading change independently, so the tree shows file names
+    // (docs/decisions/2026-11-27-file-names-and-headings-change-independently.md, superseding
+    // the shown title of docs/decisions/2026-11-27-renames-keep-project-keys-and-note-titles-new-projects-write.md,
+    // which offered "Daily 25 Nov" here).
     const { tree } = await sidebarTree();
     await userEvent.click(item(tree, "daily"));
-    focus(item(tree, "Daily 25 Nov"));
+    expect(within(tree).queryByRole("treeitem", { name: "Daily 25 Nov" })).toBeNull();
+    focus(item(tree, "2026-11-25"));
     await userEvent.keyboard("{F2}");
-    const dialog = screen.getByRole("dialog", { name: "Rename “Daily 25 Nov”" });
-    // The file is daily/2026-11-25.md; the dialog used to offer "2026-11-25".
-    expect(within(dialog).getByRole("textbox", { name: en["notes.name"] })).toHaveValue("Daily 25 Nov");
+    const dialog = screen.getByRole("dialog", { name: "Rename “2026-11-25”" });
+    expect(within(dialog).getByRole("textbox", { name: en["notes.name"] })).toHaveValue("2026-11-25");
+  });
+
+  it("filters notes by their file name (R-3.6.41)", async () => {
+    const { tree } = await sidebarTree();
+    await userEvent.type(screen.getByRole("searchbox", { name: en["notes.filter"] }), "2026");
+    expect(await within(tree).findByRole("treeitem", { name: "2026-11-25" })).toBeInTheDocument();
+    expect(within(tree).queryByRole("treeitem", { name: "Inbox" })).toBeNull();
   });
 
   it("saves the open note before renaming it from the tree, then follows it (E13)", async () => {
@@ -163,7 +173,7 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
   it("marks the open note only in its own vault's tree (R-3.6.41)", async () => {
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday" }];
+    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] }];
     core.data.folders = [...core.data.folders, folder(team, "", ["Inbox"])];
     at("#/notes/Inbox.md?vault=v-personal");
     renderApp({ core });
@@ -216,10 +226,46 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     expect(save).toBeDisabled();
     await userEvent.type(screen.getByRole("textbox", { name: en["notes.name"] }), "Clients{Enter}");
     expect(core.applied.at(-1)?.ops).toEqual([{ kind: "create_folder", path: "Work/Clients" }]);
-    // The folder is stored with its index.md (titled after it), and shown open.
+    // The folder is stored with its index.md and shown open; the index.md has no row of its own,
+    // a click on the folder opens it (R-3.6.41, docs/spec/06-ux.md "Notes tree", assumed
+    // 2026-11-27; it used to be listed as "index").
     await waitFor(() => {
-      expect(within(tree).getAllByRole("treeitem", { name: "Clients" }).map((r) => r.getAttribute("aria-expanded"))).toEqual(["true", null]);
+      expect(item(tree, "Clients")).toHaveAttribute("aria-expanded", "true");
     });
+    expect(within(tree).queryByRole("treeitem", { name: "index" })).toBeNull();
+    await userEvent.click(item(tree, "Clients"));
+    expect(window.location.hash).toBe("#/notes/Work/Clients/index.md");
+  });
+
+  it("opens a folder's index.md on a click or Enter and marks the folder; its chevron opens and closes it (R-3.6.41)", async () => {
+    // docs/spec/06-ux.md "Notes tree" (assumed 2026-11-27, not confirmed).
+    const { tree } = await sidebarTree();
+    await userEvent.click(toggleOf(item(tree, "projects")));
+    const website = await within(tree).findByRole("treeitem", { name: /^Website relaunch/ });
+    expect(website).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(website);
+    expect(window.location.hash).toBe(`#/notes/${encodeURI(PROJECT_PATH)}`);
+    // The click opened the note, not the folder; the folder row is the open note's row.
+    expect(website).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => {
+      expect(website).toHaveAttribute("aria-current", "page");
+    });
+    await userEvent.click(toggleOf(website));
+    expect(website).toHaveAttribute("aria-expanded", "true");
+    expect(within(tree).getByRole("treeitem", { name: "Design notes" })).toBeInTheDocument();
+    expect(within(tree).queryByRole("treeitem", { name: "index" })).toBeNull();
+    await userEvent.click(toggleOf(website));
+    expect(website).toHaveAttribute("aria-expanded", "false");
+    // Enter does the same as a click; the arrows still open and close it.
+    at("#/notes");
+    focus(website);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(website).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Enter}");
+    expect(window.location.hash).toBe(`#/notes/${encodeURI(PROJECT_PATH)}`);
+    // A folder without an index.md opens and closes on a click, as before.
+    await userEvent.click(item(tree, "daily"));
+    expect(item(tree, "daily")).toHaveAttribute("aria-expanded", "true");
   });
 
   it("renames a folder, keeping what was open below it open", async () => {
@@ -380,6 +426,37 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     expect(Number(first?.slice(2))).toBeGreaterThan(Number(second?.slice(2)));
   });
 
+  it("marks a folder as a project and unmarks a project folder from its menu (R-3.6.43, R-3.10.22)", async () => {
+    const { tree, core } = await sidebarTree();
+    // A note's menu, and the "+" of the tree's top level (the vault's root), offer neither.
+    fireEvent.contextMenu(item(tree, "Inbox"));
+    expect(screen.queryByRole("menuitem", { name: en["notes.markProject"] })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(within(tree.parentElement ?? tree).getByRole("button", { name: en["notes.new"] }));
+    expect(screen.queryByRole("menuitem", { name: en["notes.markProject"] })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: en["notes.unmarkProject"] })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    // A plain folder: Mark, through its "…" too.
+    await userEvent.click(within(item(tree, "Work")).getByRole("button", { name: "Actions for Work" }));
+    expect(screen.queryByRole("menuitem", { name: en["notes.unmarkProject"] })).toBeNull();
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.markProject"] }));
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "mark_project", folder: "Work" }]);
+    // Now a project: its mark opens it, and its menu offers Unmark instead.
+    await within(item(tree, "Work")).findByRole("button", { name: "Open project “Work”" });
+    fireEvent.contextMenu(item(tree, "Work"));
+    expect(screen.queryByRole("menuitem", { name: en["notes.markProject"] })).toBeNull();
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.unmarkProject"] }));
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "unmark_project", folder: "Work" }]);
+    await waitFor(() => {
+      expect(within(item(tree, "Work")).queryByRole("button", { name: "Open project “Work”" })).toBeNull();
+    });
+    // A refusal is said in words.
+    core.failNext("applyOps", new CoreError("invalid"));
+    fireEvent.contextMenu(item(tree, "daily"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.markProject"] }));
+    expect(await screen.findByText(`Couldn’t change “daily”: ${en["error.invalid"]}`)).toBeInTheDocument();
+  });
+
   it("filters, ignoring case and accents", async () => {
     const { tree } = await sidebarTree();
     await userEvent.type(screen.getByRole("searchbox", { name: en["notes.filter"] }), "q1 REVIEW");
@@ -424,14 +501,41 @@ describe("R-3.6.1, R-3.6.43: projects in the sidebar and on their page", () => {
     const { core } = renderApp({ core: createDemoCore({ conflicts: false }) });
     const list = await screen.findByRole("list", { name: en["nav.projects"] });
     expect(within(list).getAllByRole("link").map((l) => l.textContent)).toEqual(["Website relaunch", "Garden"]);
-    expect(within(list).queryByRole("button")).toBeNull();
+    // The list's only buttons are each project's "…" menu (R-3.6.61,
+    // docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md); "+" is beside the heading.
+    expect(within(list).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Website relaunch", "Garden"].map((title) => en["project.menu"].replace("{title}", title)));
     const add = within(present(document.getElementById("sidebar"))).getByRole("button", { name: en["project.new"] });
     expect(add).toHaveAttribute("title", en["project.new"]);
     await userEvent.click(add);
-    await userEvent.type(screen.getByRole("textbox", { name: en["notes.name"] }), "Kitchen{Enter}");
-    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "create_project", name: "Kitchen" }]);
+    // R-3.6.43: a name and a folder, the vault's root selected (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+    const dialog = screen.getByRole("dialog");
+    const folder = within(dialog).getByRole("combobox", { name: en["project.folder"] });
+    await within(folder).findByRole("option", { name: "Work" });
+    expect(folder).toHaveValue("");
+    expect(within(folder).getAllByRole("option").map((o) => o.textContent)).toEqual([en["notes.topLevel"], "Work", "daily", "projects", "projects/Website relaunch", "projects/Website relaunch/Research"]);
+    await userEvent.type(within(dialog).getByRole("textbox", { name: en["notes.name"] }), "Kitchen{Enter}");
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "create_project", name: "Kitchen", folder: "" }]);
     await waitFor(() => {
       expect(window.location.hash).toBe("#/projects/kitchen");
+    });
+  });
+
+  it("makes a new project in the folder picked instead of the root (R-3.6.43)", async () => {
+    at("#/projects");
+    const { core } = renderApp({ core: createDemoCore({ conflicts: false }) });
+    await screen.findByRole("list", { name: en["nav.projects"] });
+    await userEvent.click(within(present(document.getElementById("sidebar"))).getByRole("button", { name: en["project.new"] }));
+    const dialog = screen.getByRole("dialog");
+    const folder = within(dialog).getByRole("combobox", { name: en["project.folder"] });
+    await within(folder).findByRole("option", { name: "Work" });
+    await userEvent.selectOptions(folder, "Work");
+    const save = within(dialog).getByRole("button", { name: en["notes.save"] });
+    expect(save).toBeDisabled();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: en["notes.name"] }), "Shed");
+    await userEvent.click(save);
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "create_project", name: "Shed", folder: "Work" }]);
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/projects/shed");
     });
   });
 
@@ -440,7 +544,8 @@ describe("R-3.6.1, R-3.6.43: projects in the sidebar and on their page", () => {
     renderApp({ core: createDemoCore({ conflicts: false }) });
     const tree = await screen.findByRole("tree", { name: "Website relaunch" });
     await within(tree).findByRole("treeitem", { name: "Research" });
-    expect(names(tree)).toEqual(["Research", "Design notes", "Website relaunch"]);
+    // Notes by file name: the project's index.md is "index" (R-3.6.41).
+    expect(names(tree)).toEqual(["Research", "Design notes", "index"]);
     await userEvent.click(item(tree, "Design notes"));
     expect(window.location.hash).toBe("#/notes/projects/Website%20relaunch/Design%20notes.md");
   });

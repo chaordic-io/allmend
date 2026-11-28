@@ -35,6 +35,7 @@ expression: json
         "start": 12,
         "end": 63
       },
+      "code": "- [ ] not a task in a fence [[Not a link]] #nottag\n",
       "fence_spans": [
         {
           "start": 8,
@@ -59,6 +60,7 @@ expression: json
         "start": 78,
         "end": 107
       },
+      "code": "# - [ ] not a task in tildes\n",
       "fence_spans": [
         {
           "start": 68,
@@ -82,7 +84,8 @@ expression: json
       "content_span": {
         "start": 116,
         "end": 157
-      }
+      },
+      "code": "- [ ] not a task, indented code [[Nope]]\n"
     },
     {
       "fenced": true,
@@ -97,6 +100,7 @@ expression: json
         "start": 167,
         "end": 193
       },
+      "code": "tag:work due:<7d\nsort:due\n",
       "fence_spans": [
         {
           "start": 158,
@@ -114,21 +118,22 @@ expression: json
       "line": 20,
       "last_line": 22,
       "span": {
-        "start": 311,
-        "end": 348
+        "start": 313,
+        "end": 350
       },
       "content_span": {
-        "start": 319,
-        "end": 342
+        "start": 321,
+        "end": 344
       },
+      "code": "- [ ] still not a task\n",
       "fence_spans": [
         {
-          "start": 313,
-          "end": 316
+          "start": 315,
+          "end": 318
         },
         {
-          "start": 344,
-          "end": 347
+          "start": 346,
+          "end": 349
         }
       ]
     }
@@ -153,11 +158,11 @@ expression: json
       "last_line": 18,
       "line_span": {
         "start": 198,
-        "end": 267
+        "end": 269
       },
       "span": {
         "start": 198,
-        "end": 268
+        "end": 270
       },
       "parent": null,
       "task": 0,
@@ -174,22 +179,22 @@ expression: json
       "line": 19,
       "last_line": 22,
       "line_span": {
-        "start": 268,
-        "end": 310
+        "start": 270,
+        "end": 312
       },
       "span": {
-        "start": 268,
-        "end": 348
+        "start": 270,
+        "end": 350
       },
       "parent": null,
       "task": 1,
       "marker_span": {
-        "start": 268,
-        "end": 269
+        "start": 270,
+        "end": 271
       },
       "checkbox_span": {
-        "start": 270,
-        "end": 273
+        "start": 272,
+        "end": 275
       }
     }
   ],
@@ -202,10 +207,10 @@ expression: json
       "tokens": [
         {
           "key": "p",
-          "value": "3",
+          "value": "low",
           "span": {
             "start": 262,
-            "end": 267
+            "end": 269
           }
         }
       ],
@@ -218,11 +223,11 @@ expression: json
         "last_line": 18,
         "line_span": {
           "start": 198,
-          "end": 267
+          "end": 269
         },
         "span": {
           "start": 198,
-          "end": 268
+          "end": 270
         },
         "heading_path": [
           "Code"
@@ -241,24 +246,24 @@ expression: json
         {
           "line": 20,
           "span": {
-            "start": 311,
-            "end": 316
+            "start": 313,
+            "end": 318
           },
           "text": "```"
         },
         {
           "line": 21,
           "span": {
-            "start": 317,
-            "end": 341
+            "start": 319,
+            "end": 343
           },
           "text": "- [ ] still not a task"
         },
         {
           "line": 22,
           "span": {
-            "start": 342,
-            "end": 347
+            "start": 344,
+            "end": 349
           },
           "text": "```"
         }
@@ -268,12 +273,12 @@ expression: json
         "line": 19,
         "last_line": 22,
         "line_span": {
-          "start": 268,
-          "end": 310
+          "start": 270,
+          "end": 312
         },
         "span": {
-          "start": 268,
-          "end": 348
+          "start": 270,
+          "end": 350
         },
         "heading_path": [
           "Code"

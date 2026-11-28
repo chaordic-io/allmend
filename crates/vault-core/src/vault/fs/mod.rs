@@ -14,6 +14,8 @@ pub(crate) mod testing;
 pub use memory::MemoryFs;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::NativeFs;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::real_folder;
 
 use crate::paths::{PathError, VaultPath};
 
@@ -247,6 +249,13 @@ pub trait Fs: Send + Sync {
     /// Storage errors.
     fn stamp(&self, _path: &VaultPath) -> Result<Option<Stamp>, FsError> {
         Ok(None)
+    }
+
+    /// The vault's `.mimirbase/local/` as a folder of the device's own filesystem, for state
+    /// that needs real files (the search index, R-3.2.29); `None` (the default) where the
+    /// storage is not a local folder.
+    fn local_dir(&self) -> Option<std::path::PathBuf> {
+        None
     }
 
     /// Every file, recursively, except `.mimirbase/local/` and temporary files (R-3.3.1).

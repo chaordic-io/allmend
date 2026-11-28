@@ -1,0 +1,376 @@
+// The search page (R-3.6.55): a field that searches as you type through ranked search (R-3.2.29),
+// hits grouped Notes, Tasks with their snippets and matched words, filters for kind, vault (when
+// several are open), folder or project and To do · Done · All, and "Save as view". Query terms
+// typed in the field filter the hits in the core; the UI parses neither the query nor markdown.
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useIntl } from "react-intl";
+import { useCore } from "../../core/CoreProvider";
+import { toCoreError, type CoreError } from "../../core/errors";
+import type { ProjectStatus, RankedHit, SearchScope, StatusChoice, TaskRow, VaultId, VaultScope } from "../../core/types";
+import type { MessageKey } from "../../i18n/messages";
+import { useT } from "../../i18n/useT";
+import { formatHash } from "../../routing/routes";
+import { replaceRoute } from "../../routing/useRoute";
+import { useAppState, useInVault } from "../AppState";
+import { CoreErrorMessage } from "../CoreErrorMessage";
+import { EmptyState } from "../EmptyState";
+import { GLYPHS } from "../format";
+import { NameDialog } from "../notes/NotesDialogs";
+import { rememberedStatus, rememberStatus } from "../tasks/statusMemory";
+import { StatusToggle } from "../tasks/StatusToggle";
+import { TaskList } from "../tasks/TaskList";
+import { useToast } from "../Toast";
+import { useLoad } from "../useLoad";
+import { Highlighted } from "./highlight";
+import { isClosed, shownStatus } from "../notes/projectFilter";
+import { ProjectStatusLabel } from "../notes/ProjectStatus";
+import { isWithin } from "../notes/tree";
+import { SEARCH_DELAY_MS, useSettled } from "./QuickOpen";
+
+/** How many hits the page asks for. */
+export const SEARCH_LIMIT = 50;
+/** The search field's id, so Mod+Shift+F can focus it on the page (R-3.6.55). */
+export const SEARCH_FIELD_ID = "search-page-field";
+/** What the status choice is remembered by on this device (R-3.6.45). */
+const STATUS_KEY = "search";
+
+const KINDS: readonly (readonly [SearchScope, MessageKey])[] = [
+  ["all", "search.kind.all"],
+  ["notes", "search.kind.notes"],
+  ["tasks", "search.kind.tasks"],
+];
+
+/** The folder or project filter: none, a project's key or a folder's path. */
+type Place = { readonly kind: "anywhere" } | { readonly kind: "project"; readonly key: string } | { readonly kind: "folder"; readonly path: string };
+
+const placeValue = (place: Place) => (place.kind === "anywhere" ? "" : place.kind === "project" ? `p:${place.key}` : `f:${place.path}`);
+function placeOf(value: string): Place {
+  if (value.startsWith("p:")) return { kind: "project", key: value.slice(2) };
+  if (value.startsWith("f:")) return { kind: "folder", path: value.slice(2) };
+  return { kind: "anywhere" };
+}
+
+/** Keeps the field's text in the address (`#/search?q=…`) without a history entry per key. */
+function writeAddress(text: string): void {
+  replaceRoute(text === "" ? { section: "search" } : { section: "search", q: text });
+}
+
+export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined; readonly onNavigate: (hash: string) => void }) {
+  const t = useT();
+  const intl = useIntl();
+  const core = useCore();
+  const toast = useToast();
+  const app = useAppState();
+  const { vaults, revision, bump } = app;
+  const inVault = useInVault();
+  const several = (vaults?.length ?? 0) > 1;
+  const ids = { kind: useId(), vault: useId(), place: useId(), notes: useId(), tasks: useId() };
+
+  const [text, setText] = useState(q ?? "");
+  const words = useSettled(text.trim(), SEARCH_DELAY_MS);
+  // The address can change from elsewhere (the sidebar's field, going back): the field follows
+  // it. What the page wrote itself (`words`, trimmed) comes back as `q` too and leaves the field.
+  const [seen, setSeen] = useState(q);
+  if (seen !== q) {
+    setSeen(q);
+    if ((q ?? "") !== words && (q ?? "") !== text) setText(q ?? "");
+  }
+  const [kind, setKind] = useState<SearchScope>("all");
+  const [vaultId, setVaultId] = useState<VaultId | "">("");
+  const [place, setPlace] = useState<Place>({ kind: "anywhere" });
+  const [status, setStatus] = useState<StatusChoice>(() => rememberedStatus(STATUS_KEY));
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<MessageKey | CoreError | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    writeAddress(words);
+  }, [words]);
+
+  const scope = useMemo<VaultScope>(() => (several && vaultId !== "" ? { kind: "vault", vault: vaultId } : app.scope), [several, vaultId, app.scope]);
+  const scopeKey = JSON.stringify(scope);
+  const inScope = useMemo(() => (vaults ?? []).filter((v) => scope.kind === "all" || v.id === scope.vault), [vaults, scope]);
+  const projects = useLoad(() => core.listProjects(scope), [core, scopeKey, revision]);
+  const folders = useLoad(
+    () => Promise.all(inScope.map((v) => core.listFolders(v.id))).then((lists) => [...new Set(lists.flat().map((f) => f.path))].filter((p) => p !== "").sort()),
+    [core, inScope, revision],
+  );
+
+  const result = useLoad(
+    () =>
+      words === ""
+        ? Promise.resolve(null)
+        : core.search(scope, {
+            text: words,
+            kind,
+            status: kind === "notes" ? null : status,
+            folder: place.kind === "folder" ? place.path : null,
+            project: place.kind === "project" ? place.key : null,
+            limit: SEARCH_LIMIT,
+            locale: intl.locale,
+          }),
+    [core, scopeKey, words, kind, status, placeValue(place), intl.locale, revision],
+  );
+
+  const { hits, noteHits, taskHits, taskRows } = useMemo(() => {
+    const all = result.status === "ready" && result.value !== null ? result.value.hits : [];
+    const tasks = all.filter((h): h is RankedHit & { task: TaskRow } => h.kind === "task" && h.task !== null);
+    return { hits: all, noteHits: all.filter((h) => h.kind === "note"), taskHits: tasks, taskRows: tasks.map((h) => h.task) };
+  }, [result]);
+  const vaultName = (id: string) => vaults?.find((v) => v.id === id)?.name ?? id;
+  // R-3.6.60: a hit in a done or archived project is labelled so; search finds them all.
+  const closedOf = useMemo(() => {
+    const all = projects.status === "ready" ? projects.value : [];
+    const closed = all.map((p) => ({ p, status: shownStatus(p, all) })).filter((c) => isClosed(c.status));
+    return {
+      note: (vault: string, path: string): ProjectStatus | null =>
+        closed.filter((c) => c.p.vault === vault && isWithin(path, c.p.folder)).sort((a, b) => b.p.folder.length - a.p.folder.length)[0]?.status ?? null,
+      task: (row: TaskRow): ProjectStatus | null => (row.project === null ? null : (closed.find((c) => c.p.vault === row.vault && c.p.key === row.project?.key)?.status ?? null)),
+    };
+  }, [projects]);
+  const settling = words !== text.trim();
+
+  const saveView = (name: string) => {
+    const target = scope.kind === "vault" ? scope.vault : app.vault?.id;
+    if (target === undefined) return;
+    setSaveError(null);
+    core.applyOps(target, [{ kind: "create_view", name, query: words }]).then(
+      (applied) => {
+        setSaving(false);
+        bump();
+        toast({ text: t("search.viewSaved", { name }) });
+        if (applied.created !== null) onNavigate(formatHash({ section: "views", path: applied.created, ...inVault(target) }));
+      },
+      (raw: unknown) => {
+        const error = toCoreError(raw);
+        if (error.code === "invalid" && error.field === "query") setSaveError("search.viewInvalid");
+        else if (error.code === "conflict") setSaveError("search.viewExists");
+        else setSaveError(error);
+      },
+    );
+  };
+
+  return (
+    <>
+      <header className="section__header">
+        <h1 id="section-title" className="section__title">
+          {t("search.title")}
+        </h1>
+      </header>
+      <form
+        role="search"
+        className="search__form"
+        onSubmit={(event) => {
+          event.preventDefault();
+        }}
+      >
+        <input
+          ref={field}
+          id={SEARCH_FIELD_ID}
+          className="capture__input search__field"
+          type="search"
+          aria-label={t("search.field")}
+          placeholder={t("search.placeholder")}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+          }}
+        />
+      </form>
+      <div className="search__filters">
+        <div className="segmented segmented--bare" role="radiogroup" aria-label={t("search.kind.label")}>
+          {KINDS.map(([choice, key]) => (
+            <label key={choice} className="segmented__option">
+              <input
+                type="radio"
+                name={ids.kind}
+                value={choice}
+                checked={kind === choice}
+                onChange={() => {
+                  setKind(choice);
+                }}
+              />
+              <span>{t(key)}</span>
+            </label>
+          ))}
+        </div>
+        {several && (
+          <label className="search__filter">
+            <span>{t("search.vault")}</span>
+            <select
+              value={vaultId}
+              onChange={(event) => {
+                setVaultId(event.target.value as VaultId | "");
+                setPlace({ kind: "anywhere" });
+              }}
+            >
+              <option value="">{t("search.allVaults")}</option>
+              {(vaults ?? []).map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="search__filter">
+          <span>{t("search.place")}</span>
+          <select
+            value={placeValue(place)}
+            onChange={(event) => {
+              setPlace(placeOf(event.target.value));
+            }}
+          >
+            <option value="">{t("search.anywhere")}</option>
+            {projects.status === "ready" && projects.value.length > 0 && (
+              <optgroup label={t("nav.projects")}>
+                {[...new Map(projects.value.map((p) => [p.key, p])).values()].map((p) => (
+                  <option key={p.key} value={`p:${p.key}`}>
+                    {p.title}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {folders.status === "ready" && folders.value.length > 0 && (
+              <optgroup label={t("search.folders")}>
+                {folders.value.map((path) => (
+                  <option key={path} value={`f:${path}`}>
+                    {path}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </label>
+        {kind !== "notes" && (
+          <StatusToggle
+            value={status}
+            onChange={(next) => {
+              setStatus(next);
+              rememberStatus(STATUS_KEY, next);
+            }}
+          />
+        )}
+        <button
+          type="button"
+          className="button search__save"
+          disabled={words === "" || app.vault === null}
+          onClick={() => {
+            setSaveError(null);
+            setSaving(true);
+          }}
+        >
+          {t("search.saveView")}
+        </button>
+      </div>
+      <div className="search__results" aria-busy={settling || result.status === "loading"}>
+        {words === "" ? (
+          <EmptyState title={t("search.emptyTitle")} body={t("search.emptyBody")} />
+        ) : result.status === "error" ? (
+          <CoreErrorMessage error={result.error} />
+        ) : result.status === "ready" && result.value !== null && hits.length === 0 ? (
+          <p className="section__status" role="status">
+            {result.value.words.length === 0
+              ? t("search.noHitsFiltered")
+              : t("search.noHits", { words: intl.formatList(result.value.words.map((word) => t("search.word", { word })), { type: "conjunction" }) })}
+          </p>
+        ) : (
+          <>
+            {noteHits.length > 0 && (
+              <section className="search__group" aria-labelledby={ids.notes}>
+                <h2 id={ids.notes} className="search__group-title">
+                  {t("nav.notes")}
+                </h2>
+                <ul className="search__hits">
+                  {noteHits.map((hit) => (
+                    <li key={`${hit.vault}:${hit.path}`} className="search-hit">
+                      <a className="search-hit__title" href={formatHash({ section: "notes", path: hit.path, line: hit.line, ...inVault(hit.vault) })}>
+                        {hit.title}
+                      </a>
+                      <p className="search-hit__snippet">
+                        <Highlighted snippet={hit.snippet} highlights={hit.highlights} />
+                      </p>
+                      <p className="search-hit__path">
+                        {several && (
+                          <>
+                            {vaultName(hit.vault)}
+                            {GLYPHS.separator}
+                          </>
+                        )}
+                        {hit.path}
+                        {(() => {
+                          const closed = closedOf.note(hit.vault, hit.path);
+                          return closed === null ? null : (
+                            <>
+                              {" "}
+                              <ProjectStatusLabel status={closed} />
+                            </>
+                          );
+                        })()}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {taskRows.length > 0 && (
+              <section className="search__group" aria-labelledby={ids.tasks}>
+                <h2 id={ids.tasks} className="search__group-title">
+                  {t("sidebar.tasks")}
+                </h2>
+                <TaskList
+                  rows={taskRows}
+                  label={t("sidebar.tasks")}
+                  below={(row, i) => {
+                    const hit = taskHits[i];
+                    const closed = closedOf.task(row);
+                    return (
+                      <>
+                        {closed !== null && (
+                          <p className="search-hit__project">
+                            <ProjectStatusLabel status={closed} />
+                          </p>
+                        )}
+                        {hit === undefined || hit.snippet === "" ? null : (
+                          <p className="search-hit__snippet search-hit__snippet--task">
+                            <Highlighted snippet={hit.snippet} highlights={hit.highlights} />
+                          </p>
+                        )}
+                      </>
+                    );
+                  }}
+                />
+              </section>
+            )}
+            {result.status === "ready" && result.value !== null && result.value.total > hits.length && (
+              <p className="section__status">{t("search.more", { shown: hits.length, total: result.value.total })}</p>
+            )}
+          </>
+        )}
+      </div>
+      {saving && (
+        <NameDialog
+          title={t("search.saveViewTitle")}
+          onClose={() => {
+            setSaving(false);
+          }}
+          onSave={saveView}
+        >
+          <p className="dialog__note">{t("search.saveViewNote", { query: words })}</p>
+          {saveError !== null &&
+            (typeof saveError === "string" ? (
+              <p className="dialog__note dialog__note--error" role="alert">
+                {t(saveError)}
+              </p>
+            ) : (
+              <CoreErrorMessage error={saveError} />
+            ))}
+        </NameDialog>
+      )}
+    </>
+  );
+}

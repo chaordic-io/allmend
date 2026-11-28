@@ -5,12 +5,16 @@
 //! addresses are fetched, every redirect must stay on `https`, the answer must say it is an
 //! image (`Content-Type: image/…`) and may be at most 32 MiB.
 
+use std::path::Path;
 use std::time::Duration;
 
 use reqwest::redirect::{Attempt, Policy};
 use reqwest::{Client, Url};
+use tauri::State;
 use tauri::ipc::Response;
 use vault_core::session::{ApiError, MAX_ATTACHMENT_BYTES};
+
+use crate::attach::FileOpener;
 
 /// The largest remote image the shell loads: as large as an attachment may be (R-3.10.9).
 pub const MAX_REMOTE_IMAGE_BYTES: usize = MAX_ATTACHMENT_BYTES;
@@ -156,6 +160,36 @@ pub async fn fetch_remote_image(url: String) -> Result<Response, ApiError> {
     Ok(Response::new(body))
 }
 
+/// The address of a web link the shell may hand to the system browser: an absolute `http` or
+/// `https` URL with a host (R-3.6.13). Nothing else is opened: a `file:` or `javascript:`
+/// address someone synced into a shared vault must not run anything on a click.
+///
+/// # Errors
+/// `invalid` (field `url`) for anything else.
+pub fn web_link_url(raw: &str) -> Result<Url, ApiError> {
+    remote_image_url(raw, "https")
+        .or_else(|_| remote_image_url(raw, "http"))
+        .map_err(|_| ApiError {
+            field: Some("url"),
+            ..ApiError::invalid("only http and https addresses are opened")
+        })
+}
+
+/// Opens a web link in a task's title in the system browser, after the user clicked it
+/// (R-3.6.13): only an `http` or `https` address ([`web_link_url`]), through the same system
+/// opener as an attachment, which tests replace so nothing is launched.
+///
+/// # Errors
+/// As [`web_link_url`]; `io` when the system could not open it.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn open_web_link(opener: State<'_, FileOpener>, url: String) -> Result<(), ApiError> {
+    let url = web_link_url(&url)?;
+    opener
+        .open(Path::new(url.as_str()))
+        .map_err(|e| ApiError::io(format!("could not open the link: {e}")))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 mod tests {
@@ -256,6 +290,24 @@ mod tests {
         )
         .expect_err("http refused before any request");
         assert_eq!(error.field, Some("url"));
+    }
+
+    #[test]
+    fn r_3_6_13_only_http_and_https_web_links_are_opened() {
+        for raw in ["https://example.com/a?b=1#c", "http://example.com/"] {
+            assert_eq!(web_link_url(raw).expect(raw).as_str(), raw);
+        }
+        for raw in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "mailto:sam@example.com",
+            "ftp://example.com/a",
+            "//example.com/a",
+            "not a url",
+        ] {
+            let error = web_link_url(raw).expect_err(raw);
+            assert_eq!((error.code, error.field), ("invalid", Some("url")), "{raw}");
+        }
     }
 
     #[test]

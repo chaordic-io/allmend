@@ -101,6 +101,27 @@ impl Fixture {
         })
     }
 
+    /// Replaces the system opener with one that records what it was asked to open instead of
+    /// launching anything; the returned function reads that record.
+    fn record_opened(&self) -> impl Fn() -> Vec<PathBuf> + use<> {
+        let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = opened.clone();
+        self.app
+            .state::<vault_app::attach::FileOpener>()
+            .replace(move |p| {
+                log.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(p.to_path_buf());
+                Ok(())
+            });
+        move || {
+            opened
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        }
+    }
+
     /// The command's answer; a rejection becomes an error carrying the core's error JSON.
     fn invoke(&self, cmd: &str, args: Value) -> Result<Value, String> {
         self.call(cmd, args).map_err(|e| e.to_string())
@@ -244,6 +265,64 @@ fn r_3_3_4_a_vault_lists_the_day_its_weeks_start_on() -> TestResult {
 }
 
 #[test]
+fn r_3_1_65_a_vault_lists_its_statuses_in_config_order() -> TestResult {
+    // R-3.1.65, R-3.10.24: the status menu and `group: status` use the vault's statuses, which
+    // the shell reports with the vault: the defaults for a new vault, else its config's, in order.
+    let f = Fixture::new()?;
+    let first = f.open()?;
+    let defaults = &f.invoke("core_list_vaults", json!({}))?[0]["statuses"];
+    assert_eq!(defaults, &json!(["In progress", "Blocked", "Waiting"]));
+    f.invoke("core_close_vault", json!({ "vault": first }))?;
+    let config = f.root.join(".mimirbase/config.toml");
+    let mut custom = String::from("statuses = [\"Waiting\", \"Review\"]\n");
+    for l in std::fs::read_to_string(&config)?.lines() {
+        if !l.trim_start().starts_with("statuses") {
+            custom.push_str(l);
+            custom.push('\n');
+        }
+    }
+    std::fs::write(&config, custom)?;
+    f.open()?;
+    assert_eq!(
+        f.invoke("core_list_vaults", json!({}))?[0]["statuses"],
+        json!(["Waiting", "Review"])
+    );
+    Ok(())
+}
+
+#[test]
+fn r_3_2_29_ranked_search_crosses_the_bridge() -> TestResult {
+    let f = Fixture::new()?;
+    f.open()?;
+    let all = json!({ "kind": "all" });
+    // R-3.2.29: ranked search through the bridge, merged over the scope by score.
+    let ranked = f.invoke(
+        "core_search",
+        json!({ "scope": all, "request": { "text": "landing", "kind": "notes", "limit": 1, "locale": "en-GB" } }),
+    )?;
+    assert_eq!(ranked["hits"][0]["title"], "Landing page", "{ranked}");
+    assert_eq!(ranked["hits"].as_array().map(Vec::len), Some(1));
+    assert_eq!(ranked["words"], json!(["landing"]));
+    Ok(())
+}
+
+#[test]
+fn quick_open_lists_the_first_notes_only() -> TestResult {
+    // R-3.6.54: quick open's list with its field empty asks for its first rows only.
+    let f = Fixture::new()?;
+    f.open()?;
+    let all = json!({ "kind": "all" });
+    let every = f.invoke("core_list_notes", json!({ "scope": all, "limit": null }))?;
+    let first = f.invoke("core_list_notes", json!({ "scope": all, "limit": 2 }))?;
+    assert!(every.as_array().is_some_and(|n| n.len() > 2), "{every}");
+    assert_eq!(
+        first.as_array().map(Vec::as_slice),
+        every.as_array().map(|n| &n[..2])
+    );
+    Ok(())
+}
+
+#[test]
 fn reads_go_to_the_session() -> TestResult {
     let f = Fixture::new()?;
     let id = f.open()?;
@@ -303,7 +382,7 @@ fn reads_go_to_the_session() -> TestResult {
         Some(json!("invalid"))
     );
     let hits = f.invoke(
-        "core_search",
+        "core_suggest",
         json!({ "scope": all, "text": "Landing", "kinds": ["notes"] }),
     )?;
     assert!(
@@ -444,6 +523,87 @@ fn empty_folders_and_the_date_order_cross_the_bridge() -> TestResult {
     Ok(())
 }
 
+// R-3.10.22, R-3.3.58, R-3.7.15: Mark and Unmark as project, a new project in a folder, and a
+// capture's new `#Name` project in the folder asked for cross the bridge as the UI sends them
+// (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+#[test]
+fn r_3_10_22_projects_by_marker_cross_the_bridge() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    std::fs::create_dir_all(f.root.join("Areas/Health"))?;
+    std::fs::write(f.root.join("Areas/Health/run.md"), "- [ ] Run\n")?;
+    let ops = |ops: Value| json!({ "vault": id, "ops": ops });
+    let marked = f.invoke(
+        "core_apply_ops",
+        ops(json!([{ "kind": "mark_project", "folder": "Areas/Health" }])),
+    )?;
+    assert_eq!(marked["created"], "Areas/Health/index.md");
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("Areas/Health/index.md"))?,
+        "---\ntype: project\n---\n# Health\n"
+    );
+    assert_eq!(
+        f.error_code(
+            "core_apply_ops",
+            ops(json!([{ "kind": "mark_project", "folder": "Areas/Health" }]))
+        ),
+        Some(json!("invalid"))
+    );
+    f.invoke(
+        "core_apply_ops",
+        ops(json!([{ "kind": "unmark_project", "folder": "Areas/Health" }])),
+    )?;
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("Areas/Health/index.md"))?,
+        "# Health\n"
+    );
+    let made = f.invoke(
+        "core_apply_ops",
+        ops(json!([{ "kind": "create_project", "name": "Kitchen", "folder": "Areas" }])),
+    )?;
+    assert_eq!(made["created"], "Areas/Kitchen/index.md");
+    let saved = f.invoke(
+        "core_capture",
+        json!({ "request": { "vault": id, "text": "Fix #Roof", "ignored": [], "locale": "en-US", "project_folder": "Areas" } }),
+    )?;
+    assert_eq!(saved["task"]["path"], "Areas/Roof/index.md");
+    assert_eq!(saved["created_project"], "roof");
+    Ok(())
+}
+
+// R-3.10.23: "Save as view" (R-3.6.55) makes a view through the bridge; a query the language
+// refuses is `invalid`, a taken name `conflict`.
+#[test]
+fn r_3_10_23_create_view_crosses_the_bridge() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let ops = |ops: Value| json!({ "vault": id, "ops": ops });
+    let made = f.invoke(
+        "core_apply_ops",
+        ops(json!([{ "kind": "create_view", "name": "Invoices", "query": "invoice #work" }])),
+    )?;
+    assert_eq!(made["created"], "views/Invoices.md");
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("views/Invoices.md"))?,
+        "# Invoices\n\n```query\ninvoice #work\n```\n"
+    );
+    assert_eq!(
+        f.error_code(
+            "core_apply_ops",
+            ops(json!([{ "kind": "create_view", "name": "Bad", "query": "due:" }]))
+        ),
+        Some(json!("invalid"))
+    );
+    assert_eq!(
+        f.error_code(
+            "core_apply_ops",
+            ops(json!([{ "kind": "create_view", "name": "invoices", "query": "is:open" }]))
+        ),
+        Some(json!("conflict"))
+    );
+    Ok(())
+}
+
 #[test]
 fn capture_ops_history_and_undo_write_the_files_as_the_app() -> TestResult {
     let f = Fixture::new()?;
@@ -452,11 +612,13 @@ fn capture_ops_history_and_undo_write_the_files_as_the_app() -> TestResult {
         "core_capture_preview",
         json!({ "text": "Call Bob p1", "ignored": [], "locale": "en-US" }),
     )?;
-    assert_eq!(preview["p"], "1");
+    // p1 captures as `@p(high)`: the three-level priority replaced `@p(1)`–`@p(4)` (R-3.1.18,
+    // R-3.7.6; docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
+    assert_eq!(preview["p"], "high");
     assert_eq!(preview["chips"][0]["field"], "priority");
     let captured = f.invoke("core_capture", json!({ "request": { "vault": id, "text": "Call Bob p1", "ignored": [], "locale": "en-US" } }))?;
     let inbox = std::fs::read_to_string(f.root.join("Inbox.md"))?;
-    assert!(inbox.contains("- [ ] Call Bob @p(1)"), "{inbox}");
+    assert!(inbox.contains("- [ ] Call Bob @p(high)"), "{inbox}");
     let applied = f.invoke(
         "core_apply_ops",
         json!({ "vault": id, "ops": [{ "kind": "complete", "task": captured["task"] }] }),
@@ -664,6 +826,7 @@ fn every_shell_command_the_ui_calls_is_registered() -> TestResult {
         "pick_vault_folder",
         "report_client_error",
         "core_open_file",
+        "open_web_link",
     ] {
         assert!(names.iter().any(|n| n == expected), "{expected}: {names:?}");
     }
@@ -731,7 +894,11 @@ fn r_3_7_15_the_capture_preview_reads_the_vault_it_is_for() -> TestResult {
     f.open()?;
     let other = second_vault(&f, "Team")?;
     std::fs::create_dir_all(other.join("projects/Garage"))?;
-    std::fs::write(other.join("projects/Garage/index.md"), "# Garage\n")?;
+    // Marked, as every project is (R-3.1.36).
+    std::fs::write(
+        other.join("projects/Garage/index.md"),
+        "---\ntype: project\n---\n# Garage\n",
+    )?;
     let second = f.open_folder(&other)?;
     let args = |vault: Value| json!({ "text": "Fix the door #Garage", "ignored": [], "locale": "en-US", "vault": vault });
     let preview = f.invoke("core_capture_preview", args(json!(second)))?;
@@ -1138,6 +1305,45 @@ fn r_3_6_28_a_folder_around_a_closed_vault_is_refused() -> TestResult {
     Ok(())
 }
 
+// R-3.1.65 (docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md):
+// a folder that becomes a vault gets the statuses the UI gives, in the user's language, written
+// into its config; names a config could not hold create nothing; an existing vault keeps its own.
+#[test]
+fn r_3_1_65_a_new_vault_gets_the_ui_s_statuses() -> TestResult {
+    let f = Fixture::new()?;
+    let plain = tempfile::tempdir()?;
+    f.app.state::<Vaults>().grant(plain.path());
+    let bad = json!({ "folder": plain.path(), "statuses": ["Blockiert", "blockiert"] });
+    assert_eq!(f.error_code("core_open_vault", bad), Some(json!("invalid")));
+    assert!(!plain.path().join(".mimirbase/config.toml").exists());
+    let german =
+        json!({ "folder": plain.path(), "statuses": ["In Arbeit", "Blockiert", "Wartet"] });
+    let summary = f.invoke("core_open_vault", german)?;
+    assert_eq!(
+        summary["statuses"],
+        json!(["In Arbeit", "Blockiert", "Wartet"])
+    );
+    let config = std::fs::read_to_string(plain.path().join(".mimirbase/config.toml"))?;
+    assert!(
+        config.contains("statuses = [\"In Arbeit\", \"Blockiert\", \"Wartet\"]\n"),
+        "{config}"
+    );
+    // An existing vault without the key, opened with names, keeps its config as it is.
+    let existing = tempfile::tempdir()?;
+    std::fs::create_dir_all(existing.path().join(".mimirbase"))?;
+    let config = existing.path().join(".mimirbase/config.toml");
+    std::fs::write(&config, "name = \"Old\"\n")?;
+    f.app.state::<Vaults>().grant(existing.path());
+    let french = json!({ "folder": existing.path(), "statuses": ["En cours"] });
+    let summary = f.invoke("core_open_vault", french)?;
+    assert_eq!(
+        summary["statuses"],
+        json!(["In progress", "Blocked", "Waiting"])
+    );
+    assert_eq!(std::fs::read_to_string(&config)?, "name = \"Old\"\n");
+    Ok(())
+}
+
 // R-3.6.33 (docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md): the
 // open folders are remembered on this device and reopened at the next start; a folder that
 // can't be reached then (gone, or no longer a vault) stays remembered as unavailable, never
@@ -1475,16 +1681,7 @@ fn r_3_10_10_attachments_cross_the_bridge_as_raw_bytes() -> TestResult {
         Some(json!("invalid"))
     );
     // Opening goes through the checked path, and only there.
-    let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let log = opened.clone();
-    f.app
-        .state::<vault_app::attach::FileOpener>()
-        .replace(move |p| {
-            log.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(p.to_path_buf());
-            Ok(())
-        });
+    let opened = f.record_opened();
     f.invoke(
         "core_open_file",
         json!({ "vault": id, "path": "attachments/Scan é -1.pdf" }),
@@ -1497,14 +1694,37 @@ fn r_3_10_10_attachments_cross_the_bridge_as_raw_bytes() -> TestResult {
         f.error_code("core_open_file", json!({ "vault": id, "path": "../x.pdf" })),
         Some(json!("invalid"))
     );
-    let opened = opened
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    assert_eq!(opened.len(), 1);
-    assert!(
-        opened[0].ends_with("attachments/Scan é -1.pdf"),
-        "{opened:?}"
+    let files = opened();
+    assert_eq!(files.len(), 1);
+    assert!(files[0].ends_with("attachments/Scan é -1.pdf"), "{files:?}");
+    Ok(())
+}
+
+// R-3.6.13, R-3.10.13: a web link in a task's title goes to the system opener attachments use,
+// http and https only.
+#[test]
+fn r_3_6_13_web_links_open_through_the_system_opener() -> TestResult {
+    let f = Fixture::new()?;
+    let opened = f.record_opened();
+    f.invoke(
+        "open_web_link",
+        json!({ "url": "https://example.com/a?b=1" }),
+    )?;
+    for refused in ["file:///etc/passwd", "javascript:alert(1)"] {
+        assert_eq!(
+            f.error_code("open_web_link", json!({ "url": refused })),
+            Some(json!("invalid")),
+            "{refused}"
+        );
+    }
+    assert_eq!(opened(), [PathBuf::from("https://example.com/a?b=1")]);
+    // A system that can't open the link answers `io`, which the UI's toast names (R-3.10.13).
+    f.app
+        .state::<vault_app::attach::FileOpener>()
+        .replace(|_| Err(std::io::Error::other("no browser")));
+    assert_eq!(
+        f.error_code("open_web_link", json!({ "url": "https://example.com/" })),
+        Some(json!("io"))
     );
     Ok(())
 }

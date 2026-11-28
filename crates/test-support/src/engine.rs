@@ -102,7 +102,7 @@ pub struct ContainerSpec {
     pub files: Vec<(String, Vec<u8>)>,
 }
 
-/// A started container; removed on drop.
+/// A started container; removed on drop with its anonymous volumes.
 #[derive(Debug)]
 pub struct Container {
     /// Its name.
@@ -113,7 +113,10 @@ pub struct Container {
 
 impl Drop for Container {
     fn drop(&mut self) {
-        let _ = run(&["rm", "-f", &self.name]);
+        // `-v`: the anonymous volumes an image declares (Postgres's and SeaweedFS's data) go
+        // with it; left behind, every run leaked them until the engine ran out of locks
+        // ("exceeded num_locks").
+        let _ = run(&["rm", "-f", "-v", &self.name]);
     }
 }
 

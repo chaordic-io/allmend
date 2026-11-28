@@ -20,7 +20,8 @@ use vault_core::paths::VaultPath;
 use vault_core::session::api::{
     ApplyResult, Backlink, CapturePreview, CaptureRequest, CaptureResult, ChangeEntry, FolderEntry,
     HistoryFilter, NoteDocument, NoteSummary, Op, ProjectSummary, SearchHit, SearchKind,
-    StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult, VaultLocation, VaultSummary,
+    SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
+    VaultLocation, VaultSummary,
 };
 use vault_core::session::{ApiError, Session, merge};
 use vault_core::vault::{
@@ -112,6 +113,7 @@ impl OpenVault {
                 path: self.root.display().to_string(),
             },
             week_start: vault_core::vault::weekday_name(config.week_start).to_owned(),
+            statuses: config.statuses(),
         }
     }
 
@@ -298,6 +300,7 @@ impl Vaults {
         &self,
         folder: &Path,
         app: Option<AppHandle<R>>,
+        statuses: Option<&[String]>,
     ) -> Result<Arc<OpenVault>, ApiError> {
         let root = canonical(folder)?;
         if !lock(&self.granted).contains(&root) {
@@ -306,7 +309,7 @@ impl Vaults {
                 root.display()
             )));
         }
-        self.open(&root, app)
+        self.open_creating(&root, app, statuses)
     }
 
     /// Opens the vault `folder` belongs to, indexes it and starts its watcher; opening an open
@@ -327,10 +330,25 @@ impl Vaults {
         folder: &Path,
         app: Option<AppHandle<R>>,
     ) -> Result<Arc<OpenVault>, ApiError> {
+        self.open_creating(folder, app, None)
+    }
+
+    /// [`Vaults::open`], where a folder in no vault becomes one whose config gets `statuses`
+    /// (the user's language's default names from the UI's catalogue, R-3.1.65); `None` writes
+    /// the English defaults.
+    ///
+    /// # Errors
+    /// As [`Vaults::open`]; `invalid` for status names a config could not hold.
+    pub fn open_creating<R: Runtime>(
+        &self,
+        folder: &Path,
+        app: Option<AppHandle<R>>,
+        statuses: Option<&[String]>,
+    ) -> Result<Arc<OpenVault>, ApiError> {
         if let Some(entry) = self.unavailable_entry(folder) {
             return self.retry(&entry, app);
         }
-        self.open_as(folder, app, None)
+        self.open_as(folder, app, None, statuses)
     }
 
     /// The remembered unavailable entry `folder` names: the entry itself, or the folder it
@@ -353,6 +371,7 @@ impl Vaults {
         folder: &Path,
         app: Option<AppHandle<R>>,
         remembered_as: Option<&Path>,
+        statuses: Option<&[String]>,
     ) -> Result<Arc<OpenVault>, ApiError> {
         let folder = canonical(folder)?;
         if !folder.is_dir() {
@@ -388,7 +407,7 @@ impl Vaults {
             }
             return Ok(open);
         }
-        let session = open_session(&id, &root)?;
+        let session = open_session(&id, &root, statuses)?;
         let watcher = Watcher::start(session.vault().clone(), &root, WatchOptions::default())
             .map_err(|e| ApiError::io(e.to_string()))?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -477,7 +496,7 @@ impl Vaults {
                 self.keep_unavailable(folder);
                 continue;
             }
-            match self.open_as(&folder, app.cloned(), Some(&folder)) {
+            match self.open_as(&folder, app.cloned(), Some(&folder), None) {
                 Ok(open) => {
                     self.grant(&open.root);
                     opened.push(open);
@@ -533,7 +552,7 @@ impl Vaults {
                 folder.display()
             )));
         }
-        let open = self.open_as(folder, app, Some(folder))?;
+        let open = self.open_as(folder, app, Some(folder), None)?;
         self.grant(&open.root);
         // Opened under another name (a link resolved differently now): the remembered one goes,
         // and the vault took its place in the remembered order.
@@ -637,7 +656,7 @@ pub fn without_verbatim_prefix(path: &str) -> Option<String> {
     drive.then(|| rest.to_owned())
 }
 
-fn open_session(id: &str, root: &Path) -> Result<Session, ApiError> {
+fn open_session(id: &str, root: &Path, statuses: Option<&[String]>) -> Result<Session, ApiError> {
     let env = || -> Result<VaultEnv, ApiError> {
         Ok(VaultEnv {
             clock: Arc::new(SystemClock),
@@ -654,7 +673,10 @@ fn open_session(id: &str, root: &Path) -> Result<Session, ApiError> {
                 .map_or_else(|| "Vault".to_owned(), |n| n.to_string_lossy().into_owned());
             // A new vault's timezone is UTC, as `mimirbase init` writes (R-3.3.4); what the app
             // shows and counts as today follows the device's zone (R-3.6.32).
-            Session::init(id, fs, VaultConfig::new(name, "UTC"), &ACTOR, env()?)?
+            // Its statuses are the UI's, in the user's language (R-3.1.65).
+            let mut config = VaultConfig::new(name, "UTC");
+            config.statuses = statuses.map(<[String]>::to_vec);
+            Session::init(id, fs, config, &ACTOR, env()?)?
         }
         Err(e) => return Err(e),
     };
@@ -789,7 +811,9 @@ pub fn core_list_vaults(vaults: State<'_, Vaults>) -> Vec<VaultSummary> {
     vaults.listed().iter().map(|v| v.summary()).collect()
 }
 
-/// Opens the vault a folder belongs to; only a folder the user gave the shell (R-3.6.34).
+/// Opens the vault a folder belongs to; only a folder the user gave the shell (R-3.6.34). A
+/// folder in no vault becomes one with `statuses`, the UI's default names in the user's
+/// language (R-3.1.65); without them, the English ones.
 ///
 /// # Errors
 /// As [`Vaults::open_granted`].
@@ -799,9 +823,10 @@ pub fn core_open_vault<R: Runtime>(
     app: AppHandle<R>,
     vaults: State<'_, Vaults>,
     folder: String,
+    statuses: Option<Vec<String>>,
 ) -> Result<VaultSummary, ApiError> {
     Ok(vaults
-        .open_granted(Path::new(&folder), Some(app))?
+        .open_granted(Path::new(&folder), Some(app), statuses.as_deref())?
         .summary())
 }
 
@@ -916,7 +941,7 @@ pub fn core_list_projects(
         .collect())
 }
 
-/// Notes across the scope.
+/// Notes across the scope, each vault's in path order; with `limit`, the first that many.
 ///
 /// # Errors
 /// An unknown vault.
@@ -925,11 +950,13 @@ pub fn core_list_projects(
 pub fn core_list_notes(
     vaults: State<'_, Vaults>,
     scope: Scope,
+    limit: Option<usize>,
 ) -> Result<Vec<NoteSummary>, ApiError> {
     Ok(vaults
         .scoped(&scope)?
         .iter()
-        .flat_map(|v| v.session().list_notes())
+        .flat_map(|v| v.session().list_notes(limit))
+        .take(limit.unwrap_or(usize::MAX))
         .collect())
 }
 
@@ -1036,13 +1063,14 @@ pub fn core_resolve_link(
         .resolve_link(&note_path(&from)?, &link))
 }
 
-/// Notes, headings and tasks matching text, across the scope.
+/// Notes, headings and tasks matching text, across the scope: the suggestion search
+/// (R-3.2.24) of `[[` and the capture pickers.
 ///
 /// # Errors
 /// An unknown vault.
 #[tauri::command(async)]
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
-pub fn core_search(
+pub fn core_suggest(
     vaults: State<'_, Vaults>,
     scope: Scope,
     text: String,
@@ -1051,8 +1079,28 @@ pub fn core_search(
     Ok(vaults
         .scoped(&scope)?
         .iter()
-        .flat_map(|v| v.session().search(&text, &kinds))
+        .flat_map(|v| v.session().suggest(&text, &kinds))
         .collect())
+}
+
+/// Ranked search across the scope (R-3.2.29), each vault's hits merged by score
+/// (`merge::search_results`).
+///
+/// # Errors
+/// An unknown vault; the search index failing.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_search(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+    request: SearchRequest,
+) -> Result<SearchResult, ApiError> {
+    let results = vaults
+        .scoped(&scope)?
+        .iter()
+        .map(|v| v.session().search(&request))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(merge::search_results(results, request.limit))
 }
 
 /// Applies ops as the app.
@@ -1188,14 +1236,14 @@ mod tests {
         let root = dir.path();
         // A plain folder becomes a vault (R-3.3.3).
         let created = crate::logged(|| {
-            open_session("v", root).unwrap_or_else(|e| panic!("{e}"));
+            open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
         });
         assert_eq!(created, "");
         let marker = root.join(vault_core::history::COMPACTED_PATH);
         let _ = std::fs::remove_file(&marker);
         std::fs::create_dir_all(&marker).unwrap_or_else(|e| panic!("{e}"));
         let log = crate::logged(|| {
-            open_session("v", root).unwrap_or_else(|e| panic!("{e}"));
+            open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
         });
         test_support::assert_one_warning(
             &log,

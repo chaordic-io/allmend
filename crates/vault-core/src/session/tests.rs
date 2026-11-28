@@ -14,7 +14,7 @@ use crate::capture::DateOrder;
 use crate::capture::Field;
 use crate::history::Actor;
 use crate::ids::SeededIdGen;
-use crate::model::Span;
+use crate::model::{Priority, Span};
 use crate::paths::VaultPath;
 use crate::vault::{ContentHash, Fs, ManualClock, MemoryFs, VaultConfig, VaultEnv};
 use test_support::json_fields;
@@ -105,7 +105,7 @@ fn at(path: &str, line: u32) -> TaskAddress {
     }
 }
 
-const WEB: &str = "---\ntitle: Website\nkey: web\n---\n# Website\n\n## Tasks\n- [ ] Pick a CMS @p(2) @id(t-cms1)\n  - [ ] Ask Sam @assign(sam)\n";
+const WEB: &str = "---\ntype: project\ntitle: Website\nkey: web\n---\n# Website\n\n## Tasks\n- [ ] Pick a CMS @p(medium) @id(t-cms1)\n  - [ ] Ask Sam @assign(sam)\n";
 const INBOX: &str = "# Inbox\n\n- [ ] Call Bob @due(2026-11-25T15:00) #work\n- [ ] Later @start(2026-12-10)\n- [ ] Weekly @every(monday) @due(2026-11-25)\n";
 const NOTE: &str = "# Notes\n\nSee [[Website]] and [[@t-cms1]].\n\n## Ideas\n";
 
@@ -162,6 +162,7 @@ fn init_writes_the_default_files_as_the_app() {
             name: "Personal".into(),
             location: VaultLocation::Browser,
             week_start: "monday".into(),
+            statuses: vec!["In progress".into(), "Blocked".into(), "Waiting".into()],
         }
     );
     for p in [
@@ -184,7 +185,7 @@ fn init_writes_the_default_files_as_the_app() {
     let reopened = Session::open("v1", fs.clone(), env())
         .unwrap()
         .with_now(now());
-    assert_eq!(reopened.list_notes().len(), s.list_notes().len());
+    assert_eq!(reopened.list_notes(None).len(), s.list_notes(None).len());
     let empty = Session::open("v1", Arc::new(MemoryFs::new()), env()).unwrap_err();
     assert_eq!(empty.code, "notFound");
     let again = Session::init("v1", fs, VaultConfig::new("x", "UTC"), &APP, env()).unwrap_err();
@@ -223,7 +224,12 @@ fn lists_follow_the_built_in_views() {
     assert_eq!(titles(&upcoming), ["Call Bob #work", "Weekly"]);
     let project = q(&s, TaskQuery::Project { key: "web".into() });
     assert_eq!(titles(&project), ["Pick a CMS", "Ask Sam"]);
-    let text = q(&s, TaskQuery::Query { text: "p:2".into() });
+    let text = q(
+        &s,
+        TaskQuery::Query {
+            text: "p:medium".into(),
+        },
+    );
     assert_eq!(titles(&text), ["Pick a CMS"]);
     let bad = q(
         &s,
@@ -239,7 +245,7 @@ fn lists_follow_the_built_in_views() {
             vault: "v1".into(),
             path: vp("views/Today.md"),
             expected: Some(ContentHash::of(crate::vault::TODAY_MD.as_bytes())),
-            text: "# Today\n\n```query\np:2\n```\n".into(),
+            text: "# Today\n\n```query\np:medium\n```\n".into(),
         }],
         &APP,
     )
@@ -282,7 +288,17 @@ fn lists_follow_the_built_in_views() {
     assert_eq!(s.list_assignees(), ["sam"]);
     // Today, Upcoming and By project (decision 2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view).
     assert_eq!(s.list_views().len(), 3);
-    assert!(s.list_notes().iter().any(|n| n.title == "Notes"));
+    assert!(s.list_notes(None).iter().any(|n| n.title == "Notes"));
+    // R-3.6.54: quick open asks for the first few only, in path order.
+    let every: Vec<_> = s.list_notes(None).into_iter().map(|n| n.path).collect();
+    let mut sorted = every.clone();
+    sorted.sort();
+    assert_eq!(every, sorted);
+    assert!(every.len() > 2);
+    let first: Vec<_> = s.list_notes(Some(2)).into_iter().map(|n| n.path).collect();
+    assert_eq!(first, every[..2]);
+    assert_eq!(s.list_notes(Some(0)), []);
+    assert_eq!(s.list_notes(Some(usize::MAX)).len(), every.len());
 }
 
 #[test]
@@ -500,19 +516,19 @@ fn notes_backlinks_and_search() {
     );
     let all = [SearchKind::Notes, SearchKind::Headings, SearchKind::Tasks];
     let hits: Vec<_> = s
-        .search("web", &all)
+        .suggest("web", &all)
         .into_iter()
         .map(|h| (h.kind, h.insert))
         .collect();
     assert!(hits.contains(&(SearchKind::Notes, "Website".into())));
     let heads: Vec<_> = s
-        .search("ide", &[SearchKind::Headings])
+        .suggest("ide", &[SearchKind::Headings])
         .into_iter()
         .map(|h| h.insert)
         .collect();
     assert_eq!(heads, ["Notes#Ideas"]);
     let tasks: Vec<_> = s
-        .search("ask", &[SearchKind::Tasks])
+        .suggest("ask", &[SearchKind::Tasks])
         .into_iter()
         .map(|h| h.insert)
         .collect();
@@ -522,7 +538,7 @@ fn notes_backlinks_and_search() {
         "a task without an id cannot be linked"
     );
     let tasks: Vec<_> = s
-        .search("cms", &[SearchKind::Tasks])
+        .suggest("cms", &[SearchKind::Tasks])
         .into_iter()
         .map(|h| h.insert)
         .collect();
@@ -564,9 +580,9 @@ fn links_resolve_by_path_file_name_and_title_whatever_the_search_finds() {
         target: target.into(),
     };
     let from = vp("notes/n.md");
-    assert_eq!(s.search("plan", &[SearchKind::Notes]), Vec::new());
+    assert_eq!(s.suggest("plan", &[SearchKind::Notes]), Vec::new());
     assert_eq!(
-        s.search("areas web index", &[SearchKind::Notes]),
+        s.suggest("areas web index", &[SearchKind::Notes]),
         Vec::new()
     );
     let note = |p: &str| Some(LinkTarget::Note(vp(p)));
@@ -628,7 +644,7 @@ fn ops_write_through_compare_and_swap_as_the_app() {
             },
             Op::SetPriority {
                 task: at("Inbox.md", 3),
-                priority: Some(1),
+                priority: Some(Priority::High),
             },
             Op::SetTitle {
                 task: at("Inbox.md", 3),
@@ -643,21 +659,17 @@ fn ops_write_through_compare_and_swap_as_the_app() {
     // The task had `@due(2026-11-25T15:00)`: a reschedule keeps the time (R-3.6.14,
     // docs/decisions/2026-11-27-rescheduling-a-task-keeps-its-due-time.md).
     assert!(
-        text.contains("@due(2026-12-01T15:00)") && text.contains("@p(1)"),
+        text.contains("@due(2026-12-01T15:00)") && text.contains("@p(high)"),
         "{text}"
     );
-    assert_eq!(
-        s.apply_ops(
-            &[Op::SetPriority {
-                task: at("Inbox.md", 3),
-                priority: Some(7)
-            }],
-            &APP
-        )
-        .unwrap_err()
-        .code,
-        "invalid"
-    );
+    // A level other than the three names does not even read as an op (R-3.1.18; this
+    // asserted that `priority: 7` is `invalid` before docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
+    for bad in ["7", "1", "\"urgent\""] {
+        let json = format!(
+            r#"{{"kind":"set_priority","task":{{"vault":"v1","path":"Inbox.md","line":3,"id":null}},"priority":{bad}}}"#
+        );
+        assert!(serde_json::from_str::<Op>(&json).is_err(), "{json}");
+    }
     s.apply_ops(
         &[Op::SetDue {
             task: at("Inbox.md", 3),
@@ -708,7 +720,7 @@ fn ops_write_through_compare_and_swap_as_the_app() {
     let moved = s
         .apply_ops(
             &[Op::Move {
-                task: at("projects/Web/index.md", 8),
+                task: at("projects/Web/index.md", 9),
                 before: None,
                 note: vp("Later.md"),
             }],
@@ -877,7 +889,7 @@ fn capture_preview_and_commit() {
         .unwrap();
     assert_eq!(p.title, "Call Bob");
     assert_eq!(p.due.as_deref(), Some("2026-11-26"));
-    assert_eq!(p.p.as_deref(), Some("1"));
+    assert_eq!(p.p.as_deref(), Some("high"));
     assert_eq!(p.target.as_deref(), Some("web"));
     assert!(p.chips.iter().any(|c| c.field == Field::Due));
     let ignored = Span::from(
@@ -906,6 +918,7 @@ fn capture_preview_and_commit() {
                 locale: "en-GB".into(),
                 date_order: None,
                 defaults: None,
+                project_folder: String::new(),
             },
             &APP,
         )
@@ -914,7 +927,7 @@ fn capture_preview_and_commit() {
     let detail = s.get_task(&done.task).unwrap();
     assert_eq!(
         (detail.task.title.as_str(), detail.task.priority),
-        ("Call Bob", Some(1))
+        ("Call Bob", Some(Priority::High))
     );
     let inbox = s
         .capture(
@@ -925,6 +938,7 @@ fn capture_preview_and_commit() {
                 locale: "en-US".into(),
                 date_order: None,
                 defaults: None,
+                project_folder: String::new(),
             },
             &APP,
         )
@@ -938,6 +952,7 @@ fn capture_preview_and_commit() {
             locale: "en-US".into(),
             date_order: None,
             defaults: None,
+            project_folder: String::new(),
         },
         &APP,
     );
@@ -950,6 +965,7 @@ fn capture_preview_and_commit() {
             locale: "en-US".into(),
             date_order: None,
             defaults: None,
+            project_folder: String::new(),
         },
         &APP,
     );
@@ -1528,7 +1544,7 @@ fn title_marks_point_into_the_title() {
     // R-3.10.5
     let (s, _) = session(&[(
         "Inbox.md",
-        "# Inbox\n\n- [ ]   Draft @p(1) [[Landing page]] for  #work/client @due(2026-11-28) see [x](a.md)\n",
+        "# Inbox\n\n- [ ]   Draft @p(high) [[Landing page]] for  #work/client @due(2026-11-28) see [x](a.md)\n",
     )]);
     let rows = s
         .query_tasks(&TaskQuery::Builtin {
@@ -1557,6 +1573,17 @@ fn title_marks_point_into_the_title() {
     );
     let json = serde_json::to_value(&row.title_marks[1]).unwrap();
     assert_eq!(json["kind"], "tag");
+    // R-3.6.13: a link carries what `resolve_link` takes, so a click opens it; a tag has none.
+    assert!(json.get("link").is_none(), "{json}");
+    let link = serde_json::to_value(&row.title_marks[0]).unwrap();
+    assert_eq!(
+        link["link"],
+        serde_json::json!({ "kind": "note", "syntax": "wiki", "target": "Landing page" })
+    );
+    assert_eq!(
+        serde_json::to_value(&row.title_marks[2]).unwrap()["link"],
+        serde_json::json!({ "kind": "note", "syntax": "markdown", "target": "a.md" })
+    );
 }
 
 #[test]
@@ -1797,7 +1824,7 @@ fn r_3_10_1_a_failed_read_is_not_a_deletion() {
             .source()
             .contains("Buy milk")
     );
-    assert!(s.list_notes().iter().any(|n| n.path == vp("Inbox.md")));
+    assert!(s.list_notes(None).iter().any(|n| n.path == vp("Inbox.md")));
     *fs.fail.lock().unwrap() = Some(vp("Inbox.md"));
     assert_eq!(s.reload().unwrap_err().code, "io");
     assert!(s.note(&vp("Inbox.md")).is_some());
@@ -1894,7 +1921,7 @@ fn title_fragment() -> impl proptest::strategy::Strategy<Value = String> {
         1 => "#[a-zé]{1,5}(/[a-z]{1,3})?".prop_map(|s| s),
         1 => "\\[\\[[A-Za-zé ]{1,6}\\]\\]".prop_map(|s| s),
         1 => Just("[x](a.md)".to_owned()),
-        1 => Just("@p(1)".to_owned()),
+        1 => Just("@p(high)".to_owned()),
         1 => Just("@due(2026-11-28)".to_owned()),
         1 => Just("@zz".to_owned()),
     ]
@@ -2365,6 +2392,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
                 locale: "en-GB".into(),
                 date_order: None,
                 defaults: None,
+                project_folder: String::new(),
             },
             &APP,
         )
@@ -2383,7 +2411,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
         lines,
         [
             "# Inbox",
-            "- [ ] Plan @due(next week) @p(2)",
+            "- [ ] Plan @due(next week) @p(medium)",
             "- [ ] Review PR @due",
             "- [ ] Review PR \\@sam",
             "- [ ] Ship tomorrow @due(2026-12-01)",
@@ -2394,7 +2422,10 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
 mod files;
 mod line_endings;
 mod lists;
+mod projects;
+mod statuses;
 mod times;
+mod views;
 
 fn save(
     s: &mut Session,
@@ -2409,6 +2440,7 @@ fn save(
             locale: "en-GB".into(),
             date_order: None,
             defaults,
+            project_folder: String::new(),
         },
         &APP,
     )
@@ -2420,7 +2452,7 @@ fn r_3_7_15_hash_name_previews_an_existing_or_new_project() {
     // accents.
     let (s, _) = session(&[(
         "projects/Café/index.md",
-        "---\nkey: cafe-x\ntitle: Café Plans\n---\n# Café Plans\n",
+        "---\ntype: project\nkey: cafe-x\ntitle: Café Plans\n---\n# Café Plans\n",
     )]);
     for typed in ["#cafe", "#\"cafe plans\"", "#CAFE-X", "#Café"] {
         let p = s
@@ -2445,7 +2477,9 @@ fn r_3_7_15_hash_name_previews_an_existing_or_new_project() {
 #[test]
 fn r_3_7_15_a_new_hash_name_creates_the_project_with_its_task() {
     // R-3.7.15, R-3.3.58, R-3.10.8: "Buy domain #Website today" in Today creates the project
-    // folder and puts the task in its index.md, due today, not in the Inbox.
+    // folder (at the vault's root, marked; in `projects/` before
+    // docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md)
+    // and puts the task in its index.md, due today, not in the Inbox.
     let (mut s, _) = session(&[]);
     let r = save(
         &mut s,
@@ -2457,11 +2491,13 @@ fn r_3_7_15_a_new_hash_name_creates_the_project_with_its_task() {
     )
     .unwrap();
     assert_eq!(r.created_project.as_deref(), Some("website"));
-    assert_eq!(r.task.path, vp("projects/Website/index.md"));
+    assert_eq!(r.task.path, vp("Website/index.md"));
     assert_eq!(r.changes.len(), 2, "the project, then the task");
-    let text = s.read_note(&vp("projects/Website/index.md")).unwrap().text;
+    let text = s.read_note(&vp("Website/index.md")).unwrap().text;
     assert!(
-        text.starts_with("# Website\n- [ ] Buy domain @due(2026-11-25) @id("),
+        text.starts_with(
+            "---\ntype: project\n---\n# Website\n- [ ] Buy domain @due(2026-11-25) @id("
+        ),
         "{text}"
     );
     let projects = s.list_projects();
@@ -2476,14 +2512,17 @@ fn r_3_7_15_a_new_hash_name_creates_the_project_with_its_task() {
     // The second time it exists: no new project.
     let again = save(&mut s, "Renew cert #website", None).unwrap();
     assert_eq!(again.created_project, None);
-    assert_eq!(again.task.path, vp("projects/Website/index.md"));
+    assert_eq!(again.task.path, vp("Website/index.md"));
     assert_eq!(s.list_projects().len(), 1);
 }
 
 #[test]
 fn r_3_1_3_a_task_for_a_project_goes_into_its_index_spelled_in_any_case() {
     // R-3.1.3, R-3.1.36: `Index.md` is the project's index; no clashing `index.md` is created.
-    let (mut s, fs) = session(&[("projects/Site/Index.md", "---\nkey: site-x\n---\n# Site\n")]);
+    let (mut s, fs) = session(&[(
+        "projects/Site/Index.md",
+        "---\ntype: project\nkey: site-x\n---\n# Site\n",
+    )]);
     let r = save(&mut s, "Buy domain #site-x", None).unwrap();
     assert_eq!(r.task.path, vp("projects/Site/Index.md"));
     assert!(fs.read(&vp("projects/Site/index.md")).unwrap().is_none());
@@ -2492,23 +2531,25 @@ fn r_3_1_3_a_task_for_a_project_goes_into_its_index_spelled_in_any_case() {
 #[test]
 fn r_3_10_8_a_refused_capture_creates_no_project() {
     // R-3.10.8: an unknown `>Name` is `notFound`; the new `#Name` it came with is not created.
+    // New projects go to the vault's root (in `projects/` before
+    // docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
     let (mut s, _) = session(&[]);
     let e = save(&mut s, "Buy domain #Website >Nowhere", None).unwrap_err();
     assert_eq!(e.code, "notFound");
     assert_eq!(s.list_projects(), Vec::new());
-    assert!(s.read_note(&vp("projects/Website/index.md")).is_err());
+    assert!(s.read_note(&vp("Website/index.md")).is_err());
     // A `>Name` naming the project the `#Name` creates goes to that project.
     let r = save(&mut s, "Buy domain #Website >website", None).unwrap();
     assert_eq!(r.created_project.as_deref(), Some("website"));
-    assert_eq!(r.task.path, vp("projects/Website/index.md"));
+    assert_eq!(r.task.path, vp("Website/index.md"));
     assert!(!r.inbox);
     // So does a `>Name` naming it by its planned key, or by its folder's portable name, as
     // `Projects::by_name` finds it once it exists.
     let r = save(&mut s, "Buy domain #\"Web Site\" >web-site", None).unwrap();
     assert_eq!(r.created_project.as_deref(), Some("web-site"));
-    assert_eq!(r.task.path, vp("projects/Web Site/index.md"));
+    assert_eq!(r.task.path, vp("Web Site/index.md"));
     let r = save(&mut s, "Plan #\"Q3: Launch\" >\"Q3- Launch\"", None).unwrap();
-    assert_eq!(r.task.path, vp("projects/Q3- Launch/index.md"));
+    assert_eq!(r.task.path, vp("Q3- Launch/index.md"));
     assert!(!r.inbox);
     // Where the task went is said by the result: nothing named, the Inbox.
     assert!(save(&mut s, "Call Bob", None).unwrap().inbox);
@@ -2518,23 +2559,34 @@ fn r_3_10_8_a_refused_capture_creates_no_project() {
 fn r_3_10_8_list_defaults_and_what_was_typed_wins() {
     // R-3.10.8: the list's due date, priority, tag and project fill what was not typed.
     let (mut s, _) = session(&[
-        ("projects/Home/index.md", "# Home\n"),
+        (
+            "projects/Home/index.md",
+            "---\ntype: project\n---\n# Home\n",
+        ),
         (
             "projects/Work/index.md",
-            "---\ntasks_heading: Next\n---\n# Work\n\nIntro.\n\n## Later\n",
+            "---\ntype: project\ntasks_heading: Next\n---\n# Work\n\nIntro.\n\n## Later\n",
         ),
     ]);
     let defaults = TaskDefaults {
         due: Some(date(2026, 11, 30)),
         project: Some("home".into()),
         tag: Some("errand".into()),
-        priority: Some(2),
+        priority: Some(Priority::Medium),
+        status: Some("waiting".into()),
     };
     let r = save(&mut s, "Fix tap", Some(defaults.clone())).unwrap();
     assert_eq!(r.task.path, vp("projects/Home/index.md"));
     let row = s.get_task(&r.task).unwrap().task;
     assert_eq!(row.title, "Fix tap #errand");
-    assert_eq!((row.due, row.priority), (Some(date(2026, 11, 30)), Some(2)));
+    assert_eq!(
+        (row.due, row.priority, row.status_name.as_deref()),
+        (
+            Some(date(2026, 11, 30)),
+            Some(Priority::Medium),
+            Some("Waiting")
+        )
+    );
     // Typed date, priority and `#Name` win; a typed tag is not added twice.
     let r = save(
         &mut s,
@@ -2545,18 +2597,38 @@ fn r_3_10_8_list_defaults_and_what_was_typed_wins() {
     assert_eq!(r.task.path, vp("projects/Work/index.md"));
     let row = s.get_task(&r.task).unwrap().task;
     assert_eq!(row.title, "Send invoice #errand");
-    assert_eq!((row.due, row.priority), (Some(date(2026, 11, 26)), Some(1)));
+    assert_eq!(
+        (row.due, row.priority),
+        (Some(date(2026, 11, 26)), Some(Priority::High))
+    );
     // R-3.1.43: under the project's tasks heading, added when missing.
     let text = s.read_note(&vp("projects/Work/index.md")).unwrap().text;
     assert!(
         text.contains(
-            "## Later\n\n## Next\n- [ ] Send invoice #errand @due(2026-11-26) @p(1) @id("
+            "## Later\n\n## Next\n- [ ] Send invoice #errand @status(Waiting) @due(2026-11-26) @p(high) @id("
         ),
         "{text}"
     );
     // A `>` target wins over the list's project.
     let r = save(&mut s, "Note it >Inbox", Some(defaults.clone())).unwrap();
     assert_eq!(r.task.path, vp("Inbox.md"));
+    // A typed `@status(…)` wins over the list's status: one `@status` on the line.
+    let r = save(
+        &mut s,
+        "Chase reply @status(Blocked) >Inbox",
+        Some(defaults.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        s.get_task(&r.task).unwrap().task.status_name.as_deref(),
+        Some("Blocked")
+    );
+    let inbox = s.read_note(&vp("Inbox.md")).unwrap().text;
+    let line = inbox.lines().find(|l| l.contains("Chase reply")).unwrap();
+    assert!(
+        line.contains("@status(Blocked)") && line.matches("@status(").count() == 1,
+        "{line}"
+    );
     // `>` and `#`: the note, with the project as a token.
     let r = save(&mut s, "Both >Inbox #Work", None).unwrap();
     assert_eq!(r.task.path, vp("Inbox.md"));
@@ -2574,15 +2646,17 @@ fn r_3_10_8_list_defaults_and_what_was_typed_wins() {
         }),
     );
     assert_eq!(unknown.unwrap_err().code, "notFound");
-    let p5 = save(
+    // A status the vault does not define (R-3.6.57; a priority of 5 was refused here before
+    // priorities became names, docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
+    let someday = save(
         &mut s,
         "x",
         Some(TaskDefaults {
-            priority: Some(5),
+            status: Some("Someday".into()),
             ..TaskDefaults::default()
         }),
     );
-    assert_eq!(p5.unwrap_err().code, "invalid");
+    assert_eq!(someday.unwrap_err().code, "invalid");
     let tag = save(
         &mut s,
         "x",
@@ -2595,45 +2669,36 @@ fn r_3_10_8_list_defaults_and_what_was_typed_wins() {
 }
 
 #[test]
-fn r_3_3_58_create_project_op() {
-    // R-3.3.58: the folder with its index.md; a taken name is refused as `invalid`.
-    let (mut s, _) = session(&[("projects/Home/index.md", "# Home\n")]);
-    let r = s
-        .apply_ops(
-            &[Op::CreateProject {
-                name: "Website relaunch".into(),
-            }],
-            &APP,
-        )
+fn r_3_6_13_title_marks_say_what_each_link_points_at() {
+    // R-3.6.13: a web address and a task link in a title carry their kind, so the UI opens the
+    // first in the browser and the second as the task's details.
+    let (s, _) = session(&[(
+        "Inbox.md",
+        "# Inbox\n\n- [ ] Read [the docs](https://example.com/a?b=1) then [[@t-abcd]]\n- [ ] Other @id(t-abcd)\n",
+    )]);
+    let rows = s
+        .query_tasks(&TaskQuery::Builtin {
+            view: BuiltinView::Inbox,
+        })
+        .unwrap()
+        .tasks
         .unwrap();
-    assert_eq!(r.created, Some(vp("projects/Website relaunch/index.md")));
-    assert_eq!(r.changes.len(), 1);
+    let row = rows.iter().find(|r| r.title.starts_with("Read")).unwrap();
+    let links: Vec<serde_json::Value> = row
+        .title_marks
+        .iter()
+        .map(|m| serde_json::to_value(m.link.as_ref().unwrap()).unwrap())
+        .collect();
     assert_eq!(
-        s.read_note(&vp("projects/Website relaunch/index.md"))
-            .unwrap()
-            .text,
-        "# Website relaunch\n"
+        links,
+        [
+            serde_json::json!({ "kind": "external", "syntax": "markdown", "target": "https://example.com/a?b=1" }),
+            serde_json::json!({ "kind": "task", "syntax": "wiki", "target": "t-abcd" }),
+        ]
     );
-    let p = s
-        .list_projects()
-        .into_iter()
-        .find(|p| p.title == "Website relaunch")
-        .unwrap();
-    assert_eq!(p.key, "website-relaunch");
-    for taken in ["home", "WEBSITE RELAUNCH", "website-relaunch"] {
-        let e = s
-            .apply_ops(&[Op::CreateProject { name: taken.into() }], &APP)
-            .unwrap_err();
-        assert_eq!(e.code, "invalid", "{taken}");
-    }
-    let e = s
-        .apply_ops(&[Op::CreateProject { name: " ".into() }], &APP)
-        .unwrap_err();
-    assert_eq!(e.code, "invalid");
-    // Undo removes it again.
-    s.undo(r.change.unwrap().as_str(), &APP).unwrap();
-    assert!(
-        s.read_note(&vp("projects/Website relaunch/index.md"))
-            .is_err()
-    );
+    let task = row.title_marks[1].link.as_ref().unwrap();
+    assert!(matches!(
+        s.resolve_link(&VaultPath::new("Inbox.md").unwrap(), task),
+        Some(crate::index::LinkTarget::Task(..))
+    ));
 }

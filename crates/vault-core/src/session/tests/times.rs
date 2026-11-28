@@ -29,6 +29,7 @@ fn capture(s: &mut Session, text: &str) {
             locale: "en-GB".into(),
             date_order: None,
             defaults: None,
+            project_folder: String::new(),
         },
         &APP,
     )

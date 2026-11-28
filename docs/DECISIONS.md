@@ -8,13 +8,38 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-11-28 | [Web links in task titles open through a shell command; the member's role is cached in the local sync state](decisions/2026-11-28-web-links-in-task-titles-open-through-a-shell-command-the-me.md) | technical | agent | ux, sync |  |
+| 2026-11-28 | [Third-party actions come through an MCP and OpenAPI gateway, a paid tier](decisions/2026-11-28-third-party-actions-come-through-an-mcp-and-openapi-gateway.md) | product | together (product owner) | server, mcp |  |
+| 2026-11-28 | [The vault purge runs with GC and claims the vault before it deletes](decisions/2026-11-28-the-vault-purge-runs-with-gc-and-claims-the-vault-before-it-.md) | technical | agent | server |  |
+| 2026-11-28 | [The status menu offers only the in-between statuses and Cancelled](decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md) | product | people (product owner) | ux |  |
+| 2026-11-28 | [The sidebar's Projects filter is a menu button](decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md) | product | agent | ux |  |
+| 2026-11-28 | [The search assumptions of step 1 are confirmed as built](decisions/2026-11-28-the-search-assumptions-of-step-1-are-confirmed-as-built.md) | product | people (product owner) | queries, ux |  |
+| 2026-11-28 | [Tasks get in-between statuses and a three-level priority](decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md) | product | together (product owner) | format, ux |  |
+| 2026-11-28 | [Second answers: attachments, capture, history, vault purge, title links, tables, first release](decisions/2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables.md) | product | people (product owner) | ux, server |  |
+| 2026-11-28 | [Ranked search runs on Tantivy with its index per device in .mimirbase/local](decisions/2026-11-28-ranked-search-runs-on-tantivy-with-its-index-per-device-in-m.md) | technical | agent | queries, ux |  |
+| 2026-11-28 | [Projects are folders marked in their index.md, with no special projects folder](decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md) | product | together (product owner) | format, ux |  |
+| 2026-11-28 | [`or` in search is a ranked OR of words](decisions/2026-11-28-or-in-search-is-a-ranked-or-of-words.md) | product | people (product owner) | queries |  |
+| 2026-11-28 | [New vaults write their statuses in the creator's language; a project closed through an outer one follows it](decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md) | product | together (product owner) | ux, format |  |
+| 2026-11-28 | [Morning answers: notes tree, projects, AGENTS.md, print, licences and procedures](decisions/2026-11-28-morning-answers-notes-tree-projects-agents-md-print-licences.md) | product | people (product owner) | ux, format |  |
+| 2026-11-28 | [Links in a task title open on a click; the rest of the title edits](decisions/2026-11-28-links-in-a-task-title-open-on-a-click-the-rest-of-the-title-.md) | product | together (product owner) | ux |  |
+| 2026-11-28 | [Insights are built for 100,000-note vaults, local graph first](decisions/2026-11-28-insights-are-built-for-100-000-note-vaults-local-graph-first.md) | product | together (product owner) | ux, queries |  |
+| 2026-11-28 | [Find in note uses @codemirror/search with a bar of our own](decisions/2026-11-28-find-in-note-uses-codemirror-search-with-a-bar-of-our-own.md) | technical | agent | ux |  |
+| 2026-11-28 | [Find and replace in a note is literal](decisions/2026-11-28-find-and-replace-in-a-note-is-literal.md) | product | people (product owner) | ux |  |
+| 2026-11-28 | [Files are first-class in the notes tree; attachments mirror their note's folder](decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md) | product | together (product owner) | ux, format |  |
+| 2026-11-28 | [Done and archived projects leave the lists behind a status filter](decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md) | product | together (product owner) | ux, format |  |
+| 2026-11-28 | [Client and sync server are AGPL-3.0 open source; the gateway and other server parts stay proprietary](decisions/2026-11-28-client-and-sync-server-are-agpl-3-0-open-source-the-gateway-.md) | product | together (product owner) | server |  |
+| 2026-11-28 | [Approvals gate agents, and grow into an approval and privilege proxy](decisions/2026-11-28-approvals-gate-agents-and-grow-into-an-approval-and-privilege-proxy.md) | product | together (product owner) | server, mcp |  |
+| 2026-11-28 | [Agents claim in one of two modes, and only one instance can hold a claim](decisions/2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h.md) | product | together (product owner) | mcp, ux |  |
+| 2026-11-28 | [Afternoon answers: missing links in the editor, vault restore, verification pairs](decisions/2026-11-28-afternoon-answers-editor-missing-links-vault-restore-verification-pairs.md) | product | people (product owner) | ux, server |  |
 | 2026-11-27 | [vaultd verify checks the blobs GC keeps](decisions/2026-11-27-vaultd-verify-checks-the-blobs-gc-keeps.md) | product | together (product owner) | server |  |
 | 2026-11-27 | [vault login reads the password without echo through rpassword](decisions/2026-11-27-vault-login-reads-the-password-without-echo-through-rpasswor.md) | product | together (product owner) | cli |  |
 | 2026-11-27 | [Untitled project file names](decisions/2026-11-27-untitled-project-file-names.md) | product | together (product-owner) | format |  |
 | 2026-11-27 | [The sync runner retries busy and local IO failures](decisions/2026-11-27-the-sync-runner-retries-busy-and-local-io-failures.md) | product | together (product owner) | sync |  |
 | 2026-11-27 | [The sync merge records its losing values in history](decisions/2026-11-27-the-sync-merge-records-its-losing-values-in-history.md) | product | together (product owner) | sync, history |  |
 | 2026-11-27 | [The product is named Mimirbase](decisions/2026-11-27-the-product-is-named-mimirbase.md) | product | people (product owner) | product |  |
+| 2026-11-27 | [The parse reports a code block's code, not only its span](decisions/2026-11-27-the-parse-reports-a-code-block-s-code-not-only-its-span.md) | technical | agent | format |  |
 | 2026-11-27 | [The notes tree: folders and notes in the sidebar, changed in place](decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md) | product | together (product owner) | ux |  |
+| 2026-11-27 | [The live view renders quotes, rules and code blocks](decisions/2026-11-27-the-live-view-renders-quotes-rules-and-code-blocks.md) | product | together (product owner) | ux, format |  |
 | 2026-11-27 | [The detail panel sets a due time through set_due_time, which keeps the date and offset](decisions/2026-11-27-the-detail-panel-sets-a-due-time-through-set-due-time-which-.md) | technical | agent | ux |  |
 | 2026-11-27 | [The desktop app opens the enclosing vault, remembers its folders and opens only folders the user gave](decisions/2026-11-27-the-desktop-app-opens-the-enclosing-vault-remembers-its-fold.md) | product | together (product owner) | ux, platform |  |
 | 2026-11-27 | [The date field reads typed dates in the capture grammar's order](decisions/2026-11-27-the-date-field-reads-typed-dates-in-the-capture-grammar-s-or.md) | product | together (product owner) | ux, capture |  |
@@ -37,7 +62,9 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-27 | [Quick capture saves typed tokens as tokens and escapes text turned back into plain text](decisions/2026-11-27-quick-capture-saves-typed-tokens-as-tokens-and-escapes-text-.md) | product | together (product owner) | capture |  |
 | 2026-11-27 | [A push with 0 or more than 1000 ops is refused with 422 validation_failed on ops](decisions/2026-11-27-push-op-count-refusal.md) | product | together (product owner) | server |  |
 | 2026-11-27 | [Promoted note names replace link syntax](decisions/2026-11-27-promoted-note-names-replace-link-syntax.md) | product | together (product-owner) | format |  |
-| 2026-11-27 | [Projects are folders, and #Name names a project in capture](decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md) | product | together (product owner) | format, ux |  |
+| 2026-11-27 | [Projects are folders, and #Name names a project in capture](decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md) | product | together (product owner) | format, ux | superseded |
+| 2026-11-27 | [Procedures have branches from the start, and exist vault-wide and per project](decisions/2026-11-27-procedures-have-branches-from-the-start-vault-wide-and-per-project.md) | product | people (product owner) | format, ux |  |
+| 2026-11-27 | [Print and Save as PDF](decisions/2026-11-27-print-and-save-as-pdf.md) | product | together (product owner) | ux |  |
 | 2026-11-27 | [Paths through a symlink are refused](decisions/2026-11-27-paths-through-a-symlink-are-refused.md) | product | together (product-owner) | format, sync |  |
 | 2026-11-27 | [Our own date picker and a date format setting](decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md) | product | together (product owner) | ux |  |
 | 2026-11-27 | [Only write_note and edit_note are advertised as destructive MCP tools](decisions/2026-11-27-only-write-note-and-edit-note-are-advertised-as-destructive-.md) | product | together (product owner) | mcp |  |
@@ -54,6 +81,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-27 | [History compaction notes the blobs it removes before rewriting the log](decisions/2026-11-27-history-compaction-notes-the-blobs-it-removes-before-rewriti.md) | technical | agent | history |  |
 | 2026-11-27 | [History compaction keeps what it cannot read](decisions/2026-11-27-history-compaction-keeps-what-it-cannot-read.md) | product | together (product owner) | history |  |
 | 2026-11-27 | [Folder case renames in two steps, project index notes keep their name, capture never tags, case-rename recovery never blocks open](decisions/2026-11-27-folder-case-renames-in-two-steps-project-index-notes-keep-th.md) | product | together (product owner) | format |  |
+| 2026-11-27 | [File names and headings change independently](decisions/2026-11-27-file-names-and-headings-change-independently.md) | product | together (product-owner) | ux, format |  |
 | 2026-11-27 | [File/folder clashes are left out like case twins](decisions/2026-11-27-file-folder-clashes-are-left-out-like-case-twins.md) | product | together (product owner) | sync, server |  |
 | 2026-11-27 | [Open event streams re-check the caller's access every minute and end once it is lost](decisions/2026-11-27-event-streams-end-once-access-is-lost.md) | product | together (product owner) | server |  |
 | 2026-11-27 | [OAuth tokens whose refresh token expired are revoked, leave the listings and free their names](decisions/2026-11-27-ended-oauth-tokens-are-revoked.md) | product | together (product owner) | server |  |
@@ -62,11 +90,13 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-27 | [Dates outside the current year show the year](decisions/2026-11-27-dates-outside-the-current-year-show-the-year.md) | product | together (product owner) | ux |  |
 | 2026-11-27 | [Ctrl-click on a task link opens its note at the task's line](decisions/2026-11-27-ctrl-click-on-a-task-link-opens-its-note-at-the-task-s-line.md) | product | together (product owner) | ux |  |
 | 2026-11-27 | [Committed push batches do not use up sync attempts](decisions/2026-11-27-committed-push-batches-do-not-use-up-sync-attempts.md) | product | together (product owner) | sync |  |
+| 2026-11-27 | [Click a highlighted phrase in capture to keep it as text](decisions/2026-11-27-click-a-highlighted-phrase-in-capture-to-keep-it-as-text.md) | product | together (product-owner) | ux |  |
 | 2026-11-27 | [Case-only renames: a recorded temporary name, and folder case changes refused where storage folds case](decisions/2026-11-27-case-only-renames-a-recorded-temporary-name-and-folder-case-.md) | technical | agent | format |  |
 | 2026-11-27 | [Attachments in the core: one configurable folder, the file's own name, full-path embeds, files resolved after notes](decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md) | product | together (product owner) | format |  |
 | 2026-11-27 | [Attachments in the app: inline images, PDF previews with pdf.js, files added by paste, drop or picker](decisions/2026-11-27-attachments-in-the-app-inline-images-pdf-previews-with-pdf-j.md) | product | together (product owner) | ux |  |
 | 2026-11-27 | [An in-app language setting, per device](decisions/2026-11-27-an-in-app-language-setting-per-device.md) | product | together (product-owner) | i18n, ux |  |
 | 2026-11-27 | [All vaults lists merge by the first vault's view and keep other vaults' tasks](decisions/2026-11-27-all-vaults-lists-merge-by-the-first-vault-s-view-and-keep-ot.md) | product | together (product owner) | ux |  |
+| 2026-11-27 | [AGENTS.md keeps a managed block and the full guide is generated](decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-full-guide-is-genera.md) | product | together (product owner) | agents, format |  |
 | 2026-11-27 | [A view note runs over the vault it is stored in](decisions/2026-11-27-a-view-note-runs-over-the-vault-it-is-stored-in.md) | product | together (product owner) | ux |  |
 | 2026-11-27 | [A To do, Done and All toggle on every task list](decisions/2026-11-27-a-to-do-done-and-all-toggle-on-every-task-list.md) | product | together (product owner) | ux, queries |  |
 | 2026-11-27 | [A sync round lists its changes once and reads each batch as it uploads](decisions/2026-11-27-a-sync-round-lists-its-changes-once-and-reads-each-batch-as-.md) | technical | agent | sync |  |
@@ -106,7 +136,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-25 | [Remote MCP sessions: store-backed Fs, one session per token and vault, catch-up on demand](decisions/2026-11-25-remote-mcp-sessions-store-backed-fs-one-session-per-token-an.md) | technical | agent | server |  |
 | 2026-11-25 | [Remote MCP auth: OAuth 2.1 grants issue agent tokens; idempotent pushes; cross-replica events](decisions/2026-11-25-remote-mcp-auth-oauth-2-1-grants-issue-agent-tokens-idempote.md) | technical | agent | server, sync |  |
 | 2026-11-25 | [Quick capture: a data-driven word-level parser](decisions/2026-11-25-quick-capture-a-data-driven-word-level-parser.md) | technical | agent | ux |  |
-| 2026-11-25 | [Proprietary for now, unsigned builds in phase 1](decisions/2026-11-25-proprietary-for-now-unsigned-builds-in-phase-1.md) | product | together (product-owner) | product |  |
+| 2026-11-25 | [Proprietary for now, unsigned builds in phase 1](decisions/2026-11-25-proprietary-for-now-unsigned-builds-in-phase-1.md) | product | together (product-owner) | product | superseded |
 | 2026-11-25 | [Projects are notes or folders; a vault is a workspace](decisions/2026-11-25-projects-are-notes-or-folders-a-vault-is-a-workspace.md) | product | together (product-owner) | format, ux |  |
 | 2026-11-25 | [Product purpose, platforms and agent access](decisions/2026-11-25-product-purpose-platforms-and-agent-access.md) | product | together (product-owner) | product |  |
 | 2026-11-25 | [Private browsing is not supported; the web app warns when it detects it](decisions/2026-11-25-private-browsing-is-not-supported-the-web-app-warns-when-it-.md) | product | people (product-owner) | web, ux |  |

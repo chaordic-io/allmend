@@ -149,6 +149,10 @@ pub async fn gc_once(state: &AppState, config: &GcConfig) {
         Ok(deleted) => span.in_scope(|| tracing::debug!(deleted, "gc: oauth rows pruned")),
         Err(e) => span.in_scope(|| tracing::error!(error = %e, "gc: pruning oauth rows failed")),
     }
+    // Deleted vaults past their restore window go with the same pass (R-3.8.12).
+    purge_deleted_vaults(state, config, &mut pass)
+        .instrument(span.clone())
+        .await;
     let total = ids.len();
     if total > 1 {
         ids.rotate_left(rand::RngExt::random_range(&mut rand::rng(), 0..total));
@@ -203,6 +207,67 @@ pub async fn gc_once(state: &AppState, config: &GcConfig) {
             span.in_scope(|| tracing::error!(vault_id = %id, error = %e, failed, "gc: the store failed for some vaults; the pass went on"));
         }
     }
+}
+
+/// Purges the vaults deleted `[gc] deleted_vault_days` ago or longer (R-3.8.12): marks each
+/// one's purge as begun (so it can no longer be restored), removes its data from the store, then
+/// its account record. A vault restored meanwhile is left alone; one whose purge fails is tried
+/// again by the next pass, and failures are logged once per pass (E9).
+async fn purge_deleted_vaults(
+    state: &AppState,
+    config: &GcConfig,
+    pass: &mut crate::telemetry::GcPass,
+) {
+    let db = state.database();
+    let now = state.now_secs();
+    let cutoff = now.saturating_sub(config.deleted_vault_keep_secs());
+    let due = match db.vaults_due_for_purge(cutoff).await {
+        Ok(due) => due,
+        Err(e) => {
+            tracing::error!(error = %e, "gc: cannot list the deleted vaults due for purge");
+            return;
+        }
+    };
+    let mut first_failure: Option<(crate::ids::VaultId, String)> = None;
+    for id in &due {
+        let outcome = async {
+            if !db.begin_vault_purge(id, cutoff, now).await? {
+                return Ok::<_, PurgeError>(None);
+            }
+            let removed = state.sync().purge_vault(id).await?;
+            db.finish_vault_purge(id).await?;
+            Ok(Some(removed))
+        }
+        .await;
+        match outcome {
+            Ok(Some(removed)) => {
+                pass.purged += 1;
+                tracing::info!(vault_id = %id, removed, "deleted vault purged");
+            }
+            Ok(None) => tracing::debug!(vault_id = %id, "gc: vault restored before its purge"),
+            Err(e) => {
+                pass.purge_failed += 1;
+                if first_failure.is_none() {
+                    first_failure = Some((id.clone(), e.to_string()));
+                } else {
+                    tracing::debug!(vault_id = %id, error = %e, "gc: purging a deleted vault failed");
+                }
+            }
+        }
+    }
+    if let Some((id, error)) = first_failure {
+        let failed = pass.purge_failed;
+        tracing::error!(vault_id = %id, error, failed, "gc: purging deleted vaults failed; the next pass tries again");
+    }
+}
+
+/// Why purging one deleted vault failed.
+#[derive(Debug, thiserror::Error)]
+enum PurgeError {
+    #[error(transparent)]
+    Db(#[from] DbError),
+    #[error(transparent)]
+    Store(#[from] vault_store::StoreError),
 }
 
 /// Completes on SIGTERM or Ctrl-C.

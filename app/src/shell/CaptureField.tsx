@@ -1,21 +1,25 @@
 // The capture field shared by quick capture and every list's "Add task" row (06 "Quick capture",
 // "Add task"): the core reads the text as it is typed and its chips are highlighted in place;
-// clicking a chip turns it back into plain text. `>` picks a note or project, `@` an assignee and
+// clicking a chip, or its highlighted words, turns it back into plain text. `>` picks a note or project, `@` an assignee and
 // `#` a project (R-3.7.15). The UI tracks positions only; the core does all the parsing.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { CoreApi } from "../core/api";
 import { useCore } from "../core/CoreProvider";
 import { OffsetMap } from "../core/spans";
-import type { CaptureField as Field, CapturePreview, DateOrder, Span, VaultId, VaultScope, VaultSummary } from "../core/types";
+import type { CaptureField as Field, CapturePreview, DateOrder, ProjectStatus, Span, VaultId, VaultScope, VaultSummary } from "../core/types";
 import { dateOrderOf } from "../i18n/dateFormat";
 import { useDateFormat } from "../i18n/I18nProvider";
 import { captureGrammarFor } from "../i18n/locales";
 import type { MessageKey } from "../i18n/messages";
 import { useT } from "../i18n/useT";
+import { useKeyboardPlatform } from "../shortcuts/KeyboardPlatform";
+import type { Platform } from "../shortcuts/keymap";
 import { useAppState } from "./AppState";
 import { insertPick, pickerAt, rankProjects, shiftIgnored, SIGIL_OF } from "./capture";
 import { GLYPHS, handle } from "./format";
+import { isClosed, pickableProjects, shownStatus } from "./notes/projectFilter";
+import { useProjectStatusWord } from "./notes/ProjectStatus";
 
 const FIELD_LABELS: Readonly<Record<Field, MessageKey>> = {
   due: "capture.field.due",
@@ -40,6 +44,14 @@ export async function createdProjectName(core: CoreApi, vault: VaultId, key: str
   }
 }
 
+/** The name of the new project saving would make (its `#Name` names no project yet, R-3.7.15),
+ * from the preview of the text as it is now; null when it names an existing project or none, or
+ * when the preview lags what was typed (the save then makes it at the vault's root, the default). */
+export function newProjectName(state: CaptureState): string | null {
+  const project = state.current()?.project ?? null;
+  return project === null || project.exists ? null : project.name;
+}
+
 /** What has been typed so far: the text and the chips clicked back to text. */
 export interface CaptureDraft {
   readonly text: string;
@@ -57,6 +69,9 @@ export interface CaptureState {
   readonly text: string;
   readonly ignored: readonly Span[];
   readonly preview: CapturePreview | null;
+  /** The preview when it answers the text as it is now (the newest request has been answered),
+   * else null: a save decides by it, never by an answer that lags what was typed. */
+  readonly current: () => CapturePreview | null;
   readonly caret: number;
   readonly grammar: string;
   /** What a save sends as `date_order`: the date format's order, null for the grammar's (R-3.7.12). */
@@ -89,6 +104,9 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
   const [caret, setCaret] = useState(0);
   const [suggestions, setSuggestions] = useState<readonly Suggestion[]>([]);
   const request = useRef(0);
+  /** The newest request answered (0: none) and its answer, kept together so a save never pairs
+   * that request with an older preview a render has not caught up with yet. */
+  const answered = useRef<{ readonly id: number; readonly preview: CapturePreview | null }>({ id: 0, preview: null });
   useEffect(() => {
     onDraft?.({ text, ignored });
   }, [onDraft, text, ignored]);
@@ -100,11 +118,15 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
     const id = request.current;
     core.capturePreview(text, ignored, grammar, vault.id, dateOrder).then(
       (next) => {
-        if (id === request.current) setPreview(next);
+        if (id !== request.current) return;
+        answered.current = { id, preview: next };
+        setPreview(next);
       },
       () => {
         // Without a preview the text is still saved as typed; chips are a convenience.
-        if (id === request.current) setPreview(null);
+        if (id !== request.current) return;
+        answered.current = { id, preview: null };
+        setPreview(null);
       },
     );
   }, [core, vault, text, ignored, grammar, dateOrder]);
@@ -118,8 +140,13 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
       picker.kind === "assign"
         ? core.listAssignees(scope).then((names) => names.filter((n) => n.toLowerCase().startsWith(picker.query.toLowerCase())).map((name) => ({ key: name, name })))
         : picker.kind === "project"
-          ? core.listProjects(scope).then((projects) => rankProjects(projects, picker.query, intl.locale).map((p) => ({ key: `${p.vault}:${p.key}`, name: p.title })))
-          : core.search(scope, picker.query, ["notes"]).then((hits) => hits.map((hit) => ({ key: `${hit.vault}:${hit.path}`, name: hit.label })));
+          ? // Only active and paused projects are offered (R-3.6.60); a closed one's exact name still resolves.
+            core.listProjects(scope).then((projects) => rankProjects(pickableProjects(projects), picker.query, intl.locale).map((p) => ({ key: `${p.vault}:${p.key}`, name: p.title })))
+          : Promise.all([core.suggest(scope, picker.query, ["notes"]), core.listProjects(scope)]).then(([hits, projects]) => {
+              // `>` offers no closed project's note either (R-3.6.60).
+              const closed = new Set(projects.filter((p) => isClosed(shownStatus(p, projects))).map((p) => `${p.vault}:${p.path}`));
+              return hits.filter((hit) => !closed.has(`${hit.vault}:${hit.path}`)).map((hit) => ({ key: `${hit.vault}:${hit.path}`, name: hit.label }));
+            });
     load.then(
       (list) => {
         if (current) setSuggestions(list.slice(0, 8));
@@ -158,6 +185,7 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
     text,
     ignored,
     preview: text.trim() === "" ? null : preview,
+    current: () => (text.trim() === "" || answered.current.id !== request.current ? null : answered.current.preview),
     caret,
     grammar,
     dateOrder,
@@ -166,7 +194,7 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
     setCaret,
     pick,
     ignore: (span) => {
-      setIgnored((list) => [...list, span]);
+      setIgnored((list) => (list.some((s) => s.start === span.start && s.end === span.end) ? list : [...list, span]));
     },
     clear: () => {
       setText("");
@@ -177,14 +205,32 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
   };
 }
 
-/** The typed text with the chips' words highlighted, drawn behind the transparent input. */
-function Highlights({ text, preview, backdropRef }: { readonly text: string; readonly preview: CapturePreview | null; readonly backdropRef: React.RefObject<HTMLDivElement | null> }) {
+/** A highlighted phrase: the chip and its UTF-16 range in the text. */
+interface Marked {
+  readonly chip: CapturePreview["chips"][number];
+  readonly from: number;
+  readonly to: number;
+}
+
+/** The chips whose words are highlighted, in text order, none overlapping. */
+function markedChips(text: string, preview: CapturePreview | null): Marked[] {
   const map = new OffsetMap(text);
-  const parts: React.ReactNode[] = [];
+  const marked: Marked[] = [];
   let at = 0;
   for (const chip of [...(preview?.chips ?? [])].sort((a, b) => a.span.start - b.span.start)) {
     const { from, to } = map.range(chip.span);
     if (from < at || to <= from) continue;
+    marked.push({ chip, from, to });
+    at = to;
+  }
+  return marked;
+}
+
+/** The typed text with the chips' words highlighted, drawn behind the transparent input. */
+function Highlights({ text, marked, backdropRef }: { readonly text: string; readonly marked: readonly Marked[]; readonly backdropRef: React.RefObject<HTMLDivElement | null> }) {
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (const { chip, from, to } of marked) {
     parts.push(text.slice(at, from));
     parts.push(
       <mark key={from} className={`capture__mark capture__mark--${chip.field}`}>
@@ -200,6 +246,39 @@ function Highlights({ text, preview, backdropRef }: { readonly text: string; rea
     </div>
   );
 }
+
+/** The highlighted phrase drawn under the point (`clientX`, `clientY`), if any: the input lies
+ * over the highlights, so the click is hit-tested against the marks behind it (R-3.6.18). */
+function markUnder(backdrop: HTMLDivElement | null, marked: readonly Marked[], x: number, y: number): Marked | null {
+  const marks = backdrop?.querySelectorAll("mark") ?? [];
+  for (const [i, mark] of [...marks].entries()) {
+    for (const r of mark.getClientRects()) {
+      if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return marked[i] ?? null;
+    }
+  }
+  return null;
+}
+
+/** The highlighted phrase the caret is in or right after (only spaces between), for the key that
+ * keeps it as text (R-3.6.18). */
+function markBefore<T extends { readonly from: number; readonly to: number }>(text: string, marked: readonly T[], caret: number): T | null {
+  for (const m of [...marked].reverse()) {
+    if (m.from < caret && (caret <= m.to || text.slice(m.to, caret).trim() === "")) return m;
+    if (m.to < caret) return null;
+  }
+  return null;
+}
+
+/** Whether a key press is the one that keeps the phrase before the caret as text: Mod+Shift+Backspace
+ * (Cmd on macOS, Ctrl elsewhere). Plain, Mod and Alt+Backspace keep their own meanings: delete a
+ * character, a word or to the line's start. */
+function isKeepAsTextKey(event: { readonly key: string; readonly shiftKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean; readonly altKey: boolean }, platform: Platform): boolean {
+  const mod = platform === "mac" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return event.key === "Backspace" && event.shiftKey && mod && !event.altKey;
+}
+
+/** How far the pointer may move between press and release and still count as a click. */
+const CLICK_SLOP = 4;
 
 /** The input with its highlights, the picker under it, and the chips (R-3.6.18). */
 export function CaptureInput({
@@ -220,7 +299,10 @@ export function CaptureInput({
   const listId = useId();
   const backdrop = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const pressed = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const [overMark, setOverMark] = useState(false);
   const { text, preview, suggestions } = state;
+  const marked = markedChips(text, preview);
   // Focus moves into a field the user just opened to type into.
   useEffect(() => {
     if (autoFocus) input.current?.focus();
@@ -229,7 +311,34 @@ export function CaptureInput({
   const showSuggestions = picker !== null && suggestions.length > 0;
   const map = new OffsetMap(text);
   const chips = preview?.chips ?? [];
+  const platform = useKeyboardPlatform();
   const project = preview?.project ?? null;
+  // R-3.6.60: a `#Name` naming an existing closed project still resolves to it; its chip says so.
+  const core = useCore();
+  const { revision } = useAppState();
+  const projectKey = project?.exists === true ? project.key : null;
+  const vaultId = state.vault?.id;
+  const [closedStatus, setClosedStatus] = useState<{ readonly key: string; readonly status: ProjectStatus } | null>(null);
+  useEffect(() => {
+    if (projectKey === null || vaultId === undefined) return;
+    let current = true;
+    core.listProjects({ kind: "vault", vault: vaultId }).then(
+      (projects) => {
+        const named = projects.find((p) => p.key === projectKey);
+        const status = named === undefined ? null : shownStatus(named, projects);
+        if (current) setClosedStatus(status !== null && isClosed(status) ? { key: projectKey, status } : null);
+      },
+      () => {
+        // The chip then shows the name alone; the save resolves it all the same.
+        if (current) setClosedStatus(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [core, projectKey, vaultId, revision]);
+  const statusWord = useProjectStatusWord();
+  const namedStatus = closedStatus !== null && closedStatus.key === projectKey ? statusWord(closedStatus.status) : null;
   const pickerLabel: MessageKey = picker?.kind === "assign" ? "capture.pickAssignee" : picker?.kind === "project" ? "capture.pickProject" : "capture.pickTarget";
   return (
     <>
@@ -237,11 +346,13 @@ export function CaptureInput({
         {label}
       </label>
       <div className="capture__field">
-        <Highlights text={text} preview={preview} backdropRef={backdrop} />
+        <Highlights text={text} marked={marked} backdropRef={backdrop} />
         <input
           id={inputId}
           ref={input}
-          className="capture__input"
+          className={`capture__input${overMark ? " capture__input--over-mark" : ""}`}
+          // Over a highlighted phrase: a click keeps it as text (R-3.6.18).
+          title={overMark ? t("capture.keepAsText") : undefined}
           type="text"
           autoComplete="off"
           role="combobox"
@@ -260,7 +371,39 @@ export function CaptureInput({
           onScroll={(event) => {
             if (backdrop.current !== null) backdrop.current.scrollLeft = event.currentTarget.scrollLeft;
           }}
-          onKeyDown={onKeyDown}
+          onMouseMove={(event) => {
+            setOverMark(markUnder(backdrop.current, marked, event.clientX, event.clientY) !== null);
+          }}
+          onMouseLeave={() => {
+            setOverMark(false);
+          }}
+          onMouseDown={(event) => {
+            pressed.current = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+          }}
+          onMouseUp={(event) => {
+            // A click (no drag, nothing selected) on a highlighted phrase keeps it as text, as its
+            // chip does; the browser has put the caret where the click was. A drag selects as usual.
+            const from = pressed.current;
+            pressed.current = null;
+            const field = event.currentTarget;
+            if (from === null || Math.abs(event.clientX - from.x) > CLICK_SLOP || Math.abs(event.clientY - from.y) > CLICK_SLOP) return;
+            if (field.selectionStart !== field.selectionEnd) return;
+            const hit = markUnder(backdrop.current, marked, event.clientX, event.clientY);
+            if (hit === null) return;
+            state.ignore(hit.chip.span);
+            setOverMark(false);
+          }}
+          onKeyDown={(event) => {
+            if (isKeepAsTextKey(event, platform)) {
+              const hit = markBefore(text, marked, event.currentTarget.selectionStart ?? text.length);
+              if (hit !== null && event.currentTarget.selectionStart === event.currentTarget.selectionEnd) {
+                event.preventDefault();
+                state.ignore(hit.chip.span);
+                return;
+              }
+            }
+            onKeyDown?.(event);
+          }}
         />
       </div>
       <ul id={listId} role="listbox" aria-label={t(pickerLabel)} className="picker" hidden={!showSuggestions}>
@@ -289,7 +432,8 @@ export function CaptureInput({
         <div className="capture__chips" role="group" aria-label={t("capture.chips")}>
           {chips.map((chip) => {
             const { from, to } = map.range(chip.span);
-            const words = text.slice(from, to);
+            // A closed project's chip names its status: "#Plan a birthday · Archived" (R-3.6.60).
+            const words = `${text.slice(from, to)}${chip.field === "project" && namedStatus !== null ? `${GLYPHS.separator}${namedStatus}` : ""}`;
             // An unknown `#Name` is a new project, made when the task is saved (§Q7).
             const isNew = chip.field === "project" && project !== null && !project.exists;
             const field = isNew ? t("capture.field.newProject") : t(FIELD_LABELS[chip.field]);

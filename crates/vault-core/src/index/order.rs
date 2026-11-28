@@ -29,6 +29,35 @@ pub(crate) enum GroupOrder<'a> {
     /// `group: project`: by the project's folded title ([`OrderKeys::project_title`]), then
     /// its key; no project last.
     Project(Option<&'a str>),
+    /// `group: status`: by [`StatusRank`] (R-3.2.25).
+    Status(StatusRank),
+}
+
+/// Where a status group goes (R-3.2.25): no status (open) `(0, 0, "")`, a status of the
+/// vault `(1, its place in config, "")`, a name the vault does not define `(2, 0, folded name)`,
+/// done `(3, 0, "")`, cancelled `(4, 0, "")`.
+pub(crate) type StatusRank = (u8, usize, String);
+
+/// The [`StatusRank`] of a task with checkbox `status` showing `name` (R-3.1.65), in a vault
+/// whose statuses are `statuses`.
+pub(crate) fn status_rank(
+    status: crate::model::TaskStatus,
+    name: Option<&str>,
+    statuses: &[String],
+) -> StatusRank {
+    use crate::model::TaskStatus;
+    match (status, name) {
+        (TaskStatus::Done, _) => (3, 0, String::new()),
+        (TaskStatus::Cancelled, _) => (4, 0, String::new()),
+        (TaskStatus::Open, None) => (0, 0, String::new()),
+        (TaskStatus::Open, Some(n)) => statuses
+            .iter()
+            .position(|s| crate::model::fold::eq_folded(s, n))
+            .map_or_else(
+                || (2, 0, crate::model::fold::fold(n)),
+                |i| (1, i, String::new()),
+            ),
+    }
 }
 
 /// When a task was completed, in the viewer's zone (R-3.1.62): the local date and, where the
@@ -45,7 +74,7 @@ pub(crate) struct OrderKeys<'a> {
     pub done: Option<Date>,
     /// `@done`, else `@cancelled`: when the task was completed.
     pub completed: Option<CompletedAt>,
-    pub priority: Option<u8>,
+    pub priority: Option<crate::model::Priority>,
     /// The folded title (may be left empty when the list does not sort by title).
     pub title: String,
     pub path: &'a VaultPath,
@@ -69,6 +98,7 @@ fn compare_groups(a: &OrderKeys<'_>, b: &OrderKeys<'_>) -> Ordering {
                 .then_with(|| none_last(*x, *y))
         }
         (Some(GroupOrder::Due(x)), Some(GroupOrder::Due(y))) => none_last(*x, *y),
+        (Some(GroupOrder::Status(x)), Some(GroupOrder::Status(y))) => x.cmp(y),
         (Some(GroupOrder::Done(x)), Some(GroupOrder::Done(y))) => newest_first(*x, *y),
         _ => Ordering::Equal,
     }

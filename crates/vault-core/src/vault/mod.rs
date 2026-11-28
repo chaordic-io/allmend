@@ -10,6 +10,7 @@ mod case_rename;
 mod config;
 mod env;
 mod fs;
+mod guide;
 mod hash;
 mod templates;
 mod undo;
@@ -18,22 +19,28 @@ mod watch;
 
 pub use case_rename::{CASE_RENAME_RECORD, FolderCaseRename};
 pub use config::{
-    CONFIG_PATH, ConfigError, DEFAULT_DAILY_NOTE, DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_PROJECTS,
-    DEFAULT_TIMEZONE, KNOWN_KEYS, VaultConfig, weekday_name,
+    CONFIG_PATH, ConfigError, DEFAULT_DAILY_NOTE, DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_STATUSES,
+    DEFAULT_TIMEZONE, KNOWN_KEYS, VaultConfig, checked_statuses, default_statuses, weekday_name,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use env::SystemClock;
 pub use env::{Clock, ManualClock, OsIdGen};
 #[cfg(not(target_arch = "wasm32"))]
 pub use fs::NativeFs;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use fs::real_folder;
 #[cfg(test)]
 pub(crate) use fs::testing::{FoldingFs, TestFs};
 pub use fs::{
     Fs, FsError, LOCAL_DIR, Listing, MemoryFs, SkipReason, SkippedPath, Stamp, SwapOutcome,
     TEMP_MARKER, is_local, is_temp_name, is_unlisted,
 };
+pub use guide::{
+    AGENTS_MD, GUIDE_BODY, GUIDE_END, GUIDE_ESSENTIALS, GUIDE_REFERENCE, GUIDE_RULES, GUIDE_START,
+    GUIDE_VERSION, GuideBlock, guide_block, refreshed_agents_md,
+};
 pub use hash::{ContentHash, HashParseError};
-pub use templates::{AGENTS_MD, BY_PROJECT_MD, INBOX_MD, TODAY_MD, UPCOMING_MD};
+pub use templates::{BY_PROJECT_MD, INBOX_MD, TODAY_MD, UPCOMING_MD};
 pub use undo::{UndoMerge, UndoOutcome};
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
 pub use watch::{WatchEvent, WatchOptions, Watcher};
@@ -231,6 +238,9 @@ struct Inner {
     /// Why putting back what a stopped case-only rename left at the open failed
     /// ([`Vault::case_rename_error`]).
     case_rename_error: std::sync::OnceLock<VaultError>,
+    /// Why refreshing the managed block of `AGENTS.md` at the open failed
+    /// ([`Vault::guide_error`]).
+    guide_error: std::sync::OnceLock<VaultError>,
 }
 
 /// An open vault. Cheap to clone; clones share the storage, history and environment.
@@ -270,17 +280,26 @@ impl Vault {
     /// views. Files that already exist are left as they are; each new file is a change by
     /// `actor` in history.
     ///
+    /// The config always gets `statuses` written (R-3.1.65): the names in `config.statuses`,
+    /// which the caller gives in its user's language (the app's catalogue defaults), else
+    /// [`DEFAULT_STATUSES`] (the CLI's English).
+    ///
     /// # Errors
-    /// [`VaultError::AlreadyInitialised`] if the config exists; storage errors.
+    /// [`VaultError::AlreadyInitialised`] if the config exists; [`VaultError::Config`] for
+    /// status names a config could not hold; storage errors.
     pub fn init(
         fs: Arc<dyn Fs>,
-        config: VaultConfig,
+        mut config: VaultConfig,
         actor: &Actor,
         env: VaultEnv,
     ) -> Result<Self, VaultError> {
         if fs.read(&config_path())?.is_some() {
             return Err(VaultError::AlreadyInitialised);
         }
+        config.statuses = Some(match &config.statuses {
+            Some(names) => checked_statuses(names)?,
+            None => default_statuses(),
+        });
         let vault = Self::from_parts(fs, config, env);
         let config_text = vault.inner.config.to_toml();
         let mut files: Vec<(VaultPath, &str)> = vec![
@@ -314,7 +333,55 @@ impl Vault {
         if let Err(e) = vault.compact_history_if_due() {
             let _ = vault.inner.compaction_error.set(e);
         }
+        // A newer version refreshes the managed block of `AGENTS.md` (R-3.3.72). A failure
+        // never stops the open either; the next open tries again.
+        if let Err(e) = vault.refresh_agents_guide() {
+            let _ = vault.inner.guide_error.set(e);
+        }
         Ok(vault)
+    }
+
+    /// Replaces the managed block of the root `AGENTS.md` with this version's, as the actor
+    /// `system`, when the file has one of an older version (R-3.3.72,
+    /// [`refreshed_agents_md`]); `None` when nothing was written. A file that changed meanwhile
+    /// is left for the next open. On a synced vault whose member, as the server last reported
+    /// it, can't write (a viewer), nothing is written: the server would refuse the change, so
+    /// the refresh is left to an owner's or editor's device. No stored role (a local vault, one
+    /// never synced, or a sync state that can't be read) refreshes as on a local vault.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn refresh_agents_guide(&self) -> Result<Option<ChangeRecord>, VaultError> {
+        let role = crate::sync::SyncState::load(self.inner.fs.as_ref())
+            .ok()
+            .and_then(|state| state.role);
+        if role.is_some_and(|role| !role.can_write()) {
+            return Ok(None);
+        }
+        let path = VaultPath::new("AGENTS.md")?;
+        let Some(bytes) = self.inner.fs.read(&path)? else {
+            return Ok(None);
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            return Ok(None);
+        };
+        let Some(new) = refreshed_agents_md(text) else {
+            return Ok(None);
+        };
+        let outcome = self.write(
+            &path,
+            Some(&ContentHash::of(&bytes)),
+            &NewContent::Text(new),
+            &Actor::System,
+        )?;
+        Ok(outcome.change().cloned())
+    }
+
+    /// Why refreshing the managed block of `AGENTS.md` failed at the open, if it did
+    /// (R-3.3.72). The vault opened anyway; the caller reports it as a warning.
+    #[must_use]
+    pub fn guide_error(&self) -> Option<&VaultError> {
+        self.inner.guide_error.get()
     }
 
     /// [`Vault::open`] without the history compaction it runs when due: for a caller that
@@ -367,7 +434,14 @@ impl Vault {
                 "case-only rename recovery failed; files keep temporary names until the next open: {e}"
             )
         });
-        compaction.into_iter().chain(case_rename).collect()
+        let guide = self.guide_error().map(|e| {
+            format!("refreshing the guide in AGENTS.md failed, it was left as it was: {e}")
+        });
+        compaction
+            .into_iter()
+            .chain(case_rename)
+            .chain(guide)
+            .collect()
     }
 
     /// Compacts history if it is due ([`History::compact_if_due`] with the default retention,
@@ -393,6 +467,7 @@ impl Vault {
                 id_gen: Mutex::new(env.id_gen),
                 compaction_error: std::sync::OnceLock::new(),
                 case_rename_error: std::sync::OnceLock::new(),
+                guide_error: std::sync::OnceLock::new(),
             }),
         }
     }

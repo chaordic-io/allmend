@@ -40,6 +40,7 @@ max_blob_bytes = 33554432     # 32 MiB per file
 
 [gc]
 retention_days = 30           # every change of the last 30 days keeps its blobs (history)
+deleted_vault_days = 30       # a deleted vault is purged 30 days later; its account owner can restore it until then
 
 # [telemetry]
 # otlp_endpoint = "http://otel-collector:4318"

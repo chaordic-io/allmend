@@ -11,6 +11,7 @@ use vault_core::lint::{self, Severity};
 use vault_core::ops::NoteSet;
 use vault_core::ops::OpError;
 use vault_core::paths::VaultPath;
+use vault_core::project::ProjectStatus;
 use vault_core::session::api::Op;
 use vault_core::session::{ApiError, MAX_ATTACHMENT_BYTES, Session};
 use vault_core::vault::{NativeFs, UndoOutcome, Vault, VaultConfig, VaultEnv, VaultError};
@@ -95,11 +96,49 @@ fn open_vault(given: Option<&Path>) -> Result<Vault, Failure> {
 
 /// The vault for a command: its times read and given in the system's zone (R-3.1.62).
 fn open(given: Option<&Path>) -> Result<VaultService, Failure> {
+    Ok(VaultService::from_session(
+        session(given)?.with_zone(jiff::tz::TimeZone::system()),
+    ))
+}
+
+/// The vault's session with what every command shares: the search index stems in the
+/// system's language (R-3.2.29).
+fn session(given: Option<&Path>) -> Result<Session, Failure> {
     let vault = open_vault(given)?;
     let name = vault.config().name.clone();
-    Ok(VaultService::from_session(
-        Session::from_vault(&name, vault).with_zone(jiff::tz::TimeZone::system()),
-    ))
+    Ok(Session::from_vault(&name, vault).with_search_locale(&system_locale()))
+}
+
+/// The system's language for the search index's stemmer (R-3.2.29): `LC_ALL`, `LC_MESSAGES`
+/// or `LANG` (`de_CH.UTF-8`), the first set and not `C` or `POSIX`; else the core's default.
+pub(crate) fn system_locale() -> String {
+    locale_from(|k| std::env::var(k).ok())
+}
+
+fn locale_from(var: impl Fn(&str) -> Option<String>) -> String {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(var)
+        .find(|v| !v.is_empty() && v != "C" && v != "POSIX" && !v.starts_with("C."))
+        .unwrap_or_else(|| vault_core::session::SEARCH_DEFAULT_LOCALE.to_owned())
+}
+
+/// `mimirbase index status|rebuild` (R-3.3.76).
+fn index(
+    given: Option<&Path>,
+    command: &crate::cli::IndexCommand,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let session = session(given)?;
+    let status = match command {
+        crate::cli::IndexCommand::Status => session.search_index_status(None),
+        crate::cli::IndexCommand::Rebuild => session.rebuild_search_index(None),
+    }
+    .map_err(|e| fail(1, e.message))?;
+    let value = serde_json::to_value(&status).unwrap_or_default();
+    print(out, json, &value, output::index_status)?;
+    Ok(0)
 }
 
 /// Reports a history compaction or a case-rename recovery that failed while the vault opened,
@@ -126,6 +165,32 @@ pub(crate) fn print(
         write!(out, "{}", text(value))?;
     }
     Ok(())
+}
+
+/// `mimirbase help [topic…]`: the full guide for `agents` (R-3.3.73), else the help of the
+/// command named (all commands when none is). Needs no vault.
+fn help(topic: &[String], out: &mut dyn Write) -> Result<u8, Failure> {
+    if topic == ["agents"] {
+        write!(out, "{}", vault_mcp::full_guide())?;
+        return Ok(0);
+    }
+    let mut cmd = <Args as clap::CommandFactory>::command();
+    // Built first, so each subcommand carries its full name (`mimirbase project new`) and the
+    // global options, as `<command> --help` shows them.
+    cmd.build();
+    for word in topic {
+        cmd = cmd.find_subcommand(word).cloned().ok_or_else(|| {
+            fail(
+                2,
+                format!(
+                    "no help for `{}`; try `mimirbase help agents` or `mimirbase --help`",
+                    topic.join(" ")
+                ),
+            )
+        })?;
+    }
+    write!(out, "{}", cmd.render_long_help())?;
+    Ok(0)
 }
 
 /// Runs a command and returns its exit code.
@@ -168,34 +233,30 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             due,
             start,
             p,
+            status,
             project,
             set,
             unset,
         } => {
-            let fields = fields(
-                [
-                    ("due", due),
-                    ("start", start),
-                    ("p", p),
-                    ("project", project),
-                ],
-                set,
-                unset,
-            );
-            if fields.is_empty() && title.is_none() {
-                return Err(fail(2, NOTHING_TO_EDIT));
-            }
+            let named = [
+                ("due", due),
+                ("start", start),
+                ("p", p),
+                ("status", status),
+                ("project", project),
+            ];
             tool(
                 "update_task",
-                json!({ "id": id, "title": title, "fields": fields }),
+                edit_args(&id, title.as_deref(), named, set, unset)?,
                 output::updated,
             )
         }
-        Command::Search { text, kind } => tool(
+        Command::Search { text, kind, limit } => tool(
             "search",
-            json!({ "query": text.join(" "), "kind": kind }),
+            json!({ "query": text.join(" "), "kind": kind, "limit": limit }),
             output::hits,
         ),
+        Command::Index { command } => index(given, &command, json, out),
         Command::Lint { fix } => lint_cmd(given, fix, json, out),
         Command::Attach {
             file,
@@ -209,9 +270,8 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             output::attachments,
         ),
         Command::Mcp { read_only } => mcp(given, read_only),
-        Command::Project {
-            command: ProjectCommand::New { title, key },
-        } => project_new(given, &title, key.as_deref(), json, out),
+        Command::Help { topic } => help(&topic, out),
+        Command::Project { command } => project(given, command, json, out),
         Command::Note {
             command: NoteCommand::New { title, folder },
         } => {
@@ -242,7 +302,7 @@ const NOTHING_TO_EDIT: &str =
 /// `mimirbase mcp` (R-3.3.40): the MCP server on stdio.
 fn mcp(given: Option<&Path>, read_only: bool) -> Result<u8, Failure> {
     // An agent's times are read in the vault's timezone, as on the server (R-3.1.62).
-    let s = VaultService::new(open_vault(given)?);
+    let s = VaultService::from_session(session(given)?);
     let runtime = tokio::runtime::Runtime::new()?;
     runtime
         .block_on(vault_mcp::serve_stdio(McpServer::new(s, read_only)))
@@ -250,10 +310,25 @@ fn mcp(given: Option<&Path>, read_only: bool) -> Result<u8, Failure> {
     Ok(0)
 }
 
+/// `update_task`'s arguments for `edit` (R-3.3.57), or exit code 2 when it changes nothing.
+fn edit_args(
+    id: &str,
+    title: Option<&str>,
+    named: [(&str, Option<String>); 5],
+    set: Vec<String>,
+    unset: Vec<String>,
+) -> Result<Value, Failure> {
+    let fields = fields(named, set, unset);
+    if fields.is_empty() && title.is_none() {
+        return Err(fail(2, NOTHING_TO_EDIT));
+    }
+    Ok(json!({ "id": id, "title": title, "fields": fields }))
+}
+
 /// The `fields` of `update_task` from `edit`'s options (R-3.3.57): named options and
 /// `--set key=value` set, `--set key` sets a flag, `--unset key` removes.
 fn fields(
-    named: [(&str, Option<String>); 4],
+    named: [(&str, Option<String>); 5],
     set: Vec<String>,
     unset: Vec<String>,
 ) -> serde_json::Map<String, Value> {
@@ -300,7 +375,10 @@ fn init(
             format!("`{timezone}` is not a known IANA timezone"),
         ));
     }
-    let config = VaultConfig::new(name.clone(), timezone);
+    // The CLI has no catalogues: a new vault's statuses are the English defaults (R-3.1.65,
+    // assumed 2026-11-28).
+    let mut config = VaultConfig::new(name.clone(), timezone);
+    config.statuses = Some(vault_core::vault::default_statuses());
     Vault::init(Arc::new(NativeFs::new(&root)), config, &Actor::Cli, env()?).map_err(
         |e| match e {
             VaultError::AlreadyInitialised => fail(1, e.to_string()),
@@ -378,12 +456,13 @@ fn lint_cmd(
         .collect();
     files.extend(listing.skipped.iter().map(|k| k.path.clone()));
     let notes: Vec<ParsedNote> = session.notes().cloned().collect();
-    let set = NoteSet::configured(
-        &notes,
-        session.config().inbox.clone(),
-        &session.config().projects,
+    let set = NoteSet::new(&notes, session.config().inbox.clone());
+    let diagnostics = lint::lint_vault(
+        &set,
+        &files,
+        &session.config().attachments,
+        &session.config().statuses(),
     );
-    let diagnostics = lint::lint_vault(&set, &files, &session.config().attachments);
     let problems = diagnostics
         .iter()
         .filter(|d| d.severity != Severity::Info)
@@ -445,21 +524,92 @@ fn attach(
     Ok(0)
 }
 
-/// `mimirbase project new` (R-3.3.58): vault-core plans the project folder and its `index.md`
-/// (path, key, text) and creates it.
+/// `mimirbase project new|mark|unmark` (R-3.3.58, R-3.10.22).
+fn project(
+    given: Option<&Path>,
+    command: ProjectCommand,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    match command {
+        ProjectCommand::New { title, key, folder } => {
+            project_new(given, &title, key.as_deref(), &folder, json, out)
+        }
+        ProjectCommand::Mark { folder } => project_mark(given, folder, true, json, out),
+        ProjectCommand::Unmark { folder } => project_mark(given, folder, false, json, out),
+        ProjectCommand::Status {
+            project,
+            status,
+            complete_open,
+        } => project_status(given, &project, &status, complete_open, json, out),
+    }
+}
+
+/// `mimirbase project status <project> <status> [--complete-open]` (R-3.1.67, R-3.3.58): the
+/// project by key, folder, title or folder name; the session writes its `status:` as the actor
+/// `cli`, completing its open tasks first with `--complete-open`. It asks nothing.
+fn project_status(
+    given: Option<&Path>,
+    project: &str,
+    status: &str,
+    complete_open: bool,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let value: ProjectStatus = status.parse().map_err(|()| {
+        fail(
+            1,
+            format!("`{status}` is not a project status: use active, paused, done or archived"),
+        )
+    })?;
+    let s = open(given)?;
+    let mut session = s.session();
+    let found = session
+        .find_project(project)
+        .ok_or_else(|| fail(1, format!("no project is called `{project}`")))?;
+    let op = Op::SetProjectStatus {
+        folder: found.folder.clone(),
+        status: value,
+        complete_open,
+    };
+    let r = session
+        .apply_ops(std::slice::from_ref(&op), &Actor::Cli)
+        .map_err(ToolError::from)?;
+    let changes: Vec<String> = r.changes.iter().map(ToString::to_string).collect();
+    let v = json!({
+        "project": found.key,
+        "folder": found.folder,
+        "status": value.as_str(),
+        "changes": changes,
+    });
+    print(out, json, &v, |v| {
+        format!(
+            "{} is {}\n",
+            v["project"].as_str().unwrap_or(""),
+            v["status"].as_str().unwrap_or("")
+        )
+    })?;
+    Ok(0)
+}
+
+/// `mimirbase project new` (R-3.3.58): vault-core plans the project folder in `folder` (`""`:
+/// the vault's root) and its `index.md` (path, key, text) and creates it.
 fn project_new(
     given: Option<&Path>,
     title: &str,
     key: Option<&str>,
+    folder: &str,
     json: bool,
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
     let s = open(given)?;
     let mut session = s.session();
+    let folder = session
+        .project_folder(folder)
+        .map_err(|e| fail(1, e.message))?;
     let plan = {
-        let folder = session.config().projects.clone();
-        let set = NoteSet::configured(session.notes(), session.config().inbox.clone(), &folder);
-        vault_core::ops::plan_project(&set, title, key).map_err(|e| match e {
+        let set = NoteSet::from_refs(session.notes(), session.config().inbox.clone());
+        vault_core::ops::plan_project(&set, title, key, folder.as_ref()).map_err(|e| match e {
             OpError::Exists(path) => fail(1, format!("a project at `{path}` already exists")),
             OpError::InvalidHeading(_) => fail(1, "the title must be one non-empty line"),
             e => fail(1, e.to_string()),
@@ -480,14 +630,60 @@ fn project_new(
     Ok(0)
 }
 
+/// Applies one op to the vault as the actor `cli`.
+fn apply_one(
+    given: Option<&Path>,
+    op: &Op,
+) -> Result<vault_core::session::api::ApplyResult, Failure> {
+    let s = open(given)?;
+    let mut session = s.session();
+    Ok(session
+        .apply_ops(std::slice::from_ref(op), &Actor::Cli)
+        .map_err(ToolError::from)?)
+}
+
+/// `mimirbase project mark` and `mimirbase project unmark` (R-3.10.22): the session marks
+/// (`marked`) or unmarks the folder as the actor `cli`, in one change `mimirbase undo` takes. The
+/// output names the folder as the vault path it resolved to (`/Areas/Health/`: `Areas/Health`).
+fn project_mark(
+    given: Option<&Path>,
+    folder: String,
+    marked: bool,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let s = open(given)?;
+    let mut session = s.session();
+    let resolved = session
+        .project_folder(&folder)
+        .map_err(ToolError::from)?
+        .map(|p| p.as_str().to_owned());
+    let op = if marked {
+        Op::MarkProject { folder }
+    } else {
+        Op::UnmarkProject { folder }
+    };
+    let r = session
+        .apply_ops(std::slice::from_ref(&op), &Actor::Cli)
+        .map_err(ToolError::from)?;
+    let change = r.change.as_ref().map(ToString::to_string);
+    let v =
+        json!({ "folder": resolved, "project": marked, "created": r.created, "change": change });
+    print(out, json, &v, |v| {
+        let folder = v["folder"].as_str().unwrap_or("");
+        if marked {
+            format!("Marked {folder} as a project\n")
+        } else {
+            format!("{folder} is no longer a project\n")
+        }
+    })?;
+    Ok(0)
+}
+
 /// `mimirbase note new` and `mimirbase folder new` (R-3.3.69, R-3.3.70): the session creates the note
 /// as the actor `cli`.
 fn create(given: Option<&Path>, op: &Op, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
-    let s = open(given)?;
-    let mut session = s.session();
-    let r = session
-        .apply_ops(std::slice::from_ref(op), &Actor::Cli)
-        .map_err(ToolError::from)?;
+    let r = apply_one(given, op)?;
     let change = r.change.as_ref().map(ToString::to_string);
     let v = json!({ "path": r.created, "change": change });
     print(out, json, &v, |v| {
@@ -594,6 +790,47 @@ fn compact_history(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Res
 mod tests {
     use super::*;
 
+    /// `locale_from` over a fixed environment.
+    fn locale_in(env: &[(&str, &str)]) -> String {
+        locale_from(|k| {
+            env.iter()
+                .find(|(name, _)| *name == k)
+                .map(|(_, v)| (*v).to_owned())
+        })
+    }
+
+    #[test]
+    fn r_3_2_29_the_system_locale_is_the_first_real_one_set() {
+        // R-3.2.29: `LC_ALL`, then `LC_MESSAGES`, then `LANG`; empty, `C`, `C.*` and `POSIX`
+        // are skipped; nothing set gives the core's default.
+        assert_eq!(
+            locale_in(&[("LC_ALL", "fr_FR.UTF-8"), ("LANG", "de_DE.UTF-8")]),
+            "fr_FR.UTF-8"
+        );
+        assert_eq!(
+            locale_in(&[("LC_MESSAGES", "it_IT.UTF-8"), ("LANG", "de_DE.UTF-8")]),
+            "it_IT.UTF-8"
+        );
+        assert_eq!(
+            locale_in(&[
+                ("LC_ALL", ""),
+                ("LC_MESSAGES", "C.UTF-8"),
+                ("LANG", "sv_SE.UTF-8")
+            ]),
+            "sv_SE.UTF-8"
+        );
+        assert_eq!(
+            locale_in(&[("LC_ALL", "C"), ("LANG", "nb_NO.UTF-8")]),
+            "nb_NO.UTF-8"
+        );
+        assert_eq!(
+            locale_in(&[("LANG", "POSIX")]),
+            vault_core::session::SEARCH_DEFAULT_LOCALE
+        );
+        assert_eq!(locale_in(&[]), vault_core::session::SEARCH_DEFAULT_LOCALE);
+        assert_eq!(vault_core::session::SEARCH_DEFAULT_LOCALE, "en-US");
+    }
+
     #[test]
     fn r_3_3_53_session_errors_exit_with_their_codes() {
         // R-3.3.53: `lint --fix` moving a project maps its errors as every other write does.
@@ -609,6 +846,7 @@ mod tests {
             ("p", None),
             ("start", None),
             ("every", None),
+            ("status", None),
         ];
         let f = fields(
             named,

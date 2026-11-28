@@ -143,6 +143,9 @@ pub enum Action {
     /// Join the vault through an invite. Only [`authorize_accept`] grants it; [`decide`] never
     /// does.
     AcceptInvite,
+    /// Restore the vault after its deletion (R-3.8.12). Only [`authorize_restore`] grants it;
+    /// [`decide`] never does, since a deleted vault has no members to decide on.
+    Restore,
 }
 
 /// Why an action is refused.
@@ -218,8 +221,9 @@ fn decide_member(user: &UserId, role: Role, action: &Action) -> Decision {
         A::ViewAgentToken { created_by } | A::RevokeAgentToken { created_by } => {
             allow_if(owner || (writer && created_by == user))
         }
-        // Members cannot join again; outsiders join only through `authorize_accept`.
-        A::AcceptInvite => Decision::Deny(Denied::Forbidden),
+        // Members cannot join again; outsiders join only through `authorize_accept`. A vault
+        // is restored only through `authorize_restore`.
+        A::AcceptInvite | A::Restore => Decision::Deny(Denied::Forbidden),
     }
 }
 
@@ -308,6 +312,44 @@ pub fn authorize(subject: &Subject, vault_id: &VaultId, action: Action) -> Resul
         }
         Decision::Deny(reason) => Err(reason),
     }
+}
+
+/// The facts about a deleted vault that decide whether a user may restore it (R-3.8.12).
+#[derive(Debug, Clone)]
+pub struct DeletedVaultFacts<'a> {
+    /// The vault.
+    pub vault_id: &'a VaultId,
+    /// The user whose account the vault belongs to (R-3.8.15).
+    pub account_owner: &'a UserId,
+    /// When it was deleted (unix seconds).
+    pub deleted_at: i64,
+    /// Whether the purge of its data has begun.
+    pub purge_started: bool,
+}
+
+/// Decides whether a signed-in user may restore a deleted vault: only its account owner, and
+/// only before its purge, `keep_secs` after the deletion (R-3.8.12). Anyone else, and a vault
+/// past that, is answered "not found", as for a vault that does not exist (R-2.7).
+///
+/// # Errors
+/// [`Denied::NotFound`] when the vault may not be restored.
+pub fn authorize_restore(
+    vault: &DeletedVaultFacts<'_>,
+    user: &UserId,
+    now: i64,
+    keep_secs: i64,
+) -> Result<Grant, Denied> {
+    if vault.account_owner != user
+        || vault.purge_started
+        || now >= vault.deleted_at.saturating_add(keep_secs)
+    {
+        return Err(Denied::NotFound);
+    }
+    Ok(Grant {
+        vault_id: vault.vault_id.clone(),
+        action: Action::Restore,
+        user: Some(user.clone()),
+    })
 }
 
 /// The facts about an invite that decide whether a user may accept it (R-3.8.8).
@@ -443,6 +485,8 @@ mod tests {
             (A::Export, [ALLOW, ALLOW, FORBID, FORBID, FORBID]),
             // R-3.8.8 Joining goes through an invite only
             (A::AcceptInvite, [FORBID, FORBID, FORBID, FORBID, FORBID]),
+            // R-3.8.12 Restoring a deleted vault goes through `authorize_restore` only
+            (A::Restore, [FORBID, FORBID, FORBID, FORBID, FORBID]),
         ]
     }
 
@@ -469,6 +513,7 @@ mod tests {
             A::Rename,
             A::Delete,
             A::AcceptInvite,
+            A::Restore,
         ];
         // Exhaustiveness: this match stops compiling when a variant is added.
         for a in &all {
@@ -487,7 +532,8 @@ mod tests {
                 | A::RevokeAgentToken { .. }
                 | A::Rename
                 | A::Delete
-                | A::AcceptInvite => {}
+                | A::AcceptInvite
+                | A::Restore => {}
             }
         }
         all
@@ -585,6 +631,47 @@ mod tests {
         assert_eq!(Role::parse("admin"), None);
         assert_eq!(AgentRole::parse("owner"), None);
         assert!(Role::Owner > Role::Editor && Role::Editor > Role::Viewer);
+    }
+
+    // R-3.8.12
+    #[test]
+    fn only_the_account_owner_restores_and_only_before_the_purge() {
+        let vault = VaultId::random();
+        let owner = UserId::random();
+        let other = UserId::random();
+        let day = 24 * 60 * 60;
+        let facts = DeletedVaultFacts {
+            vault_id: &vault,
+            account_owner: &owner,
+            deleted_at: 1_000,
+            purge_started: false,
+        };
+        let grant = authorize_restore(&facts, &owner, 1_000 + 30 * day - 1, 30 * day).unwrap();
+        assert_eq!(grant.vault_id(), &vault);
+        assert!(grant.permits(&Action::Restore));
+        assert_eq!(grant.user(), Some(&owner));
+        // Not by anyone else, not at or after the purge's time, not once the purge began.
+        assert_eq!(
+            authorize_restore(&facts, &other, 1_001, 30 * day).err(),
+            Some(Denied::NotFound)
+        );
+        assert_eq!(
+            authorize_restore(&facts, &owner, 1_000 + 30 * day, 30 * day).err(),
+            Some(Denied::NotFound)
+        );
+        let purging = DeletedVaultFacts {
+            purge_started: true,
+            ..facts.clone()
+        };
+        assert_eq!(
+            authorize_restore(&purging, &owner, 1_001, 30 * day).err(),
+            Some(Denied::NotFound)
+        );
+        // A grant decided for a member never restores.
+        assert_eq!(
+            authorize(&user(&owner, Some(Role::Owner)), &vault, Action::Restore).err(),
+            Some(Denied::Forbidden)
+        );
     }
 
     // R-3.8.8

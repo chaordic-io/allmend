@@ -21,7 +21,7 @@ use jiff::Span;
 use jiff::civil::{Date, DateTime, Time, Weekday};
 
 use crate::format::parse_task_line;
-use crate::model::DateValue;
+use crate::model::{DateValue, Priority};
 use crate::ops::NewTask;
 use crate::recurrence::{Repeat, Rule, Unit};
 pub use grammar::{DateOrder, Grammar};
@@ -109,7 +109,7 @@ pub struct Capture {
     pub remind: Vec<String>,
     /// `@every` rule.
     pub every: Option<String>,
-    /// `@p` value, `1` to `4`.
+    /// `@p` value: `high`, `medium` or `low` (R-3.7.6).
     pub p: Option<String>,
     /// `@assign` handles, in input order, without the `@`.
     pub assign: Vec<String>,
@@ -740,10 +740,16 @@ impl Parser<'_> {
         Some((i + 1, date, None))
     }
 
-    /// `28 nov`, `28th november 2026`.
+    /// `28 nov`, `28th november 2026`, `28th of november`.
     fn day_month(&self, i: usize) -> Option<DateMatch> {
         let day = self.day_number(self.word(i)?)?;
-        let j = self.cont(i)?;
+        let mut j = self.cont(i)?;
+        if self
+            .word(j)
+            .is_some_and(|w| has(&self.g.day_month_joiners, w))
+        {
+            j = self.cont(j)?;
+        }
         let month = self.month(self.word(j)?)?;
         self.with_year(j, month, day)
     }
@@ -1033,10 +1039,15 @@ impl Parser<'_> {
     fn priority(&self, i: usize) -> Option<Hit> {
         let w = self.word(i)?;
         let p = self.g.priority_prefixes.iter().find_map(|pre| {
-            w.strip_prefix(pre.as_str())
-                .filter(|r| matches!(*r, "1" | "2" | "3" | "4"))
+            // `p1`–`p3`, `!1`–`!3`: high, medium, low (R-3.7.6).
+            match w.strip_prefix(pre.as_str())? {
+                "1" => Some(Priority::High),
+                "2" => Some(Priority::Medium),
+                "3" => Some(Priority::Low),
+                _ => None,
+            }
         })?;
-        Some(self.hit(i, i + 1, Kind::Priority(p.to_owned())))
+        Some(self.hit(i, i + 1, Kind::Priority(p.as_str().to_owned())))
     }
 
     fn assign(&self, i: usize) -> Option<Hit> {

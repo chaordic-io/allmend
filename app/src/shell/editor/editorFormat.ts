@@ -7,7 +7,12 @@ import { ChangeSet, type EditorState, Prec, StateEffect, StateField, type Text, 
 import { type EditorView, keymap } from "@codemirror/view";
 import type { InlineKind, ParsedNote } from "../../core/types";
 import { minimalChange } from "./merge";
-import { continueList, indentItem, ParseModel, setHeading, toggleInline, toggleLink, toggleList, toggleQuote, type ListKind } from "./formatting";
+import { closeFence, continueList, indentItem, ParseModel, setHeading, toggleCodeBlock, toggleInline, toggleLink, toggleList, toggleQuote, type ListKind } from "./formatting";
+
+/** What Enter makes of the line (R-3.6.51, R-3.6.53): a code fence closed, a list continued; null when it does what it always does. */
+function enterEdit(state: EditorState, model: ParseModel): TransactionSpec | null {
+  return closeFence(state, model) ?? continueList(state, model);
+}
 
 /** The core parsed the document now in the editor. */
 export const setParse = StateEffect.define<ParsedNote>();
@@ -151,7 +156,7 @@ function enterAhead(view: EditorView, parser: Parser): boolean {
   void parser.parse(before.doc.toString()).then(
     (parsed) => {
       const model = new ParseModel(parsed, before);
-      const out: { intended: TransactionSpec | null } = { intended: continueList(before, model) };
+      const out: { intended: TransactionSpec | null } = { intended: enterEdit(before, model) };
       if (out.intended === null) {
         insertNewlineAndIndent({
           state: before,
@@ -191,7 +196,8 @@ export type FormatAction =
   | { readonly kind: "inline"; readonly style: InlineKind }
   | { readonly kind: "link" }
   | { readonly kind: "list"; readonly list: ListKind }
-  | { readonly kind: "quote" };
+  | { readonly kind: "quote" }
+  | { readonly kind: "codeBlock" };
 
 /** Runs a toolbar action (or its shortcut) on the editor: a plain text edit, saved as typing is. */
 export function runFormat(view: EditorView, parser: Parser, action: FormatAction): boolean {
@@ -207,6 +213,8 @@ export function runFormat(view: EditorView, parser: Parser, action: FormatAction
         return toggleList(state, model, action.list);
       case "quote":
         return toggleQuote(state, model);
+      case "codeBlock":
+        return toggleCodeBlock(state, model);
     }
   });
 }
@@ -228,12 +236,13 @@ export function formatKeymap(parser: Parser): Extension {
         { key: "Mod-Shift-8", run: run({ kind: "list", list: "bullet" }) },
         { key: "Mod-Shift-7", run: run({ kind: "list", list: "ordered" }) },
         { key: "Mod-Shift-9", run: run({ kind: "list", list: "task" }) },
+        { key: "Mod-Alt-c", run: run({ kind: "codeBlock" }) },
         {
           key: "Enter",
           run: (view) => {
             const model = freshModel(view.state);
             if (model === null) return enterAhead(view, parser);
-            const spec = continueList(view.state, model);
+            const spec = enterEdit(view.state, model);
             if (spec === null) return false;
             view.dispatch({ ...spec, userEvent: "input" });
             return true;

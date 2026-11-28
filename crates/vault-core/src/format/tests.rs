@@ -16,15 +16,15 @@ fn titles(n: &ParsedNote) -> Vec<&str> {
 #[test]
 fn r_3_1_4_crlf_spans_exclude_the_terminator() {
     // R-3.1.4
-    let text = "# T\r\n\r\n- [ ] A @p(1)\r\n  desc\r\n";
+    let text = "# T\r\n\r\n- [ ] A @p(high)\r\n  desc\r\n";
     let n = parse(text);
     let t = &n.tasks[0];
-    assert_eq!(&text[t.location.line_span.range()], "- [ ] A @p(1)");
-    assert_eq!(t.priority().unwrap().level(), 1);
+    assert_eq!(&text[t.location.line_span.range()], "- [ ] A @p(high)");
+    assert_eq!(t.priority(), Some(crate::model::Priority::High));
     assert_eq!(t.description[0].text, "desc");
     assert_eq!(
         &text[t.location.span.range()],
-        "- [ ] A @p(1)\r\n  desc\r\n"
+        "- [ ] A @p(high)\r\n  desc\r\n"
     );
     assert_eq!(n.title, "T");
     assert_eq!(n.lines().len(), 4);
@@ -94,6 +94,30 @@ fn r_3_1_8_code_blocks_hold_no_tasks_links_or_tags() {
     // An empty fenced block has an empty content span after its opening fence.
     let e = parse("```\n```\n");
     assert_eq!(e.code_blocks[0].content_span, Span::new(4, 4));
+}
+
+#[test]
+fn r_3_6_53_code_is_reported_without_its_lines_container_prefixes() {
+    // R-3.6.53: the code as typed, without the indentation, `>` markers or list indentation
+    // its second and later lines carry (regression: the UI sliced `content_span`, which
+    // includes them).
+    let code = |src: &str| parse(src).code_blocks[0].code.clone();
+    assert_eq!(code("para\n\n    a\n    b\n"), "a\nb\n");
+    assert_eq!(code("> ```py\n> a\n>   b\n> ```\n"), "a\n  b\n");
+    assert_eq!(code("- ```\n  x\n  y\n  ```\n"), "x\ny\n");
+    // Line breaks read as `\n`, as CommonMark reads them.
+    assert_eq!(code("```\r\na\r\nb\r\n```\r\n"), "a\nb\n");
+    let top = "```js\nlet a;\n\n  b\n```\n";
+    let n = parse(top);
+    assert_eq!(
+        n.code_blocks[0].code,
+        &top[n.code_blocks[0].content_span.range()]
+    );
+    // A query block's query is its code, so a quoted one reads without its markers.
+    assert_eq!(
+        parse("> ```query\n> is:open\n> tag:a\n> ```\n").query_blocks[0].query,
+        "is:open\ntag:a\n"
+    );
 }
 
 #[test]
@@ -167,14 +191,19 @@ fn r_3_1_11_regression_tab_indented_nested_task() {
 #[test]
 fn r_3_1_13_tokens_have_absolute_spans() {
     // R-3.1.13
-    let text = "intro\n  - [ ] Draft [[Landing page]] #writing @due(2026-11-28) @p(1) @energy(low) @id(t-8f2k)\n";
+    let text = "intro\n  - [ ] Draft [[Landing page]] #writing @due(2026-11-28) @p(high) @energy(low) @id(t-8f2k)\n";
     let n = parse(text);
     let t = &n.tasks[0];
     assert_eq!(t.title, "Draft [[Landing page]] #writing");
     let got: Vec<_> = t.tokens.iter().map(|k| &text[k.span.range()]).collect();
     assert_eq!(
         got,
-        ["@due(2026-11-28)", "@p(1)", "@energy(low)", "@id(t-8f2k)"]
+        [
+            "@due(2026-11-28)",
+            "@p(high)",
+            "@energy(low)",
+            "@id(t-8f2k)"
+        ]
     );
     assert_eq!(t.tags[0].as_str(), "writing");
     assert_eq!(t.links[0].target, "Landing page");
@@ -362,24 +391,24 @@ fn r_3_1_21_tags_in_body() {
 #[test]
 fn r_3_1_27_note_level_token_edits_touch_one_line() {
     // R-3.1.27
-    let text = "# T\n- [ ] A @p(2)\n- [ ] B\n";
+    let text = "# T\n- [ ] A @p(medium)\n- [ ] B\n";
     let n = parse(text);
     let e = n
         .set_task_token(1, KnownKey::Due.as_str(), Some("2026-11-28"))
         .unwrap();
     assert_eq!(
         n.apply(&[e]).unwrap(),
-        "# T\n- [ ] A @p(2)\n- [ ] B @due(2026-11-28)\n"
+        "# T\n- [ ] A @p(medium)\n- [ ] B @due(2026-11-28)\n"
     );
     let e = n.add_task_token(0, "assign", Some("sam")).unwrap();
     assert_eq!(
         n.apply(&[e]).unwrap(),
-        "# T\n- [ ] A @p(2) @assign(sam)\n- [ ] B\n"
+        "# T\n- [ ] A @p(medium) @assign(sam)\n- [ ] B\n"
     );
     let e = n.remove_task_token(0, "p").unwrap();
     assert_eq!(n.apply(&[e]).unwrap(), "# T\n- [ ] A\n- [ ] B\n");
     let e = n.set_task_status(0, TaskStatus::Done).unwrap();
-    assert_eq!(n.apply(&[e]).unwrap(), "# T\n- [x] A @p(2)\n- [ ] B\n");
+    assert_eq!(n.apply(&[e]).unwrap(), "# T\n- [x] A @p(medium)\n- [ ] B\n");
     assert_eq!(
         n.set_task_token(9, "p", None),
         Err(FormatError::NoSuchTask(9))
@@ -460,13 +489,13 @@ fn r_3_1_31_field_edits_keep_block_values_with_gaps_and_refuse_flow_mappings() {
 #[test]
 fn r_3_1_25_parsed_note_serialises_without_source() {
     // R-3.1.25
-    let n = parse("# T\n- [ ] A #x @p(1)\n");
+    let n = parse("# T\n- [ ] A #x @p(high)\n");
     let v = serde_json::to_value(&n).unwrap();
     assert!(v.get("source").is_none() && v.get("lines").is_none());
     assert_eq!(v["path"], "notes/Plan.md");
     assert_eq!(v["tasks"][0]["status"], "open");
     assert_eq!(v["tasks"][0]["tokens"][0]["key"], "p");
-    assert_eq!(n.source(), "# T\n- [ ] A #x @p(1)\n");
+    assert_eq!(n.source(), "# T\n- [ ] A #x @p(high)\n");
 }
 
 #[test]
@@ -574,7 +603,7 @@ mod marker_props {
         "Setext",
         "===",
         "---",
-        "- [ ] t @p(1)",
+        "- [ ] t @p(high)",
         "* [x] done",
         "+ plain",
         "1. [ ] num",
@@ -692,6 +721,27 @@ mod marker_props {
                 prop_assert_eq!(&src[q.range()], ">");
                 let l = line_of(q.start);
                 prop_assert!(q.end <= l.content_end);
+            }
+            // R-3.1.64: every block is line-aligned, in order of its start, and every `>`
+            // marker lies in a quote block.
+            for w in n.blocks.windows(2) {
+                prop_assert!(w[0].span.start <= w[1].span.start, "{:?} in {src:?}", n.blocks);
+            }
+            let line_no = |at: usize| {
+                n.lines().iter().position(|l| l.start <= at && at < l.end).map(|i| i + 1).unwrap()
+            };
+            for b in &n.blocks {
+                prop_assert!(b.span.end <= src.len() && b.line <= b.last_line);
+                prop_assert!(b.span.start < b.span.end, "{b:?} in {src:?}");
+                prop_assert_eq!(line_of(b.span.start).start, b.span.start);
+                // The span ends on a line's end, its terminator included, and its first and
+                // last lines are the lines it starts and ends on.
+                prop_assert!(n.lines().iter().any(|l| l.end == b.span.end), "{b:?} in {src:?}");
+                prop_assert_eq!(line_no(b.span.start), b.line as usize, "{:?} in {:?}", b, src);
+                prop_assert_eq!(line_no(b.span.end - 1), b.last_line as usize, "{:?} in {:?}", b, src);
+            }
+            for q in &n.quote_markers {
+                prop_assert!(n.blocks.iter().any(|b| b.kind == BlockKind::Quote && within(*q, b.span)), "{q:?} in {src:?}");
             }
         }
     }
@@ -833,4 +883,32 @@ mod link_text_props {
             }
         }
     }
+}
+
+#[test]
+fn blocks_report_quotes_with_lazy_lines_and_thematic_breaks() {
+    // R-3.1.64.
+    let src = "intro\n\n> one\nlazy\n> > inner\n\n---\n\n> [!conflict]\n> mine\n";
+    let n = parse(src);
+    let blocks: Vec<(BlockKind, u32, u32, &str)> = n
+        .blocks
+        .iter()
+        .map(|b| (b.kind, b.line, b.last_line, &src[b.span.range()]))
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            (BlockKind::Quote, 3, 5, "> one\nlazy\n> > inner\n"),
+            (BlockKind::Quote, 5, 5, "> > inner\n"),
+            (BlockKind::Rule, 7, 7, "---\n"),
+            (BlockKind::Quote, 9, 10, "> [!conflict]\n> mine\n"),
+        ]
+    );
+    // A setext underline is a heading's, not a break; nothing in a code block is a block.
+    let n = parse("Title\n---\n\n```\n> no\n---\n```\n");
+    assert!(n.blocks.is_empty(), "{:?}", n.blocks);
+    let v = serde_json::to_value(parse("- a\n")).unwrap();
+    assert!(v.get("blocks").is_none());
+    let v = serde_json::to_value(parse("***\n")).unwrap();
+    assert_eq!(v["blocks"][0]["kind"], "rule");
 }

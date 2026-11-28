@@ -5,7 +5,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
-import type { NotePath, VaultId } from "../../core/types";
+import type { NotePath, ProjectSummary, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { formatHash, type Route } from "../../routing/routes";
 import { AddButton } from "../AddButton";
@@ -15,12 +15,17 @@ import { ERROR_MESSAGES } from "../errors";
 import { go } from "../go";
 import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
-import { NameDialog } from "./NotesDialogs";
 import { NotesTree } from "./NotesTree";
+import { NewProjectDialog } from "./ProjectFolder";
 import { createProject } from "./projects";
 import { useRecentNotes } from "./recent";
+import { GLYPHS } from "../format";
+import { RowMenu } from "../tasks/RowMenu";
+import { filterProjects, shownStatus, useProjectFilter } from "./projectFilter";
+import { ProjectFilterMenu, ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
 
-/** "New project": asks for a name, has the core make the folder, and opens the project. In the
+/** "New project": asks for a name and a folder (the vault's root selected, R-3.6.43), has the
+ * core make the project's folder in it, and opens the project. In the
  * sidebar it is the "+" beside Projects (`add`), on the Projects page a button with its name. */
 export function NewProjectButton({ onNavigate, add = false }: { readonly onNavigate?: () => void; readonly add?: boolean }) {
   const t = useT();
@@ -54,14 +59,14 @@ export function NewProjectButton({ onNavigate, add = false }: { readonly onNavig
         </button>
       )}
       {asking && (
-        <NameDialog
-          title={t("project.new")}
+        <NewProjectDialog
+          vault={vault.id}
           onClose={() => {
             setAsking(false);
           }}
-          onSave={(name) => {
+          onSave={(name, folder) => {
             setAsking(false);
-            createProject(core, vault.id, name).then(
+            createProject(core, vault.id, name, folder).then(
               (project) => {
                 bump();
                 if (project !== null) {
@@ -80,12 +85,58 @@ export function NewProjectButton({ onNavigate, add = false }: { readonly onNavig
   );
 }
 
+/** A project in the sidebar's list: its link, its status when not active, and its "…" menu,
+ * which a right-click on the row opens too (R-3.6.61). */
+function SidebarProject({
+  project,
+  all,
+  current,
+  onNavigate,
+  menuItems,
+}: {
+  readonly project: ProjectSummary;
+  readonly all: readonly ProjectSummary[];
+  readonly current: boolean;
+  readonly onNavigate: () => void;
+  readonly menuItems: ReturnType<typeof useProjectMenu>["items"];
+}) {
+  const t = useT();
+  const inVault = useInVault();
+  const [open, setOpen] = useState(false);
+  return (
+    <li
+      className="nav__project"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setOpen(true);
+      }}
+    >
+      <a className="nav__subitem" href={formatHash({ section: "projects", key: project.key, ...inVault(project.vault) })} aria-current={current ? "page" : undefined} onClick={onNavigate}>
+        {project.title}
+        {shownStatus(project, all) !== "active" && (
+          <>
+            {" "}
+            <ProjectStatusLabel status={shownStatus(project, all)} />
+          </>
+        )}
+      </a>
+      <RowMenu label={t("project.menu", { title: project.title })} items={menuItems(project, all)} className="nav__project-menu" tabbable open={open} onOpenChange={setOpen}>
+        <span aria-hidden="true">{GLYPHS.more}</span>
+      </RowMenu>
+    </li>
+  );
+}
+
 export function SidebarProjects({ route, onNavigate, icon }: { readonly route: Route; readonly onNavigate: () => void; readonly icon: ReactNode }) {
   const t = useT();
   const core = useCore();
-  const inVault = useInVault();
   const { scope, revision, vault } = useAppState();
   const projects = useLoad(() => core.listProjects(scope), [core, scope, revision]);
+  // R-3.6.60: one remembered choice for the sidebar and the Projects page.
+  const [filter, setFilter] = useProjectFilter();
+  const menu = useProjectMenu();
+  const all = projects.status === "ready" ? projects.value : [];
+  const shown = filterProjects(all, filter);
   const current = route.section === "projects" ? route.key : undefined;
   // The open project is the route's vault's: another vault's project of that key is not it.
   const currentVault = route.section === "projects" ? (route.vault ?? vault?.id) : undefined;
@@ -98,22 +149,22 @@ export function SidebarProjects({ route, onNavigate, icon }: { readonly route: R
         </a>
         <NewProjectButton onNavigate={onNavigate} add />
       </div>
-      {projects.status === "ready" && projects.value.length > 0 && (
+      {all.length > 0 && <ProjectFilterMenu value={filter} onChange={setFilter} />}
+      {all.length > 0 && shown.length === 0 && (
+        // A choice that leaves no project says so and points to the filter (R-3.6.60).
+        <div className="nav__sub nav__empty">
+          <p>{t("projects.filterEmpty", { filter })}</p>
+          <p>{t("projects.filterEmptyBody")}</p>
+        </div>
+      )}
+      {shown.length > 0 && (
         <ul className="nav__subitems nav__sub" aria-label={t("nav.projects")}>
-          {projects.value.map((p) => (
-            <li key={`${p.vault}:${p.key}`}>
-              <a
-                className="nav__subitem"
-                href={formatHash({ section: "projects", key: p.key, ...inVault(p.vault) })}
-                aria-current={current === p.key && currentVault === p.vault ? "page" : undefined}
-                onClick={onNavigate}
-              >
-                {p.title}
-              </a>
-            </li>
+          {shown.map((p) => (
+            <SidebarProject key={`${p.vault}:${p.key}`} project={p} all={all} current={current === p.key && currentVault === p.vault} onNavigate={onNavigate} menuItems={menu.items} />
           ))}
         </ul>
       )}
+      {menu.dialog}
     </>
   );
 }
@@ -208,6 +259,7 @@ export function SidebarNotes({ route, onNavigate }: { readonly route: Route; rea
           label={several ? v.name : t("nav.notes")}
           current={currentVault === v.id ? current : undefined}
           onNavigate={onNavigate}
+          followFilter
         />
       ))}
     </div>

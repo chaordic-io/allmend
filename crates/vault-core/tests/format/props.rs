@@ -28,7 +28,7 @@ fn word() -> impl Strategy<Value = String> {
         1 => Just("[[Link]]".to_owned()),
         1 => Just("[[@t-8f2k]]".to_owned()),
         1 => Just("[[Note#H]]".to_owned()),
-        1 => Just("`code @p(1)`".to_owned()),
+        1 => Just("`code @p(high)`".to_owned()),
         1 => Just("[md](x.md)".to_owned()),
         1 => Just("x@y.z".to_owned()),
         1 => Just("\\#esc".to_owned()),
@@ -41,7 +41,13 @@ fn known_token() -> impl Strategy<Value = String> {
         Just("@start(2026-12-01T09:30)".to_owned()),
         Just("@remind(2026-11-28T09:00+01:00)".to_owned()),
         Just("@every(month on 1)".to_owned()),
+        Just("@p(high)".to_owned()),
+        Just("@p(medium)".to_owned()),
+        Just("@p(low)".to_owned()),
         Just("@p(1)".to_owned()),
+        Just("@status(In progress)".to_owned()),
+        Just("@status(Blocked)".to_owned()),
+        Just("@status(on hold (client))".to_owned()),
         Just("@est(1h30m)".to_owned()),
         Just("@assign(sam)".to_owned()),
         Just("@project(web)".to_owned()),
@@ -332,7 +338,7 @@ proptest! {
     fn r_3_1_27_set_token_changes_only_that_tasks_line(
         text in note_text(),
         pick in any::<prop::sample::Index>(),
-        key in prop::sample::select(vec!["due", "p", "remind", "id", "energy", "zz"]),
+        key in prop::sample::select(vec!["status", "due", "p", "remind", "id", "energy", "zz"]),
         value in "[a-z0-9:+-]{1,10}",
     ) {
         let note = ParsedNote::parse(path(), text.clone());
@@ -432,7 +438,7 @@ proptest! {
                     write!(s, "---{nl}id: {id}{nl}title: x{nl}---{nl}").unwrap();
                 }
                 for (j, id) in tasks.iter().enumerate() {
-                    write!(s, "- [ ] Task {j} @p(1)").unwrap();
+                    write!(s, "- [ ] Task {j} @p(high)").unwrap();
                     if let Some(id) = id {
                         write!(s, " @id({id})").unwrap();
                     }

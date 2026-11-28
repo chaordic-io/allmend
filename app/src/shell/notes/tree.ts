@@ -6,7 +6,16 @@ import { matchesWords } from "../commands";
 
 /** One drawn row: a folder (with its disclosure) or a note, at its depth below the tree's root. */
 export type TreeRow =
-  | { readonly kind: "folder"; readonly path: string; readonly name: string; readonly depth: number; readonly expanded: boolean; readonly parent: string | null }
+  | {
+      readonly kind: "folder";
+      readonly path: string;
+      readonly name: string;
+      readonly depth: number;
+      readonly expanded: boolean;
+      readonly parent: string | null;
+      /** The folder's `index.md`, which a click on the folder opens; it has no row of its own. */
+      readonly index: NotePath | null;
+    }
   | { readonly kind: "note"; readonly path: NotePath; readonly name: string; readonly depth: number; readonly parent: string | null };
 
 /** The parent folder of a vault path (`""` for one at the root). */
@@ -31,14 +40,28 @@ export function isWithin(path: string, folder: string): boolean {
   return folder === "" || path === folder || path.startsWith(`${folder}/`);
 }
 
+/** A folder's `index.md` (the name matched ignoring ASCII case, as the core matches it). */
+export function indexNote(entry: FolderEntry): NotePath | null {
+  return entry.notes.find((n) => n.path.slice(n.path.lastIndexOf("/") + 1).toLowerCase() === "index.md")?.path ?? null;
+}
+
 /**
  * The rows to draw below `root` (the vault's root `""`, or a project's folder): folders first,
- * then notes, each in the core's order (folders alphabetical, notes by title). A folder's content
- * is drawn when it is expanded. With a filter, only notes whose title matches every word (ignoring
- * case and accents), folders whose name matches, and the folders above them are drawn, all open.
+ * then notes, each in the core's order (folders alphabetical, notes by file name). A note is shown
+ * by its file name without `.md`, not its title: the two change independently (R-3.6.41,
+ * docs/decisions/2026-11-27-file-names-and-headings-change-independently.md). A folder's content
+ * is drawn when it is expanded. With a filter, only notes whose shown name matches every word
+ * (ignoring case and accents), folders whose name matches, and the folders above them are drawn,
+ * all open. A folder's `index.md` is not drawn below it: a click on the folder opens it (R-3.6.41,
+ * assumed 2026-11-27); the tree's own root has no row, so its `index.md` is drawn as a note.
  */
 export function treeRows(entries: readonly FolderEntry[], root: string, expanded: ReadonlySet<string>, filter: string, locale: string): TreeRow[] {
   const byPath = new Map(entries.map((e) => [e.path, e]));
+  /** The notes drawn as rows in a folder: all but its `index.md`, except at the root. */
+  const shown = (entry: FolderEntry) => {
+    const index = entry.path === root ? null : indexNote(entry);
+    return entry.notes.filter((n) => n.path !== index);
+  };
   const filtering = filter.trim() !== "";
   const rows: TreeRow[] = [];
   // With a filter: does the folder, or anything below it, match?
@@ -49,7 +72,7 @@ export function treeRows(entries: readonly FolderEntry[], root: string, expanded
     const entry = byPath.get(path);
     const found =
       entry !== undefined &&
-      ((path !== root && matchesWords(entry.name, filter, locale)) || entry.notes.some((n) => matchesWords(n.title, filter, locale)) || entry.folders.some(matches));
+      ((path !== root && matchesWords(entry.name, filter, locale)) || shown(entry).some((n) => matchesWords(fileStem(n.path), filter, locale)) || entry.folders.some(matches));
     memo.set(path, found);
     return found;
   };
@@ -60,19 +83,31 @@ export function treeRows(entries: readonly FolderEntry[], root: string, expanded
     const inside = new Set(seen).add(path);
     const folderMatches = filtering && path !== root && matchesWords(entry.name, filter, locale);
     for (const child of entry.folders) {
-      if (inside.has(child) || !byPath.has(child)) continue;
+      const childEntry = byPath.get(child);
+      if (inside.has(child) || childEntry === undefined) continue;
       if (filtering && !matches(child)) continue;
       const open = filtering || expanded.has(child);
-      rows.push({ kind: "folder", path: child, name: byPath.get(child)?.name ?? fileStem(child), depth, expanded: open, parent });
+      rows.push({ kind: "folder", path: child, name: childEntry.name, depth, expanded: open, parent, index: indexNote(childEntry) });
       if (open) walk(child, depth + 1, child, inside);
     }
-    for (const note of entry.notes) {
-      if (filtering && !folderMatches && !matchesWords(note.title, filter, locale)) continue;
-      rows.push({ kind: "note", path: note.path, name: note.title, depth, parent });
+    for (const note of shown(entry)) {
+      const name = fileStem(note.path);
+      if (filtering && !folderMatches && !matchesWords(name, filter, locale)) continue;
+      rows.push({ kind: "note", path: note.path, name, depth, parent });
     }
   };
   walk(root, 0, null, new Set());
   return rows;
+}
+
+/**
+ * The listing without the folders in `hidden` and everything in them (R-3.6.60: the project
+ * folders the Projects filter leaves out). Plain folders, and the tree's own root, always stay.
+ */
+export function withoutFolders(entries: readonly FolderEntry[], hidden: ReadonlySet<string>, root = ""): FolderEntry[] {
+  if (hidden.size === 0) return [...entries];
+  const gone = (path: string) => path !== root && [...hidden].some((folder) => folder !== "" && isWithin(path, folder));
+  return entries.filter((e) => !gone(e.path)).map((e) => (e.folders.some(gone) ? { ...e, folders: e.folders.filter((f) => !gone(f)) } : e));
 }
 
 /** Every folder in the listing, the root first, for "Move to…". */

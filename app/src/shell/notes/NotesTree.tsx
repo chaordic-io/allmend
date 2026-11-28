@@ -14,10 +14,12 @@ import { go } from "../go";
 import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
 import { openEditorPaths, saveOpenEditor } from "../editor/openEditor";
-import { MenuList } from "../Menu";
+import { MenuList, type MenuItem } from "../Menu";
 import { AddButton } from "../AddButton";
 import { DeleteDialog, MoveDialog, NameDialog } from "./NotesDialogs";
-import { canMove, fileStem, folderPaths, isWithin, joinPath, loadExpanded, parentOf, renameExpanded, saveExpanded, treeRows, type TreeRow } from "./tree";
+import { canMove, fileStem, folderPaths, isWithin, joinPath, loadExpanded, parentOf, renameExpanded, saveExpanded, treeRows, withoutFolders, type TreeRow } from "./tree";
+import { hiddenProjectFolders, useProjectFilter } from "./projectFilter";
+import { useProjectMenu } from "./ProjectStatus";
 
 /** What a row's menu, or a dialog, acts on: a row, or a folder to make something in. */
 interface Target {
@@ -72,11 +74,20 @@ function pathBefore(op: Op, path: string, result: ApplyResult): string | null {
   return null;
 }
 
-function Chevron({ open }: { readonly open: boolean }) {
+function Chevron({ open, onToggle }: { readonly open: boolean; readonly onToggle: () => void }) {
+  // A pointer target only: the keys open and close a folder with the arrows (06 "Notes tree").
   return (
-    <svg className={`tree__chevron${open ? " tree__chevron--open" : ""}`} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M9 6l6 6-6 6" />
-    </svg>
+    <span
+      className="tree__toggle"
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+    >
+      <svg className={`tree__chevron${open ? " tree__chevron--open" : ""}`} viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 6l6 6-6 6" />
+      </svg>
+    </span>
   );
 }
 
@@ -119,8 +130,11 @@ export function NotesTree({
   filter: shared,
   current,
   onNavigate,
+  followFilter = false,
 }: {
   readonly vault: VaultSummary;
+  /** The sidebar's tree: a project folder the Projects filter leaves out is not shown (R-3.6.60). */
+  readonly followFilter?: boolean;
   /** The heading the "+" sits beside (the sidebar's Notes tab: "Notes", or the vault's name). */
   readonly heading?: string;
   /** The filter typed above every tree of the Notes tab; without it the tree has its own field. */
@@ -148,6 +162,14 @@ export function NotesTree({
   // Project folders carry a mark that opens the project (R-3.6.41), matched by folder.
   const projects = useLoad(() => core.listProjects({ kind: "vault", vault: vault.id }), [core, vault.id, revision]);
   const projectAt = useMemo(() => new Map((projects.status === "ready" ? projects.value : []).map((p) => [p.folder, p])), [projects]);
+  const [projectFilter] = useProjectFilter();
+  const hidden = useMemo(() => {
+    if (!followFilter || projects.status !== "ready") return new Set<string>();
+    const prefix = `${vault.id}|`;
+    return new Set([...hiddenProjectFolders(projects.value, projectFilter)].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
+  }, [followFilter, projects, projectFilter, vault.id]);
+  // R-3.6.61: a project folder's menu offers its status actions.
+  const projectMenu = useProjectMenu();
   const projectHref = (folder: string) => {
     const project = projectAt.get(folder);
     return project === undefined ? null : formatHash({ section: "projects", key: project.key, ...inVault(vault.id) });
@@ -160,7 +182,8 @@ export function NotesTree({
   const items = useRef(new Map<string, HTMLLIElement>());
 
   const entries = useMemo(() => (folders.status === "ready" ? folders.value : []), [folders]);
-  const rows = useMemo(() => treeRows(entries, root, expanded, filter, intl.locale), [entries, root, expanded, filter, intl.locale]);
+  const shownEntries = useMemo(() => withoutFolders(entries, hidden, root), [entries, hidden, root]);
+  const rows = useMemo(() => treeRows(shownEntries, root, expanded, filter, intl.locale), [shownEntries, root, expanded, filter, intl.locale]);
   const active = rows.find((r) => r.path === focused) ?? rows[0];
 
   const changeExpanded = (next: Set<string>) => {
@@ -183,6 +206,14 @@ export function NotesTree({
   const open = (path: string) => {
     go(formatHash({ section: "notes", path, ...inVault(vault.id) }));
     onNavigate?.();
+  };
+
+  /** A click or Enter: a note opens; a folder opens its `index.md`, or opens and closes without
+   * one (R-3.6.41, assumed 2026-11-27). */
+  const activate = (row: TreeRow) => {
+    if (row.kind === "note") open(row.path);
+    else if (row.index !== null) open(row.index);
+    else toggle(row.path);
   };
 
   const reason = (error: unknown) => t(ERROR_MESSAGES[toCoreError(error).code]);
@@ -337,8 +368,7 @@ export function NotesTree({
         return;
       case "Enter":
         handled();
-        if (active.kind === "note") open(active.path);
-        else toggle(active.path);
+        activate(active);
         return;
       case "F2":
         handled();
@@ -390,7 +420,9 @@ export function NotesTree({
       .filter((p) => isWithin(p, root) && canMove(target.kind, target.path, p))
       .map((p) => [p, p === root ? t("notes.topLevel") : p.slice(root === "" ? 0 : root.length + 1)] as const);
 
-  const menuItems = (m: Menu): (readonly [string, () => void])[] => {
+  // A tuple is a plain action; a project's own menu lines come as they are (one may be a line
+  // that is not chosen, R-3.6.61).
+  const menuItems = (m: Menu): (readonly [string, () => void] | MenuItem)[] => {
     const make: (readonly [string, () => void])[] = [
       [t("notes.newNote"), () => { setDialog({ kind: "newNote", folder: m.folder }); }],
       [t("notes.newFolder"), () => { setDialog({ kind: "newFolder", folder: m.folder }); }],
@@ -398,8 +430,16 @@ export function NotesTree({
     const target = m.target;
     if (target === null) return make;
     const project = target.kind === "folder" ? projectHref(target.path) : null;
-    const own: (readonly [string, () => void])[] = [
+    // Every folder is marked or unmarked as a project from here (R-3.6.43, R-3.10.22); the
+    // tree's own top level has no row, so the vault's root offers neither.
+    const marking: Op = { kind: project === null ? "mark_project" : "unmark_project", folder: target.path };
+    const summary = target.kind === "folder" ? projectAt.get(target.path) : undefined;
+    const own: (readonly [string, () => void] | MenuItem)[] = [
       ...(project === null ? [] : ([[t("notes.openProjectItem"), () => { go(project); onNavigate?.(); }]] as const)),
+      ...(summary === undefined ? [] : projectMenu.items(summary, projects.status === "ready" ? projects.value : [])),
+      ...(target.kind === "folder"
+        ? ([[t(project === null ? "notes.markProject" : "notes.unmarkProject"), () => void write(marking, target.name)]] as const)
+        : []),
       [t("notes.rename"), () => { setDialog({ kind: "rename", target }); }],
       [t("notes.moveTo"), () => { setDialog({ kind: "move", target }); }],
       [t("notes.delete"), () => { setDialog({ kind: "delete", target }); }],
@@ -459,7 +499,7 @@ export function NotesTree({
                 aria-level={row.depth + 1}
                 aria-expanded={row.kind === "folder" ? row.expanded : undefined}
                 aria-selected={isActive}
-                aria-current={row.kind === "note" && row.path === current ? "page" : undefined}
+                aria-current={(row.kind === "note" ? row.path : row.index) === current ? "page" : undefined}
                 tabIndex={isActive ? 0 : -1}
                 className={`tree__row${dropTarget === row.path && row.kind === "folder" ? " tree__row--drop" : ""}`}
                 style={{ paddingInlineStart: `${String(4 + row.depth * 14)}px` }}
@@ -470,8 +510,7 @@ export function NotesTree({
                 onClick={(event) => {
                   event.stopPropagation();
                   setFocused(row.path);
-                  if (row.kind === "note") open(row.path);
-                  else toggle(row.path);
+                  activate(row);
                 }}
                 onContextMenu={(event) => {
                   event.preventDefault();
@@ -489,7 +528,17 @@ export function NotesTree({
                 }}
                 {...(row.kind === "folder" ? dropProps(row.path) : {})}
               >
-                {row.kind === "folder" ? <Chevron open={row.expanded} /> : <span className="tree__spacer" />}
+                {row.kind === "folder" ? (
+                  <Chevron
+                    open={row.expanded}
+                    onToggle={() => {
+                      setFocused(row.path);
+                      toggle(row.path);
+                    }}
+                  />
+                ) : (
+                  <span className="tree__spacer" />
+                )}
                 <RowIcon kind={row.kind} />
                 <span className="tree__name">{row.name}</span>
                 {row.kind === "folder" && projectAt.has(row.path) && (
@@ -518,7 +567,7 @@ export function NotesTree({
       {menu !== null && (
         <MenuList
           label={menu.target === null ? t("notes.new") : t("notes.actions", { name: menu.target.name })}
-          items={menuItems(menu).map(([text, act]) => ({ key: text, label: text, onSelect: act }))}
+          items={menuItems(menu).map((item) => ("key" in item ? item : { key: item[0], label: item[0], onSelect: item[1] }))}
           className="menu"
           itemClassName="menu__item"
           style={{ left: menu.x, top: menu.y }}
@@ -529,6 +578,7 @@ export function NotesTree({
           }}
         />
       )}
+      {projectMenu.dialog}
       {dialog !== null && (dialog.kind === "newNote" || dialog.kind === "newFolder") && (
         <NameDialog
           title={t(dialog.kind === "newNote" ? "notes.newNoteTitle" : "notes.newFolderTitle", { folder: folderLabel(dialog.folder) })}
@@ -541,7 +591,7 @@ export function NotesTree({
       {dialog?.kind === "rename" && (
         <NameDialog
           title={t("notes.renameTitle", { name: dialog.target.name })}
-          // The shown title, which the core writes into the note's heading too (R-3.6.42).
+          // The shown name: the file name, which is all Rename changes (R-3.6.42).
           initial={dialog.target.name}
           onSave={(name) => void save(name)}
           onClose={() => {

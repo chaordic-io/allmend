@@ -9,7 +9,7 @@ import en from "../../i18n/locales/en-US.json";
 import { PlatformProvider } from "../../platform/PlatformProvider";
 import { createDemoCore } from "../../test/demoData";
 import { VAULT } from "../../test/fakeCore";
-import { createFakePlatform, present } from "../../test/render";
+import { appStateOf, createFakePlatform, present } from "../../test/render";
 import { AppStateProvider, type AppState } from "../AppState";
 import { ToastProvider } from "../Toast";
 import { CHANGES_PAGE, ChangesView } from "./ChangesView";
@@ -20,20 +20,7 @@ describe("R-3.6.23: Show older changes", () => {
     const base = present(core.data.history[0]);
     core.data.history = Array.from({ length: 3 * CHANGES_PAGE }, (_, i) => ({ ...base, id: `c-${String(i)}`, at: new Date(Date.parse("2026-11-27T12:00:00Z") - i * 60_000).toISOString() }));
     const history = vi.spyOn(core, "history");
-    const state = (scope: VaultScope): AppState => ({
-      vaults: [VAULT],
-      vault: VAULT,
-      scope,
-      revision: 0,
-      bump: () => undefined,
-      vaultError: null,
-      openFolder: () => Promise.resolve(),
-      openBrowserVault: () => Promise.resolve(),
-      closeVault: () => Promise.resolve(),
-      unavailable: [],
-      retryVault: () => Promise.resolve(),
-      forgetVault: () => Promise.resolve(),
-    });
+    const state = (scope: VaultScope): AppState => appStateOf(VAULT, scope);
     const wrap = (scope: VaultScope, children: ReactNode) => (
       <IntlProvider locale="en-US" messages={en}>
         <CoreProvider core={core}>

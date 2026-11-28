@@ -69,6 +69,7 @@ impl<D> Term<D> {
                 op: *op,
                 value: *value,
             },
+            Term::StatusName(s) => Term::StatusName(s.clone()),
             Term::Tag(s) => Term::Tag(s.clone()),
             Term::In(s) => Term::In(s.clone()),
             Term::Note(s) => Term::Note(s.clone()),

@@ -6,10 +6,11 @@ use std::cmp::Ordering;
 use jiff::civil::Date;
 
 use super::ast::{
-    Assignee, DateField, Expr, FieldValue, ProjectSpec, ResolvedDate, ResolvedQuery, Term,
+    Assignee, DateField, Expr, FieldValue, ProjectSpec, ResolvedDate, ResolvedQuery, StatusSpec,
+    Term,
 };
 use super::parse::{integer, iso_date};
-use crate::model::{Estimate, TaskStatus};
+use crate::model::{Estimate, Priority, TaskStatus};
 
 /// A project a task belongs to, directly or as a sub-project's ancestor (R-3.2.11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,22 @@ pub struct ProjectRef<'a> {
     pub key: &'a str,
     /// The project note's title.
     pub title: &'a str,
+    /// Whether its own status is `done` or `archived` (R-3.1.67).
+    pub closed: bool,
+}
+
+impl ProjectRef<'_> {
+    /// Whether `project:<name>` names this project (R-3.2.31): see [`names_project`].
+    #[must_use]
+    pub fn is_named(&self, name: &str) -> bool {
+        names_project(self.key, self.title, name)
+    }
+}
+
+/// Whether `project:<name>` names the project with this `key` and title: either one, ignoring
+/// case (R-3.2.31). The one rule for `project:` terms and for which closed projects a list shows.
+pub(crate) fn names_project(key: &str, title: &str, name: &str) -> bool {
+    eq_ci(key, name) || eq_ci(title, name)
 }
 
 /// What a query reads from a task. Every accessor is a plain read of indexed data.
@@ -30,8 +47,11 @@ pub trait TaskView {
     fn start(&self) -> Option<Date>;
     /// `@done`, if any.
     fn done(&self) -> Option<Date>;
-    /// `@p`, 1 (highest) to 4, if any.
-    fn priority(&self) -> Option<u8>;
+    /// `@p`, if any and valid.
+    fn priority(&self) -> Option<Priority>;
+    /// The in-between status an open task shows (R-3.1.65): `None` without one and on a done or
+    /// cancelled task.
+    fn status_name(&self) -> Option<&str>;
     /// The task's tags, without `#` (`work/client` for `#work/client`).
     fn tags(&self) -> impl Iterator<Item = &str>;
     /// The vault-relative path of the note the task is in, with `/` separators.
@@ -64,6 +84,44 @@ impl ResolvedQuery {
         (self.mentions_status() || task.status() == TaskStatus::Open)
             && self.filter.as_ref().is_none_or(|e| e.matches(task, me))
     }
+
+    /// Whether a task list shows `task` (R-3.2.31): it [`ResolvedQuery::matches`], and it is not
+    /// an open task of a closed project (R-3.1.67, any project of its chain) unless the filter has
+    /// a `project:` term naming a project of that chain. Search does not apply this.
+    #[must_use]
+    pub fn lists(&self, task: &impl TaskView, me: &str) -> bool {
+        self.matches(task, me) && !self.hides(task)
+    }
+
+    /// Every `project:<name>` name in the filter, anywhere in it (R-3.2.31).
+    #[must_use]
+    pub fn project_names(&self) -> Vec<&str> {
+        let mut named = Vec::new();
+        if let Some(e) = &self.filter {
+            e.project_names(&mut named);
+        }
+        named
+    }
+
+    fn hides(&self, task: &impl TaskView) -> bool {
+        if task.status() != TaskStatus::Open || !task.projects().any(|p| p.closed) {
+            return false;
+        }
+        let named = self.project_names();
+        !task.projects().any(|p| named.iter().any(|n| p.is_named(n)))
+    }
+}
+
+impl<D> Expr<D> {
+    /// Every `project:<name>` name in the expression, anywhere in it.
+    fn project_names<'a>(&'a self, out: &mut Vec<&'a str>) {
+        match self {
+            Expr::Term(Term::Project(ProjectSpec::Named(n))) => out.push(n),
+            Expr::Term(_) => {}
+            Expr::Not(x) => x.project_names(out),
+            Expr::And(xs) | Expr::Or(xs) => xs.iter().for_each(|x| x.project_names(out)),
+        }
+    }
 }
 
 impl Expr<ResolvedDate> {
@@ -95,14 +153,18 @@ impl Term<ResolvedDate> {
                 DateField::Start => task.start(),
                 DateField::Done => task.done(),
             }),
-            Term::Priority { op, value } => task.priority().is_some_and(|p| op.holds(p.cmp(value))),
+            Term::Priority { op, value } => task
+                .priority()
+                .is_some_and(|p| op.holds(p.importance().cmp(&value.importance()))),
+            Term::StatusName(StatusSpec::None) => task.status_name().is_none(),
+            Term::StatusName(StatusSpec::Named(n)) => {
+                task.status_name().is_some_and(|s| eq_ci(s, n))
+            }
             Term::Tag(q) => task.tags().any(|t| tag_matches(t, q)),
             Term::In(prefix) => path_has_prefix(task.path(), prefix),
             Term::Note(title) => eq_ci(task.note_title(), title),
             Term::Project(ProjectSpec::None) => task.projects().next().is_none(),
-            Term::Project(ProjectSpec::Named(n)) => task
-                .projects()
-                .any(|p| eq_ci(p.key, n) || eq_ci(p.title, n)),
+            Term::Project(ProjectSpec::Named(n)) => task.projects().any(|p| p.is_named(n)),
             Term::Links(target) => task.links().any(|l| eq_ci(l, target)),
             Term::Assign(Assignee::Me) => task.assignees().any(|a| eq_ci(a, me)),
             Term::Assign(Assignee::None) => task.assignees().next().is_none(),
@@ -117,18 +179,18 @@ impl Term<ResolvedDate> {
 }
 
 /// Case-insensitive equality, NFC first: the index's own folding.
-fn eq_ci(a: &str, b: &str) -> bool {
+pub(crate) fn eq_ci(a: &str, b: &str) -> bool {
     crate::model::fold::eq_folded(a, b)
 }
 
 /// `#work` matches `work` and `work/client`, case-insensitively (R-3.2.8).
-fn tag_matches(task_tag: &str, query: &str) -> bool {
+pub(crate) fn tag_matches(task_tag: &str, query: &str) -> bool {
     crate::model::fold::tag_within_folded(task_tag, query)
 }
 
 /// `in:projects` and `in:projects/` match `projects/a.md`; `in:a.md` matches `a.md` itself;
 /// `in:proj` does not match `projects/a.md` (R-3.2.9).
-fn path_has_prefix(path: &str, prefix: &str) -> bool {
+pub(crate) fn path_has_prefix(path: &str, prefix: &str) -> bool {
     if prefix.ends_with('/') {
         return path.starts_with(prefix);
     }

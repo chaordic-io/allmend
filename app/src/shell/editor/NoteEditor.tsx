@@ -3,9 +3,9 @@
 // external edits merged in without losing the cursor. Loaded lazily (review-context: performance).
 import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { Annotation, EditorSelection, EditorState } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider, useIntl } from "react-intl";
 import type { CoreApi } from "../../core/api";
@@ -16,8 +16,9 @@ import type { PlatformApi } from "../../platform/api";
 import { PlatformProvider, usePlatform } from "../../platform/PlatformProvider";
 import { addFiles, linkInsertion, onAttachRequest, prepareFiles } from "../attachments/attach";
 import { OffsetMap } from "../../core/spans";
-import { AttachmentEmbed, PdfViewer, useOpenAttachment, type RemoteLoads } from "../attachments/Attachments";
-import { formatSize, kindOf, MAX_ATTACHMENT_BYTES, namesOnlyText, pastedStamp } from "../attachments/files";
+import { AttachmentEmbed, PdfViewer, type RemoteLoads } from "../attachments/Attachments";
+import { useOpenNote, useOpenResolvedLink } from "../openLink";
+import { formatSize, MAX_ATTACHMENT_BYTES, namesOnlyText, pastedStamp } from "../attachments/files";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
 import { AppStateProvider, useAppState, useInVault, type AppState } from "../AppState";
@@ -32,8 +33,9 @@ import { TaskQueryView } from "../views/TaskSection";
 import { chipLabel } from "./chips";
 import { formatKeymap, freshModel, freshParse, requestParse, runFormat, setParse, type Parser } from "./editorFormat";
 import { FormatToolbar } from "./FormatToolbar";
+import { findInNote, findLabels, openFindFromPage } from "./findPanel";
 import { formatState, PLAIN, type FormatState } from "./formatting";
-import { detectPlatform } from "../../shortcuts/keymap";
+import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { mountDiagram } from "./diagram";
 import { linkOf, livePreview, setRaw, setSpecs } from "./livePreview";
 import { minimalChange } from "./merge";
@@ -42,6 +44,11 @@ import { useCompletionToast } from "../tasks/useTaskActions";
 import { buildSpecs, taskId } from "./specs";
 import { keepUnsaved, takeUnsaved } from "./unsaved";
 import { useDateFormat } from "../../i18n/I18nProvider";
+import { GLYPHS } from "../format";
+import { useRegisterPrintable, type Printable } from "../print/printing";
+import { NotePrint } from "../print/PrintViews";
+import { usePrintItems } from "../print/usePrint";
+import { RowMenu } from "../tasks/RowMenu";
 
 /** Marks changes that came from the core, so they aren't saved back. */
 const fromCore = Annotation.define<boolean>();
@@ -113,11 +120,14 @@ function renderQueryWidget(widget: QueryWidgetRoot, context: WidgetContext, labe
   widget.root.render(
     <IntlProvider locale={context.intl.locale} defaultLocale="en-US" messages={context.intl.messages}>
       <CoreProvider core={context.core}>
-        <AppStateProvider value={context.state}>
-          <ToastBridge show={context.toast}>
-            <TaskQueryView query={{ kind: "query", text: widget.query }} label={labels.label} emptyTitle="editor.queryEmpty" emptyBody="editor.queryEmptyBody" listKey={listKey} />
-          </ToastBridge>
-        </AppStateProvider>
+        {/* The platform opens a link in a task's title (R-3.6.13). */}
+        <PlatformProvider platform={context.platform}>
+          <AppStateProvider value={context.state}>
+            <ToastBridge show={context.toast}>
+              <TaskQueryView query={{ kind: "query", text: widget.query }} label={labels.label} emptyTitle="editor.queryEmpty" emptyBody="editor.queryEmptyBody" listKey={listKey} />
+            </ToastBridge>
+          </AppStateProvider>
+        </PlatformProvider>
       </CoreProvider>
     </IntlProvider>,
   );
@@ -148,7 +158,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const [raw, setRawState] = useState(false);
   /** The toolbar's pressed buttons, from the core's parse of the text (R-3.6.50). */
   const [format, setFormat] = useState<FormatState>(PLAIN);
-  const [keyboard] = useState(() => detectPlatform(navigator));
+  const keyboard = useKeyboardPlatform();
   /** How the editor gets the core's parse of its text on every edit (R-3.6.49). */
   const parser = useRef<Parser | null>(null);
   const [saveError, setSaveError] = useState<CoreError | null>(null);
@@ -158,6 +168,19 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   useEffect(() => {
     toastRef.current = toast;
   }, [toast]);
+  // The editor is made once per note, but its texts follow the language as it changes or its
+  // catalogue loads (R-3.6.5).
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+  /** What the chips are labelled with: the language and date format as they are now (R-3.6.5). */
+  const chipFormat = useRef({ intl, dateFormat });
+  useEffect(() => {
+    chipFormat.current = { intl, dateFormat };
+  }, [intl, dateFormat]);
+  /** The text's accessible name, reconfigured as the language or the title changes. */
+  const labelCompartment = useRef(new Compartment());
   const widgets = useRef(new Map<number, QueryWidgetRoot>());
   const embeds = useRef(new Map<number, EmbedWidgetRoot>());
   const widgetContext = useRef<WidgetContext>({ core, platform, state: appState, intl, toast });
@@ -165,7 +188,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const [viewing, setViewing] = useState<NotePath | null>(null);
   /** The remote images loaded while this note is open (R-3.6.36): forgotten when it closes. */
   const embedNote = useRef({ vault: vault.id, path, onOpenPdf: setViewing, remote: new Map() as RemoteLoads });
-  const openAttachment = useOpenAttachment(vault.id);
+  const openLink = useOpenResolvedLink();
+  const openNote = useOpenNote();
   const fileInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const backlinksId = useId();
@@ -294,6 +318,14 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     };
   });
 
+  // How a Ctrl/Cmd+clicked link opens (R-3.6.13): the editor's handlers call the latest version.
+  const openLinkRef = useRef(openLink);
+  const openNoteRef = useRef(openNote);
+  useEffect(() => {
+    openLinkRef.current = openLink;
+    openNoteRef.current = openNote;
+  }, [openLink, openNote]);
+
   // Adds files to the note and inserts their links at the cursor (R-3.6.38); the widgets and
   // event handlers call the latest version through this ref.
   const attachRef = useRef<(files: readonly File[], pasted: boolean) => void>(() => undefined);
@@ -386,17 +418,19 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             doc: note.text,
             extensions: [
               history(),
+              // Find and replace (R-3.6.56): its Mod+F before the default keys.
+              findInNote(findLabels(t)),
               formatKeymap(reparse),
               keymap.of([...defaultKeymap, ...historyKeymap]),
               EditorView.lineWrapping,
-              EditorView.contentAttributes.of({ "aria-label": t("editor.label", { title: note.parsed.title }) }),
+              labelCompartment.current.of(EditorView.contentAttributes.of({ "aria-label": tRef.current("editor.label", { title: note.parsed.title }) })),
               livePreview(
                 {
                   onToggleTask: (task, at) => {
                     toggleRef.current(task, at);
                   },
-                  chipLabel: (token) => chipLabel(token, intl, t, dateFormat),
-                  checkboxLabel: (checked) => t(checked ? "editor.reopen" : "editor.complete"),
+                  chipLabel: (token) => chipLabel(token, chipFormat.current.intl, tRef.current, chipFormat.current.dateFormat),
+                  checkboxLabel: (checked) => tRef.current(checked ? "editor.reopen" : "editor.complete"),
                   renderEmbed: (container, link, alt) => {
                     widgetId += 1;
                     const id = widgetId;
@@ -411,13 +445,22 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                       });
                     };
                   },
-                  renderDiagram: (container, code) => mountDiagram(container, code, { image: t("diagram.image"), failed: t("diagram.failed"), elkUnavailable: t("diagram.elkUnavailable") }),
+                  // Getters, read when a code block draws, so the labels follow a language change (R-3.6.5).
+                  codeLabels: {
+                    get language() {
+                      return tRef.current("editor.codeLanguage");
+                    },
+                    get plain() {
+                      return tRef.current("editor.codePlain");
+                    },
+                  },
+                  renderDiagram: (container, code) => mountDiagram(container, code, { image: tRef.current("diagram.image"), failed: tRef.current("diagram.failed"), elkUnavailable: tRef.current("diagram.elkUnavailable") }),
                   renderQuery: (container, query) => {
                     widgetId += 1;
                     const id = widgetId;
                     const widget = { root: createRoot(container), query };
                     widgets.current.set(id, widget);
-                    renderQueryWidget(widget, widgetContext.current, { label: t("editor.queryLabel") }, embedNote.current);
+                    renderQueryWidget(widget, widgetContext.current, { label: tRef.current("editor.queryLabel") }, embedNote.current);
                     return () => {
                       widgets.current.delete(id);
                       // CodeMirror destroys widgets during its own updates; unmount afterwards.
@@ -438,13 +481,13 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                     const found = linkContext(context.state.sliceDoc(lineStart, context.pos));
                     if (found === null) return null;
                     // Links resolve in this note's vault only (R-3.2.22), so only its notes are offered.
-                    const hits = await core.search({ kind: "vault", vault: vault.id }, found.query, found.tasks ? ["tasks"] : ["notes", "headings"]);
+                    const hits = await core.suggest({ kind: "vault", vault: vault.id }, found.query, found.tasks ? ["tasks"] : ["notes", "headings"]);
                     return {
                       from: lineStart + found.offset,
                       filter: false,
                       options: hits.map((hit) => ({
                         label: hit.label,
-                        detail: t(hit.kind === "tasks" ? "editor.hitTask" : hit.kind === "headings" ? "editor.hitHeading" : "editor.hitNote"),
+                        detail: tRef.current(hit.kind === "tasks" ? "editor.hitTask" : hit.kind === "headings" ? "editor.hitHeading" : "editor.hitNote"),
                         apply: `${hit.insert}]]`,
                       })),
                     };
@@ -493,38 +536,22 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   const link = linkOf(target);
                   if (link === null) return true;
                   // The core resolves the link (R-3.2.22) in this note's vault; the UI never does.
-                  void core.resolveLink(vault.id, path, link).then(
-                    (resolved) => {
-                      if (resolved === null) return;
-                      const open = (note: NotePath, at?: number) => {
-                        window.location.hash = formatHash({ section: "notes", path: note, ...(at === undefined ? {} : { line: at }), ...inVault(vault.id) });
-                      };
-                      if ("note" in resolved) {
-                        open(resolved.note);
-                        return;
-                      }
-                      // A file that is not a note opens as its card would (R-3.6.36, R-3.6.37).
-                      if ("file" in resolved) {
-                        if (kindOf(resolved.file) === "pdf") setViewing(resolved.file);
-                        else openAttachment(resolved.file);
-                        return;
-                      }
-                      // A task link opens the note the task is written in at the task's line, as
-                      // "where it is written" does in the detail panel (R-3.6.19). The core names
-                      // the task by its index in that note; the note's parse gives its line. A note
-                      // that can't be read opens at its top, where the editor says why.
-                      const [note, index] = resolved.task;
-                      void core.readNote(vault.id, note).then(
-                        (doc) => {
-                          open(note, doc.parsed.tasks[index]?.location.line);
-                        },
-                        () => {
-                          open(note);
-                        },
-                      );
+                  // A task link opens the note the task is written in at the task's line, as
+                  // "where it is written" does in the detail panel (R-3.6.19); a note that can't
+                  // be read opens at its top, where the editor says why.
+                  openLinkRef.current(vault.id, path, link, {
+                    pdf: (_vault, file) => {
+                      setViewing(file);
                     },
-                    () => undefined,
-                  );
+                    task: (noteVault, note, task) => {
+                      openNoteRef.current(noteVault, note, task?.location.line);
+                    },
+                    // A link the core can't resolve says so, as a task title's link does (R-3.6.19;
+                    // review question app-ui#1, product owner 2026-11-28).
+                    missing: () => {
+                      toastRef.current({ text: tRef.current("task.linkMissing", { target: link.target }) });
+                    },
+                  });
                   return true;
                 },
               }),
@@ -564,7 +591,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         void save().then((saved) => {
           if (saved) return;
           keepUnsaved(vault.id, path, { text, expected });
-          toastRef.current({ text: t("editor.leftUnsaved", { title: noteTitle, reason: t(ERROR_MESSAGES[lastSaveError.current?.code ?? "io"]) }) });
+          toastRef.current({ text: tRef.current("editor.leftUnsaved", { title: noteTitle, reason: tRef.current(ERROR_MESSAGES[lastSaveError.current?.code ?? "io"]) }) });
         });
       }
       view.current?.destroy();
@@ -573,6 +600,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     // The editor is created once per note; hooks read the latest callbacks through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- recreating it would drop the cursor and undo history
   }, [core, vault.id, path]);
+
+  // Mod+F anywhere on the note's page opens its find bar (R-3.6.56); the editor's own keymap
+  // takes it first while the text has focus.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      openFindFromPage(event, view.current, keyboard === "mac");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [keyboard]);
 
   // A change from elsewhere (an agent, another editor): save pending edits first, then merge.
   useEffect(
@@ -602,12 +641,35 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     view.current?.dispatch({ effects: setRaw.of(raw) });
   }, [raw]);
 
+  // The text's accessible name follows the language and the title (R-3.6.5).
+  useEffect(() => {
+    view.current?.dispatch({ effects: labelCompartment.current.reconfigure(EditorView.contentAttributes.of({ "aria-label": t("editor.label", { title }) })) });
+  }, [t, title]);
+
   // Query widgets follow the app: new revision, locale or theme of answers.
   useEffect(() => {
     widgetContext.current = { core, platform, state: appState, intl, toast };
     for (const widget of widgets.current.values()) renderQueryWidget(widget, widgetContext.current, { label: t("editor.queryLabel") }, embedNote.current);
     for (const widget of embeds.current.values()) renderEmbedWidget(widget, widgetContext.current, embedNote.current);
   }, [core, platform, appState, intl, toast, t]);
+
+  // What printing the note prints (R-3.6.52): its text as it is now, unsaved edits included, as
+  // the core parses it.
+  const printable = useMemo<Printable | null>(
+    () =>
+      state === "ready"
+        ? {
+            prepare: async () => {
+              const text = view.current?.state.doc.toString() ?? doc.current?.text ?? "";
+              const parsed = await core.parseNote(path, text);
+              return { title: parsed.title, vault: vault.name, body: <NotePrint vault={vault.id} path={path} text={text} parsed={parsed} remote={embedNote.current.remote} /> };
+            },
+          }
+        : null,
+    [state, core, path, vault.id, vault.name],
+  );
+  useRegisterPrintable(printable);
+  const printItems = usePrintItems();
 
   const backlinks = useLoad(() => core.backlinks(vault.id, path), [core, vault.id, path, revision]);
   // This note's conflict cards (R-3.6.22): its vault's, not another vault's note at the same path.
@@ -659,6 +721,11 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           >
             {t("editor.raw")}
           </button>
+          {state === "ready" && (
+            <RowMenu label={t("print.noteMenu")} items={printItems} className="note__more" tabbable>
+              <span aria-hidden="true">{GLYPHS.more}</span>
+            </RowMenu>
+          )}
         </div>
         {state === "loading" && <p className="section__status">{t("list.loading")}</p>}
         {saveError !== null && (

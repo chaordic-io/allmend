@@ -114,6 +114,27 @@ impl Task {
         self.value(key).and_then(|v| v.parse().ok())
     }
 
+    /// The `@status` name as written, trimmed: the first `@status` with a non-empty value
+    /// (R-3.1.65, R-3.1.18), whatever the checkbox says. [`Task::shown_status`] is what an open
+    /// task shows.
+    #[must_use]
+    pub fn status_token(&self) -> Option<&str> {
+        self.tokens_with(KnownKey::Status.as_str())
+            .filter_map(|t| t.value.as_deref().map(str::trim))
+            .find(|v| !v.is_empty())
+    }
+
+    /// The status an open task shows (R-3.1.65): its `@status` as the vault's `statuses` spell it
+    /// when one equals it ignoring case, else as written; `None` without one and on a done or
+    /// cancelled task, whose `@status` is ignored.
+    #[must_use]
+    pub fn shown_status<'a>(&'a self, statuses: &'a [String]) -> Option<&'a str> {
+        if self.status != TaskStatus::Open {
+            return None;
+        }
+        self.status_token().map(|v| status_spelling(statuses, v))
+    }
+
     /// `@start`, if present and valid.
     #[must_use]
     pub fn start(&self) -> Option<DateValue> {
@@ -226,6 +247,23 @@ impl Task {
     }
 }
 
+/// The vault's spelling of status `name` (R-3.1.65): the status in `statuses` it equals ignoring
+/// case (NFC, Unicode lower case), else `name` as written.
+#[must_use]
+pub fn status_spelling<'a>(statuses: &'a [String], name: &'a str) -> &'a str {
+    defined_status(statuses, name).unwrap_or(name)
+}
+
+/// The status in `statuses` that `name` equals ignoring case (R-3.1.65), if any.
+#[must_use]
+pub fn defined_status<'a>(statuses: &'a [String], name: &str) -> Option<&'a str> {
+    let name = name.trim();
+    statuses
+        .iter()
+        .find(|s| super::fold::eq_folded(s, name))
+        .map(String::as_str)
+}
+
 fn value_is_valid(key: KnownKey, v: &str) -> bool {
     match key {
         KnownKey::Start
@@ -236,7 +274,9 @@ fn value_is_valid(key: KnownKey, v: &str) -> bool {
         KnownKey::P => v.parse::<Priority>().is_ok(),
         KnownKey::Est => v.parse::<Estimate>().is_ok(),
         KnownKey::Prev | KnownKey::Id => TaskId::parse(v).is_ok(),
-        KnownKey::Every | KnownKey::Assign | KnownKey::Project => !v.trim().is_empty(),
+        KnownKey::Every | KnownKey::Assign | KnownKey::Project | KnownKey::Status => {
+            !v.trim().is_empty()
+        }
     }
 }
 
@@ -302,7 +342,7 @@ mod tests {
             tok("remind", Some("bad")),
             tok("remind", Some("2026-11-28T10:00")),
             tok("every", Some("2w!")),
-            tok("p", Some("1")),
+            tok("p", Some("high")),
             tok("est", Some("1h30m")),
             tok("assign", Some("sam")),
             tok("assign", Some("kim")),
@@ -317,7 +357,7 @@ mod tests {
         assert_eq!(t.due().unwrap().to_string(), "2026-11-28T15:00");
         assert_eq!(t.reminders().len(), 2);
         assert_eq!(t.every(), Some("2w!"));
-        assert_eq!(t.priority().unwrap().level(), 1);
+        assert_eq!(t.priority(), Some(Priority::High));
         assert_eq!(t.estimate().unwrap().minutes, 90);
         assert_eq!(t.assignees(), ["sam", "kim"]);
         assert_eq!(t.project(), Some("website"));
@@ -333,11 +373,38 @@ mod tests {
     }
 
     #[test]
+    fn r_3_1_65_status_shown_on_open_tasks_as_the_config_spells_it() {
+        // R-3.1.65
+        let statuses = vec!["In progress".to_owned(), "Blocked".to_owned()];
+        let mut t = task(vec![
+            tok("status", Some(" ")),
+            tok("status", Some(" in PROGRESS ")),
+            tok("status", Some("Blocked")),
+        ]);
+        assert_eq!(t.status_token(), Some("in PROGRESS"));
+        assert_eq!(t.shown_status(&statuses), Some("In progress"));
+        t.tokens = vec![tok("status", Some("Someday"))];
+        assert_eq!(t.shown_status(&statuses), Some("Someday"));
+        assert_eq!(defined_status(&statuses, "someday"), None);
+        assert_eq!(defined_status(&statuses, "BLOCKED"), Some("Blocked"));
+        for closed in [TaskStatus::Done, TaskStatus::Cancelled] {
+            t.status = closed;
+            assert_eq!(t.status_token(), Some("Someday"));
+            assert_eq!(t.shown_status(&statuses), None);
+        }
+        t.tokens = vec![tok("status", None)];
+        assert_eq!(t.status_token(), None);
+        assert_eq!(t.invalid_tokens().len(), 1);
+    }
+
+    #[test]
     fn r_3_1_17_invalid_values_read_as_absent() {
         // R-3.1.17
         let t = task(vec![
             tok("due", Some("tomorrow")),
-            tok("p", Some("5")),
+            // The numeric `@p(1)` of earlier drafts is no longer valid; the levels are `high`, `medium`
+            // and `low` (R-3.1.18, docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
+            tok("p", Some("1")),
             tok("est", None),
             tok("id", Some("x")),
             tok("prev", Some("t-")),

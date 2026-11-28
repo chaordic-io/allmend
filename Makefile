@@ -92,8 +92,8 @@ app-build: $(APP_DEPS) wasm
 
 # End-to-end journeys (slow suites, run by the main session; not in `check`). Playwright drives
 # the web build; the desktop app is driven through tauri-driver (WebDriver) under Xvfb when there is
-# no display. Linux needs webkit2gtk-driver, and the locales the journeys use (de_DE, de_CH);
-# see .agents/ENVIRONMENT.md.
+# no display. Linux needs webkit2gtk-driver and glibc's locale sources (the journeys build the
+# locales they use into target/e2e-locales with localedef); see .agents/ENVIRONMENT.md.
 TAURI_DRIVER_VERSION := 2.1.0
 TAURI_DRIVER := $(CURDIR)/target/tools/bin/tauri-driver
 E2E := cd app/src/test/e2e && npx playwright test --config playwright.config.ts

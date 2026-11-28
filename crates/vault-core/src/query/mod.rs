@@ -10,7 +10,7 @@
 
 pub(crate) mod ast;
 mod error;
-mod eval;
+pub(crate) mod eval;
 mod parse;
 mod print;
 mod resolve;
@@ -21,8 +21,9 @@ pub(crate) mod tests;
 pub use crate::model::TaskStatus;
 pub use ast::{
     Assignee, Comparison, DateAnchor, DateField, DateSpec, Expr, FieldValue, Group, ProjectSpec,
-    Query, ResolvedDate, ResolvedQuery, SortKey, Term,
+    Query, ResolvedDate, ResolvedQuery, SortKey, StatusSpec, Term,
 };
 pub use error::{ErrorKind, ParseError};
 pub use eval::{ProjectRef, TaskView};
+pub(crate) use parse::parse_marking_bare;
 pub use parse::{MAX_DEPTH, parse};

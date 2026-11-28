@@ -102,6 +102,72 @@ fn r_3_3_3_init_creates_the_layout() {
 }
 
 #[test]
+fn r_3_1_65_init_writes_the_given_statuses_and_they_round_trip() {
+    // R-3.1.65 (docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md):
+    // a new vault's config holds the names its creator gave, trimmed, in their order.
+    let fs = Arc::new(MemoryFs::new());
+    let mut config = VaultConfig::new("Arbeit", "UTC");
+    config.statuses = Some(vec![
+        "In Arbeit".to_owned(),
+        " Blockiert ".to_owned(),
+        "Wartet".to_owned(),
+    ]);
+    let vault = Vault::init(fs.clone(), config, &Actor::System, env()).unwrap();
+    let text = String::from_utf8(fs.read(&p(CONFIG_PATH)).unwrap().unwrap()).unwrap();
+    assert!(
+        text.contains("statuses = [\"In Arbeit\", \"Blockiert\", \"Wartet\"]\n"),
+        "{text}"
+    );
+    assert_eq!(
+        vault.config().statuses(),
+        ["In Arbeit", "Blockiert", "Wartet"]
+    );
+    // Read back and written again, the config is the same text.
+    let parsed = VaultConfig::parse(&text).unwrap();
+    assert_eq!(parsed.to_toml(), text);
+    let reopened = Vault::open(fs, env()).unwrap();
+    assert_eq!(
+        reopened.config().statuses(),
+        ["In Arbeit", "Blockiert", "Wartet"]
+    );
+}
+
+#[test]
+fn r_3_1_65_init_without_statuses_writes_the_english_defaults() {
+    // R-3.1.65: a caller that gives no names (the CLI) gets the English ones, written.
+    let (fs, _) = new_vault();
+    let text = String::from_utf8(fs.read(&p(CONFIG_PATH)).unwrap().unwrap()).unwrap();
+    assert!(
+        text.contains("statuses = [\"In progress\", \"Blocked\", \"Waiting\"]\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn r_3_1_65_init_refuses_statuses_a_config_could_not_hold() {
+    // R-3.1.65: names the config would reject create nothing.
+    for names in [vec!["a)"], vec!["Blocked", "blocked"], vec![" "]] {
+        let fs = Arc::new(MemoryFs::new());
+        let config = VaultConfig {
+            statuses: Some(names.iter().map(|n| (*n).to_owned()).collect()),
+            ..VaultConfig::default()
+        };
+        let err = Vault::init(fs.clone(), config, &Actor::System, env()).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                VaultError::Config(ConfigError::Value {
+                    key: "statuses",
+                    ..
+                })
+            ),
+            "{names:?}: {err:?}"
+        );
+        assert!(fs.list().unwrap().files.is_empty(), "{names:?}");
+    }
+}
+
+#[test]
 fn r_3_3_3_init_keeps_existing_files_and_uses_the_configured_inbox() {
     // R-3.3.3
     let fs = Arc::new(MemoryFs::new());
@@ -1282,4 +1348,228 @@ fn r_3_3_7_a_folder_case_rename_first_records_an_unrecorded_outside_edit() {
         vault.read(&p("work/a.md")).unwrap().unwrap().content,
         "# a, edited\n"
     );
+}
+
+/// Replaces (or with `NewContent::Delete`, removes) `AGENTS.md` as the agent `claude`.
+fn overwrite_agents_md(vault: &Vault, content: &NewContent) {
+    let old = vault.read(&p("AGENTS.md")).unwrap().unwrap();
+    vault
+        .write(&p("AGENTS.md"), Some(&old.hash), content, &claude())
+        .unwrap();
+}
+
+/// `AGENTS.md` with an older version's managed block between the user's own text.
+fn older_agents_md() -> String {
+    format!(
+        "Read this first.\n\n{GUIDE_START}\n<!-- mimirbase:guide-version 0 -->\n# Old guide\n{GUIDE_END}\n\n## Ours\n\nAsk Sam.\n"
+    )
+}
+
+#[test]
+fn r_3_3_72_open_refreshes_an_older_guide_block_as_system() {
+    // R-3.3.72: a newer version opening the vault replaces only the managed block, as the actor
+    // `system`; the text outside the markers is kept byte for byte, and a second open writes
+    // nothing.
+    let (fs, vault) = new_vault();
+    overwrite_agents_md(&vault, &text(&older_agents_md()));
+    drop(vault);
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    let now = vault.read(&p("AGENTS.md")).unwrap().unwrap().content;
+    assert_eq!(
+        now,
+        format!("Read this first.\n\n{AGENTS_MD}\n## Ours\n\nAsk Sam.\n")
+    );
+    let agents = |vault: &Vault| {
+        vault
+            .history()
+            .list(&ChangeFilter {
+                path: Some(p("AGENTS.md")),
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    let records = agents(&vault);
+    assert_eq!(records.last().unwrap().actor, Actor::System);
+    assert_eq!(vault.open_warnings(), Vec::<String>::new());
+    drop(vault);
+    let vault = Vault::open(fs, env()).unwrap();
+    assert_eq!(agents(&vault).len(), records.len());
+    assert_eq!(vault.refresh_agents_guide().unwrap(), None);
+}
+
+/// Stores `role` as the member's role the server last reported, as a sync round does.
+fn store_role(fs: &MemoryFs, role: Option<crate::sync::MemberRole>) {
+    let mut state = crate::sync::SyncState::load(fs).unwrap();
+    state.role = role;
+    state.save(fs).unwrap();
+}
+
+#[test]
+fn r_3_3_72_a_viewer_s_synced_vault_keeps_its_older_guide_block() {
+    // R-3.3.72 (review question vault-core-vault-history#1): on a synced vault whose stored role
+    // can't write, the open leaves the older block, records no history and warns of nothing;
+    // an editor's, an owner's and a vault without a stored role (local, never synced) refresh.
+    use crate::sync::MemberRole;
+    let history_of = |vault: &Vault| {
+        vault
+            .history()
+            .list(&ChangeFilter {
+                path: Some(p("AGENTS.md")),
+                ..Default::default()
+            })
+            .unwrap()
+            .len()
+    };
+    let (fs, vault) = new_vault();
+    overwrite_agents_md(&vault, &text(&older_agents_md()));
+    let before = history_of(&vault);
+    drop(vault);
+    store_role(&fs, Some(MemberRole::Viewer));
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    assert_eq!(
+        vault.read(&p("AGENTS.md")).unwrap().unwrap().content,
+        older_agents_md()
+    );
+    assert_eq!(history_of(&vault), before);
+    assert_eq!(vault.open_warnings(), Vec::<String>::new());
+    assert!(vault.guide_error().is_none());
+    assert_eq!(vault.refresh_agents_guide().unwrap(), None);
+    drop(vault);
+    for role in [Some(MemberRole::Editor), Some(MemberRole::Owner), None] {
+        let (fs, vault) = new_vault();
+        overwrite_agents_md(&vault, &text(&older_agents_md()));
+        drop(vault);
+        store_role(&fs, role);
+        let vault = Vault::open(fs, env()).unwrap();
+        assert_eq!(
+            vault.read(&p("AGENTS.md")).unwrap().unwrap().content,
+            format!("Read this first.\n\n{AGENTS_MD}\n## Ours\n\nAsk Sam.\n"),
+            "{role:?}"
+        );
+    }
+    // A sync state that can't be read refreshes as on a local vault, and is no guide error.
+    let (fs, vault) = new_vault();
+    overwrite_agents_md(&vault, &text(&older_agents_md()));
+    drop(vault);
+    fs.write_atomic(&p(crate::sync::STATE_PATH), b"not json")
+        .unwrap();
+    let vault = Vault::open(fs, env()).unwrap();
+    assert_eq!(
+        vault.read(&p("AGENTS.md")).unwrap().unwrap().content,
+        format!("Read this first.\n\n{AGENTS_MD}\n## Ours\n\nAsk Sam.\n")
+    );
+    assert!(vault.guide_error().is_none());
+}
+
+#[test]
+fn r_3_3_72_open_leaves_an_agents_md_without_markers_or_with_a_newer_block() {
+    // R-3.3.72: only `init` writes the block; a file without markers, a newer version's block
+    // and a missing file are left alone.
+    for content in [
+        "# Our own rules\n".to_owned(),
+        format!("{GUIDE_START}\n<!-- mimirbase:guide-version 999 -->\n# Newer\n{GUIDE_END}\n"),
+    ] {
+        let (fs, vault) = new_vault();
+        overwrite_agents_md(&vault, &text(&content));
+        drop(vault);
+        let vault = Vault::open(fs, env()).unwrap();
+        assert_eq!(
+            vault.read(&p("AGENTS.md")).unwrap().unwrap().content,
+            content
+        );
+    }
+    let (fs, vault) = new_vault();
+    overwrite_agents_md(&vault, &NewContent::Delete);
+    drop(vault);
+    let vault = Vault::open(fs, env()).unwrap();
+    assert!(vault.read(&p("AGENTS.md")).unwrap().is_none());
+}
+
+#[test]
+fn r_3_3_72_a_failed_guide_refresh_never_stops_the_vault_opening() {
+    // R-3.3.72, E9: on read-only storage the refresh fails; the vault opens anyway, the file is
+    // left as it was and the failure is the open's last warning. Writable again, the next open
+    // refreshes it and reports nothing.
+    let fs = Arc::new(super::TestFs::default());
+    let vault = Vault::init(fs.clone(), VaultConfig::default(), &Actor::System, env()).unwrap();
+    overwrite_agents_md(&vault, &text(&older_agents_md()));
+    drop(vault);
+    fs.read_only
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    let error = vault.guide_error().unwrap();
+    assert!(matches!(error, VaultError::Fs(_)), "{error:?}");
+    let warning =
+        format!("refreshing the guide in AGENTS.md failed, it was left as it was: {error}");
+    assert_eq!(vault.open_warnings().last(), Some(&warning));
+    assert_eq!(
+        vault.read(&p("AGENTS.md")).unwrap().unwrap().content,
+        older_agents_md()
+    );
+    fs.read_only
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let vault = Vault::open(fs, env()).unwrap();
+    assert!(vault.guide_error().is_none());
+    assert_eq!(vault.open_warnings(), Vec::<String>::new());
+    assert!(
+        vault
+            .read(&p("AGENTS.md"))
+            .unwrap()
+            .unwrap()
+            .content
+            .contains(AGENTS_MD)
+    );
+}
+
+#[test]
+fn r_3_3_72_open_leaves_an_agents_md_that_is_not_text() {
+    // R-3.3.72: an `AGENTS.md` that is not UTF-8 has no block to refresh; it is left byte for
+    // byte, and that is no failure to report.
+    let bytes = vec![0xff, 0xfe, b'\n', 0x80];
+    let (fs, vault) = new_vault();
+    overwrite_agents_md(&vault, &NewContent::Bytes(bytes.clone()));
+    drop(vault);
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    assert_eq!(fs.read(&p("AGENTS.md")).unwrap().unwrap(), bytes);
+    assert_eq!(vault.refresh_agents_guide().unwrap(), None);
+    assert!(vault.guide_error().is_none());
+    assert_eq!(vault.open_warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn r_3_3_72_a_guide_refresh_keeps_an_agents_md_changed_meanwhile() {
+    // R-3.3.72, never lose an edit: when `AGENTS.md` changes between the refresh's read and its
+    // write, the newer text is kept, nothing is recorded as `system`, and it is no failure.
+    let fs = Arc::new(super::TestFs::default());
+    let vault = Vault::init(fs.clone(), VaultConfig::default(), &Actor::System, env()).unwrap();
+    overwrite_agents_md(&vault, &text(&older_agents_md()));
+    drop(vault);
+    // Read-only at the open, so the open's own refresh fails and the file stays older.
+    fs.read_only
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let vault = Vault::open(fs.clone(), env()).unwrap();
+    fs.read_only
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let records = |vault: &Vault| {
+        vault
+            .history()
+            .list(&ChangeFilter {
+                path: Some(p("AGENTS.md")),
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    let before = records(&vault);
+    // The refresh's own read passes; the write's re-read finds the user's newer edit.
+    fs.on_later_read("AGENTS.md", 1, "AGENTS.md", "# Edited meanwhile\n");
+    assert_eq!(vault.refresh_agents_guide().unwrap(), None);
+    assert_eq!(
+        vault.read(&p("AGENTS.md")).unwrap().unwrap().content,
+        "# Edited meanwhile\n"
+    );
+    // The outside edit is recorded as found, as `external`; nothing as `system`.
+    let after = records(&vault);
+    assert_eq!(after[..before.len()], before[..]);
+    let added: Vec<_> = after[before.len()..].iter().map(|r| &r.actor).collect();
+    assert_eq!(added, [&Actor::External]);
 }

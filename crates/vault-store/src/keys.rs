@@ -48,6 +48,11 @@ impl VaultKeys {
         Path::from(format!("{}/{rest}", self.root))
     }
 
+    /// Everything of the vault: the prefix every key above starts with.
+    pub(crate) fn root_dir(&self) -> Path {
+        Path::from(self.root.as_str())
+    }
+
     pub(crate) fn meta(&self) -> Path {
         self.key("vault.json")
     }

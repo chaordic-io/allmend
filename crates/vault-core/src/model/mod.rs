@@ -26,7 +26,7 @@ pub use date::{DateParseError, DateValue};
 pub use link::{Link, LinkKind, LinkSyntax};
 pub use note::{Frontmatter, FrontmatterKey, Note};
 pub use tag::{Tag, TagError, TagOccurrence};
-pub use task::{DescriptionLine, Location, Task, TaskStatus};
+pub use task::{DescriptionLine, Location, Task, TaskStatus, defined_status, status_spelling};
 pub use token::{Estimate, KnownKey, Priority, Token, TokenValueError};
 
 use serde::{Deserialize, Serialize};

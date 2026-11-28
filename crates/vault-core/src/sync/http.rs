@@ -8,6 +8,7 @@ use reqwest::StatusCode;
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde::Deserialize;
 
+use super::state::MemberRole;
 use super::transport::{
     ChangesPage, EventStream, PushOutcome, ServerEvent, SyncTransport, TransportError,
 };
@@ -49,6 +50,17 @@ struct ChangesBody {
 struct ManifestBody {
     rev: u64,
     files: Manifest,
+}
+
+/// `GET /vaults/{id}`: `{vault: {role, …}}`; only the role is read.
+#[derive(Deserialize)]
+struct VaultBody {
+    vault: VaultRole,
+}
+
+#[derive(Deserialize)]
+struct VaultRole {
+    role: String,
 }
 
 #[derive(Deserialize)]
@@ -243,6 +255,11 @@ impl SyncTransport for HttpTransport {
             lines: BufReader::new(response).lines(),
         }))
     }
+
+    fn role(&self) -> Result<Option<MemberRole>, TransportError> {
+        let body: VaultBody = self.json(self.client.get(&self.base))?;
+        Ok(MemberRole::parse(&body.vault.role))
+    }
 }
 
 /// Server-sent events: `event:` and `data:` lines, an empty line ends an event. A comment line
@@ -406,6 +423,18 @@ mod tests {
             t.push(&ops, "id-2").unwrap(),
             PushOutcome::BlobsMissing(vec![hash])
         );
+    }
+
+    #[test]
+    fn r_3_3_72_a_role_this_version_does_not_know_is_no_role() {
+        // R-3.3.72: a role name a newer server might send is read as no role (the refresh then
+        // runs as on a local vault); the roles mimirbased sends are tested against it (e2e).
+        let url = stub(vec![(
+            "200 OK",
+            r#"{"vault":{"id":"v1","name":"S","role":"auditor"}}"#.into(),
+        )]);
+        let t = HttpTransport::new(&url, &"v1".parse().unwrap(), "token").unwrap();
+        assert_eq!(t.role(), Ok(None));
     }
 
     #[test]

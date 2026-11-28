@@ -7,7 +7,7 @@ people: [product-owner]
 area: [product]
 spec: ["7"]
 tests: []
-superseded-by:
+superseded-by: docs/decisions/2026-11-28-client-and-sync-server-are-agpl-3-0-open-source-the-gateway-.md  # its licence part; unsigned builds stand
 ---
 
 ## Trigger

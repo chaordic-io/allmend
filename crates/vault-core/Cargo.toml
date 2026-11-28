@@ -34,6 +34,10 @@ toml = { workspace = true, features = ["parse", "display", "serde", "std"] }
 # Vault IO (`vault`, `history`): native-only parts stay off wasm32 so the core still builds for the web.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 notify = { workspace = true, optional = true }
+# Ranked search (R-3.2.29) on Tantivy, its index in `.mimirbase/local/search/`. Not on wasm32: there
+# Tantivy's IndexWriter cannot start (it needs threads), so the web build has no incremental index
+# and keeps the R-3.2.24 matching (docs/decisions/2026-11-28-ranked-search-runs-on-tantivy-with-its-index-per-device-in-m.md).
+tantivy = { workspace = true, features = ["mmap"] }
 getrandom = "0.4.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "json"], optional = true }
 

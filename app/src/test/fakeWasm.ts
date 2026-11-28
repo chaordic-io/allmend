@@ -24,7 +24,8 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     readNote: (n) => record("readNote", { text: n }),
     backlinks: () => record("backlinks", []),
     resolveLink: (from, link) => record("resolveLink", { note: `${from}>${(link as { target: string }).target}` }),
-    search: () => record("search", [{ label: "x" }]),
+    suggest: () => record("suggest", [{ label: "x" }]),
+    search: () => record("search", { hits: [], total: 0, words: [], filter: null }),
     addAttachment: (note, name, bytes) => record("addAttachment", { path: `attachments/${name}`, link: `![[attachments/${name}]]`, note, size: bytes.length }),
     readFile: (path) => record("readFile", new TextEncoder().encode(path)),
     listAttachments: (note) => record("listAttachments", [{ path: "attachments/a.png", size: 3, linkedFrom: note === null ? [] : [note] }]),
@@ -70,6 +71,8 @@ export function fakeModule(
     // in crates/vault-wasm/js/test/wasm.test.ts): concatenation with the failing vaults named,
     // sorted handles, newest first.
     merge: {
+      // The merged answers and the limit, as given, so a test sees what the module was handed.
+      searchResults: (results, limit) => ({ merged: results, limit }),
       taskResults: (results) => {
         const all = results.map((r) => ({ vault: r.vault, ...(r.result as { ok: boolean; tasks?: unknown[]; error?: unknown }) }));
         const parsed = all.filter((r) => r.ok);

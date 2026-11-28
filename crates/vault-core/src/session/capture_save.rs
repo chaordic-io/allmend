@@ -4,7 +4,6 @@
 use super::api::{ApplyResult, CapturePreview, CaptureRequest, CaptureResult, TaskDefaults};
 use super::{ApiError, Session};
 use crate::history::{Actor, ChangeId};
-use crate::model::Span;
 use crate::model::fold::eq_loose;
 use crate::ops::{self, NewTask, OpError, Target};
 use crate::paths::VaultPath;
@@ -41,19 +40,29 @@ impl Session {
         }
     }
 
-    /// Creates the project `name` (R-3.3.58): `<projects folder>/<name>/index.md` titled
-    /// `# <name>`. Returns its `index.md` and its key.
+    /// Creates the project `name` in `folder` (`""`: the vault's root; R-3.3.58):
+    /// `<folder>/<name>/index.md` marked `type: project` and titled `# <name>`. Returns its
+    /// `index.md` and its key.
     ///
     /// # Errors
-    /// `invalid` when a project of that name exists or a note is in its folder already, or the
-    /// name is not one non-empty line; storage errors.
+    /// `invalid` when a project of that name exists or a note is in its folder already, the
+    /// name is not one non-empty line, the folder cannot hold a project
+    /// ([`Session::project_folder`]), or, where storage folds case, it is another spelling of
+    /// a folder holding files ([`Session::check_folder_spelling`]); storage errors.
     pub(crate) fn create_project_named(
         &mut self,
         name: &str,
+        folder: &str,
         actor: &Actor,
         result: &mut ApplyResult,
     ) -> Result<(VaultPath, String), ApiError> {
-        let plan = self.plan_new_project(name).map_err(refusal)?;
+        let folder = self.project_folder(folder)?;
+        let plan = self
+            .plan_new_project(name, folder.as_ref())
+            .map_err(refusal)?;
+        if let Some(parent) = plan.path.parent() {
+            self.check_folder_spelling(&parent)?;
+        }
         // A note written into its folder meanwhile: refused like a taken name.
         self.run(&|s, _| ops::create_project(s, &plan), actor, result)
             .map_err(|e| match e.code {
@@ -71,22 +80,22 @@ impl Session {
         Ok((plan.path, key))
     }
 
-    /// The project [`Session::create_project_named`] would create for `name` (R-3.3.58).
-    fn plan_new_project(&self, name: &str) -> Result<ops::NewProject, OpError> {
-        let folder = self.vault.config().projects.clone();
-        let set = ops::NoteSet::configured(
-            self.notes.values(),
-            self.vault.config().inbox.clone(),
-            &folder,
-        );
-        ops::plan_project(&set, name, None)
+    /// The project [`Session::create_project_named`] would create for `name` in `folder`
+    /// (R-3.3.58).
+    fn plan_new_project(
+        &self,
+        name: &str,
+        folder: Option<&VaultPath>,
+    ) -> Result<ops::NewProject, OpError> {
+        let set = ops::NoteSet::from_refs(self.notes.values(), self.vault.config().inbox.clone());
+        ops::plan_project(&set, name, None, folder)
     }
 
     /// Whether a capture's `>target` names the project its `#name` is about to create, as
     /// [`crate::project::Projects::by_name`] will once it exists (R-3.7.15): its title, its
     /// folder's portable name or its planned key, ignoring case and accents.
-    fn names_planned_project(&self, name: &str, target: &str) -> bool {
-        let plan = self.plan_new_project(name).ok();
+    fn names_planned_project(&self, name: &str, folder: Option<&VaultPath>, target: &str) -> bool {
+        let plan = self.plan_new_project(name, folder).ok();
         let folder = plan.as_ref().and_then(|p| p.path.parent());
         crate::project::is_named(
             target,
@@ -96,8 +105,10 @@ impl Session {
         )
     }
 
-    /// The task a capture stands for and where it goes (R-3.7.15, R-3.10.8), creating the
-    /// project a new `#Name` names, as `actor`. What was typed wins over `defaults`: a typed
+    /// The task a capture `request` stands for and where it goes (R-3.7.15, R-3.10.8), creating
+    /// the project a new `#Name` names in its `project_folder` (`""`: the vault's root;
+    /// R-3.6.43), as `actor`; its `vault` is not checked here. What was typed wins over its
+    /// `defaults`: a typed
     /// date, priority or `#Name`; the list's project is used only when neither `#Name` nor
     /// `>Name` was typed. With `>Name` and `#Name`, the task goes to the `>` target with a
     /// `@project` token for the `#` project.
@@ -107,18 +118,17 @@ impl Session {
     /// target or default project; storage errors.
     pub fn prepare_capture(
         &mut self,
-        text: &str,
-        ignored: &[Span],
-        locale: &str,
-        date_order: Option<crate::capture::DateOrder>,
-        defaults: Option<&TaskDefaults>,
+        request: &CaptureRequest,
         actor: &Actor,
     ) -> Result<PreparedCapture, ApiError> {
-        let preview = self.capture_preview(text, ignored, locale, date_order)?;
+        let text = request.text.as_str();
+        let project_folder = request.project_folder.as_str();
+        let preview =
+            self.capture_preview(text, &request.ignored, &request.locale, request.date_order)?;
         let mut task = preview.to_new_task(text);
         self.store_times(&mut task);
-        let defaults = defaults.cloned().unwrap_or_default();
-        apply_defaults(&mut task, &defaults)?;
+        let defaults = request.defaults.clone().unwrap_or_default();
+        apply_defaults(&mut task, &defaults, &self.vault.config().statuses())?;
         // Every lookup that can fail runs before a new project is written, so a refused capture
         // leaves nothing behind. A `>Name` naming the project this `#Name` creates is looked up
         // once that project exists.
@@ -127,8 +137,15 @@ impl Session {
             .as_ref()
             .filter(|p| p.key.is_none())
             .map(|p| p.name.as_str());
+        let folder = match new_project {
+            Some(_) => self.project_folder(project_folder)?,
+            None => None,
+        };
         let typed_target = match &preview.target {
-            Some(name) if !new_project.is_some_and(|p| self.names_planned_project(p, name)) => {
+            Some(name)
+                if !new_project
+                    .is_some_and(|p| self.names_planned_project(p, folder.as_ref(), name)) =>
+            {
                 Some(self.capture_target(name)?)
             }
             _ => None,
@@ -138,7 +155,8 @@ impl Session {
         let project = match preview.project.as_ref().map(|p| (&p.name, &p.key)) {
             Some((_, Some(key))) => Some(key.clone()),
             Some((name, None)) => {
-                let (_, key) = self.create_project_named(name, actor, &mut result)?;
+                let (_, key) =
+                    self.create_project_named(name, project_folder, actor, &mut result)?;
                 created_project = Some(key.clone());
                 Some(key)
             }
@@ -192,14 +210,7 @@ impl Session {
         actor: &Actor,
     ) -> Result<CaptureResult, ApiError> {
         self.check_vault(&request.vault)?;
-        let prepared = self.prepare_capture(
-            &request.text,
-            &request.ignored,
-            &request.locale,
-            request.date_order,
-            request.defaults.as_ref(),
-            actor,
-        )?;
+        let prepared = self.prepare_capture(request, actor)?;
         let mut result = ApplyResult {
             changes: prepared.changes,
             ..ApplyResult::default()
@@ -231,22 +242,35 @@ fn refusal(e: OpError) -> ApiError {
     }
 }
 
-/// Adds the list's fields the capture did not type (R-3.10.8): `@due`, `@p`, and a `#tag` at
+/// Adds the list's fields the capture did not type (R-3.10.8): `@due`, `@p`, `@status` (a status
+/// of the vault, `statuses`, written as it spells it, R-3.6.57), and a `#tag` at
 /// the end of the title unless the title has it (typed `#tag`, which capture saves as `\#tag`,
 /// becomes the tag where it is).
-fn apply_defaults(task: &mut NewTask, defaults: &TaskDefaults) -> Result<(), ApiError> {
+fn apply_defaults(
+    task: &mut NewTask,
+    defaults: &TaskDefaults,
+    statuses: &[String],
+) -> Result<(), ApiError> {
     let has = |task: &NewTask, key: &str| task.tokens.iter().any(|(k, _)| k == key);
     if let Some(due) = defaults.due
         && !has(task, "due")
     {
         task.tokens.push(("due".to_owned(), Some(due.to_string())));
     }
-    if let Some(p) = defaults.priority {
-        if !(1..=4).contains(&p) {
-            return Err(ApiError::invalid("the priority must be 1 to 4").with_field("defaults"));
-        }
-        if !has(task, "p") {
-            task.tokens.push(("p".to_owned(), Some(p.to_string())));
+    if let Some(p) = defaults.priority
+        && !has(task, "p")
+    {
+        task.tokens
+            .push(("p".to_owned(), Some(p.as_str().to_owned())));
+    }
+    if let Some(name) = &defaults.status {
+        let spelled = crate::model::defined_status(statuses, name).ok_or_else(|| {
+            ApiError::invalid(format!("`{name}` is not a status of this vault"))
+                .with_field("defaults")
+        })?;
+        if !has(task, "status") {
+            task.tokens
+                .push(("status".to_owned(), Some(spelled.to_owned())));
         }
     }
     if let Some(tag) = &defaults.tag {

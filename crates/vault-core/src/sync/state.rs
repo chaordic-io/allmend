@@ -35,6 +35,44 @@ pub struct SyncState {
     /// so they arrive once the clash is gone (R-3.4.22).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub clashed: std::collections::BTreeMap<crate::sync::wire::VaultPath, Option<BlobHash>>,
+    /// The member's role in the vault as the server last reported it (`GET /vaults/{id}`),
+    /// learnt at each sync round; `None` until a server told it. This is a local, unsynced
+    /// cache of the server's answer, kept under `.mimirbase/local/` and never in a vault file:
+    /// membership and roles live only on the server (CLAUDE.md), which checks every write
+    /// itself. It only lets the device skip writes the server would refuse (R-3.3.72).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<MemberRole>,
+}
+
+/// A member's role in a vault, as `mimirbased` names it (R-2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemberRole {
+    /// Reads only.
+    Viewer,
+    /// Reads and writes.
+    Editor,
+    /// Everything.
+    Owner,
+}
+
+impl MemberRole {
+    /// The role named `name` in the server's answer; `None` for a name this version doesn't know.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "viewer" => Some(Self::Viewer),
+            "editor" => Some(Self::Editor),
+            "owner" => Some(Self::Owner),
+            _ => None,
+        }
+    }
+
+    /// Whether the role may write files (editors and owners, R-2.2).
+    #[must_use]
+    pub const fn can_write(self) -> bool {
+        !matches!(self, Self::Viewer)
+    }
 }
 
 /// The client change id of a push, and the hash of the ops it was for.

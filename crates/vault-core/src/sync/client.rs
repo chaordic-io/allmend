@@ -311,6 +311,7 @@ impl SyncClient {
 
     fn round(&self) -> Result<SyncReport, SyncError> {
         let mut report = SyncReport::default();
+        self.learn_role()?;
         self.pull(&mut report)?;
         // Conflicts, missing blobs and refused paths use up attempts; a committed batch does
         // not while more ops wait behind it (a first sync of a large vault), nor does leaving
@@ -852,6 +853,26 @@ impl SyncClient {
         remote.renames.clear();
         remote.from_head = true;
         Ok(remote)
+    }
+
+    /// Asks the server for the caller's role and keeps it in the sync state, for the open's
+    /// `AGENTS.md` refresh to skip a write a viewer's device would make (R-3.3.72). A server
+    /// that can't be reached fails the round, as the pull would; any other refusal (an agent
+    /// token, which the route doesn't take) or an answer without a known role leaves the stored
+    /// role as the server last reported it: the role only saves the device a refused write,
+    /// and the pull reports a real refusal itself.
+    fn learn_role(&self) -> Result<(), SyncError> {
+        let role = match self.transport.role() {
+            Ok(Some(role)) => role,
+            Err(e) if e.is_transient() => return Err(e.into()),
+            Ok(None) | Err(_) => return Ok(()),
+        };
+        let mut state = self.state()?;
+        if state.role != Some(role) {
+            state.role = Some(role);
+            state.save(self.vault.fs().as_ref())?;
+        }
+        Ok(())
     }
 
     /// Pulls up to the head and brings the local files to it (R-3.4.23, R-3.4.24).

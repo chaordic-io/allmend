@@ -3,7 +3,7 @@
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { coreParse } from "../../test/coreParse";
-import { continueList, formatState, indentItem, ParseModel, PLAIN, setHeading, toggleInline, toggleLink, toggleList, toggleQuote } from "./formatting";
+import { closeFence, continueList, formatState, indentItem, ParseModel, PLAIN, setHeading, toggleCodeBlock, toggleInline, toggleLink, toggleList, toggleQuote } from "./formatting";
 
 function at(marked: string): EditorState {
   const cursor = marked.indexOf("‸");
@@ -111,6 +111,50 @@ describe("R-3.6.50: headings, lists and quotes apply to the selected lines", () 
   });
 });
 
+describe("R-3.6.50: after a line format the cursor stays on the same text", () => {
+  it("goes after a marker put in at the cursor (an empty line, the line's start)", () => {
+    expect(run("‸\n", (s, m) => setHeading(s, m, 1))).toBe("# ‸\n");
+    expect(run("‸Title\n", (s, m) => setHeading(s, m, 2))).toBe("## ‸Title\n");
+    expect(run("‸\n", (s, m) => toggleList(s, m, "bullet"))).toBe("- ‸\n");
+    expect(run("‸item\n", (s, m) => toggleList(s, m, "ordered"))).toBe("1. ‸item\n");
+    expect(run("‸\n", (s, m) => toggleList(s, m, "task"))).toBe("- [ ] ‸\n");
+    expect(run("‸said\n", toggleQuote)).toBe("> ‸said\n");
+    expect(run("  ‸x\n", (s, m) => toggleList(s, m, "bullet"))).toBe("  - ‸x\n");
+  });
+
+  it("stays at the end of the line's text", () => {
+    expect(run("Title‸\n", (s, m) => setHeading(s, m, 1))).toBe("# Title‸\n");
+    expect(run("item‸\n", (s, m) => toggleList(s, m, "bullet"))).toBe("- item‸\n");
+  });
+
+  it("moves to where the text starts when the marker it was in is replaced or taken away", () => {
+    expect(run("#‸# Title\n", (s, m) => setHeading(s, m, 1))).toBe("# ‸Title\n");
+    expect(run("‸## Title\n", (s, m) => setHeading(s, m, 0))).toBe("‸Title\n");
+    expect(run("- ‸item\n", (s, m) => toggleList(s, m, "bullet"))).toBe("‸item\n");
+    expect(run("‸- item\n", (s, m) => toggleList(s, m, "ordered"))).toBe("1. ‸item\n");
+    expect(run("> ‸said\n", toggleQuote)).toBe("‸said\n");
+    expect(run("- [ ] ta‸sk\n", (s, m) => toggleList(s, m, "task"))).toBe("ta‸sk\n");
+  });
+
+  it("keeps a selection over lines on the same text", () => {
+    expect(run("«one\ntwo»\n", (s, m) => toggleList(s, m, "bullet"))).toBe("- «one\n- two»\n");
+    expect(run("«one\ntwo»\n", (s, m) => setHeading(s, m, 3))).toBe("### «one\n### two»\n");
+    expect(run("«one\ntwo»\n", toggleQuote)).toBe("> «one\n> two»\n");
+    expect(run("«- one\n- two»\n", (s, m) => toggleList(s, m, "bullet"))).toBe("«one\ntwo»\n");
+    expect(run("«1. one\n2. two»\n", (s, m) => toggleList(s, m, "task"))).toBe("- [ ] «one\n- [ ] two»\n");
+  });
+
+  it("puts the cursor inside new inline markers, and keeps a selection inside them", () => {
+    expect(run("‸\n", (s, m) => toggleInline(s, m, "strong"))).toBe("**‸**\n");
+    expect(run("‸\n", (s, m) => toggleInline(s, m, "emphasis"))).toBe("*‸*\n");
+    expect(run("‸\n", (s, m) => toggleInline(s, m, "strikethrough"))).toBe("~~‸~~\n");
+    expect(run("‸\n", (s, m) => toggleInline(s, m, "code"))).toBe("`‸`\n");
+    expect(run("‸\n", toggleLink)).toBe("[‸]()\n");
+    expect(run("«one\ntwo»\n", (s, m) => toggleInline(s, m, "code"))).toBe("`«one`\n`two»`\n");
+    expect(run("**«bold»**\n", (s, m) => toggleInline(s, m, "strong"))).toBe("«bold»\n");
+  });
+});
+
 describe("R-3.6.50: pressed buttons follow the core's parse", () => {
   const state = (marked: string) => {
     const s = at(marked);
@@ -200,5 +244,68 @@ describe("R-3.6.51: Tab and Shift+Tab indent list items", () => {
     expect(run("- a‸\n", (s, m) => indentItem(s, m, false))).toBe("- a‸\n");
     expect(run("- a‸\n", (s, m) => indentItem(s, m, true))).toBe("- a‸\n");
     expect(run("plain‸\n", (s, m) => indentItem(s, m, false))).toBe("(default)");
+  });
+});
+
+describe("R-3.6.50, R-3.6.53: the code block button and closing fences", () => {
+  it("puts a whole block in with the cursor on its empty line", () => {
+    expect(run("‸\n", toggleCodeBlock)).toBe("```\n‸\n```\n");
+    expect(run("text‸\n", toggleCodeBlock)).toBe("text\n```\n‸\n```\n");
+  });
+
+  it("wraps the selected lines, keeping them selected", () => {
+    expect(run("«one\ntwo»\n", toggleCodeBlock)).toBe("```\n«one\ntwo»\n```\n");
+    expect(run("a «b»\n", toggleCodeBlock)).toBe("```\n«a b»\n```\n");
+  });
+
+  it("wraps selected lines holding a fenced block in a longer fence, so the block stays inside", () => {
+    // Regression: a three-backtick fence paired up with the selected block's own fences.
+    expect(run("«a\n```js\nx\n```\nb»\n", toggleCodeBlock)).toBe("````\n«a\n```js\nx\n```\nb»\n````\n");
+    expect(run("«a\n`````\nx\n`````»\n", toggleCodeBlock)).toBe("``````\n«a\n`````\nx\n`````»\n``````\n");
+    // A `~~~` block cannot close a backtick fence.
+    expect(run("«a\n~~~\nx\n~~~»\n", toggleCodeBlock)).toBe("```\n«a\n~~~\nx\n~~~»\n```\n");
+    // Regression: backtick lines inside a selected `~~~` block are code, yet would close the new fence.
+    expect(run("«a\n~~~\n```\n~~~»\n", toggleCodeBlock)).toBe("````\n«a\n~~~\n```\n~~~»\n````\n");
+    expect(run("«a\n~~~\n`````\n~~~»\n", toggleCodeBlock)).toBe("``````\n«a\n~~~\n`````\n~~~»\n``````\n");
+  });
+
+  it("takes the fences away in a block, keeping the code and the cursor on it", () => {
+    expect(run("```js\nco‸de\n```\n", toggleCodeBlock)).toBe("co‸de\n");
+    expect(run("```\nco‸de\n", toggleCodeBlock)).toBe("co‸de\n");
+  });
+
+  it("keeps the list item when its fence opens it, its first code line moving up into it", () => {
+    // Regression: the whole opening line went, the item's marker with it.
+    expect(run("- ```js\n  co‸de\n  ```\n", toggleCodeBlock)).toBe("- co‸de\n");
+    expect(run("1. ```\n   a‸\n   b\n   ```\n", toggleCodeBlock)).toBe("1. a‸\n   b\n");
+    expect(run("> - ```\n>   co‸de\n>   ```\n", toggleCodeBlock)).toBe("> - co‸de\n");
+  });
+
+  it("shows the button pressed in a fenced block", () => {
+    const state = at("```\nco‸de\n```\n");
+    expect(formatState(state, model(state)).codeBlock).toBe(true);
+    const plain = at("co‸de\n");
+    expect(formatState(plain, model(plain)).codeBlock).toBe(false);
+  });
+
+  it("closes a new fence on Enter, a language after it or not, the cursor between", () => {
+    expect(run("```‸", closeFence)).toBe("```\n‸\n```");
+    expect(run("```python‸\n", closeFence)).toBe("```python\n‸\n```\n");
+    expect(run("~~~~‸\n", closeFence)).toBe("~~~~\n‸\n~~~~\n");
+    expect(run("> ```‸\n", closeFence)).toBe("> ```\n> ‸\n> ```\n");
+  });
+
+  it("closes a fence that opens a list item in the item's text, never repeating its marker", () => {
+    // Regression: the marker went onto both new lines, making two new items.
+    expect(run("- ```‸", closeFence)).toBe("- ```\n  ‸\n  ```");
+    expect(run("1. ```‸\n", closeFence)).toBe("1. ```\n   ‸\n   ```\n");
+    expect(run("> - ```js‸\n", closeFence)).toBe("> - ```js\n>   ‸\n>   ```\n");
+  });
+
+  it("leaves Enter alone in a closed block, with code after it, or off the fence's end", () => {
+    expect(run("```‸\ncode\n```\n", closeFence)).toBe("(default)");
+    expect(run("```‸\ncode\n", closeFence)).toBe("(default)");
+    expect(run("``‸`\n", closeFence)).toBe("(default)");
+    expect(run("plain‸\n", closeFence)).toBe("(default)");
   });
 });

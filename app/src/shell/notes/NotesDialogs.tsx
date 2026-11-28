@@ -2,17 +2,20 @@ import { useId, useState, type ReactNode } from "react";
 import { useT } from "../../i18n/useT";
 import { Dialog } from "../Dialog";
 
-/** Asks for a name: a new note, folder or project, or a rename. Save is offered once a name is typed. */
+/** Asks for a name: a new note, folder or project, or a rename. Save is offered once a name is
+ * typed. `children` are more fields after the name (a new project's folder). */
 export function NameDialog({
   title,
   initial = "",
   onSave,
   onClose,
+  children,
 }: {
   readonly title: string;
   readonly initial?: string;
   readonly onSave: (name: string) => void;
   readonly onClose: () => void;
+  readonly children?: ReactNode;
 }) {
   const t = useT();
   const titleId = useId();
@@ -39,6 +42,7 @@ export function NameDialog({
             setValue(event.target.value);
           }}
         />
+        {children}
         <div className="dialog__actions">
           <button type="button" className="button" onClick={onClose}>
             {t("capture.cancel")}

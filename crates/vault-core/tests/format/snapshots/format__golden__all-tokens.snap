@@ -29,11 +29,11 @@ expression: json
       "last_line": 3,
       "line_span": {
         "start": 10,
-        "end": 233
+        "end": 236
       },
       "span": {
         "start": 10,
-        "end": 234
+        "end": 237
       },
       "parent": null,
       "task": 0,
@@ -50,154 +50,154 @@ expression: json
       "line": 4,
       "last_line": 4,
       "line_span": {
-        "start": 234,
-        "end": 290
+        "start": 237,
+        "end": 293
       },
       "span": {
-        "start": 234,
-        "end": 291
+        "start": 237,
+        "end": 294
       },
       "parent": null,
       "task": 1,
       "marker_span": {
-        "start": 234,
-        "end": 235
+        "start": 237,
+        "end": 238
       },
       "checkbox_span": {
-        "start": 236,
-        "end": 239
+        "start": 239,
+        "end": 242
       }
     },
     {
       "line": 5,
       "last_line": 5,
       "line_span": {
-        "start": 291,
-        "end": 333
+        "start": 294,
+        "end": 336
       },
       "span": {
-        "start": 291,
-        "end": 334
+        "start": 294,
+        "end": 337
       },
       "parent": null,
       "task": 2,
       "marker_span": {
-        "start": 291,
-        "end": 292
+        "start": 294,
+        "end": 295
       },
       "checkbox_span": {
-        "start": 293,
-        "end": 296
+        "start": 296,
+        "end": 299
       }
     },
     {
       "line": 6,
       "last_line": 6,
       "line_span": {
-        "start": 334,
-        "end": 418
+        "start": 337,
+        "end": 421
       },
       "span": {
-        "start": 334,
-        "end": 419
+        "start": 337,
+        "end": 422
       },
       "parent": null,
       "task": 3,
       "marker_span": {
-        "start": 334,
-        "end": 335
+        "start": 337,
+        "end": 338
       },
       "checkbox_span": {
-        "start": 336,
-        "end": 339
+        "start": 339,
+        "end": 342
       }
     },
     {
       "line": 7,
       "last_line": 7,
       "line_span": {
-        "start": 419,
-        "end": 472
+        "start": 422,
+        "end": 477
       },
       "span": {
-        "start": 419,
-        "end": 473
+        "start": 422,
+        "end": 478
       },
       "parent": null,
       "task": 4,
       "marker_span": {
-        "start": 419,
-        "end": 420
+        "start": 422,
+        "end": 423
       },
       "checkbox_span": {
-        "start": 421,
-        "end": 424
+        "start": 424,
+        "end": 427
       }
     },
     {
       "line": 8,
       "last_line": 8,
       "line_span": {
-        "start": 473,
-        "end": 555
+        "start": 478,
+        "end": 560
       },
       "span": {
-        "start": 473,
-        "end": 556
+        "start": 478,
+        "end": 561
       },
       "parent": null,
       "task": 5,
       "marker_span": {
-        "start": 473,
-        "end": 474
+        "start": 478,
+        "end": 479
       },
       "checkbox_span": {
-        "start": 475,
-        "end": 478
+        "start": 480,
+        "end": 483
       }
     },
     {
       "line": 9,
       "last_line": 9,
       "line_span": {
-        "start": 556,
-        "end": 628
+        "start": 561,
+        "end": 633
       },
       "span": {
-        "start": 556,
-        "end": 629
+        "start": 561,
+        "end": 634
       },
       "parent": null,
       "task": 6,
       "marker_span": {
-        "start": 556,
-        "end": 557
+        "start": 561,
+        "end": 562
       },
       "checkbox_span": {
-        "start": 558,
-        "end": 561
+        "start": 563,
+        "end": 566
       }
     },
     {
       "line": 10,
       "last_line": 10,
       "line_span": {
-        "start": 629,
-        "end": 693
+        "start": 634,
+        "end": 698
       },
       "span": {
-        "start": 629,
-        "end": 694
+        "start": 634,
+        "end": 699
       },
       "parent": null,
       "task": 7,
       "marker_span": {
-        "start": 629,
-        "end": 630
+        "start": 634,
+        "end": 635
       },
       "checkbox_span": {
-        "start": 631,
-        "end": 634
+        "start": 636,
+        "end": 639
       }
     }
   ],
@@ -250,58 +250,58 @@ expression: json
         },
         {
           "key": "p",
-          "value": "1",
+          "value": "high",
           "span": {
             "start": 146,
-            "end": 151
+            "end": 154
           }
         },
         {
           "key": "est",
           "value": "1h30m",
           "span": {
-            "start": 152,
-            "end": 163
+            "start": 155,
+            "end": 166
           }
         },
         {
           "key": "assign",
           "value": "sam",
           "span": {
-            "start": 164,
-            "end": 176
+            "start": 167,
+            "end": 179
           }
         },
         {
           "key": "assign",
           "value": "kim",
           "span": {
-            "start": 177,
-            "end": 189
+            "start": 180,
+            "end": 192
           }
         },
         {
           "key": "project",
           "value": "website",
           "span": {
-            "start": 190,
-            "end": 207
+            "start": 193,
+            "end": 210
           }
         },
         {
           "key": "prev",
           "value": "t-3m9a",
           "span": {
-            "start": 208,
-            "end": 221
+            "start": 211,
+            "end": 224
           }
         },
         {
           "key": "id",
           "value": "t-8f2k",
           "span": {
-            "start": 222,
-            "end": 233
+            "start": 225,
+            "end": 236
           }
         }
       ],
@@ -314,11 +314,11 @@ expression: json
         "last_line": 3,
         "line_span": {
           "start": 10,
-          "end": 233
+          "end": 236
         },
         "span": {
           "start": 10,
-          "end": 234
+          "end": 237
         },
         "heading_path": [
           "Tokens"
@@ -335,24 +335,24 @@ expression: json
           "key": "done",
           "value": "2026-11-25",
           "span": {
-            "start": 249,
-            "end": 266
+            "start": 252,
+            "end": 269
           }
         },
         {
           "key": "every",
           "value": "2w!",
           "span": {
-            "start": 267,
-            "end": 278
+            "start": 270,
+            "end": 281
           }
         },
         {
           "key": "id",
           "value": "t-7xq2",
           "span": {
-            "start": 279,
-            "end": 290
+            "start": 282,
+            "end": 293
           }
         }
       ],
@@ -364,12 +364,12 @@ expression: json
         "line": 4,
         "last_line": 4,
         "line_span": {
-          "start": 234,
-          "end": 290
+          "start": 237,
+          "end": 293
         },
         "span": {
-          "start": 234,
-          "end": 291
+          "start": 237,
+          "end": 294
         },
         "heading_path": [
           "Tokens"
@@ -386,8 +386,8 @@ expression: json
           "key": "cancelled",
           "value": "2026-11-26",
           "span": {
-            "start": 311,
-            "end": 333
+            "start": 314,
+            "end": 336
           }
         }
       ],
@@ -399,12 +399,12 @@ expression: json
         "line": 5,
         "last_line": 5,
         "line_span": {
-          "start": 291,
-          "end": 333
+          "start": 294,
+          "end": 336
         },
         "span": {
-          "start": 291,
-          "end": 334
+          "start": 294,
+          "end": 337
         },
         "heading_path": [
           "Tokens"
@@ -421,32 +421,32 @@ expression: json
           "key": "energy",
           "value": "low",
           "span": {
-            "start": 358,
-            "end": 370
+            "start": 361,
+            "end": 373
           }
         },
         {
           "key": "waiting",
           "value": null,
           "span": {
-            "start": 371,
-            "end": 379
+            "start": 374,
+            "end": 382
           }
         },
         {
           "key": "context",
           "value": "home office",
           "span": {
-            "start": 380,
-            "end": 401
+            "start": 383,
+            "end": 404
           }
         },
         {
           "key": "nested",
           "value": "a (b) c",
           "span": {
-            "start": 402,
-            "end": 418
+            "start": 405,
+            "end": 421
           }
         }
       ],
@@ -458,12 +458,12 @@ expression: json
         "line": 6,
         "last_line": 6,
         "line_span": {
-          "start": 334,
-          "end": 418
+          "start": 337,
+          "end": 421
         },
         "span": {
-          "start": 334,
-          "end": 419
+          "start": 337,
+          "end": 422
         },
         "heading_path": [
           "Tokens"
@@ -480,24 +480,24 @@ expression: json
           "key": "id",
           "value": "t-0000",
           "span": {
-            "start": 438,
-            "end": 449
+            "start": 441,
+            "end": 452
           }
         },
         {
           "key": "p",
-          "value": "4",
+          "value": "low",
           "span": {
-            "start": 450,
-            "end": 455
+            "start": 453,
+            "end": 460
           }
         },
         {
           "key": "due",
           "value": "2026-01-01",
           "span": {
-            "start": 456,
-            "end": 472
+            "start": 461,
+            "end": 477
           }
         }
       ],
@@ -509,12 +509,12 @@ expression: json
         "line": 7,
         "last_line": 7,
         "line_span": {
-          "start": 419,
-          "end": 472
+          "start": 422,
+          "end": 477
         },
         "span": {
-          "start": 419,
-          "end": 473
+          "start": 422,
+          "end": 478
         },
         "heading_path": [
           "Tokens"
@@ -531,40 +531,40 @@ expression: json
           "key": "due",
           "value": "tomorrow",
           "span": {
-            "start": 494,
-            "end": 508
+            "start": 499,
+            "end": 513
           }
         },
         {
           "key": "p",
           "value": "9",
           "span": {
-            "start": 509,
-            "end": 514
+            "start": 514,
+            "end": 519
           }
         },
         {
           "key": "est",
           "value": "1d",
           "span": {
-            "start": 515,
-            "end": 523
+            "start": 520,
+            "end": 528
           }
         },
         {
           "key": "id",
           "value": "t-NOPE",
           "span": {
-            "start": 524,
-            "end": 535
+            "start": 529,
+            "end": 540
           }
         },
         {
           "key": "remind",
           "value": "2026-11-28",
           "span": {
-            "start": 536,
-            "end": 555
+            "start": 541,
+            "end": 560
           }
         }
       ],
@@ -576,12 +576,12 @@ expression: json
         "line": 8,
         "last_line": 8,
         "line_span": {
-          "start": 473,
-          "end": 555
+          "start": 478,
+          "end": 560
         },
         "span": {
-          "start": 473,
-          "end": 556
+          "start": 478,
+          "end": 561
         },
         "heading_path": [
           "Tokens"
@@ -602,12 +602,12 @@ expression: json
         "line": 9,
         "last_line": 9,
         "line_span": {
-          "start": 556,
-          "end": 628
+          "start": 561,
+          "end": 633
         },
         "span": {
-          "start": 556,
-          "end": 629
+          "start": 561,
+          "end": 634
         },
         "heading_path": [
           "Tokens"
@@ -624,16 +624,16 @@ expression: json
           "key": "due",
           "value": "2026-11-28T15:00-05:30",
           "span": {
-            "start": 646,
-            "end": 674
+            "start": 651,
+            "end": 679
           }
         },
         {
           "key": "start",
           "value": "2026-11-01",
           "span": {
-            "start": 675,
-            "end": 693
+            "start": 680,
+            "end": 698
           }
         }
       ],
@@ -645,12 +645,12 @@ expression: json
         "line": 10,
         "last_line": 10,
         "line_span": {
-          "start": 629,
-          "end": 693
+          "start": 634,
+          "end": 698
         },
         "span": {
-          "start": 629,
-          "end": 694
+          "start": 634,
+          "end": 699
         },
         "heading_path": [
           "Tokens"

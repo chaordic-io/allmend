@@ -6,12 +6,15 @@ import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { NotePath, VaultId } from "../../core/types";
+import { App } from "../../App";
+import de from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, demoConflict, PROJECT_PATH, websiteNote } from "../../test/demoData";
 import { okResult, task } from "../../test/fakeCore";
 import { coreParse } from "../../test/coreParse";
 import { NoteBuilder } from "../../test/noteBuilder";
-import { present, renderApp } from "../../test/render";
+import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
+import { ERROR_MESSAGES } from "../errors";
 import { freshModel } from "./editorFormat";
 import { linkContext, SAVE_DELAY_MS } from "./NoteEditor";
 
@@ -19,10 +22,22 @@ import { linkContext, SAVE_DELAY_MS } from "./NoteEditor";
 // docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
 const NOTE_HASH = "#/notes/projects/Website%20relaunch/index.md";
 
-async function openNote(hash = NOTE_HASH, conflicts = false) {
+/** Adds `[[Nowhere]]`, a link the core can't resolve, to the open note and finds it. */
+async function missingLink(editor: EditorView, root: ShadowRoot): Promise<HTMLElement> {
+  act(() => {
+    editor.dispatch({ changes: { from: editor.state.doc.length, insert: "\nSee [[Nowhere]].\n" }, selection: EditorSelection.cursor(0) });
+  });
+  return waitFor(() => {
+    const found = [...root.querySelectorAll<HTMLElement>(".cm-link")].find((l) => l.textContent === "[[Nowhere]]");
+    if (found === undefined) throw new Error("no link");
+    return found;
+  });
+}
+
+async function openNote(hash = NOTE_HASH, conflicts = false, platform: FakePlatform = createFakePlatform()) {
   window.location.hash = hash;
   const core = createDemoCore({ conflicts });
-  const view = renderApp({ core });
+  const view = renderApp({ core, platform });
   const host = await waitFor(
     () => {
       const el = document.querySelector<HTMLElement>(".note__editor");
@@ -46,7 +61,8 @@ describe("R-3.6.19: the editor's live preview", () => {
     const { root } = await openNote();
     expect(screen.getByRole("heading", { level: 1, name: "Website relaunch" })).toBeInTheDocument();
     const chips = [...root.querySelectorAll(".cm-chip")].map((c) => c.textContent);
-    expect(chips).toEqual(expect.arrayContaining(["Priority 1", "@sam"]));
+    // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md: three named levels.
+    expect(chips).toEqual(expect.arrayContaining(["Priority: High", "@sam"]));
     expect(chips.some((c) => c.startsWith("Due "))).toBe(true);
     expect(root.querySelectorAll(".cm-checkbox")).toHaveLength(3);
     expect(root.querySelector(".cm-content")?.textContent).not.toContain("@id(");
@@ -238,6 +254,96 @@ describe("R-3.6.19: the editor's live preview", () => {
     fireEvent.click(link, { ctrlKey: true });
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(window.location.hash).toBe(before);
+  });
+
+  /** Puts `text` at the note's end and waits for the core's parse to mark its link `written`. */
+  async function linkInNote(editor: EditorView, root: ShadowRoot, text: string, written: string): Promise<HTMLElement> {
+    act(() => {
+      editor.dispatch({ changes: { from: editor.state.doc.length, insert: `\n${text}\n` }, selection: EditorSelection.cursor(0) });
+    });
+    return waitFor(() => {
+      const link = [...root.querySelectorAll<HTMLElement>(".cm-link[data-kind='external']")].find((l) => l.dataset["target"] === written);
+      if (link === undefined) throw new Error(`no link to ${written}`);
+      return link;
+    });
+  }
+
+  it("R-3.6.19: opens a web address in the browser on Ctrl- or Cmd-click, and nothing on a plain click", async () => {
+    // docs/decisions/2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables.md:
+    // before, a web address opened nothing.
+    const platform = createFakePlatform();
+    const { root, editor } = await openNote(NOTE_HASH, false, platform);
+    const before = window.location.hash;
+    const link = await linkInNote(editor, root, "See [the docs](https://example.com/docs).", "https://example.com/docs");
+    fireEvent.click(link);
+    expect(platform.openedLinks).toEqual([]);
+    fireEvent.click(link, { ctrlKey: true });
+    fireEvent.click(link, { metaKey: true });
+    expect(platform.openedLinks).toEqual(["https://example.com/docs", "https://example.com/docs"]);
+    expect(window.location.hash).toBe(before);
+  });
+
+  it("R-3.6.19: says a link the core can't resolve isn't in this vault on Ctrl-click, and opens nothing", async () => {
+    // Review question app-ui#1 (docs/decisions/2026-11-28-afternoon-answers-editor-missing-links-vault-restore-verification-pairs.md):
+    // before, the editor opened nothing and said nothing.
+    const { root, editor } = await openNote();
+    const before = window.location.hash;
+    fireEvent.click(await missingLink(editor, root), { ctrlKey: true });
+    expect(await screen.findByText("“Nowhere” isn’t in this vault")).toBeInTheDocument();
+    expect(window.location.hash).toBe(before);
+  });
+
+  it("R-3.6.5, R-3.6.19: the missing-link toast, the chips, code blocks and the text's name follow a language change made while the note is open", async () => {
+    // Regression: the editor kept the texts of the language it was made in, so the toast, the
+    // chips drawn after an edit and the text's accessible name stayed in English after switching
+    // to German, or until the chosen catalogue had loaded.
+    const { root, editor, rerender, core, platform } = await openNote();
+    rerender(<App core={core} platform={platform} keyboard="other" languages={["de-DE"]} />);
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe("de-DE");
+    });
+    expect(EditorView.findFromDOM(present(root.querySelector<HTMLElement>(".cm-editor")))).toBe(editor);
+    await waitFor(() => {
+      expect(root.querySelector(".cm-content")).toHaveAttribute("aria-label", de["editor.label"].replace("{title}", "Website relaunch"));
+    });
+    fireEvent.click(await missingLink(editor, root), { ctrlKey: true });
+    expect(await screen.findByText(de["task.linkMissing"].replace("{target}", "Nowhere"))).toBeInTheDocument();
+    // The edit redraws the chips: in German, with the German date format.
+    await waitFor(() => {
+      const chips = [...root.querySelectorAll(".cm-chip")].map((c) => c.textContent);
+      expect(chips).toContain("Priorität: hoch");
+      expect(chips.some((c) => c.startsWith("Fällig "))).toBe(true);
+    });
+    // A code block drawn after the switch labels its language picker in German too.
+    act(() => {
+      editor.dispatch({ changes: { from: editor.state.doc.length, insert: "\n```\nplain\n```\n" }, selection: EditorSelection.cursor(0) });
+    });
+    await waitFor(() => {
+      const select = present(root.querySelector<HTMLSelectElement>(".cm-codeblock__language"));
+      expect(select).toHaveAttribute("aria-label", de["editor.codeLanguage"]);
+      expect(select.options[0]?.textContent).toBe(de["editor.codePlain"]);
+    });
+  });
+
+  it("R-3.6.19: opens nothing for a web link of another scheme (mailto:)", async () => {
+    const platform = createFakePlatform();
+    const { root, editor } = await openNote(NOTE_HASH, false, platform);
+    const before = window.location.hash;
+    const link = await linkInNote(editor, root, "Write [Sam](mailto:sam@example.com).", "mailto:sam@example.com");
+    fireEvent.click(link, { ctrlKey: true });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(platform.openedLinks).toEqual([]);
+    expect(window.location.hash).toBe(before);
+  });
+
+  it("R-3.6.19: says so when the browser can't open a web address, as a task title's link does", async () => {
+    const platform = createFakePlatform();
+    platform.openWebLink = () => Promise.reject(new CoreError("invalid", "refused", "url"));
+    const { root, editor } = await openNote(NOTE_HASH, false, platform);
+    const link = await linkInNote(editor, root, "See [the docs](https://example.com/docs).", "https://example.com/docs");
+    fireEvent.click(link, { ctrlKey: true });
+    const text = en["task.openLinkFailed"].replace("{target}", "https://example.com/docs").replace("{reason}", en[ERROR_MESSAGES.invalid]);
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
   it("R-3.6.27: doesn't take q for quick capture while typing in the editor", async () => {
@@ -645,7 +751,7 @@ describe("R-3.6.21: [[ autocomplete", () => {
 
   it("R-3.2.22: offers only the notes of this note's vault, where the link resolves", async () => {
     const { editor, core, root } = await openNote();
-    core.data.vaults = [...core.data.vaults, { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday" }];
+    core.data.vaults = [...core.data.vaults, { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] }];
     core.data.search = [
       { kind: "notes", vault: "v-personal" as VaultId, path: "Meeting agenda.md" as NotePath, label: "Meeting agenda", insert: "Meeting agenda" },
       { kind: "notes", vault: "v-team" as VaultId, path: "Meeting notes.md" as NotePath, label: "Meeting notes", insert: "Meeting notes" },

@@ -3,7 +3,7 @@
 // and size; opening a file (the system app on desktop, a download on the web) and the in-app PDF
 // viewer. Every path comes from the core (resolveLink, addAttachment, TaskDetail); the bytes from
 // `readFile`. Nothing here parses a file name into a path.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
@@ -25,12 +25,23 @@ function blobOf(bytes: Uint8Array, path: string): Blob {
 
 /** Opening a vault file that is not a note: the system's app on desktop, a download on the web. */
 export function useOpenAttachment(vault: VaultId): (path: NotePath) => void {
+  const open = useOpenVaultFile();
+  return useCallback(
+    (path: NotePath) => {
+      open(vault, path);
+    },
+    [open, vault],
+  );
+}
+
+/** As {@link useOpenAttachment}, for a file of any open vault (a task list of all vaults). */
+export function useOpenVaultFile(): (vault: VaultId, path: NotePath) => void {
   const core = useCore();
   const platform = usePlatform();
   const toast = useToast();
   const t = useT();
   return useCallback(
-    (path: NotePath) => {
+    (vault: VaultId, path: NotePath) => {
       const name = fileNameOf(path);
       const failed = (raw: unknown) => {
         toast({ text: t("attach.openFailed", { name, reason: t(ERROR_MESSAGES[toCoreError(raw).code]) }) });
@@ -43,7 +54,7 @@ export function useOpenAttachment(vault: VaultId): (path: NotePath) => void {
         download(blobOf(bytes, path), name);
       }, failed);
     },
-    [core, platform, toast, t, vault],
+    [core, platform, toast, t],
   );
 }
 
@@ -116,8 +127,16 @@ export function useFileUrl(vault: VaultId, path: NotePath, revision = 0): Loaded
   return state.key === key ? state.loaded : { status: "loading" };
 }
 
+/**
+ * Whether the embeds are in the print view (R-3.6.52): they draw at once rather than when they
+ * scroll into view (the print view is never on screen, so no observer would ever see them), and
+ * offer no buttons.
+ */
+export const InPrint = createContext(false);
+
 /** Calls `onVisible` once the element scrolls into view (at once where there is no observer). */
 function useVisible(onVisible: () => void): (element: HTMLElement | null) => (() => void) | undefined {
+  const atOnce = useContext(InPrint);
   const seen = useRef(false);
   const callback = useRef(onVisible);
   useEffect(() => {
@@ -130,7 +149,7 @@ function useVisible(onVisible: () => void): (element: HTMLElement | null) => (()
       seen.current = true;
       callback.current();
     };
-    if (typeof IntersectionObserver === "undefined") {
+    if (atOnce || typeof IntersectionObserver === "undefined") {
       show();
       return undefined;
     }
@@ -144,7 +163,7 @@ function useVisible(onVisible: () => void): (element: HTMLElement | null) => (()
     return () => {
       observer.disconnect();
     };
-  }, []);
+  }, [atOnce]);
 }
 
 /**
@@ -152,6 +171,7 @@ function useVisible(onVisible: () => void): (element: HTMLElement | null) => (()
  * (at once, as in view, where there is no observer).
  */
 function useInView(onChange: (inView: boolean) => void, margin: string): (element: HTMLElement | null) => (() => void) | undefined {
+  const atOnce = useContext(InPrint);
   const callback = useRef(onChange);
   useEffect(() => {
     callback.current = onChange;
@@ -159,7 +179,7 @@ function useInView(onChange: (inView: boolean) => void, margin: string): (elemen
   return useCallback(
     (element: HTMLElement | null): (() => void) | undefined => {
       if (element === null) return undefined;
-      if (typeof IntersectionObserver === "undefined") {
+      if (atOnce || typeof IntersectionObserver === "undefined") {
         callback.current(true);
         return undefined;
       }
@@ -178,7 +198,7 @@ function useInView(onChange: (inView: boolean) => void, margin: string): (elemen
         observer.disconnect();
       };
     },
-    [margin],
+    [margin, atOnce],
   );
 }
 
@@ -253,6 +273,8 @@ function PdfPage({
 }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const [failed, setFailed] = useState(false);
+  // Until the first drawing settles the page is loading: a print waits for it (R-3.6.52).
+  const [settled, setSettled] = useState(false);
   const [aspect, setAspect] = useState(DEFAULT_ASPECT);
   // What the canvas holds, whether a drawing runs, and whether the page is in view now.
   const drawn = useRef(false);
@@ -284,6 +306,7 @@ function PdfPage({
         drawing.current = false;
         if (!told.current) {
           told.current = true;
+          setSettled(true);
           onDrawnRef.current?.();
         }
         settle(visible.current);
@@ -303,7 +326,7 @@ function PdfPage({
         canvas.current = element;
         return observe(element);
       }}
-      className={`pdf-page${failed ? " pdf-page--failed" : ""}`}
+      className={`pdf-page${failed ? " pdf-page--failed" : settled ? "" : " pdf-page--loading"}`}
       style={{ width, aspectRatio: String(aspect) }}
       role="img"
       aria-label={label}
@@ -324,7 +347,7 @@ export function PdfCard({ vault, path, onOpen }: { readonly vault: VaultId; read
     <button
       ref={observe}
       type="button"
-      className="attachment-card attachment-card--pdf"
+      className={`attachment-card attachment-card--pdf${pdf.status === "loading" ? " attachment-card--loading" : ""}`}
       aria-label={t("attach.open", { name })}
       onClick={() => {
         onOpen(path);
@@ -532,6 +555,7 @@ export function RemoteImage({ url, alt, loads: given }: { readonly url: string; 
   const t = useT();
   const [own] = useState<RemoteLoads>(() => new Map());
   const loads = given ?? own;
+  const inPrint = useContext(InPrint);
   const platform = usePlatform();
   const parsed = webUrl(url);
   const host = parsed === null ? url : parsed.host;
@@ -579,7 +603,7 @@ export function RemoteImage({ url, alt, loads: given }: { readonly url: string; 
       ) : (
         label
       )}
-      {parsed?.protocol === "https:" && (
+      {parsed?.protocol === "https:" && !inPrint && (
         <button type="button" className="button attachment-card__load" disabled={status === "loading"} onClick={load}>
           {t("attach.remoteLoad", { host })}
         </button>

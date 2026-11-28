@@ -1,11 +1,27 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { DEFAULT_ROUTE, formatHash, parseHash, type Route } from "./routes";
 
+/** Fired when the app replaces the address itself: `replaceState` fires no `hashchange`. */
+const REPLACED = "mimirbase:route-replaced";
+
 function subscribe(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
+  window.addEventListener(REPLACED, onChange);
   return () => {
     window.removeEventListener("hashchange", onChange);
+    window.removeEventListener(REPLACED, onChange);
   };
+}
+
+/**
+ * Puts `route` in the address without a history entry (the search page's field, R-3.6.55), and
+ * tells every `useRoute`, so the route they hand on is the address's.
+ */
+export function replaceRoute(route: Route): void {
+  const hash = formatHash(route);
+  if (window.location.hash === hash) return;
+  window.history.replaceState(window.history.state, "", hash);
+  window.dispatchEvent(new Event(REPLACED));
 }
 
 const getHash = () => window.location.hash;

@@ -10,71 +10,57 @@ owns: []
 
 ## Continuation point (start here)
 
-Phases 1–2 built; the MVP (local desktop app) committed by the product owner as 62f80ec. The product
-is **Mimirbase** (decision 2026-11-27-the-product-is-named-mimirbase; CLI `mimirbase`, server
-`mimirbased`, folder `.mimirbase/`, identifier `app.mimirbase`; crate `vaultd` renamed `mimirbased`,
-other crate names kept). The product owner commits on main; I never commit.
+Phases 1–2 built; MVP 62f80ec and MVP+ c482b1b committed by the product owner (HISTORY.md), who
+commits on main; I never commit. Product **Mimirbase** (decision 2026-11-27-the-product-is-named-…).
 
-Done since the MVP commit (all with spec, decisions dated 2026-11-27, tests):
-- 4 review answers; UX feedback (Tasks · Notes tabs, date picker + Date format, one "+" control,
-  project folders in the tree, empty folders, capture date order, week_start); the Mimirbase rename;
-  deploy/.env.example tracked again (`!deploy/.env.example`, MIMIRBASED_* names, smoke checks it).
+OVERNIGHT 2026-11-27→28 (product owner: "I think you can proceed all the way to LikeC4 and version
+history. If you get blocked on anything, line up the questions for me for tomorrow morning, and I'll
+unblock you then, so just keep going."): work through the whole queue below, each round ending in
+review loop + gate + e2e + smoke + verified AppImage; take the conservative choice for anything
+unsettled, mark it assumed, and list it under "Morning questions"; no commits (the product owner
+commits). index.md in the tree: taking (a), a folder click opens its index.md, as an assumption.
 
-- The editor round (toolbar, styling per keystroke, lists, Mermaid), CRLF kept, Mermaid CSP errors
-  gone, the 8 editor answers, the Swedish date order.
+Next, in order (all accepted; details in the proposals and decisions):
+1. Round 2: done and verified (see In progress).
+2–2c. Done and verified: projects by marker, title links + viewer skip, search step 1, small fixes.
+3. Done and verified: statuses + priority and project archiving. Then a test build with a "what to try" list, and HOLD: nothing running,
+   tell the product owner to commit (summary + message); resume on their word.
+3a. Files in the tree (proposals/files-in-the-tree.md). 3b. Tables (proposals/tables.md); then a
+   test build + HOLD for the commit.
+4. People + agents (docs/proposals/agent-collaboration.md); then a test build + HOLD for the
+   commit (asked 2026-11-28); then the publishing pass (history scan,
+   licence files, checks, legal review) and the first release. 4b. Procedures (proposals/procedures.md,
+   accepted). 5. LikeC4 (spike, then blocks).
+6. Version history (docs/proposals/version-history.md) + retention settings (config.toml
+   history_full_days 30, history_keep_days unset = forever). 7. Later: insights (proposals/insights.md, accepted; before app sync), app sync, notifications
+   (proposals/notifications.md, accepted), calendar, mobile, sharing; last: approvals (proposals/approvals.md, accepted; then the proxy, its §3.5).
 
-Next, in order:
-1. The product owner commits (verified build ready). 2. Next round, all ACCEPTED: Print and Save as PDF (system dialog, own print layout, Mod+P); the agent
-   guide (AGENTS.md managed section, `mimirbase help agents`, MCP instructions/guide, optional
-   CLAUDE.md, verify Claude Code); file name and title independent after creation (Rename stops
-   rewriting the heading, superseding 2026-11-27-renames-keep-project-keys-…; tree shows file names);
-   clicking a highlighted capture phrase turns it back into text (tooltip "Keep as text").
-3. Search step 1 (docs/proposals/search-and-rag.md, accepted): Tantivy full text, Mod+O, Mod+Shift+F,
-   Mod+F, Save as view, MCP `search`, `mimirbase search`; before LikeC4. Steps 2–4: LATER (product
-   owner: "stop at regular search first").
-3b. Statuses + priority (ACCEPTED 2026-11-27, "priority: keep as is, but make it into high, medium low,
-   instead of 1-4. Otherwise, take your recommendations."): in-between statuses only (`@status(name)`;
-   [ ] to do, [x] done, [-] cancelled stay the checkbox), vault-defined in config.toml (defaults In
-   progress, Blocked, Waiting), one status menu (To do · statuses · Done · Cancelled; `s` key), the
-   checkbox tick unchanged, cancelled greyed+struck with a chip in All/Done, status in Add task/capture/
-   rows/panel/markdown, `status:` queries, `group: status`, board view later; priority `@p(high|medium|
-   low)` (no priority = absent; capture p1/p2/p3 and !1–!3 map to high/medium/low; keys 1–3).
-   After search step 1, before LikeC4.
-4. LikeC4 (spike, then self-contained blocks). 5. Version history + retention settings (accepted:
-   config.toml history_full_days 30, history_keep_days unset = forever; R-3.3.12 "configurable" is
-   not built yet). 6. Later: app sync, calendar view, mobile, sharing (STATUS.md).
+Procedures (SOPs with branches): docs/proposals/procedures.md, status proposal; settled: branches
+from the start, vault-wide + per project (decision 2026-11-27-procedures-have-branches-…). Its §Q0–Q5
+await the product owner (Q0 answered: marked anywhere, same model as projects; Q5: queue
+position, recommended after people + agents). Not built until answered.
 
-For the next report (confirm with the product owner; `discipline assumptions` lists the markers):
-Q8 vs Q15 exact-spelling tie-break; typed `@id` passes through capture; `query` blocks over their own
-vault?; MCP stdio uses the vault's zone; rescheduling an offset time rewrites it as `Z`; undoing one
-file of a folder case rename on case-folding storage refused while others remain; a typed `#tag`
-matching the list's own tag counts as it; moving a project's index.md into a non-project folder is
-allowed; fixed-format date chips show weekday + full date; remote images not remembered after load;
-bare `3/4` is text in capture but a date in the field, and the year rule differs; cli-windows CI is
-the first Windows build; check the webview follows a zone change and the pdf.js worker under CSP.
+## Open questions for the product owner
+
+None open: both batches answered 2026-11-28 (decisions 2026-11-28-morning-answers-…, -second-…);
+`discipline assumptions` is empty; what is left to build from them is queue item 2c.
 
 ## In progress
 
-- Nothing running. Verified Mimirbase build 22:00 UTC (check 686 app + 51 wasm tests; e2e web 57,
-  desktop 28; smoke; review 173/173): target/release/bundle/appimage/Mimirbase_0.1.0_amd64.AppImage.
-  Waiting for the product owner's commit (it must include deploy/.env.example, which my `.env.*`
-  .gitignore rule left out of 62f80ec), then the next round.
-
-## Earlier, kept for reference
-
-- Gotchas (.agents/ENVIRONMENT.md): stale llvm-cov binaries (after a crate rename: delete
-  target/llvm-cov-target and target/coverage-app/llvm-cov-target); smoke binds 0.0.0.0 in a container;
-  `discipline review answer N` renumbers (answer 1 by title); a `pgrep -f "make check"` waiter matches
-  itself; the e2e drivers give each desktop journey its own tauri-driver profile.
+- HOLD since 22:12, 2026-11-28: nothing running. Test build 1b (AppImage 22:10) = test build 1 +
+  the product owner's two faults fixed (status menu without To do/Done, decision 2026-11-28-the-
+  status-menu-offers-only-…; sidebar Projects filter as a menu button) + tabs/placeholders fit.
+  Verified: review loop (3 fixed), gate 929 app + 55 wasm, e2e web 113 + desktop 56 (desktop
+  locales now built by fixtures.ts localeEnv), AppImage. Waiting for their commit; then 3a, 3b.
+  Open for them: review question app-ui-tasks#1 (no status button in a vault with statuses = [],
+  built as assumed); 5 assumptions (`discipline assumptions`). Commit messages I suggest carry no
+  Co-Authored-By line (USER.md, 2026-11-28).
+- Step 3 verified 19:51 (gate 914 app tests, review all 173 pairs current, e2e web 89 + desktop 44,
+  smoke, AppImage). Open, non-blocking: CLI init's English status names (assumed, R-3.1.65).
+- People + agents: steps 1, 2, 3 verified alone, 4+5 together. Name: Mimirbase stays.
 
 ## State
 
-- **Done on this branch:** phases 1–2, the MVP (62f80ec) and the MVP+ work listed above.
-- **Uncommitted:** everything since 62f80ec; the product owner commits.
-- **Open questions (this branch only):** the report points above; the npm licence exception below.
-
-## Assumptions to confirm
-
-- npm licence check (`make app-licences`, decision 2026-11-27-npm-licences-are-checked-against-deny-toml-s-allow-list):
-  robust-predicates 3.0.3 (Unlicense, via mermaid) is let through as an exception, assumed
-  2026-11-27, not confirmed; the product owner's licence call, as for MPL-2.0 in deny.toml.
+- **Done on this branch:** phases 1–2, the MVP (62f80ec) and the MVP+ round (HISTORY.md).
+- **Committed:** c482b1b; the product owner commits.
+- **Open questions (this branch only):** "Open questions for the product owner" above.

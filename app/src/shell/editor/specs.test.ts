@@ -1,5 +1,6 @@
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
+import { coreParse } from "../../test/coreParse";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { decorate, type LivePreviewHooks } from "./livePreview";
 import { buildSpecs, taskId } from "./specs";
@@ -19,6 +20,7 @@ const hooks: LivePreviewHooks = {
   renderQuery: () => () => undefined,
   checkboxLabel: () => "box",
   renderEmbed: () => () => undefined, renderDiagram: () => () => undefined,
+  codeLabels: { language: "Code language", plain: "Plain text" },
 };
 
 describe("R-3.6.19: live preview from the core's spans", () => {
@@ -40,19 +42,23 @@ describe("R-3.6.19: live preview from the core's spans", () => {
     expect(taskId(parsed, 9)).toBeNull();
   });
 
-  it("shows a plain list item's marker as a bullet, and marks fences and quote markers as syntax", () => {
+  it("shows a plain list item's marker as a bullet, marks fences as syntax and hides quote markers", () => {
     const { text, parsed } = note();
     // Synthetic spans on the paragraph line (plain ASCII there, so bytes equal units).
     const p = new TextEncoder().encode(text.slice(0, text.indexOf("See"))).length;
     const withMore = {
       ...parsed,
       list_items: [{ line: 2, last_line: 2, line_span: { start: p, end: p + 3 }, span: { start: p, end: p + 3 }, parent: null, task: null, marker_span: { start: p, end: p + 1 } }],
-      code_blocks: [{ fenced: true, info: "sh", line: 2, last_line: 2, span: { start: p, end: p + 3 }, content_span: { start: p, end: p }, fence_spans: [{ start: p + 1, end: p + 2 }] }],
+      code_blocks: [{ fenced: true, info: "sh", line: 2, last_line: 2, span: { start: p, end: p + 3 }, content_span: { start: p, end: p }, code: "", fence_spans: [{ start: p + 1, end: p + 2 }] }],
       quote_markers: [{ start: p + 2, end: p + 3 }],
     };
     const types = buildSpecs(withMore, text).map((s) => s.type);
     expect(types).toContain("bullet");
-    expect(buildSpecs(withMore, text).filter((s) => s.type === "mark" && s.cls === "cm-syntax")).toHaveLength(2);
+    // The fence is syntax; a quote's `>` hides off the cursor's line since quotes render as quotes
+    // (R-3.6.53, docs/decisions/2026-11-27-the-live-view-renders-quotes-rules-and-code-blocks.md).
+    expect(buildSpecs(withMore, text).filter((s) => s.type === "mark" && s.cls === "cm-syntax")).toHaveLength(1);
+    const delims = (n: typeof withMore) => buildSpecs(n, text).filter((s) => s.type === "delim").length;
+    expect(delims(withMore) - delims({ ...withMore, quote_markers: [] })).toBe(1);
     const away = EditorState.create({ doc: text, selection: EditorSelection.cursor(text.length) });
     let bullets = 0;
     const u = text.indexOf("See");
@@ -67,7 +73,7 @@ describe("R-3.6.19: live preview from the core's spans", () => {
     const withMore = {
       ...parsed,
       frontmatter: { span: { start: 0, end: 2 }, yaml_span: { start: 0, end: 0 }, fields: {}, keys: [], error: null },
-      code_blocks: [...parsed.code_blocks, { fenced: true, info: "sh", line: 1, last_line: 2, span: { start: 0, end: text.indexOf("\n", text.indexOf("\n") + 1) + 1 }, content_span: { start: 0, end: 0 } }],
+      code_blocks: [...parsed.code_blocks, { fenced: true, info: "sh", line: 1, last_line: 2, span: { start: 0, end: text.indexOf("\n", text.indexOf("\n") + 1) + 1 }, content_span: { start: 0, end: 0 }, code: "" }],
     };
     const lines = buildSpecs(withMore, text).flatMap((s) => (s.type === "line" ? [s.cls] : []));
     expect(lines).toEqual(["cm-frontmatter", "cm-heading cm-heading-1", "cm-code", "cm-code"]);
@@ -160,5 +166,86 @@ describe("R-3.1.23: a wiki link's text after `|`", () => {
       ["[[Landing page|the landing ✨ page]]", "Landing page"],
       ["[[Plain]]", "Plain"],
     ]);
+  });
+});
+
+describe("R-3.6.51: a numbered item shows its number, not a bullet", () => {
+  /** What the live preview shows for each list marker in `text`, off the cursor's lines. */
+  const markers = (text: string) => {
+    const specs = buildSpecs(coreParse("a.md", text), text);
+    const away = EditorState.create({ doc: `${text}\n`, selection: EditorSelection.cursor(text.length + 1) });
+    const shown: string[] = [];
+    decorate(away, specs, false, hooks).between(0, text.length, (from, to, deco) => {
+      const spec = deco.spec as { widget?: unknown; class?: string };
+      if (spec.widget !== undefined && from !== to) shown.push(`bullet:${text.slice(from, to)}`);
+      else if (spec.class === "cm-list-number") shown.push(`number:${text.slice(from, to)}`);
+    });
+    return shown;
+  };
+
+  it("keeps `1.` and `2.`, the `)` style and nested numbers as typed", () => {
+    expect(markers("1. one\n2. two")).toEqual(["number:1.", "number:2."]);
+    expect(markers("1) one\n2) two")).toEqual(["number:1)", "number:2)"]);
+    expect(markers("1. one\n   1. inner\n2. two")).toEqual(["number:1.", "number:1.", "number:2."]);
+  });
+
+  it("still shows a bullet's marker as a dot, also under a number", () => {
+    expect(markers("- a\n* b")).toEqual(["bullet:-", "bullet:*"]);
+    expect(markers("1. one\n   - inner")).toEqual(["number:1.", "bullet:-"]);
+  });
+});
+
+describe("R-3.6.53: quotes, rules and code blocks render as blocks", () => {
+  const specsOf = (text: string) => buildSpecs(coreParse("a.md", text), text);
+  /** Each line's classes, by line number. */
+  const lineClasses = (text: string) => {
+    const starts = [0, ...[...text.matchAll(/\n/g)].map((m) => m.index + 1)];
+    return specsOf(text)
+      .flatMap((s) => (s.type === "line" ? [`${String(starts.indexOf(s.from) + 1)}:${s.cls}`] : []))
+      .sort();
+  };
+
+  it("marks every line of a quote by its depth, lazy lines and nested quotes included", () => {
+    expect(lineClasses("> one\nlazy\n> > inner\n\nafter\n")).toEqual(["1:cm-quote cm-quote-1", "2:cm-quote cm-quote-1", "3:cm-quote cm-quote-2"]);
+    // A list in a quote is both.
+    const text = "> - item\n> 1. two\n";
+    expect(lineClasses(text)).toEqual(["1:cm-quote cm-quote-1", "2:cm-quote cm-quote-1"]);
+    expect(specsOf(text).filter((s) => s.type === "bullet" || (s.type === "mark" && s.cls === "cm-list-number"))).toHaveLength(2);
+  });
+
+  it("hides each `>` with the space after it", () => {
+    const text = "> > inner\n";
+    const hidden = specsOf(text).flatMap((s) => (s.type === "delim" ? [text.slice(s.from, s.to)] : []));
+    expect(hidden).toEqual(["> ", "> "]);
+  });
+
+  it("keeps a conflict callout a quote, its text as written", () => {
+    const text = "> [!conflict]\n> mine\n";
+    expect(lineClasses(text)).toEqual(["1:cm-quote cm-quote-1", "2:cm-quote cm-quote-1"]);
+  });
+
+  it("draws a thematic break as a rule, its text hidden", () => {
+    const text = "a\n\n---\n\nb\n";
+    expect(lineClasses(text)).toEqual(["3:cm-rule"]);
+    const rule = specsOf(text).find((s) => s.type === "delim");
+    expect(rule?.type === "delim" ? text.slice(rule.from, rule.to) : "").toBe("---");
+  });
+
+  it("gives a fenced block its code, language and where its info string starts", () => {
+    const text = "x\n\n```TypeScript extra\nconst a = 1;\n```\n";
+    const block = specsOf(text).find((s) => s.type === "codeblock");
+    expect(block).toMatchObject({ type: "codeblock", code: "const a = 1;", language: "typescript", infoFrom: 3 });
+    if (block?.type === "codeblock") expect(text.slice(block.from, block.to)).toBe("```TypeScript extra\nconst a = 1;\n```");
+    expect(lineClasses(text)).toEqual(["3:cm-code", "4:cm-code", "5:cm-code"]);
+  });
+
+  it("gives a block without a language, a `~~~` one and an indented one no language", () => {
+    expect(specsOf("~~~\nplain\n~~~\n").find((s) => s.type === "codeblock")).toMatchObject({ code: "plain", language: null, infoFrom: 3 });
+    expect(specsOf("para\n\n    indented\n").find((s) => s.type === "codeblock")).toMatchObject({ language: null, infoFrom: null });
+  });
+
+  it("leaves query and Mermaid blocks to their own widgets", () => {
+    expect(specsOf("```query\nis:open\n```\n").some((s) => s.type === "codeblock")).toBe(false);
+    expect(specsOf("```mermaid\ngraph TD\n```\n").some((s) => s.type === "codeblock")).toBe(false);
   });
 });

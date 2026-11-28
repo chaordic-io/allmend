@@ -14,6 +14,9 @@ mod error;
 mod files;
 mod lists;
 pub mod merge;
+mod projects;
+mod search;
+mod views;
 mod write;
 
 #[cfg(test)]
@@ -45,6 +48,7 @@ use api::{
 pub use attach::{MAX_ATTACHMENT_BYTES, attachment_name, embed_link};
 pub use capture_save::PreparedCapture;
 pub use error::ApiError;
+pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
 
 /// The core's parse of text the editor holds, not yet saved (R-3.6.49): what `read_note` gives
 /// for the same text, so the editor styles each edit as soon as it is typed. Pure: no vault is
@@ -97,6 +101,9 @@ pub struct Session {
     /// The zone the vault clock is read in when no [`Now`] is given: the vault's `timezone`
     /// when `None` (server-side work), the system's for the CLI.
     zone: Option<TimeZone>,
+    /// The ranked search index (R-3.2.29), opened on the first search and then kept up to
+    /// date with every note the session re-reads.
+    search: std::sync::Mutex<search::SearchState>,
 }
 
 impl std::fmt::Debug for Session {
@@ -135,7 +142,7 @@ impl Session {
     pub fn from_vault(id: &str, vault: Vault) -> Self {
         let config = IndexConfig {
             vault: vault.config().name.clone(),
-            projects_dir: vault.config().projects.as_str().to_owned(),
+            statuses: vault.config().statuses(),
             ..IndexConfig::default()
         };
         let mut session = Self {
@@ -147,6 +154,7 @@ impl Session {
             files: crate::ops::FileTable::default(),
             now: None,
             zone: None,
+            search: std::sync::Mutex::default(),
         };
         // A note that cannot be read now is read on the next `file_changed` or `reload`, which
         // report the error; opening a vault does not fail on one unreadable note.
@@ -315,7 +323,11 @@ impl Session {
         // The projects are recomputed once, after every file is read (R-3.2.28).
         let index = &mut self.index;
         let (vault, notes, own_stamps) = (&self.vault, &mut self.notes, &mut self.stamps);
-        index.bulk(|ix| Self::reread_into(ix, vault, notes, own_stamps, paths, stamps))
+        let read = index.bulk(|ix| Self::reread_into(ix, vault, notes, own_stamps, paths, stamps));
+        // The web build has no index to keep up to date (R-3.2.29).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.search_changed(paths);
+        read
     }
 
     fn reread_into(
@@ -411,6 +423,7 @@ impl Session {
             name: self.vault.config().name.clone(),
             location: VaultLocation::Browser,
             week_start: crate::vault::weekday_name(self.vault.config().week_start).to_owned(),
+            statuses: self.vault.config().statuses(),
         }
     }
 
@@ -451,6 +464,7 @@ impl Session {
             done: t.done(),
             done_time: hm(t.done_local()),
             priority: t.priority(),
+            status_name: t.shown_status().map(str::to_owned),
             assignees: t.assignees().map(str::to_owned).collect(),
             project: t.project_brief().map(|(key, title)| ProjectBrief {
                 key: key.to_owned(),
@@ -624,16 +638,21 @@ impl Session {
                 folder: p.folder.as_str().to_owned(),
                 index: p.has_index.then(|| p.path.clone()),
                 path: p.path,
+                // Its own `status:` (R-3.1.67, R-3.10.24); the app works out the status it shows
+                // inside a closed project itself (R-3.6.60).
+                status: p.status,
             })
             .collect()
     }
 
-    /// Every note.
+    /// Every note, in path order; with `limit`, only the first that many (quick open's list with
+    /// its field empty, R-3.6.54, so a large vault is not handed over whole for a few rows).
     #[must_use]
-    pub fn list_notes(&self) -> Vec<NoteSummary> {
+    pub fn list_notes(&self, limit: Option<usize>) -> Vec<NoteSummary> {
         self.index
             .notes()
             .into_iter()
+            .take(limit.unwrap_or(usize::MAX))
             .map(|n| NoteSummary {
                 vault: self.id.clone(),
                 path: n.path,
@@ -731,10 +750,11 @@ impl Session {
             .collect()
     }
 
-    /// `[[` autocomplete and search (R-3.10.5): notes by title and text, headings, and tasks
-    /// with an `@id` (only those can be linked).
+    /// The suggestion search (R-3.2.24, R-3.10.5): `[[` autocomplete and the capture pickers,
+    /// notes by title and text, headings, and tasks with an `@id` (only those can be linked).
+    /// Ranked search is [`Session::search`] (R-3.2.29).
     #[must_use]
-    pub fn search(&self, text: &str, kinds: &[SearchKind]) -> Vec<SearchHit> {
+    pub fn suggest(&self, text: &str, kinds: &[SearchKind]) -> Vec<SearchHit> {
         use crate::index::SearchKind as Ix;
         let mut out = Vec::new();
         if kinds.contains(&SearchKind::Notes) {
@@ -903,6 +923,11 @@ fn title_marks(note: &ParsedNote, index: usize) -> Vec<TitleMark> {
                 kind: TitleMarkKind::Link,
                 span: to_title(l.span)?,
                 target: l.target.clone(),
+                link: Some(LinkRef {
+                    kind: l.kind,
+                    syntax: l.syntax,
+                    target: l.target.clone(),
+                }),
             })
         })
         .chain(
@@ -914,6 +939,7 @@ fn title_marks(note: &ParsedNote, index: usize) -> Vec<TitleMark> {
                         kind: TitleMarkKind::Tag,
                         span: to_title(o.span)?,
                         target: o.tag.as_str().to_owned(),
+                        link: None,
                     })
                 }),
         )

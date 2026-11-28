@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import type { QueryParseError, StatusChoice, TaskQuery, VaultScope } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
@@ -10,9 +11,14 @@ import { CoreErrorMessage } from "../CoreErrorMessage";
 import { queryErrorMessage } from "../queryErrors";
 import { AddTaskRow } from "../tasks/AddTaskRow";
 import { rememberedStatus, rememberStatus } from "../tasks/statusMemory";
-import { StatusToggle } from "../tasks/StatusToggle";
+import { STATUS_LABELS, StatusToggle } from "../tasks/StatusToggle";
 import { TaskList } from "../tasks/TaskList";
 import { useLoad } from "../useLoad";
+import { GLYPHS } from "../format";
+import { useRegisterPrintable, type Printable } from "../print/printing";
+import { TaskListPrint } from "../print/PrintViews";
+import { usePrintItems } from "../print/usePrint";
+import { RowMenu } from "../tasks/RowMenu";
 
 /**
  * A task list for a query, with its "Add task" row (06 "Add task"), its status toggle
@@ -26,6 +32,7 @@ export function TaskQueryView({
   scope: only,
   listKey,
   reschedule = false,
+  printable = false,
 }: {
   readonly query: TaskQuery;
   /** The vaults to query; the app's scope (every open vault) when not given. */
@@ -37,6 +44,8 @@ export function TaskQueryView({
   readonly listKey: string;
   /** Upcoming: a task dragged onto another day's section is rescheduled to it (R-3.6.46). */
   readonly reschedule?: boolean;
+  /** The list a place shows (not a `query` block in a note): it is what Print prints (R-3.6.52). */
+  readonly printable?: boolean;
 }) {
   const t = useT();
   const core = useCore();
@@ -56,6 +65,30 @@ export function TaskQueryView({
     rememberStatus(listKey, next);
   };
   const result = useLoad(() => core.queryTasks(scope, query, status), [core, scopeKey, key, revision, status]);
+  const intl = useIntl();
+  const printItems = usePrintItems();
+  // What printing the list prints (R-3.6.52): its tasks as shown, under its name, vault and status.
+  const vaultNames = scope.kind === "vault" ? (app.vaults?.find((v) => v.id === scope.vault)?.name ?? "") : intl.formatList((app.vaults ?? []).map((v) => v.name));
+  const ready = result.status === "ready" && result.value.ok ? result.value : null;
+  const reason = (e: QueryParseError | undefined) => t(e === undefined ? "query.invalid" : queryErrorMessage(e));
+  const { vaults } = app;
+  // A vault whose query fails is named above the other vaults' tasks (R-3.6.31), on paper too.
+  const failedIn = useMemo(
+    () =>
+      (ready?.failed ?? []).map((f) => ({
+        vault: f.vault,
+        text: t("query.failedIn", { vault: vaults?.find((v) => v.id === f.vault)?.name ?? f.vault, reason: t(f.error === undefined ? "query.invalid" : queryErrorMessage(f.error)) }),
+      })),
+    [ready, vaults, t],
+  );
+  const print = useMemo<Printable | null>(() => {
+    if (!printable || ready === null) return null;
+    const rows = ready.tasks ?? [];
+    const notices = failedIn.map((f) => f.text);
+    const content = { title: label, vault: vaultNames, ...(ready.status_fixed ? {} : { subtitle: t(STATUS_LABELS[status]) }), body: <TaskListPrint rows={rows} notices={notices} /> };
+    return { prepare: () => Promise.resolve(content) };
+  }, [printable, ready, status, label, vaultNames, t, failedIn]);
+  useRegisterPrintable(print);
   // New tasks go to the list's vault, or the one new things go to in an "All vaults" list.
   const vault = scope.kind === "vault" ? (app.vaults?.find((v) => v.id === scope.vault) ?? null) : app.vault;
   if (result.status === "loading") return <p className="section__status" role="status">{t("list.loading")}</p>;
@@ -63,8 +96,7 @@ export function TaskQueryView({
     return (
       <CoreErrorMessage error={result.error} />
     );
-  const { ok, tasks = [], error, sort = [], failed = [], status_fixed: fixed, defaults } = result.value;
-  const reason = (e: QueryParseError | undefined) => t(e === undefined ? "query.invalid" : queryErrorMessage(e));
+  const { ok, tasks = [], error, sort = [], status_fixed: fixed, defaults } = result.value;
   if (!ok)
     return (
       <p className="section__status section__status--error" role="alert">
@@ -72,9 +104,9 @@ export function TaskQueryView({
       </p>
     );
   // A vault whose query fails is named above the other vaults' tasks (R-3.6.31).
-  const failures = failed.map((f) => (
+  const failures = failedIn.map((f) => (
     <p key={f.vault} className="section__status section__status--error" role="alert">
-      {t("query.failedIn", { vault: app.vaults?.find((v) => v.id === f.vault)?.name ?? f.vault, reason: reason(f.error) })}
+      {f.text}
     </p>
   ));
   // The query's own status applies when it names one (`is:done`): no toggle then (R-3.6.45).
@@ -84,7 +116,14 @@ export function TaskQueryView({
   const bar = (
     <div className="tasks__bar">
       {addable ? <AddTaskRow vault={vault} defaults={defaults} /> : <span />}
-      {!fixed && <StatusToggle value={status} onChange={setStatus} />}
+      <div className="tasks__bar-end">
+        {!fixed && <StatusToggle value={status} onChange={setStatus} />}
+        {printable && (
+          <RowMenu label={t("print.listMenu")} items={printItems} className="tasks__more" tabbable>
+            <span aria-hidden="true">{GLYPHS.more}</span>
+          </RowMenu>
+        )}
+      </div>
     </div>
   );
   if (tasks.length === 0)

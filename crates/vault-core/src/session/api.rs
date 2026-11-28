@@ -7,9 +7,10 @@ use crate::format::ParsedNote;
 use crate::history::{Actor, ChangeId, ChangeOp};
 use crate::ids::TaskId;
 use crate::merge::ConflictInfo;
-use crate::model::{DateValue, Span, TaskStatus};
+use crate::model::{DateValue, Priority, Span, TaskStatus};
 use crate::ops::{FieldChange, NewTask, Target};
 use crate::paths::VaultPath;
+use crate::project::ProjectStatus;
 use crate::query::{Group, ParseError, SortKey};
 use crate::vault::ContentHash;
 use jiff::civil::Date;
@@ -47,6 +48,9 @@ pub struct VaultSummary {
     /// The first day of its week (`week_start`, R-3.3.4): `monday` … `sunday`; the app's calendar
     /// grid starts its weeks on it.
     pub week_start: String,
+    /// Its in-between task statuses, in order (`statuses`, R-3.1.65, R-3.10.24): the status
+    /// menu's and `group: status`'s.
+    pub statuses: Vec<String>,
 }
 
 /// Where a vault lives (`app/src/core/types.ts` `VaultSummary.location`).
@@ -94,6 +98,10 @@ pub struct TitleMark {
     pub span: Span,
     /// The link's target as written, or the tag without `#`.
     pub target: String,
+    /// A link as `resolve_link` takes it, so a click on it can open what it points at
+    /// (R-3.6.13); left out of the JSON for a tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<crate::index::LinkRef>,
 }
 
 /// A project, briefly.
@@ -141,8 +149,11 @@ pub struct TaskRow {
     /// `HH:MM` when `@done` has a time: in the viewer's zone, or as written when floating
     /// (R-3.1.46: the app, CLI and MCP stamp completions with their instant).
     pub done_time: Option<String>,
-    /// Priority 1 to 4.
-    pub priority: Option<u8>,
+    /// Priority (R-3.1.18).
+    pub priority: Option<Priority>,
+    /// The in-between status an open task shows (R-3.1.65, R-3.10.24): as the vault's config
+    /// spells it, else as written; `None` without one and on done and cancelled tasks.
+    pub status_name: Option<String>,
     /// Assignees.
     pub assignees: Vec<String>,
     /// The project.
@@ -240,9 +251,12 @@ pub struct TaskDefaults {
     /// A tag, without `#`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
-    /// 1 to 4.
+    /// A priority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub priority: Option<u8>,
+    pub priority: Option<Priority>,
+    /// A status of the vault (R-3.1.65), as its config spells it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 impl TaskDefaults {
@@ -264,7 +278,7 @@ pub struct FolderEntry {
     pub name: String,
     /// Its direct subfolders, by path, alphabetical.
     pub folders: Vec<String>,
-    /// Its direct notes, by title.
+    /// Its direct notes, by file name (R-3.6.41).
     pub notes: Vec<NoteSummary>,
 }
 
@@ -320,6 +334,11 @@ pub struct TaskQueryResult {
     /// several vaults' lists groups every row by the first vault's (`merge::task_results`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Group>,
+    /// With `group: status`, the vault's statuses in config order (R-3.1.65, R-3.2.25), so the
+    /// merge of several vaults' lists orders the groups as the first vault does
+    /// (`merge::task_results`); empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statuses: Vec<String>,
     /// Whether the query names a status other than open, so the status choice does not apply
     /// (R-3.10.18).
     #[serde(default)]
@@ -428,6 +447,9 @@ pub struct ProjectSummary {
     pub index: Option<VaultPath>,
     /// Open tasks in it and its sub-projects.
     pub open_tasks: usize,
+    /// Its own status, the `status:` of its `index.md` (R-3.1.67, R-3.10.24); a project inside a
+    /// closed one keeps its own here, and the app works out that it is closed (R-3.6.60).
+    pub status: ProjectStatus,
 }
 
 /// A note.
@@ -481,6 +503,118 @@ pub struct SearchHit {
     pub insert: String,
 }
 
+/// What a ranked search returns (R-3.2.29): notes, tasks or both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchScope {
+    /// Notes and tasks.
+    #[default]
+    All,
+    /// Notes only.
+    Notes,
+    /// Tasks only.
+    Tasks,
+}
+
+/// A ranked search (R-3.2.29): the app's search page and quick open (R-3.6.54, R-3.6.55),
+/// MCP `search` and `mimirbase search` (R-3.3.76).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchRequest {
+    /// What was typed: words and `"phrases"` for the full text, query-language terms
+    /// (`#tag`, `due:`, `p:`, `project:`, `is:`, 02-queries) as filters.
+    pub text: String,
+    /// Notes, tasks or both.
+    #[serde(default)]
+    pub kind: SearchScope,
+    /// Quick open (R-3.6.54): notes by title and path only.
+    #[serde(default)]
+    pub titles: bool,
+    /// The tasks' "To do · Done · All" (R-3.6.55); `null` is all. A status term in `text`
+    /// wins over it.
+    #[serde(default)]
+    pub status: Option<StatusChoice>,
+    /// Only hits in this folder (a vault path prefix, as `in:`).
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Only hits in this project (its key) or its sub-projects, as `project:`.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// The most hits to return; `null` is 20.
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// The device's UI language (a catalogue locale such as `de-CH`), whose stemmer the index
+    /// uses; `null` keeps the session's.
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
+/// The kind of a ranked hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HitKind {
+    /// A note.
+    Note,
+    /// A task.
+    Task,
+}
+
+/// One ranked hit, best first (R-3.2.29).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RankedHit {
+    /// Note or task.
+    pub kind: HitKind,
+    /// The vault id.
+    pub vault: String,
+    /// The note (the task's note for a task).
+    pub path: VaultPath,
+    /// The line to open, 1-based: the task's line, or a note's first line with a matched word
+    /// (1 when only its title or path matched).
+    pub line: u32,
+    /// The note's or the task's title.
+    pub title: String,
+    /// The text around the matched words, whitespace collapsed to single spaces.
+    pub snippet: String,
+    /// The matched words in `snippet`, as UTF-8 byte spans in order.
+    pub highlights: Vec<Span>,
+    /// The BM25 score with the field boosts; higher is better.
+    pub score: f32,
+    /// A task hit's row (checkbox and chips); `null` for a note.
+    pub task: Option<TaskRow>,
+}
+
+/// A ranked search's answer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SearchResult {
+    /// The hits, best first, at most the request's limit.
+    pub hits: Vec<RankedHit>,
+    /// How many hits there were before the limit.
+    pub total: usize,
+    /// The words and phrases searched as full text, as typed (for "No hits for …").
+    pub words: Vec<String>,
+    /// The canonical text of the query-language filter applied, if any.
+    pub filter: Option<String>,
+}
+
+/// The search index of one vault on this device (R-3.3.76).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchIndexStatus {
+    /// The vault id.
+    pub vault: String,
+    /// Where it lives: `disk` (`.mimirbase/local/search/`) or `memory` (the web build, or a
+    /// vault whose index another process is writing).
+    pub storage: String,
+    /// The stemmer's language, `none` when the language has none.
+    pub language: String,
+    /// Indexed notes.
+    pub notes: usize,
+    /// Indexed tasks.
+    pub tasks: usize,
+    /// The index's size in bytes (its files on disk, or in memory).
+    pub bytes: u64,
+    /// When it last took in a change (RFC 3339), `null` before the first.
+    pub updated: Option<String>,
+}
+
 /// A change the app asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -527,8 +661,27 @@ pub enum Op {
     SetPriority {
         /// The task.
         task: TaskAddress,
-        /// 1 to 4, or `None`.
-        priority: Option<u8>,
+        /// The level, or `None`.
+        priority: Option<Priority>,
+    },
+    /// The status menu's choice (R-3.1.66): a status of the vault sets `@status`, `None` removes
+    /// it (the checked choice chosen again); either reopens a closed task.
+    SetStatus {
+        /// The task.
+        task: TaskAddress,
+        /// A status of the vault, or `None` for no status.
+        status: Option<String>,
+    },
+    /// Set a project's `status:` (R-3.1.67), with `complete_open` completing its open tasks
+    /// first.
+    SetProjectStatus {
+        /// The project's folder.
+        folder: String,
+        /// The status.
+        status: ProjectStatus,
+        /// Complete the project's open tasks first.
+        #[serde(default)]
+        complete_open: bool,
     },
     /// Triage into a project (01 "Triage").
     SetProject {
@@ -606,10 +759,34 @@ pub enum Op {
         /// The lines, without indentation.
         lines: Vec<String>,
     },
-    /// Create a project folder with its `index.md` (R-3.3.58).
+    /// Create a project folder with its `index.md` marked `type: project` (R-3.3.58) in
+    /// `folder`; `created` is its `index.md`.
     CreateProject {
         /// The project's name: the folder's name and the note's title.
         name: String,
+        /// The folder to make it in (`""`, the default: the vault's root; R-3.6.43).
+        #[serde(default)]
+        folder: String,
+    },
+    /// Make a folder a project: `type: project` in its `index.md`, created when missing
+    /// (R-3.10.22); `created` is the `index.md` when it was made.
+    MarkProject {
+        /// The folder.
+        folder: String,
+    },
+    /// Make a project folder a plain folder again: its `type: project` line goes (R-3.10.22).
+    UnmarkProject {
+        /// The folder.
+        folder: String,
+    },
+    /// Create a saved view (R-3.10.23): `<views folder>/<name>.md` holding `# <name>` and a
+    /// `query` block with `query`; a query that does not parse is `invalid`, a view of that file
+    /// name `conflict`. `created` is its path. "Save as view" (R-3.6.55) uses it.
+    CreateView {
+        /// The view's name, as typed: its heading; the file name is made portable from it.
+        name: String,
+        /// The query's text (R-3.2.17).
+        query: String,
     },
     /// Create a note titled `name` in `folder` (`""`: the vault's root).
     CreateNote {
@@ -645,9 +822,8 @@ pub enum Op {
         to: String,
     },
     /// Rename a note in its folder to a name as typed (R-3.6.42): the core makes the file name
-    /// portable as `create_note` does (R-3.10.15), then renames it as `rename_note` does, and
-    /// rewrites its first `# ` heading to the name when that heading is its title; the new path
-    /// is returned in `created`.
+    /// portable as `create_note` does (R-3.10.15), then renames it as `rename_note` does; its
+    /// heading is left as written. The new path is returned in `created`.
     RenameNoteAs {
         /// The note.
         path: VaultPath,
@@ -767,6 +943,10 @@ pub struct CaptureRequest {
     /// The fields the list it was added in gives it (R-3.10.19); what was typed wins.
     #[serde(default)]
     pub defaults: Option<TaskDefaults>,
+    /// The folder a new `#Name` project is made in (`""`, the default: the vault's root;
+    /// R-3.7.15, R-3.6.43).
+    #[serde(default)]
+    pub project_folder: String,
 }
 
 /// A saved capture.

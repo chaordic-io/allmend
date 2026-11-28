@@ -10,6 +10,8 @@ export interface FolderState {
   projects: ProjectSummary[];
   /** Folders `listFolders` leaves out without a root: views/ and attachments. */
   hiddenFolders: string[];
+  /** What `listViews` lists; `create_view` adds to it (R-3.10.23). */
+  views: NoteSummary[];
 }
 
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -61,7 +63,8 @@ function replace(state: FolderState, next: FolderEntry): void {
 function addNote(state: FolderState, vault: VaultId, path: NotePath, title: string): void {
   const f = entry(state, vault, parentOf(path));
   if (f.notes.some((n) => n.path === path)) throw new CoreError("conflict", `${path} exists`);
-  const notes: NoteSummary[] = [...f.notes, { vault, path, title }].sort((a, b) => a.title.localeCompare(b.title));
+  // By file name, as the tree shows them (R-3.6.41).
+  const notes: NoteSummary[] = [...f.notes, { vault, path, title }].sort((a, b) => nameOf(a.path).localeCompare(nameOf(b.path)));
   replace(state, { ...entry(state, vault, parentOf(path)), notes });
 }
 
@@ -89,14 +92,40 @@ const moved = (path: string, from: string, to: string) => `${to}${path.slice(fro
  * `ApplyResult.files` does). */
 export function applyFolderOp(state: FolderState, vault: VaultId, op: Op, change: () => string): { created: NotePath | null; changes: string[]; files: NotePath[] } | null {
   if (op.kind === "create_project") {
-      const folderPath = `projects/${op.name}`;
+      // In the folder asked for, the vault's root by default, marked (R-3.3.58, R-3.6.43).
+      const folderPath = join(op.folder, op.name);
       if (state.folders.some((f) => f.vault === vault && f.path === folderPath) || state.projects.some((p) => p.vault === vault && p.title === op.name))
         throw new CoreError("invalid", `${op.name} exists`, "name");
       const index = `${folderPath}/index.md` as NotePath;
       addNote(state, vault, index, op.name);
-      state.projects.push({ vault, key: op.name.toLowerCase().replace(/\s+/g, "-"), title: op.name, path: index, open_tasks: 0, folder: folderPath, index });
+      state.projects.push({ vault, key: op.name.toLowerCase().replace(/\s+/g, "-"), title: op.name, path: index, open_tasks: 0, status: "active", folder: folderPath, index });
       return { created: index, changes: [change()], files: [index] };
     }
+  if (op.kind === "mark_project" || op.kind === "unmark_project") {
+      // R-3.10.22: the marker in the folder's index.md, which Mark creates when missing.
+      const f = state.folders.find((e) => e.vault === vault && e.path === op.folder);
+      if (f === undefined || op.folder === "") throw new CoreError(f === undefined ? "notFound" : "invalid", `${op.folder} is not a folder`);
+      const isProject = state.projects.some((p) => p.vault === vault && p.folder === op.folder);
+      if (isProject === (op.kind === "mark_project")) throw new CoreError("invalid", `${op.folder} ${isProject ? "is a project already" : "is not a project"}`);
+      const index = `${op.folder}/index.md` as NotePath;
+      if (op.kind === "unmark_project") {
+        state.projects = state.projects.filter((p) => !(p.vault === vault && p.folder === op.folder));
+        return { created: null, changes: [change()], files: [index] };
+      }
+      const created = f.notes.some((n) => n.path === index) ? null : index;
+      if (created !== null) addNote(state, vault, created, f.name);
+      state.projects.push({ vault, key: f.name.toLowerCase().replace(/\s+/g, "-"), title: f.name, path: index, open_tasks: 0, status: "active", folder: op.folder, index });
+      return { created, changes: [change()], files: [index] };
+    }
+  if (op.kind === "create_view") {
+    // R-3.10.23: `views/<name>.md`; a taken name (letter case ignored) is `conflict`. The fake
+    // checks no query: a test that wants it refused uses `failNext`.
+    if (op.name.trim() === "") throw new CoreError("invalid", "a view needs a name", "name");
+    const path = `views/${op.name.trim()}.md` as NotePath;
+    if (state.views.some((v) => v.vault === vault && v.path.toLowerCase() === path.toLowerCase())) throw new CoreError("conflict", `${path} exists`);
+    state.views = [...state.views, { vault, path, title: op.name.trim() }].sort(byPath);
+    return { created: path, changes: [change()], files: [path] };
+  }
   if (op.kind === "create_note") {
       let path = join(op.folder, `${op.name}.md`);
       for (let n = 2; state.folders.some((f) => f.vault === vault && f.notes.some((x) => x.path === path)); n += 1) path = join(op.folder, `${op.name} ${String(n)}.md`);
@@ -112,9 +141,9 @@ export function applyFolderOp(state: FolderState, vault: VaultId, op: Op, change
   if (op.kind === "rename_note" || op.kind === "rename_note_as") {
       const to = (op.kind === "rename_note" ? op.to : join(parentOf(op.path), `${op.name}.md`)) as NotePath;
       const note = removeNote(state, vault, op.path);
-      // R-3.1.7: the title is the note's `# ` heading, which `rename_note` leaves alone;
-      // `rename_note_as` rewrites it to the typed name (R-3.6.42; every note here has one).
-      addNote(state, vault, to, op.kind === "rename_note_as" && op.name.trim() !== "" ? op.name.trim() : note.title);
+      // R-3.1.7: the title is the note's `# ` heading, which neither rename touches (R-3.6.42,
+      // docs/decisions/2026-11-27-file-names-and-headings-change-independently.md).
+      addNote(state, vault, to, note.title);
       return { created: to, changes: [change()], files: [to] };
     }
   if (op.kind === "move_note") {

@@ -7,7 +7,8 @@
 //   a real folder, passed as the app's argument; external edits are real file writes.
 // - `web-chromium`, `web-webkit`: the production web build (`vite preview`); its core is the WASM
 //   build of vault-core (app/src/core/wasm.ts), the vault kept in the browser's storage (OPFS).
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
@@ -62,6 +63,8 @@ function folderVault(): VaultFiles & { readonly root: string } {
     read: (path) => Promise.resolve(readFileSync(join(root, path), "utf8")),
     readIfThere: (path) => Promise.resolve(existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : null),
     write: (path, text) => {
+      // Into a folder that may not exist yet, as writeBytes does.
+      mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), text);
       return Promise.resolve();
     },
@@ -110,18 +113,24 @@ async function browserVault(page: Page): Promise<VaultFiles> {
     },
     { dir: OPFS_DIR, files: fixtureFiles() },
   );
-  const handle = (path: string) =>
+  /** Finds the folder of `path`; `create` makes the missing ones (a write), else they are NotFound. */
+  const handle = (path: string, create = false) =>
     `const root = await navigator.storage.getDirectory(); let folder = await root.getDirectoryHandle(${JSON.stringify(OPFS_DIR)});` +
-    `const parts = ${JSON.stringify(path)}.split("/"); const name = parts.pop(); for (const p of parts) folder = await folder.getDirectoryHandle(p);`;
+    `const parts = ${JSON.stringify(path)}.split("/"); const name = parts.pop(); for (const p of parts) folder = await folder.getDirectoryHandle(p, { create: ${String(create)} });`;
+  /**
+   * Reads the file's text. A `File` from `getFile()` is a snapshot: when the app replaces the file
+   * (createWritable's swap on close) before its text is read, reading it fails with
+   * NotReadableError, so the file is taken again, as a reader in another tab would.
+   */
+  const text = (path: string) =>
+    `${handle(path)} for (let tries = 0; ; tries++) { const file = await (await folder.getFileHandle(name)).getFile();` +
+    ` try { return await file.text(); } catch (e) { if (e.name !== "NotReadableError" || tries >= 50) throw e; await new Promise((r) => setTimeout(r, 20)); } }`;
   return {
-    read: (path) => page.evaluate(`(async () => { ${handle(path)} return await (await (await folder.getFileHandle(name)).getFile()).text(); })()`),
-    readIfThere: (path) =>
-      page.evaluate(
-        `(async () => { try { ${handle(path)} return await (await (await folder.getFileHandle(name)).getFile()).text(); } catch (e) { if (e.name === "NotFoundError") return null; throw e; } })()`,
-      ),
+    read: (path) => page.evaluate(`(async () => { ${text(path)} })()`),
+    readIfThere: (path) => page.evaluate(`(async () => { try { ${text(path)} } catch (e) { if (e.name === "NotFoundError") return null; throw e; } })()`),
     write: (path, text) =>
       page.evaluate(
-        `(async () => { ${handle(path)} const w = await (await folder.getFileHandle(name, { create: true })).createWritable(); await w.write(${JSON.stringify(text)}); await w.close(); })()`,
+        `(async () => { ${handle(path, true)} const w = await (await folder.getFileHandle(name, { create: true })).createWritable(); await w.write(${JSON.stringify(text)}); await w.close(); })()`,
       ),
     writeBytes: (path, base64) =>
       page.evaluate(
@@ -141,7 +150,39 @@ const noVault: VaultFiles = {
   writeBytes: () => Promise.reject(new Error("a private window keeps no vault")),
 };
 
-const posixLocale = (tag: string) => `${tag.replace("-", "_")}.UTF-8`;
+/** A BCP 47 tag's glibc locale: "fr-FR" is fr_FR.UTF-8, "fi" (no region) its likely one, fi_FI.UTF-8. */
+const posixLocale = (tag: string) => {
+  const full = new Intl.Locale(tag).maximize();
+  return `${full.language}_${full.region ?? ""}.UTF-8`;
+};
+
+/** Where the desktop journeys' locales are built (`target/`, ignored by git). */
+const localeRoot = join(appRoot, "..", "target", "e2e-locales");
+
+/**
+ * The environment that gives the desktop app `tag`'s language. WebKitGTK takes it from
+ * `setlocale`, which falls back to C (English) for a locale the system hasn't generated, so a
+ * journey in fr-FR ran in English on a host with only de_DE and en_US. The locale is built here
+ * with `localedef` from glibc's sources, no root needed, and found through LOCPATH; built once
+ * (into a temporary folder, then renamed, so parallel workers never see half of one).
+ */
+function localeEnv(tag: string): NodeJS.ProcessEnv {
+  const name = posixLocale(tag);
+  const target = join(localeRoot, name);
+  if (!existsSync(target)) {
+    mkdirSync(localeRoot, { recursive: true });
+    const temporary = mkdtempSync(join(localeRoot, ".build-"));
+    execFileSync("localedef", ["-i", name.replace(".UTF-8", ""), "-f", "UTF-8", join(temporary, name)]);
+    try {
+      renameSync(join(temporary, name), target);
+    } catch (error) {
+      // Another worker built it first.
+      if (!existsSync(target)) throw error;
+    }
+    rmSync(temporary, { recursive: true, force: true });
+  }
+  return { LOCPATH: localeRoot, LANG: name, LANGUAGE: tag.replace("-", "_"), LC_ALL: name };
+}
 
 /**
  * Waits for the shell and, unless `vaultless` (a private window keeps none), for the fixture
@@ -180,9 +221,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
         const driver = await startTauriDriver(
           tauriDriverBinary,
           4444 + testInfo.workerIndex * 2,
-          options.locale === undefined
-            ? {}
-            : { LANG: posixLocale(options.locale), LANGUAGE: options.locale.replace("-", "_"), LC_ALL: posixLocale(options.locale) },
+          options.locale === undefined ? {} : localeEnv(options.locale),
         );
         cleanups.push(() => driver.stop());
         app = await desktopApp(driver, appBinary, [folder.root]);

@@ -40,12 +40,13 @@
 //! max_blob_bytes = 33554432     # 32 MiB
 //! events_recheck_secs = 60      # an open event stream re-checks the caller's access this often
 //!
-//! [gc]                          # background blob GC under the store's lease
+//! [gc]                          # background blob GC under the store's lease, and the purge
 //! enabled = true
 //! interval_secs = 86400
 //! retention_days = 30           # every change of the last 30 days keeps its blobs
 //! grace_hours = 24
 //! lease_ttl_secs = 3600
+//! deleted_vault_days = 30       # a deleted vault is purged after 30 days; restorable until then
 //!
 //! [telemetry]            # OpenTelemetry export over OTLP/HTTP (protobuf); off without an endpoint
 //! otlp_endpoint = "http://otel-collector:4318"   # /v1/traces and /v1/metrics are appended
@@ -304,7 +305,7 @@ const fn default_max_blob_bytes() -> usize {
     32 * 1024 * 1024
 }
 
-/// `[gc]`: the background blob GC (R-3.5.9, R-3.9.9).
+/// `[gc]`: the background blob GC (R-3.5.9, R-3.9.9) and the purge of deleted vaults (R-3.8.12).
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GcConfig {
@@ -323,6 +324,10 @@ pub struct GcConfig {
     /// How long one run holds a vault's GC lease.
     #[serde(default = "default_lease_ttl")]
     pub lease_ttl_secs: u64,
+    /// A deleted vault's data is purged this many days after its deletion; until then its
+    /// account owner can restore it (R-3.8.12).
+    #[serde(default = "default_deleted_vault_days")]
+    pub deleted_vault_days: u32,
 }
 
 impl Default for GcConfig {
@@ -333,6 +338,7 @@ impl Default for GcConfig {
             retention_days: default_retention_days(),
             grace_hours: default_grace_hours(),
             lease_ttl_secs: default_lease_ttl(),
+            deleted_vault_days: default_deleted_vault_days(),
         }
     }
 }
@@ -352,8 +358,17 @@ const fn default_grace_hours() -> u32 {
 const fn default_lease_ttl() -> u64 {
     60 * 60
 }
+const fn default_deleted_vault_days() -> u32 {
+    30
+}
 
 impl GcConfig {
+    /// How long a deleted vault is kept before its purge, in seconds (R-3.8.12).
+    #[must_use]
+    pub fn deleted_vault_keep_secs(&self) -> i64 {
+        i64::from(self.deleted_vault_days) * 24 * 60 * 60
+    }
+
     /// The store's GC policy.
     #[must_use]
     pub fn policy(&self) -> vault_store::GcPolicy {
@@ -558,6 +573,12 @@ impl Config {
                 "gc.interval_secs and gc.lease_ttl_secs must be at least 1",
             ));
         }
+        // A deleted vault can always be restored for a while (R-3.8.12).
+        if self.gc.deleted_vault_days == 0 {
+            return Err(ConfigError::Invalid(
+                "gc.deleted_vault_days must be at least 1",
+            ));
+        }
         for limit in [
             self.limits.login,
             self.limits.signup,
@@ -644,6 +665,9 @@ mod tests {
         assert_eq!(c.sync.events_recheck_secs, 60);
         assert_eq!(c.gc.retention_days, 30);
         assert!(c.gc.enabled);
+        // R-3.8.12: deleted vaults are purged 30 days after the deletion.
+        assert_eq!(c.gc.deleted_vault_days, 30);
+        assert_eq!(c.gc.deleted_vault_keep_secs(), 30 * 24 * 60 * 60);
         // No browser origin is allowed unless configured (R-3.11.8).
         assert_eq!(c.cors.allowed_origins, Vec::<String>::new());
         assert_eq!(c.mcp.idle_secs, 900);
@@ -743,6 +767,7 @@ mod tests {
             MINIMAL.replace("bucket = \"b\"", "bucket = \"b\"\ntypo = 1"),
             format!("{MINIMAL}\n[sync]\nsnapshot_every = 0"),
             format!("{MINIMAL}\n[gc]\ninterval_secs = 0"),
+            format!("{MINIMAL}\n[gc]\ndeleted_vault_days = 0"),
             format!("{MINIMAL}\n[mcp]\nmax_sessions = 0"),
             format!("{MINIMAL}\n[cors]\nallowed_origins = [\"*\"]"),
             format!("{MINIMAL}\n[cors]\nallowed_origins = [\"https://a.example/path\"]"),

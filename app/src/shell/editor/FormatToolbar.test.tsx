@@ -3,7 +3,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EditorSelection } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import type { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import type { NotePath } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
@@ -13,6 +13,7 @@ import { present, renderApp } from "../../test/render";
 import { freshModel } from "./editorFormat";
 import { ariaShortcut, shortcutLabel } from "./FormatToolbar";
 import { SAVE_DELAY_MS } from "./NoteEditor";
+import { openedEditor } from "../../test/editor";
 
 const PATH = "notes/Format.md" as NotePath;
 
@@ -21,18 +22,7 @@ async function openText(text: string) {
   core.data.notes[PATH] = { text, parsed: coreParse(PATH, text), hash: "h-format" };
   window.location.hash = `#/notes/${encodeURIComponent(PATH).replace("%2F", "/")}`;
   const view = renderApp({ core });
-  const root = await waitFor(
-    () => {
-      const shadow = document.querySelector<HTMLElement>(".note__editor")?.shadowRoot;
-      if (shadow?.querySelector(".cm-editor") === null || shadow === undefined || shadow === null) throw new Error("editor not ready");
-      return shadow;
-    },
-    { timeout: 3000 },
-  );
-  const editor = present(EditorView.findFromDOM(present(root.querySelector<HTMLElement>(".cm-editor"))));
-  await waitFor(() => {
-    expect(freshModel(editor.state)).not.toBeNull();
-  });
+  const { root, editor } = await openedEditor();
   const toolbar = () => screen.getByRole("toolbar", { name: en["format.toolbar"] });
   const button = (key: keyof typeof en) => within(toolbar()).getByRole("button", { name: en[key] });
   const select = (from: number, to = from) => {
@@ -239,6 +229,27 @@ describe("R-3.6.50: the shortcuts", () => {
     await waitFor(() => {
       expect(text()).toBe("word\n");
     });
+  });
+
+  it("puts a code block in with Mod+Alt+C, also where Alt makes the key another letter", async () => {
+    // R-3.6.50. On macOS, Option+C types `ç`: the binding is found by the physical key (keyCode 67).
+    const { editor, select, text, parsed } = await openText("\n");
+    const cases: [KeyboardEventInit, number?][] = [
+      [{ key: "c", code: "KeyC", ctrlKey: true, altKey: true }],
+      [{ key: "ç", code: "KeyC", ctrlKey: true, altKey: true }, 67],
+    ];
+    for (const [init, physical] of cases) {
+      act(() => {
+        editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: "\n" } });
+      });
+      await parsed();
+      select(0);
+      key(editor, init, physical);
+      await waitFor(() => {
+        expect(text()).toBe("```\n\n```\n");
+      });
+      expect(editor.state.selection.main.head).toBe(4);
+    }
   });
 
   it("formats text typed a moment ago, once the core has parsed it", async () => {

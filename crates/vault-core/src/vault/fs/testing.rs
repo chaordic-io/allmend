@@ -14,9 +14,9 @@ use crate::vault::ContentHash;
 /// The test storage. With `late`, `exists` always says no, as if another program created a
 /// file right after the check; with `stamped`, every file has a stamp that changes on each
 /// write, as on a disk; [`TestFs::stamp_as`] fixes one file's stamp whatever its content.
-/// When `trigger` is next read it first writes `meddle`'s content; a read of `fail` fails
-/// once, and so does a remove of `fail_remove`, a rename from `fail_rename` and a swap of
-/// `fail_swap`. It counts reads and records the order of note swaps.
+/// When `trigger` is next read (after `trigger_skip` more reads of it) it first writes
+/// `meddle`'s content; a read of `fail` fails
+/// once, and so does a remove of `fail_remove` and a rename from `fail_rename`. It counts reads and records the order of note swaps.
 #[derive(Default)]
 pub(crate) struct TestFs {
     pub inner: Arc<MemoryFs>,
@@ -26,12 +26,12 @@ pub(crate) struct TestFs {
     pub contended: bool,
     pub stamped: bool,
     pub trigger: Mutex<Option<(VaultPath, VaultPath, String)>>,
+    /// How many reads of `trigger` pass before it meddles.
+    pub trigger_skip: AtomicUsize,
     pub fail: Mutex<Option<VaultPath>>,
     pub fail_remove: Mutex<Option<VaultPath>>,
     /// A rename from this path fails once, as a busy file does.
     pub fail_rename: Mutex<Option<VaultPath>>,
-    /// A swap of this path fails once, as a write to a busy file does.
-    pub fail_swap: Mutex<Option<VaultPath>>,
     /// While set, every rename from a temporary name fails, as when the disk goes away.
     pub fail_temp_renames: std::sync::atomic::AtomicBool,
     /// When set, the next listing fails (once), as a folder that cannot be read does.
@@ -56,6 +56,12 @@ impl TestFs {
     pub fn on_read(&self, trigger: &str, path: &str, content: &str) {
         let vp = |p: &str| VaultPath::new(p).unwrap();
         *self.trigger.lock().unwrap() = Some((vp(trigger), vp(path), content.to_owned()));
+    }
+
+    /// [`TestFs::on_read`] after `skip` reads of `trigger` have passed untouched.
+    pub fn on_later_read(&self, trigger: &str, skip: usize, path: &str, content: &str) {
+        self.trigger_skip.store(skip, Ordering::SeqCst);
+        self.on_read(trigger, path, content);
     }
 
     /// How many reads there were of files under `folder`.
@@ -95,7 +101,13 @@ impl Fs for TestFs {
         if self.fail.lock().unwrap().take_if(|p| p == path).is_some() {
             return Err(FsError::io("read", path, &std::io::Error::other("busy")));
         }
-        let meddle = self.trigger.lock().unwrap().take_if(|(t, _, _)| t == path);
+        let meddle = self.trigger.lock().unwrap().take_if(|(t, _, _)| {
+            t == path
+                && self
+                    .trigger_skip
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_err()
+        });
         if let Some((_, p, content)) = meddle {
             self.inner.write_atomic(&p, content.as_bytes())?;
         }
@@ -192,15 +204,6 @@ impl Fs for TestFs {
         new: Option<&[u8]>,
     ) -> Result<SwapOutcome, FsError> {
         self.writable("swap", path)?;
-        if self
-            .fail_swap
-            .lock()
-            .unwrap()
-            .take_if(|p| p == path)
-            .is_some()
-        {
-            return Err(FsError::io("swap", path, &std::io::Error::other("busy")));
-        }
         if path.is_markdown() {
             self.swaps.lock().unwrap().push(path.as_str().to_owned());
         }

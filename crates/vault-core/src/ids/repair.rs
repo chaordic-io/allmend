@@ -254,7 +254,7 @@ mod tests {
     fn r_3_1_30_repairs_later_occurrences_only() {
         // R-3.1.30
         let notes = [
-            note("b.md", "x\n- [ ] B @id(t-aaaa) @p(1)\n"),
+            note("b.md", "x\n- [ ] B @id(t-aaaa) @p(high)\n"),
             note(
                 "a.md",
                 "---\nid: n-1111\ntitle: A\n---\n- [ ] A @id(t-aaaa)\n- [ ] A3 @id(t-aaaa)\n",
@@ -276,7 +276,7 @@ mod tests {
             )
         );
         let b_text = notes[0].apply(&repairs[1].edits).unwrap();
-        assert!(b_text.starts_with("x\n- [ ] B @id(t-") && b_text.ends_with(") @p(1)\n"));
+        assert!(b_text.starts_with("x\n- [ ] B @id(t-") && b_text.ends_with(") @p(high)\n"));
         assert_ne!(b_text, notes[0].source());
         let c_text = notes[2].apply(&repairs[2].edits).unwrap();
         assert!(

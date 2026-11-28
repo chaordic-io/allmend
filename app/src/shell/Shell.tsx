@@ -12,6 +12,8 @@ import { useTheme } from "../theme/ThemeProvider";
 import { AppStateProvider } from "./AppState";
 import { CaptureDialog, type CaptureDraft } from "./CaptureDialog";
 import { CommandPalette } from "./CommandPalette";
+import { QuickOpen } from "./search/QuickOpen";
+import { SEARCH_FIELD_ID } from "./search/SearchPage";
 import type { Command } from "./commands";
 import { EmptyState } from "./EmptyState";
 import { CoreErrorMessage } from "./CoreErrorMessage";
@@ -25,16 +27,22 @@ import { ToastProvider, useToast } from "./Toast";
 import { useLoad } from "./useLoad";
 import { useVaultState } from "./useVaultState";
 import { Main, SectionHeading } from "./views/Main";
+import { useCanPrint } from "./print/printing";
+import { PrintRoot } from "./print/PrintRoot";
+import { usePrint } from "./print/usePrint";
+import { KeyboardPlatform } from "../shortcuts/KeyboardPlatform";
 
 const THEME_COMMANDS = { system: "command.themeSystem", light: "command.themeLight", dark: "command.themeDark" } as const;
 
-type Overlay = "none" | "palette" | "capture";
+type Overlay = "none" | "palette" | "capture" | "quickOpen";
 
 export function Shell({ platform: keyboardPlatform }: { readonly platform: Platform }) {
   return (
-    <ToastProvider>
-      <ShellBody platform={keyboardPlatform} />
-    </ToastProvider>
+    <KeyboardPlatform.Provider value={keyboardPlatform}>
+      <ToastProvider>
+        <ShellBody platform={keyboardPlatform} />
+      </ToastProvider>
+    </KeyboardPlatform.Provider>
   );
 }
 
@@ -99,6 +107,26 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
     if (shown.current === "capture" && draft.current !== null && draft.current.text !== "") setResume(draft.current);
     show("palette");
   }, [show]);
+  // Quick open (R-3.6.54) takes the palette's or capture's place, as the palette does.
+  const openQuickOpen = useCallback(() => {
+    setDrawer(false);
+    if (shown.current === "capture" && draft.current !== null && draft.current.text !== "") setResume(draft.current);
+    show("quickOpen");
+  }, [show]);
+  // Search (R-3.6.55): the page, its field focused; already on it, the field takes focus again.
+  const onSearchPage = route.section === "search";
+  const openSearch = useCallback(
+    (text?: string) => {
+      setDrawer(false);
+      if (shown.current !== "none") show("none");
+      if (onSearchPage && text === undefined) document.getElementById(SEARCH_FIELD_ID)?.focus();
+      else navigate(text === undefined || text === "" ? { section: "search" } : { section: "search", q: text });
+    },
+    [show, navigate, onSearchPage],
+  );
+  const openSearchPage = useCallback(() => {
+    openSearch();
+  }, [openSearch]);
   const close = useCallback(() => {
     // Closing capture itself, or capturing, starts the next one empty.
     if (shown.current === "capture") setResume(undefined);
@@ -106,7 +134,18 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
     show("none");
   }, [show]);
 
-  useShortcuts(keyboardPlatform, { commandPalette: openPalette, quickCapture: openCapture, tasksTab: showTasks, notesTab: showNotes });
+  const canPrint = useCanPrint();
+  const print = usePrint();
+  // Mod+P prints the note or list shown; with nothing to print it is left to the browser.
+  useShortcuts(keyboardPlatform, {
+    commandPalette: openPalette,
+    quickCapture: openCapture,
+    tasksTab: showTasks,
+    notesTab: showNotes,
+    // With no vault open there is nothing to find: the keys are left to the browser.
+    ...(vault === null ? {} : { quickOpen: openQuickOpen, search: openSearchPage }),
+    ...(canPrint ? { print } : {}),
+  });
   useEffect(() => platform.onQuickCapture(openCapture), [platform, openCapture]);
 
   // The sidebar's counts: unreviewed agent changes and open conflicts.
@@ -119,6 +158,8 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   // commands each time.
   const noteOpen = route.section === "notes" && route.path !== undefined;
   const modLabel = t("shortcut.mod");
+  const shiftLabel = t("shortcut.shift");
+  const hasVault = vault !== null;
   const commands = useMemo<readonly Command[]>(
     () => [
       ...SECTIONS.map((section) => ({
@@ -151,9 +192,21 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
         shortcut: formatChord(SHORTCUTS.notesTab, keyboardPlatform, modLabel),
         run: showNotes,
       },
+      ...(hasVault
+        ? [
+            { id: "quick-open", group: "navigate" as const, label: t("command.quickOpen"), shortcut: formatChord(SHORTCUTS.quickOpen, keyboardPlatform, modLabel), run: openQuickOpen },
+            { id: "search", group: "navigate" as const, label: t("search.title"), shortcut: formatChord(SHORTCUTS.search, keyboardPlatform, modLabel, shiftLabel), run: openSearchPage },
+          ]
+        : []),
       { id: "capture", group: "actions", label: t("capture.title"), run: openCapture },
       // The open note's editor takes it (R-3.6.38); offered only while a note is open.
       ...(noteOpen ? [{ id: "attach", group: "actions" as const, label: t("attach.button"), run: requestAttach }] : []),
+      ...(canPrint
+        ? [
+            { id: "print", group: "actions" as const, label: t("print.print"), shortcut: formatChord(SHORTCUTS.print, keyboardPlatform, modLabel), run: print },
+            { id: "save-pdf", group: "actions" as const, label: t("print.savePdf"), run: print },
+          ]
+        : []),
       ...(platform.canPickFolder ? [{ id: "open-folder", group: "actions" as const, label: t("vault.open"), run: () => void openFolder() }] : []),
       ...THEME_PREFERENCES.map((preference) => ({
         id: `theme-${preference}`,
@@ -164,11 +217,12 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
         },
       })),
     ],
-    [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel],
+    [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel, shiftLabel, hasVault, openQuickOpen, openSearchPage, canPrint, print],
   );
 
-  const shortcut = (chord: Chord) => ({ label: formatChord(chord, keyboardPlatform, modLabel), aria: ariaChord(chord, keyboardPlatform) });
-  const title = route.section === "settings" ? t("settings.title") : route.section === "conflicts" ? t("conflict.title") : t(SIDEBAR_LABELS[route.section]);
+  const shortcut = (chord: Chord) => ({ label: formatChord(chord, keyboardPlatform, modLabel, shiftLabel), aria: ariaChord(chord, keyboardPlatform) });
+  const title =
+    route.section === "settings" ? t("settings.title") : route.section === "conflicts" ? t("conflict.title") : route.section === "search" ? t("search.title") : t(SIDEBAR_LABELS[route.section]);
 
   return (
     <AppStateProvider value={state}>
@@ -207,6 +261,8 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           tabShortcuts={{ tasks: shortcut(SHORTCUTS.tasksTab), notes: shortcut(SHORTCUTS.notesTab) }}
           paletteShortcut={shortcut(SHORTCUTS.commandPalette)}
           captureShortcut={shortcut(SHORTCUTS.quickCapture)}
+          searchShortcut={shortcut(SHORTCUTS.search)}
+          onSearch={openSearch}
           onCapture={openCapture}
           onPalette={openPalette}
           onNavigate={() => {
@@ -272,6 +328,15 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           </svg>
         </button>
         {overlay === "palette" && <CommandPalette commands={commands} onClose={close} />}
+        {overlay === "quickOpen" && (
+          <QuickOpen
+            onClose={close}
+            onOpen={(noteVault, path) => {
+              navigate({ section: "notes", path, ...((vaults?.length ?? 0) > 1 ? { vault: noteVault } : {}) });
+            }}
+          />
+        )}
+        <PrintRoot />
         {overlay === "capture" && (
           <CaptureDialog
             vault={vault}

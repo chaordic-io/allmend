@@ -8,7 +8,7 @@
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Estimate, TaskStatus};
+use crate::model::{Estimate, Priority, TaskStatus};
 
 /// A parsed query: the filter plus the view parameters of a `query` block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,13 +82,15 @@ pub enum Term<D = DateSpec> {
         /// The days it must fall on.
         spec: D,
     },
-    /// `p:1`, `p:<=2`: priority 1 (highest) to 4.
+    /// `p:high`, `p:>=medium`: priority, compared by importance (R-3.2.7).
     Priority {
-        /// How the task's priority compares with `value`.
+        /// How the task's priority's importance compares with `value`'s.
         op: Comparison,
-        /// 1 to 4.
-        value: u8,
+        /// The level.
+        value: Priority,
     },
+    /// `status:<name>` or `status:none`: an open task's in-between status (R-3.2.30).
+    StatusName(StatusSpec),
     /// `#tag`, stored without the `#`; matches nested tags too (R-3.2.8).
     Tag(String),
     /// `in:<path prefix>` (R-3.2.9).
@@ -114,6 +116,16 @@ pub enum Term<D = DateSpec> {
         /// The value, typed by its syntax.
         value: FieldValue,
     },
+}
+
+/// What a `status:` term asks for (R-3.2.30).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusSpec {
+    /// `status:none`: no in-between status (closed tasks included).
+    None,
+    /// `status:<name>`: that status, compared ignoring case.
+    Named(String),
 }
 
 /// The date of a task a date term filters on.
@@ -269,6 +281,8 @@ pub enum Group {
     Due,
     /// `done`: by completion day (`@done`, else `@cancelled`), newest first, none last.
     Done,
+    /// `status`: by status, open without one first, then the vault's statuses, done, cancelled (R-3.2.25).
+    Status,
     /// `none`
     None,
 }
@@ -295,10 +309,11 @@ impl SortKey {
 
 impl Group {
     /// Every group value, with its spelling in a `group:` line.
-    pub const ALL: [(Group, &'static str); 4] = [
+    pub const ALL: [(Group, &'static str); 5] = [
         (Group::Project, "project"),
         (Group::Due, "due"),
         (Group::Done, "done"),
+        (Group::Status, "status"),
         (Group::None, "none"),
     ];
 

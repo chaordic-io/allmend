@@ -10,5 +10,9 @@
 ## Standing preferences (in the team's own words)
 
 - Agents don't commit, branch or push; the product owner commits (chosen 2026-11-25).
+- Suggested commit messages carry no `Co-Authored-By:` or other attribution line (product owner, 2026-11-28: "I do the committing here. No Co-Authored-By commits!").
+- "I prefer correctness over swiftness" (2026-11-28): verify each build step on its own (review
+  loop, gate, e2e, AppImage); don't propose speed-ups that weaken the checks on format, merge or
+  concurrency work.
 - Review loop: standing permission for agents to run it at the end of each phase or sizeable feature
   (chosen 2026-11-25).

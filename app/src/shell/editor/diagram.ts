@@ -138,7 +138,7 @@ export function renderDiagram(code: string, theme: "light" | "dark"): Promise<Di
  * Draws a diagram into a widget's container and keeps it in step with the theme; returns the
  * cleanup, which revokes the image's blob: URL.
  */
-export function mountDiagram(container: HTMLElement, code: string, labels: DiagramLabels): () => void {
+export function mountDiagram(container: HTMLElement, code: string, labels: DiagramLabels, fixed?: "light"): () => void {
   let url: string | null = null;
   let alive = true;
   let drawn = 0;
@@ -146,7 +146,9 @@ export function mountDiagram(container: HTMLElement, code: string, labels: Diagr
     if (url !== null) URL.revokeObjectURL(url);
     url = null;
   };
-  let theme = currentTheme();
+  // A print is on paper: always drawn light (R-3.6.52).
+  const themeNow = (): "light" | "dark" => fixed ?? currentTheme();
+  let theme = themeNow();
   const draw = () => {
     drawn += 1;
     const attempt = drawn;
@@ -192,8 +194,8 @@ export function mountDiagram(container: HTMLElement, code: string, labels: Diagr
     container.append(source, error);
   };
   const observer = new MutationObserver(() => {
-    if (currentTheme() === theme) return;
-    theme = currentTheme();
+    if (themeNow() === theme) return;
+    theme = themeNow();
     draw();
   });
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });

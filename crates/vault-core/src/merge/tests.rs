@@ -86,10 +86,10 @@ fn r_3_4_3_tasks_without_id_match_by_similar_title_in_the_same_section() {
     );
     // A similar title (Dice >= 0.6) is the same task; field edits merge.
     let local = "# Shop\n- [ ] buy milk\n- [x] call Bob\n";
-    let remote = "# Shop\n- [ ] buy milk\n- [ ] call Bobby @p(1)\n";
+    let remote = "# Shop\n- [ ] buy milk\n- [ ] call Bobby @p(high)\n";
     assert_eq!(
         m(base, local, remote).text,
-        "# Shop\n- [ ] buy milk\n- [x] call Bobby @p(1)\n"
+        "# Shop\n- [ ] buy milk\n- [x] call Bobby @p(high)\n"
     );
     assert!(doc::similarity("call Bob", "call Bobby") >= SIMILARITY_THRESHOLD);
     assert!(doc::similarity("call Bob", "water plants") < SIMILARITY_THRESHOLD);
@@ -108,20 +108,24 @@ fn r_3_4_3_a_task_that_gains_an_id_is_still_matched() {
         "- [x] water plants @id(t-wwww)\n"
     );
     // Both sides add the same id to a new task: one task.
-    let r = m("", "- [ ] n @id(t-nnnn)\n", "- [ ] n @id(t-nnnn) @p(2)\n");
-    assert_eq!(r.text, "- [ ] n @id(t-nnnn) @p(2)\n");
+    let r = m(
+        "",
+        "- [ ] n @id(t-nnnn)\n",
+        "- [ ] n @id(t-nnnn) @p(medium)\n",
+    );
+    assert_eq!(r.text, "- [ ] n @id(t-nnnn) @p(medium)\n");
 }
 
 #[test]
 fn r_3_4_4_each_field_merges_on_its_own() {
     // R-3.4.4
-    let base = "- [ ] Draft @due(2026-11-28) @p(3) @id(t-aaaa)\n";
-    let local = "- [ ] Draft @due(2026-11-30) @p(3) @id(t-aaaa)\n";
-    let remote = "- [x] Draft @due(2026-11-28) @p(1) @id(t-aaaa) @done(2026-11-25)\n";
+    let base = "- [ ] Draft @due(2026-11-28) @p(low) @id(t-aaaa)\n";
+    let local = "- [ ] Draft @due(2026-11-30) @p(low) @id(t-aaaa)\n";
+    let remote = "- [x] Draft @due(2026-11-28) @p(high) @id(t-aaaa) @done(2026-11-25)\n";
     let r = m(base, local, remote);
     assert_eq!(
         r.text,
-        "- [x] Draft @due(2026-11-30) @p(1) @id(t-aaaa) @done(2026-11-25)\n"
+        "- [x] Draft @due(2026-11-30) @p(high) @id(t-aaaa) @done(2026-11-25)\n"
     );
     assert_eq!(r.resolutions, []);
     // Merging is symmetric for disjoint field edits.
@@ -152,10 +156,13 @@ fn r_3_4_5_completion_wins_over_reopen() {
     assert_eq!(r.text, remote);
     // Cancelling also closes the task.
     let cancelled = "- [-] a @id(t-aaaa) @cancelled(2026-11-21)\n";
-    let base_open = "- [ ] a @id(t-aaaa) @p(1)\n";
-    let reopened_edit = "- [ ] a @id(t-aaaa) @p(2)\n";
+    let base_open = "- [ ] a @id(t-aaaa) @p(high)\n";
+    let reopened_edit = "- [ ] a @id(t-aaaa) @p(medium)\n";
     let r = m(base_open, cancelled, reopened_edit);
-    assert_eq!(r.text, "- [-] a @id(t-aaaa) @p(2) @cancelled(2026-11-21)\n");
+    assert_eq!(
+        r.text,
+        "- [-] a @id(t-aaaa) @p(medium) @cancelled(2026-11-21)\n"
+    );
 }
 
 #[test]
@@ -188,24 +195,52 @@ fn r_3_4_5_the_later_done_wins() {
     assert_eq!(r.resolutions[0].rule, WinnerRule::LaterEdit);
 }
 
+/// Each field a rule decided: its name, the kept and the lost value.
+fn resolved(r: &MergeResult) -> Vec<(&str, &str, &str)> {
+    r.resolutions
+        .iter()
+        .map(|f| (f.field.as_str(), f.kept.as_str(), f.lost.as_str()))
+        .collect()
+}
+
+#[test]
+fn r_3_4_6_a_status_clash_goes_to_the_later_edit_and_is_reported_as_at_status() {
+    // R-3.4.6, R-3.1.65: `@status` is single-valued like `@due`; its resolution is named
+    // `@status`, apart from the checkbox's `status` (R-3.4.5).
+    let base = "- [ ] a @status(Waiting) @id(t-aaaa)\n";
+    let local = "- [ ] a @status(Blocked) @id(t-aaaa)\n";
+    let remote = "- [ ] a @status(In progress) @id(t-aaaa)\n";
+    let r = m(base, local, remote);
+    assert_eq!(r.text, remote);
+    let fields = resolved(&r);
+    assert_eq!(
+        fields,
+        [("@status", " @status(In progress)", " @status(Blocked)")]
+    );
+    // One side sets it, the other completes: both are kept, the status then ignored
+    // (R-3.1.65); nothing is lost.
+    let done = "- [x] a @status(Waiting) @done(2026-11-25) @id(t-aaaa)\n";
+    let r = m(base, done, remote);
+    assert_eq!(
+        r.text,
+        "- [x] a @status(In progress) @done(2026-11-25) @id(t-aaaa)\n"
+    );
+}
+
 #[test]
 fn r_3_4_6_dates_and_priority_later_edit_wins_and_the_loser_is_reported() {
     // R-3.4.6
-    let base = "- [ ] a @due(2026-11-28) @p(3) @id(t-aaaa)\n";
-    let local = "- [ ] a @due(2026-11-29) @p(2) @id(t-aaaa)\n";
-    let remote = "- [ ] a @due(2026-12-05) @p(1) @id(t-aaaa)\n";
+    let base = "- [ ] a @due(2026-11-28) @p(low) @id(t-aaaa)\n";
+    let local = "- [ ] a @due(2026-11-29) @p(medium) @id(t-aaaa)\n";
+    let remote = "- [ ] a @due(2026-12-05) @p(high) @id(t-aaaa)\n";
     let r = m(base, local, remote);
     assert_eq!(r.text, remote);
-    let fields: Vec<(&str, &str, &str)> = r
-        .resolutions
-        .iter()
-        .map(|f| (f.field.as_str(), f.kept.as_str(), f.lost.as_str()))
-        .collect();
+    let fields = resolved(&r);
     assert_eq!(
         fields,
         [
             ("due", " @due(2026-12-05)", " @due(2026-11-29)"),
-            ("p", " @p(1)", " @p(2)")
+            ("p", " @p(high)", " @p(medium)")
         ]
     );
     assert!(r.resolutions.iter().all(|f| f.winner == Side::Remote));
@@ -223,11 +258,11 @@ fn r_3_4_6_dates_and_priority_later_edit_wins_and_the_loser_is_reported() {
     let b = merge3(base, remote, local, &same).text;
     assert_eq!(a, b);
     // A removed token against a changed one.
-    let removed = "- [ ] a @p(3) @id(t-aaaa)\n";
+    let removed = "- [ ] a @p(low) @id(t-aaaa)\n";
     assert_eq!(m(base, removed, remote).text, remote);
     assert_eq!(
         merge3(base, remote, removed, &ctx()).text,
-        "- [ ] a @p(1) @id(t-aaaa)\n"
+        "- [ ] a @p(high) @id(t-aaaa)\n"
     );
 }
 
@@ -235,8 +270,8 @@ fn r_3_4_6_dates_and_priority_later_edit_wins_and_the_loser_is_reported() {
 fn r_3_4_6_indentation_clash_goes_to_the_later_edit() {
     // R-3.4.6
     let base = "- [ ] p @id(t-pppp)\n- [ ] a @id(t-aaaa)\n";
-    let local = "- [ ] p @id(t-pppp)\n  - [ ] a @id(t-aaaa) @p(1)\n";
-    let remote = "- [ ] p @id(t-pppp)\n    - [ ] a @id(t-aaaa) @p(1)\n";
+    let local = "- [ ] p @id(t-pppp)\n  - [ ] a @id(t-aaaa) @p(high)\n";
+    let remote = "- [ ] p @id(t-pppp)\n    - [ ] a @id(t-aaaa) @p(high)\n";
     let r = m(base, local, remote);
     assert_eq!(r.text, remote);
     assert_eq!(r.resolutions[0].field, "indent");
@@ -270,11 +305,11 @@ fn r_3_4_8_titles_merge_word_by_word() {
     // R-3.4.8
     let base = "- [ ] Write the report @id(t-aaaa)\n";
     let local = "- [ ] Write the final report @id(t-aaaa)\n";
-    let remote = "- [ ] Write the report today @id(t-aaaa) @p(1)\n";
+    let remote = "- [ ] Write the report today @id(t-aaaa) @p(high)\n";
     let r = m(base, local, remote);
     assert_eq!(
         r.text,
-        "- [ ] Write the final report today @id(t-aaaa) @p(1)\n"
+        "- [ ] Write the final report today @id(t-aaaa) @p(high)\n"
     );
     assert!(!r.has_conflicts());
 }
@@ -285,12 +320,12 @@ fn r_3_4_8_a_title_clash_keeps_both_in_a_callout_under_the_task() {
     let base = "- [ ] Call Bob @id(t-aaaa)\n  - [ ] sub @id(t-ssss)\n- [ ] next @id(t-nnnn)\n";
     let local = "- [ ] Call Robert @id(t-aaaa)\n  - [ ] sub @id(t-ssss)\n- [ ] next @id(t-nnnn)\n";
     let remote =
-        "- [ ] Call Bobby @id(t-aaaa) @p(1)\n  - [ ] sub @id(t-ssss)\n- [ ] next @id(t-nnnn)\n";
+        "- [ ] Call Bobby @id(t-aaaa) @p(high)\n  - [ ] sub @id(t-ssss)\n- [ ] next @id(t-nnnn)\n";
     let r = m(base, local, remote);
     assert_eq!(
         r.text,
         format!(
-            "- [ ] Call Robert @id(t-aaaa) @p(1)\n  {LABEL}\n  > - [ ] Call Bobby @id(t-aaaa) @p(1)\n\n  - [ ] sub @id(t-ssss)\n- [ ] next @id(t-nnnn)\n"
+            "- [ ] Call Robert @id(t-aaaa) @p(high)\n  {LABEL}\n  > - [ ] Call Bobby @id(t-aaaa) @p(high)\n\n  - [ ] sub @id(t-ssss)\n- [ ] next @id(t-nnnn)\n"
         )
     );
     assert_eq!(r.conflicts.len(), 1);
@@ -321,9 +356,12 @@ fn r_3_4_9_deleted_on_one_side_and_edited_on_the_other_is_kept() {
     let r = m(
         base,
         local,
-        "- [ ] a @id(t-aaaa) @p(1)\n- [ ] b @id(t-bbbb)\n- [ ] c @id(t-cccc)\n",
+        "- [ ] a @id(t-aaaa) @p(high)\n- [ ] b @id(t-bbbb)\n- [ ] c @id(t-cccc)\n",
     );
-    assert_eq!(r.text, "- [ ] a @id(t-aaaa) @p(1)\n- [ ] c @id(t-cccc)\n");
+    assert_eq!(
+        r.text,
+        "- [ ] a @id(t-aaaa) @p(high)\n- [ ] c @id(t-cccc)\n"
+    );
 }
 
 #[test]
@@ -745,11 +783,11 @@ fn r_3_4_16_undo_reverts_a_change_on_top_of_later_edits() {
     // R-3.4.16
     let before = "- [ ] a @id(t-aaaa)\n- [ ] b @id(t-bbbb)\n";
     let after = "- [x] a @id(t-aaaa) @done(2026-11-25)\n- [ ] b @id(t-bbbb)\n";
-    let head = "- [x] a @id(t-aaaa) @done(2026-11-25)\n- [ ] b @id(t-bbbb) @p(1)\nnew line\n";
+    let head = "- [x] a @id(t-aaaa) @done(2026-11-25)\n- [ ] b @id(t-bbbb) @p(high)\nnew line\n";
     let r = undo3(before, after, head, &ctx());
     assert_eq!(
         r.text,
-        "- [ ] a @id(t-aaaa)\n- [ ] b @id(t-bbbb) @p(1)\nnew line\n"
+        "- [ ] a @id(t-aaaa)\n- [ ] b @id(t-bbbb) @p(high)\nnew line\n"
     );
     // Undoing when nothing happened since gives the before-version.
     assert_eq!(undo3(before, after, after, &ctx()).text, before);
@@ -761,9 +799,9 @@ fn r_3_4_16_undo_reverts_a_change_on_top_of_later_edits() {
 #[test]
 fn json_shape_of_the_result() {
     let r = m(
-        "- [ ] a @p(1) @id(t-aaaa)\n",
-        "- [ ] a @p(2) @id(t-aaaa)\n",
-        "- [ ] a @p(3) @id(t-aaaa)\n",
+        "- [ ] a @p(high) @id(t-aaaa)\n",
+        "- [ ] a @p(medium) @id(t-aaaa)\n",
+        "- [ ] a @p(low) @id(t-aaaa)\n",
     );
     let v = serde_json::to_value(&r).unwrap();
     assert_eq!(v["resolutions"][0]["winner"], "remote");
@@ -844,11 +882,11 @@ fn r_3_4_9_both_moving_a_task_keeps_it_twice_rather_than_lose_a_place() {
     // R-3.4.9
     let base = "- [ ] t @id(t-tttt)\na\nb\nc\n";
     let local = "a\n- [ ] t @id(t-tttt)\nb\nc\n";
-    let remote = "a\nb\nc\n- [ ] t @id(t-tttt) @p(1)\n";
+    let remote = "a\nb\nc\n- [ ] t @id(t-tttt) @p(high)\n";
     let r = m(base, local, remote);
     assert_eq!(
         r.text,
-        "a\n- [ ] t @id(t-tttt) @p(1)\nb\nc\n- [ ] t @id(t-tttt) @p(1)\n"
+        "a\n- [ ] t @id(t-tttt) @p(high)\nb\nc\n- [ ] t @id(t-tttt) @p(high)\n"
     );
 }
 
@@ -883,16 +921,16 @@ fn r_3_4_9_rescue_keeps_the_deleted_parent_of_an_edited_subtask() {
     // R-3.4.9
     let base = "x\n- [ ] p @id(t-pppp)\n  - [ ] s @id(t-ssss)\ny\n";
     let local = "X\ny\n";
-    let remote = "x\n- [ ] p @id(t-pppp)\n  - [ ] s @id(t-ssss) @p(1)\ny\n";
+    let remote = "x\n- [ ] p @id(t-pppp)\n  - [ ] s @id(t-ssss) @p(high)\ny\n";
     let r = m(base, local, remote);
     assert_eq!(
         r.text,
-        "- [ ] p @id(t-pppp)\n  - [ ] s @id(t-ssss) @p(1)\nX\ny\n"
+        "- [ ] p @id(t-pppp)\n  - [ ] s @id(t-ssss) @p(high)\nX\ny\n"
     );
     // And the other way round.
     let r = m(base, remote, local);
     assert_eq!(
         r.text,
-        "- [ ] p @id(t-pppp)\n  - [ ] s @id(t-ssss) @p(1)\nX\ny\n"
+        "- [ ] p @id(t-pppp)\n  - [ ] s @id(t-ssss) @p(high)\nX\ny\n"
     );
 }

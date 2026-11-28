@@ -347,7 +347,14 @@ impl FieldMerge<'_> {
                     Pick::Clash(lv, rv) => set_merge(&bv.unwrap_or_default(), &lv, &rv),
                 }
             } else {
-                self.scalar(key, bv.as_ref(), &lv, &rv, |v| tokens_text(key, v))
+                // `@status` is reported as `@status`: `status` is the checkbox's field
+                // (R-3.4.5), and history must tell the two apart (R-3.4.6).
+                let field = if key == KnownKey::Status.as_str() {
+                    "@status"
+                } else {
+                    key.as_str()
+                };
+                self.scalar(field, bv.as_ref(), &lv, &rv, |v| tokens_text(key, v))
             };
             if !merged.is_empty() {
                 out.insert(key.clone(), merged);
@@ -554,9 +561,9 @@ mod tests {
         assert_eq!(o.line, "not a task");
         assert_eq!(o.conflict.as_deref(), Some("- [x] a"));
         // Fields that no line can carry.
-        let mut f = fields("- [ ] a @p(1)").unwrap();
+        let mut f = fields("- [ ] a @p(high)").unwrap();
         f.tokens.insert("p".into(), vec![Some("1)".into())]);
-        assert_eq!(apply("- [ ] a @p(1)", &f), None);
+        assert_eq!(apply("- [ ] a @p(high)", &f), None);
         assert_eq!(set_title("nope", "x"), None);
         assert_eq!(apply("nope", &f), None);
         assert_eq!(retain_values("nope", "p", &vec![]), None);
@@ -569,8 +576,8 @@ mod tests {
         // reported the resolution, which history then recorded although the file keeps local.
         let (base, local, remote) = (
             "- [ ] ` [[ `",
-            "- [ ] @p(2) ` @p(1) [[ `",
-            "- [x] ` @p(1) [[",
+            "- [ ] @p(medium) ` @p(high) [[ `",
+            "- [x] ` @p(high) [[",
         );
         let later = Clock {
             local: clock().local,
@@ -588,9 +595,12 @@ mod tests {
     fn a_non_repeatable_key_written_twice_is_rewritten_in_order() {
         let base = "- [ ] a @due(2026-11-01)";
         let local = "- [ ] a @due(2026-11-02) @due(2026-11-03) @x";
-        let remote = "- [ ] a @due(2026-11-01) @p(1)";
+        let remote = "- [ ] a @due(2026-11-01) @p(high)";
         let o = merge_line(Some(base), local, remote, clock(), "a");
-        assert_eq!(o.line, "- [ ] a @due(2026-11-02) @due(2026-11-03) @p(1) @x");
+        assert_eq!(
+            o.line,
+            "- [ ] a @due(2026-11-02) @due(2026-11-03) @p(high) @x"
+        );
     }
 
     #[test]
@@ -611,9 +621,9 @@ mod tests {
         /// merged fields, or the local line with the remote one kept for a callout.
         #[test]
         fn merge_line_never_loses_a_side(
-            base in "- \\[[ x-]\\]( (a|b|`|\\\\|\\[\\[|\\]\\]|@p\\([1-4]\\)|@due\\(2026-1[12]-0[1-9]\\)|@assign\\((sam|kim)\\)|@x|@id\\(t-aaaa\\))){0,6}",
-            local in "- \\[[ x-]\\]( (a|b|c|`|\\\\|\\[\\[|\\]\\]|@p\\([1-4]\\)|@due\\(2026-1[12]-0[1-9]\\)|@assign\\((sam|kim)\\)|@x|@id\\(t-aaaa\\))){0,6}",
-            remote in "- \\[[ x-]\\]( (a|b|d|`|\\\\|\\[\\[|\\]\\]|@p\\([1-4]\\)|@due\\(2026-1[12]-0[1-9]\\)|@assign\\((sam|kim)\\)|@x|@id\\(t-aaaa\\))){0,6}",
+            base in "- \\[[ x-]\\]( (a|b|`|\\\\|\\[\\[|\\]\\]|@p\\((high|low)\\)|@status\\((Blocked|On hold)\\)|@due\\(2026-1[12]-0[1-9]\\)|@assign\\((sam|kim)\\)|@x|@id\\(t-aaaa\\))){0,6}",
+            local in "- \\[[ x-]\\]( (a|b|c|`|\\\\|\\[\\[|\\]\\]|@p\\((high|low)\\)|@status\\((Blocked|On hold)\\)|@due\\(2026-1[12]-0[1-9]\\)|@assign\\((sam|kim)\\)|@x|@id\\(t-aaaa\\))){0,6}",
+            remote in "- \\[[ x-]\\]( (a|b|d|`|\\\\|\\[\\[|\\]\\]|@p\\((high|low)\\)|@status\\((Blocked|On hold)\\)|@due\\(2026-1[12]-0[1-9]\\)|@assign\\((sam|kim)\\)|@x|@id\\(t-aaaa\\))){0,6}",
         ) {
             let o = merge_line(Some(&base), &local, &remote, clock(), "t");
             prop_assert!(parse_task_line(&o.line).is_some());

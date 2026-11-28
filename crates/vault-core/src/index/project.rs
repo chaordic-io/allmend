@@ -3,21 +3,16 @@
 use super::Index;
 use crate::model::Note;
 use crate::paths::VaultPath;
-use crate::project::{Project, ProjectSource, Projects, is_index, projects_subfolder};
+use crate::project::{Project, ProjectSource, Projects, is_index};
 
 impl Index {
-    /// Recomputes the projects from the notes in the projects folder and the `index.md` notes
-    /// (R-3.1.36). Called when an index note changes or a projects subfolder gains its first
-    /// note or loses its last; only those notes are read.
+    /// Recomputes the projects from the `index.md` notes (R-3.1.36). Called when an index note
+    /// changes, comes or goes; only those notes are read.
     pub(crate) fn refresh_projects(&mut self) {
-        let Ok(dir) = VaultPath::new(&self.config.projects_dir) else {
-            self.projects = Projects::default();
-            return;
-        };
         let notes: Vec<Note> = self
             .files
             .values()
-            .filter(|e| is_index(&e.path) || projects_subfolder(&e.path, dir.as_str()).is_some())
+            .filter(|e| is_index(&e.path))
             .map(|e| Note {
                 path: e.path.clone(),
                 title: e.title.clone(),
@@ -30,7 +25,7 @@ impl Index {
                 title_field: e.title_field.clone(),
             })
             .collect();
-        self.projects = Projects::resolve(&notes, &dir).0;
+        self.projects = Projects::resolve(&notes).0;
     }
 
     /// The project of the task at `(path, task)`: its `@project(key)` token, else its parent

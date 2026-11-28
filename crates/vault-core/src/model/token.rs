@@ -47,6 +47,8 @@ impl Token {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KnownKey {
+    /// `@status(name)`: an open task's in-between status (R-3.1.65).
+    Status,
     /// `@start(date)`.
     Start,
     /// `@due(date)`.
@@ -55,7 +57,7 @@ pub enum KnownKey {
     Remind,
     /// `@every(rule)`.
     Every,
-    /// `@p(1-4)`.
+    /// `@p(high|medium|low)`.
     P,
     /// `@est(duration)`.
     Est,
@@ -75,7 +77,8 @@ pub enum KnownKey {
 
 impl KnownKey {
     /// Every known key, in canonical order.
-    pub const ALL: [KnownKey; 12] = [
+    pub const ALL: [KnownKey; 13] = [
+        Self::Status,
         Self::Start,
         Self::Due,
         Self::Remind,
@@ -94,6 +97,7 @@ impl KnownKey {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Status => "status",
             Self::Start => "start",
             Self::Due => "due",
             Self::Remind => "remind",
@@ -158,46 +162,57 @@ pub struct TokenValueError {
     pub value: String,
 }
 
-/// A priority from 1 (highest) to 4 (R-3.1.18). Serialised as the number.
+/// A priority (R-3.1.18): `@p(high)`, `@p(medium)` or `@p(low)`; serialised as the name. The
+/// order is by importance, highest first, so sorting ascending puts high first (R-3.2.25)
+/// (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "u8", into = "u8")]
-pub struct Priority(u8);
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    /// `@p(high)`.
+    High,
+    /// `@p(medium)`.
+    Medium,
+    /// `@p(low)`.
+    Low,
+}
 
 impl Priority {
-    /// A priority from 1 to 4.
+    /// Every level, highest first.
+    pub const ALL: [Priority; 3] = [Self::High, Self::Medium, Self::Low];
+
+    /// The value as written (`high`).
     #[must_use]
-    pub fn new(level: u8) -> Option<Self> {
-        (1..=4).contains(&level).then_some(Self(level))
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
     }
 
-    /// The level, 1 to 4.
+    /// How important it is: 3 for high, 2 for medium, 1 for low, so a greater number is a higher
+    /// priority (`p:>=medium`, R-3.2.7).
     #[must_use]
-    pub const fn level(self) -> u8 {
-        self.0
-    }
-}
-
-impl TryFrom<u8> for Priority {
-    type Error = String;
-    fn try_from(v: u8) -> Result<Self, Self::Error> {
-        Self::new(v).ok_or_else(|| format!("priority {v} is not 1 to 4"))
-    }
-}
-
-impl From<Priority> for u8 {
-    fn from(p: Priority) -> u8 {
-        p.0
+    pub const fn importance(self) -> u8 {
+        match self {
+            Self::High => 3,
+            Self::Medium => 2,
+            Self::Low => 1,
+        }
     }
 }
 
 impl FromStr for Priority {
     type Err = ();
-    /// Exactly one digit from 1 to 4.
+    /// Exactly `high`, `medium` or `low`, in lower case.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.as_bytes() {
-            [d @ b'1'..=b'4'] => Ok(Self(d - b'0')),
-            _ => Err(()),
-        }
+        Self::ALL.into_iter().find(|p| p.as_str() == s).ok_or(())
+    }
+}
+
+impl fmt::Display for Priority {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -257,11 +272,12 @@ mod tests {
 
     #[test]
     fn r_3_1_16_canonical_order_of_known_keys() {
-        // R-3.1.16
+        // R-3.1.16 (`status` first, R-3.1.65)
         let names: Vec<_> = KnownKey::ALL.iter().map(|k| k.as_str()).collect();
         assert_eq!(
             names,
             [
+                "status",
                 "start",
                 "due",
                 "remind",
@@ -296,7 +312,7 @@ mod tests {
             value: Some("low".into()),
             span: Span::default(),
         };
-        assert_eq!(unknown.rank(), 12);
+        assert_eq!(unknown.rank(), 13);
         assert_eq!(unknown.known(), None);
         assert_eq!(unknown.text(), "@energy(low)");
         let flag = Token {
@@ -309,21 +325,23 @@ mod tests {
 
     #[test]
     fn r_3_1_18_priority() {
-        // R-3.1.18
-        for (s, l) in [("1", 1), ("4", 4)] {
-            assert_eq!(s.parse::<Priority>().unwrap().level(), l);
+        // R-3.1.18: three named levels (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md;
+        // this test read the digits 1 to 4 before it).
+        for (s, p) in [
+            ("high", Priority::High),
+            ("medium", Priority::Medium),
+            ("low", Priority::Low),
+        ] {
+            assert_eq!(s.parse::<Priority>(), Ok(p));
+            assert_eq!(p.to_string(), s);
+            assert_eq!(serde_json::to_string(&p).unwrap(), format!("\"{s}\""));
         }
-        for bad in ["0", "5", "", "11", " 1", "a"] {
+        for bad in ["1", "4", "High", "HIGH", "", " high", "urgent", "med"] {
             assert!(bad.parse::<Priority>().is_err(), "{bad}");
         }
-        assert_eq!(Priority::new(2).map(u8::from), Some(2));
-        assert_eq!(Priority::new(9), None);
-        assert_eq!(
-            serde_json::to_string(&Priority::new(3).unwrap()).unwrap(),
-            "3"
-        );
-        assert!(serde_json::from_str::<Priority>("7").is_err());
-        assert_eq!(serde_json::from_str::<Priority>("1").unwrap().level(), 1);
+        assert!(serde_json::from_str::<Priority>("1").is_err());
+        assert!(Priority::High < Priority::Medium && Priority::Medium < Priority::Low);
+        assert!(Priority::High.importance() > Priority::Low.importance());
     }
 
     #[test]

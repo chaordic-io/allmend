@@ -1,5 +1,5 @@
 // Journeys through the real core: they read and write the fixture vault's files.
-import { MOD, openNoteAtEnd, showNotes, type AppDriver } from "./app";
+import { MOD, openNoteAtEnd, showNotes, showTasks, type AppDriver } from "./app";
 import { expect, needsCoreApi, test } from "./fixtures";
 
 test("R-3.6.4, R-3.6.15: capture a recurring task, see it in Today, complete it, undo", async ({ launch }) => {
@@ -18,14 +18,33 @@ test("R-3.6.4, R-3.6.15: capture a recurring task, see it in Today, complete it,
   await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Weekly review/m);
 });
 
+test("R-3.6.18: clicking a highlighted date in quick capture keeps it as text", async ({ launch }) => {
+  const { app, vault } = await launch();
+  await app.press("q");
+  await app.type({ role: "combobox", name: "Task" }, "Call about email from 21st of November");
+  await app.waitFor({ role: "button", name: "Keep “from 21st of November” as text (Starts)" });
+  // The highlight is drawn behind the field: click the middle of it, as a user does.
+  const at = await app.evaluate<{ x: number; y: number }>(
+    "var r = document.querySelector('.capture__mark').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };",
+  );
+  await app.clickAt(at.x, at.y);
+  await expect.poll(() => app.exists({ role: "button", name: "Keep “from 21st of November” as text (Starts)" })).toBe(false);
+  await app.press("Enter");
+  await app.waitForText("Added to Inbox.");
+  const line = (await vault.read("Inbox.md")).split("\n").find((l) => l.includes("Call about email"));
+  expect(line).toMatch(/^- \[ \] Call about email from 21st of November/);
+  expect(line).not.toMatch(/@due|@start/);
+});
+
 test("R-3.6.19, R-3.6.20: open a note, type a task with a token, see it as a chip and in the file", async ({ launch }) => {
   const { app, vault } = await launch();
   await openNoteAtEnd(app, "Landing page");
-  await app.type({ role: "textbox", name: "Text of Landing page" }, "\n- [ ] Ship the hero image @p(2)");
-  await expect.poll(() => vault.read("Landing page.md"), { timeout: 10_000 }).toContain("- [ ] Ship the hero image @p(2)");
+  // Priority by level (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
+  await app.type({ role: "textbox", name: "Text of Landing page" }, "\n- [ ] Ship the hero image @p(medium)");
+  await expect.poll(() => vault.read("Landing page.md"), { timeout: 10_000 }).toContain("- [ ] Ship the hero image @p(medium)");
   // Move the cursor off the line: the token shows as a chip.
   await app.press(`${MOD}+Home`);
-  await app.waitForText("Priority 2");
+  await app.waitForText("Priority: Medium");
 });
 
 test("R-3.6.14: triage a task from the Inbox into a project with p", async ({ launch }) => {
@@ -135,11 +154,33 @@ test("R-3.6.43: a new project from the sidebar opens its page; its Notes tab is 
   await app.type({ role: "textbox", name: "Name" }, "Kitchen");
   await app.press("Enter");
   await app.waitFor({ role: "heading", name: "Kitchen" });
-  await expect.poll(() => vault.readIfThere("projects/Kitchen/index.md")).toMatch(/^# Kitchen/m);
+  // At the vault's root, which the dialog has selected, marked (R-3.6.43; in projects/ before
+  // docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+  await expect.poll(() => vault.readIfThere("Kitchen/index.md")).toMatch(/^---\ntype: project\n---\n# Kitchen/);
   // The tab shares its name with the sidebar's Notes: go by its address.
   await app.evaluate("location.hash = '#/projects/kitchen?tab=notes'; return true;");
   await app.waitFor({ role: "tree", name: "Kitchen" });
-  await app.waitFor({ role: "treeitem", name: "Kitchen" });
+  // The tree shows file names (R-3.6.41): the project's note is its index.md.
+  await app.waitFor({ role: "treeitem", name: "index" });
+});
+
+test("R-3.10.22: Mark as project in a folder's menu makes it a project with its index.md; Unmark makes it plain again", async ({ launch }) => {
+  const { app, vault } = await launch();
+  await vault.write("Garden/Beds.md", "# Beds\n\n- [ ] Dig the beds\n");
+  await showNotes(app);
+  // The web client takes in outside changes every few seconds (R-3.12.2).
+  await app.waitFor({ role: "treeitem", name: "Garden" });
+  await app.click({ role: "treeitem", name: "Garden" });
+  await app.press("Shift+F10");
+  await app.click({ role: "menuitem", name: "Mark as project" });
+  await expect.poll(() => vault.readIfThere("Garden/index.md")).toBe("---\ntype: project\n---\n# Garden\n");
+  await app.click({ role: "button", name: "Open project “Garden”" });
+  await app.waitFor({ role: "button", name: "Details of “Dig the beds”" });
+  await showNotes(app);
+  await app.click({ role: "treeitem", name: "Garden" });
+  await app.press("Shift+F10");
+  await app.click({ role: "menuitem", name: "Unmark as project" });
+  await expect.poll(() => vault.readIfThere("Garden/index.md")).toBe("# Garden\n");
 });
 
 /** Opens Today's "Add task" row (R-3.6.44) and types into it. */
@@ -156,8 +197,11 @@ test("R-3.6.44, R-3.7.15: add a task to Today with a new #project; it shows in T
   await app.waitFor({ role: "button", name: "Keep “#Garage” as text (New project)" });
   await app.waitForText("New project: Garage");
   await app.press("Enter");
+  // R-3.7.15: the save asks for the new project's folder; Enter keeps the vault's root.
+  await app.waitFor({ role: "dialog", name: "New project “Garage” in:" });
+  await app.press("Enter");
   await app.waitForText("Project “Garage” created.");
-  await expect.poll(() => vault.readIfThere("projects/Garage/index.md")).toMatch(/^- \[ \] Buy domain .*@due\(/m);
+  await expect.poll(() => vault.readIfThere("Garage/index.md")).toMatch(/^- \[ \] Buy domain .*@due\(/m);
   await app.waitFor({ role: "button", name: "Details of “Buy domain”" });
   await app.click({ role: "link", name: "Inbox" });
   await app.waitFor({ role: "heading", name: "Inbox" });
@@ -181,9 +225,10 @@ test("R-3.6.17: edit a task's due date and priority in the detail panel; the fil
   await app.type({ role: "textbox", name: "Due date" }, "2027-02-01");
   await app.press("Tab");
   await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Renew passport .*@due\(2027-02-01\)/m);
+  // The levels by name (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
   await app.click({ role: "button", name: "Priority of “Renew passport”" });
-  await app.click({ role: "menuitemradio", name: "Priority 2" });
-  await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Renew passport .*@p\(2\)/m);
+  await app.click({ role: "menuitemradio", name: "Medium" });
+  await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Renew passport .*@p\(medium\)/m);
 });
 
 test("R-3.6.13, R-3.6.15: a recurring task shows its rule; completing it names the next date, and the next instance is in Upcoming with its chip", async ({ launch }) => {
@@ -200,8 +245,11 @@ test("R-3.6.13, R-3.6.15: a recurring task shows its rule; completing it names t
   await app.waitForText("every Friday");
 });
 
-/** The status toggle's picked choice: native radio inputs (R-3.6.45), so `:checked`, not aria-checked. */
-const CHECKED_STATUS = "return document.querySelector('input[type=radio]:checked')?.closest('label')?.textContent ?? '';";
+/** The status toggle's picked choice: native radio inputs (R-3.6.45), so `:checked`, not aria-checked.
+ * In the main area: the Projects page's filter (R-3.6.60) is a radio group too. */
+const CHECKED_STATUS = "return document.querySelector('main input[type=radio]:checked')?.closest('label')?.textContent ?? '';";
+/** The task list's status toggle (R-3.6.45), not the Projects page's filter, which has a Done too (R-3.6.60). */
+const LIST_STATUS = { role: "radiogroup", name: "Show" } as const;
 
 test("R-3.6.45: Done lists what was completed, and the choice is kept per list", async ({ launch }) => {
   const { app } = await launch();
@@ -209,11 +257,117 @@ test("R-3.6.45: Done lists what was completed, and the choice is kept per list",
   await app.click({ role: "checkbox", name: "Complete “Buy a birthday present for Mia”" });
   await app.waitForText("Task completed.");
   await expect.poll(() => app.exists({ role: "checkbox", name: "Complete “Buy a birthday present for Mia”" })).toBe(false);
-  await app.click({ role: "radio", name: "Done" });
+  await app.click({ role: "radio", name: "Done", within: LIST_STATUS });
   await app.waitFor({ role: "checkbox", name: "Reopen “Buy a birthday present for Mia”" });
   await app.click({ role: "link", name: "Today" });
   await app.waitFor({ role: "heading", name: "Today" });
   await expect.poll(() => app.evaluate<string>(CHECKED_STATUS)).toBe("To do");
   await app.click({ role: "link", name: "Inbox" });
   await expect.poll(() => app.evaluate<string>(CHECKED_STATUS)).toBe("Done");
+});
+
+test("R-3.6.13, R-3.6.14: a link in a task's title opens its note, the rest of the title edits, Mod+Enter opens the link", async ({ launch }) => {
+  // docs/decisions/2026-11-28-links-in-a-task-title-open-on-a-click-the-rest-of-the-title-.md
+  const { app, vault } = await launch();
+  await app.click({ role: "link", name: "Inbox" });
+  await vault.write("Inbox.md", `${await vault.read("Inbox.md")}- [ ] Read [[Landing page]] again\n`);
+  await app.waitFor({ role: "link", name: "Landing page" }, 15_000);
+  const title = "document.querySelector('a.mark-link--open').closest('.task__title')";
+  // A click on the text before the link, and on the space after the text, edits the title.
+  for (const at of [
+    `var r = ${title}.querySelector('.task__title-text').getBoundingClientRect(); return { x: r.left + 3, y: r.top + r.height / 2 };`,
+    `var r = ${title}.getBoundingClientRect(); return { x: r.right - 4, y: r.top + r.height / 2 };`,
+  ]) {
+    const point = await app.evaluate<{ x: number; y: number }>(at);
+    await app.clickAt(point.x, point.y);
+    await app.waitFor({ role: "textbox", name: "Task title" });
+    await app.press("Escape");
+    await expect.poll(() => app.exists({ role: "textbox", name: "Task title" })).toBe(false);
+  }
+  // A click on the link opens the note instead.
+  await app.click({ role: "link", name: "Landing page" });
+  await app.waitFor({ role: "textbox", name: "Text of Landing page" });
+  expect(await app.exists({ role: "textbox", name: "Task title" })).toBe(false);
+  // Back in the Inbox (the open note put the sidebar on its Notes tab), Mod+Enter on the selected
+  // task opens its first link.
+  await showTasks(app);
+  await app.click({ role: "link", name: "Inbox" });
+  await app.waitFor({ role: "link", name: "Landing page" });
+  // Select the task by a click on its title text (edit, then Escape), not by counting rows.
+  await selectAt(app, title);
+  await app.press(`${MOD}+Enter`);
+  await app.waitFor({ role: "textbox", name: "Text of Landing page" });
+  expect(await vault.read("Inbox.md")).toContain("- [ ] Read [[Landing page]] again\n");
+});
+
+/** Selects a task row by a click on its title text (it edits the title; Escape leaves it), then
+ * focuses the list, so the list's keys act on that row (.agents/WORKING.md: never count `j` presses). */
+async function selectRow(app: AppDriver, title: string): Promise<void> {
+  await selectAt(app, `[...document.querySelectorAll('.task')].find((r) => r.querySelector('.task__title-text')?.textContent.includes(${JSON.stringify(title)}))`);
+}
+
+/** Selects the task whose row (or title) the script expression `element` finds, as [`selectRow`]. */
+async function selectAt(app: AppDriver, element: string): Promise<void> {
+  const at = await app.evaluate<{ x: number; y: number }>(
+    `var r = (${element}).querySelector('.task__title-text').getBoundingClientRect(); return { x: r.left + 3, y: r.top + r.height / 2 };`,
+  );
+  await app.clickAt(at.x, at.y);
+  await app.waitFor({ role: "textbox", name: "Task title" });
+  await app.press("Escape");
+  await expect.poll(() => app.exists({ role: "textbox", name: "Task title" })).toBe(false);
+  await app.evaluate<null>("document.querySelector('.task-list').focus(); return null;");
+}
+
+test("R-3.6.57: s opens the status menu; Blocked shows as a chip and is written to the file", async ({ launch }) => {
+  // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md
+  const { app, vault } = await launch();
+  await app.click({ role: "link", name: "Inbox" });
+  await app.waitFor({ role: "checkbox", name: "Complete “Renew passport”" });
+  await selectRow(app, "Renew passport");
+  await app.press("s");
+  await app.waitFor({ role: "menu", name: "Status of “Renew passport”" });
+  await app.click({ role: "menuitemradio", name: "Blocked" });
+  await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Renew passport .*@status\(Blocked\)/m);
+  await expect.poll(() => app.evaluate<string>("return document.querySelector('.chip--status')?.textContent ?? '';")).toContain("Blocked");
+  // Ticking stays one click and clears the status (R-3.1.46).
+  await app.click({ role: "checkbox", name: "Complete “Renew passport”" });
+  await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[x\] Renew passport /m);
+  expect(await vault.read("Inbox.md")).not.toContain("@status(");
+});
+
+test("R-3.6.59: 1 sets High priority and 1 again clears it; the file follows", async ({ launch }) => {
+  // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md
+  const { app, vault } = await launch();
+  await app.click({ role: "link", name: "Inbox" });
+  await app.waitFor({ role: "checkbox", name: "Complete “Buy a birthday present for Mia”" });
+  await selectRow(app, "Buy a birthday present for Mia");
+  await app.press("1");
+  await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Buy a birthday present for Mia .*@p\(high\)/m);
+  await expect.poll(() => app.evaluate<boolean>("return document.querySelector('.task__check--high') !== null;")).toBe(true);
+  await app.evaluate<null>("document.querySelector('.task-list').focus(); return null;");
+  await app.press("1");
+  await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Buy a birthday present for Mia\s*(@id\([^)]*\))?\s*$/m);
+  expect(await vault.read("Inbox.md")).not.toContain("@p(");
+});
+
+test("R-3.6.60, R-3.6.61: archive a project, keeping its tasks open; it leaves the list, and the filter brings it back", async ({ launch }) => {
+  // docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md
+  const { app, vault } = await launch();
+  await showTasks(app);
+  await app.waitFor({ role: "link", name: "Website relaunch" });
+  await app.hover({ role: "link", name: "Website relaunch" });
+  await app.click({ role: "button", name: "Actions for project “Website relaunch”" });
+  await app.click({ role: "menuitem", name: "Archive project" });
+  await app.waitFor({ role: "dialog", name: "Archive “Website relaunch”?" });
+  await app.waitForText("2 open tasks will be hidden.");
+  await app.click({ role: "button", name: "Keep them open" });
+  await expect.poll(() => vault.read("projects/Website relaunch/index.md")).toMatch(/^status: archived$/m);
+  // The tasks stay open, as they were.
+  expect(await vault.read("projects/Website relaunch/index.md")).toMatch(/^- \[ \] Pick a CMS/m);
+  await app.waitForText("“Website relaunch” archived.");
+  await expect.poll(() => app.exists({ role: "link", name: "Website relaunch" })).toBe(false);
+  // The sidebar's filter is a menu button (docs/decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md).
+  await app.click({ role: "button", name: "Projects shown: Active" });
+  await app.click({ role: "menuitemradio", name: "Archived" });
+  await app.waitFor({ role: "link", name: "Website relaunch Archived" });
 });

@@ -404,7 +404,34 @@ fn identity(_meta: &fs::Metadata) -> (i128, (u64, u64)) {
     (0, (0, 0))
 }
 
+/// `base` joined with `parts`, unless one of the folders it passes through below `base` is a
+/// symbolic link (what is written there would land where it points, and a reset would delete
+/// there), a file, or cannot be read. Folders not there yet are fine: they are made as real
+/// folders.
+pub(crate) fn real_folder<'a>(
+    base: &Path,
+    parts: impl IntoIterator<Item = &'a str>,
+) -> Option<PathBuf> {
+    let mut path = base.to_path_buf();
+    for part in parts {
+        path.push(part);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            _ => return None,
+        }
+    }
+    Some(path)
+}
+
 impl Fs for NativeFs {
+    /// `<root>/.mimirbase/local/`, unless a part of it is a symbolic link (the index would be
+    /// written where it points) or a file. The search index checks its own folders below it
+    /// the same way ([`real_folder`]).
+    fn local_dir(&self) -> Option<std::path::PathBuf> {
+        real_folder(&self.root, LOCAL_DIR.split('/'))
+    }
+
     fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>, FsError> {
         self.refuse_symlink(path)?;
         Self::read_abs(path, &self.absolute(path)).map_err(|e| self.clash(path, e))

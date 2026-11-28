@@ -473,3 +473,67 @@ async fn the_window_latch_holds_across_several_snapshots() {
     );
     assert_no_error_logs();
 }
+
+/// R-3.8.12: purging a deleted vault removes every object of it (blobs, trash, log, snapshots,
+/// GC leases, `vault.json`) and nothing of a vault whose id it prefixes; a second purge, or a
+/// purge of a vault that was never there, removes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn purge_removes_every_object_of_the_vault_and_only_of_it() {
+    let sw = seaweed(true).await;
+    let store = sw.store("vaults/").await;
+    let vault = new_vault(&store, "v1").await;
+    let sibling = new_vault(&store, "v10").await;
+    let kept = blob(&sibling, "the sibling's").await;
+    sibling
+        .commit(&change(1, "d", vec![put("s.md", kept, None)]))
+        .await
+        .unwrap();
+    let a = blob(&vault, "a").await;
+    vault
+        .commit(&change(1, "d", vec![put("a.md", a, None)]))
+        .await
+        .unwrap();
+    vault.write_snapshot(rev(1)).await.unwrap();
+    // An orphan in the trash and a GC lease, as a GC run leaves them.
+    blob(&vault, "orphan").await;
+    vault.run_gc("gc", NO_GRACE, soon()).await.unwrap();
+    let objects = |prefix: &'static str| {
+        let raw = sw.raw();
+        async move {
+            raw.list(Some(&object_store::path::Path::from(prefix)))
+                .map_ok(|m| m.location.to_string())
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap()
+        }
+    };
+    let before = objects("vaults/v1").await;
+    assert!(before.iter().any(|k| k.contains("/trash/")), "{before:?}");
+    assert!(
+        before.iter().any(|k| k.contains("/gc/lease/")),
+        "{before:?}"
+    );
+    assert!(
+        before.iter().any(|k| k.contains("/snapshots/")),
+        "{before:?}"
+    );
+    let sibling_before = objects("vaults/v10").await;
+
+    let removed = vault.purge().await.unwrap();
+    assert_eq!(removed, u64::try_from(before.len()).unwrap());
+    assert_eq!(objects("vaults/v1").await, Vec::<String>::new());
+    assert!(matches!(vault.meta().await, Err(StoreError::VaultNotFound)));
+    assert_eq!(objects("vaults/v10").await, sibling_before);
+    assert_eq!(sibling.get_blob(&kept).await.unwrap(), b"the sibling's");
+
+    assert_eq!(vault.purge().await.unwrap(), 0);
+    assert_eq!(
+        store
+            .vault(support::vault_id("never"))
+            .purge()
+            .await
+            .unwrap(),
+        0
+    );
+    assert_no_error_logs();
+}

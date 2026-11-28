@@ -4,7 +4,8 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createIntl } from "react-intl";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { CoreError } from "../../core/errors";
 import type { Op, TaskRow } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
@@ -12,6 +13,7 @@ import { keyOf, okResult, refOf, task, type FakeCore } from "../../test/fakeCore
 import { present, renderApp } from "../../test/render";
 import { restoreZoneAfterEach } from "../../test/zone";
 import { formatNumericDate } from "../../i18n/dateFormat";
+import { ERROR_MESSAGES } from "../errors";
 import { formatDue } from "../format";
 import { addDays, localDate } from "./dates";
 
@@ -68,6 +70,22 @@ describe("06 \"Add task\": a capture row in every list, with the list's defaults
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("combobox", { name: en["addTask.label"] })).toBeNull();
     expect(screen.getByRole("button", { name: en["addTask.open"] })).toBeInTheDocument();
+  });
+
+  it("R-3.6.18: keeps a highlighted phrase as text when it is clicked in the row", async () => {
+    const { core } = await open("#/inbox");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    const field = screen.getByRole<HTMLInputElement>("combobox", { name: en["addTask.label"] });
+    await userEvent.type(field, "Call Bob tomorrow 3pm");
+    // jsdom lays nothing out: the mark is put at x 100–200, as a browser would draw it.
+    const mark = await waitFor(() => present([...document.querySelectorAll(".capture__mark")].find((m) => m.textContent === "tomorrow 3pm")));
+    mark.getClientRects = () => [new DOMRect(100, 0, 100, 30)] as unknown as DOMRectList;
+    fireEvent.mouseDown(field, { clientX: 150, clientY: 10, button: 0 });
+    fireEvent.mouseUp(field, { clientX: 150, clientY: 10, button: 0 });
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(core.captured[0]?.ignored).toEqual([{ start: 9, end: 21 }]);
+    });
   });
 
   it("adds to the Inbox with no defaults", async () => {
@@ -139,8 +157,58 @@ describe("06 \"Add task\": a capture row in every list, with the list's defaults
     const chip = await screen.findByRole("button", { name: "Keep “#Errands” as text (New project)" });
     expect(chip).toHaveTextContent("New project: Errands");
     await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
+    // R-3.7.15: the folder is asked for first, the vault's root selected
+    // (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+    const dialog = screen.getByRole("dialog", { name: "New project “Errands” in:" });
+    expect(core.captured).toHaveLength(0);
+    // The list's keys never act on what is chosen here; Escape goes back to the row unsaved.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("combobox", { name: en["addTask.label"] })).toHaveValue("Buy stamps #Errands");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "New project “Errands” in:" })).getByRole("button", { name: en["notes.save"] }));
     expect(await screen.findByText("Project “Errands” created.")).toBeInTheDocument();
     expect(core.captured).toHaveLength(1);
+    expect(core.captured[0]?.project_folder).toBeUndefined();
+    expect(dialog).not.toBeInTheDocument();
+  });
+
+  /** An Inbox "Add task" row with "Buy stamps #Errands" saved: its new project's folder
+   * question, the Work folder listed. */
+  const askFolder = async () => {
+    const { core } = await open("#/inbox");
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    const field = screen.getByRole("combobox", { name: en["addTask.label"] });
+    await userEvent.type(field, "Buy stamps #Errands");
+    await screen.findByRole("button", { name: "Keep “#Errands” as text (New project)" });
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
+    const dialog = screen.getByRole("dialog", { name: "New project “Errands” in:" });
+    const folder = within(dialog).getByRole("combobox", { name: "New project “Errands” in:" });
+    await within(folder).findByRole("option", { name: "Work" });
+    return { core, field, dialog, folder };
+  };
+
+  it("R-3.7.15: makes the new project in the folder picked, reached with the keyboard", async () => {
+    const { core, dialog, folder } = await askFolder();
+    // Tab from Save reaches the folder (the dialog's Tab trap counts a `<select>`).
+    await userEvent.tab();
+    expect(folder).toHaveFocus();
+    await userEvent.selectOptions(folder, "Work");
+    await userEvent.click(within(dialog).getByRole("button", { name: en["notes.save"] }));
+    expect(await screen.findByText("Project “Errands” created.")).toBeInTheDocument();
+    expect(core.captured).toHaveLength(1);
+    expect(core.captured[0]?.project_folder).toBe("Work");
+  });
+
+  it("R-3.7.15: a save refused after the folder is picked closes the question and keeps the text", async () => {
+    const { core, field, dialog, folder } = await askFolder();
+    await userEvent.selectOptions(folder, "Work");
+    core.failNext("capture", new CoreError("invalid"));
+    await userEvent.click(within(dialog).getByRole("button", { name: en["notes.save"] }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en[ERROR_MESSAGES.invalid]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(field).toHaveValue("Buy stamps #Errands");
+    expect(core.captured).toHaveLength(0);
   });
 
   it("R-3.6.18: names the project the save made even when the preview never answered", async () => {
@@ -156,9 +224,9 @@ describe("06 \"Add task\": a capture row in every list, with the list's defaults
 describe("R-3.6.45: the status toggle", () => {
   it("lists done and cancelled tasks with Done, by completion day, with no Add task row", async () => {
     const { core } = await open("#/upcoming");
-    expect(screen.getByRole("radio", { name: en["tasks.status.open"] })).toBeChecked();
+    expect(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.open"] })).toBeChecked();
     expect(screen.queryByText("Send the newsletter")).toBeNull();
-    await userEvent.click(screen.getByRole("radio", { name: en["tasks.status.done"] }));
+    await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.done"] }));
     expect(await screen.findByText("Send the newsletter")).toBeInTheDocument();
     expect(core.queried.at(-1)).toEqual({ query: { kind: "builtin", view: "upcoming" }, status: "done" });
     expect(screen.queryByText("Dentist")).toBeNull();
@@ -172,24 +240,24 @@ describe("R-3.6.45: the status toggle", () => {
     expect(screen.queryByRole("button", { name: en["addTask.open"] })).toBeNull();
     // Done rows are never dragged (R-3.6.46 applies to To do only).
     for (const row of screen.getAllByRole("option")) expect(row).toHaveAttribute("draggable", "false");
-    await userEvent.click(screen.getByRole("radio", { name: en["tasks.status.all"] }));
+    await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
     expect(await screen.findByText("Dentist")).toBeInTheDocument();
     expect(screen.getByText("Send the newsletter")).toBeInTheDocument();
   });
 
   it("moves with the arrow keys and remembers each list's choice on the device", async () => {
     const first = await open("#/today");
-    const toDo = screen.getByRole("radio", { name: en["tasks.status.open"] });
+    const toDo = within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.open"] });
     toDo.focus();
     await userEvent.keyboard("{ArrowRight}");
-    expect(screen.getByRole("radio", { name: en["tasks.status.done"] })).toBeChecked();
-    expect(screen.getByRole("radio", { name: en["tasks.status.done"] })).toHaveFocus();
+    expect(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.done"] })).toBeChecked();
+    expect(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.done"] })).toHaveFocus();
     first.unmount();
     await open("#/today");
-    expect(screen.getByRole("radio", { name: en["tasks.status.done"] })).toBeChecked();
+    expect(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.done"] })).toBeChecked();
     window.location.hash = "#/inbox";
     await waitFor(() => {
-      expect(screen.getByRole("radio", { name: en["tasks.status.open"] })).toBeChecked();
+      expect(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.open"] })).toBeChecked();
     });
   });
 
@@ -204,7 +272,7 @@ describe("R-3.6.45: the status toggle", () => {
   it("offers drag-to-reorder in To do only (R-3.6.16)", async () => {
     await open("#/projects/website");
     expect(screen.getAllByRole("option")[0]).toHaveAttribute("draggable", "true");
-    await userEvent.click(screen.getByRole("radio", { name: en["tasks.status.all"] }));
+    await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
     await waitFor(() => {
       expect(screen.getAllByRole("option")[0]).toHaveAttribute("draggable", "false");
     });
@@ -282,9 +350,12 @@ describe("06 \"Task views\": row actions and editing the title in place", () => 
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Water the ferns" });
     await userEvent.click(screen.getByRole("button", { name: say("task.action.priority", { title: "Water the plants" }) }));
     const menu = screen.getByRole("menu", { name: say("task.action.priority", { title: "Water the plants" }) });
-    expect(within(menu).getByRole("menuitemradio", { name: "Priority 4" })).toHaveAttribute("aria-checked", "true");
-    await userEvent.click(within(menu).getByRole("menuitemradio", { name: "Priority 2" }));
-    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: 2 });
+    // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md: three named levels.
+    // R-3.6.59: High, Medium, Low and None, the current one checked.
+    expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["High", "Medium", "Low", "None"]);
+    expect(within(menu).getByRole("menuitemradio", { name: "Low" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(within(menu).getByRole("menuitemradio", { name: "Medium" }));
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: "medium" });
     await userEvent.click(screen.getByRole("button", { name: say("task.action.date", { title: "Water the plants" }) }));
     expect(screen.getByRole("dialog", { name: en["task.dueTitle"] })).toBeInTheDocument();
   });
@@ -367,8 +438,9 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due_time", time: "09:30" });
     typeDate(within(panel).getByLabelText(en["detail.start"]), today());
     expect(update()).toEqual([{ kind: "set", key: "start", value: today() }]);
-    await userEvent.selectOptions(within(panel).getByLabelText(en["detail.priority"]), "3");
-    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: 3 });
+    // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md: three named levels.
+    await userEvent.selectOptions(within(panel).getByLabelText(en["detail.priority"]), "low");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: "low" });
     await userEvent.selectOptions(within(panel).getByLabelText(en["detail.priority"]), "");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: null });
   });
@@ -564,16 +636,29 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
         await Promise.resolve();
       });
     };
-    // The core's copy of the task changes, and the panel reloads it.
+    // The core's copy of the task changes, and the panel reloads it. The field may already show
+    // the value (the text just typed), so waiting for it isn't enough: the reload is awaited, or
+    // its render could land during the next pick and put the reloaded date back into the field
+    // (a flake under load). The core answers late here, as under load, so that race always shows.
+    const answer = core.getTask.bind(core);
+    const loads = vi.spyOn(core, "getTask").mockImplementation(async (ref) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return answer(ref);
+    });
     const reload = async (value: string) => {
       const detail = present(core.data.details[key]);
       core.data.details[key] = { ...detail, task: { ...detail.task, due: value === "" ? null : (value as typeof next) } };
+      const before = loads.mock.results.length;
       act(() => {
         core.emit({ kind: "vaultChanged", vault: row.vault, paths: [row.path] });
       });
       await waitFor(() => {
-        expect(due).toHaveValue(shown(value));
+        expect(loads.mock.results.length).toBeGreaterThan(before);
       });
+      await act(async () => {
+        await loads.mock.results.at(-1)?.value;
+      });
+      expect(due).toHaveValue(shown(value));
     };
     await pick(next);
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: next });

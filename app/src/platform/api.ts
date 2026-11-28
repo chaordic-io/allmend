@@ -46,6 +46,12 @@ export interface PlatformApi {
    * shows the address itself (its policy allows `https:` images) after the same click.
    */
   readonly loadRemoteImage?: (url: string) => Promise<Blob>;
+  /**
+   * Opens a web address (`http` or `https`) a link points at, after the user clicked it
+   * (R-3.6.13): the system browser on desktop (the shell refuses any other scheme), a new tab
+   * on the web.
+   */
+  openWebLink(url: string): Promise<void>;
   /** Called when the global quick-capture hotkey fires. */
   onQuickCapture(listener: () => void): () => void;
   /**

@@ -379,8 +379,7 @@ created. And we should highlight them in views as recurring." (product owner, 20
   tasks, R-3.2.4); the e2e vault's project is now `projects/Website relaunch/index.md`;
   `create_folder` makes an empty folder (decided 2026-11-27, replacing the assumed `index.md`:
   docs/decisions/2026-11-27-new-folder-makes-an-empty-folder-numeric-dates-follow-the-da.md); with both
-  `>Note` and `#Name` typed, the task goes to the note with a `@project` token *(assumed
-  2026-11-27, not confirmed)*.
+  `>Note` and `#Name` typed, the task goes to the note with a `@project` token.
 
 ### Notes tree, Projects section, project Notes tab (agent "notes")
 
@@ -395,7 +394,7 @@ created. And we should highlight them in views as recurring." (product owner, 20
 - **Conventions:** a note shows by its title; names are asked in a small dialog; a move and a
   delete toast Undo (all of a multi-file op's changes, newest first), a rename or a create doesn't;
   dropping on the tree outside a folder moves to its top level; "Move to…" offers the same tree's
-  folders; a new folder's `index.md` shows as a note in it *(assumed 2026-11-27, not confirmed)*.
+  folders; a new folder's `index.md` shows as a note in it (replaced 2026-11-28: a click on the folder opens it, docs/decisions/2026-11-28-morning-answers-notes-tree-projects-agents-md-print-licences.md).
 
 ### Add task rows, editing in place, status toggle, reschedule by drag, recurring chip (agent "tasks")
 
@@ -412,7 +411,7 @@ created. And we should highlight them in views as recurring." (product owner, 20
 - **Conventions:** the top row is an "Add task" button until clicked, heading rows open from a "+";
   the row says what its defaults give; no row with "Done"; the repeat field is a structured control
   and reminders use the platform's date-and-time field, so neither depends on the capture grammar;
-  the panel's project field has no "None" *(assumed 2026-11-27, not confirmed)*; the status choice is
+  the panel's project field has no "None"; the status choice is
   kept in browser storage per list; drag to reschedule is Upcoming only; a click on a row's title
   edits it, the meta line and the Details action open the panel (existing tests changed to open it
   from the action, citing §3).

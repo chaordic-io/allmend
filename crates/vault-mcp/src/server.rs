@@ -20,6 +20,7 @@ use vault_core::paths::VaultPath;
 use vault_core::session::Session;
 use vault_core::vault::VaultConfig;
 
+use crate::guide::{GUIDE_URI, full_guide};
 use crate::service::{TOOLS, VaultService, vault_json};
 use crate::{ToolError, args};
 
@@ -208,7 +209,8 @@ pub trait Resolver: Send + Sync + 'static {
     /// returned to the client as the tool's error.
     fn caller(&self, ctx: &RequestContext<RoleServer>) -> Result<Caller, ToolError>;
 
-    /// The caller for `tools/list`, which needs only the vaults' access, not their content:
+    /// The caller for `tools/list` and the guide resource, which need only the vaults' access,
+    /// not their content:
     /// [`Resolver::caller`] by default; stdio skips re-reading the vault.
     ///
     /// # Errors
@@ -438,9 +440,7 @@ impl ServerHandler for McpServer {
             .with_server_info(
                 Implementation::new("mimirbase", env!("CARGO_PKG_VERSION")).with_title("Mimirbase"),
             )
-            .with_instructions(
-                "Tasks and notes in markdown vaults. Read vault://<vault>/AGENTS.md for the format. Pass the rev from read_note or get_task back as expected_rev when writing; never remove @id tokens.",
-            )
+            .with_instructions(vault_core::vault::GUIDE_ESSENTIALS)
     }
 
     async fn list_tools(
@@ -488,7 +488,10 @@ impl ServerHandler for McpServer {
         let resources = tokio::task::spawn_blocking(move || -> Result<Vec<Resource>, ToolError> {
             let _entered = span.enter();
             let caller = resolver.caller(&context)?;
-            let mut out = Vec::new();
+            let mut out = vec![
+                Resource::new(GUIDE_URI, "Mimirbase guide for agents")
+                    .with_mime_type("text/markdown"),
+            ];
             for v in &caller.vaults {
                 for p in VaultService::shared(v.session()?).note_paths()? {
                     out.push(
@@ -514,6 +517,11 @@ impl ServerHandler for McpServer {
         let span = resolver.span(&context);
         let text = tokio::task::spawn_blocking(move || -> Result<String, ToolError> {
             let _entered = span.enter();
+            // The guide is a constant: it needs the caller authenticated, not the vault re-read.
+            if uri_text == GUIDE_URI {
+                resolver.listing_caller(&context)?;
+                return Ok(full_guide());
+            }
             let caller = resolver.caller(&context)?;
             let (vault, path) = parse_uri(&caller, &uri_text).ok_or_else(|| {
                 ToolError::new("not_found", format!("not a resource in scope: {uri_text}"))

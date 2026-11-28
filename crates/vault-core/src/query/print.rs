@@ -4,8 +4,8 @@
 use std::fmt::{self, Display, Formatter, Write};
 
 use super::ast::{
-    Assignee, Comparison, DateAnchor, DateSpec, Expr, FieldValue, ProjectSpec, Query, Term,
-    status_name,
+    Assignee, Comparison, DateAnchor, DateSpec, Expr, FieldValue, ProjectSpec, Query, StatusSpec,
+    Term, status_name,
 };
 use super::parse::{field_value, looks_like_key};
 
@@ -71,6 +71,8 @@ impl Display for Term {
                 date_spec(f, *spec)
             }
             Term::Priority { op, value } => write!(f, "p:{}{value}", op_prefix(*op)),
+            Term::StatusName(StatusSpec::None) => f.write_str("status:none"),
+            Term::StatusName(StatusSpec::Named(v)) => keyed(f, "status", v, &["none"]),
             Term::Tag(t) => write!(f, "#{t}"),
             Term::In(v) => keyed(f, "in", v, &[]),
             Term::Note(v) => keyed(f, "note", v, &[]),

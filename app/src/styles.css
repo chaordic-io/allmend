@@ -15,10 +15,11 @@
   --ok: #2e7d4f;
   --warn: #9a6700;
   --focus: #2f5fd0;
-  --p1: #c62828;
-  --p2: #d97706;
-  --p3: #2f5fd0;
-  --p4: #8a857c;
+  /* Priority rings (R-3.6.59): high red, medium orange, low blue; --check is the ring of none. */
+  --p-high: #c62828;
+  --p-medium: #d97706;
+  --p-low: #2f5fd0;
+  --check: #8a857c;
   --mark-date: #dbeafe;
   --mark-other: #ede9fe;
   --shadow: 0 12px 40px rgb(20 18 15 / 18%);
@@ -27,6 +28,20 @@
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
   font-size: 16px;
   line-height: 1.5;
+}
+
+/* Code (R-3.6.53): its background and highlighting, each colour at least 4.5:1 on it (WCAG AA).
+   The print view (R-3.6.52) always has the light ones. */
+:root,
+.print-root {
+  --code-bg: #f1efea;
+  --code-muted: #5f5a52;
+  --tok-keyword: #8b2a99;
+  --tok-string: #1d6b32;
+  --tok-number: #9a4400;
+  --tok-type: #00658a;
+  --tok-function: #2b52b8;
+  --tok-property: #7a3e00;
 }
 
 :root[data-theme="dark"] {
@@ -44,12 +59,20 @@
   --ok: #8fd3a8;
   --warn: #e6c36a;
   --focus: #8aa9f5;
-  --p1: #f28b82;
-  --p2: #fbbf24;
-  --p3: #8aa9f5;
-  --p4: #a39d93;
+  --p-high: #f28b82;
+  --p-medium: #fbbf24;
+  --p-low: #8aa9f5;
+  --check: #a39d93;
   --mark-date: #1e3a5f;
   --mark-other: #3b2f5c;
+  --code-bg: #2a2826;
+  --code-muted: #b0aa9f;
+  --tok-keyword: #e3a3f0;
+  --tok-string: #9ad6a6;
+  --tok-number: #f5b37a;
+  --tok-type: #8fd0ea;
+  --tok-function: #a9c1ff;
+  --tok-property: #f0c58f;
   --shadow: 0 12px 40px rgb(0 0 0 / 55%);
 }
 
@@ -588,7 +611,7 @@ svg {
   height: 22px;
   margin-top: 1px;
   padding: 0;
-  border: 2px solid var(--p4);
+  border: 2px solid var(--check);
   border-radius: 50%;
   background: none;
   color: transparent;
@@ -611,19 +634,30 @@ svg {
   color: var(--muted);
 }
 
-.task__check--p1 {
-  border-color: var(--p1);
-  background: color-mix(in srgb, var(--p1) 12%, transparent);
+.task__check--high {
+  border-color: var(--p-high);
+  background: color-mix(in srgb, var(--p-high) 12%, transparent);
 }
 
-.task__check--p2 {
-  border-color: var(--p2);
-  background: color-mix(in srgb, var(--p2) 12%, transparent);
+.task__check--medium {
+  border-color: var(--p-medium);
+  background: color-mix(in srgb, var(--p-medium) 12%, transparent);
 }
 
-.task__check--p3 {
-  border-color: var(--p3);
-  background: color-mix(in srgb, var(--p3) 12%, transparent);
+.task__check--low {
+  border-color: var(--p-low);
+  background: color-mix(in srgb, var(--p-low) 12%, transparent);
+}
+
+/* R-3.6.58: a cancelled task is greyed as a whole, its title struck through (.task--done). */
+.task--cancelled .task__check,
+.task--cancelled .task__meta {
+  opacity: 0.7;
+}
+
+/* R-3.6.57: an open task's status. */
+.chip--status {
+  background: var(--mark-other);
 }
 
 .task__check--small {
@@ -636,14 +670,28 @@ svg {
   min-width: 0;
 }
 
+/* The title edits on a click, the space after the text included; its links open (R-3.6.13).
+   The edit button lies under the text across the whole title, so no link is inside it. */
 .task__title {
+  position: relative;
   display: block;
+  width: 100%;
+  text-align: start;
+  cursor: pointer;
+}
+
+.task__title-edit {
+  position: absolute;
+  inset: 0;
   width: 100%;
   padding: 0;
   border: 0;
   background: none;
-  text-align: start;
   cursor: pointer;
+}
+
+.task__title-text {
+  position: relative;
 }
 
 .task__edit {
@@ -672,6 +720,16 @@ svg {
 
 .mark-tag {
   color: var(--accent);
+}
+
+/* A link in a task row's title that opens on a click: underlined on hover (R-3.6.13). */
+.mark-link--open {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.mark-link--open:hover {
+  text-decoration: underline;
 }
 
 .chip {
@@ -881,6 +939,11 @@ svg {
   position: relative;
   z-index: 1;
   background: transparent;
+}
+
+/* Over a highlighted phrase a click keeps it as text (R-3.6.18). */
+.capture__field .capture__input--over-mark {
+  cursor: pointer;
 }
 
 .capture__mark {
@@ -1208,7 +1271,124 @@ svg {
 .cm-frontmatter {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.9em;
-  background: var(--bg);
+  background: var(--code-bg);
+}
+
+/* Block quotes (R-3.6.53): a bar per level at the left, the text muted; the `>` hidden off the
+   cursor's line. */
+/* Three classes: CodeMirror's own line padding (`.ͼ… .cm-line`) comes later at two. */
+.cm-editor .cm-content .cm-quote {
+  color: var(--muted);
+  border-left: 3px solid var(--border);
+  padding-left: 12px;
+}
+
+.cm-editor .cm-content .cm-quote-2 {
+  padding-left: 22px;
+  box-shadow: inset 13px 0 0 var(--bg), inset 16px 0 0 var(--border);
+}
+
+.cm-editor .cm-content .cm-quote-3 {
+  padding-left: 32px;
+  box-shadow: inset 13px 0 0 var(--bg), inset 16px 0 0 var(--border), inset 26px 0 0 var(--bg), inset 29px 0 0 var(--border);
+}
+
+/* A thematic break: a rule across the line, its `---` hidden off the cursor's line. */
+.cm-rule {
+  background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat;
+}
+
+/* A code block off the cursor's lines (R-3.6.53): the code as spaced, scrolling sideways when a
+   line is long, its language picker in the corner. */
+.cm-codeblock {
+  display: flex;
+  flex-direction: column;
+  /* Its long lines scroll inside it: they never widen the note's text. */
+  contain: inline-size;
+  margin: 4px 0;
+  border-radius: 6px;
+  background: var(--code-bg);
+  cursor: text;
+}
+
+.cm-codeblock__pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  line-height: 1.5;
+  white-space: pre;
+  color: var(--text);
+}
+
+.cm-codeblock__language {
+  align-self: flex-end;
+  margin: 4px 6px -6px 0;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--code-muted);
+  font: inherit;
+  font-size: 0.75em;
+  cursor: pointer;
+}
+
+.cm-codeblock__language:hover,
+.cm-codeblock__language:focus-visible {
+  border-color: var(--border);
+}
+
+.cm-codeblock__language:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* Highlighting (@lezer/highlight's classHighlighter). */
+.tok-keyword,
+.tok-operatorKeyword,
+.tok-bool,
+.tok-atom {
+  color: var(--tok-keyword);
+}
+
+.tok-string,
+.tok-string2,
+.tok-literal,
+.tok-url {
+  color: var(--tok-string);
+}
+
+.tok-number {
+  color: var(--tok-number);
+}
+
+.tok-comment,
+.tok-meta {
+  color: var(--code-muted);
+  font-style: italic;
+}
+
+.tok-typeName,
+.tok-className,
+.tok-namespace,
+.tok-macroName {
+  color: var(--tok-type);
+}
+
+.tok-variableName.tok-definition,
+.tok-function,
+.tok-labelName {
+  color: var(--tok-function);
+}
+
+.tok-propertyName {
+  color: var(--tok-property);
+}
+
+.tok-invalid {
+  text-decoration: underline wavy var(--danger);
 }
 
 .cm-frontmatter {
@@ -1252,7 +1432,7 @@ svg {
   height: 16px;
   margin: 0 4px -2px 0;
   padding: 0;
-  border: 2px solid var(--p4);
+  border: 2px solid var(--check);
   border-radius: 4px;
   background: none;
   cursor: pointer;
@@ -1419,6 +1599,12 @@ svg {
   color: var(--muted);
 }
 
+/* A numbered item's own number (`1.`, `2)`), never a bullet (R-3.6.51). */
+.cm-list-number {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .empty-state__actions {
   display: flex;
   flex-wrap: wrap;
@@ -1571,6 +1757,15 @@ svg {
   padding-inline-start: 18px;
 }
 
+.nav__empty {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.nav__empty p {
+  margin: 0 0 2px;
+}
+
 .nav__subitems {
   list-style: none;
   margin: 0;
@@ -1633,6 +1828,8 @@ svg {
   background: var(--bg);
   color: var(--text);
   font: inherit;
+  /* A long placeholder (fi "Suodata muistiinpanoja") ends in an ellipsis in the narrow sidebar. */
+  text-overflow: ellipsis;
 }
 
 .tree__more svg,
@@ -1687,6 +1884,13 @@ svg {
 .tree__spacer {
   width: 16px;
   flex: none;
+}
+
+/* The chevron opens and closes a folder; a click elsewhere on the row opens its index.md. */
+.tree__toggle {
+  display: inline-flex;
+  flex: none;
+  cursor: pointer;
 }
 
 .tree__name {
@@ -1914,6 +2118,120 @@ svg {
   position: relative;
 }
 
+/* The status button beside quick capture's and the "Add task" rows' field (R-3.6.57). */
+.capture__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.capture__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.capture__status .row-menu__button {
+  min-height: 36px;
+  padding: 6px 12px;
+  white-space: nowrap;
+}
+
+/* The detail panel's status (R-3.6.17) opens its menu below the field. */
+.field-menu .row-menu__list {
+  inset-inline-end: auto;
+  inset-inline-start: 0;
+}
+
+/* R-3.6.60: the Projects filter, and a project that is not active named beside it. */
+.project-filter {
+  margin: 4px 0 8px;
+  flex-wrap: wrap;
+}
+
+/* The sidebar's Projects filter: a compact menu button in line with the project names, as four
+   segments never fit the sidebar on one line in every locale (Finnish "Aktiiviset · Valmiit ·
+   Arkistoidut · Kaikki" at the 220px sidebar). Its menu opens below it, from its start. */
+.project-filter-menu {
+  margin: 0 0 2px;
+  padding-inline-start: 8px;
+}
+
+.project-filter-menu__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.project-filter-menu__button:hover,
+.project-filter-menu__button[aria-expanded="true"] {
+  color: var(--text);
+}
+
+.project-filter-menu__button > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-filter-menu .row-menu__list {
+  inset-inline-end: auto;
+  inset-inline-start: 0;
+  min-width: 100%;
+}
+
+.chip--project-paused,
+.chip--project-done,
+.chip--project-archived {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* R-3.6.61: each project's "…" in the sidebar, shown on hover and focus. */
+.nav__project {
+  display: flex;
+  align-items: center;
+}
+
+.nav__project .nav__subitem {
+  flex: 1;
+  min-width: 0;
+}
+
+.nav__project-menu .row-menu__button {
+  opacity: 0;
+}
+
+.nav__project:hover .nav__project-menu .row-menu__button,
+.nav__project-menu .row-menu__button:focus-visible,
+.nav__project-menu .row-menu__button[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .nav__project-menu .row-menu__button {
+    opacity: 1;
+  }
+}
+
+.section__header--project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-hit__project {
+  margin: 2px 0 0;
+}
+
 .row-menu__list {
   position: absolute;
   inset-inline-end: 0;
@@ -1946,6 +2264,18 @@ svg {
 
 .row-menu__item--danger {
   color: var(--danger);
+}
+
+/* A line that says why a menu offers nothing (R-3.6.61): read, not chosen. */
+.menu__item[aria-disabled="true"],
+.row-menu__item[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.menu__item[aria-disabled="true"]:hover,
+.row-menu__item[aria-disabled="true"]:hover {
+  background: none;
 }
 
 .chip--repeat {
@@ -2082,16 +2412,37 @@ svg {
   background: var(--bg);
 }
 
+/* Each tab as wide as its word (the longest, fi "Muistiinpanot", fits the narrowest sidebar), never
+   broken inside a word; the label's bold width is reserved so choosing a tab doesn't move them. */
 .sidebar__tab {
-  flex: 1;
+  display: inline-grid;
+  place-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 32px;
-  padding: 4px 8px;
+  padding: 4px;
+  white-space: nowrap;
   border: 0;
   border-radius: 6px;
   background: none;
   color: var(--muted);
   font: inherit;
+  font-size: 0.875rem;
   cursor: pointer;
+}
+
+.sidebar__tab > span:first-child {
+  overflow: hidden;
+  grid-area: 1 / 1;
+  text-overflow: ellipsis;
+}
+
+.sidebar__tab-reserve {
+  font-weight: 600;
+  grid-area: 1 / 1;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 .sidebar__tab[aria-selected="true"] {
@@ -2544,9 +2895,407 @@ svg {
 }
 
 .cm-inline-code {
-  padding: 0 2px;
+  padding: 1px 4px;
   border-radius: 4px;
-  background: var(--bg);
+  background: var(--code-bg);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.9em;
+}
+
+/* The "…" menus of a note and a task list (R-3.6.52). */
+.tasks__bar-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+/* The print view (R-3.6.52): never on screen; in print, the only thing on the page. */
+.print-root {
+  display: none;
+  /* Code backgrounds, chips and rules print as they show. */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.print-header {
+  margin-bottom: 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.print-header__title {
+  margin: 0;
+  font-size: 1.5em;
+}
+
+.print-header__meta {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.print-note {
+  line-height: 1.6;
+}
+
+.print-note .cm-line {
+  padding: 0;
+}
+
+.print-note .cm-quote {
+  color: var(--muted);
+  border-left: 3px solid var(--border);
+  padding-left: 12px;
+}
+
+.print-note .cm-quote-2 {
+  padding-left: 22px;
+}
+
+.print-note .cm-quote-3 {
+  padding-left: 32px;
+}
+
+.print-note .cm-rule {
+  min-height: 1.6em;
+  background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat;
+}
+
+.print-link-target {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.print-checkbox {
+  display: inline-block;
+  width: 1.4em;
+}
+
+.print-tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.print-tasks__heading {
+  margin: 12px 0 4px;
+  font-weight: 700;
+}
+
+.print-task {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+  break-inside: avoid;
+}
+
+.print-task__title {
+  flex: 1 1 60%;
+}
+
+.print-task--done .print-task__title {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.print-task__meta {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+@media print {
+  /* Page numbers in the footer, where the engine draws page margin boxes (Chromium: Chrome, Edge,
+     WebView2); elsewhere the print dialog's own headers and footers number the pages. */
+  @page {
+    margin: 18mm 16mm;
+
+    @bottom-center {
+      content: var(--print-page-label, "Page") " " counter(page) " / " counter(pages);
+      font-size: 9pt;
+      color: #555;
+    }
+  }
+
+  :root,
+  :root[data-theme="dark"] {
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --text: #000000;
+    --muted: #4a4640;
+    --border: #c9c4bb;
+    --accent: #1d4fb8;
+  }
+
+  body {
+    background: #ffffff;
+    color: #000000;
+  }
+
+  /* While a print is made, only it is on paper; else (the browser's own Print menu) the page
+     without its sidebar, bars, buttons and hover actions. */
+  body:has(.print-root) > :not(.print-root) {
+    display: none;
+  }
+
+  .print-root {
+    display: block;
+  }
+
+  .sidebar,
+  .topbar,
+  .fab,
+  .scrim,
+  .skip-link,
+  .format-toolbar,
+  .note__bar button,
+  .note__more,
+  .note__side,
+  .tasks__bar,
+  .task__actions,
+  .toast-region {
+    display: none;
+  }
+
+  .cm-codeblock__language {
+    display: none;
+  }
+
+  .cm-codeblock__pre {
+    white-space: pre-wrap;
+    overflow: visible;
+  }
+
+  .cm-codeblock,
+  .cm-diagram,
+  .attachment-image {
+    break-inside: avoid;
+  }
+
+  .cm-heading {
+    break-after: avoid;
+  }
+
+  .cm-chip {
+    border: 1px solid var(--border);
+  }
+}
+
+/* Search (R-3.6.54 quick open, R-3.6.55 the search page): theme tokens in both themes. */
+.sidebar__search {
+  margin: 0;
+}
+
+.sidebar__search-field {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  /* A placeholder longer than the narrow sidebar ends in an ellipsis, not cut mid-word. */
+  text-overflow: ellipsis;
+}
+
+.sidebar__search-field::placeholder {
+  color: var(--muted);
+}
+
+.quick-open__option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quick-open__title {
+  font-weight: 500;
+}
+
+.quick-open__path,
+.search-hit__path {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.search__form {
+  margin: 0 0 12px;
+}
+
+.search__field {
+  font: inherit;
+  color: var(--text);
+}
+
+.search__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.search__filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.search__filter select {
+  max-width: 16rem;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.search__save {
+  margin-left: auto;
+}
+
+.search__group {
+  margin-bottom: 24px;
+}
+
+.search__group-title {
+  margin: 0 0 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.search__hits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.search-hit {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.search-hit__title {
+  font-weight: 600;
+}
+
+.search-hit__snippet {
+  margin: 2px 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.search-hit__snippet--task {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.search-hit__mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .search__save {
+    margin-left: 0;
+  }
+}
+
+/* Find in the note (R-3.6.56): CodeMirror's panel above the text, styled as the app. Three
+   classes: CodeMirror's own panel styles (`.ͼ… .cm-panels`) come later at two. */
+.cm-editor .cm-panels.cm-panels-top {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.cm-editor .cm-search.find-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  font-size: 0.875rem;
+}
+
+.cm-editor .find-bar .find-bar__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.cm-editor .find-bar .cm-textfield {
+  flex: 1 1 12rem;
+  min-width: 8rem;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.cm-editor .find-bar .cm-textfield:focus-visible,
+.cm-editor .find-bar .cm-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.cm-editor .find-bar .cm-button {
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  background-image: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cm-editor .find-bar .cm-button:hover {
+  background: var(--accent-soft);
+}
+
+.cm-editor .find-bar .find-bar__close {
+  margin-left: auto;
+  border-color: transparent;
+}
+
+.cm-editor .find-bar .find-bar__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cm-editor .find-bar .find-bar__count {
+  min-width: 5rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-editor .cm-searchMatch.cm-searchMatch {
+  background: var(--accent-soft);
+  outline: 1px solid var(--border);
+}
+
+.cm-editor .cm-searchMatch.cm-searchMatch-selected {
+  background: var(--mark-date);
+  outline: 1px solid var(--accent);
 }

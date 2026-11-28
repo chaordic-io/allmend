@@ -113,12 +113,12 @@ expression: json
       "text": "Design",
       "line": 20,
       "span": {
-        "start": 324,
-        "end": 334
+        "start": 329,
+        "end": 339
       },
       "marker_span": {
-        "start": 324,
-        "end": 326
+        "start": 329,
+        "end": 331
       }
     }
   ],
@@ -130,11 +130,11 @@ expression: json
       "last_line": 17,
       "line_span": {
         "start": 240,
-        "end": 274
+        "end": 279
       },
       "span": {
         "start": 240,
-        "end": 275
+        "end": 280
       },
       "parent": null,
       "task": 0,
@@ -151,44 +151,44 @@ expression: json
       "line": 18,
       "last_line": 18,
       "line_span": {
-        "start": 275,
-        "end": 322
+        "start": 280,
+        "end": 327
       },
       "span": {
-        "start": 275,
-        "end": 323
+        "start": 280,
+        "end": 328
       },
       "parent": null,
       "task": 1,
       "marker_span": {
-        "start": 275,
-        "end": 276
+        "start": 280,
+        "end": 281
       },
       "checkbox_span": {
-        "start": 277,
-        "end": 280
+        "start": 282,
+        "end": 285
       }
     },
     {
       "line": 21,
       "last_line": 21,
       "line_span": {
-        "start": 334,
-        "end": 369
+        "start": 339,
+        "end": 374
       },
       "span": {
-        "start": 334,
-        "end": 370
+        "start": 339,
+        "end": 375
       },
       "parent": null,
       "task": 2,
       "marker_span": {
-        "start": 334,
-        "end": 335
+        "start": 339,
+        "end": 340
       },
       "checkbox_span": {
-        "start": 336,
-        "end": 339
+        "start": 341,
+        "end": 344
       }
     }
   ],
@@ -201,18 +201,18 @@ expression: json
       "tokens": [
         {
           "key": "p",
-          "value": "2",
+          "value": "medium",
           "span": {
             "start": 257,
-            "end": 262
+            "end": 267
           }
         },
         {
           "key": "id",
           "value": "t-1a2b",
           "span": {
-            "start": 263,
-            "end": 274
+            "start": 268,
+            "end": 279
           }
         }
       ],
@@ -225,11 +225,11 @@ expression: json
         "last_line": 17,
         "line_span": {
           "start": 240,
-          "end": 274
+          "end": 279
         },
         "span": {
           "start": 240,
-          "end": 275
+          "end": 280
         },
         "heading_path": [
           "Website relaunch",
@@ -247,16 +247,16 @@ expression: json
           "key": "done",
           "value": "2026-11-24",
           "span": {
-            "start": 293,
-            "end": 310
+            "start": 298,
+            "end": 315
           }
         },
         {
           "key": "id",
           "value": "t-9z8y",
           "span": {
-            "start": 311,
-            "end": 322
+            "start": 316,
+            "end": 327
           }
         }
       ],
@@ -268,12 +268,12 @@ expression: json
         "line": 18,
         "last_line": 18,
         "line_span": {
-          "start": 275,
-          "end": 322
+          "start": 280,
+          "end": 327
         },
         "span": {
-          "start": 275,
-          "end": 323
+          "start": 280,
+          "end": 328
         },
         "heading_path": [
           "Website relaunch",
@@ -293,8 +293,8 @@ expression: json
           "key": "id",
           "value": "t-3c4d",
           "span": {
-            "start": 358,
-            "end": 369
+            "start": 363,
+            "end": 374
           }
         }
       ],
@@ -306,12 +306,12 @@ expression: json
         "line": 21,
         "last_line": 21,
         "line_span": {
-          "start": 334,
-          "end": 369
+          "start": 339,
+          "end": 374
         },
         "span": {
-          "start": 334,
-          "end": 370
+          "start": 339,
+          "end": 375
         },
         "heading_path": [
           "Website relaunch",
@@ -337,8 +337,8 @@ expression: json
     {
       "tag": "design",
       "span": {
-        "start": 350,
-        "end": 357
+        "start": 355,
+        "end": 362
       }
     }
   ]

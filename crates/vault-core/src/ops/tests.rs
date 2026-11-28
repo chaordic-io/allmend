@@ -7,7 +7,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::format::{ParsedNote, apply_edits};
-use crate::model::{DateValue, Span, TaskStatus};
+use crate::model::{DateValue, TaskStatus};
 use jiff::tz::TimeZone;
 
 /// Ids 1, 2, 3, … encode as `t-100000`, `t-200000`, `t-300000`, … .
@@ -114,13 +114,13 @@ fn r_3_1_42_ensure_id_adds_lazily_and_never_overwrites() {
     // R-3.1.42
     let notes = parse_all(&[(
         "a.md",
-        "- [ ] A @p(1)\n- [ ] B @id(t-8f2k)\n- [ ] C @id(oops)\n",
+        "- [ ] A @p(high)\n- [ ] B @id(t-8f2k)\n- [ ] C @id(oops)\n",
     )]);
     let set = NoteSet::new(&notes, p("Inbox.md"));
     let out = ensure_id(&set, &tref("a.md", 0), &mut Seq(0)).unwrap();
     assert_eq!(
         one(&notes, &out, "a.md"),
-        "- [ ] A @p(1) @id(t-100000)\n- [ ] B @id(t-8f2k)\n- [ ] C @id(oops)\n"
+        "- [ ] A @p(high) @id(t-100000)\n- [ ] B @id(t-8f2k)\n- [ ] C @id(oops)\n"
     );
     let out = ensure_id(&set, &tref("a.md", 1), &mut Seq(0)).unwrap();
     assert_eq!(out.changes, []);
@@ -135,14 +135,14 @@ fn r_3_1_42_ensure_id_adds_lazily_and_never_overwrites() {
         &tref("a.md", 2),
         &[FieldChange::Set {
             key: "p".into(),
-            value: Some("2".into()),
+            value: Some("medium".into()),
         }],
         &mut Seq(0),
     )
     .unwrap();
     assert_eq!(
         one(&notes, &out, "a.md"),
-        "- [ ] A @p(1)\n- [ ] B @id(t-8f2k)\n- [ ] C @p(2) @id(oops)\n"
+        "- [ ] A @p(high)\n- [ ] B @id(t-8f2k)\n- [ ] C @p(medium) @id(oops)\n"
     );
     assert_eq!(
         out.warnings,
@@ -183,13 +183,13 @@ fn r_3_1_43_create_in_inbox_and_notes() {
         title: "Call [[Sam]] #home".into(),
         tokens: vec![
             ("due".into(), Some("2026-11-28".into())),
-            ("p".into(), Some("1".into())),
+            ("p".into(), Some("high".into())),
         ],
     };
     let out = create_task(&set, &task, &Target::Inbox, &mut Seq(0)).unwrap();
     assert_eq!(
         one(&notes, &out, "Inbox.md"),
-        "# Inbox\n- [ ] Old\n- [ ] Call [[Sam]] #home @due(2026-11-28) @p(1) @id(t-100000)\n"
+        "# Inbox\n- [ ] Old\n- [ ] Call [[Sam]] #home @due(2026-11-28) @p(high) @id(t-100000)\n"
     );
     let to_log = Target::Note {
         path: p("daily/d.md"),
@@ -478,7 +478,7 @@ fn r_3_1_45_update_fields_touch_one_line() {
     let changes = [
         FieldChange::Set {
             key: "p".into(),
-            value: Some("1".into()),
+            value: Some("high".into()),
         },
         FieldChange::Add {
             key: "remind".into(),
@@ -492,7 +492,7 @@ fn r_3_1_45_update_fields_touch_one_line() {
     let out = update_task(&set, &tref("a.md", 0), &changes, &mut Seq(0)).unwrap();
     assert_eq!(
         one(&notes, &out, "a.md"),
-        "x\n- [ ] Final copy #writing @remind(2026-11-28T09:00) @p(1) @zz(keep) @id(t-8f2k)\ny\n"
+        "x\n- [ ] Final copy #writing @remind(2026-11-28T09:00) @p(high) @zz(keep) @id(t-8f2k)\ny\n"
     );
     for bad in ["a\nb", "@due(2026-01-01)"] {
         let r = update_task(
@@ -530,13 +530,7 @@ fn r_3_1_46_status_changes() {
     let set = NoteSet::new(&notes, p("Inbox.md"));
     let out = complete_today(&set, &tref("a.md", 0));
     assert!(one(&notes, &out, "a.md").starts_with("- [x] A @done(2026-11-25) @id(t-aaaa)\n"));
-    let out = cancel(
-        &set,
-        &tref("a.md", 1),
-        &DateValue::Date(today()),
-        &mut Seq(0),
-    )
-    .unwrap();
+    let out = cancel_today(&set, &tref("a.md", 1));
     assert!(one(&notes, &out, "a.md").contains("- [-] B @cancelled(2026-11-25) @id(t-bbbb)\n"));
     let out = reopen(&set, &tref("a.md", 2), &mut Seq(0)).unwrap();
     assert!(one(&notes, &out, "a.md").ends_with("- [ ] C @id(t-cccc)\n"));
@@ -545,6 +539,125 @@ fn r_3_1_46_status_changes() {
     let same = complete_today(&set, &tref("a.md", 1));
     assert_eq!(same.changes, []);
     assert_eq!(same.task_id.unwrap().as_str(), "t-bbbb");
+}
+
+#[test]
+fn r_3_1_46_completing_and_cancelling_clear_the_status_and_reopening_writes_none() {
+    // R-3.1.46, R-3.1.65: ticking stays one click and clears `@status`
+    // (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
+    let notes = parse_all(&[(
+        "a.md",
+        "- [ ] A @status(Blocked) @id(t-aaaa)\n- [ ] B @status(Waiting) @p(low) @id(t-bbbb)\n- [x] C @status(Blocked) @done(2026-11-01) @id(t-cccc)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let closed = [
+        (
+            cancel_today(&set, &tref("a.md", 1)),
+            "\n- [-] B @p(low) @cancelled(2026-11-25) @id(t-bbbb)\n",
+        ),
+        (
+            complete_today(&set, &tref("a.md", 0)),
+            "- [x] A @done(2026-11-25) @id(t-aaaa)\n",
+        ),
+    ];
+    for (out, line) in &closed {
+        assert!(one(&notes, out, "a.md").contains(line), "{line}");
+    }
+    // A `@status` left on a closed task (typed by hand) stays when it is reopened: reopening
+    // writes none and removes none (R-3.1.46).
+    let out = reopen(&set, &tref("a.md", 2), &mut Seq(0)).unwrap();
+    assert!(one(&notes, &out, "a.md").ends_with("- [ ] C @status(Blocked) @id(t-cccc)\n"));
+}
+
+#[test]
+fn r_3_1_47_a_next_instance_has_no_status() {
+    // R-3.1.47: `@status` is dropped from the next instance, like `@done`.
+    let notes = parse_all(&[(
+        "a.md",
+        "- [ ] Water @status(In progress) @due(2026-11-25) @every(day) @id(t-aaaa)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let out = complete_today(&set, &tref("a.md", 0));
+    let text = one(&notes, &out, "a.md");
+    let mut lines = text.lines();
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .starts_with("- [ ] Water @due(2026-11-26) @every(day) @prev(t-aaaa) @id(")
+    );
+    assert_eq!(
+        lines.next(),
+        Some("- [x] Water @due(2026-11-25) @every(day) @done(2026-11-25) @id(t-aaaa)")
+    );
+}
+
+#[test]
+fn r_3_1_66_set_task_status_sets_or_removes_it_and_reopens_a_closed_task() {
+    // R-3.1.66: the status menu's status, or none; only the task line changes.
+    let notes = parse_all(&[(
+        "a.md",
+        "x\n- [ ] A @due(2026-12-01) @id(t-aaaa)\n- [x] B @done(2026-11-01) @id(t-bbbb)\n- [-] C @status(Blocked) @cancelled(2026-11-02) @id(t-cccc)\n- [ ] D @status(Waiting) @id(t-dddd)\ny\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let status = |i: usize, name: Option<&str>| {
+        let out = set_task_status(&set, &tref("a.md", i), name, &mut Seq(0)).unwrap();
+        one(&notes, &out, "a.md")
+    };
+    // The canonical place: first among known tokens (R-3.1.16).
+    assert!(
+        status(0, Some("In progress"))
+            .contains("\n- [ ] A @status(In progress) @due(2026-12-01) @id(t-aaaa)\n- [x] B")
+    );
+    assert!(status(1, Some("Blocked")).contains("\n- [ ] B @status(Blocked) @id(t-bbbb)\n"));
+    assert!(status(2, None).contains("\n- [ ] C @id(t-cccc)\n"));
+    assert!(status(3, Some("Blocked")).contains("\n- [ ] D @status(Blocked) @id(t-dddd)\ny\n"));
+    assert!(status(3, None).contains("\n- [ ] D @id(t-dddd)\ny\n"));
+    // Already as asked: nothing changes.
+    for (i, name) in [(0, None), (3, Some("Waiting"))] {
+        let out = set_task_status(&set, &tref("a.md", i), name, &mut Seq(0)).unwrap();
+        assert_eq!(out.changes, [], "{i}");
+    }
+    // Every edit stays on the task's line.
+    let out = set_task_status(&set, &tref("a.md", 2), Some("Waiting"), &mut Seq(0)).unwrap();
+    let text = one(&notes, &out, "a.md");
+    assert!(text.starts_with("x\n- [ ] A") && text.ends_with("@id(t-dddd)\ny\n"));
+    assert!(text.contains("\n- [ ] C @status(Waiting) @id(t-cccc)\n"));
+}
+
+#[test]
+fn r_3_1_66_update_task_setting_a_status_reopens_a_closed_task() {
+    // R-3.1.66: `update_task` with `status` (MCP, the CLI's `edit`) reopens a done task;
+    // removing it, or setting another field, does not.
+    let notes = parse_all(&[(
+        "a.md",
+        "- [x] A @done(2026-11-01) @id(t-aaaa)\n- [x] B @status(Blocked) @done(2026-11-01) @id(t-bbbb)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let set_status = [FieldChange::Set {
+        key: "status".into(),
+        value: Some("Waiting".into()),
+    }];
+    let out = update_task(&set, &tref("a.md", 0), &set_status, &mut Seq(0)).unwrap();
+    assert!(one(&notes, &out, "a.md").starts_with("- [ ] A @status(Waiting) @id(t-aaaa)\n"));
+    let remove = [FieldChange::Remove {
+        key: "status".into(),
+    }];
+    let out = update_task(&set, &tref("a.md", 1), &remove, &mut Seq(0)).unwrap();
+    assert!(one(&notes, &out, "a.md").ends_with("- [x] B @done(2026-11-01) @id(t-bbbb)\n"));
+    let p = [FieldChange::Set {
+        key: "p".into(),
+        value: Some("high".into()),
+    }];
+    let out = update_task(&set, &tref("a.md", 0), &p, &mut Seq(0)).unwrap();
+    assert!(
+        one(&notes, &out, "a.md").starts_with("- [x] A @p(high) @done(2026-11-01) @id(t-aaaa)\n")
+    );
+}
+
+/// Cancels task `r` of `set` on [`today`], as a date.
+fn cancel_today(set: &NoteSet<'_>, r: &TaskRef) -> OpOutcome {
+    cancel(set, r, &DateValue::Date(today()), &mut Seq(0)).unwrap()
 }
 
 /// Completes task `r` of `set` on [`today`], as a date (as MCP's `complete_task` with a `date`).
@@ -1041,7 +1154,7 @@ fn r_3_1_53_promote_to_note() {
         Err(OpError::Exists(_))
     ));
     let empty = parse_all(&[
-        ("e.md", "- [ ] #tag @p(1)\n- [ ] a/b: c?\n"),
+        ("e.md", "- [ ] #tag @p(high)\n- [ ] a/b: c?\n"),
         ("b.md", "x\n"),
     ]);
     let set = NoteSet::new(&empty, p("Inbox.md"));
@@ -1144,24 +1257,6 @@ fn note_text() -> impl Strategy<Value = String> {
         let mut s = lines.join(nl);
         s.push_str(nl);
         s
-    })
-}
-
-/// Every edit is an insertion at a line boundary, a replacement of one task line's text, or a
-/// deletion of whole lines.
-fn line_local(note: &ParsedNote, edits: &[Edit]) -> bool {
-    let starts: Vec<usize> = note
-        .lines()
-        .iter()
-        .map(|l| l.start)
-        .chain([note.source().len()])
-        .collect();
-    let task_lines: Vec<Span> = note.tasks.iter().map(|t| t.location.line_span).collect();
-    edits.iter().all(|e| {
-        let r = e.range;
-        (r.is_empty() && starts.contains(&r.start))
-            || task_lines.contains(&r)
-            || (starts.contains(&r.start) && starts.contains(&r.end) && e.replacement.is_empty())
     })
 }
 
@@ -1449,43 +1544,6 @@ fn r_3_1_59_a_renamed_link_that_would_not_read_back_is_reported() {
     assert_eq!(one(&notes, &out, "x.md"), "[[ other.png ]] [[new.png]]\n");
 }
 
-#[test]
-fn r_3_1_43_a_project_without_its_index_note_gets_one() {
-    // R-3.1.43: a project folder with no index.md yet: the note is created, titled with the
-    // project, with the task in it; a section given adds its heading.
-    let notes = parse_all(&[("projects/Site/notes.md", "# Notes\n")]);
-    let set = NoteSet::new(&notes, p("Inbox.md"));
-    let t = NewTask {
-        title: "Host".into(),
-        tokens: vec![],
-    };
-    for (section, want) in [
-        (None, "# Site\n- [ ] Host @id(t-100000)\n"),
-        (
-            Some("Later"),
-            "# Site\n## Later\n- [ ] Host @id(t-100000)\n",
-        ),
-    ] {
-        let out = create_task(
-            &set,
-            &t,
-            &Target::Project {
-                key: "site".into(),
-                section: section.map(str::to_owned),
-            },
-            &mut Seq(0),
-        )
-        .unwrap();
-        assert_eq!(
-            out.changes,
-            [crate::ops::FileChange::Create {
-                path: p("projects/Site/index.md"),
-                content: want.into(),
-            }]
-        );
-    }
-}
-
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
@@ -1550,8 +1608,14 @@ fn r_3_1_51_a_missing_instance_counts_from_the_local_day_of_a_done_instant() {
 proptest! {
     /// R-3.1.46, R-3.1.62: the stamp a completion writes reads back as the same instant (to the
     /// minute) and falls on the completer's local day.
+    // The stamp comes from the clock, a `jiff::Timestamp`, so no instant past
+    // `Timestamp::MAX` (9999-12-30T22:00Z) can be completed at: the old range's top
+    // (253_402_300_799, 9999-12-31T23:59:59Z) made `Timestamp::from_second` itself fail in the
+    // test. A file can still hold a later `Z` value; R-3.1.62 (an instant outside the four-digit
+    // years is shown as written) covers it in
+    // r_3_1_62_a_completion_past_the_last_instant_reads_as_written.
     #[test]
-    fn r_3_1_46_completion_instant_round_trips(secs in 0i64..253_402_300_799, zone in prop::sample::select(vec!["UTC", "Europe/Berlin", "America/Los_Angeles", "Asia/Kolkata", "Pacific/Kiritimati"])) {
+    fn r_3_1_46_completion_instant_round_trips(secs in 0i64..=jiff::Timestamp::MAX.as_second(), zone in prop::sample::select(vec!["UTC", "Europe/Berlin", "America/Los_Angeles", "Asia/Kolkata", "Pacific/Kiritimati"])) {
         let zone = TimeZone::get(zone).unwrap();
         let at = jiff::Timestamp::from_second(secs).unwrap();
         prop_assume!(at.to_zoned_datetime(zone.clone()).year() <= 9999);
@@ -1564,4 +1628,27 @@ proptest! {
         prop_assert_eq!(read.instant().unwrap().as_second(), minute);
         prop_assert_eq!(read.local_date(&zone), jiff::Timestamp::from_second(minute).unwrap().to_zoned_datetime(zone).date());
     }
+}
+
+/// R-3.1.62, R-3.1.46: a `@done` written past the last instant the clock can name
+/// (`jiff::Timestamp::MAX`, 9999-12-30T22:00Z) is a valid value that reads as written in every
+/// zone; the note round-trips, and reopening and completing the task work on it, never a panic
+/// or a silent change of the value.
+#[test]
+fn r_3_1_62_a_completion_past_the_last_instant_reads_as_written() {
+    let text = "- [x] Ship @done(9999-12-31T23:59Z) @id(t-edge1)\n";
+    let notes = parse_all(&[("a.md", text)]);
+    assert_eq!(notes[0].source(), text);
+    let done = notes[0].tasks[0].done().unwrap();
+    assert_eq!(done.to_string(), "9999-12-31T23:59Z");
+    assert_eq!(done.instant(), None);
+    for zone in ["UTC", "Pacific/Kiritimati", "America/Los_Angeles"] {
+        let zone = TimeZone::get(zone).unwrap();
+        assert_eq!(done.local_date(&zone), date(9999, 12, 31));
+    }
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    // Completing it again changes nothing; reopening removes only the stamp.
+    assert_eq!(complete_today(&set, &tref("a.md", 0)).changes, []);
+    let out = reopen(&set, &tref("a.md", 0), &mut Seq(0)).unwrap();
+    assert_eq!(one(&notes, &out, "a.md"), "- [ ] Ship @id(t-edge1)\n");
 }

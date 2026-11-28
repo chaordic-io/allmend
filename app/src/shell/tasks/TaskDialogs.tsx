@@ -8,6 +8,7 @@ import { Dialog } from "../Dialog";
 import { matchesWords } from "../commands";
 import { useLoad } from "../useLoad";
 import { useIntl } from "react-intl";
+import { pickableProjects } from "../notes/projectFilter";
 
 /**
  * `d`: picks a due date, or clears it (R-3.6.14), in the app's own date picker: the date typed
@@ -81,8 +82,11 @@ export function DueDialog({
   );
 }
 
-/** `p` (triage, 06 "Projects"): picks the project a task belongs to. */
-/** `vault`: the task's vault; only its projects are offered (a key means nothing in another vault). */
+/**
+ * `p` (triage, 06 "Projects"): picks the project a task belongs to. `vault`: the task's vault;
+ * only its projects are offered (a key means nothing in another vault), and only active and paused
+ * ones (R-3.6.60).
+ */
 export function ProjectDialog({
   vault,
   onPick,
@@ -99,7 +103,7 @@ export function ProjectDialog({
   const titleId = useId();
   const [query, setQuery] = useState("");
   const projects = useLoad(() => core.listProjects(scope), [core, scope, revision]);
-  const all = projects.status === "ready" ? projects.value.filter((p) => vault === undefined || p.vault === vault) : [];
+  const all = projects.status === "ready" ? pickableProjects(projects.value).filter((p) => vault === undefined || p.vault === vault) : [];
   const shown = all.filter((p) => matchesWords(p.title, query, intl.locale));
   return (
     <Dialog labelledBy={titleId} onClose={onClose} className="palette">

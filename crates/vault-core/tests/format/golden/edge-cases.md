@@ -4,7 +4,7 @@ Text before any heading with a #tag and x#notag.
 > [[Quoted link]] still counts
 
 - [ ]
-- [ ] @p(1)
+- [ ] @p(high)
 -  [ ] Two spaces after the marker
 - - [ ] Item on the same line as its parent bullet
 -[ ] no space is not a task

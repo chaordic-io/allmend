@@ -197,6 +197,44 @@ impl VaultStore {
         Ok(meta)
     }
 
+    /// Removes every object of the vault from the store (R-3.8.12: a deleted vault's data is
+    /// purged): blobs, trash, log, snapshots, GC leases, and `vault.json` last, so a purge that
+    /// fails part-way leaves a vault that a later purge finishes. Purging a vault that is not
+    /// there removes nothing. Returns how many objects it removed. The caller makes sure
+    /// nothing writes to the vault any more (its account record is deleted).
+    ///
+    /// # Errors
+    /// [`StoreError::Backend`] when the store fails; what was removed stays removed.
+    #[instrument(level = "info", name = "vault_store.purge", skip_all, fields(vault = %self.id))]
+    pub async fn purge(&self) -> Result<u64, StoreError> {
+        let meta = self.keys.meta();
+        let skip = meta.clone();
+        // Streamed straight from the listing into the bulk delete (S3 `DeleteObjects`, up to
+        // 1000 keys a request), so the key list is never held in memory.
+        let locations = self
+            .s3
+            .list(Some(&self.keys.root_dir()))
+            .map_ok(|m| m.location)
+            .try_filter(move |k| futures_util::future::ready(*k != skip))
+            .boxed();
+        let mut deletes = self.s3.delete_stream(locations);
+        let mut removed = 0_u64;
+        while let Some(done) = deletes.next().await {
+            match done {
+                Ok(_) => removed += 1,
+                // Removed by someone else in the meantime: already gone.
+                Err(object_store::Error::NotFound { .. }) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if exists(&self.s3, &meta).await? {
+            delete(&self.s3, &meta).await?;
+            removed += 1;
+        }
+        debug!(removed, "vault purged");
+        Ok(removed)
+    }
+
     /// Stores a blob under its hash after checking the content hashes to it (R-3.5.2).
     /// Idempotent: storing an existing blob again succeeds.
     ///
@@ -664,6 +702,14 @@ pub(crate) async fn get(s3: &AmazonS3, key: &Path) -> Result<Option<Vec<u8>>, St
     match s3.get(key).await {
         Ok(result) => Ok(Some(result.bytes().await?.to_vec())),
         Err(object_store::Error::NotFound { .. }) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Deletes `key`; one deleted meanwhile is not an error.
+async fn delete(s3: &AmazonS3, key: &Path) -> Result<(), StoreError> {
+    match s3.delete(key).await {
+        Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
         Err(e) => Err(e.into()),
     }
 }

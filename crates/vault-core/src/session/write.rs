@@ -12,7 +12,7 @@ use crate::capture::{self, CaptureContext, DateOrder, Grammar};
 use crate::format::{Edit, find_replace_edits};
 use crate::history::{Actor, ChangeId};
 use crate::model::Span;
-use crate::ops::{self, FieldChange, FileChange, Target, TriageMode};
+use crate::ops::{self, FieldChange, Target, TriageMode};
 use crate::paths::VaultPath;
 use crate::vault::{ContentHash, UndoOutcome};
 
@@ -133,21 +133,10 @@ impl Session {
         let now = self.now_zoned();
         let zone = now.time_zone().clone();
         let stamp = self.completion_stamp();
-        if self.apply_note_op(op, actor, result)? || self.apply_file_op(op, actor, result)? {
-            return Ok(());
-        }
-        if let Some((task, changes)) = field_changes(op)? {
-            let at = self.locate(task)?;
-            // Times given without a zone are the viewer's local ones, stored in UTC (R-3.1.62).
-            self.run(
-                &|set, g| {
-                    let (_, t) = set.task(&at)?;
-                    let changes = ops::stored_changes(&changes, Some(t), &zone);
-                    ops::update_task(set, &at, &changes, g)
-                },
-                actor,
-                result,
-            )?;
+        if self.apply_note_op(op, actor, result)?
+            || self.apply_file_op(op, actor, result)?
+            || self.apply_field_op(op, &zone, actor, result)?
+        {
             return Ok(());
         }
         match op {
@@ -178,6 +167,9 @@ impl Session {
                 let at = self.locate(task)?;
                 self.run(&|s, g| ops::reopen(s, &at, g), actor, result)?;
             }
+            Op::SetStatus { task, status } => {
+                self.set_task_status(task, status.as_deref(), actor, result)?;
+            }
             Op::SetProject { task, project } => {
                 let at = self.locate(task)?;
                 self.run(
@@ -195,10 +187,7 @@ impl Session {
                 let at = self.locate(task)?;
                 let applied =
                     self.run(&|s, g| ops::promote_to_note(s, &at, None, g), actor, result)?;
-                result.created = applied.outcome.changes.iter().find_map(|c| match c {
-                    FileChange::Create { path, .. } => Some(path.clone()),
-                    FileChange::Edit { .. } => None,
-                });
+                result.created = super::files::created_path(&applied);
             }
             Op::DeleteTask { task } => {
                 let at = self.locate(task)?;
@@ -209,10 +198,12 @@ impl Session {
                 let at = self.locate(task)?;
                 self.run(&|s, _| ops::set_description(s, &at, lines), actor, result)?;
             }
-            Op::CreateProject { name } => {
-                self.create_project_named(name, actor, result)?;
-            }
-            Op::CreateNote { .. }
+            Op::CreateProject { .. }
+            | Op::SetProjectStatus { .. }
+            | Op::MarkProject { .. }
+            | Op::UnmarkProject { .. }
+            | Op::CreateNote { .. }
+            | Op::CreateView { .. }
             | Op::CreateFolder { .. }
             | Op::RenameNote { .. }
             | Op::MoveNote { .. }
@@ -403,6 +394,110 @@ impl Session {
     }
 }
 
+impl Session {
+    /// The ops that are token changes on one task (`field_changes`), `p` and `status` checked
+    /// (R-3.1.18, R-3.1.66); `false` for the others.
+    fn apply_field_op(
+        &mut self,
+        op: &Op,
+        zone: &jiff::tz::TimeZone,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<bool, ApiError> {
+        let Some((task, changes)) = field_changes(op)? else {
+            return Ok(false);
+        };
+        let changes = self.checked_fields(changes)?;
+        let at = self.locate(task)?;
+        // Times given without a zone are the viewer's local ones, stored in UTC (R-3.1.62).
+        self.run(
+            &|set, g| {
+                let (_, t) = set.task(&at)?;
+                let changes = ops::stored_changes(&changes, Some(t), zone);
+                ops::update_task(set, &at, &changes, g)
+            },
+            actor,
+            result,
+        )?;
+        Ok(true)
+    }
+
+    /// The status menu's choice for `task` as `actor` (R-3.1.66): a status of the vault, spelt
+    /// as it spells it, or `None` for no status (removes `@status`).
+    ///
+    /// # Errors
+    /// `invalid` for a status the vault does not define; as [`Session::apply_ops`].
+    fn set_task_status(
+        &mut self,
+        task: &TaskAddress,
+        status: Option<&str>,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let at = self.locate(task)?;
+        let status = status.map(|name| self.defined_status(name)).transpose()?;
+        self.run(
+            &|s, g| ops::set_task_status(s, &at, status.as_deref(), g),
+            actor,
+            result,
+        )?;
+        Ok(())
+    }
+
+    /// `name` as the vault's statuses spell it (R-3.1.66).
+    ///
+    /// # Errors
+    /// `invalid` for a name the vault does not define.
+    pub fn defined_status(&self, name: &str) -> Result<String, ApiError> {
+        let statuses = self.vault.config().statuses();
+        crate::model::defined_status(&statuses, name)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                ApiError::invalid(format!(
+                    "`{}` is not a status of this vault (it has: {})",
+                    name.trim(),
+                    statuses.join(", ")
+                ))
+                .with_field("status")
+            })
+    }
+
+    /// `changes` with `p` and `status` checked (R-3.1.18, R-3.1.66): a priority must be `high`,
+    /// `medium` or `low`, a status one the vault defines, written as its config spells it.
+    ///
+    /// # Errors
+    /// `invalid` for any other value.
+    pub fn checked_fields(&self, changes: Vec<FieldChange>) -> Result<Vec<FieldChange>, ApiError> {
+        changes
+            .into_iter()
+            .map(|c| match c {
+                FieldChange::Set { key, value } | FieldChange::Add { key, value } if key == "p" => {
+                    match value.as_deref().map(str::parse::<crate::model::Priority>) {
+                        Some(Ok(_)) => Ok(FieldChange::Set { key, value }),
+                        _ => Err(ApiError::invalid(format!(
+                            "the priority must be high, medium or low, not `{}`",
+                            value.unwrap_or_default()
+                        ))
+                        .with_field("p")),
+                    }
+                }
+                FieldChange::Set { key, value } | FieldChange::Add { key, value }
+                    if key == "status" =>
+                {
+                    let name = value.ok_or_else(|| {
+                        ApiError::invalid("a status needs a name").with_field("status")
+                    })?;
+                    Ok(FieldChange::Set {
+                        key,
+                        value: Some(self.defined_status(&name)?),
+                    })
+                }
+                other => Ok(other),
+            })
+            .collect()
+    }
+}
+
 /// The token changes a field op stands for, with its task; `None` for other ops.
 fn field_changes(op: &Op) -> Result<Option<(&TaskAddress, Vec<FieldChange>)>, ApiError> {
     let field = |key: &str, value: Option<String>| match value {
@@ -421,12 +516,10 @@ fn field_changes(op: &Op) -> Result<Option<(&TaskAddress, Vec<FieldChange>)>, Ap
                 title: title.clone(),
             }],
         )),
-        Op::SetPriority { task, priority } => {
-            if priority.is_some_and(|p| !(1..=4).contains(&p)) {
-                return Err(ApiError::invalid("the priority must be 1 to 4"));
-            }
-            Some((task, vec![field("p", priority.map(|p| p.to_string()))]))
-        }
+        Op::SetPriority { task, priority } => Some((
+            task,
+            vec![field("p", priority.map(|p| p.as_str().to_owned()))],
+        )),
         Op::UpdateTask { task, changes } => Some((task, changes.clone())),
         Op::SetRepeat {
             task,

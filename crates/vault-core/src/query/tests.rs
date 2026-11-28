@@ -6,7 +6,7 @@ use jiff::civil::{Date, Weekday, date};
 use proptest::prelude::*;
 
 use super::*;
-use crate::model::Estimate;
+use crate::model::{Estimate, Priority};
 
 // ---------------------------------------------------------------------------------------------
 // A task for tests
@@ -17,11 +17,14 @@ struct Task {
     due: Option<Date>,
     start: Option<Date>,
     done: Option<Date>,
-    priority: Option<u8>,
+    priority: Option<Priority>,
+    status_name: Option<String>,
     tags: Vec<String>,
     path: String,
     note_title: String,
     projects: Vec<(String, String)>,
+    /// The keys of the projects in `projects` that are done or archived (R-3.1.67).
+    closed: Vec<String>,
     links: Vec<String>,
     assignees: Vec<String>,
     vault: String,
@@ -38,10 +41,12 @@ impl Default for Task {
             start: None,
             done: None,
             priority: None,
+            status_name: None,
             tags: vec![],
             path: "Inbox.md".into(),
             note_title: "Inbox".into(),
             projects: vec![],
+            closed: vec![],
             links: vec![],
             assignees: vec![],
             vault: "Personal".into(),
@@ -65,8 +70,11 @@ impl TaskView for Task {
     fn done(&self) -> Option<Date> {
         self.done
     }
-    fn priority(&self) -> Option<u8> {
+    fn priority(&self) -> Option<Priority> {
         self.priority
+    }
+    fn status_name(&self) -> Option<&str> {
+        self.status_name.as_deref()
     }
     fn tags(&self) -> impl Iterator<Item = &str> {
         self.tags.iter().map(String::as_str)
@@ -78,9 +86,11 @@ impl TaskView for Task {
         &self.note_title
     }
     fn projects(&self) -> impl Iterator<Item = ProjectRef<'_>> {
-        self.projects
-            .iter()
-            .map(|(k, t)| ProjectRef { key: k, title: t })
+        self.projects.iter().map(|(k, t)| ProjectRef {
+            key: k,
+            title: t,
+            closed: self.closed.contains(k),
+        })
     }
     fn links(&self) -> impl Iterator<Item = &str> {
         self.links.iter().map(String::as_str)
@@ -633,26 +643,98 @@ fn date_resolution_at_the_calendar_ends() {
 
 #[test]
 fn priority_terms() {
-    // R-3.2.7
+    // R-3.2.7: three named levels compared by importance
+    // (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md;
+    // this table read the numbers 1 to 4, and `p:high` was an error, before it).
     let p = |n| t(|t| t.priority = Some(n));
+    let (high, medium, low) = (p(Priority::High), p(Priority::Medium), p(Priority::Low));
     let none = Task::default();
     table(&[
-        ("p:1", &p(1), true),
-        ("p:1", &p(2), false),
-        ("p:=2", &p(2), true),
-        ("p:<=2", &p(1), true),
-        ("p:<=2", &p(2), true),
-        ("p:<=2", &p(3), false),
-        ("p:<2", &p(2), false),
-        ("p:>2", &p(3), true),
-        ("p:>=4", &p(4), true),
-        ("p:>=3", &none, false),
-        ("p:<=4", &none, false),
+        ("p:high", &high, true),
+        ("p:high", &medium, false),
+        ("p:=medium", &medium, true),
+        ("p:>=medium", &high, true),
+        ("p:>=medium", &medium, true),
+        ("p:>=medium", &low, false),
+        ("p:>medium", &medium, false),
+        ("p:<medium", &low, true),
+        ("p:<medium", &high, false),
+        ("p:<=low", &low, true),
+        ("p:>=low", &none, false),
+        ("p:<=high", &none, false),
         ("-has:p", &none, true),
     ]);
-    for bad in ["p:0", "p:5", "p:high", "p:<=", "p:1.0", "p:01"] {
+    for bad in [
+        "p:0",
+        "p:1",
+        "p:4",
+        "p:5",
+        "p:High",
+        "p:<=",
+        "p:1.0",
+        "p:urgent",
+        "p:\"high\"",
+    ] {
         assert_eq!(err(bad).kind, ErrorKind::InvalidPriority, "{bad}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-3.2.30 statuses
+
+#[test]
+fn r_3_2_30_status_terms() {
+    // R-3.2.30: an open task's in-between status, ignoring case; `status:none` is none.
+    let s = |n: &str| t(|t| t.status_name = Some(n.to_owned()));
+    let blocked = s("Blocked");
+    let doing = s("In progress");
+    let none = Task::default();
+    let done = t(|t| t.status = TaskStatus::Done);
+    table(&[
+        ("status:Blocked", &blocked, true),
+        ("status:blocked", &blocked, true),
+        ("status:Blocked", &doing, false),
+        ("status:\"in progress\"", &doing, true),
+        ("status:none", &none, true),
+        ("status:none", &blocked, false),
+        ("status:\"none\"", &none, false),
+        ("status:none is:done", &done, true),
+        ("-status:none", &doing, true),
+    ]);
+    assert_eq!(err("status:\"\"").kind, ErrorKind::MissingValue);
+    // `status:` is no `is:` term: the default `is:open` still applies (R-3.2.4).
+    assert!(!q("status:none").mentions_status());
+}
+
+#[test]
+fn r_3_2_31_open_tasks_of_closed_projects_are_listed_only_when_named() {
+    // R-3.2.31: a list leaves out the open tasks of a done or archived project (any of its
+    // chain), unless the filter names a project of that chain; matching itself is unchanged.
+    let in_closed = t(|t| {
+        t.projects = vec![
+            ("trip".into(), "Plan a trip".into()),
+            ("life".into(), "Life".into()),
+        ];
+        t.closed = vec!["life".into()];
+    });
+    let done_in_closed = Task {
+        status: TaskStatus::Done,
+        ..in_closed.clone()
+    };
+    let lists = |text: &str, task: &Task| {
+        q(text)
+            .resolve_dates(TODAY, Weekday::Monday)
+            .lists(task, ME)
+    };
+    assert!(!lists("", &in_closed));
+    assert!(!lists("due:none", &in_closed));
+    assert!(lists("project:trip", &in_closed));
+    assert!(lists("project:\"Life\"", &in_closed));
+    assert!(!lists("project:other or due:none", &in_closed));
+    assert!(lists("project:trip or due:today", &in_closed));
+    assert!(lists("is:done", &done_in_closed));
+    assert!(lists("", &Task::default()));
+    assert!(matches("", &in_closed));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -979,7 +1061,12 @@ fn canonical_printing() {
         ("\"or\"", "\"or\""),
         ("\"is:open\"", "\"is:open\""),
         ("due:=today", "due:today"),
-        ("p:=1", "p:1"),
+        ("p:=high", "p:high"),
+        ("p:>=medium", "p:>=medium"),
+        ("status:\"In progress\"", "status:\"In progress\""),
+        ("status:Blocked", "status:Blocked"),
+        ("status:\"none\"", "status:\"none\""),
+        ("status:none", "status:none"),
         ("field:est>90m", "field:est>1h30m"),
         ("field:est=0h", "field:est=0m"),
         ("field:client=\"Acme\"", "field:client=Acme"),
@@ -1007,7 +1094,7 @@ fn canonical_printing() {
 fn serde_round_trip() {
     // R-3.2.18
     let query =
-        q("due:<=2026-12-01 (p:1 or #work) -field:remind<2026-11-01\nsort: due\ngroup: due");
+        q("due:<=2026-12-01 (p:high or #work) -field:remind<2026-11-01\nsort: due\ngroup: due");
     let json = serde_json::to_string(&query).unwrap();
     assert_eq!(serde_json::from_str::<Query>(&json).unwrap(), query);
     assert!(json.contains("\"2026-12-01\""), "{json}");
@@ -1122,7 +1209,11 @@ pub(crate) fn arb_term() -> impl Strategy<Value = Term> {
         ]
         .prop_map(Term::Status),
         arb_date_spec().prop_map(|(field, spec)| Term::Date { field, spec }),
-        (arb_op(), 1u8..=4).prop_map(|(op, value)| Term::Priority { op, value }),
+        (arb_op(), prop::sample::select(Priority::ALL.to_vec()))
+            .prop_map(|(op, value)| Term::Priority { op, value }),
+        Just(Term::StatusName(StatusSpec::None)),
+        "[A-Za-zé]([A-Za-zé0-9 ()-]{0,8}[A-Za-z])?"
+            .prop_map(|s| Term::StatusName(StatusSpec::Named(s))),
         "[a-zé][a-zé0-9_-]{0,4}(/[a-z0-9]{0,3}[a-z]){0,2}".prop_map(Term::Tag),
         arb_text().prop_map(Term::In),
         arb_text().prop_map(Term::Note),
@@ -1184,8 +1275,13 @@ fn arb_query_text() -> impl Strategy<Value = String> {
         "due:2026-12-01",
         "done:last7d",
         "start:<=today",
+        "p:high",
+        "p:>=medium",
         "p:1",
-        "p:<=2",
+        "status:Blocked",
+        "status:\"In progress\"",
+        "status:none",
+        "group: status",
         "in:projects/",
         "note:\"N\"",
         "project:none",
@@ -1226,7 +1322,7 @@ fn arb_task() -> impl Strategy<Value = Task> {
             Just(TaskStatus::Cancelled)
         ],
         (maybe_date(), maybe_date(), maybe_date()),
-        prop::option::of(1u8..=4),
+        prop::option::of(prop::sample::select(Priority::ALL.to_vec())),
         pick(&["work", "work/client", "home", "Writing"]),
         prop::sample::select(vec!["Inbox.md", "projects/a.md", "projects-old/b.md"]),
         pick(&["Landing page", "Offsite"]),
@@ -1414,4 +1510,27 @@ fn every_error_kind_has_a_stable_key_and_english_text() {
         assert_ne!(kind.english(), "");
         assert!(keys.insert(kind.key()), "{kind:?}");
     }
+}
+
+#[test]
+fn invalid_group_message_names_every_group() {
+    // R-3.2.18: the English text is what the CLI shows, so it names every
+    // value `group:` accepts (regression: `done` was left out).
+    let text = ErrorKind::InvalidGroup.english();
+    for (_, spelling) in Group::ALL {
+        assert!(text.contains(spelling), "{spelling} missing from {text:?}");
+    }
+}
+
+#[test]
+fn project_ref_is_named_by_key_or_title() {
+    // R-3.2.31: one rule for `project:<name>` and for the closed projects a list shows.
+    let p = ProjectRef {
+        key: "rome",
+        title: "Trip to Rome",
+        closed: true,
+    };
+    assert!(p.is_named("ROME"));
+    assert!(p.is_named("trip to rome"));
+    assert!(!p.is_named("Trips"));
 }

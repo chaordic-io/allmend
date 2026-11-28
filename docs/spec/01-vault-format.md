@@ -11,11 +11,11 @@ my-vault/
   .mimirbase/
     config.toml        # synced: vault settings
     local/             # NOT synced: index.sqlite, sync state, caches
-  AGENTS.md            # conventions for agents that edit files (generated, editable)
+  AGENTS.md            # conventions for agents (its marked block is kept current; the rest is yours)
   Inbox.md             # default capture target (configurable)
   daily/2026-11-25.md  # daily notes (path template configurable)
   views/Today.md       # saved views (see 02-queries.md)
-  projects/Website relaunch/index.md   # a project: a folder in projects/ (configurable)
+  projects/Website relaunch/index.md   # a project: a folder whose index.md says type: project
   attachments/
 ```
 
@@ -28,7 +28,7 @@ inbox = "Inbox.md"
 daily_note = "daily/{yyyy}-{MM}-{dd}.md"
 week_start = "monday"
 attachments = "attachments"        # the folder added files go into
-projects = "projects"              # every direct subfolder is a project
+statuses = ["In progress", "Blocked", "Waiting"]   # the in-between task statuses, in menu order (this is the default when the key is missing)
 ```
 
 **Portable paths.** Vaults sync between Linux, macOS, Windows and mobile, so paths must
@@ -72,7 +72,7 @@ A task is a markdown list item with a checkbox. The `@key(value)` token syntax b
 (docs/decisions/2026-11-25-task-token-syntax-and-recurrence-completion.md):
 
 ```markdown
-- [ ] Draft copy for [[Landing page]] #writing @due(2026-11-28) @p(1) @id(t-8f2k)
+- [ ] Draft copy for [[Landing page]] #writing @status(In progress) @due(2026-11-28) @p(high) @id(t-8f2k)
 ```
 
 ### Status
@@ -83,6 +83,13 @@ A task is a markdown list item with a checkbox. The `@key(value)` token syntax b
 | `[x]` (or `[X]`) | done |
 | `[-]` | cancelled |
 
+The checkbox holds the ends. The states in between (by default In progress, Blocked and Waiting,
+renameable in `config.toml` `statuses`) are the token `@status(<name>)` on an open task: `- [ ] Book
+venue @status(Waiting)`. Ticking a task in the app, the CLI or MCP clears its `@status`; a status
+the config does not define is kept as written and shown as written (lint warns `unknown-status`);
+one left on a done or cancelled task is kept and ignored (lint: information) (SPEC R-3.1.65,
+R-3.1.66; docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
+
 ### Metadata tokens
 
 Tokens are `@key(value)`, or `@key` on its own for flags. They may appear anywhere on
@@ -91,11 +98,12 @@ is the line text with tokens removed. Tags (`#tag`) and links (`[[...]]`) stay i
 
 | Token | Meaning | Example |
 |-------|---------|---------|
+| `@status(name)` | an in-between status of an open task, one of `config.toml` `statuses` | `@status(Blocked)` |
 | `@start(date)` | not actionable before this date (hidden from Today until then) | `@start(2026-12-01)` |
 | `@due(date)` | due date, optionally with a time | `@due(2026-11-28)`, `@due(2026-11-28T15:00)` |
 | `@remind(datetime)` | reminder, one or more allowed | `@remind(2026-11-28T09:00)` |
 | `@every(rule)` | recurrence (see below) | `@every(monday)`, `@every(2w)`, `@every(month on 1)` |
-| `@p(1-4)` | priority, 1 highest; no token means none | `@p(1)` |
+| `@p(high\|medium\|low)` | priority; no token means none | `@p(high)` |
 | `@est(duration)` | estimate | `@est(30m)`, `@est(2h)` |
 | `@assign(handle)` | assignee in shared vaults, repeatable | `@assign(sam)` |
 | `@project(key)` | explicit project membership (see Projects) | `@project(website)` |
@@ -166,16 +174,17 @@ instance, sync de-duplicates on `@prev` (see 04-sync.md).
 ## Projects
 
 A vault is a **workspace** and the sharing boundary ("Personal", "Acme client"). It is
-not a project. A project is a **folder** (SPEC R-3.1.36): every folder directly in
-`projects/` (the `projects` setting) is one, named after the folder. Its optional `index.md`
-holds its settings and tasks:
+not a project. A project is a **folder** (SPEC R-3.1.36) whose `index.md` says `type: project`,
+wherever it is; it is named after the folder. Its `index.md` holds its settings and tasks
+(docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md):
 
 ```yaml
 ---
 id: n-4k2p9x
+type: project         # what makes the folder a project; "Mark as project" writes it
 key: website          # short, unique within the vault; used by @project(...); else from the folder name
 title: Website relaunch  # else the folder's name
-status: active        # active | paused | done | archived
+status: active        # active | paused | done | archived (done and archived leave the lists)
 ---
 # Website relaunch
 
@@ -186,15 +195,22 @@ status: active        # active | paused | done | archived
 - [ ] Moodboard @id(t-3c4d)
 ```
 
-- **Project folder:** each folder directly in `projects/` that holds a note, with or without
-  an `index.md`. Every note inside the folder (meeting notes, specs, …) is part of the project,
-  and so are their tasks. Folders inside it are plain folders.
-- **Elsewhere:** any other folder whose `index.md` has `type: project` (`clients/acme/`).
+- **Project folder:** any folder whose `index.md` has `type: project`, wherever it is; no folder
+  is special (there is no projects folder or setting). Every note inside the folder (meeting notes,
+  specs, …) is part of the project, and so are their tasks. Folders inside it are plain folders.
+  "Mark as project" on a folder in the notes tree writes the marker, creating the `index.md` when it
+  is missing; "Unmark as project" removes it (SPEC R-3.10.22).
+- **Status:** `status:` is `active` (also when missing), `paused` (counts as active), `done` or
+  `archived`. A done or archived project, and every sub-project inside it, leaves the app's project
+  lists, pickers and notes tree, and its open tasks leave Today, Upcoming and saved views, until a
+  status filter brings it back; a query naming it (`project:birthday`), its page and search still
+  find it. Nothing moves: archiving is that one line (SPEC R-3.1.67, R-3.2.31; docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md).
+  `mimirbase project status <project> done` sets it from the CLI.
 - **Sub-projects:** a folder inside a project whose `index.md` has `type: project`. A task
   belongs to the nearest one, and parent projects roll up their children's tasks in their views.
 - **Not projects:** a note with `type: project` that is not a folder's `index.md` (`mimirbase lint`
-  reports it; `lint --fix` moves it to `projects/<Name>/index.md`), and notes directly in
-  `projects/` (in no project; lint gives a hint) (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
+  reports it; `lint --fix` moves it to `<Name>/index.md` beside it) (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md,
+  docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
 
 ### Which project a task belongs to
 
@@ -282,12 +298,34 @@ vault, because it writes to files.
 
 ## AGENTS.md
 
-Generated on `mimirbase init` and kept in the vault root. It is a short, agent-oriented
-summary of this spec: task syntax, the "don't remove `@id`" rule, recurrence behaviour,
-where to capture, and the `mimirbase lint` command. Users may edit it, and the app never
-overwrites it without asking.
+Generated on `mimirbase init` and kept in the vault root: the single entry for agents, short.
+It summarises this spec (what the vault is, notes and links, task syntax, the "don't remove
+`@id`" rule, recurrence, projects as folders, where to capture, attachments) and how to work
+safely: through the CLI or MCP, or by editing files until `mimirbase lint` is clean.
+
+Mimirbase's part sits between two markers, and a newer version refreshes only that part when
+it opens the vault (SPEC R-3.3.71, R-3.3.72); everything outside them is the user's and is never
+touched:
+
+```markdown
+<!-- mimirbase:start -->
+<!-- mimirbase:guide-version 1 -->
+# Working in this vault
+…
+<!-- mimirbase:end -->
+
+## Our team's rules        ← the user's own text, kept as it is
+```
+
+An `AGENTS.md` without the markers (one the user wrote) is left alone, and `mimirbase lint`
+gives the information `agents-md-unmanaged`. The full guide (every token, the query language,
+the commands, the MCP tools) is `mimirbase help agents` and the MCP resource `mimirbase://guide`,
+from the same source as the block (SPEC R-3.3.73, R-3.3.74). No `CLAUDE.md` is written: Claude
+Code reads `AGENTS.md` itself (SPEC R-3.3.75).
 
 ## Validation
 
-`mimirbase lint` reports: malformed tokens, invalid dates, duplicate ids, broken links, and
-recurring tasks missing their next instance; as information, attachments nothing links to. `mimirbase lint --fix` writes canonical forms.
+`mimirbase lint` reports: malformed tokens, invalid dates, duplicate ids, broken links,
+recurring tasks missing their next instance, `@status` names the config does not define and
+project `status:` values other than the four; as information, attachments nothing links to,
+an `AGENTS.md` without Mimirbase's markers and a `@status` left on a done or cancelled task. `mimirbase lint --fix` writes canonical forms.

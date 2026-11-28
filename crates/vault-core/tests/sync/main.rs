@@ -486,8 +486,29 @@ fn opt_date() -> impl Strategy<Value = Option<&'static str>> {
     proptest::option::of(proptest::sample::select(&DATES[..]))
 }
 
-fn line(status: char, due: Option<&str>, p: Option<u8>, done: Option<&str>) -> String {
+/// A priority level, or none (R-3.1.18).
+fn opt_level() -> impl Strategy<Value = Option<&'static str>> {
+    proptest::option::of(proptest::sample::select(&["high", "medium", "low"][..]))
+}
+
+/// An in-between status, or none (R-3.1.65).
+fn opt_state() -> impl Strategy<Value = Option<&'static str>> {
+    proptest::option::of(proptest::sample::select(
+        &["In progress", "Blocked", "Waiting"][..],
+    ))
+}
+
+fn line(
+    status: char,
+    state: Option<&str>,
+    due: Option<&str>,
+    p: Option<&str>,
+    done: Option<&str>,
+) -> String {
     let mut s = format!("- [{status}] Task @id(t-aaaa)");
+    if let Some(st) = state {
+        let _ = write!(s, " @status({st})");
+    }
     if let Some(d) = due {
         let _ = write!(s, " @due({d})");
     }
@@ -519,23 +540,24 @@ fn expect<T: PartialEq + Clone + Ord>(b: &T, l: &T, r: &T, local_later: Option<b
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases(3000)))]
 
-    /// R-3.4.5, R-3.4.6: per field, one-sided changes are taken; a due-date or priority clash
+    /// R-3.4.5, R-3.4.6: per field, one-sided changes are taken; a due-date, priority or status clash
     /// goes to the later edit (ties to the higher value, the same on both devices) and the
     /// losing value is reported; a completion clash goes to the closed task, then to the later
     /// `@done`.
     #[test]
     fn r_3_4_5_and_6_winner_rules_per_field(
         bd in opt_date(), ld in opt_date(), rd in opt_date(),
-        bp in proptest::option::of(1u8..5), lp in proptest::option::of(1u8..5), rp in proptest::option::of(1u8..5),
+        bp in opt_level(), lp in opt_level(), rp in opt_level(),
+        bst in opt_state(), lst in opt_state(), rst in opt_state(),
         bs in proptest::sample::select(&[' ', 'x'][..]), ls in proptest::sample::select(&[' ', 'x'][..]), rs in proptest::sample::select(&[' ', 'x'][..]),
         bdone in proptest::sample::select(&DATES[..3]), ldone in proptest::sample::select(&DATES[..3]), rdone in proptest::sample::select(&DATES[..3]),
         dt in -2i64..3,
     ) {
         // R-3.4.5, R-3.4.6
         let done = |s: char, d: &'static str| (s == 'x').then_some(d);
-        let base = line(bs, bd, bp, done(bs, bdone));
-        let local = line(ls, ld, lp, done(ls, ldone));
-        let remote = line(rs, rd, rp, done(rs, rdone));
+        let base = line(bs, bst, bd, bp, done(bs, bdone));
+        let local = line(ls, lst, ld, lp, done(ls, ldone));
+        let remote = line(rs, rst, rd, rp, done(rs, rdone));
         let c = ctx(dt, 0);
         let r = merge3(&base, &local, &remote, &c);
         let later = match dt.cmp(&0) {
@@ -551,7 +573,11 @@ proptest! {
         // `None` sorts below any value, as the empty token text does in the tie-break.
         let due = val("due");
         prop_assert_eq!(due.as_deref(), expect(&bd, &ld, &rd, later));
-        prop_assert_eq!(val("p").map(|p| p.parse::<u8>().unwrap()), expect(&bp, &lp, &rp, later));
+        let p = val("p");
+        prop_assert_eq!(p.as_deref(), expect(&bp, &lp, &rp, later));
+        // `@status` is single-valued like `@due` (R-3.4.6).
+        let state = val("status");
+        prop_assert_eq!(state.as_deref(), expect(&bst, &lst, &rst, later));
         let comp = |s: char, d: &'static str| (s, done(s, d));
         let (bc, lc, rc) = (comp(bs, bdone), comp(ls, ldone), comp(rs, rdone));
         let want = if lc == rc || rc == bc {

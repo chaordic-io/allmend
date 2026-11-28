@@ -45,7 +45,7 @@ mobile through the app stores.
 - End-to-end suites need more system packages, installed with sudo apt-get (lost on rebuild):
   - `webkit2gtk-driver` (for `/usr/bin/WebKitWebDriver`, used by tauri-driver);
   - Playwright WebKit deps: `libevent-2.1-7 libnotify4 fonts-freefont-ttf fonts-ipafont-gothic fonts-liberation fonts-noto-color-emoji fonts-tlwg-loma-otf fonts-unifont fonts-wqy-zenhei xfonts-scalable`;
-  - `locales`, with `de_DE.UTF-8`, `de_CH.UTF-8` and `en_US.UTF-8` enabled in `/etc/locale.gen`, then `locale-gen`. WebKitGTK takes the UI language from `setlocale`, so without these the locale journeys fail.
+  - `locales` (glibc's locale sources in `/usr/share/i18n/locales` and `localedef`). WebKitGTK takes the UI language from `setlocale`, which falls back to English for a locale the system hasn't generated; the desktop journeys therefore build each locale they use into `target/e2e-locales` (LOCPATH, no root; app/src/test/e2e/fixtures.ts `localeEnv`), so nothing needs enabling in `/etc/locale.gen`.
   Playwright browsers go to `~/.cache/ms-playwright`. tauri-driver is installed by `make app-e2e-desktop` into `target/tools`.
 - `docker compose` isn't installed in the container. The official plugin v2.40.3 (checksum verified) was put in `~/.docker/cli-plugins/`, which a rebuilt container loses; reinstall it for `make smoke`. Podman ignores an image's own `HEALTHCHECK`, so compose defines its own.
 - `deploy/compose.yml` publishes mimirbased on the host's loopback by default, which this container
@@ -54,6 +54,11 @@ mobile through the app stores.
   reaches mimirbased at its container address. It no longer publishes on 0.0.0.0 (review finding
   infra#1). Another podman network's container IPs are not reachable from here, and a port
   published on the gateway address (10.88.0.1:…) never starts.
+- **Checking the AppImage:** `APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/release/bundle/appimage/Mimirbase_0.1.0_amd64.AppImage <empty dir>`;
+  exit 124 (the timeout) and the vault's files in the folder is a pass. Expected noise: the binfmt
+  bypass's "child exited with code 15" (the timeout's SIGTERM) and tauri_utils' "`APPDIR` or
+  `APPIMAGE` … not detected as an AppImage" (extract-and-run runs it outside `/tmp/.mount_*`, which
+  tauri-utils 2.10.4 lib.rs:302 expects; no FUSE here). Neither comes from the app.
 - `make image` sends only git-tracked files as the build context (`target/` is tens of GB).
 - Parallel agents use separate `CARGO_TARGET_DIR`s under `target/agent-*` so they don't block on
   cargo's build lock. The gate uses the default `target/`.

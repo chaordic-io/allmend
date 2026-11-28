@@ -46,14 +46,14 @@ fn is_under_folded(path: &VaultPath, folder: &VaultPath) -> bool {
 }
 
 /// Whether `path` is inside `folder`.
-fn is_under(path: &VaultPath, folder: &VaultPath) -> bool {
+pub(super) fn is_under(path: &VaultPath, folder: &VaultPath) -> bool {
     path.as_str()
         .strip_prefix(folder.as_str())
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// A note title or folder name as typed: one trimmed line.
-fn one_line(name: &str, what: &str) -> Result<String, ApiError> {
+pub(super) fn one_line(name: &str, what: &str) -> Result<String, ApiError> {
     let name = name.trim();
     if name.contains(['\n', '\r']) {
         return Err(ApiError::invalid(format!("the {what} must be one line")));
@@ -68,7 +68,8 @@ pub(crate) fn note_stem(title: &str) -> String {
 }
 
 impl Session {
-    /// The notes tree's ops (R-3.10.15 to R-3.10.17); `false` for the others.
+    /// The notes tree's ops (R-3.10.15 to R-3.10.17), and its projects (R-3.3.58, R-3.10.22);
+    /// `false` for the others.
     pub(super) fn apply_file_op(
         &mut self,
         op: &Op,
@@ -77,6 +78,7 @@ impl Session {
     ) -> Result<bool, ApiError> {
         match op {
             Op::CreateNote { folder, name } => self.create_note(folder, name, actor, result)?,
+            Op::CreateView { name, query } => self.create_view(name, query, actor, result)?,
             Op::CreateFolder { path } => self.create_folder(path, actor, result)?,
             Op::RenameNote { path, to } => self.rename_note(path, to, actor, result)?,
             Op::MoveNote { path, folder } => self.move_note(path, folder, actor, result)?,
@@ -87,6 +89,16 @@ impl Session {
             }
             Op::DeleteNote { path } => self.delete_note(path, actor, result)?,
             Op::DeleteFolder { path } => self.delete_folder(path, actor, result)?,
+            Op::CreateProject { name, folder } => {
+                self.create_project_named(name, folder, actor, result)?;
+            }
+            Op::MarkProject { folder } => self.mark_project(folder, actor, result)?,
+            Op::UnmarkProject { folder } => self.unmark_project(folder, actor, result)?,
+            Op::SetProjectStatus {
+                folder,
+                status,
+                complete_open,
+            } => self.set_project_status(folder, *status, *complete_open, actor, result)?,
             _ => return Ok(false),
         }
         Ok(true)
@@ -95,9 +107,9 @@ impl Session {
     /// The notes tree (R-3.10.14): every folder holding a note at any depth and every empty
     /// folder (one holding no file at any depth, R-3.10.15), parents before children in path
     /// order, the root (`""`) first, each with its direct subfolders (alphabetical) and its
-    /// direct notes (by title). Without `root`, the views folder and the attachments folder are
-    /// left out (they have their own places); the projects folder is shown, its project folders
-    /// with it, as notes (product owner, 2026-11-27: "Project folders should be first class notes
+    /// direct notes (by file name, as the tree shows them, R-3.6.41). Without `root`, the views folder and the attachments folder are
+    /// left out (they have their own places); project folders are shown like any folder, with
+    /// their notes (product owner, 2026-11-27: "Project folders should be first class notes
     /// in our new notes navigation tab."). With `root`, only that folder and what is under it.
     /// Hidden folders (`.mimirbase/`, any segment starting with `.`) are never listed.
     ///
@@ -167,9 +179,11 @@ impl Session {
         Ok(folders
             .into_iter()
             .map(|(path, (subs, mut notes))| {
+                // By file name without `.md`, as the tree shows them (R-3.6.41), so a name
+                // comes before its longer variants ("Plan" before "Plan 2").
                 notes.sort_by(|a, b| {
-                    fold(&a.title)
-                        .cmp(&fold(&b.title))
+                    fold(a.path.file_stem())
+                        .cmp(&fold(b.path.file_stem()))
                         .then_with(|| a.path.cmp(&b.path))
                 });
                 let mut subs: Vec<String> = subs.into_iter().collect();
@@ -207,6 +221,9 @@ impl Session {
             title
         };
         let stem = note_stem(&title);
+        if let Some(folder) = &folder {
+            self.check_folder_spelling(folder)?;
+        }
         let applied = self.run(
             &|set, _| {
                 let path = free_path(set, folder.as_ref(), &stem)?;
@@ -222,6 +239,23 @@ impl Session {
             result,
         )?;
         result.created = created_path(&applied);
+        Ok(())
+    }
+
+    /// Refuses writing into `folder` where the storage folds case (macOS, Windows) and it, or a
+    /// folder above it, is another spelling of a folder holding files (`work/x` while
+    /// `Work/a.md` exists): what is written would land in `Work/`, so the session, the index
+    /// and history would track a path the disk does not have (R-3.10.16).
+    ///
+    /// # Errors
+    /// `invalid` ([`crate::vault::VaultError::FolderCaseOnly`]); storage errors.
+    pub(super) fn check_folder_spelling(&self, folder: &VaultPath) -> Result<(), ApiError> {
+        let mut at = Some(folder.clone());
+        while let Some(f) = at {
+            let known = self.notes.keys().chain(self.files.paths());
+            self.vault.check_folder_case(&f, known, None)?;
+            at = f.parent();
+        }
         Ok(())
     }
 
@@ -254,8 +288,7 @@ impl Session {
         // Where storage folds case, the folder would land in another spelling of a parent that
         // holds files (`Work/` for `work/x`), so that is refused as a note moved there is.
         if let Some(parent) = folder.parent() {
-            let known = self.notes.keys().chain(self.files.paths());
-            self.vault.check_folder_case(&parent, known, None)?;
+            self.check_folder_spelling(&parent)?;
         }
         self.create_folder_as_spelt(&folder, &empties)?;
         result.created = Some(folder);
@@ -401,9 +434,9 @@ impl Session {
     }
 
     /// Renames a note in its folder to `name` as typed (R-3.6.42): the file name made portable
-    /// as [`note_stem`] makes a new note's, so a `/` or `:` in it never moves or refuses it; then
-    /// its first `# ` heading, when that is its title, becomes `name` ([`ops::retitle_note`]),
-    /// so the tree shows what was typed. If the heading cannot be written, the rename is undone.
+    /// as [`note_stem`] makes a new note's, so a `/` or `:` in it never moves or refuses it. Only
+    /// the file name changes; the note's heading, and so its title, stays as written
+    /// (docs/decisions/2026-11-27-file-names-and-headings-change-independently.md).
     pub(crate) fn rename_note_as(
         &mut self,
         path: &VaultPath,
@@ -413,12 +446,7 @@ impl Session {
     ) -> Result<(), ApiError> {
         let name = one_line(name, "note's name")?;
         let to = in_folder(path.parent().as_ref(), &format!("{}.md", note_stem(&name)))?;
-        let start = result.changes.len();
         self.rename_note(path, &to, actor, result)?;
-        let done = self
-            .run(&|set, _| ops::retitle_note(set, &to, &name), actor, result)
-            .map(|_| ());
-        self.undo_on_error(done, start, actor, result)?;
         result.created = Some(to);
         Ok(())
     }
@@ -533,6 +561,9 @@ impl Session {
             self.notes.remove(from);
             self.stamps.remove(from);
             self.files.remove(from);
+            // The reread below takes in only `to`; the search index lets go of `from` here.
+            #[cfg(not(target_arch = "wasm32"))]
+            self.search_changed(std::slice::from_ref(from));
             vec![to.clone()]
         } else {
             vec![from.clone(), to.clone()]
@@ -892,7 +923,7 @@ fn removed(r: Result<(), crate::vault::FsError>) -> Result<bool, ApiError> {
 }
 
 /// The note an applied op created.
-fn created_path(applied: &super::Applied) -> Option<VaultPath> {
+pub(super) fn created_path(applied: &super::Applied) -> Option<VaultPath> {
     applied.outcome.changes.iter().find_map(|c| match c {
         FileChange::Create { path, .. } => Some(path.clone()),
         FileChange::Edit { .. } => None,

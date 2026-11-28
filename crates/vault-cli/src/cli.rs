@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 
 /// Markdown-native tasks and notes, from the command line.
 #[derive(Debug, Parser)]
-#[command(name = "mimirbase", version, about)]
+#[command(name = "mimirbase", version, about, disable_help_subcommand = true)]
 pub struct Args {
     /// The vault folder. Default: the nearest folder at or above the current one with a `.mimirbase/`.
     #[arg(long, global = true)]
@@ -79,9 +79,13 @@ pub enum Command {
         /// The start date.
         #[arg(long)]
         start: Option<String>,
-        /// The priority, 1 to 4.
+        /// The priority: `high`, `medium` or `low`.
         #[arg(long)]
         p: Option<String>,
+        /// The status: one of the vault's statuses (`In progress`, `Blocked`, `Waiting` by
+        /// default); it reopens a done task. `--unset status` removes the status.
+        #[arg(long)]
+        status: Option<String>,
         /// The project key.
         #[arg(long)]
         project: Option<String>,
@@ -92,7 +96,8 @@ pub enum Command {
         #[arg(long = "unset")]
         unset: Vec<String>,
     },
-    /// Full-text search over notes and tasks.
+    /// Ranked full-text search over notes and tasks, best first: words, `"phrases"`, and query
+    /// terms (`#tag`, `due:`, `is:`, `project:`) that filter.
     Search {
         /// The words to look for.
         #[arg(required = true, num_args = 1..)]
@@ -100,6 +105,15 @@ pub enum Command {
         /// `notes`, `tasks` or `all`.
         #[arg(long, default_value = "all")]
         kind: String,
+        /// The most hits to print.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// The search index of this device (`.mimirbase/local/search/`).
+    Index {
+        /// What to do with the index.
+        #[command(subcommand)]
+        command: IndexCommand,
     },
     /// Check the vault; with `--fix`, write canonical forms.
     Lint {
@@ -212,6 +226,13 @@ pub enum Command {
         #[command(subcommand)]
         command: TokenCommand,
     },
+    // R-3.3.73.
+    /// Print help: `mimirbase help agents` prints the full guide for agents,
+    /// `mimirbase help <command>` a command's options.
+    Help {
+        /// `agents`, or a command (`project new`); none: the list of commands.
+        topic: Vec<String>,
+    },
 }
 
 /// History commands.
@@ -252,8 +273,9 @@ pub enum TokenCommand {
 /// Note commands.
 #[derive(Debug, Subcommand)]
 pub enum NoteCommand {
+    // R-3.3.69.
     /// Create a note titled `<title>`: `<folder>/<title>.md` holding `# <title>`, the file name
-    /// made portable, numbered when taken (R-3.3.69).
+    /// made portable, numbered when taken.
     New {
         /// The note's title.
         title: String,
@@ -266,23 +288,116 @@ pub enum NoteCommand {
 /// Folder commands.
 #[derive(Debug, Subcommand)]
 pub enum FolderCommand {
-    /// Create an empty folder; no file is written (R-3.3.70).
+    // R-3.3.70.
+    /// Create an empty folder; no file is written.
     New {
         /// The folder, e.g. `Areas/Health`.
         path: String,
     },
 }
 
+/// `mimirbase index …`.
+#[derive(Debug, Subcommand)]
+pub enum IndexCommand {
+    /// What the index holds: notes, tasks, size, language, last update.
+    Status,
+    /// Throw the index away and build it again from the notes.
+    Rebuild,
+}
+
 /// Project commands.
 #[derive(Debug, Subcommand)]
 pub enum ProjectCommand {
-    /// Create a project: a folder `<projects folder>/<name>/` with an `index.md` titled with
-    /// the name.
+    // R-3.3.58.
+    /// Create a project: a folder `<folder>/<name>/` with an `index.md` marked `type: project`
+    /// and titled with the name.
     New {
         /// The project's name.
         title: String,
         /// Its key (default: made from the folder's name), written into `index.md`.
         #[arg(long)]
         key: Option<String>,
+        /// The folder to make it in (default: the vault's root).
+        #[arg(long = "in", default_value = "")]
+        folder: String,
     },
+    // R-3.10.22.
+    /// Make a folder a project: writes `type: project` into its `index.md`, creating the
+    /// `index.md` when it is missing.
+    Mark {
+        /// The folder, e.g. `Areas/Health`.
+        folder: String,
+    },
+    // R-3.1.67, R-3.3.58.
+    /// Set a project's status: `active`, `paused`, `done` or `archived`. Done and archived
+    /// projects' open tasks leave the task lists.
+    Status {
+        /// The project: its key, title or folder name, or its folder's path.
+        project: String,
+        /// `active`, `paused`, `done` or `archived`.
+        status: String,
+        /// Complete the project's open tasks first.
+        #[arg(long)]
+        complete_open: bool,
+    },
+    /// Make a project folder a plain folder again: removes `type: project` from its
+    /// `index.md`; the note stays.
+    Unmark {
+        /// The folder, e.g. `Areas/Health`.
+        folder: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // tests: a panic is the failure report
+
+    use std::collections::BTreeSet;
+
+    use clap::CommandFactory;
+
+    use super::*;
+
+    /// Every command a user types, as `mimirbase <name> [<sub>]`: a command with required
+    /// subcommands by each of them, any other by its name.
+    fn command_paths() -> BTreeSet<String> {
+        let args = Args::command();
+        let mut out = BTreeSet::new();
+        for c in args.get_subcommands() {
+            if c.is_subcommand_required_set() {
+                for s in c.get_subcommands() {
+                    out.insert(format!("{} {}", c.get_name(), s.get_name()));
+                }
+            } else {
+                out.insert(c.get_name().to_owned());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn r_3_3_73_the_guide_lists_every_command_and_no_other() {
+        // Claims match the code: the guide's command table is the CLI's commands.
+        let args = Args::command();
+        let mut listed = BTreeSet::new();
+        for row in vault_mcp::GUIDE_CLI
+            .lines()
+            .filter_map(|l| l.strip_prefix("| `mimirbase "))
+        {
+            let mut cmd = &args;
+            let mut path = Vec::new();
+            for word in row.split([' ', '`']) {
+                match cmd.find_subcommand(word) {
+                    Some(sub) => {
+                        path.push(word);
+                        cmd = sub;
+                    }
+                    None => break,
+                }
+            }
+            assert!(!path.is_empty(), "no such command: {row}");
+            listed.insert(path.join(" "));
+        }
+        assert_eq!(listed, command_paths());
+    }
 }

@@ -4,7 +4,8 @@
 import { OffsetMap } from "../../core/spans";
 import type { InlineKind, LinkRef, ParsedNote, Token } from "../../core/types";
 import { fileNameOf, isFileTarget } from "../attachments/files";
-import { diagramSpecs } from "./diagramSpecs";
+import { languageOf } from "./codeHighlight";
+import { diagramSpecs, isMermaid } from "./diagramSpecs";
 
 export type DecoSpec =
   | { readonly type: "line"; readonly from: number; readonly cls: string }
@@ -23,7 +24,14 @@ export type DecoSpec =
   /** An embed of a file that is not a note: shown as the image or a card (R-3.6.36). */
   | { readonly type: "embed"; readonly from: number; readonly to: number; readonly link: LinkRef; readonly alt: string }
   /** A Mermaid block: drawn as the diagram off the cursor's lines (R-3.6.48). */
-  | { readonly type: "diagram"; readonly from: number; readonly to: number; readonly code: string };
+  | { readonly type: "diagram"; readonly from: number; readonly to: number; readonly code: string }
+  /**
+   * A code block that is neither a query nor a diagram: drawn off the cursor's lines as a code
+   * block (R-3.6.53). `language`: the info string's first word; `infoFrom`, for a fenced block,
+   * where its info string starts, counted from `from` (the language picker rewrites from there to
+   * the end of the opening fence's line).
+   */
+  | { readonly type: "codeblock"; readonly from: number; readonly to: number; readonly code: string; readonly language: string | null; readonly infoFrom: number | null };
 
 /** Where each line in `[from, to)` starts (UTF-16 offsets). Reads line breaks only. */
 function lineStarts(text: string, from: number, to: number): number[] {
@@ -61,6 +69,35 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     specs.push({ type: "query", from, to: end, query: block.query });
   }
   specs.push(...diagramSpecs(parsed.code_blocks, text, map));
+  for (const block of parsed.code_blocks) {
+    if (queryStarts.has(block.span.start) || isMermaid(block)) continue;
+    const { from, to } = map.range(block.span);
+    const open = block.fence_spans?.[0];
+    specs.push({
+      type: "codeblock",
+      from,
+      // The block's last line break stays outside, so the widget replaces whole lines.
+      to: text[to - 1] === "\n" ? to - 1 : to,
+      // The core's code, not the span's text: the span holds the container prefixes of the
+      // code's later lines (indentation, `>` markers, a list item's indent).
+      code: block.code.replace(/\n$/, ""),
+      language: languageOf(block.info),
+      infoFrom: open === undefined ? null : map.range(open).to - from,
+    });
+  }
+  // Block quotes (R-3.1.64): each line by how deep it is quoted; its `>` markers hide like other
+  // syntax. Thematic breaks draw as a rule, their text hidden off the cursor's line.
+  const depth = new Map<number, number>();
+  for (const block of parsed.blocks ?? []) {
+    const { from, to } = map.range(block.span);
+    if (block.kind === "rule") {
+      const end = text[to - 1] === "\n" ? to - 1 : to;
+      specs.push({ type: "line", from, cls: "cm-rule" }, { type: "delim", from, to: text[end - 1] === "\r" ? end - 1 : end });
+      continue;
+    }
+    for (const start of lineStarts(text, from, to)) depth.set(start, (depth.get(start) ?? 0) + 1);
+  }
+  for (const [start, n] of depth) specs.push({ type: "line", from: start, cls: `cm-quote cm-quote-${String(Math.min(n, 3))}` });
   // Markers the live preview hides (06: syntax shows only on the line being edited).
   for (const heading of parsed.headings) {
     const { from, to } = map.range(heading.marker_span);
@@ -76,7 +113,8 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
   }
   for (const marker of parsed.quote_markers ?? []) {
     const { from, to } = map.range(marker);
-    specs.push({ type: "mark", from, to, cls: "cm-syntax" });
+    // The space after a `>` goes with it, as after a heading's `#` run.
+    specs.push({ type: "delim", from, to: text[to] === " " ? to + 1 : to });
   }
   for (const item of parsed.list_items) {
     const task = item.task === null ? undefined : parsed.tasks[item.task];
@@ -86,6 +124,9 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
       specs.push({ type: "hide", from: marker.from, to: text[marker.to] === " " ? marker.to + 1 : marker.to });
       const { from, to } = map.range(item.checkbox_span);
       specs.push({ type: "checkbox", from, to, checked: task.status !== "open", task: item.task });
+    } else if (/[0-9]/.test(text[marker.from] ?? "")) {
+      // A numbered item keeps its number (`1.`, `2)`): only a bullet's marker becomes a dot.
+      specs.push({ type: "mark", from: marker.from, to: marker.to, cls: "cm-list-number" });
     } else {
       specs.push({ type: "bullet", from: marker.from, to: marker.to });
     }

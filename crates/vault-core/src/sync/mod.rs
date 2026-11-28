@@ -24,7 +24,8 @@ pub use http::HttpTransport;
 #[cfg(not(target_arch = "wasm32"))]
 pub use runner::{RunnerOptions, SyncRunner};
 pub use state::{
-    BASE_BLOBS_DIR, PendingPush, STATE_PATH, SYNC_DIR, StateError, SyncState, base_blob_path,
+    BASE_BLOBS_DIR, MemberRole, PendingPush, STATE_PATH, SYNC_DIR, StateError, SyncState,
+    base_blob_path,
 };
 pub use transport::{
     ChangesPage, EventStream, MemoryServer, MemoryTransport, PushOutcome, ServerEvent,

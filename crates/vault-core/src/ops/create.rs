@@ -173,13 +173,8 @@ pub(crate) fn insertion_point(set: &NoteSet<'_>, target: &Target) -> Result<Inse
             let heading = section
                 .clone()
                 .or_else(|| set.get(&p.note).and_then(|n| n.note().tasks_heading));
-            let mut at = in_note(&p.note, heading.as_deref())?;
-            if at.create {
-                // A project folder without its `index.md` yet: the note is created with the
-                // project's title as its heading (R-3.1.43).
-                at.prefix = format!("# {}\n{}", p.title, at.prefix);
-            }
-            Ok(at)
+            // A project always has its `index.md`: it is what marks the folder (R-3.1.36).
+            in_note(&p.note, heading.as_deref())
         }
         Target::Under { parent } => under_task(set, parent),
         Target::Before { task } => before_task(set, task),

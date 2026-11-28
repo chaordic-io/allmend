@@ -10,7 +10,7 @@ use crate::vault::ContentHash;
 
 /// The cache layout version. Bump it whenever the per-file records or what they are extracted from
 /// changes.
-pub const CACHE_VERSION: u32 = 5;
+pub const CACHE_VERSION: u32 = 6;
 
 /// Why a cache was not loaded. Every case means: rebuild from the files.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -92,7 +92,6 @@ impl Index {
                 return Err(CacheError::Corrupt);
             }
             index.derived.add(&entry);
-            index.count_project_note(&entry.path, true);
             index.files.insert(entry.path.clone(), entry);
         }
         index.refresh_projects();

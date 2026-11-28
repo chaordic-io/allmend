@@ -1,21 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useCore } from "../core/CoreProvider";
 import { toCoreError, type CoreError } from "../core/errors";
-import type { VaultScope, VaultSummary } from "../core/types";
+import type { NewVault, VaultScope, VaultSummary } from "../core/types";
 import { BROWSER_VAULT } from "../core/webStorage";
 import { usePlatform } from "../platform/PlatformProvider";
 import type { AppState } from "./AppState";
 import { useReportError } from "./CoreErrorMessage";
+import type { MessageKey } from "../i18n/messages";
 import { useT } from "../i18n/useT";
 import { useToast } from "./Toast";
 
 const ALL_VAULTS: VaultScope = { kind: "all" };
 
+/**
+ * The catalogue's default status names, in order, that a vault this app creates gets in the
+ * user's language (R-3.1.65; docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md).
+ */
+export const NEW_VAULT_STATUSES: readonly MessageKey[] = ["status.default.inProgress", "status.default.blocked", "status.default.waiting"];
+
 /** The shared app state: mounted vaults, and a revision bumped by every change. */
 export function useVaultState(): AppState {
   const core = useCore();
   const platform = usePlatform();
-  const [vaults, setVaults] = useState<readonly VaultSummary[] | null>(null);
+  const [vaults, setVaultList] = useState<readonly VaultSummary[] | null>(null);
   const [unavailable, setUnavailable] = useState<readonly string[]>([]);
   const [vaultError, setError] = useState<CoreError | null>(null);
   const [revision, setRevision] = useState(0);
@@ -29,6 +36,13 @@ export function useVaultState(): AppState {
     mounted.current = (vaults?.length ?? 0) > 0;
   }, [vaults]);
   const bump = useCallback(() => {
+    setRevision((n) => n + 1);
+  }, []);
+  // A vault mounted or closed changes what every list over the mounted vaults holds: the
+  // revision moves with it, in the same render, so a list loaded before (the sidebar's Projects,
+  // shown before the first vault opens) is loaded again, and one mounted with it loads once.
+  const setVaults = useCallback((update: SetStateAction<readonly VaultSummary[] | null>) => {
+    setVaultList(update);
     setRevision((n) => n + 1);
   }, []);
 
@@ -56,7 +70,7 @@ export function useVaultState(): AppState {
     return () => {
       current = false;
     };
-  }, [core]);
+  }, [core, setVaults]);
 
   useEffect(
     () =>
@@ -67,12 +81,15 @@ export function useVaultState(): AppState {
     [core, bump],
   );
 
+  // A folder that is not a vault yet becomes one with the statuses in the user's language; from
+  // then on they are file data, never translated on screen (R-3.1.65).
+  const created = useMemo((): NewVault => ({ statuses: NEW_VAULT_STATUSES.map((key) => t(key)) }), [t]);
   const openWith = useCallback(
     async (folder: () => Promise<string | null>) => {
       try {
         const key = await folder();
         if (key === null) return;
-        const vault = await core.openVault(key);
+        const vault = await core.openVault(key, created);
         setError(null);
         setVaults((list) => [...(list ?? []).filter((v) => v.id !== vault.id), vault]);
         // An unavailable remembered folder that opened this way is no longer unavailable in the
@@ -86,7 +103,7 @@ export function useVaultState(): AppState {
         if (mounted.current) report(error);
       }
     },
-    [core, report],
+    [core, report, created, setVaults],
   );
   const openFolder = useCallback(() => openWith(() => platform.pickFolder()), [openWith, platform]);
   const openBrowserVault = useCallback(() => openWith(() => Promise.resolve(BROWSER_VAULT)), [openWith]);
@@ -100,7 +117,7 @@ export function useVaultState(): AppState {
         setError(toCoreError(raw));
       }
     },
-    [core],
+    [core, setVaults],
   );
 
   const retryVault = useCallback(
@@ -117,7 +134,7 @@ export function useVaultState(): AppState {
         else setError(error);
       }
     },
-    [core, t, toast],
+    [core, t, toast, setVaults],
   );
   const forgetVault = useCallback(
     async (folder: string) => {

@@ -11,6 +11,8 @@ export interface MenuItem {
   /** Shown as chosen (a priority picker's current value). */
   readonly checked?: boolean;
   readonly danger?: boolean;
+  /** A line that says why nothing can be done here (R-3.6.61): it can be read and reached, not chosen. */
+  readonly disabled?: boolean;
 }
 
 const ITEMS = '[role="menuitem"], [role="menuitemradio"]';
@@ -78,9 +80,11 @@ export function MenuList({
             type="button"
             role={hasChecks ? "menuitemradio" : "menuitem"}
             {...(hasChecks ? { "aria-checked": item.checked === true } : {})}
+            {...(item.disabled === true ? { "aria-disabled": true } : {})}
             className={`${itemClassName}${item.danger === true ? ` ${itemClassName}--danger` : ""}`}
             onClick={(event) => {
               event.stopPropagation();
+              if (item.disabled === true) return;
               close.current(false);
               item.onSelect();
             }}

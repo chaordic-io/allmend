@@ -4,11 +4,41 @@ import { MenuList, type MenuItem } from "../Menu";
 export type { MenuItem } from "../Menu";
 
 /**
- * A button that opens a short menu (a task row's priority picker and "…" menu, 06 "Task views"),
- * the app's one popup menu (../Menu.tsx). Its keys never reach the task list around it.
+ * A button that opens a short menu (a task row's priority, status and "…" menus, 06 "Task views"),
+ * the app's one popup menu (../Menu.tsx). Its keys never reach the task list around it. It opens
+ * on its own, or as its owner says (`open`): the status menu a list's `s` opens (R-3.6.57).
  */
-export function RowMenu({ label, items, children, className = "" }: { readonly label: string; readonly items: readonly MenuItem[]; readonly children: ReactNode; readonly className?: string }) {
-  const [open, setOpen] = useState(false);
+export function RowMenu({
+  label,
+  items,
+  children,
+  className = "",
+  buttonClassName = "icon-button",
+  tabbable = false,
+  open: controlled,
+  onOpenChange,
+  title,
+}: {
+  readonly label: string;
+  readonly items: readonly MenuItem[];
+  readonly children: ReactNode;
+  readonly className?: string;
+  /** The button's look: an icon button, or a text one (capture's status button). */
+  readonly buttonClassName?: string;
+  /** A tab stop of its own (a note's or a list's "…"), not one of a row's actions, which the row's keys reach. */
+  readonly tabbable?: boolean;
+  /** Open or closed as the owner says; it is told of every change through `onOpenChange`. */
+  readonly open?: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
+  /** The button's tooltip. */
+  readonly title?: string;
+}) {
+  const [own, setOwn] = useState(false);
+  const open = controlled ?? own;
+  const setOpen = (next: boolean) => {
+    setOwn(next);
+    onOpenChange?.(next);
+  };
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -26,14 +56,15 @@ export function RowMenu({ label, items, children, className = "" }: { readonly l
       <button
         ref={button}
         type="button"
-        tabIndex={-1}
-        className="icon-button row-menu__button"
+        tabIndex={tabbable ? 0 : -1}
+        className={`${buttonClassName} row-menu__button`}
         aria-label={label}
+        title={title}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => {
-          setOpen((o) => !o);
+          setOpen(!open);
         }}
       >
         {children}
@@ -47,8 +78,10 @@ export function RowMenu({ label, items, children, className = "" }: { readonly l
           className="row-menu__list"
           itemClassName="row-menu__item"
           onClose={(refocus) => {
-            setOpen(false);
+            // The button first, then the owner is told: an owner that moves the focus on (the
+            // task list, back to its rows) has the last word (R-3.6.57).
             if (refocus) button.current?.focus();
+            setOpen(false);
           }}
         />
       )}

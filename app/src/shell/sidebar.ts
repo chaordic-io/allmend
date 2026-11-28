@@ -31,7 +31,7 @@ export const SIDEBAR_TAB_KEY = "sidebar-tab";
 
 /**
  * The tab a route shows: a note (or the Notes place) the Notes tab, a task place the Tasks tab;
- * Changes, conflicts and Settings keep whichever is shown.
+ * Changes, conflicts, Settings and Search keep whichever is shown.
  */
 export function tabOfRoute(route: Route): SidebarTab | null {
   switch (route.section) {
@@ -46,6 +46,7 @@ export function tabOfRoute(route: Route): SidebarTab | null {
     case "changes":
     case "conflicts":
     case "settings":
+    case "search":
       return null;
   }
 }

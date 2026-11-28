@@ -3,12 +3,13 @@
 // the code inside is tokenised for highlighting (mermaidTokens.ts reads Mermaid, never markdown).
 import type { OffsetMap } from "../../core/spans";
 import type { CodeBlock } from "../../core/types";
+import { firstWord } from "./codeHighlight";
 import { mermaidTokens } from "./mermaidTokens";
 import type { DecoSpec } from "./specs";
 
 /** Whether the core's info string names a Mermaid block (its first word, as for `query`). */
 export function isMermaid(block: CodeBlock): boolean {
-  return block.fenced && block.info?.trim().split(/\s+/)[0] === "mermaid";
+  return block.fenced && firstWord(block.info) === "mermaid";
 }
 
 /** Each Mermaid block as a diagram, and its code's highlighting for when it is edited. */
@@ -18,10 +19,11 @@ export function diagramSpecs(blocks: readonly CodeBlock[], text: string, map: Of
     if (!isMermaid(block)) continue;
     const { from, to } = map.range(block.span);
     const content = map.range(block.content_span);
-    const code = text.slice(content.from, content.to);
+    // The diagram reads the core's code, without its lines' container prefixes; the highlighting
+    // marks the text as it is in the editor.
     // The block's last line break stays outside, so the widget replaces whole lines.
-    specs.push({ type: "diagram", from, to: text[to - 1] === "\n" ? to - 1 : to, code });
-    for (const token of mermaidTokens(code)) {
+    specs.push({ type: "diagram", from, to: text[to - 1] === "\n" ? to - 1 : to, code: block.code });
+    for (const token of mermaidTokens(text.slice(content.from, content.to))) {
       specs.push({ type: "mark", from: content.from + token.from, to: content.from + token.to, cls: `cm-mermaid-${token.kind}` });
     }
   }

@@ -126,6 +126,19 @@ describe("R-3.6.48: Mermaid diagrams", () => {
     expect(fake.renders).toHaveLength(2);
   });
 
+  it("R-3.6.52: a print's diagram is drawn light whatever the app's theme", async () => {
+    const fake = fakeMermaid();
+    setMermaidLoader(() => Promise.resolve(fake.mermaid));
+    document.documentElement.dataset["theme"] = "dark";
+    const container = document.createElement("div");
+    const cleanup = mountDiagram(container, "graph TD\nA-->B", labels, "light");
+    await settle();
+    document.documentElement.dataset["theme"] = "light";
+    await settle();
+    expect(fake.renders.map((r) => r.theme)).toEqual(["default"]);
+    cleanup();
+  });
+
   it("draws in strict mode with SVG labels only, and a diagram can't unlock either", () => {
     const config = mermaidConfig("dark");
     expect(config).toMatchObject({ securityLevel: "strict", htmlLabels: false, flowchart: { htmlLabels: false }, startOnLoad: false, theme: "dark", darkMode: true });

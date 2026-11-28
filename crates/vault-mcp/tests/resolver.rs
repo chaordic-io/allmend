@@ -377,3 +377,57 @@ async fn r_3_3_48_resources_open_only_the_vaults_they_use() {
     assert_eq!((count(0), count(1)), (2, 1), "each vault once");
     c.cancel().await.unwrap();
 }
+
+/// A resolver whose full caller fails as if re-reading the vault did, and whose listing caller
+/// answers as `listing` says.
+struct ListingOnly {
+    listing: Result<(), &'static str>,
+}
+
+impl Resolver for ListingOnly {
+    fn caller(&self, _ctx: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
+        Err(ToolError::new("vault_error", "the vault was re-read"))
+    }
+
+    fn listing_caller(&self, _ctx: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
+        self.listing
+            .map(|()| Caller {
+                actor: Actor::User("alice".into()),
+                vaults: Vec::new(),
+            })
+            .map_err(|code| ToolError::new(code, "no access"))
+    }
+}
+
+// R-3.3.73: reading the guide resolves only the listing caller, so stdio does not re-read the
+// vault for a constant text; a caller the listing refuses is still refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_73_reading_the_guide_does_not_re_read_the_vault() {
+    let c = common::connect_to(
+        McpServer::with_resolver(Arc::new(ListingOnly { listing: Ok(()) })),
+        "ignored",
+    )
+    .await;
+    let r = c
+        .read_resource(ReadResourceRequestParams::new(vault_mcp::GUIDE_URI))
+        .await
+        .unwrap();
+    let rmcp::model::ResourceContents::TextResourceContents { text, .. } = &r.contents[0] else {
+        panic!("not text: {r:?}");
+    };
+    assert_eq!(*text, vault_mcp::full_guide());
+    c.cancel().await.unwrap();
+    let c = common::connect_to(
+        McpServer::with_resolver(Arc::new(ListingOnly {
+            listing: Err("unauthorized"),
+        })),
+        "ignored",
+    )
+    .await;
+    assert!(
+        c.read_resource(ReadResourceRequestParams::new(vault_mcp::GUIDE_URI))
+            .await
+            .is_err()
+    );
+    c.cancel().await.unwrap();
+}

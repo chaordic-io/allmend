@@ -37,6 +37,7 @@ pub mod paths;
 pub mod project;
 pub mod query;
 pub mod recurrence;
+pub(crate) mod search;
 pub mod session;
 pub mod sync;
 pub mod vault;

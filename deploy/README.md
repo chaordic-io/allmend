@@ -79,6 +79,9 @@ documented in `crates/mimirbased/src/config.rs`, and unknown keys are refused.
   versioning plus cross-region replication is the usual choice.
 - History is kept in the store: every change for 30 days, then daily snapshots
   (`[gc] retention_days`).
+- A deleted vault is kept, restorable by its account owner (`POST /vaults/{id}/restore`), for 30
+  days; then GC purges its data from the store and its record from the account database
+  (`[gc] deleted_vault_days`). Backups taken before the purge still hold it.
 
 ## Upgrading
 

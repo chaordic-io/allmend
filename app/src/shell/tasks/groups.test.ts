@@ -66,3 +66,29 @@ describe("R-3.6.30: group headings", () => {
     );
   });
 });
+
+describe("R-3.6.57: a list grouped by status (R-3.2.25)", () => {
+  const row = (extra: Parameters<typeof task>[1]) => task("x", { group: "status", ...extra });
+
+  // "No status", not "To do": docs/decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md.
+  it("R-3.6.57: heads No status, each status as the core shows it, Done and Cancelled", () => {
+    expect(groupHeading(row({}), today)).toEqual({ kind: "noStatus" });
+    expect(groupHeading(row({ status_name: "Blocked" }), today)).toEqual({ kind: "status", name: "Blocked" });
+    expect(groupHeading(row({ status: "done", done: today }), today)).toEqual({ kind: "done" });
+    expect(groupHeading(row({ status: "cancelled", cancelled: today }), today)).toEqual({ kind: "cancelled" });
+  });
+
+  it("R-3.6.57: starts a group where the status changes, in the core's order, one name in any case", () => {
+    const rows = [row({}), row({}), row({ status_name: "In progress" }), row({ status_name: "in progress" }), row({ status_name: "Blocked" }), row({ status: "done" }), row({ status: "cancelled" })];
+    expect(headingsFor(rows, today)).toEqual([
+      { kind: "noStatus" },
+      null,
+      { kind: "status", name: "In progress" },
+      null,
+      { kind: "status", name: "Blocked" },
+      { kind: "done" },
+      { kind: "cancelled" },
+    ]);
+    expect(sameGroup({ kind: "status", name: "Waiting" }, { kind: "status", name: "Blocked" })).toBe(false);
+  });
+});

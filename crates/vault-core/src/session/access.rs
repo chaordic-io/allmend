@@ -125,7 +125,7 @@ impl Session {
         op: &OpFn<'_>,
     ) -> Result<OpOutcome, SessionError> {
         let config = self.vault.config();
-        let set = NoteSet::configured(notes, config.inbox.clone(), &config.projects);
+        let set = NoteSet::from_refs(notes, config.inbox.clone());
         let mut id_gen = self.vault.id_gen();
         // Lines the operation adds take each note's line ending (R-3.1.4).
         Ok(crate::ops::adopt_line_endings(

@@ -21,7 +21,7 @@ pub use line_endings::{dominant_ending, keep_line_endings, with_ending};
 pub use lines::Line;
 pub use task_line::{
     TaskLine, add_token_in_line, is_valid_key, parse_task_line, remove_token_in_line,
-    render_task_line, set_status_in_line, set_token_in_line,
+    render_task_line, set_status_in_line, set_token_in_line, token_value_writable,
 };
 
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag as MdTag, TagEnd};
@@ -90,8 +90,13 @@ pub struct CodeBlock {
     pub last_line: u32,
     /// The whole block, line-aligned, last terminator included.
     pub span: Span,
-    /// The code inside the block.
+    /// The code inside the block, from its first line to its last.
     pub content_span: Span,
+    /// The code itself, as the markdown parser reads it: without the indentation, `>` markers or list
+    /// indentation that the block's lines carry after the first (R-3.6.53), and with its line
+    /// breaks as `\n`. For a top-level fenced block with `\n` line breaks it is the text of
+    /// `content_span`.
+    pub code: String,
     /// The fence runs (```` ``` ```` or `~~~`, R-3.1.58): the opening one, then the closing
     /// one if the block is closed. Empty for an indented block (and left out of the JSON).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -109,6 +114,29 @@ pub struct QueryBlock {
     pub span: Span,
     /// The query text's bytes.
     pub content_span: Span,
+}
+
+/// What a [`Block`] is (R-3.1.64).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockKind {
+    /// A block quote (`>`), lazy continuation lines included; a quote inside one is its own.
+    Quote,
+    /// A thematic break (`---`, `***`, `___`).
+    Rule,
+}
+
+/// A block quote or a thematic break, for editors (R-3.1.64).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Block {
+    /// What the block is.
+    pub kind: BlockKind,
+    /// 1-based first line.
+    pub line: u32,
+    /// 1-based last line.
+    pub last_line: u32,
+    /// The whole block, line-aligned, last terminator included.
+    pub span: Span,
 }
 
 /// A list item, task or not (R-3.1.19).
@@ -190,6 +218,10 @@ pub struct ParsedNote {
     /// Every blockquote `>` marker, in order (R-3.1.58); left out of the JSON when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quote_markers: Vec<Span>,
+    /// Every block quote and thematic break, in order of their start (R-3.1.64); left out of
+    /// the JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<Block>,
     /// Every inline style in the body, in order of their start (R-3.1.63); left out of the
     /// JSON when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -229,7 +261,21 @@ struct Walk {
     links: Vec<Link>,
     regions: Vec<Span>,
     quote_markers: Vec<Span>,
+    blocks: Vec<Block>,
     styles: Vec<InlineStyle>,
+}
+
+impl Walk {
+    /// Records a block quote or thematic break over `r`, line-aligned.
+    fn add_block(&mut self, lines: &Lines, kind: BlockKind, r: Span) {
+        let (first, last, span) = line_aligned(lines, r);
+        self.blocks.push(Block {
+            kind,
+            line: line_no(first),
+            last_line: line_no(last),
+            span,
+        });
+    }
 }
 
 impl Walk {
@@ -472,7 +518,7 @@ fn list_marker(source: &str, at: usize, end: usize) -> Span {
 }
 
 /// The length of a leading UTF-8 byte order mark: 3, or 0 without one (R-3.1.4).
-fn bom_len(source: &str) -> usize {
+pub(crate) fn bom_len(source: &str) -> usize {
     if source.starts_with(lines::BOM) {
         lines::BOM.len()
     } else {
@@ -480,14 +526,24 @@ fn bom_len(source: &str) -> usize {
     }
 }
 
-/// Walks the body (after any frontmatter) with pulldown-cmark (R-3.1.8 to R-3.1.10).
+/// A code block being walked: what its start said, and its code so far.
+struct OpenCode {
+    fenced: bool,
+    info: Option<String>,
+    range: Span,
+    /// From the first code text's start to the last one's end.
+    content: Option<Span>,
+    /// The code text, as the parser emits it.
+    text: String,
+}
+
 #[allow(clippy::too_many_lines)] // One match over every event kind reads best in one place.
 fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
     let mut w = Walk::default();
     let mut item_stack: Vec<usize> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
     let mut heading: Option<(u8, Span, String)> = None;
-    let mut code: Option<(bool, Option<String>, Span, Option<Span>)> = None;
+    let mut code: Option<OpenCode> = None;
     let mut open_links: Vec<OpenLink> = Vec::new();
     // Open strikethroughs: their range and tilde count.
     let mut strikes: Vec<(Span, usize)> = Vec::new();
@@ -537,10 +593,23 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
                     }
                     CodeBlockKind::Indented => (false, None),
                 };
-                code = Some((fenced, info, r, None));
+                code = Some(OpenCode {
+                    fenced,
+                    info,
+                    range: r,
+                    content: None,
+                    text: String::new(),
+                });
             }
             Event::End(TagEnd::CodeBlock) => {
-                if let Some((fenced, info, cr, content)) = code.take() {
+                if let Some(OpenCode {
+                    fenced,
+                    info,
+                    range: cr,
+                    content,
+                    text,
+                }) = code.take()
+                {
                     let (first, last, span) = line_aligned(lines, cr);
                     let content_span = content.unwrap_or_else(|| {
                         let after_fence = if fenced {
@@ -562,6 +631,7 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
                         last_line: line_no(last),
                         span,
                         content_span,
+                        code: text,
                         fence_spans,
                     });
                 }
@@ -641,7 +711,9 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
             }
             Event::Start(MdTag::BlockQuote(_)) => {
                 quote_markers(source, lines, r, &mut w.quote_markers);
+                w.add_block(lines, BlockKind::Quote, r);
             }
+            Event::Rule => w.add_block(lines, BlockKind::Rule, r),
             Event::Start(MdTag::Link {
                 link_type,
                 dest_url,
@@ -674,11 +746,12 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
                 }
             }
             Event::Text(text) => {
-                if let Some((_, _, _, content)) = &mut code {
-                    *content = Some(match content {
+                if let Some(open) = &mut code {
+                    open.content = Some(match open.content {
                         Some(c) => Span::new(c.start, r.end),
                         None => r,
                     });
+                    open.text.push_str(&text);
                     continue;
                 }
                 if let Some((_, _, h)) = &mut heading {
@@ -790,7 +863,7 @@ impl ParsedNote {
                     && c.info.as_deref().and_then(|i| i.split_whitespace().next()) == Some("query")
             })
             .map(|c| QueryBlock {
-                query: source[c.content_span.range()].to_owned(),
+                query: c.code.clone(),
                 line: c.line,
                 span: c.span,
                 content_span: c.content_span,
@@ -815,6 +888,7 @@ impl ParsedNote {
             links: body_links,
             tags,
             quote_markers,
+            blocks: w.blocks,
             inline_styles,
             source,
             lines,

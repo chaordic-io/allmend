@@ -17,7 +17,11 @@ describe("R-3.6.19: tokens as chips", () => {
     // bare space before, which no locale's Intl writes).
     expect(chipLabel(token("due", "2026-11-28T15:00"), intl, t)).toBe("Due Sat, Nov 28, 3:00 PM");
     expect(chipLabel(token("start", "someday"), intl, t)).toBe("Starts someday");
-    expect(chipLabel(token("p", "1"), intl, t)).toBe("Priority 1");
+    // R-3.6.59 (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md):
+    // the level by name; a number of earlier drafts is no level and shows as written.
+    expect(chipLabel(token("p", "high"), intl, t)).toBe("Priority: High");
+    expect(chipLabel(token("p", "low"), intl, t)).toBe("Priority: Low");
+    expect(chipLabel(token("p", "1"), intl, t)).toBe("Priority: 1");
     expect(chipLabel(token("every", "friday"), intl, t)).toBe("↻ friday");
     expect(chipLabel(token("assign", "sam"), intl, t)).toBe("@sam");
     expect(chipLabel(token("project", "website"), intl, t)).toBe("▸ website");

@@ -384,6 +384,8 @@
       "include": [
         "crates/vault-core/src/query/**",
         "crates/vault-core/src/index/**",
+        "crates/vault-core/src/search/**",
+        "crates/vault-core/proptest-regressions/search/**",
         "crates/vault-core/proptest-regressions/query/**",
         "crates/vault-core/proptest-regressions/index/**"
       ],

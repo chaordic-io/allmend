@@ -27,7 +27,6 @@ pub struct TaskRef {
 pub struct NoteSet<'a> {
     notes: Vec<&'a ParsedNote>,
     inbox: VaultPath,
-    projects_dir: VaultPath,
     projects: Projects,
     project_issues: Vec<ProjectIssue>,
     taken: HashSet<String>,
@@ -114,29 +113,15 @@ impl<'a> NoteSet<'a> {
     /// session's map) builds a set without copying them.
     #[must_use]
     pub fn from_refs(notes: impl IntoIterator<Item = &'a ParsedNote>, inbox: VaultPath) -> Self {
-        let projects =
-            VaultPath::new(crate::vault::DEFAULT_PROJECTS).unwrap_or_else(|_| unreachable!());
-        Self::configured(notes, inbox, &projects)
-    }
-
-    /// [`NoteSet::from_refs`] with the vault's projects folder (`projects` in config.toml,
-    /// R-3.1.36).
-    #[must_use]
-    pub fn configured(
-        notes: impl IntoIterator<Item = &'a ParsedNote>,
-        inbox: VaultPath,
-        projects_dir: &VaultPath,
-    ) -> Self {
         let mut list: Vec<&ParsedNote> = notes.into_iter().collect();
         list.sort_by(|a, b| a.path.cmp(&b.path));
         list.dedup_by(|a, b| a.path == b.path);
         let models: Vec<Note> = list.iter().map(|n| n.note()).collect();
-        let (projects, project_issues) = Projects::resolve(&models, projects_dir);
+        let (projects, project_issues) = Projects::resolve(&models);
         let taken = crate::ids::taken_ids(list.iter().copied());
         Self {
             notes: list,
             inbox,
-            projects_dir: projects_dir.clone(),
             projects,
             project_issues,
             taken,
@@ -154,12 +139,6 @@ impl<'a> NoteSet<'a> {
     #[must_use]
     pub fn inbox(&self) -> &VaultPath {
         &self.inbox
-    }
-
-    /// The projects folder (R-3.1.36).
-    #[must_use]
-    pub fn projects_dir(&self) -> &VaultPath {
-        &self.projects_dir
     }
 
     /// A note inside `folder` at any depth, ignoring letter case (R-3.1.3), if any: whether the

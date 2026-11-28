@@ -5,8 +5,8 @@
 export const SECTIONS = ["inbox", "today", "upcoming", "views", "projects", "notes", "changes"] as const;
 export type Section = (typeof SECTIONS)[number];
 
-/** Pages reached from elsewhere: the conflicts list (from the indicator) and settings. */
-export const PAGES = ["conflicts", "settings"] as const;
+/** Pages reached from elsewhere: the conflicts list (from the indicator), settings and search (R-3.6.55). */
+export const PAGES = ["conflicts", "settings", "search"] as const;
 export type Page = (typeof PAGES)[number];
 
 /**
@@ -15,7 +15,9 @@ export type Page = (typeof PAGES)[number];
  * it, the route means the vault new things go to (the first open one).
  */
 export type Route =
-  | { readonly section: "inbox" | "today" | "upcoming" | "changes" | Page }
+  | { readonly section: "inbox" | "today" | "upcoming" | "changes" | "conflicts" | "settings" }
+  /** The search page with what is typed in its field (R-3.6.55), so going back finds it again. */
+  | { readonly section: "search"; readonly q?: string }
   | { readonly section: "views"; readonly path?: string; readonly vault?: string }
   /** A note, optionally scrolled to a 1-based line (task `o`, 06). */
   | { readonly section: "notes"; readonly path?: string; readonly line?: number; readonly vault?: string }
@@ -85,6 +87,16 @@ export function parseHash(hash: string): Route | null {
     case "conflicts":
     case "settings":
       return rest.length === 0 && params.size === 0 ? { section: head } : null;
+    case "search": {
+      const q = params.get("q");
+      if (rest.length !== 0 || vault !== undefined || params.size !== (q === undefined ? 0 : 1)) return null;
+      if (q === undefined) return { section: head };
+      try {
+        return { section: head, q: decodeURIComponent(q.replace(/\+/g, "%20")) };
+      } catch {
+        return null;
+      }
+    }
     case "views":
       if (others > 0) return null;
       if (rest.length === 0) return vault === undefined ? { section: head } : null;
@@ -125,6 +137,8 @@ export function formatHash(route: Route): string {
         ["line", route.line === undefined ? undefined : String(route.line)],
         ["vault", route.vault],
       ])}`;
+    case "search":
+      return route.q === undefined ? base : `${base}${queryOf([["q", route.q]])}`;
     case "projects":
       if (route.key === undefined) return base;
       return `${base}/${encodeURIComponent(route.key)}${queryOf([

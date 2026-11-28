@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use serde_json::Value;
+use vault_core::query::{StatusSpec, Term};
 
 fn s(v: &Value) -> &str {
     v.as_str().unwrap_or("")
@@ -60,8 +61,15 @@ pub fn tasks(v: &Value) -> String {
             }
             (None, None) => {}
         }
-        if let Some(p) = t["priority"].as_u64() {
-            let _ = write!(out, "  p{p}");
+        // As the query terms that find them (R-3.3.57).
+        if let Some(p) = t["priority"].as_str() {
+            let _ = write!(out, "  p:{p}");
+        }
+        if let Some(status) = t["status_name"].as_str() {
+            // vault-core's printer quotes what the parser would read otherwise (`none`, spaces,
+            // quotes, parentheses).
+            let term = Term::StatusName(StatusSpec::Named(status.to_owned()));
+            let _ = write!(out, "  {term}");
         }
         let _ = writeln!(out, "  ({}:{})", s(&t["path"]), t["line"]);
     }
@@ -135,10 +143,40 @@ pub fn task(v: &Value) -> String {
 pub fn hits(v: &Value) -> String {
     let mut out = String::new();
     for h in v["hits"].as_array().into_iter().flatten() {
-        let kind = if h["task"].is_null() { "note" } else { "task" };
-        let _ = writeln!(out, "{kind:<4} {}  ({})", s(&h["title"]), s(&h["path"]));
+        let _ = writeln!(
+            out,
+            "{:<4} {}  ({}:{})",
+            s(&h["kind"]),
+            s(&h["title"]),
+            s(&h["path"]),
+            h["line"]
+        );
+        let snippet = s(&h["snippet"]);
+        if !snippet.is_empty() {
+            let _ = writeln!(out, "     {snippet}");
+        }
+    }
+    let shown = v["hits"].as_array().map_or(0, Vec::len) as u64;
+    let total = v["total"].as_u64().unwrap_or(0);
+    if total > shown {
+        let _ = writeln!(out, "{shown} of {total} hits");
+    } else if total == 0 {
+        let _ = writeln!(out, "no hits");
     }
     out
+}
+
+/// `index status`, `index rebuild` (R-3.3.76).
+pub fn index_status(v: &Value) -> String {
+    format!(
+        "{} notes, {} tasks, {} bytes, {} ({}), updated {}\n",
+        v["notes"],
+        v["tasks"],
+        v["bytes"],
+        s(&v["storage"]),
+        s(&v["language"]),
+        v["updated"].as_str().unwrap_or("never")
+    )
 }
 
 /// `lint`.

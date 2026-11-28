@@ -28,7 +28,7 @@ fn config() -> IndexConfig {
     IndexConfig {
         vault: "Personal".into(),
         views_dir: "views".into(),
-        projects_dir: "projects".into(),
+        statuses: crate::vault::default_statuses(),
     }
 }
 
@@ -58,9 +58,9 @@ fn tid(s: &str) -> TaskId {
 // ---------------------------------------------------------------------------------------------
 // A small vault used by several tests
 
-const WEB_INDEX: &str = "---\ntype: project\nkey: web\ntitle: Website relaunch\n---\n# Website relaunch\n\n## Tasks\n- [ ] Pick a CMS @p(2) @id(t-cms1)\n";
+const WEB_INDEX: &str = "---\ntype: project\nkey: web\ntitle: Website relaunch\n---\n# Website relaunch\n\n## Tasks\n- [ ] Pick a CMS @p(medium) @id(t-cms1)\n";
 const WEB_SPEC: &str = "# Spec\n\n- [ ] Write spec #writing @due(2026-11-28) @est(2h)\n  Budget is tight, see [[Landing page]].\n  - [ ] Review @assign(sam)\n";
-const SUB_INDEX: &str = "---\ntype: project\ntitle: Landing page\n---\n# Landing page\n\n- [ ] Hero image @due(2026-11-24) @p(1)\n";
+const SUB_INDEX: &str = "---\ntype: project\ntitle: Landing page\n---\n# Landing page\n\n- [ ] Hero image @due(2026-11-24) @p(high)\n";
 const SOLO: &str =
     "---\ntype: project\nkey: solo\n---\n# Solo\n\n- [ ] Solo task @start(2026-12-10)\n";
 const DAILY: &str = "# Daily\n\n- [ ] Call Bob #work/client @due(2026-11-25)\n- [ ] Plan web @project(web) [[@t-cms1]]\n- [ ] Lost @project(nope)\n- [x] Done thing @done(2026-11-24)\n- [ ] Later @start(2026-12-01)\n\nSee [the spec](../projects/web/Spec.md) and [[Spec#Goals]] and [[#Top]].\n";
@@ -180,7 +180,7 @@ fn tasks_expose_their_fields_to_queries() {
     assert!(spec.links().any(|l| l == "projects/web/landing/index"));
     let cms = ix.task_by_id(&tid("t-cms1")).unwrap();
     assert_eq!(cms.heading_path(), ["Website relaunch", "Tasks"]);
-    assert_eq!(cms.priority(), Some(2));
+    assert_eq!(cms.priority(), Some(crate::model::Priority::Medium));
     assert_eq!(cms.id(), Some(&tid("t-cms1")));
     assert_eq!(cms.status(), TaskStatus::Open);
     assert!(ix.task_by_id(&tid("t-none")).is_none());
@@ -532,25 +532,44 @@ fn query_sorts_and_groups_by_completion() {
 fn index_note_in_any_letter_case_is_a_project() {
     // R-3.1.3, R-3.1.36
     let home = "---\ntype: project\nkey: home\n---\n- [ ] Fix the tap\n";
-    let web = "---\ntitle: Web\n---\n";
+    let web = "---\ntype: project\ntitle: Web\n---\n";
     let mut ix = index(&[
         ("areas/home/Index.md", home),
         ("areas/home/Chores.md", "- [ ] Mow\n"),
         ("projects/web/Index.md", web),
     ]);
     assert_eq!(titles(&ix, "project:home"), ["Mow", "Fix the tap"]);
-    ix.upsert(vp("projects/web/Index.md"), "---\ntitle: Web site\n---\n");
+    ix.upsert(
+        vp("projects/web/Index.md"),
+        "---\ntype: project\ntitle: Web site\n---\n",
+    );
     let notes: Vec<crate::model::Note> = [
         ("areas/home/Index.md", home),
         ("areas/home/Chores.md", "- [ ] Mow\n"),
-        ("projects/web/Index.md", "---\ntitle: Web site\n---\n"),
+        (
+            "projects/web/Index.md",
+            "---\ntype: project\ntitle: Web site\n---\n",
+        ),
     ]
     .iter()
     .map(|(p, c)| crate::format::ParsedNote::parse(vp(p), (*c).to_owned()).note())
     .collect();
-    let (expected, _) = Projects::resolve(&notes, &vp("projects"));
+    let (expected, _) = Projects::resolve(&notes);
     assert_eq!(ix.projects_resolved(), &expected);
     assert!(expected.list.iter().any(|p| p.title == "Web site"));
+}
+
+#[test]
+fn r_3_2_25_sort_p_puts_high_first_and_none_last() {
+    // R-3.2.25: high, medium, low, then no priority (the names' order, not their text's).
+    let ix = index(&[(
+        "a.md",
+        "- [ ] none\n- [ ] low @p(low)\n- [ ] high @p(high)\n- [ ] odd @p(1)\n- [ ] medium @p(medium)\n",
+    )]);
+    assert_eq!(
+        titles(&ix, "sort: p"),
+        ["high", "medium", "low", "none", "odd"]
+    );
 }
 
 #[test]
@@ -559,13 +578,16 @@ fn query_sorts_and_groups() {
     let ix = index(&[
         (
             "projects/p/index.md",
-            "---\nkey: p\ntitle: Zeta\n---\n- [ ] z1 @p(2)\n",
+            "---\ntype: project\nkey: p\ntitle: Zeta\n---\n- [ ] z1 @p(medium)\n",
         ),
         (
             "projects/q/index.md",
-            "---\nkey: q\ntitle: Alpha\n---\n- [ ] a1 @due(2026-11-30)\n- [ ] a2 @p(1) @due(2026-11-29)\n",
+            "---\ntype: project\nkey: q\ntitle: Alpha\n---\n- [ ] a1 @due(2026-11-30)\n- [ ] a2 @p(high) @due(2026-11-29)\n",
         ),
-        ("r.md", "- [ ] loose @p(1) @due(2026-11-29)\n- [ ] none\n"),
+        (
+            "r.md",
+            "- [ ] loose @p(high) @due(2026-11-29)\n- [ ] none\n",
+        ),
     ]);
     assert_eq!(titles(&ix, ""), ["z1", "a1", "a2", "loose", "none"]);
     assert_eq!(
@@ -629,8 +651,8 @@ fn query_sorts_and_groups() {
     assert_eq!(
         (hit.line, hit.priority, hit.due, hit.project.clone()),
         (
-            6,
-            Some(1),
+            7,
+            Some(crate::model::Priority::High),
             Some(date(2026, 11, 29)),
             Some(vp("projects/q/index.md"))
         )
@@ -751,7 +773,7 @@ fn cache_round_trips_and_rejects_anything_else() {
         Index::from_cache(&bytes[..bytes.len() / 2], config()),
         Err(CacheError::Corrupt)
     );
-    let tampered = text.replacen("Pick a CMS @p(2)", "Pick a CMS @p(3)", 1);
+    let tampered = text.replacen("Pick a CMS @p(medium)", "Pick a CMS @p(low)", 1);
     assert_ne!(tampered, text);
     assert_eq!(
         Index::from_cache(tampered.as_bytes(), config()),
@@ -789,7 +811,10 @@ fn ten_thousand_notes_fifty_thousand_tasks() {
                 format!("{folder}/note{i}.md")
             };
             let mut text = if i < 20 {
-                format!("---\ntype: project\nkey: area{area}\n---\n# Area {area}\n")
+                // One project archived, so the lists' check for closed projects (R-3.2.31)
+                // runs on every task.
+                let status = if area == 14 { "status: archived\n" } else { "" };
+                format!("---\ntype: project\nkey: area{area}\n{status}---\n# Area {area}\n")
             } else {
                 format!(
                     "# Note {i}\n\nSome text about topic{} and [[Note {}]].\n\n## Tasks\n",
@@ -802,7 +827,7 @@ fn ten_thousand_notes_fifty_thousand_tasks() {
                     text,
                     "- [ ] Task {i}-{k} #tag{k} @due(2026-12-{:02}) @p({}) @est({}m)",
                     1 + (i + k) % 28,
-                    1 + k % 4,
+                    ["high", "medium", "low"][k % 3],
                     15 * (k + 1)
                 );
             }
@@ -839,7 +864,8 @@ fn ten_thousand_notes_fifty_thousand_tasks() {
         let start = Instant::now();
         let hits = ix.query(&q, "sam", &UTC);
         let took = start.elapsed();
-        assert_eq!(hits.len(), 50_000);
+        // The archived project's 500 notes hold 2,500 open tasks (R-3.2.31).
+        assert_eq!(hits.len(), 47_500);
         assert!(
             took < Duration::from_millis(50 * slack),
             "`{text:?}` took {took:?}"
@@ -881,7 +907,7 @@ const PATHS: &[&str] = &[
 ];
 
 const LINES: &[&str] = &[
-    "- [ ] Draft [[Landing page]] #work @due(2026-11-28) @p(1) @id(t-aaaa)\n",
+    "- [ ] Draft [[Landing page]] #work @due(2026-11-28) @p(high) @id(t-aaaa)\n",
     "  - [x] Sub done @done(2026-11-20)\n",
     "- [ ] Link [[@t-aaaa]] @project(web)\n",
     "- [ ] Follow [[@t-bbbb]] @assign(sam) @est(2h)\n",
@@ -890,7 +916,10 @@ const LINES: &[&str] = &[
     "- [-] Gone @est(30m) @id(t-bbbb)\n",
     "- [ ] Other @project(nope) @assign(alex) #work/client\n",
     "  Description with [[Web]] words\n",
-    "- [ ] Later @start(2026-12-01) @p(3)\n",
+    "- [ ] Later @start(2026-12-01) @p(low)\n",
+    "- [ ] Waiting on it @status(Waiting) @p(medium)\n",
+    "- [x] Ticked by hand @status(blocked)\n",
+    "- [ ] Odd @status(Someday)\n",
     "```query\nis:open\nsort: due\n```\n",
     "[[#Section]] [[projects/web/Spec]] ![[Solo]]\n",
     "Plain café text\n",
@@ -903,8 +932,10 @@ fn arb_content() -> impl Strategy<Value = String> {
         "---\ntype: project\nkey: web\n---\n",
         "---\ntype: project\n---\n",
         "---\ntags: [work]\nid: n-abcd\n---\n",
-        "---\ntitle: Web site\n---\n",
+        "---\ntype: project\ntitle: Web site\n---\n",
         "---\ntype: project\ntitle: Web site\nstatus: active\n---\n",
+        "---\ntype: project\nstatus: archived\n---\n",
+        "---\ntype: project\nkey: web\nstatus: Done\n---\n",
     ]);
     let title = prop::sample::select(vec!["", "# Landing page\n", "# Spec\n", "# Web\n", "# A\n"]);
     (
@@ -935,7 +966,11 @@ fn arb_vault_query() -> impl Strategy<Value = String> {
         "project:solo",
         "links:[[Landing page]]",
         "links:Spec",
-        "p:<=2",
+        "p:>=medium",
+        "p:low",
+        "status:waiting",
+        "status:none",
+        "status:Someday",
         "due:<=today",
         "due:none",
         "start:>today",
@@ -1014,7 +1049,7 @@ proptest! {
                 .iter()
                 .map(|(p, c)| crate::format::ParsedNote::parse(vp(p), c.clone()).note())
                 .collect();
-            let (expected, _) = Projects::resolve(&notes, &vp("projects"));
+            let (expected, _) = Projects::resolve(&notes);
             prop_assert_eq!(ix.projects_resolved(), &expected);
         }
     }
@@ -1065,8 +1100,9 @@ proptest! {
         let ix = build(&v);
         let q = parse(&text).unwrap().resolve_dates(today, Weekday::Monday);
         let got: BTreeSet<(VaultPath, usize)> = ix.query(&q, "sam", &UTC).into_iter().map(|h| (h.path, h.task)).collect();
+        // A list leaves out the open tasks of closed projects it does not name (R-3.2.31).
         let naive: BTreeSet<(VaultPath, usize)> = ix.tasks()
-            .filter(|t| q.matches(t, "sam"))
+            .filter(|t| q.lists(t, "sam"))
             .map(|t| (t.note_path().clone(), t.position()))
             .collect();
         prop_assert_eq!(got.len(), ix.query(&q, "sam", &UTC).len());
@@ -1094,7 +1130,9 @@ proptest! {
                 prop_assert_eq!(t.due(), task.due().map(|d| d.date()));
                 prop_assert_eq!(t.start(), task.start().map(|d| d.date()));
                 prop_assert_eq!(t.done(), task.done().map(|d| d.date()));
-                prop_assert_eq!(t.priority(), task.priority().map(crate::model::Priority::level));
+                prop_assert_eq!(t.priority(), task.priority());
+                let statuses = crate::vault::default_statuses();
+                prop_assert_eq!(t.status_name(), task.shown_status(&statuses));
                 let tags: Vec<&str> = t.tags().collect();
                 let parsed_tags: Vec<&str> = task.tags.iter().map(crate::model::Tag::as_str).collect();
                 prop_assert_eq!(tags, parsed_tags);
@@ -1209,7 +1247,7 @@ fn from_cache_uses_the_callers_config() {
     let renamed = IndexConfig {
         vault: "Renamed".into(),
         views_dir: "views".into(),
-        projects_dir: "projects".into(),
+        statuses: vec!["Doing".into()],
     };
     let loaded = Index::from_cache(&bytes, renamed.clone()).unwrap();
     assert_eq!(loaded.config(), &renamed);

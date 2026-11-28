@@ -6,7 +6,7 @@ decided-by: together         # agent | together | people
 people: [product-owner]      # who decided (names or roles); empty when an agent decided alone
 area: [format, ux]           # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.1.38, R-3.10.16, R-3.6.42, R-3.3.58] # the docs/SPEC.md section(s)
-tests: [session::tests::files::r_3_10_16_renaming_a_project_folder_keeps_its_key, session::tests::files::r_3_10_16_moving_a_project_index_keeps_its_key, session::tests::files::r_3_6_42_rename_rewrites_the_heading_that_is_the_title, ops::project::tests::r_3_3_58_a_taken_folder_key_is_written, app NotesTree.test.tsx (Rename)] # the tests that pin it
+tests: [session::tests::files::r_3_10_16_renaming_a_project_folder_keeps_its_key, session::tests::files::r_3_10_16_moving_a_project_index_keeps_its_key, ops::project::tests::r_3_3_58_a_taken_folder_key_is_written] # the tests that pin it
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 
@@ -37,7 +37,10 @@ Three review questions (2026-11-27), each answered "as recommended." (product ow
   (its own folder renamed, or another project's numbering shifted) into its `index.md`, creating
   that note when the folder has none, then moves the files (R-3.10.16, R-3.1.38). One core function,
   `ops::keep_project_keys`, decides which, by resolving the projects as they would be after the move.
-- `rename_note_as` (the tree's Rename) renames the file and, when the note's first `# ` heading is
+- *Superseded on 2026-11-27 by
+  docs/decisions/2026-11-27-file-names-and-headings-change-independently.md: Rename changes only
+  the file name, and the tree shows file names. The rest of this decision stays in force.*
+  `rename_note_as` (the tree's Rename) renames the file and, when the note's first `# ` heading is
   its title written as plain text, rewrites that heading's text to the typed name, in the same op
   and the same undo set (`ops::retitle_note`). A heading with markup, or a note titled by its file
   name, keeps its text. The dialog is prefilled with the shown title (R-3.6.42).

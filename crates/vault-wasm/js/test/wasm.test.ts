@@ -43,7 +43,7 @@ async function fresh(storage = new MemoryStorage()) {
 describe("vault-wasm in Node", () => {
   it("creates a vault in the storage and opens it again (R-3.12.1)", async () => {
     const { vault, storage } = await fresh();
-    expect(vault.summary()).toEqual({ id: "v1", name: "Web", location: { kind: "browser" }, week_start: "monday" });
+    expect(vault.summary()).toEqual({ id: "v1", name: "Web", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] });
     expect(vault.hasPending()).toBe(true);
     const report = await vault.flush();
     expect(report.conflicts).toEqual([]);
@@ -51,7 +51,31 @@ describe("vault-wasm in Node", () => {
     expect(storage.files.has(".mimirbase/local/history/log.jsonl")).toBe(true);
     const again = (await wasm.openVault("v1", storage, undefined)) as WebVault;
     expect(again.listNotes()).toEqual(vault.listNotes());
+    // R-3.6.54: the first notes only, in the same order.
+    const every = vault.listNotes() as unknown[];
+    expect(every.length).toBeGreaterThan(1);
+    expect(vault.listNotes(1)).toEqual(every.slice(0, 1));
     await expect(wasm.openVault("v2", new MemoryStorage(), null)).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("creates a vault with the statuses the app passes in its language (R-3.1.65)", async () => {
+    const storage = new MemoryStorage();
+    const statuses = ["En cours", "Bloquée", "En attente"];
+    const vault = (await wasm.openVault("v2", storage, { init: { name: "Web", timezone: "UTC", statuses } })) as WebVault;
+    expect((vault.summary() as { statuses: string[] }).statuses).toEqual(statuses);
+    await vault.flush();
+    const config = text(storage.files.get(".mimirbase/config.toml")?.data) ?? "";
+    for (const name of statuses) expect(config).toContain(`"${name}"`);
+    const again = (await wasm.openVault("v2", storage, undefined)) as WebVault;
+    expect((again.summary() as { statuses: string[] }).statuses).toEqual(statuses);
+  });
+
+  it("rejects invalid init statuses as `invalid` and writes nothing (R-3.1.65)", async () => {
+    for (const statuses of [["A", "a"], [""]]) {
+      const storage = new MemoryStorage();
+      await expect(wasm.openVault("v2", storage, { init: { name: "Web", timezone: "UTC", statuses } })).rejects.toMatchObject({ code: "invalid" });
+      expect(storage.files.size).toBe(0);
+    }
   });
 
   it("writes ops as the app and flushes them (R-3.12.5)", async () => {
@@ -60,13 +84,13 @@ describe("vault-wasm in Node", () => {
     const inbox = vault.readNote("Inbox.md") as { hash: string; text: string };
     const written = await client.write((v) =>
       v.applyOps([
-        { kind: "write_note", vault: "v1", path: "Inbox.md", expected: inbox.hash, text: "# Inbox\n\n- [ ] Call Bob @p(1)\n" },
+        { kind: "write_note", vault: "v1", path: "Inbox.md", expected: inbox.hash, text: "# Inbox\n\n- [ ] Call Bob @p(high)\n" },
       ]),
     );
     expect(written.conflicts).toEqual([]);
-    expect(text(storage.files.get("Inbox.md")?.data)).toBe("# Inbox\n\n- [ ] Call Bob @p(1)\n");
-    const result = vault.queryTasks({ kind: "builtin", view: "inbox" }) as { ok: boolean; tasks: { title: string; priority: number }[] };
-    expect(result.tasks.map((t) => [t.title, t.priority])).toEqual([["Call Bob", 1]]);
+    expect(text(storage.files.get("Inbox.md")?.data)).toBe("# Inbox\n\n- [ ] Call Bob @p(high)\n");
+    const result = vault.queryTasks({ kind: "builtin", view: "inbox" }) as { ok: boolean; tasks: { title: string; priority: string | null }[] };
+    expect(result.tasks.map((t) => [t.title, t.priority])).toEqual([["Call Bob", "high"]]);
     const bad = vault.queryTasks({ kind: "query", text: "bogus:1" }) as { ok: boolean; error: { kind: string } };
     // R-3.10.19, R-3.10.18: `status_fixed` and `defaults` are always present.
     expect(bad).toEqual({ ok: false, error: { kind: "unknown_key", start: 0, end: 5 }, status_fixed: false, defaults: null });
@@ -166,7 +190,13 @@ describe("vault-wasm in Node", () => {
     expect(preview.chips.map((c) => c.field)).toContain("due");
     const saved = await client.write((v) => v.capture({ vault: "v1", text: "Call Bob tomorrow p1", ignored: [], locale: "en-GB" }));
     expect(saved.result).toMatchObject({ task: { vault: "v1", path: "Inbox.md" } });
-    expect((vault.search("call", ["tasks"]) as unknown[]).length).toBe(1);
+    expect((vault.suggest("call", ["tasks"]) as unknown[]).length).toBe(1);
+    // R-3.2.29: the web build's ranked search matches as the suggestion search does, unranked,
+    // with snippets and highlights.
+    const ranked = vault.search({ text: "cal", kind: "tasks" }) as { hits: { kind: string; title: string; snippet: string; highlights: { start: number; end: number }[] }[]; total: number };
+    expect(ranked.total).toBe(1);
+    expect(ranked.hits[0]).toMatchObject({ kind: "task", title: "Call Bob", snippet: "Call Bob" });
+    expect(ranked.hits[0]?.highlights).toEqual([{ start: 0, end: 4 }]);
     // `mimirbase init` writes Today, Upcoming and By project (R-3.3.3; was 2 before
     // docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md).
     expect((vault.listViews() as { title: string }[]).map((v) => v.title).sort()).toEqual(["By project", "Today", "Upcoming"]);
@@ -176,7 +206,7 @@ describe("vault-wasm in Node", () => {
     // R-3.2.22, R-3.6.19: links resolve in the core, also by words only in the path.
     await storage.write("areas/web/index.md", new TextEncoder().encode("# Overview\n"));
     await client.refresh();
-    expect(vault.search("areas", ["notes"])).toEqual([]);
+    expect(vault.suggest("areas", ["notes"])).toEqual([]);
     expect(vault.resolveLink("Inbox.md", { kind: "note", syntax: "wiki", target: "areas/web/index" })).toEqual({ note: "areas/web/index.md" });
     expect(vault.resolveLink("Inbox.md", { kind: "note", syntax: "wiki", target: "Nowhere" })).toBeNull();
     // A task link: `{task: [path, index]}`, the tuple app/src/core/types.ts LinkTarget reads.
@@ -210,7 +240,8 @@ describe("vault-wasm in Node", () => {
 
   it("lists by status, folders and projects, and saves with list defaults (R-3.10.19, R-3.10.18, R-3.10.14)", async () => {
     const { vault, storage, client } = await fresh();
-    await storage.write("projects/Web/index.md", new TextEncoder().encode("# Web\n- [ ] Open one\n- [x] Shipped @done(2026-11-20)\n"));
+    // A project is a folder marked in its index.md (R-3.1.36; docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+    await storage.write("projects/Web/index.md", new TextEncoder().encode("---\ntype: project\n---\n# Web\n- [ ] Open one\n- [x] Shipped @done(2026-11-20)\n"));
     await storage.write("notes/Ideas.md", new TextEncoder().encode("# Ideas\n"));
     await client.refresh();
     const project = { kind: "project", key: "web" };
@@ -234,6 +265,31 @@ describe("vault-wasm in Node", () => {
     expect(preview.project).toEqual({ name: "web", key: "web", exists: true });
     const saved = await client.write((v) => v.capture({ vault: "v1", text: "Plan", ignored: [], locale: "en-GB", defaults: { project: "web", due: "2026-12-01" } }));
     expect(saved.result).toMatchObject({ task: { path: "projects/Web/index.md" }, created_project: null });
+  });
+
+  it("marks and unmarks a folder as a project, and makes new projects in the folder asked for (R-3.10.22, R-3.3.58)", async () => {
+    const { vault, storage, client } = await fresh();
+    await storage.write("Areas/Health/run.md", new TextEncoder().encode("- [ ] Run 5k\n"));
+    await client.refresh();
+    const marked = await client.write((v) => v.applyOps([{ kind: "mark_project", folder: "Areas/Health" }]));
+    expect(marked.result).toMatchObject({ created: "Areas/Health/index.md" });
+    expect(vault.listProjects()).toMatchObject([{ key: "health", folder: "Areas/Health" }]);
+    expect(thrown(() => vault.applyOps([{ kind: "mark_project", folder: "Areas/Health" }]))).toMatchObject({ code: "invalid" });
+    await client.write((v) => v.applyOps([{ kind: "unmark_project", folder: "Areas/Health" }]));
+    expect(vault.listProjects()).toEqual([]);
+    const made = await client.write((v) => v.applyOps([{ kind: "create_project", name: "Garden", folder: "Areas" }]));
+    expect(made.result).toMatchObject({ created: "Areas/Garden/index.md" });
+    const saved = await client.write((v) => v.capture({ vault: "v1", text: "Fix #Roof", ignored: [], locale: "en-GB", project_folder: "Areas" }));
+    expect(saved.result).toMatchObject({ task: { path: "Areas/Roof/index.md" }, created_project: "roof" });
+  });
+
+  it("makes a saved view from a query, refusing one that does not parse (R-3.10.23)", async () => {
+    const { vault, storage, client } = await fresh();
+    const made = await client.write((v) => v.applyOps([{ kind: "create_view", name: "Invoices", query: "invoice #work" }]));
+    expect(made.result).toMatchObject({ created: "views/Invoices.md" });
+    expect(text(storage.files.get("views/Invoices.md")?.data)).toBe("# Invoices\n\n```query\ninvoice #work\n```\n");
+    expect((vault.listViews() as { title: string }[]).map((v) => v.title)).toContain("Invoices");
+    expect(thrown(() => vault.applyOps([{ kind: "create_view", name: "Bad", query: "due:" }]))).toMatchObject({ code: "invalid" });
   });
 
   it("adds, reads and lists attachments as bytes (R-3.10.10, R-3.10.11)", async () => {
@@ -319,7 +375,7 @@ describe("the bytes a flush writes", () => {
     const { vault, client } = await fresh(storage);
     await client.flush();
     const inbox = vault.readNote("Inbox.md") as { hash: string };
-    const body = "# Inbox\n\n- [ ] Call Bob @p(1)\n";
+    const body = "# Inbox\n\n- [ ] Call Bob @p(high)\n";
     await client.write((v) => v.applyOps([{ kind: "write_note", vault: "v1", path: "Inbox.md", expected: inbox.hash, text: body }]));
     expect(storage.views.length).toBeGreaterThan(0);
     expect(storage.views.every((isView) => !isView)).toBe(true);
@@ -331,6 +387,28 @@ describe("the bytes a flush writes", () => {
     const merged = wasm.mergeHistory([[entry("2026-11-25T10:00:05.12Z"), entry("2026-11-25T10:00:05Z")], [entry("2026-11-25T10:00:05.1234Z")]], 2) as { at: string }[];
     // By time, not by text: as text, "05Z" and "05.12Z" would sort after "05.1234Z".
     expect(merged.map((e) => e.at)).toEqual(["2026-11-25T10:00:05.1234Z", "2026-11-25T10:00:05.12Z"]);
+    // R-3.2.29: ranked answers merge by score, totals add up, cut to the limit.
+    const hit = (vault: string, score: number, path = "a.md") => ({ kind: "note", vault, path, line: 1, title: "A", snippet: "", highlights: [], score, task: null });
+    const search = wasm.mergeSearchResults(
+      [
+        { hits: [hit("v1", 1), hit("v1", 0.5)], total: 2, words: ["a"], filter: null },
+        { hits: [hit("v2", 2)], total: 1, words: ["a"], filter: null },
+      ],
+      2,
+    ) as { hits: { vault: string; score: number }[]; total: number };
+    expect(search.total).toBe(3);
+    expect(search.hits.map((h) => `${h.vault}:${h.score}`)).toEqual(["v2:2", "v1:1"]);
+    // R-3.10.5: equal scores, as the web build gives every hit, keep the vaults' order and each
+    // vault's own order (not the paths' order), then are cut.
+    const ties = wasm.mergeSearchResults(
+      [
+        { hits: [hit("v2", 0, "z.md"), hit("v2", 0, "y.md")], total: 2, words: ["a"], filter: null },
+        { hits: [hit("v1", 0, "a.md")], total: 1, words: ["a"], filter: null },
+      ],
+      2,
+    ) as { hits: { vault: string; path: string }[]; total: number };
+    expect(ties.total).toBe(3);
+    expect(ties.hits.map((h) => `${h.vault}:${h.path}`)).toEqual(["v2:z.md", "v2:y.md"]);
     expect(wasm.mergeAssignees([["sam", "ann"], ["sam"]])).toEqual(["ann", "sam"]);
     // R-3.6.31: a vault whose query fails is listed beside the other vaults' tasks.
     const failing = { ok: false, error: { kind: "unknown_key", start: 0, end: 1 } };
@@ -374,7 +452,7 @@ describe("the bytes a flush writes", () => {
     const lines: string[] = [];
     for (let i = 0; lines.length < 2000; i += 1) {
       if (i % 25 === 0) lines.push(`## Section ${String(i)}`, "");
-      lines.push(`- [ ] Task ${String(i)} with **bold** and [[Note ${String(i % 40)}]] #tag${String(i % 9)} @due(2026-12-${String((i % 28) + 1).padStart(2, "0")}) @p(${String((i % 4) + 1)})`);
+      lines.push(`- [ ] Task ${String(i)} with **bold** and [[Note ${String(i % 40)}]] #tag${String(i % 9)} @due(2026-12-${String((i % 28) + 1).padStart(2, "0")}) @p(${["high", "medium", "low"][i % 3] ?? "low"})`);
       lines.push(`  - plain item with *emphasis*, \`code\` and a [link](https://example.com/${String(i)})`);
       if (i % 10 === 0) lines.push("> a quote with ~~struck~~ text", "");
     }

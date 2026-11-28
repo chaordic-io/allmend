@@ -27,7 +27,7 @@ pub use invites::Invite;
 pub use members::Member;
 pub use oauth::{Code, CodeRefusal, Consent, OAuthClient, TokenPair};
 pub use users::{SignupError, SignupPolicy, User};
-pub use vaults::{Vault, VaultWithRole};
+pub use vaults::{DeletedVault, Vault, VaultWithRole};
 
 use crate::authz::{Action, Grant};
 use crate::config::{AccountsConfig, ConfigError};

@@ -107,7 +107,7 @@ async fn every_tool() {
         &c,
         "create_task",
         // R-3.3.45: a project by its title (or folder name) as well as by its key.
-        json!({"text": "Alpha @p(1)", "project": "PLAN"}),
+        json!({"text": "Alpha @p(high)", "project": "PLAN"}),
     )
     .await["task_id"]
         .as_str()
@@ -176,7 +176,7 @@ async fn every_tool() {
     assert_eq!(res.contents.len(), 1);
     c.cancel().await.unwrap();
     let text = std::fs::read_to_string(dir.join("Plan/index.md")).unwrap();
-    assert!(text.starts_with("---\ntype: project\nkey: plan\n---\n# The plan\n\n## Tasks\n- [ ] Alpha @due(2026-12-01) @p(1) @id("), "{text}");
+    assert!(text.starts_with("---\ntype: project\nkey: plan\n---\n# The plan\n\n## Tasks\n- [ ] Alpha @due(2026-12-01) @p(high) @id("), "{text}");
     assert!(text.contains("## Done\n- [x] Beta"));
 
     let ro = connect(dir, &["--read-only"], "viewer").await;

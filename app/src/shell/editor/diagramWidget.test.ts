@@ -22,6 +22,7 @@ function editor(text: string, specs: ReturnType<typeof buildSpecs>, at: number) 
       container.textContent = "diagram";
       return () => cleaned.push(code);
     },
+    codeLabels: { language: "Code language", plain: "Plain text" },
   };
   const parent = document.createElement("div");
   document.body.append(parent);

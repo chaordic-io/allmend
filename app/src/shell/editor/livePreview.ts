@@ -4,6 +4,7 @@
 import { type EditorState, type Extension, MapMode, RangeSetBuilder, StateEffect, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import type { LinkKind, LinkRef, LinkSyntax, Token } from "../../core/types";
+import { CODE_LANGUAGES, highlightRuns, pickerChoice } from "./codeHighlight";
 import type { DecoSpec } from "./specs";
 
 /** Replaces the specs (after the core parsed the current text). */
@@ -24,6 +25,8 @@ export interface LivePreviewHooks {
   readonly renderEmbed: (container: HTMLElement, link: LinkRef, alt: string) => () => void;
   /** Draws a Mermaid diagram into the container (R-3.6.48); returns a cleanup. */
   readonly renderDiagram: (container: HTMLElement, code: string) => () => void;
+  /** The code block's language picker's name and its "Plain text" choice (R-3.6.53). */
+  readonly codeLabels: { readonly language: string; readonly plain: string };
 }
 
 class CheckboxWidget extends WidgetType {
@@ -189,6 +192,89 @@ class DiagramWidget extends WidgetType {
   }
 }
 
+/**
+ * A code block drawn as one (R-3.6.53): its code as typed, in the code font, kept as it is
+ * spaced, scrolling sideways when a line is long, highlighted for its language once that
+ * language's parser has loaded; a fenced block has a language picker in its corner, which
+ * rewrites only the opening fence's info string. A click elsewhere in it puts the cursor in the
+ * block, where its text shows for editing.
+ */
+class CodeBlockWidget extends WidgetType {
+  readonly code: string;
+  readonly language: string | null;
+  readonly infoFrom: number | null;
+  readonly hooks: LivePreviewHooks;
+  constructor(code: string, language: string | null, infoFrom: number | null, hooks: LivePreviewHooks) {
+    super();
+    this.code = code;
+    this.language = language;
+    this.infoFrom = infoFrom;
+    this.hooks = hooks;
+  }
+  override eq(other: CodeBlockWidget): boolean {
+    return other.code === this.code && other.language === this.language && other.infoFrom === this.infoFrom;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const container = document.createElement("div");
+    container.className = "cm-codeblock";
+    const pre = document.createElement("pre");
+    pre.className = "cm-codeblock__pre";
+    const code = document.createElement("code");
+    code.textContent = this.code;
+    pre.append(code);
+    container.append(pre);
+    container.addEventListener("mousedown", (event) => {
+      if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLOptionElement) return;
+      event.preventDefault();
+      view.dispatch({ selection: { anchor: view.posAtDOM(container) } });
+      view.focus();
+    });
+    if (this.infoFrom !== null) container.prepend(this.picker(view, container));
+    const drawn = this.code;
+    void highlightRuns(this.code, this.language).then((runs) => {
+      if (runs === null || code.textContent !== drawn) return;
+      code.replaceChildren(
+        ...runs.map((run) => {
+          if (run.cls === "") return document.createTextNode(run.text);
+          const span = document.createElement("span");
+          span.className = run.cls;
+          span.textContent = run.text;
+          return span;
+        }),
+      );
+    });
+    return container;
+  }
+  /** The language picker: the languages highlighted, Mermaid and plain text (and an unknown one as written). */
+  private picker(view: EditorView, container: HTMLElement): HTMLSelectElement {
+    const select = document.createElement("select");
+    select.className = "cm-codeblock__language";
+    select.setAttribute("aria-label", this.hooks.codeLabels.language);
+    const options: (readonly [string, string])[] = [["", this.hooks.codeLabels.plain], ...CODE_LANGUAGES];
+    const chosen = pickerChoice(this.language);
+    if (chosen !== "" && !options.some(([id]) => id === chosen)) options.splice(1, 0, [chosen, chosen]);
+    for (const [id, name] of options) {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = name;
+      select.append(option);
+    }
+    select.value = chosen;
+    const infoFrom = this.infoFrom ?? 0;
+    select.addEventListener("change", () => {
+      // Where the block starts now: the opening fence's line, from its fence run to its end.
+      const start = view.posAtDOM(container);
+      const line = view.state.doc.lineAt(start);
+      const from = Math.min(start + infoFrom, line.to);
+      view.dispatch({ changes: { from, to: line.to, insert: select.value }, userEvent: "input.language" });
+    });
+    return select;
+  }
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 /** The specs, kept in step with edits until the core parses the new text. */
 const LINK_KINDS: readonly string[] = ["note", "heading", "task", "embed", "external"] satisfies readonly LinkKind[];
 const LINK_SYNTAXES: readonly string[] = ["wiki", "markdown"] satisfies readonly LinkSyntax[];
@@ -293,6 +379,11 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
       case "diagram":
         // On the cursor's lines the code shows as typed, highlighted by its marks.
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new DiagramWidget(spec.code, hooks), block: true }), replace: true });
+        break;
+      case "codeblock":
+        // On the cursor's lines the code shows as typed, in its lines' code style.
+        if (live)
+          ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new CodeBlockWidget(spec.code, spec.language, spec.infoFrom, hooks), block: true }), replace: true });
         break;
       case "query":
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new QueryWidget(spec.query, hooks), block: true }), replace: true });

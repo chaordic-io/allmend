@@ -15,6 +15,7 @@ use crate::ops::{Changes, FileTable, Ids, NoteSet, OpError, OpOutcome, prev_targ
 use crate::paths::{VaultPath, find_case_collisions};
 use crate::project::{ProjectIssue, Projects};
 use crate::recurrence::Rule;
+use crate::vault::{GuideBlock, guide_block};
 
 /// How much a diagnostic matters. A vault is lint-clean when it has no errors or warnings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -72,19 +73,28 @@ pub enum Code {
     /// (information only, R-3.1.59).
     UnusedAttachment,
     /// `single-note-project`: a note with `type: project` that is not a folder's `index.md`, so
-    /// no longer a project (R-3.1.36); `lint --fix` moves it to `projects/<Name>/index.md`.
+    /// no longer a project (R-3.1.36); `lint --fix` moves it to `<Name>/index.md` beside it.
     SingleNoteProject,
-    /// `note-outside-project`: a note directly in the projects folder, so in no project
-    /// (information only, R-3.1.36).
-    NoteOutsideProject,
     /// `floating-time`: a `@start`, `@due` or `@remind` time without a zone, shown as written
     /// in every zone (information only, R-3.1.62).
     FloatingTime,
+    /// `agents-md-unmanaged`: the root `AGENTS.md` has no `<!-- mimirbase:start -->` …
+    /// `<!-- mimirbase:end -->` block, so Mimirbase does not keep its guide current there
+    /// (information only, R-3.3.72).
+    AgentsMdUnmanaged,
+    /// `unknown-status`: an open task's `@status` names no status of the vault (R-3.1.65).
+    UnknownStatus,
+    /// `status-on-closed-task`: a done or cancelled task still has `@status`, which is ignored
+    /// (information only, R-3.1.65).
+    StatusOnClosedTask,
+    /// `invalid-project-status`: a project's `status:` is none of `active`, `paused`, `done`,
+    /// `archived`; it counts as active (R-3.1.67).
+    InvalidProjectStatus,
 }
 
 impl Code {
     /// Every code.
-    pub const ALL: [Code; 22] = [
+    pub const ALL: [Code; 25] = [
         Self::InvalidFrontmatter,
         Self::MalformedToken,
         Self::InvalidDate,
@@ -105,8 +115,11 @@ impl Code {
         Self::NonCanonicalTask,
         Self::UnusedAttachment,
         Self::SingleNoteProject,
-        Self::NoteOutsideProject,
         Self::FloatingTime,
+        Self::AgentsMdUnmanaged,
+        Self::UnknownStatus,
+        Self::StatusOnClosedTask,
+        Self::InvalidProjectStatus,
     ];
 
     /// The stable code string.
@@ -133,8 +146,11 @@ impl Code {
             Self::NonCanonicalTask => "non-canonical-task",
             Self::UnusedAttachment => "unused-attachment",
             Self::SingleNoteProject => "single-note-project",
-            Self::NoteOutsideProject => "note-outside-project",
             Self::FloatingTime => "floating-time",
+            Self::AgentsMdUnmanaged => "agents-md-unmanaged",
+            Self::UnknownStatus => "unknown-status",
+            Self::StatusOnClosedTask => "status-on-closed-task",
+            Self::InvalidProjectStatus => "invalid-project-status",
         }
     }
 
@@ -149,8 +165,9 @@ impl Code {
             | Self::DuplicateProjectKey => Severity::Error,
             Self::NonCanonicalTask
             | Self::UnusedAttachment
-            | Self::NoteOutsideProject
-            | Self::FloatingTime => Severity::Info,
+            | Self::FloatingTime
+            | Self::StatusOnClosedTask
+            | Self::AgentsMdUnmanaged => Severity::Info,
             _ => Severity::Warning,
         }
     }
@@ -329,10 +346,79 @@ fn lint_links(
     }
 }
 
-fn lint_tasks(projects: &Projects, n: &ParsedNote, out: &mut Vec<Diagnostic>) {
+/// `@status` on a task (R-3.1.65): a name the vault does not define on an open task, any on a
+/// closed one.
+fn lint_status(statuses: &[String], n: &ParsedNote, t: &crate::model::Task) -> Option<Diagnostic> {
+    let name = t.status_token()?;
+    let span = t
+        .tokens_with(KnownKey::Status.as_str())
+        .find(|k| k.value.as_deref().map(str::trim) == Some(name))
+        .map_or(t.location.line_span, |k| k.span);
+    let path = n.path.as_str();
+    if t.status != crate::model::TaskStatus::Open {
+        return Some(diag(
+            Code::StatusOnClosedTask,
+            path,
+            Some(n),
+            Some(span),
+            format!("the task is closed, so its status `{name}` is ignored"),
+        ));
+    }
+    crate::model::defined_status(statuses, name)
+        .is_none()
+        .then(|| {
+            diag(
+                Code::UnknownStatus,
+                path,
+                Some(n),
+                Some(span),
+                if statuses.is_empty() {
+                    format!("the vault defines no statuses; `{name}` is shown as written")
+                } else {
+                    format!(
+                        "`{name}` is not one of the vault's statuses ({}); it is shown as written",
+                        statuses.join(", ")
+                    )
+                },
+            )
+        })
+}
+
+/// A project `status:` R-3.1.67 does not know: a string none of the four, or a value that is no
+/// string at all (`status: 1`, `status: [done]`), which counts as active too.
+fn lint_project_status(projects: &Projects, n: &ParsedNote, out: &mut Vec<Diagnostic>) {
+    if projects.by_note(&n.path).is_none() {
+        return;
+    }
+    let Some(front) = n.frontmatter.as_ref() else {
+        return;
+    };
+    let written = match front.fields.get("status") {
+        None | Some(serde_json::Value::Null) => return,
+        Some(serde_json::Value::String(v)) => {
+            if crate::project::ProjectStatus::read(Some(v)).is_some() {
+                return;
+            }
+            v.clone()
+        }
+        Some(other) => other.to_string(),
+    };
+    out.push(diag(
+        Code::InvalidProjectStatus,
+        n.path.as_str(),
+        Some(n),
+        front.key_entry("status").map(|e| e.span),
+        format!(
+            "`status: {written}` is not active, paused, done or archived; the project counts as active"
+        ),
+    ));
+}
+
+fn lint_tasks(projects: &Projects, statuses: &[String], n: &ParsedNote, out: &mut Vec<Diagnostic>) {
     let path = n.path.as_str();
     let src = n.source();
     for t in &n.tasks {
+        out.extend(lint_status(statuses, n, t));
         let line_span = t.location.line_span;
         for w in malformed(t) {
             out.push(diag(
@@ -453,17 +539,23 @@ fn lint_paths(set: &NoteSet<'_>, files: &[String], out: &mut Vec<Diagnostic>) {
 /// checks. Diagnostics are ordered by path, line and code.
 #[must_use]
 pub fn lint(set: &NoteSet<'_>, files: &[String]) -> Vec<Diagnostic> {
-    let mut out = lint_inner(set, files);
+    let mut out = lint_inner(set, files, &crate::vault::default_statuses());
     sort(&mut out);
     out
 }
 
 /// [`lint`], plus `unused-attachment` for every file under the `attachments` folder (the
 /// vault's `attachments` setting) that no link in a note resolves to (R-3.1.59): information
-/// only, so it never makes a vault unclean.
+/// only, so it never makes a vault unclean. `statuses` are the vault's (`config.toml`,
+/// R-3.1.65), which `@status` names are checked against; [`lint`] uses the defaults.
 #[must_use]
-pub fn lint_vault(set: &NoteSet<'_>, files: &[String], attachments: &VaultPath) -> Vec<Diagnostic> {
-    let mut out = lint_inner(set, files);
+pub fn lint_vault(
+    set: &NoteSet<'_>,
+    files: &[String],
+    attachments: &VaultPath,
+    statuses: &[String],
+) -> Vec<Diagnostic> {
+    let mut out = lint_inner(set, files, statuses);
     let table = file_table(files);
     let prefix = format!("{}/", attachments.case_key());
     let mut used = HashSet::new();
@@ -505,7 +597,7 @@ fn file_table(files: &[String]) -> FileTable {
     FileTable::new(&paths)
 }
 
-fn lint_inner(set: &NoteSet<'_>, files: &[String]) -> Vec<Diagnostic> {
+fn lint_inner(set: &NoteSet<'_>, files: &[String], statuses: &[String]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let table = (!files.is_empty()).then(|| file_table(files));
     let projects = set.projects();
@@ -521,9 +613,22 @@ fn lint_inner(set: &NoteSet<'_>, files: &[String]) -> Vec<Diagnostic> {
                 e.clone(),
             ));
         }
-        lint_tasks(projects, n, &mut out);
-        lint_project_notes(set, &moves, n, &mut out);
+        lint_tasks(projects, statuses, n, &mut out);
+        lint_project_status(projects, n, &mut out);
+        lint_project_notes(&moves, n, &mut out);
         lint_links(set, table.as_ref(), n, &mut out);
+        if path == "AGENTS.md" && guide_block(n.source()) == GuideBlock::Missing {
+            out.push(diag(
+                Code::AgentsMdUnmanaged,
+                path,
+                None,
+                None,
+                "AGENTS.md has no `<!-- mimirbase:start -->` … `<!-- mimirbase:end -->` block, so \
+                 Mimirbase does not keep its guide up to date here; `mimirbase help agents` prints \
+                 the current guide"
+                    .to_owned(),
+            ));
+        }
         for l in n.lines() {
             if is_conflict_callout(&n.source()[l.start..l.content_end]) {
                 out.push(diag(
@@ -587,13 +692,9 @@ fn lint_inner(set: &NoteSet<'_>, files: &[String]) -> Vec<Diagnostic> {
     out
 }
 
-/// `single-note-project` and `note-outside-project` (R-3.1.36, R-3.1.55).
-fn lint_project_notes(
-    set: &NoteSet<'_>,
-    moves: &[ProjectMove],
-    n: &ParsedNote,
-    out: &mut Vec<Diagnostic>,
-) {
+/// `single-note-project` (R-3.1.36, R-3.1.55). There is no projects folder, so no note is
+/// outside a project by where it is (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+fn lint_project_notes(moves: &[ProjectMove], n: &ParsedNote, out: &mut Vec<Diagnostic>) {
     if Projects::is_single_note_project(&n.note()) {
         // What `lint --fix` will do, from the same plan the fix follows.
         let to = moves.iter().find(|m| m.from == n.path).map_or_else(
@@ -607,20 +708,11 @@ fn lint_project_notes(
             None,
             format!("only folders are projects now; {to}"),
         ));
-    } else if n.path.parent().as_ref() == Some(set.projects_dir()) {
-        out.push(diag(
-            Code::NoteOutsideProject,
-            n.path.as_str(),
-            None,
-            None,
-            "a note directly in the projects folder is in no project; move it into a project's folder"
-                .to_owned(),
-        ));
     }
 }
 
-/// Where `lint --fix` moves a single-note project (R-3.1.56): `<projects>/<Name>/index.md`,
-/// `Name` its file name (its title for an `index.md`) made portable, and the key it had, which
+/// Where `lint --fix` moves a single-note project (R-3.1.56): `<folder>/<Name>/index.md` in the
+/// folder it is in, `Name` its file name (its title for an `index.md`) made portable, and the key it had, which
 /// is written into it when it has none so `@project(key)` tokens keep resolving.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectMove {
@@ -647,7 +739,10 @@ fn move_target(set: &NoteSet<'_>, n: &ParsedNote) -> Option<(String, VaultPath)>
         stem
     };
     let name = crate::ops::portable_stem(name)?;
-    let folder = set.projects_dir().join(&name).ok()?;
+    let folder = match n.path.parent() {
+        Some(parent) => parent.join(&name).ok()?,
+        None => VaultPath::new(&name).ok()?,
+    };
     if set.note_in_folder(&folder).is_some() {
         return None;
     }

@@ -114,6 +114,15 @@ fn absolute_dates() {
         ("Ship nov 28", "Ship", &["due=2026-11-28"]),
         ("Ship 28th november", "Ship", &["due=2026-11-28"]),
         ("Ship november 28th", "Ship", &["due=2026-11-28"]),
+        // "of" may join the day and the month; alone it stays text (R-3.7.4).
+        ("Ship 28th of november", "Ship", &["due=2026-11-28"]),
+        ("Ship 28 of nov 2027", "Ship", &["due=2027-11-28"]),
+        ("Ship 28 of", "Ship 28 of", &[]),
+        (
+            "Call about email from 21st of November",
+            "Call about email",
+            &["start=2027-11-21"],
+        ),
         ("Ship 28 november 2026", "Ship", &["due=2026-11-28"]),
         ("Ship november 28, 2026", "Ship", &["due=2026-11-28"]),
         ("Ship 2026-11-28", "Ship", &["due=2026-11-28"]),
@@ -248,7 +257,7 @@ fn a_typed_token_sets_its_field_so_phrases_for_it_stay_text() {
             "Call @due(2026-12-01) tomorrow",
             &[],
         ),
-        ("Fix @p(2) p1", "Fix @p(2) p1", &[]),
+        ("Fix @p(medium) p1", "Fix @p(medium) p1", &[]),
         (
             "Gym @every(friday) every monday",
             "Gym @every(friday) every monday",
@@ -269,7 +278,7 @@ fn a_typed_token_sets_its_field_so_phrases_for_it_stay_text() {
         (
             "Call @due(2026-12-01) p1",
             "Call @due(2026-12-01)",
-            &["p=1"],
+            &["p=high"],
         ),
         // Not a token (R-3.1.14): the phrase still sets the field.
         (
@@ -302,7 +311,7 @@ fn typed_tokens_are_saved_as_tokens_and_clicked_text_is_escaped() {
     assert_eq!(t.title, "Plan");
     assert_eq!(
         t.tokens,
-        [tok("due", Some("next week")), tok("p", Some("2"))]
+        [tok("due", Some("next week")), tok("p", Some("medium"))]
     );
     let t = saved("Review PR @due", &[]);
     assert_eq!(
@@ -320,7 +329,7 @@ fn typed_tokens_are_saved_as_tokens_and_clicked_text_is_escaped() {
     let t = saved("Call Bob tomorrow p1", &[0]);
     assert_eq!(
         (t.title.as_str(), t.tokens),
-        ("Call Bob tomorrow", vec![tok("p", Some("1"))])
+        ("Call Bob tomorrow", vec![tok("p", Some("high"))])
     );
     // Typed tokens come first, in their order, then the recognised fields.
     let t = saved("Call @x(1) tomorrow @x(2) @sam", &[]);
@@ -352,7 +361,7 @@ fn typed_tokens_are_read_from_the_input_as_typed() {
         (t.title.as_str(), t.tokens),
         (
             "Ship tomorrow.",
-            vec![tok("due", Some("2026-12-01")), tok("p", Some("1"))]
+            vec![tok("due", Some("2026-12-01")), tok("p", Some("high"))]
         )
     );
     // `@due` before a no-break space is no token as typed, so `tomorrow` is the due date; the
@@ -368,10 +377,15 @@ fn typed_tokens_are_read_from_the_input_as_typed() {
 #[test]
 fn priority() {
     table(&[
-        ("Fix bug p1", "Fix bug", &["p=1"]),
-        ("Fix bug P2", "Fix bug", &["p=2"]),
-        ("Fix bug !3", "Fix bug", &["p=3"]),
-        ("Fix bug p4.", "Fix bug.", &["p=4"]),
+        // `p1`–`p3` and `!1`–`!3` are high, medium and low; `p4` is text now
+        // (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md:
+        // this row read `p4.` as priority 4 before it).
+        ("Fix bug p1", "Fix bug", &["p=high"]),
+        ("Fix bug P2", "Fix bug", &["p=medium"]),
+        ("Fix bug !3", "Fix bug", &["p=low"]),
+        ("Fix bug !1.", "Fix bug.", &["p=high"]),
+        ("Fix bug p4.", "Fix bug p4.", &[]),
+        ("Fix bug !4", "Fix bug !4", &[]),
         ("Fix bug p5", "Fix bug p5", &[]),
         ("Fix bug p1x", "Fix bug p1x", &[]),
         ("Fix bug !0", "Fix bug !0", &[]),
@@ -452,7 +466,7 @@ fn recurrence() {
             &[
                 "due=2026-11-26T15:00",
                 "every=friday",
-                "p=1",
+                "p=high",
                 "project=work",
             ],
         ),
@@ -591,7 +605,11 @@ fn conservative_matching() {
             &[],
         ),
         ("Run `deploy p1 tomorrow`", "Run `deploy p1 tomorrow`", &[]),
-        ("Plan @due(next week) p2", "Plan @due(next week)", &["p=2"]),
+        (
+            "Plan @due(next week) p2",
+            "Plan @due(next week)",
+            &["p=medium"],
+        ),
         (
             "Type [[Unfinished tomorrow",
             "Type [[Unfinished tomorrow",
@@ -621,7 +639,7 @@ fn conservative_matching() {
 fn the_first_phrase_of_a_field_wins() {
     table(&[
         ("Call tomorrow friday", "Call friday", &["due=2026-11-26"]),
-        ("Fix p1 p2", "Fix p2", &["p=1"]),
+        ("Fix p1 p2", "Fix p2", &["p=high"]),
         (
             "Gym every monday every friday",
             "Gym every friday",
@@ -672,7 +690,7 @@ fn a_clicked_chip_returns_to_the_title() {
     let back = c.without_chip(input, &ctx, 0);
     assert_eq!(back.title, "Call Bob tomorrow 3pm");
     assert_eq!(back.due, None);
-    assert_eq!(back.p.as_deref(), Some("1"));
+    assert_eq!(back.p.as_deref(), Some("high"));
     assert_eq!(back.ignored, vec![c.chips[0].span.clone()]);
     // Clicking the next chip keeps the first one ignored.
     let both = back.without_chip(input, &ctx, 0);
@@ -724,7 +742,7 @@ fn extreme_dates_are_not_recognised_instead_of_failing() {
     );
     assert_eq!(c.due, None);
     assert_eq!(c.every.as_deref(), Some("day"));
-    assert_eq!(c.p.as_deref(), Some("1"));
+    assert_eq!(c.p.as_deref(), Some("high"));
 }
 
 // R-3.7.15
@@ -739,7 +757,7 @@ fn hash_names_a_project() {
         (
             "Plan launch #\"Website   relaunch\" p2",
             "Plan launch",
-            &["p=2", "project=Website relaunch"],
+            &["p=medium", "project=Website relaunch"],
         ),
         // Trailing punctuation is not part of the name.
         (
@@ -841,6 +859,7 @@ const VOCAB: &[&str] = &[
     "month",
     "months",
     "year",
+    "of",
     "on",
     "by",
     "due",
@@ -1141,7 +1160,7 @@ proptest! {
             prop_assert!(is_every_rule(v), "bad rule {v:?}");
         }
         if let Some(p) = &c.p {
-            prop_assert!(["1", "2", "3", "4"].contains(&p.as_str()));
+            prop_assert!(["high", "medium", "low"].contains(&p.as_str()));
         }
         for a in &c.assign {
             prop_assert!(!a.is_empty() && !a.contains(char::is_whitespace));

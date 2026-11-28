@@ -24,8 +24,8 @@ use vault_core::vault::{Clock, Fs, OsIdGen, VaultConfig, VaultEnv};
 use vault_core::history::Actor;
 use vault_core::index::LinkRef;
 use vault_core::session::api::{
-    CaptureRequest, ChangeEntry, HistoryFilter, NoteIntent, Op, SearchKind, StatusChoice,
-    TaskAddress, TaskQuery, TaskQueryResult,
+    CaptureRequest, ChangeEntry, HistoryFilter, NoteIntent, Op, SearchKind, SearchRequest,
+    SearchResult, StatusChoice, TaskAddress, TaskQuery, TaskQueryResult,
 };
 use vault_core::session::{ApiError, Session, merge};
 
@@ -184,6 +184,10 @@ struct OpenOptions {
 struct InitOptions {
     name: String,
     timezone: String,
+    /// The new vault's statuses in the user's language (R-3.1.65), written into its config;
+    /// without them, the English defaults.
+    #[serde(default)]
+    statuses: Option<Vec<String>>,
 }
 
 struct State {
@@ -265,6 +269,15 @@ pub fn merge_history(lists: JsValue, limit: Option<u32>) -> Result<JsValue, JsVa
     to_js(&merge::history(lists, limit))
 }
 
+/// `mergeSearchResults`: every open vault's ranked search answer as one, by score, at most
+/// `limit` (20 when absent; `merge::search_results`, R-3.2.29).
+#[wasm_bindgen(js_name = mergeSearchResults)]
+pub fn merge_search_results(results: JsValue, limit: Option<u32>) -> Result<JsValue, JsValue> {
+    let results: Vec<SearchResult> = from_js(results)?;
+    let limit = limit.map(|l| usize::try_from(l).unwrap_or(usize::MAX));
+    to_js(&merge::search_results(results, limit))
+}
+
 /// `parseNote`: the core's parse of text the editor holds, not yet saved (R-3.6.49,
 /// `vault_core::session::parse_note`). Needs no vault.
 #[wasm_bindgen(js_name = parseNote)]
@@ -281,7 +294,7 @@ pub fn capture_date_order(locale: &str) -> Result<JsValue, JsValue> {
 }
 
 /// Opens the vault kept in `storage` (a `VaultStorage`), loading every file into memory.
-/// `options.init = { name, timezone }` creates a vault when the storage holds none.
+/// `options.init = { name, timezone, statuses? }` creates a vault when the storage holds none.
 /// `id` is how the app names the vault. Resolves to a `WebVault`.
 #[wasm_bindgen(js_name = openVault)]
 pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
@@ -305,7 +318,8 @@ pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
             Ok(s) => s,
             Err(e) if e.code == "notFound" => match options.init {
                 Some(init) => {
-                    let config = VaultConfig::new(init.name, init.timezone);
+                    let mut config = VaultConfig::new(init.name, init.timezone);
+                    config.statuses = init.statuses;
                     Session::init(&id, fs.clone(), config, &APP, env()?).map_err(|e| err(&e))?
                 }
                 None => return Err(err(&e)),
@@ -392,10 +406,11 @@ impl WebVault {
         read_session!(self, |s| to_js(&s.list_projects()))
     }
 
-    /// `listNotes`.
+    /// `listNotes`: every note in path order, or the first `limit`.
     #[wasm_bindgen(js_name = listNotes)]
-    pub fn list_notes(&self) -> Result<JsValue, JsValue> {
-        read_session!(self, |s| to_js(&s.list_notes()))
+    pub fn list_notes(&self, limit: Option<u32>) -> Result<JsValue, JsValue> {
+        let limit = limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+        read_session!(self, |s| to_js(&s.list_notes(limit)))
     }
 
     /// `listViews`.
@@ -468,10 +483,18 @@ impl WebVault {
         ))
     }
 
-    /// `search`: `kinds` is a list of `notes`, `headings`, `tasks`.
-    pub fn search(&self, text: &str, kinds: JsValue) -> Result<JsValue, JsValue> {
+    /// `suggest`: the suggestion search (R-3.2.24); `kinds` is a list of `notes`, `headings`,
+    /// `tasks`.
+    pub fn suggest(&self, text: &str, kinds: JsValue) -> Result<JsValue, JsValue> {
         let k: Vec<SearchKind> = from_js(kinds)?;
-        read_session!(self, |s| to_js(&s.search(text, &k)))
+        read_session!(self, |s| to_js(&s.suggest(text, &k)))
+    }
+
+    /// `search`: ranked search (R-3.2.29), a `SearchRequest` to a `SearchResult`. The web build
+    /// matches as the suggestion search does, unranked (R-3.2.29).
+    pub fn search(&self, request: JsValue) -> Result<JsValue, JsValue> {
+        let r: SearchRequest = from_js(request)?;
+        read_session!(self, |s| to_js(&s.search(&r).map_err(|e| err(&e))?))
     }
 
     /// `history`: a `HistoryFilter` to `ChangeEntry`s, newest first.

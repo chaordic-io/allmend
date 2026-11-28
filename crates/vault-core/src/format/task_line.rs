@@ -250,6 +250,13 @@ pub fn render_task_line(line: &TaskLine) -> String {
     out
 }
 
+/// Whether `value` can be written as a token's value (R-3.1.27): balanced parentheses, no line
+/// break, backtick or `]]`.
+#[must_use]
+pub fn token_value_writable(value: &str) -> bool {
+    check_value("x", Some(value)).is_ok()
+}
+
 fn check_value(key: &str, value: Option<&str>) -> Result<(), FormatError> {
     if !is_valid_key(key) {
         return Err(FormatError::InvalidKey(key.to_owned()));
@@ -514,12 +521,12 @@ mod tests {
     #[test]
     fn r_3_1_13_token_syntax() {
         // R-3.1.13
-        let line = "- [ ] Draft @due(2026-11-28) @p(1) @waiting @every(month on 1) @x-y_z(a (b) c) @id(t-8f2k)";
+        let line = "- [ ] Draft @due(2026-11-28) @p(high) @waiting @every(month on 1) @x-y_z(a (b) c) @id(t-8f2k)";
         assert_eq!(
             keys(line),
             [
                 ("due".to_owned(), Some("2026-11-28".to_owned())),
-                ("p".into(), Some("1".into())),
+                ("p".into(), Some("high".into())),
                 ("waiting".into(), None),
                 ("every".into(), Some("month on 1".into())),
                 ("x-y_z".into(), Some("a (b) c".into())),
@@ -554,22 +561,22 @@ mod tests {
             assert!(keys(line).is_empty(), "{line}");
         }
         // An unclosed code span or wiki link does not hide later tokens.
-        assert_eq!(keys("- [ ] a ` b @p(1)").len(), 1);
-        assert_eq!(keys("- [ ] a [[ b @p(1)").len(), 1);
-        assert_eq!(keys("- [ ] é \\é @p(1)").len(), 1);
+        assert_eq!(keys("- [ ] a ` b @p(high)").len(), 1);
+        assert_eq!(keys("- [ ] a [[ b @p(high)").len(), 1);
+        assert_eq!(keys("- [ ] é \\é @p(high)").len(), 1);
         assert_eq!(keys("- [ ] trailing \\").len(), 0);
-        assert_eq!(keys("- [ ] @p(1) first").len(), 1);
+        assert_eq!(keys("- [ ] @p(high) first").len(), 1);
     }
 
     #[test]
     fn r_3_1_15_title_is_text_without_tokens() {
         // R-3.1.15
         let t = parse_task_line(
-            "- [ ] Draft  copy @due(2026-11-28) for [[Landing page]] #writing @p(1) ",
+            "- [ ] Draft  copy @due(2026-11-28) for [[Landing page]] #writing @p(high) ",
         )
         .unwrap();
         assert_eq!(t.title, "Draft  copy for [[Landing page]] #writing");
-        assert_eq!(parse_task_line("- [ ] @p(1)").unwrap().title, "");
+        assert_eq!(parse_task_line("- [ ] @p(high)").unwrap().title, "");
         assert_eq!(parse_task_line("- [ ]").unwrap().title, "");
         assert_eq!(
             parse_task_line("- [ ]   spaced   ").unwrap().title,
@@ -590,8 +597,8 @@ mod tests {
             "- [ ]"
         );
         assert_eq!(
-            render_task_line(&parse_task_line("- [-] @p(2)").unwrap()),
-            "- [-] @p(2)"
+            render_task_line(&parse_task_line("- [-] @p(medium)").unwrap()),
+            "- [-] @p(medium)"
         );
     }
 
@@ -601,22 +608,27 @@ mod tests {
         // Replace in place, keep everything else, drop later duplicates.
         assert_eq!(
             set_token_in_line(
-                "- [ ] A @due(1)  B @due(2) @p(1)",
+                "- [ ] A @due(1)  B @due(2) @p(high)",
                 "due",
                 Some("2026-11-28")
             )
             .unwrap(),
-            "- [ ] A @due(2026-11-28)  B @p(1)"
+            "- [ ] A @due(2026-11-28)  B @p(high)"
         );
         // Insert after the last known token ranked at or before it.
         assert_eq!(
-            set_token_in_line("- [ ] A @start(2026-12-01) @id(t-a1b2)", "p", Some("1")).unwrap(),
-            "- [ ] A @start(2026-12-01) @p(1) @id(t-a1b2)"
+            set_token_in_line("- [ ] A @start(2026-12-01) @id(t-a1b2)", "p", Some("high")).unwrap(),
+            "- [ ] A @start(2026-12-01) @p(high) @id(t-a1b2)"
         );
         // Insert before the first known token ranked after it.
         assert_eq!(
-            set_token_in_line("- [ ] A @p(2) @id(t-a1b2)", "start", Some("2026-12-01")).unwrap(),
-            "- [ ] A @start(2026-12-01) @p(2) @id(t-a1b2)"
+            set_token_in_line(
+                "- [ ] A @p(medium) @id(t-a1b2)",
+                "start",
+                Some("2026-12-01")
+            )
+            .unwrap(),
+            "- [ ] A @start(2026-12-01) @p(medium) @id(t-a1b2)"
         );
         // Only unknown tokens: insert before the trailing run of tokens.
         assert_eq!(
@@ -630,12 +642,12 @@ mod tests {
         );
         // No tokens: append at the end of the text.
         assert_eq!(
-            set_token_in_line("- [ ] A\t", "p", Some("1")).unwrap(),
-            "- [ ] A @p(1)\t"
+            set_token_in_line("- [ ] A\t", "p", Some("high")).unwrap(),
+            "- [ ] A @p(high)\t"
         );
         assert_eq!(
-            set_token_in_line("- [ ]", "p", Some("1")).unwrap(),
-            "- [ ] @p(1)"
+            set_token_in_line("- [ ]", "p", Some("high")).unwrap(),
+            "- [ ] @p(high)"
         );
         // Unknown key goes after the known ones.
         assert_eq!(
@@ -653,7 +665,7 @@ mod tests {
     fn r_3_1_27_rejects_unwritable_tokens() {
         // R-3.1.27
         assert!(matches!(
-            set_token_in_line("- a", "p", Some("1")),
+            set_token_in_line("- a", "p", Some("high")),
             Err(FormatError::NotATask(_))
         ));
         for key in ["", "1a", "a b", "é", "a(b"] {
@@ -685,13 +697,13 @@ mod tests {
         // R-3.1.27
         // An unclosed backtick in the title does not hide the new token.
         assert_eq!(
-            set_token_in_line("- [ ] a `b", "p", Some("1")).unwrap(),
-            "- [ ] a `b @p(1)"
+            set_token_in_line("- [ ] a `b", "p", Some("high")).unwrap(),
+            "- [ ] a `b @p(high)"
         );
         // A title ending in an escape still gets a visible token.
         assert_eq!(
-            set_token_in_line("- [ ] a \\", "p", Some("1")).unwrap(),
-            "- [ ] a \\ @p(1)"
+            set_token_in_line("- [ ] a \\", "p", Some("high")).unwrap(),
+            "- [ ] a \\ @p(high)"
         );
         let err = verify("- [ ] a".into(), "p", &[Some("1")]).unwrap_err();
         assert!(matches!(err, FormatError::Unrepresentable(_)));
@@ -714,17 +726,17 @@ mod tests {
             "- [ ] A @assign(sam) @id(t-a1b2)"
         );
         assert_eq!(
-            remove_token_in_line("- [ ] @p(1) A @assign(a) B @assign(b)", "assign").unwrap(),
-            "- [ ] @p(1) A B"
+            remove_token_in_line("- [ ] @p(high) A @assign(a) B @assign(b)", "assign").unwrap(),
+            "- [ ] @p(high) A B"
         );
         assert_eq!(
-            remove_token_in_line("- [ ] @p(1) A", "p").unwrap(),
+            remove_token_in_line("- [ ] @p(high) A", "p").unwrap(),
             "- [ ] A"
         );
         assert_eq!(remove_token_in_line("- [ ] A", "p").unwrap(), "- [ ] A");
         assert_eq!(
-            set_status_in_line("  1. [ ] A @p(1)", TaskStatus::Done).unwrap(),
-            "  1. [x] A @p(1)"
+            set_status_in_line("  1. [ ] A @p(high)", TaskStatus::Done).unwrap(),
+            "  1. [x] A @p(high)"
         );
         assert_eq!(
             set_status_in_line("- [X] é", TaskStatus::Cancelled).unwrap(),

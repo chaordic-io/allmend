@@ -76,3 +76,12 @@ fn r_3_6_4_the_hotkey_asks_the_ui_to_open_quick_capture() -> Result<(), Box<dyn 
     assert_eq!(heard.load(Ordering::SeqCst), 1);
     Ok(())
 }
+
+#[test]
+fn r_3_6_52_the_app_may_open_the_print_dialog_and_a_remote_page_may_not() {
+    // On macOS Tauri's window.print() invokes this (R-3.6.52); the capability grants only it.
+    assert!(invoke("plugin:webview|print", APP_ORIGIN).is_ok());
+    assert!(invoke("plugin:webview|print", "https://example.com").is_err());
+    // No other webview command is granted.
+    assert!(invoke("plugin:webview|set_webview_zoom", APP_ORIGIN).is_err());
+}

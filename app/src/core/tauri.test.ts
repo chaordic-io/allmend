@@ -41,7 +41,8 @@ describe("the Tauri core adapter", () => {
     await core.addAttachment(vault, "Inbox.md" as NotePath, "a.png", new Uint8Array([1]));
     await core.readFile(vault, "attachments/a.png" as NotePath);
     await core.listAttachments(vault);
-    await core.search(all, "Land", ["notes"]);
+    await core.suggest(all, "Land", ["notes"]);
+    await core.search(all, { text: "land", limit: 5, locale: "de-CH" });
     await core.applyOps(vault, ops);
     await core.undo(vault, "c-1");
     await core.capturePreview("Call Bob", [{ start: 0, end: 4 }], "en-US");
@@ -56,6 +57,10 @@ describe("the Tauri core adapter", () => {
     const args = Object.fromEntries(calls);
     expect(args["core_open_vault"]).toEqual({ folder: "/home/me/Vault" });
     expect(args["core_retry_vault"]).toEqual({ folder: "/media/usb/Notes" });
+    // R-3.1.65: what a vault the open creates gets goes along as `statuses`.
+    calls.length = 0;
+    await core.openVault("/home/me/Neu", { statuses: ["In Arbeit", "Blockiert", "Wartet"] });
+    expect(calls).toEqual([["core_open_vault", { folder: "/home/me/Neu", statuses: ["In Arbeit", "Blockiert", "Wartet"] }]]);
     expect(args["core_forget_vault"]).toEqual({ folder: "/media/usb/Notes" });
     expect(args["core_query_tasks"]).toEqual({ scope: all, query: { kind: "builtin", view: "today" } });
     expect(args["core_apply_ops"]).toEqual({ vault, ops });
@@ -65,7 +70,12 @@ describe("the Tauri core adapter", () => {
     expect(args["core_capture_preview"]).toEqual({ text: "Call Bob", ignored: [{ start: 0, end: 4 }], locale: "en-US", vault: null, dateOrder: null });
     expect(args["core_capture_date_order"]).toEqual({ locale: "en-GB" });
     expect(args["core_capture"]).toEqual({ request: { vault, text: "Call Bob", ignored: [], locale: "en-US" } });
-    expect(args["core_search"]).toEqual({ scope: all, text: "Land", kinds: ["notes"] });
+    expect(args["core_suggest"]).toEqual({ scope: all, text: "Land", kinds: ["notes"] });
+    expect(args["core_search"]).toEqual({ scope: all, request: { text: "land", limit: 5, locale: "de-CH" } });
+    // R-3.6.54: quick open asks for its first rows only.
+    expect(args["core_list_notes"]).toEqual({ scope: all, limit: null });
+    await core.listNotes(all, 20);
+    expect(calls.at(-1)).toEqual(["core_list_notes", { scope: all, limit: 20 }]);
     expect(args["core_list_folders"]).toEqual({ vault, root: "projects/Website" });
   });
 

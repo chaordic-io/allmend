@@ -17,6 +17,12 @@ import { ConflictsView } from "./ConflictsView";
 import { LinkList } from "./LinkList";
 import { SettingsView } from "./SettingsView";
 import { TaskQueryView } from "./TaskSection";
+import { SearchPage } from "../search/SearchPage";
+import { go as goTo } from "../go";
+import { GLYPHS } from "../format";
+import { RowMenu } from "../tasks/RowMenu";
+import { filterProjects, shownStatus, useProjectFilter } from "../notes/projectFilter";
+import { ProjectFilterToggle, ProjectStatusLabel, useProjectMenu, useProjectStatusWord } from "../notes/ProjectStatus";
 
 // The editor (CodeMirror) loads only when a note is opened, keeping the first load small.
 const NoteEditor = lazy(() => import("../editor/NoteEditor"));
@@ -37,6 +43,7 @@ const TITLES: Readonly<Record<Route["section"], MessageKey>> = {
   changes: "nav.changes",
   conflicts: "conflict.title",
   settings: "settings.title",
+  search: "search.title",
 };
 
 export function Heading({ title, subtitle }: { readonly title: string; readonly subtitle?: string }) {
@@ -107,9 +114,23 @@ function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string
   const project =
     projects.status === "ready" ? projects.value.find((p) => p.key === projectKey && (vaultId === undefined || p.vault === vaultId)) : undefined;
   const inVault = vaultId === undefined ? {} : { vault: vaultId };
+  // R-3.6.61: the page's "…" offers the project's status actions; a page whose project was closed stays open.
+  const menu = useProjectMenu();
+  const all = projects.status === "ready" ? projects.value : [];
   return (
     <>
-      <Heading title={project?.title ?? projectKey} />
+      <header className="section__header section__header--project">
+        <h1 id="section-title" className="section__title">
+          {project?.title ?? projectKey}
+        </h1>
+        {project !== undefined && <ProjectStatusLabel status={shownStatus(project, all)} />}
+        {project !== undefined && (
+          <RowMenu label={t("project.menu", { title: project.title })} items={menu.items(project, all)} className="section__more" tabbable>
+            <span aria-hidden="true">{GLYPHS.more}</span>
+          </RowMenu>
+        )}
+      </header>
+      {menu.dialog}
       <nav className="tabs" aria-label={t("project.tabs")}>
         <a className="tabs__tab" href={formatHash({ section: "projects", key: projectKey, tab: "tasks", ...inVault })} aria-current={tab === "tasks" ? "page" : undefined}>
           {t("project.tasks")}
@@ -125,6 +146,7 @@ function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string
           scope={vaultId === undefined ? undefined : { kind: "vault", vault: vaultId as VaultId }}
           label={project?.title ?? projectKey}
           listKey={`project:${vaultId ?? ""}:${projectKey}`}
+          printable
           emptyTitle="project.emptyTitle"
           emptyBody="project.emptyBody"
         />
@@ -163,6 +185,7 @@ function ViewPage({ path, vaultId }: { readonly path: string; readonly vaultId?:
           scope={vault === null ? undefined : { kind: "vault", vault: vault.id }}
           label={note.value.parsed.title}
           listKey={`view:${vault?.id ?? ""}:${path}`}
+          printable
           emptyTitle="view.emptyTitle"
           emptyBody="view.emptyBody"
         />
@@ -179,6 +202,9 @@ export function Main({ route }: { readonly route: Route }) {
   const inVault = useInVault();
   const groupOf = useVaultGroup();
   const projects = useLoad(() => (route.section === "projects" ? core.listProjects(scope) : Promise.resolve([])), [core, scope, revision, route.section]);
+  // R-3.6.60: the Projects filter, one choice with the sidebar's.
+  const [projectFilter, setProjectFilter] = useProjectFilter();
+  const statusWord = useProjectStatusWord();
   const views = useLoad(() => (route.section === "views" ? core.listViews(scope) : Promise.resolve([])), [core, scope, revision, route.section]);
   const heading = <SectionHeading route={route} />;
   switch (route.section) {
@@ -193,6 +219,7 @@ export function Main({ route }: { readonly route: Route }) {
             label={t(TITLES[route.section])}
             listKey={route.section}
             reschedule={route.section === "upcoming"}
+            printable
             emptyTitle={EMPTY[route.section][0]}
             emptyBody={EMPTY[route.section][1]}
           />
@@ -212,23 +239,30 @@ export function Main({ route }: { readonly route: Route }) {
           <p className="section__actions section__actions--top">
             <NewProjectButton />
           </p>
+          {projects.status === "ready" && projects.value.length > 0 && <ProjectFilterToggle value={projectFilter} onChange={setProjectFilter} />}
           <LinkList
             load={
               projects.status === "ready"
                 ? {
                     status: "ready",
-                    value: projects.value.map((p) => ({
-                      key: `${p.vault}:${p.key}`,
-                      href: formatHash({ section: "projects", key: p.key, ...inVault(p.vault) }),
-                      title: p.title,
-                      detail: t("project.openTasks", { count: p.open_tasks }),
-                      ...groupOf(p.vault),
-                    })),
+                    value: filterProjects(projects.value, projectFilter).map((p) => {
+                      // A project that is not active is named so (R-3.6.60).
+                      const word = statusWord(shownStatus(p, projects.value));
+                      const count = t("project.openTasks", { count: p.open_tasks });
+                      return {
+                        key: `${p.vault}:${p.key}`,
+                        href: formatHash({ section: "projects", key: p.key, ...inVault(p.vault) }),
+                        title: p.title,
+                        detail: word === null ? count : `${word}${GLYPHS.separator}${count}`,
+                        ...groupOf(p.vault),
+                      };
+                    }),
                   }
                 : projects
             }
-            emptyTitle={t("empty.projects.title")}
-            emptyBody={t("empty.projects.body")}
+            // No project at all, or none the filter shows (R-3.6.60).
+            emptyTitle={projects.status === "ready" && projects.value.length > 0 ? t("projects.filterEmpty", { filter: projectFilter }) : t("empty.projects.title")}
+            emptyBody={projects.status === "ready" && projects.value.length > 0 ? t("projects.filterEmptyBody") : t("empty.projects.body")}
           />
         </section>
       );
@@ -287,6 +321,12 @@ export function Main({ route }: { readonly route: Route }) {
         <section className="section" aria-labelledby="section-title">
           {heading}
           <SettingsView />
+        </section>
+      );
+    case "search":
+      return (
+        <section className="section section--wide" aria-labelledby="section-title">
+          <SearchPage q={route.q} onNavigate={goTo} />
         </section>
       );
   }

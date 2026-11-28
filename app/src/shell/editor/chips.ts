@@ -22,6 +22,7 @@ export function chipLabel(token: Token, intl: IntlShape, t: T, dateFormat: DateF
     return t(dateChip, { date: formatDateValue(intl, value, dateFormat) });
   }
   switch (token.key) {
+    // R-3.6.59: "Priority: High"; a value that is no level (`@p(1)` of earlier drafts) as written.
     case "p":
       return t("task.priority", { p: value });
     case "every":

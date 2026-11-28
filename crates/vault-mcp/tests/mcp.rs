@@ -24,7 +24,7 @@ use vault_mcp::{McpServer, TOOLS, VaultService};
 type Client = RunningService<RoleClient, ClientConfig>;
 
 const PROJECT: &str = "---\ntype: project\nkey: web\n---\n# Website relaunch\n\n## Tasks\n- [ ] Pick a CMS @due(2026-11-26) @id(t-1a2b)\n  Compare two options.\n";
-const DAILY: &str = "# Daily\n- [ ] Call Sam about [[Website relaunch]] @p(1) @zz(keep) @id(t-0001)\n- [ ] Weekly sync @every(monday) @due(2026-11-23) @id(t-0002)\n\nSee [[@t-1a2b]].\n";
+const DAILY: &str = "# Daily\n- [ ] Call Sam about [[Website relaunch]] @p(high) @zz(keep) @id(t-0001)\n- [ ] Weekly sync @every(monday) @due(2026-11-23) @id(t-0002)\n\nSee [[@t-1a2b]].\n";
 
 /// The tests' "now".
 const NOW: &str = "2026-11-25T10:00:00Z";
@@ -150,12 +150,12 @@ async fn r_3_3_40_every_tool_through_mcp() {
     );
 
     // create_task: tokens in the text, fields, targets.
-    let v = ok(&client, "create_task", json!({"text": "Draft copy #writing @due(2026-11-28)", "fields": {"p": "2", "waiting": true, "est": 30}})).await;
+    let v = ok(&client, "create_task", json!({"text": "Draft copy #writing @due(2026-11-28)", "fields": {"p": "medium", "waiting": true, "est": 30}})).await;
     let new_id = v["task_id"].as_str().unwrap().to_owned();
     assert_eq!(
         read(dir, "Inbox.md"),
         format!(
-            "# Inbox\n- [ ] Draft copy #writing @due(2026-11-28) @p(2) @est(30) @id({new_id}) @waiting\n"
+            "# Inbox\n- [ ] Draft copy #writing @due(2026-11-28) @p(medium) @est(30) @id({new_id}) @waiting\n"
         )
     );
     let v = ok(
@@ -243,21 +243,26 @@ async fn r_3_3_40_every_tool_through_mcp() {
     )
     .await;
     // R-3.7.15 (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md):
-    // `#work` names a project; a new one is created with the task in its index.md.
+    // `#work` names a project; a new one is created with the task in its index.md, marked, at
+    // the vault's root (in `projects/` before
+    // docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
     assert_eq!(v["title"], "Call Bob");
     assert_eq!(v["created_project"], "work");
     // Both writes are listed, the project's creation first: each can be undone.
     let changes = v["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 2, "{changes:?}");
-    assert!(changes.iter().all(|c| c["path"] == "projects/work/index.md"
-        && c["change"].as_str().unwrap().starts_with("c-")));
+    assert!(
+        changes.iter().all(
+            |c| c["path"] == "work/index.md" && c["change"].as_str().unwrap().starts_with("c-")
+        )
+    );
     assert_ne!(changes[0]["change"], changes[1]["change"]);
     // 3pm in the vault's zone (Europe/London, UTC in November), stored in UTC (R-3.1.62,
     // docs/decisions/2026-11-27-task-times-are-stored-in-utc-and-shown-in-the-viewer-s-zone.md).
     assert_eq!(
-        read(dir, "projects/work/index.md"),
+        read(dir, "work/index.md"),
         format!(
-            "# work\n- [ ] Call Bob @due(2026-11-26T15:00Z) @every(friday) @p(1) @id({})\n",
+            "---\ntype: project\n---\n# work\n- [ ] Call Bob @due(2026-11-26T15:00Z) @every(friday) @p(high) @id({})\n",
             v["task_id"].as_str().unwrap()
         )
     );
@@ -302,14 +307,14 @@ async fn r_3_3_40_every_tool_through_mcp() {
     assert_eq!(
         after,
         before.replace(
-            "- [ ] Call Sam about [[Website relaunch]] @p(1) @zz(keep) @id(t-0001)",
+            "- [ ] Call Sam about [[Website relaunch]] @p(high) @zz(keep) @id(t-0001)",
             "- [ ] Call Sam @due(2026-11-27) @zz(keep) @id(t-0001)"
         )
     );
     let v = err(
         &client,
         "update_task",
-        json!({"id": "t-1a2b", "fields": {"p": "1"}, "expected_rev": project_rev}),
+        json!({"id": "t-1a2b", "fields": {"p": "high"}, "expected_rev": project_rev}),
     )
     .await;
     assert_eq!(v["code"], "rev_mismatch");
@@ -321,12 +326,12 @@ async fn r_3_3_40_every_tool_through_mcp() {
     ok(
         &client,
         "update_task",
-        json!({"id": "t-1a2b", "fields": {"p": "1"}, "expected_rev": rev}),
+        json!({"id": "t-1a2b", "fields": {"p": "high"}, "expected_rev": rev}),
     )
     .await;
     assert!(
         read(dir, "projects/Website relaunch/index.md")
-            .contains("- [ ] Pick a CMS @due(2026-11-26) @p(1) @id(t-1a2b)")
+            .contains("- [ ] Pick a CMS @due(2026-11-26) @p(high) @id(t-1a2b)")
     );
 
     // complete_task with recurrence: stamped with the moment of the call in UTC (R-3.1.46 as
@@ -385,12 +390,51 @@ async fn r_3_3_40_every_tool_through_mcp() {
     )
     .await;
     assert_eq!(v["total"], 1);
-    ok(
+    // R-3.3.76: ranked hits, best first, with snippets, highlights and scores; the limit cuts
+    // the hits, not the total.
+    let v = ok(
         &client,
         "search",
         json!({"query": "relaunch", "kind": "notes", "limit": 1}),
     )
     .await;
+    assert_eq!(v["hits"].as_array().unwrap().len(), 1);
+    assert!(v["total"].as_u64().unwrap() >= 1);
+    // Over notes and tasks the word has three hits; a limit of one cuts the hits to one and
+    // still reports all three in the total.
+    let all = ok(&client, "search", json!({"query": "relaunch"})).await;
+    assert_eq!(all["total"], 3);
+    assert_eq!(all["hits"].as_array().unwrap().len(), 3);
+    let cut = ok(&client, "search", json!({"query": "relaunch", "limit": 1})).await;
+    assert_eq!(cut["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(cut["total"], 3);
+    let hit = &v["hits"][0];
+    assert_eq!(hit["kind"], "note");
+    assert!(hit["score"].as_f64().unwrap() > 0.0);
+    let (start, end) = (
+        usize::try_from(hit["highlights"][0]["start"].as_u64().unwrap()).unwrap(),
+        usize::try_from(hit["highlights"][0]["end"].as_u64().unwrap()).unwrap(),
+    );
+    assert_eq!(
+        hit["snippet"].as_str().unwrap()[start..end].to_lowercase(),
+        "relaunch"
+    );
+    // R-3.3.76: the query's filter terms filter the hits; the answer gives the full-text words
+    // and the filter's canonical text.
+    let v = ok(
+        &client,
+        "search",
+        json!({"query": "draft #writing", "kind": "tasks"}),
+    )
+    .await;
+    assert_eq!(v["words"], json!(["draft"]));
+    assert_eq!(v["filter"], "#writing");
+    let hits = v["hits"].as_array().unwrap();
+    assert_ne!(hits.len(), 0);
+    for hit in hits {
+        assert_eq!(hit["kind"], "task");
+        assert_eq!(hit["title"], "Draft copy #writing", "{hit}");
+    }
     assert_eq!(
         err(&client, "search", json!({"query": "x", "kind": "files"})).await["code"],
         "invalid_input"
@@ -729,6 +773,37 @@ async fn r_3_3_46_resources_and_r_3_3_47_prompts() {
     client.cancel().await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_74_instructions_and_the_guide_resource() {
+    // R-3.3.74: the instructions are the guide's essentials; the full guide is the resource
+    // `mimirbase://guide`, listed first, read as markdown, the same text `mimirbase help agents`
+    // prints.
+    let tmp = tempfile::tempdir().unwrap();
+    vault(tmp.path());
+    let client = connect(tmp.path(), true).await;
+    let info = client.peer_info().unwrap();
+    assert_eq!(
+        info.instructions.as_deref(),
+        Some(vault_core::vault::GUIDE_ESSENTIALS)
+    );
+    let resources = client.list_resources(None).await.unwrap().resources;
+    assert_eq!(resources[0].uri, vault_mcp::GUIDE_URI);
+    assert_eq!(resources[0].mime_type.as_deref(), Some("text/markdown"));
+    let r = client
+        .read_resource(ReadResourceRequestParams::new(vault_mcp::GUIDE_URI))
+        .await
+        .unwrap();
+    let ResourceContents::TextResourceContents {
+        text, mime_type, ..
+    } = &r.contents[0]
+    else {
+        panic!("text")
+    };
+    assert_eq!(text, &vault_mcp::full_guide());
+    assert_eq!(mime_type.as_deref(), Some("text/markdown"));
+    client.cancel().await.unwrap();
+}
+
 #[test]
 fn r_3_3_41_actor_is_the_client_name() {
     // R-3.3.41
@@ -1059,12 +1134,12 @@ async fn r_3_1_62_update_task_keeps_a_value_the_task_already_has_as_written() {
     ok(
         &client,
         "update_task",
-        json!({"id": "t-f10a", "fields": {"remind": "2026-07-03T07:00", "p": 1}}),
+        json!({"id": "t-f10a", "fields": {"remind": "2026-07-03T07:00", "p": "high"}}),
     )
     .await;
     assert_eq!(
         read(dir, "Inbox.md"),
-        "# Inbox\n- [ ] Float @remind(2026-07-03T07:00) @p(1) @id(t-f10a)\n"
+        "# Inbox\n- [ ] Float @remind(2026-07-03T07:00) @p(high) @id(t-f10a)\n"
     );
     client.cancel().await.unwrap();
 }
@@ -1153,4 +1228,76 @@ fn r_3_1_46_complete_task_stamps_utc_and_counts_the_next_day_in_the_session_zone
             "# Inbox\n- [ ] Water @due(2026-11-25) @every(day) @prev(t-7a1e) @id({next})\n- [x] Water @every(day) @done(2026-11-23T23:30Z) @id(t-7a1e)\n"
         )
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_45_statuses_and_priorities_through_mcp() {
+    // R-3.3.45, R-3.1.66, R-3.10.24: `query_tasks` hits carry `status_name` and `priority`;
+    // `update_task`'s `status` is one of the vault's and reopens a closed task; a `p` or
+    // `status` the vault does not take is `invalid_input`, in `create_task` too; a done or
+    // archived project's open tasks are listed only when the query names it (R-3.2.31).
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Draft @status(in progress) @p(high) @id(t-d1a1)\n- [x] Sent @done(2026-07-01) @id(t-5e17)\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("Party")).unwrap();
+    std::fs::write(
+        dir.join("Party/index.md"),
+        "---\ntype: project\nkey: party\nstatus: archived\n---\n# Party\n- [ ] Balloons @id(t-ba11)\n",
+    )
+    .unwrap();
+    let client = connect(dir, false).await;
+    let v = ok(&client, "query_tasks", json!({"query": "in:Inbox.md"})).await;
+    assert_eq!(v["total"], 1, "{v}");
+    assert_eq!(v["tasks"][0]["status_name"], "In progress");
+    assert_eq!(v["tasks"][0]["priority"], "high");
+    let v = ok(&client, "query_tasks", json!({"query": "Balloons"})).await;
+    assert_eq!(v["total"], 0, "{v}");
+    let v = ok(&client, "query_tasks", json!({"query": "project:party"})).await;
+    assert_eq!(v["tasks"][0]["title"], "Balloons", "{v}");
+    ok(
+        &client,
+        "update_task",
+        json!({"id": "t-5e17", "fields": {"status": "waiting"}}),
+    )
+    .await;
+    assert!(
+        read(dir, "Inbox.md").contains("\n- [ ] Sent @status(Waiting) @id(t-5e17)\n"),
+        "{}",
+        read(dir, "Inbox.md")
+    );
+    for (tool, args) in [
+        (
+            "update_task",
+            json!({"id": "t-d1a1", "fields": {"status": "Someday"}}),
+        ),
+        ("update_task", json!({"id": "t-d1a1", "fields": {"p": "1"}})),
+        (
+            "create_task",
+            json!({"text": "x", "fields": {"p": "urgent"}}),
+        ),
+    ] {
+        assert_eq!(
+            err(&client, tool, args).await["code"],
+            "invalid_input",
+            "{tool}"
+        );
+    }
+    // The schema both tools advertise says so, so an agent learns it before trying.
+    for t in client.list_all_tools().await.unwrap() {
+        if matches!(t.name.as_ref(), "create_task" | "update_task") {
+            let doc = t.input_schema["properties"]["fields"]["description"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            for word in ["`high`", "`In progress`", "`invalid_input`"] {
+                assert!(doc.contains(word), "{}: {doc}", t.name);
+            }
+        }
+    }
+    client.cancel().await.unwrap();
 }

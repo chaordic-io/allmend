@@ -3,7 +3,7 @@
 // and styles are comes only from the core's parse of the editor's current text (E12); this file
 // reads no markdown. It only reads the characters at the spans the core gave (a marker's first
 // character, the digits of an ordered marker) and whitespace.
-import { EditorSelection, type EditorState, type Line, type TransactionSpec } from "@codemirror/state";
+import { type ChangeSpec, EditorSelection, type EditorState, type Line, type TransactionSpec } from "@codemirror/state";
 import { OffsetMap } from "../../core/spans";
 import type { InlineKind, ParsedNote } from "../../core/types";
 
@@ -40,6 +40,19 @@ interface StyleInfo {
   readonly closeFrom: number;
 }
 
+/** A fenced code block, in UTF-16 offsets (R-3.1.58). */
+interface FenceInfo {
+  readonly line: number;
+  readonly lastLine: number;
+  /** The opening fence run. */
+  readonly openFrom: number;
+  readonly openTo: number;
+  /** The closing fence run, when the block is closed. */
+  readonly close: { readonly from: number; readonly to: number } | null;
+  /** The core's code of the block, its lines' container prefixes taken away. */
+  readonly code: string;
+}
+
 interface LinkInfo {
   readonly from: number;
   readonly to: number;
@@ -57,6 +70,7 @@ export class ParseModel {
   private readonly quotesByLine = new Map<number, { from: number; to: number }[]>();
   readonly styles: readonly StyleInfo[];
   readonly links: readonly LinkInfo[];
+  readonly fences: readonly FenceInfo[];
 
   constructor(parsed: ParsedNote, state: EditorState) {
     const text = state.doc.toString();
@@ -98,6 +112,17 @@ export class ParseModel {
       return { kind: style.kind, from: span.from, to: span.to, openTo: map.toUnit(style.open_span.end), closeFrom: map.toUnit(style.close_span.start) };
     });
     this.links = parsed.links.map((link) => ({ ...map.range(link.span), wiki: link.syntax === "wiki", text: link.text ?? "" }));
+    this.fences = parsed.code_blocks.flatMap((block) => {
+      const [open, close] = block.fence_spans ?? [];
+      if (!block.fenced || open === undefined) return [];
+      const opening = map.range(open);
+      return [{ line: block.line, lastLine: block.last_line, openFrom: opening.from, openTo: opening.to, close: close === undefined ? null : map.range(close), code: block.code }];
+    });
+  }
+
+  /** The fenced code block `line` is in. */
+  fence(line: number): FenceInfo | undefined {
+    return this.fences.find((fence) => fence.line <= line && line <= fence.lastLine);
   }
 
   item(line: number): ItemInfo | undefined {
@@ -141,9 +166,10 @@ export interface FormatState {
   readonly ordered: boolean;
   readonly task: boolean;
   readonly quote: boolean;
+  readonly codeBlock: boolean;
 }
 
-export const PLAIN: FormatState = { heading: 0, strong: false, emphasis: false, strikethrough: false, code: false, link: false, bullet: false, ordered: false, task: false, quote: false };
+export const PLAIN: FormatState = { heading: 0, strong: false, emphasis: false, strikethrough: false, code: false, link: false, bullet: false, ordered: false, task: false, quote: false, codeBlock: false };
 
 /** The lines the main selection touches: the non-blank ones, or the cursor's line. */
 function selectedLines(state: EditorState): Line[] {
@@ -199,6 +225,7 @@ export function formatState(state: EditorState, model: ParseModel): FormatState 
     ordered: kind("ordered"),
     task: kind("task"),
     quote: every((line) => model.quoted(line.number)),
+    codeBlock: model.fence(state.doc.lineAt(from).number) !== undefined,
   };
 }
 
@@ -256,6 +283,25 @@ export function toggleLink(state: EditorState, model: ParseModel): TransactionSp
   return { changes: { from, to, insert }, selection: EditorSelection.cursor(cursor) };
 }
 
+/**
+ * A line format's changes with the selection kept on the same text (R-3.6.50): a marker put in
+ * where the cursor (or a selection's end) is goes in front of it, and one taken away or replaced
+ * around it leaves it where that text now starts. CodeMirror's own mapping keeps a position in
+ * front of text inserted at it, which left the cursor before a new `# ` or `- `.
+ */
+function keepingText(state: EditorState, changes: ChangeSpec): TransactionSpec {
+  const set = state.changes(changes);
+  const touched: { fromA: number; toA: number; toB: number }[] = [];
+  set.iterChanges((fromA, toA, _fromB, toB) => {
+    touched.push({ fromA, toA, toB });
+  });
+  // A position in (or at either end of) a marker put in, replaced or taken away goes after what
+  // now stands there: the line's text. Anywhere else it moves with the text around it.
+  const map = (pos: number) => touched.find((c) => c.fromA <= pos && pos <= c.toA)?.toB ?? set.mapPos(pos, 1);
+  const ranges = state.selection.ranges.map((range) => EditorSelection.range(map(range.anchor), map(range.head)));
+  return { changes: set, selection: EditorSelection.create(ranges, state.selection.mainIndex) };
+}
+
 /** Where a plain line's text starts: after its quote markers and its indentation. */
 function textStart(model: ParseModel, line: Line): number {
   let at = model.quoteEnd(line);
@@ -288,7 +334,7 @@ export function setHeading(state: EditorState, model: ParseModel, level: number,
       changes.push({ from: item?.contentFrom ?? textStart(model, line), insert: marker });
     }
   }
-  return { changes };
+  return keepingText(state, changes);
 }
 
 function markerText(kind: ListKind, n: number, bullet = "-"): string {
@@ -305,7 +351,7 @@ export function toggleList(state: EditorState, model: ParseModel, kind: ListKind
       const item = model.item(line.number);
       if (item !== undefined) changes.push({ from: item.markerFrom, to: item.contentFrom });
     }
-    return { changes };
+    return keepingText(state, changes);
   }
   lines.forEach((line, at) => {
     const item = model.item(line.number);
@@ -314,7 +360,7 @@ export function toggleList(state: EditorState, model: ParseModel, kind: ListKind
     if (item !== undefined) changes.push({ from: item.markerFrom, to: item.contentFrom, insert });
     else changes.push({ from: textStart(model, line), insert });
   });
-  return { changes };
+  return keepingText(state, changes);
 }
 
 /** Quotes the selected lines; when they all are quoted, takes their first `>` away. */
@@ -330,7 +376,114 @@ export function toggleQuote(state: EditorState, model: ParseModel): TransactionS
   } else {
     for (const line of lines) changes.push({ from: line.from, insert: "> " });
   }
-  return { changes };
+  return keepingText(state, changes);
+}
+
+/**
+ * Code block (R-3.6.50, R-3.6.53): in a fenced block, takes its fence lines away, keeping the
+ * code; else puts the selected lines between a ```` ``` ```` line and a closing one, or, with
+ * nothing selected, puts an empty block in (on an empty line, there; else after the cursor's
+ * line) with the cursor on its empty line.
+ */
+export function toggleCodeBlock(state: EditorState, model: ParseModel): TransactionSpec {
+  const { from, to } = state.selection.main;
+  const fence = model.fence(state.doc.lineAt(from).number);
+  if (fence !== undefined) {
+    const open = state.doc.lineAt(fence.openFrom);
+    const close = fence.close === null ? null : state.doc.lineAt(fence.close.from);
+    const item = itemOpening(model, open.number, fence.openFrom);
+    const changes: { from: number; to: number }[] = [];
+    if (item === undefined) {
+      changes.push({ from: open.from, to: Math.min(open.to + 1, state.doc.length) });
+    } else {
+      // The fence opens a list item (`- ```js`): the item and its marker stay, and its first
+      // code line moves up into it, its continuation indentation gone.
+      const codeLine = open.number + 1;
+      if (codeLine <= Math.min(fence.lastLine, state.doc.lines) && (close === null || codeLine < close.number)) {
+        const next = state.doc.line(codeLine);
+        const prefix = continuation(state, model, open, fence.openFrom);
+        let k = 0;
+        while (k < prefix.length && next.text[k] === prefix[k]) k += 1;
+        changes.push({ from: item.contentFrom, to: next.from + k });
+      } else {
+        changes.push({ from: item.contentFrom, to: open.to });
+      }
+    }
+    if (close !== null) changes.push({ from: close.from === 0 ? 0 : close.from - 1, to: close.to });
+    return keepingText(state, changes);
+  }
+  const first = state.doc.lineAt(from);
+  if (from === to) {
+    if (first.text.trim() === "") return { changes: { from: first.from, to: first.to, insert: "```\n\n```" }, selection: EditorSelection.cursor(first.from + 4) };
+    return { changes: { from: first.to, insert: "\n```\n\n```" }, selection: EditorSelection.cursor(first.to + 5) };
+  }
+  const lines = selectedLines(state);
+  const firstLine = lines[0] ?? first;
+  const lastLine = lines.at(-1) ?? first;
+  // A fence longer than every backtick fence in the selected lines, and every backtick run that
+  // starts a line of a fenced block's code (a ``` line in a ~~~ block), so none of them closes it
+  // (CommonMark: a closing fence is at least as long as the opening one).
+  let longest = 2;
+  for (const f of model.fences) {
+    if (f.lastLine < firstLine.number || f.line > lastLine.number) continue;
+    for (const run of [{ from: f.openFrom, to: f.openTo }, f.close]) {
+      if (run !== null && state.doc.sliceString(run.from, run.from + 1) === "`") longest = Math.max(longest, run.to - run.from);
+    }
+    for (const codeLine of f.code.split("\n")) {
+      const ticks = /^[ \t]*(`+)/.exec(codeLine)?.[1];
+      if (ticks !== undefined) longest = Math.max(longest, ticks.length);
+    }
+  }
+  const run = "`".repeat(longest + 1);
+  return {
+    changes: [
+      { from: firstLine.from, insert: `${run}\n` },
+      { from: lastLine.to, insert: `\n${run}` },
+    ],
+    selection: EditorSelection.range(firstLine.from + run.length + 1, lastLine.to + run.length + 1),
+  };
+}
+
+/** The innermost list item whose own line is `line` and whose text the fence at `openFrom` starts. */
+function itemOpening(model: ParseModel, line: number, openFrom: number): ItemInfo | undefined {
+  let found: ItemInfo | undefined;
+  for (const item of model.items) if (item.line === line && item.contentFrom <= openFrom && (found === undefined || item.contentFrom > found.contentFrom)) found = item;
+  return found;
+}
+
+/**
+ * What a line under `line` starts with to stay in its containers up to `upTo`: its quote markers
+ * and indentation as written, each list marker on it (and the space after) as spaces.
+ */
+function continuation(state: EditorState, model: ParseModel, line: Line, upTo: number): string {
+  let out = "";
+  let pos = line.from;
+  const items = model.items.filter((item) => item.line === line.number && item.contentFrom <= upTo).sort((a, b) => a.markerFrom - b.markerFrom);
+  for (const item of items) {
+    out += state.doc.sliceString(pos, item.markerFrom) + " ".repeat(item.contentFrom - item.markerFrom);
+    pos = item.contentFrom;
+  }
+  return out + state.doc.sliceString(pos, upTo);
+}
+
+/**
+ * Enter at the end of a code block's opening fence (```` ``` ````, a language after it if any)
+ * that has no closing fence yet (R-3.6.53): the closing fence goes in too, the cursor on the empty
+ * line between. Null otherwise.
+ */
+export function closeFence(state: EditorState, model: ParseModel): TransactionSpec | null {
+  if (state.selection.ranges.length !== 1 || !state.selection.main.empty) return null;
+  const at = state.selection.main.head;
+  const line = state.doc.lineAt(at);
+  const fence = model.fence(line.number);
+  if (fence?.close !== null || at !== line.to || state.doc.lineAt(fence.openFrom).number !== line.number) return null;
+  // Only while nothing is written after it: a block whose code is there already is left alone.
+  if (state.doc.sliceString(line.to).trim() !== "") return null;
+  // In a list item the new lines are the item's text: its marker becomes spaces.
+  const prefix = continuation(state, model, line, fence.openFrom);
+  const run = state.doc.sliceString(fence.openFrom, fence.openTo);
+  const insert = `\n${prefix}\n${prefix}${run}`;
+  return { changes: { from: at, insert }, selection: EditorSelection.cursor(at + 1 + prefix.length), scrollIntoView: true };
 }
 
 /** The number an ordered item's marker carries, and its delimiter (`.` or `)`). */
@@ -429,7 +582,7 @@ export function indentItem(state: EditorState, model: ParseModel, out: boolean):
     else next = removeColumns(at.text, -delta);
     if (next !== at.text) changes.push({ from: at.from, to: at.from + at.text.length, insert: next });
   }
-  return { changes };
+  return keepingText(state, changes);
 }
 
 /** Indentation with `n` columns taken from its start (a tab counts as 4). */

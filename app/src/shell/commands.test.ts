@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { filterCommands, matchesWords, type Command } from "./commands";
+import { arrowStep, filterCommands, matchesWords, type Command } from "./commands";
 
 const command = (label: string, id = label): Command => ({ id, group: "actions", label, run: () => undefined });
 const commands = fc.uniqueArray(fc.string({ maxLength: 12 }), { maxLength: 8 }).map((labels) => labels.map((l, i) => command(l, String(i))));
@@ -51,5 +51,26 @@ describe("matchesWords", () => {
     );
     expect(matchesWords("Website relaunch", "relaunch WEB", "en-US")).toBe(true);
     expect(matchesWords("Website relaunch", "shop", "en-US")).toBe(false);
+  });
+});
+
+describe("R-3.6.3, R-3.6.54: arrowStep", () => {
+  it("moves down and up round the ends, and ignores other keys", () => {
+    expect(arrowStep("ArrowDown", 0, 3)).toBe(1);
+    expect(arrowStep("ArrowDown", 2, 3)).toBe(0);
+    expect(arrowStep("ArrowUp", 0, 3)).toBe(2);
+    expect(arrowStep("Enter", 0, 3)).toBeNull();
+    expect(arrowStep("ArrowDown", 0, 0)).toBe(0);
+  });
+
+  it("always lands on an option", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 50 }), fc.nat(), fc.boolean(), (count, at, down) => {
+        const next = arrowStep(down ? "ArrowDown" : "ArrowUp", at % count, count);
+        expect(next).not.toBeNull();
+        expect(next).toBeGreaterThanOrEqual(0);
+        expect(next).toBeLessThan(count);
+      }),
+    );
   });
 });

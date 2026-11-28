@@ -18,6 +18,17 @@ pub struct Vault {
     pub created_at: i64,
 }
 
+/// A deleted vault's account record, kept until its purge (R-3.8.12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedVault {
+    /// The vault as it was.
+    pub vault: Vault,
+    /// When it was deleted (unix seconds).
+    pub deleted_at: i64,
+    /// Whether the purge of its data has begun (it can no longer be restored).
+    pub purge_started: bool,
+}
+
 /// A vault and the caller's role in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultWithRole {
@@ -244,6 +255,156 @@ impl Db {
             .bind(grant.vault_id().as_str())
             .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// A deleted vault's record, for deciding on a restore ([`crate::authz::authorize_restore`]);
+    /// `None` when there is no such vault or it is not deleted. No grant: a deleted vault has
+    /// none, and the decision comes after.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn deleted_vault(&self, vault_id: &VaultId) -> Result<Option<DeletedVault>, DbError> {
+        let row: Option<(String, String, String, i64, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT id, name, owner_id, created_at, deleted_at, purge_started_at FROM vaults \
+             WHERE id = $1 AND deleted_at IS NOT NULL",
+        )
+        .bind(vault_id.as_str())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|(id, name, owner, created, deleted_at, purge)| {
+            Ok(DeletedVault {
+                vault: vault_from_row(&id, name, &owner, created)?,
+                deleted_at,
+                purge_started: purge.is_some(),
+            })
+        })
+        .transpose()
+    }
+
+    /// Restores the deleted vault the grant is for (R-3.8.12): its members are back with their
+    /// roles. Its invites stay revoked and it stays out of its agent tokens' scopes (assumed
+    /// 2026-11-28, not confirmed), so no credential handed out before the deletion works again.
+    /// The update itself checks again that the caller is the account owner, that the vault is
+    /// still deleted, inside the `keep_secs` after its deletion and not being purged, so it never
+    /// races a purge.
+    ///
+    /// # Errors
+    /// [`StoreError::NotFound`] when the vault may no longer be restored; database failures.
+    pub async fn restore_vault(
+        &self,
+        grant: &Grant,
+        keep_secs: i64,
+        now: i64,
+    ) -> Result<Vault, StoreError> {
+        require(grant, &Action::Restore)?;
+        let user = grant.user().ok_or(StoreError::NotFound)?;
+        let vault_id = grant.vault_id().as_str();
+        let mut tx = self.pool.begin().await?;
+        let restored = sqlx::query(
+            "UPDATE vaults SET deleted_at = NULL, updated_at = $1 WHERE id = $2 AND owner_id = $3 \
+             AND deleted_at IS NOT NULL AND deleted_at > $4 AND purge_started_at IS NULL",
+        )
+        .bind(now)
+        .bind(vault_id)
+        .bind(user.as_str())
+        .bind(now.saturating_sub(keep_secs))
+        .execute(&mut *tx)
+        .await?;
+        if restored.rows_affected() != 1 {
+            return Err(StoreError::NotFound);
+        }
+        sqlx::query(
+            "UPDATE invites SET revoked_at = $1 \
+             WHERE vault_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL",
+        )
+        .bind(now)
+        .bind(vault_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM agent_token_vaults WHERE vault_id = $1")
+            .bind(vault_id)
+            .execute(&mut *tx)
+            .await?;
+        let (id, name, owner, created): (String, String, String, i64) =
+            sqlx::query_as("SELECT id, name, owner_id, created_at FROM vaults WHERE id = $1")
+                .bind(vault_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        Ok(vault_from_row(&id, name, &owner, created)?)
+    }
+
+    /// The deleted vaults whose purge is due: deleted at or before `cutoff` (for the purge job,
+    /// never for a request; R-3.8.12).
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn vaults_due_for_purge(&self, cutoff: i64) -> Result<Vec<VaultId>, DbError> {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT id FROM vaults WHERE deleted_at IS NOT NULL AND deleted_at <= $1 ORDER BY id",
+        )
+        .bind(cutoff)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|(id,)| VaultId::parse(id).ok_or(DbError::Corrupt("vault id")))
+            .collect()
+    }
+
+    /// Marks the purge of a deleted vault as begun, if it is still deleted and was deleted at
+    /// or before `cutoff`; from then on it can no longer be restored. Returns whether the purge
+    /// may go ahead (a vault restored meanwhile is left alone).
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn begin_vault_purge(
+        &self,
+        vault_id: &VaultId,
+        cutoff: i64,
+        now: i64,
+    ) -> Result<bool, DbError> {
+        let done = sqlx::query(
+            "UPDATE vaults SET purge_started_at = COALESCE(purge_started_at, $1) \
+             WHERE id = $2 AND deleted_at IS NOT NULL AND deleted_at <= $3",
+        )
+        .bind(now)
+        .bind(vault_id.as_str())
+        .bind(cutoff)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    /// Deletes a purged vault's account record and every row of it (memberships, invites, its
+    /// place in agent tokens' scopes), once its store data is gone. Only a vault whose purge has
+    /// begun ([`Db::begin_vault_purge`]) is deleted.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn finish_vault_purge(&self, vault_id: &VaultId) -> Result<(), DbError> {
+        let mut tx = self.pool.begin().await?;
+        let purging: Option<(String,)> =
+            sqlx::query_as("SELECT id FROM vaults WHERE id = $1 AND purge_started_at IS NOT NULL")
+                .bind(vault_id.as_str())
+                .fetch_optional(&mut *tx)
+                .await?;
+        if purging.is_none() {
+            return Ok(());
+        }
+        // The rows that refer to it go first, also where the database does not cascade.
+        for delete in [
+            "DELETE FROM agent_token_vaults WHERE vault_id = $1",
+            "DELETE FROM invites WHERE vault_id = $1",
+            "DELETE FROM memberships WHERE vault_id = $1",
+            "DELETE FROM vaults WHERE id = $1",
+        ] {
+            sqlx::query(delete)
+                .bind(vault_id.as_str())
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         Ok(())
     }

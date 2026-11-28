@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { ariaChord, detectPlatform, formatChord, isEditableTarget, matchShortcut, SHORTCUTS, type KeyInput, type Platform } from "./keymap";
+import { ariaChord, detectPlatform, formatChord, isEditableTarget, matchesChord, matchShortcut, SHORTCUTS, type Chord, type KeyInput, type Platform } from "./keymap";
 
 const base: KeyInput = { key: "", code: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, inEditable: false };
 const press = (overrides: Partial<KeyInput>): KeyInput => ({ ...base, ...overrides });
@@ -32,16 +32,85 @@ describe("R-3.6.3: the shortcut map", () => {
     expect(ariaChord(SHORTCUTS.tasksTab, "mac")).toBe("Meta+1");
   });
 
+  it("R-3.6.52: prints with Mod-P, also from a field and on a Cyrillic layout; P alone types", () => {
+    expect(matchShortcut(press({ key: "p", metaKey: true }), "mac")).toBe("print");
+    expect(matchShortcut(press({ key: "p", ctrlKey: true, inEditable: true }), "other")).toBe("print");
+    expect(matchShortcut(press({ key: "з", code: "KeyP", ctrlKey: true }), "other")).toBe("print");
+    expect(matchShortcut(press({ key: "p" }), "other")).toBeNull();
+    expect(matchShortcut(press({ key: "p", ctrlKey: true, shiftKey: true }), "other")).toBeNull();
+    expect(formatChord(SHORTCUTS.print, "mac", "Ctrl")).toBe("⌘P");
+  });
+
+  it("R-3.6.14: opens a task's first title link with Mod+Enter; Enter alone and the other modifier don't", () => {
+    expect(matchShortcut(press({ key: "Enter", code: "Enter", metaKey: true }), "mac")).toBe("openTitleLink");
+    expect(matchShortcut(press({ key: "Enter", code: "NumpadEnter", ctrlKey: true }), "other")).toBe("openTitleLink");
+    expect(matchShortcut(press({ key: "Enter", code: "Enter", ctrlKey: true }), "mac")).toBeNull();
+    expect(matchShortcut(press({ key: "Enter", code: "Enter" }), "other")).toBeNull();
+    expect(matchShortcut(press({ key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true }), "other")).toBeNull();
+  });
+
+  it("R-3.6.54: opens quick open with Mod-O, also from a field; O alone and Mod-Shift-O don't", () => {
+    expect(matchShortcut(press({ key: "o", metaKey: true }), "mac")).toBe("quickOpen");
+    expect(matchShortcut(press({ key: "o", ctrlKey: true, inEditable: true }), "other")).toBe("quickOpen");
+    expect(matchShortcut(press({ key: "щ", code: "KeyO", ctrlKey: true }), "other")).toBe("quickOpen");
+    expect(matchShortcut(press({ key: "o" }), "other")).toBeNull();
+    expect(matchShortcut(press({ key: "O", ctrlKey: true, shiftKey: true }), "other")).toBeNull();
+    expect(formatChord(SHORTCUTS.quickOpen, "other", "Strg")).toBe("Strg+O");
+  });
+
+  it("R-3.6.55: opens search with Mod-Shift-F; Mod-F alone is left to the editor and the browser", () => {
+    expect(matchShortcut(press({ key: "F", code: "KeyF", metaKey: true, shiftKey: true }), "mac")).toBe("search");
+    expect(matchShortcut(press({ key: "F", code: "KeyF", ctrlKey: true, shiftKey: true, inEditable: true }), "other")).toBe("search");
+    expect(matchShortcut(press({ key: "f", ctrlKey: true }), "other")).toBeNull();
+    expect(matchShortcut(press({ key: "F", shiftKey: true }), "other")).toBeNull();
+    expect(matchShortcut(press({ key: "F", ctrlKey: true, shiftKey: true, altKey: true }), "other")).toBeNull();
+  });
+
+  it("R-3.6.55: labels a Shift chord per platform, with Shift's name from the catalogue", () => {
+    expect(formatChord(SHORTCUTS.search, "mac", "Ctrl")).toBe("⇧⌘F");
+    expect(formatChord(SHORTCUTS.search, "other", "Strg", "Umschalt")).toBe("Strg+Umschalt+F");
+    expect(formatChord(SHORTCUTS.search, "other", "Ctrl")).toBe("Ctrl+Shift+F");
+    expect(formatChord({ key: "x", mod: false, shift: true }, "other", "Ctrl", "Maj")).toBe("Maj+X");
+    expect(formatChord({ key: "x", mod: false, shift: true }, "mac", "Ctrl")).toBe("⇧X");
+    expect(ariaChord(SHORTCUTS.search, "mac")).toBe("Meta+Shift+F");
+    expect(ariaChord(SHORTCUTS.search, "other")).toBe("Control+Shift+F");
+  });
+
+  it("no two shortcuts share a chord (Mod-O, Mod-Shift-F beside Mod-P and Mod-K)", () => {
+    const chords = Object.values(SHORTCUTS).map((c: Chord) => `${c.key}|${String(c.mod)}|${String(c.shift ?? false)}`);
+    expect(new Set(chords).size).toBe(chords.length);
+  });
+
   it("matches the physical key on layouts whose letters aren't Latin", () => {
     expect(matchShortcut(press({ key: "л", code: "KeyK", ctrlKey: true }), "other")).toBe("commandPalette");
   });
 
-  it("never fires with the other platform's modifier, Alt or Shift held", () => {
+  it("never fires with the other platform's modifier or Alt held, nor with Shift for a chord without it", () => {
     fc.assert(
       fc.property(platform, fc.string({ maxLength: 2 }), fc.boolean(), fc.boolean(), (p, key, alt, shift) => {
         const other = p === "mac" ? { ctrlKey: true } : { metaKey: true };
         expect(matchShortcut(press({ key, ...other }), p)).toBeNull();
         if (alt || shift) expect(matchShortcut(press({ key, altKey: alt, shiftKey: shift }), p)).toBeNull();
+        // Only Mod-Shift-F has Shift; Alt never matches.
+        if (alt) expect(matchShortcut(press({ key, altKey: true, shiftKey: shift, ...(p === "mac" ? { metaKey: true } : { ctrlKey: true }) }), p)).toBeNull();
+      }),
+    );
+  });
+
+  it("matches a chord outside the map as matchShortcut matches the map's (R-3.6.56's Mod+F)", () => {
+    const find: Chord = { key: "f", mod: true };
+    expect(matchesChord(press({ key: "f", code: "KeyF", ctrlKey: true }), find, "other")).toBe(true);
+    expect(matchesChord(press({ key: "f", code: "KeyF", metaKey: true }), find, "mac")).toBe(true);
+    expect(matchesChord(press({ key: "а", code: "KeyF", ctrlKey: true }), find, "other")).toBe(true);
+    // Dvorak's U on the F key is U.
+    expect(matchesChord(press({ key: "u", code: "KeyF", ctrlKey: true }), find, "other")).toBe(false);
+    expect(matchesChord(press({ key: "f", code: "KeyF", ctrlKey: true, metaKey: true }), find, "mac")).toBe(false);
+    expect(matchesChord(press({ key: "F", code: "KeyF", ctrlKey: true, shiftKey: true }), find, "other")).toBe(false);
+    fc.assert(
+      fc.property(platform, fc.string({ maxLength: 2 }), fc.string({ maxLength: 8 }), fc.boolean(), fc.boolean(), fc.boolean(), fc.boolean(), (p, key, code, meta, ctrl, alt, shift) => {
+        const input = press({ key, code, metaKey: meta, ctrlKey: ctrl, altKey: alt, shiftKey: shift });
+        for (const [action, chord] of Object.entries(SHORTCUTS) as [keyof typeof SHORTCUTS, Chord][])
+          if (matchesChord(input, chord, p)) expect(matchShortcut(input, p)).toBe(action);
       }),
     );
   });

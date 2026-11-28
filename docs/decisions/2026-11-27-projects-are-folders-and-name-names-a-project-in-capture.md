@@ -14,7 +14,7 @@ tests:
   - "crates/vault-core/src/session/tests/lists.rs: r_3_10_20_a_project_page_lists_index_md_first"
   - "crates/vault-core/src/capture/tests.rs: the `#Name` project chip tests"
   - "app/src-tauri/tests/core_bridge.rs: status_choice_folders_projects_and_capture_defaults_cross_the_bridge"
-superseded-by:               # set later: the file of the decision that replaced it
+superseded-by: docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md  # its projects/ folder part; the rest stands
 ---
 
 ## Trigger

@@ -30,25 +30,19 @@ pub fn ensure_project_key(set: &NoteSet<'_>, key: &str) -> Result<OpOutcome, OpE
     })
 }
 
-/// Writes `key:` into a project's `index.md`, creating the note (`key:` and `# <title>`) when
-/// the folder has none yet (R-3.1.36).
+/// Writes `key:` into a project's `index.md`. A project always has its `index.md`, the note
+/// that marks its folder (R-3.1.36, R-3.1.43).
+///
+/// # Errors
+/// [`OpError::NoSuchNote`] if it does not; frontmatter that cannot be edited.
 fn write_key(
     set: &NoteSet<'_>,
     p: &crate::project::Project,
     key: &str,
     changes: &mut Changes,
 ) -> Result<(), OpError> {
-    match set.get(&p.note) {
-        Some(note) => changes.edit(&p.note, note.set_frontmatter_field("key", key)?),
-        None => changes.create(
-            &p.note,
-            &format!(
-                "---\nkey: {}\n---\n# {}\n",
-                crate::format::yaml_scalar(key),
-                p.title
-            ),
-        ),
-    }
+    let note = set.note(&p.note)?;
+    changes.edit(&p.note, note.set_frontmatter_field("key", key)?);
     Ok(())
 }
 
@@ -113,7 +107,7 @@ pub fn keep_project_keys(
     // projects are resolved again until no key changes.
     loop {
         notes.sort_by(|a, b| a.path.cmp(&b.path));
-        let (after, _) = Projects::resolve(&notes, set.projects_dir());
+        let (after, _) = Projects::resolve(&notes);
         let changed: Vec<&Project> = before
             .list
             .iter()
@@ -147,41 +141,6 @@ pub fn keep_project_keys(
     let mut changes = Changes::default();
     for p in kept {
         write_key(set, p, p.key.as_str(), &mut changes)?;
-    }
-    Ok(OpOutcome {
-        changes: changes.into_vec(),
-        ..OpOutcome::default()
-    })
-}
-
-/// Retitles the note at `path` to `name` (R-3.6.42): when its title comes from its first `# `
-/// heading written as plain text (the title exactly, R-3.1.7), that heading's text becomes
-/// `name`; the rest of the line, and every other line, is kept. A note titled by its file name,
-/// or whose heading has markup, is unchanged, as is a blank `name`.
-///
-/// # Errors
-/// [`OpError::NoSuchNote`] for `path`.
-pub fn retitle_note(set: &NoteSet<'_>, path: &VaultPath, name: &str) -> Result<OpOutcome, OpError> {
-    let note = set.note(path)?;
-    let name = name.trim();
-    let mut changes = Changes::default();
-    let heading = note
-        .headings
-        .iter()
-        .find(|h| h.level == 1 && !h.text.is_empty())
-        .filter(|h| h.text == note.title && !name.is_empty() && name != note.title);
-    if let Some(h) = heading {
-        let line = &note.source()[h.span.range()];
-        if let Some(rest) = line.strip_prefix("# ") {
-            let start = h.span.start + 2 + (rest.len() - rest.trim_start().len());
-            let end = h.span.start + line.trim_end().len();
-            if start <= end && note.source()[start..end] == *h.text {
-                changes.edit(
-                    path,
-                    Edit::replace(crate::model::Span::new(start, end), name),
-                );
-            }
-        }
     }
     Ok(OpOutcome {
         changes: changes.into_vec(),

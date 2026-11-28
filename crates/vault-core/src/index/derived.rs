@@ -90,12 +90,13 @@ impl Derived {
 
 pub(crate) use crate::model::fold::fold;
 
-/// The folded words of a text: maximal runs of letters and digits (R-3.2.24).
+/// The folded words of a text: maximal runs of letters and digits, with the combining marks
+/// that belong to them (R-3.2.24). The same split as ranked search's (R-3.2.29), so both find
+/// a word alike.
 pub(crate) fn words(text: &str) -> BTreeSet<String> {
-    fold(text)
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_owned)
+    crate::search::words::split(text)
+        .into_iter()
+        .map(|w| w.norm)
         .collect()
 }
 

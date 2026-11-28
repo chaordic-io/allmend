@@ -14,6 +14,7 @@ import type {
   HistoryFilter,
   LinkRef,
   LinkTarget,
+  NewVault,
   NoteDocument,
   NotePath,
   NoteSummary,
@@ -21,6 +22,8 @@ import type {
   ParsedNote,
   ProjectSummary,
   SearchHit,
+  SearchRequest,
+  SearchResult,
   SearchKind,
   Span,
   StatusChoice,
@@ -47,8 +50,11 @@ export type Unsubscribe = () => void;
 export interface CoreApi {
   /** The vaults this client has mounted. */
   listVaults(): Promise<readonly VaultSummary[]>;
-  /** Mounts the vault in a folder (desktop, mobile), creating its `.mimirbase/` if needed. */
-  openVault(folder: string): Promise<VaultSummary>;
+  /**
+   * Mounts the vault in a folder (desktop, mobile), creating its `.mimirbase/` if needed; a
+   * vault created so gets `created` (R-3.1.65), without it the English default statuses.
+   */
+  openVault(folder: string, created?: NewVault): Promise<VaultSummary>;
   /** Unmounts a vault; its files stay where they are. */
   closeVault(vault: VaultId): Promise<void>;
   /**
@@ -68,7 +74,8 @@ export interface CoreApi {
   queryTasks(scope: VaultScope, query: TaskQuery, status?: StatusChoice): Promise<TaskQueryResult>;
   getTask(task: TaskRef): Promise<TaskDetail>;
   listProjects(scope: VaultScope): Promise<readonly ProjectSummary[]>;
-  listNotes(scope: VaultScope): Promise<readonly NoteSummary[]>;
+  /** Each vault's notes in path order, vault after vault; with `limit`, the first that many (quick open, R-3.6.54). */
+  listNotes(scope: VaultScope, limit?: number): Promise<readonly NoteSummary[]>;
   /** Saved views: notes under `views/` (02-queries.md). */
   listViews(scope: VaultScope): Promise<readonly NoteSummary[]>;
   /** Assignee handles in use, for the capture `@` picker. */
@@ -83,8 +90,13 @@ export interface CoreApi {
   backlinks(vault: VaultId, path: NotePath): Promise<readonly Backlink[]>;
   /** What a link written in the note `from` points at (R-3.2.22), or null when nothing matches. */
   resolveLink(vault: VaultId, from: NotePath, link: LinkRef): Promise<LinkTarget | null>;
-  /** Titles, headings and tasks matching what's typed, for `[[` autocomplete. */
-  search(scope: VaultScope, text: string, kinds: readonly SearchKind[]): Promise<readonly SearchHit[]>;
+  /** Titles, headings and tasks matching what's typed, for `[[` autocomplete and the capture pickers (R-3.2.24). */
+  suggest(scope: VaultScope, text: string, kinds: readonly SearchKind[]): Promise<readonly SearchHit[]>;
+  /**
+   * Ranked full-text search (R-3.2.29): quick open (R-3.6.54) and the search page (R-3.6.55). Over
+   * several vaults the hits are merged by score and cut to the limit.
+   */
+  search(scope: VaultScope, request: SearchRequest): Promise<SearchResult>;
 
   /**
    * Copies a file into the vault's attachments folder (`attachments` in config.toml), under its
@@ -107,8 +119,8 @@ export interface CoreApi {
    * The notes tree (06 "Notes tree", R-3.10.14): every folder holding a note at any depth and
    * every empty folder (one holding no file at any depth, R-3.10.15), parents before children, in
    * path order, the root (`""`) first. Hidden folders (`.mimirbase/`, any name starting with `.`)
-   * are never listed; without `root`, `views/` and the attachments folder are left out too, and the
-   * projects folder is listed like any other (R-3.6.41); with `root` (a project's folder), only
+   * are never listed; without `root`, `views/` and the attachments folder are left out too, and project
+   * folders are listed like any other (R-3.6.41); with `root` (a project's folder), only
    * that subtree. Notes and folders are created, renamed, moved and deleted through `applyOps`.
    */
   listFolders(vault: VaultId, root?: NotePath): Promise<readonly FolderEntry[]>;

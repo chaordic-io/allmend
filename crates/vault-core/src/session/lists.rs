@@ -11,13 +11,13 @@ use super::{ApiError, Session, project_query};
 use crate::model::{DateValue, TaskStatus};
 use crate::query::{
     Comparison, DateAnchor, DateField, DateSpec, Expr, FieldValue, Group, ProjectSpec, Query,
-    SortKey, Term, parse as parse_query,
+    SortKey, StatusSpec, Term, parse as parse_query,
 };
 use crate::recurrence::{Repeat, Rule, Unit};
 use crate::vault::{TODAY_MD, UPCOMING_MD};
 
 /// The top-level conjuncts of a filter: its operands when it is an `And`, else itself.
-fn conjuncts(filter: Option<Expr>) -> Vec<Expr> {
+pub(super) fn conjuncts(filter: Option<Expr>) -> Vec<Expr> {
     match filter {
         None => Vec::new(),
         Some(Expr::And(items)) => items,
@@ -26,7 +26,7 @@ fn conjuncts(filter: Option<Expr>) -> Vec<Expr> {
 }
 
 /// A filter from conjuncts (the `And` invariant: at least two operands).
-fn conjoin(mut items: Vec<Expr>) -> Option<Expr> {
+pub(super) fn conjoin(mut items: Vec<Expr>) -> Option<Expr> {
     match items.len() {
         0 => None,
         1 => items.pop(),
@@ -49,7 +49,7 @@ fn is_open(e: &Expr) -> bool {
 
 /// Whether the query names a status the choice cannot replace (R-3.10.18): any status term other
 /// than a top-level `is:open`.
-fn status_fixed(query: &Query) -> bool {
+pub(super) fn status_fixed(query: &Query) -> bool {
     conjuncts(query.filter.clone())
         .iter()
         .filter(|e| !is_open(e))
@@ -88,7 +88,12 @@ fn completed_on(day: Date) -> Expr {
 /// `query` with its status term replaced by `choice` (R-3.10.18). In "Done", the list is ordered
 /// by completion, newest first, and a list grouped by due date is grouped by completion day;
 /// Today in "Done" is what was completed today.
-fn with_status(mut query: Query, choice: StatusChoice, today_view: bool, today: Date) -> Query {
+pub(super) fn with_status(
+    mut query: Query,
+    choice: StatusChoice,
+    today_view: bool,
+    today: Date,
+) -> Query {
     let mut items: Vec<Expr> = conjuncts(query.filter.take())
         .into_iter()
         .filter(|e| !is_open(e))
@@ -165,6 +170,11 @@ fn fixed_fields(session: &Session, query: &Query, today: Date) -> TaskDefaults {
     }) = only(&|t| matches!(t, Term::Priority { .. }))
     {
         d.priority = Some(*value);
+    }
+    if let Some(Term::StatusName(StatusSpec::Named(name))) =
+        only(&|t| matches!(t, Term::StatusName(_)))
+    {
+        d.status = session.defined_status(name).ok();
     }
     if let Some(Term::Project(ProjectSpec::Named(name))) = only(&|t| matches!(t, Term::Project(_)))
     {
@@ -361,10 +371,16 @@ impl Session {
             // Stable: the index.md's tasks keep their order, as do the others'.
             tasks.sort_by_key(|t| t.path != p.note);
         }
+        let group = resolved.group.filter(|g| *g != Group::None);
         Ok(TaskQueryResult {
             ok: true,
             tasks: Some(tasks),
-            group: resolved.group.filter(|g| *g != Group::None),
+            group,
+            statuses: if group == Some(Group::Status) {
+                self.vault.config().statuses()
+            } else {
+                Vec::new()
+            },
             sort: query.sort,
             status_fixed: fixed,
             defaults: (!defaults.is_empty()).then_some(defaults),
@@ -387,11 +403,7 @@ impl Session {
     ) -> Result<super::api::ApplyResult, ApiError> {
         let moves = {
             let config = self.vault.config();
-            let set = crate::ops::NoteSet::configured(
-                self.notes.values(),
-                config.inbox.clone(),
-                &config.projects,
-            );
+            let set = crate::ops::NoteSet::from_refs(self.notes.values(), config.inbox.clone());
             crate::lint::project_moves(&set)
         };
         let mut result = super::api::ApplyResult::default();

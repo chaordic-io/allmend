@@ -1,8 +1,8 @@
 //! Reading the index: tasks through [`TaskView`], queries with sorting and grouping, search,
 //! the built-in lists (agenda, inbox, projects, views).
 
-use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap};
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -14,7 +14,7 @@ use super::links::LinkTarget;
 use super::order::{self, CompletedAt, GroupOrder, OrderKeys};
 use super::record::{FileEntry, TaskRecord};
 use crate::ids::{NoteId, TaskId};
-use crate::model::{DateValue, TaskStatus};
+use crate::model::{DateValue, Priority, TaskStatus};
 use crate::paths::VaultPath;
 use crate::query::ast::date_serde;
 use crate::query::{
@@ -70,6 +70,20 @@ impl<'a> TaskRef<'a> {
         self.task.due.map(|d| d.local(&self.zone))
     }
 
+    /// The in-between status the task shows (R-3.1.65): its `@status` as the vault's statuses
+    /// spell it, else as written; `None` without one and on a done or cancelled task.
+    #[must_use]
+    pub fn shown_status(&self) -> Option<&'a str> {
+        if self.task.status != TaskStatus::Open {
+            return None;
+        }
+        let token = self.task.status_token.as_deref()?;
+        Some(crate::model::status_spelling(
+            &self.index.config.statuses,
+            token,
+        ))
+    }
+
     /// `@cancelled`'s date, when it has one.
     #[must_use]
     pub fn cancelled(&self) -> Option<Date> {
@@ -119,43 +133,13 @@ impl<'a> TaskRef<'a> {
             .map(|p| ProjectRef {
                 key: p.key.as_str(),
                 title: &p.title,
+                closed: p.is_closed(),
             })
             .collect()
     }
 
     fn compute_links(&self) -> Vec<&'a str> {
-        let (index, entry) = (self.index, self.entry);
-        let mut links = Vec::new();
-        for l in entry.links.iter().filter(|l| l.task == Some(self.position)) {
-            if matches!(
-                l.kind,
-                crate::model::LinkKind::Task | crate::model::LinkKind::External
-            ) {
-                continue;
-            }
-            links.push(l.target.as_str());
-            if let Some(LinkTarget::Note(p)) = index.resolve(&entry.path, l)
-                && let Some((key, target)) = index.files.get_key_value(&p)
-            {
-                // Every name that resolves to the note (R-3.2.22), of its title, its path with
-                // and without `.md`, its file name and its stem: a stem or title another note
-                // shares resolves to the first in path order, so it names only that one.
-                let s = key.as_str();
-                let names = [
-                    target.title.as_str(),
-                    s,
-                    s.strip_suffix(".md").unwrap_or(s),
-                    key.file_name(),
-                    key.file_stem(),
-                ];
-                links.extend(
-                    names
-                        .into_iter()
-                        .filter(|n| index.resolve_name(n).as_ref() == Some(key)),
-                );
-            }
-        }
-        links
+        link_names(self.index, self.entry, Some(self.position))
     }
 
     /// The note the task is in.
@@ -223,6 +207,7 @@ impl<'a> TaskRef<'a> {
                 .due_local()
                 .and_then(|(d, t)| t.map(|t| format!("{d}T{:02}:{:02}", t.hour(), t.minute()))),
             priority: self.task.priority,
+            status_name: self.shown_status().map(str::to_owned),
             project,
             group,
         }
@@ -242,8 +227,11 @@ impl TaskView for TaskRef<'_> {
     fn done(&self) -> Option<Date> {
         self.task.done.map(|d| d.local_date(&self.zone))
     }
-    fn priority(&self) -> Option<u8> {
+    fn priority(&self) -> Option<Priority> {
         self.task.priority
+    }
+    fn status_name(&self) -> Option<&str> {
+        self.shown_status()
     }
     fn tags(&self) -> impl Iterator<Item = &str> {
         self.task.tags.iter().map(String::as_str)
@@ -281,6 +269,69 @@ impl TaskView for TaskRef<'_> {
     }
 }
 
+/// The open tasks a list leaves out (R-3.2.31): those of a project that is closed, or inside a
+/// closed one, unless a `project:` term names it or a project above it. The hidden projects are
+/// worked out once per query; a note's location project is looked up only when one of its tasks
+/// has already matched, at most once per note, and never in a vault without a closed project.
+struct Hidden<'a> {
+    index: &'a Index,
+    /// The hidden projects' notes.
+    projects: HashSet<&'a VaultPath>,
+    /// Per note, filled the first time one of its tasks is asked about: whether its location's
+    /// project is hidden when none of its tasks carries `@project`, `None` when one does (each
+    /// task is then looked up on its own).
+    at: RefCell<HashMap<&'a VaultPath, Option<bool>>>,
+}
+
+impl<'a> Hidden<'a> {
+    fn new(index: &'a Index, query: &ResolvedQuery) -> Self {
+        let named = query.project_names();
+        let is_named = |p: &crate::project::Project| {
+            named
+                .iter()
+                .any(|n| crate::query::eval::names_project(p.key.as_str(), &p.title, n))
+        };
+        let projects: HashSet<&VaultPath> = index
+            .projects
+            .list
+            .iter()
+            .filter(|p| {
+                let chain = index.project_chain(Some(p));
+                chain.iter().any(|c| c.is_closed()) && !chain.iter().any(|c| is_named(c))
+            })
+            .map(|p| &p.note)
+            .collect();
+        Self {
+            index,
+            projects,
+            at: RefCell::new(HashMap::new()),
+        }
+    }
+
+    fn hides(&self, t: &TaskRef<'a>) -> bool {
+        if self.projects.is_empty() || t.task.status != TaskStatus::Open {
+            return false;
+        }
+        let e = t.entry;
+        let cached = self.at.borrow().get(&e.path).copied();
+        let at = cached.unwrap_or_else(|| {
+            let at = e.tasks.iter().all(|t| t.project_token.is_none()).then(|| {
+                self.index
+                    .projects
+                    .project_at(&e.path)
+                    .is_some_and(|p| self.projects.contains(&p.note))
+            });
+            self.at.borrow_mut().insert(&e.path, at);
+            at
+        });
+        at.unwrap_or_else(|| {
+            self.index
+                .task_project(&e.path, t.position)
+                .is_some_and(|p| self.projects.contains(&p.note))
+        })
+    }
+}
+
 /// A task in a result list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskHit {
@@ -304,8 +355,10 @@ pub struct TaskHit {
     /// `@due`'s local date and time in the query's zone (`YYYY-MM-DDTHH:MM`), when it has a
     /// time; a floating time as written.
     pub due_local: Option<String>,
-    /// The priority, 1 to 4.
-    pub priority: Option<u8>,
+    /// The priority.
+    pub priority: Option<Priority>,
+    /// The in-between status an open task shows (R-3.1.65, R-3.10.24), else `None`.
+    pub status_name: Option<String>,
     /// The project note it belongs to.
     pub project: Option<VaultPath>,
     /// Its group, when the query has `group: project` or `group: due`.
@@ -322,6 +375,13 @@ pub enum GroupKey {
     Due(#[serde(with = "date_serde::opt")] Option<Date>),
     /// `group: done`: the completion date, or `None` for tasks not completed.
     Done(#[serde(with = "date_serde::opt")] Option<Date>),
+    /// `group: status`: the checkbox and the in-between status shown (R-3.2.25).
+    Status {
+        /// The checkbox status.
+        status: TaskStatus,
+        /// The in-between status an open task shows, else `None`.
+        name: Option<String>,
+    },
 }
 
 /// Which documents [`Index::search`] looks in.
@@ -388,8 +448,8 @@ pub struct ProjectInfo {
     pub title: String,
     /// Its key (from the frontmatter, or generated from the title by `crate::project`).
     pub key: String,
-    /// The frontmatter `status`.
-    pub status: Option<String>,
+    /// Its own status, from the frontmatter `status` (`Project::project_status`, R-3.1.67).
+    pub status: crate::project::ProjectStatus,
     /// Its folder.
     pub folder: VaultPath,
     /// The project it rolls up into.
@@ -481,6 +541,7 @@ impl Index {
         // project's folded title once per query.
         let mut project_titles: HashMap<&VaultPath, String> = HashMap::new();
         let need_project = by_project || query.group == Some(Group::Project);
+        let hidden = Hidden::new(self, query);
         let mut rows: Vec<(
             TaskRef<'_>,
             Option<GroupKey>,
@@ -489,7 +550,7 @@ impl Index {
         )> = self
             .tasks()
             .map(|t| t.in_zone(zone))
-            .filter(|t| query.matches(t, me))
+            .filter(|t| query.matches(t, me) && !hidden.hides(t))
             .map(|t| {
                 let project = if need_project {
                     self.task_project(&t.entry.path, t.position)
@@ -516,6 +577,20 @@ impl Index {
                         Some(GroupKey::Done(completed)),
                         Some(GroupOrder::Done(completed)),
                     ),
+                    Some(Group::Status) => {
+                        let name = t.shown_status();
+                        (
+                            Some(GroupKey::Status {
+                                status: t.task.status,
+                                name: name.map(str::to_owned),
+                            }),
+                            Some(GroupOrder::Status(order::status_rank(
+                                t.task.status,
+                                name,
+                                &self.config.statuses,
+                            ))),
+                        )
+                    }
                     Some(Group::None) | None => (None, None),
                 };
                 let keys = OrderKeys {
@@ -615,7 +690,7 @@ impl Index {
                 path: p.note.clone(),
                 title: p.title.clone(),
                 key: p.key.as_str().to_owned(),
-                status: p.status.clone(),
+                status: p.project_status(),
                 folder: p.folder.clone(),
                 has_index: p.has_index,
                 parent: self.parent_project(p).map(|q| q.note.clone()),
@@ -659,10 +734,34 @@ impl Index {
         })
     }
 
+    /// A note's frontmatter and body tags, each once (as [`Index::note`] lists them).
+    pub(crate) fn note_tags(&self, path: &VaultPath) -> Option<Vec<&str>> {
+        self.files
+            .get(path)
+            .map(|e| e.tags.iter().map(String::as_str).collect())
+    }
+
     /// Every note's summary, in path order.
     #[must_use]
     pub fn notes(&self) -> Vec<NoteInfo> {
         self.files.keys().filter_map(|p| self.note(p)).collect()
+    }
+
+    /// The names a note's links match in `links:` (R-3.2.12), for ranked search's filter on
+    /// notes (R-3.2.29).
+    pub(crate) fn note_link_names(&self, path: &VaultPath) -> Vec<&str> {
+        self.files
+            .get(path)
+            .map_or_else(Vec::new, |e| link_names(self, e, None))
+    }
+
+    /// The projects a note is in by location, nearest first, each with its key and title
+    /// (R-3.2.21), for ranked search's `project:` on notes (R-3.2.29).
+    pub(crate) fn note_projects(&self, path: &VaultPath) -> Vec<(&str, &str)> {
+        self.project_chain(self.projects.project_at(path))
+            .into_iter()
+            .map(|p| (p.key.as_str(), p.title.as_str()))
+            .collect()
     }
 
     /// A note's text as indexed.
@@ -756,5 +855,117 @@ impl Index {
                 })
             })
             .collect()
+    }
+}
+
+/// The names the links of a note's task (`Some(position)`), or of the whole note (`None`),
+/// match in `links:` (R-3.2.12): each link's target, and every name of the note it resolves to.
+pub(crate) fn link_names<'a>(
+    index: &'a Index,
+    entry: &'a FileEntry,
+    task: Option<usize>,
+) -> Vec<&'a str> {
+    let mut links = Vec::new();
+    for l in entry
+        .links
+        .iter()
+        .filter(|l| task.is_none() || l.task == task)
+    {
+        if matches!(
+            l.kind,
+            crate::model::LinkKind::Task | crate::model::LinkKind::External
+        ) {
+            continue;
+        }
+        links.push(l.target.as_str());
+        if let Some(LinkTarget::Note(p)) = index.resolve(&entry.path, l)
+            && let Some((key, target)) = index.files.get_key_value(&p)
+        {
+            // Every name that resolves to the note (R-3.2.22), of its title, its path with
+            // and without `.md`, its file name and its stem: a stem or title another note
+            // shares resolves to the first in path order, so it names only that one.
+            let s = key.as_str();
+            let names = [
+                target.title.as_str(),
+                s,
+                s.strip_suffix(".md").unwrap_or(s),
+                key.file_name(),
+                key.file_stem(),
+            ];
+            links.extend(
+                names
+                    .into_iter()
+                    .filter(|n| index.resolve_name(n).as_ref() == Some(key)),
+            );
+        }
+    }
+    links
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // tests fail loudly by design
+
+    use jiff::civil::{Weekday, date};
+
+    use super::*;
+    use crate::index::IndexConfig;
+
+    fn index() -> Index {
+        let files = [
+            (
+                "Trips/index.md",
+                "---\ntype: project\nstatus: archived\n---\n# Trips\n",
+            ),
+            ("Trips/Rome.md", "# Rome\n\n- [ ] Book hotel\n"),
+            ("Trips/Plain.md", "# Plain\n\nNo tasks here.\n"),
+            ("Work/index.md", "---\ntype: project\n---\n# Work\n"),
+            ("Work/Spec.md", "# Spec\n\n- [ ] Write spec\n- [ ] Review\n"),
+        ];
+        Index::build(
+            IndexConfig {
+                vault: "Personal".into(),
+                views_dir: "views".into(),
+                statuses: crate::vault::default_statuses(),
+            },
+            files
+                .iter()
+                .map(|(p, c)| (VaultPath::new(p).unwrap(), (*c).to_owned())),
+        )
+    }
+
+    fn rq(text: &str) -> ResolvedQuery {
+        parse(text)
+            .unwrap()
+            .resolve_dates(date(2026, 11, 25), Weekday::Monday)
+    }
+
+    #[test]
+    fn hidden_looks_up_only_the_notes_of_matched_tasks() {
+        // R-3.2.31, R-3.2.28: with a closed project in the vault, a query that matches nothing
+        // looks up no note's project, and one that matches looks up only the notes of the
+        // tasks it matched, once each (regression: every note was looked up on every query).
+        let ix = index();
+        let none = Hidden::new(&ix, &rq("nosuchword"));
+        assert_eq!(none.projects.len(), 1);
+        assert!(none.at.borrow().is_empty());
+
+        let q = rq("spec or review");
+        let hidden = Hidden::new(&ix, &q);
+        let matched: Vec<_> = ix.tasks().filter(|t| q.matches(t, "sam")).collect();
+        assert_eq!(matched.len(), 2);
+        assert!(matched.iter().all(|t| !hidden.hides(t)));
+        let at = hidden.at.borrow();
+        assert_eq!(at.len(), 1);
+        assert_eq!(
+            at.get(&VaultPath::new("Work/Spec.md").unwrap()),
+            Some(&Some(false))
+        );
+
+        let q = rq("hotel");
+        let hidden = Hidden::new(&ix, &q);
+        let rome = ix.tasks().find(|t| q.matches(t, "sam")).unwrap();
+        assert!(hidden.hides(&rome));
+        assert_eq!(hidden.at.borrow().len(), 1);
     }
 }

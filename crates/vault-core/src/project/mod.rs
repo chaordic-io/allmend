@@ -1,7 +1,8 @@
 //! Which project a task belongs to (R-3.1.36 to R-3.1.40).
 //!
-//! [`Projects::resolve`] finds the projects among a vault's notes: the folders directly in the
-//! projects folder, any other folder whose `index.md` has `type: project`, and their nesting. [`Projects::project_of`] answers which project a task belongs to: its own
+//! [`Projects::resolve`] finds the projects among a vault's notes: every folder whose `index.md`
+//! has `type: project`, wherever it is, and their nesting (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+//! [`Projects::project_of`] answers which project a task belongs to: its own
 //! `@project(key)`, else its parent task's project, else its location, else none.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -98,9 +99,11 @@ pub struct Project {
     /// valid, unique `key:` (it is not in the file until written, see
     /// `ops::ensure_project_key`).
     pub key_generated: bool,
-    /// Its note: `<folder>/index.md`, which may not exist yet ([`Project::has_index`]).
+    /// Its note: `<folder>/index.md` (any letter case), which marks the folder (R-3.1.36).
     pub note: VaultPath,
-    /// Whether `note` exists.
+    /// Whether `note` exists: always, now that the note is what makes the folder a project
+    /// (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md);
+    /// kept for the clients that read it.
     pub has_index: bool,
     /// The project's folder.
     pub folder: VaultPath,
@@ -110,6 +113,77 @@ pub struct Project {
     pub title: String,
     /// `status:` from its `index.md`.
     pub status: Option<String>,
+}
+
+impl Project {
+    /// Its status (R-3.1.67), with any value it does not know read as active.
+    #[must_use]
+    pub fn project_status(&self) -> ProjectStatus {
+        ProjectStatus::read(self.status.as_deref()).unwrap_or(ProjectStatus::Active)
+    }
+
+    /// Whether its own status is `done` or `archived` (R-3.1.67).
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.project_status().is_closed()
+    }
+}
+
+/// A project's `status:` (R-3.1.67).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectStatus {
+    /// `active`, and a missing or empty `status:`.
+    Active,
+    /// `paused`: counts as active.
+    Paused,
+    /// `done`: out of the lists.
+    Done,
+    /// `archived`: out of the lists.
+    Archived,
+}
+
+impl ProjectStatus {
+    /// Every status, in the order the filter names them.
+    pub const ALL: [ProjectStatus; 4] = [Self::Active, Self::Paused, Self::Done, Self::Archived];
+
+    /// The value as written (`archived`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Paused => "paused",
+            Self::Done => "done",
+            Self::Archived => "archived",
+        }
+    }
+
+    /// Whether it leaves the lists: `done` or `archived` (R-3.1.67, R-3.2.31).
+    #[must_use]
+    pub const fn is_closed(self) -> bool {
+        matches!(self, Self::Done | Self::Archived)
+    }
+
+    /// A `status:` value as written: one of the four ignoring ASCII case and surrounding space;
+    /// missing or empty is active; `None` for any other value (lint's `invalid-project-status`).
+    #[must_use]
+    pub fn read(value: Option<&str>) -> Option<Self> {
+        let v = value.map_or("", str::trim);
+        if v.is_empty() {
+            return Some(Self::Active);
+        }
+        Self::ALL
+            .into_iter()
+            .find(|s| s.as_str().eq_ignore_ascii_case(v))
+    }
+}
+
+impl std::str::FromStr for ProjectStatus {
+    type Err = ();
+    /// Exactly one of the four names, in lower case.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL.into_iter().find(|p| p.as_str() == s).ok_or(())
+    }
 }
 
 /// A problem found while resolving projects.
@@ -169,17 +243,6 @@ pub struct Projects {
 /// Whether `path` is a folder's index note: `index.md`, ignoring letter case (R-3.1.3).
 pub(crate) fn is_index(path: &VaultPath) -> bool {
     path.file_name().eq_ignore_ascii_case("index.md")
-}
-
-/// The name of the direct subfolder of `projects_dir` that holds `path` at any depth: the
-/// folder that makes it part of a project (R-3.1.36). A note directly in `projects_dir`, or
-/// outside it, has none.
-pub(crate) fn projects_subfolder<'a>(path: &'a VaultPath, projects_dir: &str) -> Option<&'a str> {
-    path.as_str()
-        .strip_prefix(projects_dir)
-        .and_then(|r| r.strip_prefix('/'))
-        .and_then(|rest| rest.split_once('/'))
-        .map(|(first, _)| first)
 }
 
 /// Whether `folder` is `path`'s folder or one above it.
@@ -260,35 +323,28 @@ pub fn is_named(name: &str, title: &str, folder: Option<&str>, key: Option<&str>
 }
 
 impl Projects {
-    /// Finds the projects among `notes` (R-3.1.36 to R-3.1.38): every direct subfolder of
-    /// `projects_dir` that holds a note (at any depth), and every other folder whose `index.md`
-    /// has `type: project`. Returns them with the problems found. Explicit valid keys (`key:` in
-    /// `index.md`) are taken first, in path order; then projects without one get a key from
-    /// their folder's name, made unique with `-2`, `-3`, … .
+    /// Finds the projects among `notes` (R-3.1.36 to R-3.1.38): every folder whose `index.md`
+    /// has `type: project`, wherever it is (the vault's root is never one). Returns them with
+    /// the problems found. Explicit valid keys (`key:` in `index.md`) are taken first, in path
+    /// order; then projects without one get a key from their folder's name, made unique with
+    /// `-2`, `-3`, … .
     #[must_use]
-    pub fn resolve(notes: &[Note], projects_dir: &VaultPath) -> (Projects, Vec<ProjectIssue>) {
+    pub fn resolve(notes: &[Note]) -> (Projects, Vec<ProjectIssue>) {
         // Each folder's index note, its name compared ignoring letter case (R-3.1.3), so
-        // `Index.md` is the index and no second `index.md` is ever created next to it.
+        // `Index.md` is the index and no second `index.md` is ever created next to it. The
+        // first in path order is the folder's index; only it can mark the folder.
         let mut index_of: BTreeMap<String, &Note> = BTreeMap::new();
         for n in notes {
-            if is_index(&n.path) {
-                let folder = folder_of(&n.path).map_or_else(String::new, |f| f.case_key());
-                index_of.entry(folder).or_insert(n);
+            if is_index(&n.path)
+                && let Some(folder) = folder_of(&n.path)
+            {
+                index_of.entry(folder.case_key()).or_insert(n);
             }
         }
         let mut folders: BTreeSet<VaultPath> = BTreeSet::new();
-        for n in notes {
-            if let Some(first) = projects_subfolder(&n.path, projects_dir.as_str())
-                && let Ok(folder) = VaultPath::new(&format!("{projects_dir}/{first}"))
-            {
-                folders.insert(folder);
-            }
-            // The projects folder itself is never a project: notes directly in it belong to
-            // none (R-3.1.36).
-            if is_index(&n.path)
-                && n.is_project()
+        for n in index_of.values() {
+            if n.is_project()
                 && let Some(folder) = folder_of(&n.path)
-                && folder.case_key() != projects_dir.case_key()
             {
                 folders.insert(folder);
             }
@@ -505,7 +561,7 @@ mod tests {
 
     fn resolve(notes: &[ParsedNote]) -> (Projects, Vec<ProjectIssue>) {
         let notes: Vec<Note> = notes.iter().map(ParsedNote::note).collect();
-        Projects::resolve(&notes, &VaultPath::new("projects").unwrap())
+        Projects::resolve(&notes)
     }
 
     fn keys(p: &Projects) -> Vec<&str> {
@@ -513,19 +569,19 @@ mod tests {
     }
 
     #[test]
-    fn r_3_1_36_projects_are_folders_with_an_escape_hatch_and_nesting() {
-        // R-3.1.36 (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md):
-        // every direct subfolder of `projects/` holding a note is a project, with or without an
-        // index.md; any other folder whose index.md has `type: project` is one too; a note with
-        // `type: project` that is not a folder's index.md is not a project (Q1); notes directly
-        // in `projects/` are in no project (Q4); folders inside a project are plain (Q3) unless
-        // their own index.md says `type: project`.
+    fn r_3_1_36_projects_are_marked_folders_anywhere_with_nesting() {
+        // R-3.1.36 (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md):
+        // a folder is a project when its index.md has `type: project`, wherever it is; no folder
+        // is special, so an unmarked folder in `projects/` is a plain folder (this test expected
+        // every subfolder of `projects/` to be a project before that decision); a note with
+        // `type: project` that is not a folder's index.md is not a project; folders inside a
+        // project are plain unless their own index.md says `type: project`.
         let notes = [
             parsed("projects/Website/plan.md", "# Plan\n"),
             parsed("projects/Website/Design/mock.md", "# Mock\n"),
             parsed(
                 "projects/Home move/index.md",
-                "---\ntitle: Moving house\nstatus: active\n---\n# Whatever\n",
+                "---\ntype: project\ntitle: Moving house\nstatus: active\n---\n# Whatever\n",
             ),
             project("acme/index.md", Some("acme"), "Acme"),
             project("acme/mobile/index.md", Some("mobile"), "Mobile app"),
@@ -533,19 +589,18 @@ mod tests {
             project("index.md", Some("root"), "Root"),
             parsed("acme/meeting.md", "# Meeting\n"),
             parsed("notes/index.md", "# Not a project\n"),
+            parsed("plain/index.md", "---\ntype: procedure\n---\n# Plain\n"),
         ];
         let (p, issues) = resolve(&notes);
         assert_eq!(issues, []);
-        assert_eq!(keys(&p), ["acme", "mobile", "home-move", "website"]);
-        let web = p.by_key("website").unwrap();
-        assert_eq!(web.title, "Website");
-        assert_eq!(web.folder.as_str(), "projects/Website");
-        assert_eq!(web.note.as_str(), "projects/Website/index.md");
-        assert!(!web.has_index);
-        assert!(web.key_generated);
+        assert_eq!(keys(&p), ["acme", "mobile", "home-move"]);
+        assert!(p.by_key("website").is_none());
         let home = p.by_key("home-move").unwrap();
         assert_eq!(home.title, "Moving house");
+        assert_eq!(home.folder.as_str(), "projects/Home move");
+        assert_eq!(home.note.as_str(), "projects/Home move/index.md");
         assert!(home.has_index);
+        assert!(home.key_generated);
         assert_eq!(home.status.as_deref(), Some("active"));
         let acme = p.by_key("acme").unwrap();
         assert_eq!(acme.folder.as_str(), "acme");
@@ -566,10 +621,7 @@ mod tests {
         };
         assert_eq!(at("acme/meeting.md").as_deref(), Some("acme"));
         assert_eq!(at("acme/mobile/notes/x.md").as_deref(), Some("mobile"));
-        assert_eq!(
-            at("projects/Website/Design/mock.md").as_deref(),
-            Some("website")
-        );
+        assert_eq!(at("projects/Website/Design/mock.md"), None);
         assert_eq!(at("projects/Single.md"), None);
         assert_eq!(at("index.md"), None);
         assert_eq!(at("acme.md"), None);
@@ -586,16 +638,26 @@ mod tests {
         assert!(Projects::is_single_note_project(&notes[6].note()));
         assert!(!Projects::is_single_note_project(&notes[3].note()));
         assert!(!Projects::is_single_note_project(&notes[0].note()));
-        // The projects folder's own index.md, even with `type: project`, is a plain note there.
+        // `projects/` is a folder like any other: marked, it is a project, and the marked
+        // folders inside it are its sub-projects.
         let mut with_root = notes.to_vec();
         with_root.push(project("projects/index.md", None, "All"));
         with_root.push(parsed("projects/Loose.md", "# Loose\n"));
         let (p, _) = resolve(&with_root);
-        assert_eq!(keys(&p), ["acme", "mobile", "home-move", "website"]);
-        assert_eq!(p.by_key("website").unwrap().parent, None);
+        assert_eq!(keys(&p), ["acme", "mobile", "projects", "home-move"]);
         assert_eq!(
-            p.project_at(&VaultPath::new("projects/Loose.md").unwrap()),
-            None
+            p.by_key("home-move")
+                .unwrap()
+                .parent
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "projects"
+        );
+        assert_eq!(
+            p.project_at(&VaultPath::new("projects/Loose.md").unwrap())
+                .map(|x| x.key.as_str()),
+            Some("projects")
         );
     }
 
@@ -605,7 +667,7 @@ mod tests {
         // writes go to, so no clashing `index.md` is created next to it.
         let notes = [parsed(
             "projects/Site/Index.md",
-            "---\nkey: site-x\ntitle: Site X\n---\n# Site\n",
+            "---\ntype: project\nkey: site-x\ntitle: Site X\n---\n# Site\n",
         )];
         let (p, _) = resolve(&notes);
         let site = p.by_key("site-x").unwrap();
@@ -619,10 +681,10 @@ mod tests {
     fn r_3_1_36_by_name_matches_title_folder_or_key_ignoring_case_and_accents() {
         // R-3.1.36, R-3.7.15
         let notes = [
-            parsed("projects/Café/a.md", "x\n"),
+            project("projects/Café/index.md", None, "Café"),
             parsed(
                 "projects/web/index.md",
-                "---\ntitle: Website relaunch\nkey: wr\n---\n",
+                "---\ntype: project\ntitle: Website relaunch\nkey: wr\n---\n",
             ),
         ];
         let (p, _) = resolve(&notes);
@@ -681,10 +743,10 @@ mod tests {
         assert_eq!(key_from_title("!!!"), "project");
         assert_eq!(key_from_title(""), "project");
         let notes = [
-            parsed("projects/Website relaunch/a.md", "x\n"),
+            project("projects/Website relaunch/index.md", None, "A"),
             project("projects/b/index.md", Some("website-relaunch"), "Other"),
-            parsed("projects/website-relaunch/c.md", "x\n"),
-            parsed("projects/!!!/d.md", "x\n"),
+            project("projects/website-relaunch/index.md", None, "C"),
+            project("projects/!!!/index.md", None, "D"),
         ];
         let (p, _) = resolve(&notes);
         let keys: Vec<_> = p

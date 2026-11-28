@@ -81,6 +81,31 @@ describe("the Tauri platform adapter", () => {
     });
   });
 
+  it("R-3.6.13: opens a web link through the shell, and reports only an internal failure", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    let refuse: unknown = null;
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Tauri rejects invoke with the command's serialized error value, not an Error
+      if (cmd === SHELL_COMMANDS.openWebLink && refuse !== null) throw refuse;
+      return null;
+    });
+    const platform = createTauriPlatform();
+    await platform.openWebLink("https://example.com/a");
+    expect(calls).toEqual([{ cmd: SHELL_COMMANDS.openWebLink, args: { url: "https://example.com/a" } }]);
+    // A scheme the shell doesn't open is refused; expected, so not reported.
+    refuse = { code: "invalid", message: "only http and https addresses are opened", field: "url" };
+    calls.length = 0;
+    await expect(platform.openWebLink("file:///etc/passwd")).rejects.toMatchObject({ code: "invalid", field: "url" });
+    expect(calls.map((c) => c.cmd)).toEqual([SHELL_COMMANDS.openWebLink]);
+    refuse = { code: "internal", message: "shell broken" };
+    calls.length = 0;
+    await expect(platform.openWebLink("https://example.com/b")).rejects.toMatchObject({ code: "internal" });
+    await vi.waitFor(() => {
+      expect(calls.map((c) => c.cmd)).toEqual([SHELL_COMMANDS.openWebLink, SHELL_COMMANDS.reportError]);
+    });
+  });
+
   it("R-3.6.4: calls back when the global quick-capture hotkey fires, until stopped", async () => {
     mockIPC(() => undefined, { shouldMockEvents: true });
     const listener = vi.fn();
@@ -114,6 +139,23 @@ describe("the web platform", () => {
     // A picked folder's own name names its vault.
     const named = createWebPlatform(true, { can: () => true, pick: () => Promise.resolve({ name: "Notizen" }) });
     expect(await named.pickFolder()).toMatch(/^folder:Notizen/);
+  });
+
+  it("R-3.6.13: opens a web link in a new tab that can't reach back into the app", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const web = createWebPlatform(true, { can: () => false, pick: () => Promise.reject(new Error("none")) });
+    await web.openWebLink("https://example.com/a");
+    expect(open).toHaveBeenCalledWith("https://example.com/a", "_blank", "noopener,noreferrer");
+    open.mockRestore();
+  });
+
+  it("R-3.6.13: refuses any address that isn't http or https, as the desktop shell does, opening nothing", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const web = createWebPlatform(true, { can: () => false, pick: () => Promise.reject(new Error("none")) });
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,<p>x</p>", "mailto:sam@example.com", "https://", "example.com"])
+      await expect(web.openWebLink(url)).rejects.toMatchObject({ code: "invalid", field: "url" });
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 
   it("treats a closed picker as cancelled, and passes other failures on", async () => {

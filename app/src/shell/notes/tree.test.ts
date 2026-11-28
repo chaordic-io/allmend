@@ -1,7 +1,8 @@
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
+import { present } from "../../test/render";
 import type { FolderEntry, NotePath, VaultId } from "../../core/types";
-import { canMove, fileStem, folderPaths, joinPath, loadExpanded, parentOf, renameExpanded, saveExpanded, treeRows } from "./tree";
+import { canMove, fileStem, folderPaths, indexNote, joinPath, loadExpanded, parentOf, renameExpanded, saveExpanded, treeRows, withoutFolders } from "./tree";
 
 const vault = "v" as VaultId;
 
@@ -55,13 +56,36 @@ describe("R-3.6.41: the notes tree's rows", () => {
   const segment = fc.constantFrom("a", "b", "Work", "Ä", "x y");
   const folderList = fc.array(fc.array(segment, { minLength: 1, maxLength: 3 }).map((s) => s.join("/")), { maxLength: 8 });
 
-  it("draws every note of an all-open tree exactly once, each below its folder", () => {
+  it("opens a folder's index.md from its row instead of listing it, except at the tree's own top level (assumed 2026-11-27)", () => {
+    const entries = listing(["Work", "Work/Clients"], { "": ["index", "Inbox"], Work: ["INDEX", "Plan"], "Work/Clients": ["Acme"] });
+    const rows = treeRows(entries, "", new Set(["Work", "Work/Clients"]), "", "en-US");
+    expect(rows.map((r) => r.name)).toEqual(["Work", "Clients", "Acme", "Plan", "index", "Inbox"]);
+    expect(rows.find((r) => r.name === "Work")).toMatchObject({ index: "Work/INDEX.md" });
+    expect(rows.find((r) => r.name === "Clients")).toMatchObject({ index: null });
+    // A project's Notes tab starts at its folder: its index.md is a note there.
+    expect(treeRows(entries, "Work", new Set(), "", "en-US").map((r) => r.name)).toEqual(["Clients", "INDEX", "Plan"]);
+    // The filter does not find a folder by its hidden index.md's file name.
+    expect(treeRows(entries, "Work", new Set(), "index", "en-US").map((r) => r.name)).toEqual(["INDEX"]);
+    expect(treeRows(entries, "", new Set(), "index", "en-US").map((r) => r.name)).toEqual(["index"]);
+  });
+
+  it("finds a folder's index.md ignoring ASCII case, as the core does, and nothing else", () => {
+    const [root] = listing([], { "": ["Index", "indexes", "index.md"] });
+    expect(indexNote(present(root))).toBe("Index.md");
+    const [none] = listing([], { "": ["indexes", "my index"] });
+    expect(indexNote(present(none))).toBeNull();
+  });
+
+  it("draws every note of an all-open tree exactly once, each below its folder, a folder's index.md as the folder", () => {
     fc.assert(
-      fc.property(folderList, fc.uniqueArray(fc.constantFrom("n1", "n2", "Ünd"), { maxLength: 3 }), (folders, titles) => {
+      fc.property(folderList, fc.uniqueArray(fc.constantFrom("n1", "n2", "Ünd", "index"), { maxLength: 4 }), (folders, titles) => {
         const entries = listing(folders, Object.fromEntries(["", ...folders].map((f) => [f, titles])));
         const rows = treeRows(entries, "", new Set(entries.map((e) => e.path)), "", "en-US");
-        const notes = entries.flatMap((e) => e.notes.map((n) => n.path));
-        expect(rows.filter((r) => r.kind === "note").map((r) => r.path).sort()).toEqual([...notes].sort());
+        const drawn = new Set(rows.map((r) => r.path));
+        const notes = entries.flatMap((e) => e.notes.map((n) => n.path)).filter((p) => parentOf(p) === "" || fileStem(p) !== "index" || drawn.has(parentOf(p)));
+        const asFolders = rows.flatMap((r) => (r.kind === "folder" && r.index !== null ? [r.index] : []));
+        expect([...rows.filter((r) => r.kind === "note").map((r) => r.path), ...asFolders].sort()).toEqual([...notes].sort());
+        for (const row of rows) if (row.kind === "folder" && row.index !== null) expect(parentOf(row.index)).toBe(row.path);
         expect(new Set(rows.map((r) => `${r.kind}:${r.path}`)).size).toBe(rows.length);
         rows.forEach((row, i) => {
           if (row.parent === null) expect(row.depth).toBe(0);
@@ -128,6 +152,38 @@ describe("paths, moves and the open folders", () => {
       fc.property(fc.array(fc.constantFrom("a", "a/b", "ab", "c", "a/b/c")), (open) => {
         const there = renameExpanded(new Set(open), "a", "z");
         expect(renameExpanded(there, "z", "a")).toEqual(new Set(open));
+      }),
+    );
+  });
+});
+
+describe("R-3.6.60: the notes tree leaves out the project folders the Projects filter hides", () => {
+  const projects = listing(["projects/Birthday", "projects/Birthday/Ideas", "projects/Trip", "Work"], { "projects/Birthday": ["index", "Guests"], "projects/Birthday/Ideas": ["Cake"], "projects/Trip": ["index"] });
+  const paths = (entries: readonly FolderEntry[]) => entries.map((e) => e.path);
+
+  it("R-3.6.60: hides a hidden project's folder with everything in it; plain folders stay", () => {
+    const shown = withoutFolders(projects, new Set(["projects/Birthday"]));
+    expect(paths(shown)).toEqual(["", "Work", "projects", "projects/Trip"]);
+    expect(shown.find((e) => e.path === "projects")?.folders).toEqual(["projects/Trip"]);
+    const rows = treeRows(shown, "", new Set(["projects"]), "", "en-US");
+    expect(rows.map((r) => r.path)).toEqual(["Work", "projects", "projects/Trip"]);
+    // A filter typed above the tree finds nothing in it either.
+    expect(treeRows(shown, "", new Set(), "Cake", "en-US")).toEqual([]);
+  });
+
+  it("R-3.6.60: hides nothing without hidden folders, and never the tree's own root", () => {
+    expect(withoutFolders(projects, new Set())).toEqual(projects);
+    expect(paths(withoutFolders(projects, new Set(["projects/Birthday"]), "projects/Birthday"))).toContain("projects/Birthday");
+  });
+
+  it("R-3.6.60: leaves out exactly the folders inside a hidden one (property)", () => {
+    fc.assert(
+      fc.property(fc.subarray(paths(projects).filter((p) => p !== "")), (hidden) => {
+        const shown = paths(withoutFolders(projects, new Set(hidden)));
+        for (const path of paths(projects)) {
+          const inside = hidden.some((h) => path === h || path.startsWith(`${h}/`));
+          expect(shown.includes(path)).toBe(!inside);
+        }
       }),
     );
   });

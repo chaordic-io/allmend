@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::extract::{DeviceAuth, Json, VaultCaller, display_name};
 use super::{ApiError, AppState};
-use crate::authz::{Action, Role, Subject};
+use crate::authz::{Action, DeletedVaultFacts, Role, Subject};
 use crate::clock::rfc3339;
 use crate::db::{Member, Vault};
 use crate::handle::Handle;
@@ -158,6 +158,37 @@ pub(super) async fn delete(
     state.db().delete_vault(&grant, state.now()).await?;
     tracing::info!(vault_id = %grant.vault_id(), "vault deleted");
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /vaults/{vault_id}/restore` → `{vault}`: brings a deleted vault back (R-3.8.12), for
+/// its account owner only and only until its purge, `[gc] deleted_vault_days` after the
+/// deletion. Anyone else, a vault that is not deleted and one past that answer 404 `not_found`,
+/// as a vault that does not exist does (R-2.7).
+pub(super) async fn restore(
+    State(state): State<AppState>,
+    auth: DeviceAuth,
+    Path(vault_id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let vault_id = VaultId::parse(&vault_id).ok_or(ApiError::NotFound)?;
+    let deleted = state
+        .db()
+        .deleted_vault(&vault_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let keep = state.deleted_vault_keep_secs();
+    let facts = DeletedVaultFacts {
+        vault_id: &deleted.vault.id,
+        account_owner: &deleted.vault.owner_id,
+        deleted_at: deleted.deleted_at,
+        purge_started: deleted.purge_started,
+    };
+    let grant = crate::authz::authorize_restore(&facts, &auth.0.user.id, state.now(), keep)?;
+    let vault = state.db().restore_vault(&grant, keep, state.now()).await?;
+    tracing::info!(vault_id = %vault.id, "vault restored");
+    // The account owner is always an owner of the vault (R-3.8.15).
+    Ok(axum::Json(
+        serde_json::json!({ "vault": VaultBody::new(&vault, Role::Owner) }),
+    ))
 }
 
 /// `GET /vaults/{vault_id}/members` → `{members: [{user_id, handle, role, joined_at, email?}]}`.

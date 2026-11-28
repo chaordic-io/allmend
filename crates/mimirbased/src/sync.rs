@@ -742,6 +742,20 @@ impl Sync {
         }
     }
 
+    /// Removes a deleted vault's data from the store and its head from the cache (R-3.8.12).
+    /// A system job's call: the caller has made sure the vault can no longer be restored, and
+    /// no grant reaches a deleted vault. Returns how many objects were removed.
+    ///
+    /// # Errors
+    /// Store failures; a later purge finishes what one that failed left.
+    pub async fn purge_vault(&self, id: &VaultId) -> Result<u64, StoreError> {
+        self.vaults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id.as_str());
+        self.store.vault(store_id(id)?).purge().await
+    }
+
     /// Checks one vault in the store ([`verify`]) with GC's retention window ending `now`.
     ///
     /// # Errors

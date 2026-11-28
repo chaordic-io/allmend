@@ -73,11 +73,11 @@ expression: json
       "last_line": 5,
       "line_span": {
         "start": 167,
-        "end": 195
+        "end": 200
       },
       "span": {
         "start": 167,
-        "end": 196
+        "end": 201
       },
       "parent": null,
       "task": 2,
@@ -192,10 +192,10 @@ expression: json
       "tokens": [
         {
           "key": "p",
-          "value": "2",
+          "value": "medium",
           "span": {
             "start": 190,
-            "end": 195
+            "end": 200
           }
         }
       ],
@@ -208,11 +208,11 @@ expression: json
         "last_line": 5,
         "line_span": {
           "start": 167,
-          "end": 195
+          "end": 200
         },
         "span": {
           "start": 167,
-          "end": 196
+          "end": 201
         },
         "heading_path": [
           "Café in Zürich ☕ 東京"

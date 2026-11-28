@@ -385,6 +385,46 @@ fn r_3_3_1_paths_through_a_symlink_are_refused() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn r_3_2_29_the_local_folder_is_never_reached_through_a_link() {
+    // R-3.2.29: the search index lives in `.mimirbase/local/`; a symbolic link or a file on
+    // that path gives no local folder (the index then stays in memory), never one elsewhere.
+    use std::os::unix::fs::symlink;
+    type Setup<'a> = &'a dyn Fn(&Path);
+    let outside = tempfile::tempdir().unwrap();
+    let local_of = |setup: Setup<'_>| {
+        let dir = tempfile::tempdir().unwrap();
+        setup(dir.path());
+        (NativeFs::new(dir.path()).local_dir(), dir)
+    };
+    let (got, dir) = local_of(&|_| {});
+    assert_eq!(got, Some(dir.path().join(".mimirbase/local")));
+    let (got, dir) = local_of(&|root| fs::create_dir_all(root.join(".mimirbase/local")).unwrap());
+    assert_eq!(got, Some(dir.path().join(".mimirbase/local")));
+    let refused: [(&str, Setup<'_>); 4] = [
+        ("a linked .mimirbase", &|root| {
+            symlink(outside.path(), root.join(".mimirbase")).unwrap();
+        }),
+        ("a linked local", &|root| {
+            fs::create_dir(root.join(".mimirbase")).unwrap();
+            symlink(outside.path(), root.join(".mimirbase/local")).unwrap();
+        }),
+        ("a file at .mimirbase", &|root| {
+            fs::write(root.join(".mimirbase"), "x").unwrap();
+        }),
+        ("a file at local", &|root| {
+            fs::create_dir(root.join(".mimirbase")).unwrap();
+            fs::write(root.join(".mimirbase/local"), "x").unwrap();
+        }),
+    ];
+    for (case, setup) in refused {
+        assert_eq!(local_of(setup).0, None, "{case}");
+    }
+    // Storage that is no local folder has none.
+    assert_eq!(vault_core::vault::MemoryFs::new().local_dir(), None);
+}
+
 #[test]
 fn r_3_3_5_a_folder_the_vault_empties_is_removed() {
     // R-3.3.5, R-3.10.16: where storage folds case, a folder left behind empty would keep its

@@ -93,7 +93,9 @@ describe("R-3.6.13: task rows", () => {
     const rows = within(list).getAllByRole("option");
     expect(rows).toHaveLength(4);
     const first = present(rows[0]);
-    expect(within(first).getByRole("checkbox", { name: "Complete “Pick a CMS #web”" })).toHaveClass("task__check--p1");
+    expect(within(first).getByRole("checkbox", { name: "Complete “Pick a CMS #web”" })).toHaveClass("task__check--high");
+    // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md: three named levels.
+    expect(within(first).getByText("Priority: High")).toHaveClass("visually-hidden");
     expect(within(first).getByText("#web")).toHaveClass("mark-tag");
     expect(within(first).getByText("Website relaunch")).toBeInTheDocument();
     expect(first.querySelector(".chip--today")).not.toBeNull();
@@ -134,8 +136,10 @@ describe("R-3.6.14: keyboard", () => {
     expect(lastOps(core)).toEqual([{ kind: "set_due", task: expect.objectContaining({ line: core.data.tasks["today"]?.[1]?.line }) as unknown, due: today }]);
     await userEvent.keyboard("m");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: addDays(today, 1) });
+    // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md: three named levels.
+    // R-3.6.59: 3 sets Low; 2 on a task of Medium priority clears it.
     await userEvent.keyboard("3");
-    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: 3 });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: "low" });
     await userEvent.keyboard("2");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: null });
     await userEvent.keyboard("kkkk");
@@ -351,7 +355,7 @@ describe("R-3.6.15: completing", () => {
     core.data.tasks["today"] = today.map((r, i) => (i === 0 ? { ...r, status: "done" } : r));
     renderApp({ core });
     // A done task shows with "All" (or "Done"), not in "To do" (R-3.6.45).
-    await userEvent.click(await screen.findByRole("radio", { name: en["tasks.status.all"] }));
+    await userEvent.click(within(await screen.findByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
     await userEvent.click(await screen.findByRole("checkbox", { name: "Reopen “Pick a CMS #web”" }));
     expect(lastOps(core)[0]).toMatchObject({ kind: "reopen" });
     expect(screen.queryByRole("button", { name: en["toast.undo"] })).toBeNull();
@@ -546,7 +550,8 @@ describe("R-3.6.17: the task detail panel", () => {
     await userEvent.click(screen.getByRole("button", { name: details("Pick a CMS #web") }));
     const panel = await screen.findByRole("complementary", { name: "Pick a CMS #web" });
     // The fields are controls now, each saving as it changes (proposal §3 "Editable detail panel", §Q9).
-    expect(within(panel).getByLabelText(en["detail.priority"])).toHaveValue("1");
+    // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md: three named levels.
+    expect(within(panel).getByLabelText(en["detail.priority"])).toHaveValue("high");
     expect(within(panel).getByRole("button", { name: en["detail.changeProject"].replace("{project}", "Website relaunch") })).toHaveTextContent("Website relaunch");
     expect(within(panel).getByRole("link", { name: "Website relaunch, line 5" })).toHaveAttribute("href", "#/notes/projects/Website%20relaunch/index.md?line=5");
     expect(within(panel).getByText("Compare three options; agents may add notes here.")).toBeInTheDocument();
@@ -710,7 +715,7 @@ describe("06-ux All vaults: a task of the second open vault", () => {
   it("opens its source note in that vault, not in the first one", async () => {
     const core = createDemoCore({ conflicts: false });
     const [first] = core.data.vaults;
-    const team: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "browser" }, week_start: "monday" };
+    const team: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] };
     core.data.vaults.push(team);
     const today = core.data.tasks["today"] ?? [];
     core.data.tasks["today"] = today.map((row, i) => (i === 0 ? { ...row, vault: team.id } : row));
@@ -728,8 +733,8 @@ describe("06-ux All vaults: a task of the second open vault", () => {
 
   it("offers only that vault's projects when it is moved to a project", async () => {
     const core = createDemoCore({ conflicts: false });
-    core.data.vaults.push({ id: "v-team" as VaultId, name: "Team", location: { kind: "browser" }, week_start: "monday" });
-    core.data.projects.push({ vault: "v-team" as VaultId, key: "hiring", title: "Hiring", path: "projects/Hiring/index.md" as NotePath, open_tasks: 0, folder: "projects/Hiring", index: null });
+    core.data.vaults.push({ id: "v-team" as VaultId, name: "Team", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] });
+    core.data.projects.push({ vault: "v-team" as VaultId, key: "hiring", title: "Hiring", path: "projects/Hiring/index.md" as NotePath, open_tasks: 0, status: "active", folder: "projects/Hiring", index: "projects/Hiring/index.md" as NotePath });
     renderApp({ core });
     const list = await screen.findByRole("listbox", { name: en["nav.today"] });
     list.focus();

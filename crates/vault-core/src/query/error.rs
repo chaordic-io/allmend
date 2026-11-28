@@ -60,7 +60,7 @@ pub enum ErrorKind {
     InvalidDate,
     /// `overdue` on `start:` or `done:`.
     OverdueNotDue,
-    /// A priority other than 1 to 4.
+    /// A priority other than `high`, `medium` or `low` (R-3.2.7).
     InvalidPriority,
     /// `#` with no tag, or a tag with characters a tag cannot hold.
     InvalidTag,
@@ -116,7 +116,10 @@ impl ErrorKind {
             ),
             Self::InvalidDate => ("query.invalid_date", "not a date or date range"),
             Self::OverdueNotDue => ("query.overdue_not_due", "overdue only applies to due:"),
-            Self::InvalidPriority => ("query.invalid_priority", "the priority must be 1 to 4"),
+            Self::InvalidPriority => (
+                "query.invalid_priority",
+                "the priority must be high, medium or low",
+            ),
             Self::InvalidTag => ("query.invalid_tag", "not a valid tag"),
             Self::InvalidFieldName => ("query.invalid_field_name", "not a valid field name"),
             Self::MissingOperator => (
@@ -128,7 +131,10 @@ impl ErrorKind {
                 "text values can only be compared with =",
             ),
             Self::InvalidSort => ("query.invalid_sort", "not a valid sort key"),
-            Self::InvalidGroup => ("query.invalid_group", "group must be project, due or none"),
+            Self::InvalidGroup => (
+                "query.invalid_group",
+                "group must be project, due, done, status or none",
+            ),
             Self::DuplicateParameter => {
                 ("query.duplicate_parameter", "this parameter is given twice")
             }

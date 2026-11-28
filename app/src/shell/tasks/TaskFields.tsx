@@ -1,5 +1,5 @@
 // 06 "Editable detail panel": every field of a task, each saving as it changes (§Q9) through the
-// core's ops (`set_title`, `set_due`, `set_priority`, `set_project`, `set_repeat`, `update_task`,
+// core's ops (`set_title`, `set_due`, `set_status`, `set_priority`, `set_project`, `set_repeat`, `update_task`,
 // `set_description`), so nothing here writes markdown. Undo is the Changes feed's.
 import { useId, useState } from "react";
 import { useIntl } from "react-intl";
@@ -13,7 +13,10 @@ import { useLoad } from "../useLoad";
 import { localDate } from "./dates";
 import { describeRule, RULE_WEEK, weekdayName } from "./recurrence";
 import { ProjectDialog } from "./TaskDialogs";
-import { refOf } from "./useTaskActions";
+import { refOf, useChooseStatus } from "./useTaskActions";
+import { PRIORITIES, priorityOf } from "./priority";
+import { currentPick } from "./statusMenu";
+import { TaskStatusMenu, useStatusLabel } from "./StatusMenu";
 
 type Apply = (row: TaskRow, ops: readonly Op[]) => Promise<unknown>;
 
@@ -309,6 +312,11 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
   const weekStart = useWeekStart(row.vault);
   const [description, setDescription] = useSynced(detail.description.join("\n"));
   const [triage, setTriage] = useState(false);
+  const chooseStatus = useChooseStatus();
+  const statusWord = useStatusLabel();
+  // What the status field shows: the checked choice; none for an open task without one or a done task (R-3.6.57).
+  const picked = currentPick(row);
+  const statusShown = picked === null ? null : statusWord(picked);
   const assignees = useLoad(() => core.listAssignees({ kind: "vault", vault: row.vault }), [core, row.vault, revision]);
   const update = (changes: readonly FieldChange[]) => void apply(row, [{ kind: "update_task", task: ref, changes }]);
   const reminders = detail.reminders;
@@ -361,22 +369,36 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
             }}
           />
         </dd>
+        {/* R-3.6.17, R-3.6.57: the status menu, as on the row. */}
+        <dt>{t("detail.status")}</dt>
+        <dd>
+          <TaskStatusMenu
+            row={row}
+            label={statusShown === null ? t("detail.changeStatusNone") : t("detail.changeStatus", { status: statusShown })}
+            onPick={(pick) => void chooseStatus(row, pick)}
+            tabbable
+            buttonClassName="field-button"
+            className="field-menu"
+          >
+            {statusShown ?? t("status.none")}
+          </TaskStatusMenu>
+        </dd>
         <dt>
           <label htmlFor={ids.priority}>{t("detail.priority")}</label>
         </dt>
         <dd>
+          {/* R-3.6.59: High, Medium, Low and None. */}
           <select
             id={ids.priority}
-            value={row.priority === null ? "" : String(row.priority)}
+            value={row.priority ?? ""}
             onChange={(event) => {
-              const priority = event.target.value === "" ? null : (Number(event.target.value) as 1 | 2 | 3 | 4);
-              void apply(row, [{ kind: "set_priority", task: ref, priority }]);
+              void apply(row, [{ kind: "set_priority", task: ref, priority: priorityOf(event.target.value) }]);
             }}
           >
-            <option value="">{t("task.noPriority")}</option>
-            {([1, 2, 3, 4] as const).map((p) => (
-              <option key={p} value={String(p)}>
-                {t("task.priority", { p })}
+            <option value="">{t("priority.level", { p: "none" })}</option>
+            {PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {t("priority.level", { p })}
               </option>
             ))}
           </select>

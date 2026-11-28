@@ -6,9 +6,11 @@
 //! is attributed to `agent:<clientInfo.name>` (R-3.3.41).
 
 mod args;
+mod guide;
 mod server;
 mod service;
 
+pub use guide::{GUIDE_CLI, GUIDE_URI, full_guide};
 pub use server::{
     Caller, CallerVault, McpServer, PROMPTS, Resolver, SharedSession, actor_for, dispatch,
     serve_stdio, tools_for, uri,

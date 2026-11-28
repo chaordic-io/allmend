@@ -34,7 +34,9 @@ fn client(
 ) -> Client {
     let dir = tempfile::tempdir().unwrap();
     let fs_impl: Arc<dyn Fs> = Arc::new(NativeFs::new(dir.path()));
-    let config = VaultConfig::new("Shared", "Europe/London");
+    // A clone's config is the text `init` wrote, `statuses` included (R-3.1.65).
+    let mut config = VaultConfig::new("Shared", "Europe/London");
+    config.statuses = Some(vault_core::vault::default_statuses());
     let vault = if init {
         Vault::init(fs_impl, config, &Actor::System, VaultEnv::system().unwrap()).unwrap()
     } else {
@@ -291,6 +293,178 @@ fn r_3_4_28_two_devices_sync_through_a_real_mimirbased() {
         "the token stays out of Debug"
     );
 
+    assert_eq!(
+        server.error_lines(),
+        Vec::<String>::new(),
+        "mimirbased logged errors"
+    );
+    drop(server);
+    drop(store);
+}
+
+/// A second account on `url`, invited to `vault_id` as a viewer by the owner (`owner_token`) and
+/// logged in on a tablet: its device token.
+fn viewer_of(url: &str, vault_id: &VaultId, owner_token: &str) -> String {
+    let invite = api(
+        Method::POST,
+        &format!("{url}/vaults/{vault_id}/invites"),
+        Some(owner_token),
+        &json!({"email": "viewer@example.com", "role": "viewer"}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    api(
+        Method::POST,
+        &format!("{url}/auth/signup"),
+        None,
+        &json!({"email": "viewer@example.com", "password": "correct horse battery"}),
+    );
+    let token_v = api(
+        Method::POST,
+        &format!("{url}/auth/login"),
+        None,
+        &json!({"email": "viewer@example.com", "password": "correct horse battery", "device_name": "tablet"}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    api(
+        Method::POST,
+        &format!("{url}/invites/accept"),
+        Some(&token_v),
+        &json!({"token": invite}),
+    );
+    token_v
+}
+
+#[test]
+fn r_3_3_72_a_viewer_learns_its_role_and_leaves_the_guide_refresh_to_an_editor() {
+    // R-3.3.72 (review question vault-core-vault-history#1): a sync learns the caller's role
+    // from mimirbased and keeps it in the local sync state; a viewer's device, opened again,
+    // leaves an older `AGENTS.md` block as it is (no history, no warning, nothing to push), and
+    // the owner's device refreshes it as before.
+    use vault_core::history::ChangeFilter;
+    use vault_core::sync::MemberRole;
+    use vault_core::vault::{GUIDE_END, GUIDE_START};
+    let store = Seaweed::start(false);
+    // Open sign-up: the viewer is a second account on this server.
+    let storage = store.mimirbased_storage(&format!("e2e-role-{}", std::process::id()));
+    let server = Mimirbased::start_with(&|dir: &std::path::Path| {
+        format!(
+            "[signup]\nmode = \"open\"\n{storage}[storage.accounts]\nkind = \"sqlite\"\npath = \"{}\"\n",
+            dir.join("accounts.db").display()
+        )
+    });
+    let url = &server.url;
+    let (token_a, _, vault_id) = owner_with_vault(&server);
+    let token_v = viewer_of(url, &vault_id, &token_a);
+
+    // The owner's vault has an older block, as an older app wrote it.
+    let a = client(&server, &vault_id, &token_a, "laptop", true);
+    let older = format!(
+        "Ours.\n\n{GUIDE_START}\n<!-- mimirbase:guide-version 0 -->\n# Old guide\n{GUIDE_END}\n"
+    );
+    a.put("AGENTS.md", &older);
+    a.sync.sync().unwrap();
+    assert_eq!(a.sync.state().unwrap().role, Some(MemberRole::Owner));
+    let v = client(&server, &vault_id, &token_v, "tablet", false);
+    v.sync.sync().unwrap();
+    assert_eq!(v.sync.state().unwrap().role, Some(MemberRole::Viewer));
+    assert_eq!(v.text("AGENTS.md"), older);
+
+    let open = |c: &Client| {
+        Vault::open(
+            Arc::new(NativeFs::new(c.dir.path())),
+            VaultEnv::system().unwrap(),
+        )
+        .unwrap()
+    };
+    let guide_history = |vault: &Vault| {
+        vault
+            .history()
+            .list(&ChangeFilter {
+                path: Some(VaultPath::new("AGENTS.md").unwrap()),
+                ..Default::default()
+            })
+            .unwrap()
+            .len()
+    };
+    let before = guide_history(&v.vault);
+    let viewer = open(&v);
+    assert_eq!(v.text("AGENTS.md"), older);
+    assert_eq!(guide_history(&viewer), before);
+    assert_eq!(viewer.open_warnings(), Vec::<String>::new());
+    assert_eq!(
+        v.sync
+            .local_changes(&v.sync.state().unwrap().bases)
+            .unwrap()
+            .ops,
+        Vec::<Op>::new(),
+        "nothing to push"
+    );
+
+    let owner = open(&a);
+    assert_ne!(
+        a.text("AGENTS.md"),
+        older,
+        "the owner's device refreshes the block"
+    );
+    assert!(a.text("AGENTS.md").starts_with("Ours.\n\n"));
+    drop(owner);
+    a.sync.sync().unwrap();
+    v.sync.sync().unwrap();
+    assert_eq!(v.text("AGENTS.md"), a.text("AGENTS.md"));
+
+    assert_eq!(
+        server.error_lines(),
+        Vec::<String>::new(),
+        "mimirbased logged errors"
+    );
+    drop(server);
+    drop(store);
+}
+
+#[test]
+fn r_3_4_21_an_agent_token_syncs_though_the_server_refuses_it_the_role() {
+    // R-3.4.21: mimirbased answers an agent token's role request with a refusal (the route takes
+    // user and device tokens only); the round goes on and keeps the role last stored.
+    use vault_core::sync::{MemberRole, SyncState};
+    let store = Seaweed::start(false);
+    let server = Mimirbased::start(&store, &format!("e2e-agent-{}", std::process::id()));
+    let url = &server.url;
+    let (token_a, _, vault_id) = owner_with_vault(&server);
+    let a = client(&server, &vault_id, &token_a, "laptop", true);
+    a.put("notes/plan.md", "one\n");
+    a.sync.sync().unwrap();
+    let agent = api(
+        Method::POST,
+        &format!("{url}/agent-tokens"),
+        Some(&token_a),
+        &json!({"name": "watcher", "role": "editor", "vault_ids": [vault_id.to_string()]}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        HttpTransport::new(url, &vault_id, &agent).unwrap().role(),
+        Err(TransportError::Forbidden),
+        "the role route refuses an agent token"
+    );
+    let g = client(&server, &vault_id, &agent, "agent", false);
+    g.sync.sync().unwrap();
+    assert_eq!(g.text("notes/plan.md"), "one\n");
+    assert_eq!(g.sync.state().unwrap().role, None);
+    // A role stored before (the device's, say) stays as it was, and the agent's edit goes up.
+    let fs_impl = NativeFs::new(g.dir.path());
+    let mut state = SyncState::load(&fs_impl).unwrap();
+    state.role = Some(MemberRole::Editor);
+    state.save(&fs_impl).unwrap();
+    g.put("notes/plan.md", "one\ntwo\n");
+    assert_eq!(g.sync.sync().unwrap().pushed.len(), 1);
+    assert_eq!(g.sync.state().unwrap().role, Some(MemberRole::Editor));
+    a.sync.sync().unwrap();
+    assert_eq!(a.text("notes/plan.md"), "one\ntwo\n");
     assert_eq!(
         server.error_lines(),
         Vec::<String>::new(),

@@ -29,6 +29,7 @@ export const CORE_COMMANDS = {
   addAttachment: "core_add_attachment",
   readFile: "core_read_file",
   listAttachments: "core_list_attachments",
+  suggest: "core_suggest",
   search: "core_search",
   applyOps: "core_apply_ops",
   undo: "core_undo",
@@ -57,7 +58,7 @@ export function createTauriCore(): CoreApi {
   const c = CORE_COMMANDS;
   return {
     listVaults: () => call(c.listVaults),
-    openVault: (folder) => call(c.openVault, { folder }),
+    openVault: (folder, created) => call(c.openVault, { folder, ...(created === undefined ? {} : { statuses: created.statuses }) }),
     closeVault: (vault) => call(c.closeVault, { vault }),
     listUnavailableVaults: () => call(c.listUnavailableVaults),
     retryVault: (folder) => call(c.retryVault, { folder }),
@@ -66,7 +67,7 @@ export function createTauriCore(): CoreApi {
     queryTasks: (scope, query, status) => call(c.queryTasks, { scope, query, ...(status === undefined ? {} : { status }) }),
     getTask: (task) => call(c.getTask, { task }),
     listProjects: (scope) => call(c.listProjects, { scope }),
-    listNotes: (scope) => call(c.listNotes, { scope }),
+    listNotes: (scope, limit) => call(c.listNotes, { scope, limit: limit ?? null }),
     listViews: (scope) => call(c.listViews, { scope }),
     listAssignees: (scope) => call(c.listAssignees, { scope }),
     readNote: (vault, path) => call(c.readNote, { vault, path }),
@@ -82,7 +83,8 @@ export function createTauriCore(): CoreApi {
     // The shell answers with raw bytes (tauri::ipc::Response), which arrive as an ArrayBuffer.
     readFile: async (vault, path) => new Uint8Array(await call<ArrayBuffer>(c.readFile, { vault, path })),
     listAttachments: (vault, note) => call(c.listAttachments, { vault, note: note ?? null }),
-    search: (scope, text, kinds) => call(c.search, { scope, text, kinds }),
+    suggest: (scope, text, kinds) => call(c.suggest, { scope, text, kinds }),
+    search: (scope, request) => call(c.search, { scope, request }),
     applyOps: (vault, ops) => call(c.applyOps, { vault, ops }),
     undo: (vault, change) => call(c.undo, { vault, change }),
     // `vault`: whose projects a `#Name` matches (R-3.7.15); null for the first open vault's.

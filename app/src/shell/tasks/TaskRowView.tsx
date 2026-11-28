@@ -1,10 +1,14 @@
+import type { ReactNode } from "react";
 import { useIntl } from "react-intl";
-import type { PlainDate, TaskRow } from "../../core/types";
+import type { LinkRef, PlainDate, Priority, TaskRow } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { formatDue, formatPlainDate, formatTime, GLYPHS } from "../format";
 import { addDays, dueState, localDate } from "./dates";
 import { describeRule } from "./recurrence";
 import { RowMenu } from "./RowMenu";
+import { PRIORITIES, priorityClass } from "./priority";
+import type { StatusPick } from "./statusMenu";
+import { StatusChip, TaskStatusMenu } from "./StatusMenu";
 import { TitleText } from "./TitleText";
 import { useDateFormat } from "../../i18n/I18nProvider";
 
@@ -12,10 +16,12 @@ function initials(handle: string): string {
   return handle.slice(0, 2).toLocaleUpperCase();
 }
 
-/** What a row's hover and focus actions do (06 "Task views": date, priority, project, "…"). */
+/** What a row's hover and focus actions do (06 "Task views": date, status, priority, project, "…"; R-3.6.47). */
 export interface RowActions {
   readonly onDate: () => void;
-  readonly onPriority: (priority: 1 | 2 | 3 | 4 | null) => void;
+  /** A status menu's choice (R-3.6.57). */
+  readonly onStatus: (pick: StatusPick) => void;
+  readonly onPriority: (priority: Priority | null) => void;
   readonly onProject: () => void;
   readonly onOpenNote: () => void;
   readonly onPromote: () => void;
@@ -49,8 +55,10 @@ export function RecurrenceChip({ row }: { readonly row: TaskRow }) {
 }
 
 /**
- * One task row (06 "Task views"): checkbox, title (a click edits it in place), due chip,
- * repeat chip, priority colour, place, assignees, and actions on hover or focus.
+ * One task row (06 "Task views"): checkbox, title (a click edits it in place, a click on one of
+ * its links opens the link), due chip, repeat chip, status chip (R-3.6.57), priority colour
+ * (R-3.6.59), place, assignees, and actions on hover or focus. A cancelled task is greyed and
+ * struck through, and screen readers hear "Cancelled" with its title (R-3.6.58).
  */
 export function TaskRowView({
   row,
@@ -62,7 +70,11 @@ export function TaskRowView({
   onEdit,
   onRename,
   onCancelEdit,
+  onOpenLink,
   actions,
+  statusOpen,
+  onStatusOpenChange,
+  children,
 }: {
   readonly row: TaskRow;
   readonly selected: boolean;
@@ -75,22 +87,30 @@ export function TaskRowView({
   readonly onEdit: () => void;
   readonly onRename: (title: string) => void;
   readonly onCancelEdit: () => void;
+  /** Opens a link of the title (R-3.6.13). */
+  readonly onOpenLink: (link: LinkRef) => void;
   readonly actions: RowActions;
+  /** The row's status menu is open as the list says (`s`, R-3.6.57); it opens on its own otherwise. */
+  readonly statusOpen?: boolean;
+  readonly onStatusOpenChange?: (open: boolean) => void;
+  /** More below the meta line: a search hit's snippet (R-3.6.55). */
+  readonly children?: ReactNode;
 }) {
   const t = useT();
   const intl = useIntl();
   const { preference: dateFormat } = useDateFormat();
   const done = row.status !== "open";
+  const cancelled = row.status === "cancelled";
   const today = localDate(new Date());
   const title = row.title;
   return (
-    <div className={`task${selected ? " task--selected" : ""}${done ? " task--done" : ""}`} onMouseDown={onSelect}>
+    <div className={`task${selected ? " task--selected" : ""}${done ? " task--done" : ""}${cancelled ? " task--cancelled" : ""}`} onMouseDown={onSelect}>
       <button
         type="button"
         role="checkbox"
         aria-checked={done}
         tabIndex={-1}
-        className={`task__check${row.priority === null ? "" : ` task__check--p${String(row.priority)}`}`}
+        className={`task__check${priorityClass(row.priority)}`}
         aria-label={t(done ? "task.reopen" : "task.complete", { title })}
         onClick={onToggle}
       >
@@ -116,14 +136,23 @@ export function TaskRowView({
             onBlur={onCancelEdit}
           />
         ) : (
-          <button type="button" tabIndex={-1} className="task__title" aria-label={t("task.editTitleOf", { title })} onClick={onEdit}>
-            <TitleText title={title} marks={row.title_marks} />
-          </button>
+          // A click on the title edits it, the space after the text included; a click on one of
+          // its links opens the link instead (R-3.6.13). The edit button lies under the text,
+          // across the whole title, so no link sits inside a button; its click, and a click on
+          // the text, reach this one handler.
+          <div className="task__title" onClick={onEdit}>
+            <button type="button" tabIndex={-1} className="task__title-edit" aria-label={t("task.editTitleOf", { title })} />
+            <span className="task__title-text">
+              {cancelled && <span className="visually-hidden">{t("task.cancelledPrefix")} </span>}
+              <TitleText title={title} marks={row.title_marks} onLink={onOpenLink} />
+            </span>
+          </div>
         )}
         {/* The meta line opens the details, as Enter does: the title edits on click. */}
         <div className="task__meta" onClick={onOpen}>
           {row.due !== null && <span className={`chip chip--due chip--${done ? "future" : dueState(row.due, today)}`}>{formatDue(intl, row.due, row.due_time, dateFormat)}</span>}
           <RecurrenceChip row={row} />
+          <StatusChip row={row} />
           <ClosedChip row={row} today={today} />
           {row.priority !== null && <span className="visually-hidden">{t("task.priority", { p: row.priority })}</span>}
           <span className="task__place">{row.project === null ? t("task.from", { note: row.note_title }) : row.project.title}</span>
@@ -133,6 +162,7 @@ export function TaskRowView({
             </span>
           ))}
         </div>
+        {children}
       </div>
       <div className="task__actions">
         <button type="button" tabIndex={-1} className="icon-button" aria-label={t("task.action.date", { title })} title={t("task.action.dateShort")} onClick={actions.onDate}>
@@ -141,14 +171,26 @@ export function TaskRowView({
             <path d="M4 10h16M9 3v4M15 3v4" />
           </svg>
         </button>
+        <TaskStatusMenu
+          row={row}
+          onPick={actions.onStatus}
+          title={t("status.menuShort")}
+          {...(statusOpen === undefined ? {} : { open: statusOpen })}
+          {...(onStatusOpenChange === undefined ? {} : { onOpenChange: onStatusOpenChange })}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="8" />
+            <path d="M12 4a8 8 0 0 1 0 16z" />
+          </svg>
+        </TaskStatusMenu>
         <RowMenu
           label={t("task.action.priority", { title })}
           items={[
-            ...([1, 2, 3, 4] as const).map((p) => ({ key: `p${String(p)}`, label: t("task.priority", { p }), checked: row.priority === p, onSelect: () => {
+            ...PRIORITIES.map((p) => ({ key: p, label: t("priority.level", { p }), checked: row.priority === p, onSelect: () => {
                 actions.onPriority(p);
               },
             })),
-            { key: "none", label: t("task.noPriority"), checked: row.priority === null, onSelect: () => {
+            { key: "none", label: t("priority.level", { p: "none" }), checked: row.priority === null, onSelect: () => {
                 actions.onPriority(null);
               },
             },

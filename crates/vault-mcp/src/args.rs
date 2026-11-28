@@ -40,7 +40,7 @@ pub struct TaskById {
 #[serde(deny_unknown_fields)]
 pub struct CreateTask {
     /// The task text after the checkbox; `@key(value)` tokens in it are read as fields, e.g.
-    /// `Draft copy for [[Landing page]] #writing @due(2026-11-28) @p(1)`. A time without a
+    /// `Draft copy for [[Landing page]] #writing @due(2026-11-28) @p(high)`. A time without a
     /// zone (`@due(2026-11-28T15:00)`) is local in the vault's timezone and stored in UTC
     /// (`Z`); one with `Z` or an offset is that instant.
     pub text: String,
@@ -52,7 +52,9 @@ pub struct CreateTask {
     pub project: Option<String>,
     /// A parent task id: the task becomes its last subtask.
     pub under: Option<String>,
-    /// More fields: token key to value (a string), `true` for a flag.
+    /// More fields: token key to value (a string), `true` for a flag. `p` is `high`, `medium`
+    /// or `low`; `status` is one of the vault's statuses (`In progress`, `Blocked`, `Waiting` by
+    /// default). Any other value of either is `invalid_input`.
     #[serde(default)]
     pub fields: BTreeMap<String, serde_json::Value>,
 }
@@ -77,7 +79,10 @@ pub struct UpdateTask {
     pub title: Option<String>,
     /// Fields to change: token key to a string value (set), `true` (a flag) or `null` (remove).
     /// `start`, `due` and `remind` times without a zone are local in the vault's timezone and
-    /// stored in UTC (`Z`); with `Z` or an offset they are that instant.
+    /// stored in UTC (`Z`); with `Z` or an offset they are that instant. `p` is `high`, `medium`
+    /// or `low`; `status` is one of the vault's statuses (`In progress`, `Blocked`, `Waiting` by
+    /// default), and setting it reopens a done or cancelled task. Any other value of either is
+    /// `invalid_input`.
     #[serde(default)]
     pub fields: BTreeMap<String, serde_json::Value>,
     /// The rev of the task's note from `get_task` or `read_note`; if the note changed since, the
@@ -114,11 +119,12 @@ pub struct MoveTask {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Search {
-    /// The words to look for.
+    /// Words and `"phrases"` to look for, ranked (R-3.2.29); query terms (`#tag`, `due:`,
+    /// `is:`, `project:`) filter.
     pub query: String,
     /// `notes`, `tasks` or `all` (default).
     pub kind: Option<String>,
-    /// The most hits to return (default 50).
+    /// The most hits to return (default 20).
     pub limit: Option<usize>,
 }
 

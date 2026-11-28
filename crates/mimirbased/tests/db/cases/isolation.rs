@@ -141,6 +141,8 @@ pub async fn no_vault_endpoint_reaches_another_vault(ctx: Ctx) {
         app.agent_token(bob, "sneaky", "viewer", &[a]).await,
         app.delete(&format!("/agent-tokens/{}", w.agent_a), bob)
             .await,
+        app.post(&format!("/vaults/{a}/restore"), Some(bob), json!({}))
+            .await,
     ];
     for r in attempts {
         // Not found, exactly as for a vault that does not exist.
@@ -470,4 +472,73 @@ pub async fn revoking_a_demoted_owner_s_invites_stays_in_its_vault(ctx: Ctx) {
     )
     .await
     .expect(200);
+}
+
+// R-3.8.12 R-3.8.13 R-2.7: only a deleted vault's own account owner restores it. Bob, the
+// account owner of vault B, cannot restore Alice's deleted vault A through any path, and a
+// restore grant decided for B restores B only.
+pub async fn restoring_a_deleted_vault_stays_in_its_account(ctx: Ctx) {
+    let (app, w) = setup(&ctx).await;
+    let (alice, bob) = (&w.alice.1, &w.bob.1);
+    app.delete(&format!("/vaults/{}", w.a), alice)
+        .await
+        .expect(204);
+    app.delete(&format!("/vaults/{}", w.b), bob)
+        .await
+        .expect(204);
+    app.post(&format!("/vaults/{}/restore", w.a), Some(bob), json!({}))
+        .await
+        .expect_err(404, "not_found");
+    // A is still deleted for Alice and her editor.
+    app.get(&format!("/vaults/{}", w.a), alice)
+        .await
+        .expect_err(404, "not_found");
+    // The repository: a restore grant is for its own vault only, whatever vault a caller has
+    // in mind; Bob's grant for B restores B and leaves A deleted.
+    let deleted_a = app.db.deleted_vault(&w.a).await.unwrap().unwrap();
+    let facts_a = authz::DeletedVaultFacts {
+        vault_id: &deleted_a.vault.id,
+        account_owner: &deleted_a.vault.owner_id,
+        deleted_at: deleted_a.deleted_at,
+        purge_started: deleted_a.purge_started,
+    };
+    let keep = 30 * 24 * 60 * 60;
+    assert_eq!(
+        authz::authorize_restore(&facts_a, &w.bob.0, app.clock.now(), keep).err(),
+        Some(authz::Denied::NotFound)
+    );
+    let deleted_b = app.db.deleted_vault(&w.b).await.unwrap().unwrap();
+    let facts_b = authz::DeletedVaultFacts {
+        vault_id: &deleted_b.vault.id,
+        account_owner: &deleted_b.vault.owner_id,
+        deleted_at: deleted_b.deleted_at,
+        purge_started: deleted_b.purge_started,
+    };
+    let grant = authz::authorize_restore(&facts_b, &w.bob.0, app.clock.now(), keep).unwrap();
+    let restored = app
+        .db
+        .restore_vault(&grant, keep, app.clock.now())
+        .await
+        .unwrap();
+    assert_eq!(restored.id, w.b);
+    assert!(app.db.deleted_vault(&w.a).await.unwrap().is_some());
+    // A grant for another action never restores.
+    assert!(matches!(
+        app.db
+            .restore_vault(&bob_grant(&w, Action::Delete), keep, app.clock.now())
+            .await,
+        Err(StoreError::Db(DbError::WrongGrant { .. }))
+    ));
+    // Alice restores A, which comes back as it was for its members, and B is untouched.
+    app.post(&format!("/vaults/{}/restore", w.a), Some(alice), json!({}))
+        .await
+        .expect(200);
+    let members = app
+        .get(&format!("/vaults/{}/members", w.a), alice)
+        .await
+        .expect(200);
+    assert_eq!(members.body["members"].as_array().unwrap().len(), 2);
+    let list = app.get("/vaults", bob).await.expect(200);
+    assert_eq!(list.body["vaults"].as_array().unwrap().len(), 1);
+    assert_eq!(list.body["vaults"][0]["id"], w.b.to_string());
 }

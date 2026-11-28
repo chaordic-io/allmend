@@ -11,7 +11,7 @@ import { createFakeCore, type FakeCore } from "../../test/fakeCore";
 import { createFakePlatform, present } from "../../test/render";
 import { blobUrls } from "../../test/setup";
 import { ToastProvider } from "../Toast";
-import { AttachmentEmbed, AttachmentList, DOWNLOAD_URL_MS, FileCard, PdfCard, PdfViewer, type RemoteLoads } from "./Attachments";
+import { AttachmentEmbed, AttachmentList, DOWNLOAD_URL_MS, FileCard, InPrint, PdfCard, PdfViewer, type RemoteLoads } from "./Attachments";
 import type { PdfDocument } from "./pdf";
 
 /** pdf.js needs a worker and a canvas, which jsdom lacks: a stand-in records what is drawn. */
@@ -179,6 +179,53 @@ describe("R-3.6.37: PDF previews", () => {
     });
     await userEvent.click(screen.getByRole("button", { name: "Open r.pdf" }));
     expect(onOpen).toHaveBeenCalledWith("attachments/r.pdf");
+  });
+
+  it("draws the card at once in the print view, where nothing scrolls into view, loading until drawn", async () => {
+    // R-3.6.52. Regression: the print view is never on screen, so the observer never fired and
+    // the printed card said "Loading…".
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {
+          return undefined;
+        }
+        disconnect() {
+          return undefined;
+        }
+      },
+    );
+    const { wrap } = setup("desktop", files);
+    const view = render(
+      wrap(
+        <InPrint.Provider value={true}>
+          <PdfCard vault={vault} path={"attachments/r.pdf" as NotePath} onOpen={() => undefined} />
+        </InPrint.Provider>,
+      ),
+    );
+    // A print waits for what is loading (printing.ts `settle`).
+    expect(view.container.querySelector('[class*="--loading"]')).not.toBeNull();
+    expect(await screen.findByText("3 pages")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(pdf.rendered).toEqual([{ page: 1, width: 120 }]);
+    });
+    await waitFor(() => {
+      expect(view.container.querySelector('[class*="--loading"]')).toBeNull();
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it("prints a remote image as loaded in the editor, and one never loaded without its Load button", () => {
+    const { wrap } = setup("web");
+    const url = "https://example.com/chart.png";
+    const loads: RemoteLoads = new Map([[url, "direct"]]);
+    const link = { kind: "external", syntax: "markdown", target: url } as const;
+    const loaded = render(wrap(<InPrint.Provider value={true}><AttachmentEmbed vault={vault} from={note} link={link} alt="chart" onOpenPdf={() => undefined} remote={loads} /></InPrint.Provider>));
+    expect(screen.getByRole("img", { name: "chart" })).toHaveAttribute("src", url);
+    loaded.unmount();
+    render(wrap(<InPrint.Provider value={true}><AttachmentEmbed vault={vault} from={note} link={link} alt="chart" onOpenPdf={() => undefined} /></InPrint.Provider>));
+    expect(screen.getByRole("link", { name: "Image from example.com (not loaded)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("opens the PDF only once the card scrolls into view", async () => {

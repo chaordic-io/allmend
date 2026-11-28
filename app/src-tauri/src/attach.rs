@@ -142,7 +142,7 @@ impl FileOpener {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(open);
     }
 
-    fn open(&self, path: &Path) -> std::io::Result<()> {
+    pub(crate) fn open(&self, path: &Path) -> std::io::Result<()> {
         let f = self
             .0
             .lock()

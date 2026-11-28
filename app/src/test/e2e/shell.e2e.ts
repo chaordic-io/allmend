@@ -1,5 +1,8 @@
 // Journeys that need only the shell: launch, navigation, the palette, shortcuts and the UI
 // language. They run against every target.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { LOCALES } from "../../i18n/locales";
 import { MOD } from "./app";
 import { expect, test } from "./fixtures";
 
@@ -90,3 +93,81 @@ test("R-3.12.7: a private window that keeps no files says private browsing isn't
   expect(await app.exists({ role: "alert", name: /Open the app in a normal window/ })).toBe(true);
   expect(await app.exists({ role: "button", name: "Keep a vault in this browser" })).toBe(false);
 });
+
+// The fit the product owner's test build 1 broke (fi "Muistiinpanot" cut inside the word, the four
+// filter segments wrapping), measured as laid out: every locale at the narrowest sidebar, 220px
+// (docs/decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md). The CSS unit
+// tests pin the declarations; this pins what a user sees.
+type Filter = "active" | "done" | "archived" | "all";
+
+/**
+ * In the page: what of the sidebar's tabs and (on the Tasks tab, `filter`) its Projects filter
+ * doesn't fit, as descriptions; none when everything fits. A label fits when it is shown whole (no
+ * ellipsis) on one line.
+ */
+const overflows = (filter: boolean) => `
+  const problems = [];
+  const sidebar = document.getElementById("sidebar");
+  // An element's content box, inside its border and padding: where its children must stay.
+  const content = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return { left: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), right: r.right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight) };
+  };
+  const inside = (el, box, what, where) => {
+    const r = el.getBoundingClientRect();
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5) problems.push(what + " passes " + where + "'s edge: " + [r.left, r.right] + " outside " + [box.left, box.right]);
+  };
+  const whole = (el, what) => {
+    if (el.scrollWidth > el.clientWidth) problems.push(what + " is cut: " + el.scrollWidth + " > " + el.clientWidth);
+  };
+  const lines = (el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return new Set(Array.from(range.getClientRects(), (r) => Math.round(r.top))).size;
+  };
+  const label = (button, what, box, where) => {
+    inside(button, box, what, where);
+    whole(button, what);
+    const text = button.firstElementChild;
+    whole(text, what + "'s label");
+    // Within the button's outline: a tab squeezed into the narrowest sidebar gives up some of its
+    // padding first (flex-shrink), which hides nothing.
+    inside(text, button.getBoundingClientRect(), what + "'s label", what);
+    if (lines(text) !== 1) problems.push(what + "'s label takes " + lines(text) + " lines");
+  };
+  const tablist = sidebar.querySelector('[role="tablist"]');
+  inside(tablist, content(sidebar), "the tabs", "the sidebar");
+  for (const tab of tablist.querySelectorAll(".sidebar__tab")) label(tab, "tab " + tab.firstElementChild.textContent, content(tablist), "the tabs");
+  const filter = sidebar.querySelector(".project-filter-menu__button");
+  if (filter !== null) label(filter, "the filter " + filter.firstElementChild.textContent, content(sidebar), "the sidebar");
+  else if (${String(filter)}) problems.push("no Projects filter");
+  return problems;
+`;
+
+for (const locale of LOCALES) {
+  test(`R-3.6.1, R-3.6.60: the tabs and the Projects filter fit the 220px sidebar in ${locale}`, async ({ launch }) => {
+    const messages = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "i18n", "locales", `${locale}.json`), "utf8")) as Record<string, string>;
+    const word = (filter: Filter) => messages[`projects.filter.${filter}`] ?? "";
+    const menu = (filter: Filter) => (messages["projects.filter.menu"] ?? "").replace("{filter}", word(filter));
+    const { app } = await launch({ locale });
+    await app.waitFor({ role: "button", name: menu("active") });
+    // The tablet's width (styles.css, below 1100px of window), whatever the window here is.
+    const width = await app.evaluate<number>(
+      'document.documentElement.style.setProperty("--sidebar-width", "220px"); return document.getElementById("sidebar").getBoundingClientRect().width;',
+    );
+    expect(width).toBe(220);
+    expect(await app.evaluate<string[]>(overflows(true))).toEqual([]);
+    // Each choice's word in the button, the longest included.
+    for (const [previous, next] of [["active", "done"], ["done", "archived"], ["archived", "all"]] as const) {
+      await app.click({ role: "button", name: menu(previous) });
+      await app.click({ role: "menuitemradio", name: word(next), within: { role: "menu", name: menu(previous) } });
+      await app.waitFor({ role: "button", name: menu(next) });
+      expect(await app.evaluate<string[]>(overflows(true)), next).toEqual([]);
+    }
+    // The chosen tab's label is bold: Notes chosen, as Tasks was.
+    await app.click({ role: "tab", name: messages["nav.notes"] ?? "" });
+    await expect.poll(() => app.evaluate<string>('return document.querySelector(\'.sidebar__tab[aria-selected="true"]\').firstElementChild.textContent;')).toBe(messages["nav.notes"]);
+    expect(await app.evaluate<string[]>(overflows(false))).toEqual([]);
+  });
+}

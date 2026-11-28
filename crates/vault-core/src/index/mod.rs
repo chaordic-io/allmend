@@ -8,7 +8,7 @@
 //! files alone (E11), so dropping the index and rebuilding it gives the same answers.
 
 mod cache;
-mod derived;
+pub(crate) mod derived;
 mod links;
 pub(crate) mod order;
 mod project;
@@ -44,8 +44,8 @@ pub struct IndexConfig {
     pub vault: String,
     /// The folder whose notes are views (02: "Notes under `views/` (configurable)").
     pub views_dir: String,
-    /// The folder whose direct subfolders are projects (`projects` in config.toml, R-3.1.36).
-    pub projects_dir: String,
+    /// The vault's in-between statuses, in order (`config.toml` `statuses`, R-3.1.65).
+    pub statuses: Vec<String>,
 }
 
 impl Default for IndexConfig {
@@ -53,7 +53,7 @@ impl Default for IndexConfig {
         Self {
             vault: String::new(),
             views_dir: "views".to_owned(),
-            projects_dir: crate::vault::DEFAULT_PROJECTS.to_owned(),
+            statuses: crate::vault::default_statuses(),
         }
     }
 }
@@ -76,9 +76,6 @@ pub struct Index {
     files: BTreeMap<VaultPath, FileEntry>,
     derived: Derived,
     projects: Projects,
-    /// How many notes each direct subfolder of the projects folder holds (R-3.1.36), so the
-    /// projects are recomputed only when a folder gains its first note or loses its last.
-    project_folders: BTreeMap<String, usize>,
     /// Inside [`Index::bulk`]: whether the projects must be recomputed when it ends. Always
     /// false outside it.
     projects_pending: Option<bool>,
@@ -93,7 +90,6 @@ impl Index {
             files: BTreeMap::new(),
             derived: Derived::default(),
             projects: Projects::default(),
-            project_folders: BTreeMap::new(),
             projects_pending: None,
         }
     }
@@ -133,32 +129,6 @@ impl Index {
         match &mut self.projects_pending {
             Some(p) => *p = true,
             None => self.refresh_projects(),
-        }
-    }
-
-    /// Counts a note added (`added`) or removed in its projects subfolder. Returns whether the
-    /// set of project folders changed: the folder gained its first note or lost its last.
-    pub(crate) fn count_project_note(&mut self, path: &VaultPath, added: bool) -> bool {
-        let Some(folder) = crate::project::projects_subfolder(path, &self.config.projects_dir)
-        else {
-            return false;
-        };
-        if added {
-            let n = self.project_folders.entry(folder.to_owned()).or_insert(0);
-            *n += 1;
-            *n == 1
-        } else {
-            match self.project_folders.get_mut(folder) {
-                Some(n) if *n > 1 => {
-                    *n -= 1;
-                    false
-                }
-                Some(_) => {
-                    self.project_folders.remove(folder);
-                    true
-                }
-                None => false,
-            }
         }
     }
 
@@ -211,10 +181,8 @@ impl Index {
         if let Some(old) = &old {
             self.derived.remove(old);
         }
-        let folders_changed = old.is_none() && self.count_project_note(&entry.path, true);
-        let projects_changed = folders_changed
-            || Self::affects_projects(&entry)
-            || old.as_ref().is_some_and(Self::affects_projects);
+        let projects_changed =
+            Self::affects_projects(&entry) || old.as_ref().is_some_and(Self::affects_projects);
         self.derived.add(&entry);
         self.files.insert(entry.path.clone(), entry);
         if projects_changed {
@@ -225,8 +193,7 @@ impl Index {
 
     /// Whether a change to this file's content can change the projects (R-3.1.36): any index
     /// note (`index.md`, ignoring letter case, R-3.1.3) holds a project's title, key, status or
-    /// `type: project`. Other notes matter only by coming or going in the projects folder,
-    /// which [`Index::count_project_note`] tracks.
+    /// `type: project`; no other note can (R-3.1.36: a project is a marked folder).
     fn affects_projects(e: &FileEntry) -> bool {
         crate::project::is_index(&e.path)
     }
@@ -236,8 +203,7 @@ impl Index {
         match self.files.remove(path) {
             Some(old) => {
                 self.derived.remove(&old);
-                let folders_changed = self.count_project_note(&old.path, false);
-                if folders_changed || Self::affects_projects(&old) {
+                if Self::affects_projects(&old) {
                     self.projects_changed();
                 }
                 true

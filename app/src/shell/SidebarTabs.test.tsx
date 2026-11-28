@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { cssRule } from "../test/css";
 import en from "../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../test/demoData";
-import { present, ready, renderApp } from "../test/render";
+import { present, ready, renderApp, toggleOf } from "../test/render";
 import { RECENT_LIMIT, rememberNote } from "./notes/recent";
 import { initialTab, SIDEBAR_TAB_KEY, tabOfRoute } from "./sidebar";
 
@@ -211,9 +212,12 @@ describe("R-3.6.1: the Notes tab", () => {
   it("R-3.6.41: shows the projects folder with a mark on each project folder that opens its page", async () => {
     const { tree, website } = await openProjectsFolder();
     const mark = within(website).getByRole("button", { name: "Open project “Website relaunch”" });
-    // Expanding it shows its notes like any folder's.
-    await userEvent.click(website);
+    // Its chevron shows its notes like any folder's; a click on the row opens its index.md
+    // (docs/spec/06-ux.md "Notes tree", assumed 2026-11-27; it used to expand the folder).
+    await userEvent.click(toggleOf(website));
     expect(within(tree).getByRole("treeitem", { name: /^Design notes/ })).toBeInTheDocument();
+    await userEvent.click(website);
+    expect(window.location.hash).toBe(`#/notes/${encodeURI(PROJECT_PATH)}`);
     await userEvent.click(mark);
     expect(window.location.hash).toBe("#/projects/website");
   });
@@ -251,5 +255,25 @@ describe("R-3.6.1: the Notes tab", () => {
     await ready();
     const recent = await within(sidebar()).findByRole("list", { name: en["notes.recent"] });
     expect(within(recent).getByRole("link", { name: "Daily 25 Nov" })).toHaveAttribute("href", "#/notes/daily/2026-11-25.md");
+  });
+});
+
+describe("R-3.6.1: the tabs fit the narrowest sidebar in every locale", () => {
+  // jsdom lays nothing out: these pin the CSS; src/test/e2e/shell.e2e.ts measures the fit in a browser.
+
+  it("never breaks a tab's word, and keeps each tab's name as its word alone", async () => {
+    // fi "Muistiinpanot" broke into "Muistiinp/anot" when the two tabs were forced to equal halves
+    // (product owner's test build 1, 2026-11-28); each tab now takes its word's width on one line.
+    const tabRule = cssRule(".sidebar__tab");
+    expect(tabRule).toContain("white-space: nowrap;");
+    expect(tabRule).toContain("flex: 1 1 auto;");
+    expect(cssRule(".sidebar__tab > span:first-child")).toContain("text-overflow: ellipsis;");
+    // The bold copy that reserves the chosen tab's width is hidden from screen readers.
+    expect(cssRule(".sidebar__tab-reserve")).toContain("visibility: hidden;");
+    at("#/today");
+    renderApp({ core: demo() });
+    await ready();
+    const notes = tab(en["nav.notes"]);
+    expect(notes.querySelector(".sidebar__tab-reserve")).toHaveAttribute("aria-hidden", "true");
   });
 });

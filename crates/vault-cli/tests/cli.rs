@@ -20,12 +20,25 @@ fn run_in(cwd: &Path, args: &[&str]) -> Run {
     run_in_zone(cwd, args, "UTC")
 }
 
+/// The system language every test runs in unless it sets one, so the search index stems the
+/// same on every host (R-3.2.29).
+const LANG: &str = "en_US.UTF-8";
+
 /// Runs the binary with the system's time zone set to `zone` (`TZ`, R-3.1.62).
 fn run_in_zone(cwd: &Path, args: &[&str], zone: &str) -> Run {
+    run_with(cwd, args, zone, LANG)
+}
+
+/// Runs the binary with the system's time zone `zone` and language `lang` (`LANG`, with
+/// `LC_ALL` and `LC_MESSAGES` unset, R-3.2.29).
+fn run_with(cwd: &Path, args: &[&str], zone: &str, lang: &str) -> Run {
     let o = Command::new(BIN)
         .current_dir(cwd)
         .env("MIMIRBASE_LOG", "error")
         .env("TZ", zone)
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env("LANG", lang)
         .args(args)
         .output()
         .unwrap();
@@ -37,14 +50,24 @@ fn run_in_zone(cwd: &Path, args: &[&str], zone: &str) -> Run {
 }
 
 fn vault(dir: &Path, args: &[&str]) -> Run {
+    vault_in(dir, LANG, args)
+}
+
+/// [`vault`] with the system's language `lang`.
+fn vault_in(dir: &Path, lang: &str, args: &[&str]) -> Run {
     let mut all = vec!["--vault", dir.to_str().unwrap()];
     all.extend_from_slice(args);
-    run_in(dir, &all)
+    run_with(dir, &all, "UTC", lang)
 }
 
 /// Runs a command that must succeed without logging an error it did not expect (E9).
 fn ok(dir: &Path, args: &[&str]) -> String {
-    let r = vault(dir, args);
+    ok_in(dir, LANG, args)
+}
+
+/// [`ok`] with the system's language `lang`.
+fn ok_in(dir: &Path, lang: &str, args: &[&str]) -> String {
+    let r = vault_in(dir, lang, args);
     assert_eq!(r.code, 0, "{args:?}: {}{}", r.out, r.err);
     let errors = test_support::error_log_lines(&r.err);
     assert!(errors.is_empty(), "{args:?} logged errors: {errors:#?}");
@@ -52,9 +75,14 @@ fn ok(dir: &Path, args: &[&str]) -> String {
 }
 
 fn json(dir: &Path, args: &[&str]) -> Value {
+    json_in(dir, LANG, args)
+}
+
+/// [`json`] with the system's language `lang`.
+fn json_in(dir: &Path, lang: &str, args: &[&str]) -> Value {
     let mut all = vec!["--json"];
     all.extend_from_slice(args);
-    serde_json::from_str(&ok(dir, &all)).unwrap()
+    serde_json::from_str(&ok_in(dir, lang, &all)).unwrap()
 }
 
 fn read(dir: &Path, path: &str) -> String {
@@ -70,6 +98,18 @@ fn init() -> tempfile::TempDir {
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(out.out.starts_with("Initialised vault Test at "));
     tmp
+}
+
+#[test]
+fn r_3_1_65_init_writes_the_english_statuses() {
+    // R-3.1.65: the CLI has no catalogues, so a new vault's statuses are the English defaults,
+    // written into its config (assumed 2026-11-28; decision
+    // 2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr).
+    let tmp = init();
+    assert!(
+        read(tmp.path(), ".mimirbase/config.toml")
+            .contains("statuses = [\"In progress\", \"Blocked\", \"Waiting\"]\n")
+    );
 }
 
 #[test]
@@ -192,13 +232,14 @@ fn r_3_3_57_task_commands() {
     );
     let id = v["task_id"].as_str().unwrap().to_owned();
     // R-3.7.15 (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md): `#work` in capture names a project, created with the task
-    // in its index.md.
+    // in its index.md, marked, at the vault's root (in `projects/` before
+    // docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
     assert_eq!(v["title"], "Call Bob");
     assert_eq!(v["created_project"], "work");
-    let inbox = read(dir, "projects/work/index.md");
+    let inbox = read(dir, "work/index.md");
     assert!(
-        inbox.starts_with("# work\n- [ ] Call Bob @due(")
-            && inbox.contains("T15:00Z) @every(friday) @p(1) @id("),
+        inbox.starts_with("---\ntype: project\n---\n# work\n- [ ] Call Bob @due(")
+            && inbox.contains("T15:00Z) @every(friday) @p(high) @id("),
         "{inbox}"
     );
     let text = ok(dir, &["add", "--locale", "en-GB", "Plain", "task"]);
@@ -208,7 +249,7 @@ fn r_3_3_57_task_commands() {
     let ls = ok(dir, &["ls"]);
     assert!(
         ls.contains(&format!("[ ] {id:<10} Call Bob  due "))
-            && ls.contains("  p1  (projects/work/index.md:2)"),
+            && ls.contains("  p:high  (work/index.md:5)"),
         "{ls}"
     );
     let v = json(
@@ -220,7 +261,7 @@ fn r_3_3_57_task_commands() {
 
     let show = ok(dir, &["show", &id]);
     assert!(
-        show.starts_with("[ ] Call Bob\n  at projects/work/index.md:2\n")
+        show.starts_with("[ ] Call Bob\n  at work/index.md:5\n")
             && show.contains("  every: friday\n"),
         "{show}"
     );
@@ -238,7 +279,7 @@ fn r_3_3_57_task_commands() {
             "--start",
             "2026-11-30",
             "--p",
-            "2",
+            "medium",
             "--set",
             "energy=low",
             "--set",
@@ -247,9 +288,9 @@ fn r_3_3_57_task_commands() {
             "every",
         ],
     );
-    let line = read(dir, "projects/work/index.md")
+    let line = read(dir, "work/index.md")
         .lines()
-        .nth(1)
+        .nth(4)
         .unwrap()
         .to_owned();
     // The title is replaced whole (tags included); each new unknown token goes right after the
@@ -257,7 +298,7 @@ fn r_3_3_57_task_commands() {
     assert_eq!(
         line,
         format!(
-            "- [ ] Call Bob back @start(2026-11-30) @due(2026-12-01) @p(2) @id({id}) @waiting @energy(low)"
+            "- [ ] Call Bob back @start(2026-11-30) @due(2026-12-01) @p(medium) @id({id}) @waiting @energy(low)"
         )
     );
     assert_eq!(
@@ -268,7 +309,7 @@ fn r_3_3_57_task_commands() {
 
     let done = ok(dir, &["done", &id, "--date", "2026-11-25"]);
     assert_eq!(done, format!("Done {id}\n"));
-    assert!(read(dir, "projects/work/index.md").contains("- [x] Call Bob back"));
+    assert!(read(dir, "work/index.md").contains("- [x] Call Bob back"));
     std::fs::write(
         dir.join("rec.md"),
         "- [ ] Rec @every(day) @due(2026-11-24) @id(t-r001)\n",
@@ -284,10 +325,10 @@ fn r_3_3_57_task_commands() {
 
     let hits = ok(dir, &["search", "bob"]);
     assert!(
-        hits.contains("task Call Bob back  (projects/work/index.md)"),
+        hits.contains("task Call Bob back  (work/index.md:5)"),
         "{hits}"
     );
-    assert!(ok(dir, &["search", "--kind", "notes", "inbox"]).contains("note Inbox  (Inbox.md)"));
+    assert!(ok(dir, &["search", "--kind", "notes", "inbox"]).contains("note Inbox  (Inbox.md:1)"));
     assert_eq!(json(dir, &["search", "zzzz"])["total"], 0);
     assert_eq!(vault(dir, &["search", "--kind", "files", "x"]).code, 1);
 }
@@ -301,23 +342,32 @@ fn r_3_3_58_projects_and_r_3_3_59_lint() {
     let v = json(dir, &["project", "new", "Website relaunch"]);
     assert_eq!(
         (v["key"].as_str(), v["path"].as_str()),
-        (
-            Some("website-relaunch"),
-            Some("projects/Website relaunch/index.md")
-        )
+        (Some("website-relaunch"), Some("Website relaunch/index.md"))
     );
-    // R-3.3.58 (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md):
-    // a project is a folder; its `index.md` holds only the name as its heading, and `--single`
-    // is gone with single-note projects.
+    // R-3.3.58 (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md;
+    // before it, in `projects/` and unmarked): a project is a folder, at the vault's root unless
+    // `--in` names another; its `index.md` holds the marker and the name as its heading, and
+    // `--single` is gone with single-note projects.
     assert_eq!(
-        read(dir, "projects/Website relaunch/index.md"),
-        "# Website relaunch\n"
+        read(dir, "Website relaunch/index.md"),
+        "---\ntype: project\n---\n# Website relaunch\n"
     );
-    let text = ok(dir, &["project", "new", "Ops: 2027", "--key", "ops"]);
-    assert_eq!(text, "Created project ops (projects/Ops- 2027/index.md)\n");
+    let text = ok(
+        dir,
+        &[
+            "project",
+            "new",
+            "Ops: 2027",
+            "--key",
+            "ops",
+            "--in",
+            "work",
+        ],
+    );
+    assert_eq!(text, "Created project ops (work/Ops- 2027/index.md)\n");
     assert_eq!(
-        read(dir, "projects/Ops- 2027/index.md"),
-        "---\nkey: ops\n---\n# Ops: 2027\n"
+        read(dir, "work/Ops- 2027/index.md"),
+        "---\ntype: project\nkey: ops\n---\n# Ops: 2027\n"
     );
     assert_ne!(vault(dir, &["project", "new", "Solo", "--single"]).code, 0);
     assert_eq!(
@@ -331,11 +381,14 @@ fn r_3_3_58_projects_and_r_3_3_59_lint() {
     assert!(r.err.contains("already exists"), "{}", r.err);
     // Names without a portable stem still give a path.
     let v = json(dir, &["project", "new", "..."]);
-    assert_eq!(v["path"], "projects/Untitled/index.md");
+    assert_eq!(v["path"], "Untitled/index.md");
     // R-3.3.58 (docs/decisions/2026-11-27-untitled-project-file-names.md): numbered when taken.
     let v = json(dir, &["project", "new", ". ."]);
-    assert_eq!(v["path"], "projects/Untitled 2/index.md");
-    assert_eq!(read(dir, "projects/Untitled 2/index.md"), "# . .\n");
+    assert_eq!(v["path"], "Untitled 2/index.md");
+    assert_eq!(
+        read(dir, "Untitled 2/index.md"),
+        "---\ntype: project\n---\n# . .\n"
+    );
     assert_eq!(vault(dir, &["project", "new", " "]).code, 1);
     assert_eq!(
         vault(dir, &["project", "new", "Bad", "--key", "a b"]).code,
@@ -343,12 +396,12 @@ fn r_3_3_58_projects_and_r_3_3_59_lint() {
     );
     // R-3.1.43: with no tasks heading, a project's task goes at the end of its index.md.
     ok(dir, &["add", "Task >ops"]);
-    assert!(read(dir, "projects/Ops- 2027/index.md").contains("# Ops: 2027\n- [ ] Task @id("));
+    assert!(read(dir, "work/Ops- 2027/index.md").contains("# Ops: 2027\n- [ ] Task @id("));
 
     // R-3.1.49, R-3.2.22: lint resolves paths ignoring letter case, as the index does.
     std::fs::write(
         dir.join("cased.md"),
-        "[[Projects/ops- 2027/INDEX]] [o](PROJECTS/Ops-%202027/index.md)\n",
+        "[[Work/ops- 2027/INDEX]] [o](WORK/Ops-%202027/index.md)\n",
     )
     .unwrap();
     assert_eq!(ok(dir, &["lint"]), "0 problem(s)\n");
@@ -396,8 +449,8 @@ fn r_3_3_58_projects_and_r_3_3_59_lint() {
 
 #[test]
 fn r_3_1_56_lint_fix_moves_a_single_note_project_into_its_folder() {
-    // R-3.1.56, R-3.3.59: `lint --fix` moves a single-note project to `projects/<Name>/index.md`
-    // and rewrites the links to it; `fixed.changes` names each change with an id `undo` takes,
+    // R-3.1.56, R-3.3.59: `lint --fix` moves a single-note project to `<Name>/index.md` in the
+    // folder it is in (here `projects/`, a folder like any other) and rewrites the links to it; `fixed.changes` names each change with an id `undo` takes,
     // all recorded as the CLI.
     let setup = || {
         let tmp = init();
@@ -452,6 +505,194 @@ fn r_3_1_56_lint_fix_moves_a_single_note_project_into_its_folder() {
     let dir = tmp.path();
     let text = ok(dir, &["lint", "--fix"]);
     assert!(text.starts_with("Fixed 2 file(s)\n"), "{text}");
+}
+
+#[test]
+fn r_3_3_58_project_new_refuses_folders_that_hold_no_projects() {
+    // R-3.3.58: the views and attachments folders and hidden folders hold no project (assumed
+    // 2026-11-28, not confirmed); exit code 1 and nothing written.
+    let tmp = init();
+    let dir = tmp.path();
+    for folder in ["views", "views/x", "attachments", ".mimirbase"] {
+        let r = vault(dir, &["project", "new", "X", "--in", folder]);
+        assert_eq!(r.code, 1, "{folder}: {}", r.err);
+        assert!(!dir.join(folder).join("X").exists(), "{folder}");
+    }
+}
+
+#[test]
+fn r_3_3_58_project_status_and_edit_status() {
+    // R-3.3.58, R-3.1.67: `project status` by key, folder or name; done or archived projects'
+    // open tasks leave `ls` unless named; `--complete-open` completes them first; unknown
+    // projects and values exit 1. R-3.3.57, R-3.1.66: `edit --status` and `--p` take the
+    // vault's statuses and the three levels; `ls` shows them as query terms.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("Trips/Rome")).unwrap();
+    std::fs::write(
+        dir.join("Trips/Rome/index.md"),
+        "---\ntype: project\nkey: rome\n---\n# Rome\n- [ ] Book flights @id(t-r0me)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Call Sam @id(t-ca11)\n",
+    )
+    .unwrap();
+    let v = json(
+        dir,
+        &["edit", "t-ca11", "--status", "blocked", "--p", "low"],
+    );
+    assert!(v["changes"].is_array(), "{v}");
+    assert_eq!(
+        read(dir, "Inbox.md"),
+        "# Inbox\n- [ ] Call Sam @status(Blocked) @p(low) @id(t-ca11)\n"
+    );
+    let ls = ok(dir, &["ls", "status:blocked"]);
+    assert!(
+        ls.contains("Call Sam  p:low  status:Blocked  (Inbox.md:2)"),
+        "{ls}"
+    );
+    // A status with a space prints quoted, and the printed term finds the task again.
+    ok(dir, &["edit", "t-ca11", "--status", "in progress"]);
+    let ls = ok(dir, &["ls", "status:\"in progress\""]);
+    assert!(
+        ls.contains("Call Sam  p:low  status:\"In progress\"  (Inbox.md:2)"),
+        "{ls}"
+    );
+    assert_eq!(json(dir, &["ls", "status:\"In progress\""])["total"], 1);
+    ok(dir, &["edit", "t-ca11", "--status", "blocked"]);
+    assert_eq!(
+        vault(dir, &["edit", "t-ca11", "--status", "Someday"]).code,
+        1
+    );
+    assert_eq!(vault(dir, &["edit", "t-ca11", "--p", "4"]).code, 1);
+    let text = ok(dir, &["project", "status", "rome", "archived"]);
+    assert_eq!(text, "rome is archived\n");
+    assert!(read(dir, "Trips/Rome/index.md").contains("key: rome\nstatus: archived\n"));
+    // Written as the actor `cli`; the status it already has writes nothing (R-3.1.67).
+    let history = json(
+        dir,
+        &["history", "--actor", "cli", "--path", "Trips/Rome/index.md"],
+    );
+    assert_eq!(history["changes"][0]["actor"], "cli", "{history}");
+    let before = read(dir, "Trips/Rome/index.md");
+    let v = json(dir, &["project", "status", "rome", "archived"]);
+    assert_eq!(v["changes"], serde_json::json!([]), "{v}");
+    assert_eq!(read(dir, "Trips/Rome/index.md"), before);
+    assert_eq!(json(dir, &["ls"])["total"], 1);
+    assert_eq!(json(dir, &["ls", "project:rome"])["total"], 1);
+    let v = json(
+        dir,
+        &["project", "status", "Trips/Rome", "done", "--complete-open"],
+    );
+    assert_eq!(v["status"], "done", "{v}");
+    assert_eq!(v["changes"].as_array().unwrap().len(), 2, "{v}");
+    assert!(read(dir, "Trips/Rome/index.md").contains("- [x] Book flights @done("));
+    ok(dir, &["project", "status", "ROME", "active"]);
+    assert!(read(dir, "Trips/Rome/index.md").contains("status: active\n"));
+    assert_eq!(vault(dir, &["project", "status", "nope", "done"]).code, 1);
+    assert_eq!(
+        vault(dir, &["project", "status", "rome", "finished"]).code,
+        1
+    );
+}
+
+#[test]
+fn r_3_3_57_ls_prints_a_status_as_the_term_that_finds_it() {
+    // R-3.3.57, R-3.1.65: a status the vault does not define keeps its spelling; `ls` prints it
+    // through the query printer, so `none` and parentheses are quoted and the printed term finds
+    // the task, not the tasks with no status (regression: `status:none` was printed bare).
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Odd @status(none) @id(t-0dd1)\n- [ ] Held @status(On hold (client)) @id(t-0dd2)\n- [ ] Plain @id(t-0dd3)\n",
+    )
+    .unwrap();
+    let ls = ok(dir, &["ls"]);
+    for (title, term) in [
+        ("Odd", "status:\"none\""),
+        ("Held", "status:\"On hold (client)\""),
+    ] {
+        assert!(ls.contains(&format!("{title}  {term}  (")), "{ls}");
+        let v = json(dir, &["ls", term]);
+        assert_eq!(v["total"], 1, "{term}: {v}");
+        assert_eq!(v["tasks"][0]["title"], title, "{term}: {v}");
+    }
+}
+
+#[test]
+fn r_3_10_22_project_mark_and_unmark() {
+    // R-3.3.58, R-3.10.22: `project mark` writes `type: project` into a folder's index.md,
+    // creating it when missing; `project unmark` removes it and keeps the note; each is one
+    // change as the CLI, which `undo` takes; refusals exit 1.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("Areas/Health")).unwrap();
+    std::fs::write(dir.join("Areas/Health/run.md"), "- [ ] Run 5k\n").unwrap();
+    let v = json(dir, &["project", "mark", "Areas/Health"]);
+    assert_eq!(v["created"], "Areas/Health/index.md", "{v}");
+    assert_eq!(v["project"], true);
+    assert_eq!(
+        read(dir, "Areas/Health/index.md"),
+        "---\ntype: project\n---\n# Health\n"
+    );
+    let ls = json(dir, &["ls", "project:health"]);
+    assert_eq!(ls["total"], 1, "{ls}");
+    assert_eq!(vault(dir, &["project", "mark", "Areas/Health"]).code, 1);
+    assert_eq!(vault(dir, &["project", "mark", ""]).code, 1);
+    // R-3.3.53: a missing folder is `notFound`, exit 1, and nothing is written.
+    assert_eq!(vault(dir, &["project", "mark", "Nowhere"]).code, 1);
+    assert!(!dir.join("Nowhere/index.md").exists());
+    assert!(!dir.join("Nowhere").exists());
+    let text = ok(dir, &["project", "unmark", "Areas/Health"]);
+    assert_eq!(text, "Areas/Health is no longer a project\n");
+    assert_eq!(read(dir, "Areas/Health/index.md"), "# Health\n");
+    assert_eq!(json(dir, &["ls", "project:health"])["total"], 0);
+    assert_eq!(vault(dir, &["project", "unmark", "Areas/Health"]).code, 1);
+    let text = ok(dir, &["project", "mark", "Areas/Health"]);
+    assert_eq!(text, "Marked Areas/Health as a project\n");
+    ok(dir, &["project", "unmark", "Areas/Health"]);
+    let v = json(dir, &["project", "mark", "Areas/Health"]);
+    assert_eq!(v["created"], Value::Null, "{v}");
+    assert_eq!(
+        read(dir, "Areas/Health/index.md"),
+        "---\ntype: project\n---\n# Health\n"
+    );
+    let history = json(
+        dir,
+        &[
+            "history",
+            "--actor",
+            "cli",
+            "--path",
+            "Areas/Health/index.md",
+        ],
+    );
+    assert_eq!(history["changes"].as_array().unwrap().len(), 5, "{history}");
+    ok(dir, &["undo", v["change"].as_str().unwrap()]);
+    assert_eq!(read(dir, "Areas/Health/index.md"), "# Health\n");
+}
+
+#[test]
+fn r_3_10_22_project_mark_reports_the_resolved_folder() {
+    // R-3.10.22: `project mark /Areas/Health/` marks `Areas/Health` and reports that vault path,
+    // in the text and in the JSON, as `created` does; `unmark` likewise.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("Areas/Health")).unwrap();
+    std::fs::write(dir.join("Areas/Health/run.md"), "- [ ] Run 5k\n").unwrap();
+    let v = json(dir, &["project", "mark", "/Areas/Health/"]);
+    assert_eq!(v["folder"], "Areas/Health", "{v}");
+    assert_eq!(v["created"], "Areas/Health/index.md", "{v}");
+    let text = ok(dir, &["project", "unmark", "Areas/Health/"]);
+    assert_eq!(text, "Areas/Health is no longer a project\n");
+    let text = ok(dir, &["project", "mark", "/Areas/Health"]);
+    assert_eq!(text, "Marked Areas/Health as a project\n");
+    let v = json(dir, &["project", "unmark", "/Areas/Health/"]);
+    assert_eq!(v["folder"], "Areas/Health", "{v}");
+    assert_eq!(v["project"], false, "{v}");
 }
 
 #[test]
@@ -803,4 +1044,125 @@ fn r_3_3_69_note_new_and_r_3_3_70_folder_new() {
     let changes = v["changes"].as_array().unwrap();
     assert!(!changes.is_empty(), "{v}");
     assert!(changes.iter().all(|c| c["actor"] == "cli"), "{v}");
+}
+
+#[test]
+fn r_3_3_73_help_agents_prints_the_full_guide_without_a_vault() {
+    // R-3.3.73: the same text as the MCP resource, from the same source as AGENTS.md's block.
+    let outside = tempfile::tempdir().unwrap();
+    let r = run_in(outside.path(), &["help", "agents"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert_eq!(r.out, vault_mcp::full_guide());
+    assert!(r.out.starts_with(vault_core::vault::GUIDE_BODY));
+    // `help` alone lists the commands, `help <command>` gives its options.
+    let all = run_in(outside.path(), &["help"]);
+    assert_eq!(all.code, 0);
+    assert!(all.out.contains("init") && all.out.contains("help"));
+    let new = run_in(outside.path(), &["help", "project", "new"]);
+    assert_eq!(new.code, 0);
+    assert!(new.out.contains("--key"));
+    // As `project new --help` shows them: the full usage line and the global options.
+    assert!(
+        new.out
+            .contains("Usage: mimirbase project new [OPTIONS] <TITLE>"),
+        "{}",
+        new.out
+    );
+    assert!(new.out.contains("--vault") && new.out.contains("--json"));
+    // The help shows no internal requirement IDs.
+    assert!(
+        !all.out.split_whitespace().any(|w| w.contains("(R-")),
+        "{}",
+        all.out
+    );
+    let bad = run_in(outside.path(), &["help", "frobnicate"]);
+    assert_eq!(bad.code, 2);
+    assert!(bad.err.contains("mimirbase help agents"), "{}", bad.err);
+}
+
+#[test]
+fn r_3_3_3_init_writes_the_managed_guide_and_no_claude_md() {
+    // R-3.3.3, R-3.3.71: AGENTS.md is the managed block; no CLAUDE.md, which Claude Code would
+    // read instead of AGENTS.md (R-3.3.75).
+    let tmp = init();
+    let dir = tmp.path();
+    assert_eq!(read(dir, "AGENTS.md"), vault_core::vault::AGENTS_MD);
+    assert!(!dir.join("CLAUDE.md").exists());
+    // An AGENTS.md of the user's own is never touched; lint gives a hint, information only.
+    std::fs::write(dir.join("AGENTS.md"), "# Our rules\n").unwrap();
+    let v = json(dir, &["lint"]);
+    let text = v.to_string();
+    assert!(text.contains("agents-md-unmanaged"), "{text}");
+    assert_eq!(read(dir, "AGENTS.md"), "# Our rules\n");
+}
+
+#[test]
+fn r_3_3_76_search_is_ranked_and_the_index_has_status_and_rebuild() {
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("budget.md"), "# Budget\n\nThe plan.\n").unwrap();
+    std::fs::write(
+        dir.join("notes.md"),
+        "# Notes\n\nAbout the budget, budgets and more.\n\n- [ ] Review budget #work\n",
+    )
+    .unwrap();
+    // Best first, with the line and the snippet.
+    let text = ok(dir, &["search", "budget"]);
+    let first = text.lines().next().unwrap();
+    assert_eq!(first, "note Budget  (budget.md:1)", "{text}");
+    // `--json`: the ranked hits with snippets, highlights and scores; `--limit`.
+    let v = json(dir, &["search", "budget", "--limit", "1"]);
+    assert_eq!(v["total"], 3);
+    assert_eq!(v["hits"].as_array().unwrap().len(), 1);
+    let hit = &v["hits"][0];
+    assert_eq!(hit["kind"], "note");
+    assert_eq!(hit["snippet"], "# Budget The plan.");
+    assert_eq!(
+        hit["highlights"][0],
+        serde_json::json!({ "start": 2, "end": 8 })
+    );
+    assert!(hit["score"].as_f64().unwrap() > 0.0);
+    assert!(ok(dir, &["search", "budget", "--limit", "1"]).contains("1 of 3 hits"));
+    // Query terms filter: the task tagged #work, and its note, which carries the tag.
+    let v = json(dir, &["search", "budget", "#work"]);
+    assert_eq!(v["total"], 2);
+    assert!(
+        v["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|h| h["path"] == "notes.md")
+    );
+    let v = json(dir, &["search", "budget", "#work", "--kind", "tasks"]);
+    assert_eq!(v["hits"][0]["task"]["title"], "Review budget #work");
+    assert_eq!(v["filter"], "#work");
+    assert!(ok(dir, &["search", "zzzz"]).contains("no hits"));
+    // The index on disk: status, then rebuild.
+    let status = json(dir, &["index", "status"]);
+    assert_eq!(status["storage"], "disk");
+    assert!(status["notes"].as_u64().unwrap() >= 3);
+    assert!(dir.join(".mimirbase/local/search").is_dir());
+    let text = ok(dir, &["index", "rebuild"]);
+    assert!(
+        text.contains(" notes, 1 tasks, ") && text.contains("disk"),
+        "{text}"
+    );
+    // A later process finds the index current and still reports its last update.
+    let status = json(dir, &["index", "status"]);
+    assert!(status["updated"].is_string(), "{status}");
+    assert!(!ok(dir, &["index", "status"]).contains("updated never"));
+}
+
+#[test]
+fn r_3_2_29_the_cli_stems_in_the_system_language() {
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("h.md"), "# Häuser\n").unwrap();
+    let status = json_in(dir, "de_CH.UTF-8", &["index", "status"]);
+    assert_eq!(status["language"], "german");
+    assert_eq!(json_in(dir, "de_CH.UTF-8", &["search", "haus"])["total"], 1);
+    assert_eq!(
+        json_in(dir, "C", &["index", "status"])["language"],
+        "english"
+    );
 }

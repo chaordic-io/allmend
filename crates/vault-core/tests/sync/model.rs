@@ -47,6 +47,8 @@ const DATES: [&str; 6] = [
     "2026-11-30",
 ];
 const PEOPLE: [&str; 4] = ["sam", "kim", "lee", "ana"];
+const LEVELS: [&str; 3] = ["high", "medium", "low"];
+const STATES: [&str; 3] = ["In progress", "Blocked", "Waiting"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
@@ -54,7 +56,9 @@ pub struct Task {
     pub status: char,
     pub title: Vec<String>,
     pub due: Option<String>,
-    pub p: Option<u8>,
+    /// An in-between status, `@status` (R-3.1.65).
+    pub state: Option<&'static str>,
+    pub p: Option<&'static str>,
     pub assign: Vec<String>,
     pub done: Option<String>,
     pub every: Option<String>,
@@ -109,7 +113,10 @@ impl Task {
             self.status,
             self.title.join(" ")
         );
-        // Canonical token order (R-3.1.16): due, every, p, assign, done, prev, id.
+        // Canonical token order (R-3.1.16): status, due, every, p, assign, done, prev, id.
+        if let Some(st) = self.state {
+            let _ = write!(s, " @status({st})");
+        }
         if let Some(d) = &self.due {
             let _ = write!(s, " @due({d})");
         }
@@ -205,9 +212,8 @@ pub fn gen_task(rng: &mut Rng, names: &mut Names, depth: usize) -> Task {
         status,
         title: words(rng, names, n),
         due: rng.chance(40).then(|| (*rng.pick(&DATES)).to_owned()),
-        p: rng
-            .chance(30)
-            .then(|| u8::try_from(1 + rng.below(4)).unwrap_or(1)),
+        state: (status == ' ' && rng.chance(20)).then(|| *rng.pick(&STATES)),
+        p: rng.chance(30).then(|| *rng.pick(&LEVELS)),
         assign: if rng.chance(25) {
             vec![(*rng.pick(&PEOPLE)).to_owned()]
         } else {
@@ -340,7 +346,10 @@ fn field_edit(rng: &mut Rng, names: &mut Names, t: &mut Task, who: Who, disjoint
                 t.title.insert(0, names.word());
             }
         }
-        (Who::Remote, 0, true) => t.p = Some(u8::try_from(1 + rng.below(4)).unwrap_or(1)),
+        (Who::Remote, 0, true) => {
+            t.p = Some(*rng.pick(&LEVELS));
+            t.state = Some(*rng.pick(&STATES));
+        }
         (Who::Remote, 1, true) => {
             let who = (*rng.pick(&PEOPLE)).to_owned();
             if !t.assign.contains(&who) {
@@ -353,13 +362,11 @@ fn field_edit(rng: &mut Rng, names: &mut Names, t: &mut Task, who: Who, disjoint
                 t.title.push(names.word());
             }
         }
-        (_, _, false) => {
-            if rng.chance(50) {
-                t.title.push(names.word());
-            } else {
-                t.p = Some(u8::try_from(1 + rng.below(4)).unwrap_or(1));
-            }
-        }
+        (_, _, false) => match rng.below(3) {
+            0 => t.title.push(names.word()),
+            1 => t.p = Some(*rng.pick(&LEVELS)),
+            _ => t.state = rng.chance(70).then(|| *rng.pick(&STATES)),
+        },
     }
 }
 
@@ -494,7 +501,7 @@ pub fn raw_edit(text: &str, seed: u64) -> String {
     let pool = [
         "- [ ] new task @id(t-9a01)\n",
         "- [x] done thing @done(2026-11-25) @id(t-9a02)\n",
-        "  - [ ] nested @p(1)\n",
+        "  - [ ] nested @p(high)\n",
         "plain words\n",
         "---\n",
         "```\n",

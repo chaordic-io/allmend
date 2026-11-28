@@ -1,5 +1,6 @@
 // The task list's keys (06 "Task views": keyboard first). They act on the selected row while the
 // list has focus, so they never fire while typing in a field.
+import type { Priority } from "../../core/types";
 
 export const TASK_KEYS = {
   j: "next",
@@ -11,10 +12,10 @@ export const TASK_KEYS = {
   t: "today",
   m: "tomorrow",
   d: "date",
-  "1": "p1",
-  "2": "p2",
-  "3": "p3",
-  "4": "p4",
+  "1": "high",
+  "2": "medium",
+  "3": "low",
+  s: "status",
   Enter: "detail",
   o: "source",
   p: "triage",
@@ -35,8 +36,7 @@ export function matchTaskKey(input: TaskKeyInput): TaskKeyAction | null {
   return Object.hasOwn(TASK_KEYS, input.key) ? TASK_KEYS[input.key as keyof typeof TASK_KEYS] : null;
 }
 
-/** The priority a `p1`–`p4` action sets; pressing the current one again clears it. */
-export function nextPriority(action: "p1" | "p2" | "p3" | "p4", current: 1 | 2 | 3 | 4 | null): 1 | 2 | 3 | 4 | null {
-  const wanted = Number(action.slice(1)) as 1 | 2 | 3 | 4;
+/** R-3.6.59: the priority a `1`–`3` key sets (high, medium, low); pressing the current one again clears it. */
+export function nextPriority(wanted: Priority, current: Priority | null): Priority | null {
   return wanted === current ? null : wanted;
 }

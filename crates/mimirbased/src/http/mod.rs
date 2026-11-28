@@ -16,6 +16,7 @@
 //! | GET | `/vaults/{vault_id}/members` | device |
 //! | PATCH, DELETE | `/vaults/{vault_id}/members/{user_id}` | device |
 //! | POST | `/vaults/{vault_id}/transfer` | device |
+//! | POST | `/vaults/{vault_id}/restore` | device (the deleted vault's account owner, R-3.8.12) |
 //! | GET, POST | `/vaults/{vault_id}/invites` | device |
 //! | DELETE | `/vaults/{vault_id}/invites/{invite_id}` | device |
 //! | POST | `/invites/accept` | device |
@@ -100,6 +101,8 @@ struct Inner {
     public_url: String,
     cors_origins: Vec<String>,
     mcp: crate::config::McpConfig,
+    /// How long a deleted vault can be restored, in seconds (R-3.8.12).
+    deleted_vault_keep_secs: i64,
 }
 
 impl AppState {
@@ -147,6 +150,7 @@ impl AppState {
                 public_url: config.public_url.clone(),
                 cors_origins: config.cors.allowed_origins.clone(),
                 mcp: config.mcp,
+                deleted_vault_keep_secs: config.gc.deleted_vault_keep_secs(),
             }),
         }
     }
@@ -179,6 +183,11 @@ impl AppState {
     #[must_use]
     pub fn now_secs(&self) -> i64 {
         self.inner.clock.now()
+    }
+
+    /// How long a deleted vault can be restored, in seconds (R-3.8.12).
+    fn deleted_vault_keep_secs(&self) -> i64 {
+        self.inner.deleted_vault_keep_secs
     }
 
     /// The account database.
@@ -330,6 +339,7 @@ pub fn router(state: AppState) -> Router {
             patch(vaults::change_role).delete(vaults::remove_member),
         )
         .route("/vaults/{vault_id}/transfer", post(vaults::transfer))
+        .route("/vaults/{vault_id}/restore", post(vaults::restore))
         .route(
             "/vaults/{vault_id}/invites",
             get(invites::list).post(invites::create),

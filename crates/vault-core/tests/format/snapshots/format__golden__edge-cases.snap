@@ -12,12 +12,12 @@ expression: json
       "text": "Setext heading",
       "line": 14,
       "span": {
-        "start": 311,
-        "end": 341
+        "start": 314,
+        "end": 344
       },
       "marker_span": {
-        "start": 326,
-        "end": 340
+        "start": 329,
+        "end": 343
       }
     },
     {
@@ -25,12 +25,12 @@ expression: json
       "text": "Heading with code and #tag",
       "line": 17,
       "span": {
-        "start": 342,
-        "end": 375
+        "start": 345,
+        "end": 378
       },
       "marker_span": {
-        "start": 342,
-        "end": 345
+        "start": 345,
+        "end": 348
       }
     }
   ],
@@ -82,11 +82,11 @@ expression: json
       "last_line": 7,
       "line_span": {
         "start": 122,
-        "end": 133
+        "end": 136
       },
       "span": {
         "start": 122,
-        "end": 134
+        "end": 137
       },
       "parent": null,
       "task": 1,
@@ -103,142 +103,142 @@ expression: json
       "line": 8,
       "last_line": 8,
       "line_span": {
-        "start": 134,
-        "end": 168
+        "start": 137,
+        "end": 171
       },
       "span": {
-        "start": 134,
-        "end": 169
+        "start": 137,
+        "end": 172
       },
       "parent": null,
       "task": 2,
       "marker_span": {
-        "start": 134,
-        "end": 135
+        "start": 137,
+        "end": 138
       },
       "checkbox_span": {
-        "start": 137,
-        "end": 140
+        "start": 140,
+        "end": 143
       }
     },
     {
       "line": 9,
       "last_line": 10,
       "line_span": {
-        "start": 169,
-        "end": 219
+        "start": 172,
+        "end": 222
       },
       "span": {
-        "start": 169,
-        "end": 248
+        "start": 172,
+        "end": 251
       },
       "parent": null,
       "task": null,
       "marker_span": {
-        "start": 169,
-        "end": 170
+        "start": 172,
+        "end": 173
       }
     },
     {
       "line": 9,
       "last_line": 10,
       "line_span": {
-        "start": 169,
-        "end": 219
+        "start": 172,
+        "end": 222
       },
       "span": {
-        "start": 169,
-        "end": 248
+        "start": 172,
+        "end": 251
       },
       "parent": 4,
       "task": null,
       "marker_span": {
-        "start": 171,
-        "end": 172
+        "start": 174,
+        "end": 175
       }
     },
     {
       "line": 11,
       "last_line": 12,
       "line_span": {
-        "start": 248,
-        "end": 284
+        "start": 251,
+        "end": 287
       },
       "span": {
-        "start": 248,
-        "end": 310
+        "start": 251,
+        "end": 313
       },
       "parent": null,
       "task": null,
       "marker_span": {
-        "start": 248,
-        "end": 249
+        "start": 251,
+        "end": 252
       }
     },
     {
       "line": 12,
       "last_line": 12,
       "line_span": {
-        "start": 285,
-        "end": 309
+        "start": 288,
+        "end": 312
       },
       "span": {
-        "start": 285,
-        "end": 310
+        "start": 288,
+        "end": 313
       },
       "parent": 6,
       "task": 3,
       "marker_span": {
-        "start": 286,
-        "end": 287
+        "start": 289,
+        "end": 290
       },
       "checkbox_span": {
-        "start": 288,
-        "end": 291
+        "start": 291,
+        "end": 294
       }
     },
     {
       "line": 19,
       "last_line": 19,
       "line_span": {
-        "start": 376,
-        "end": 400
+        "start": 379,
+        "end": 403
       },
       "span": {
-        "start": 376,
-        "end": 401
+        "start": 379,
+        "end": 404
       },
       "parent": null,
       "task": 4,
       "marker_span": {
-        "start": 376,
-        "end": 377
+        "start": 379,
+        "end": 380
       },
       "checkbox_span": {
-        "start": 378,
-        "end": 381
+        "start": 381,
+        "end": 384
       }
     },
     {
       "line": 20,
       "last_line": 20,
       "line_span": {
-        "start": 401,
-        "end": 425
+        "start": 404,
+        "end": 428
       },
       "span": {
-        "start": 401,
-        "end": 426
+        "start": 404,
+        "end": 429
       },
       "parent": null,
       "task": 5,
       "marker_span": {
-        "start": 401,
-        "end": 402
+        "start": 404,
+        "end": 405
       },
       "checkbox_span": {
-        "start": 403,
-        "end": 406
+        "start": 406,
+        "end": 409
       }
     }
   ],
@@ -275,10 +275,10 @@ expression: json
       "tokens": [
         {
           "key": "p",
-          "value": "1",
+          "value": "high",
           "span": {
             "start": 128,
-            "end": 133
+            "end": 136
           }
         }
       ],
@@ -291,11 +291,11 @@ expression: json
         "last_line": 7,
         "line_span": {
           "start": 122,
-          "end": 133
+          "end": 136
         },
         "span": {
           "start": 122,
-          "end": 134
+          "end": 137
         },
         "heading_path": []
       }
@@ -314,12 +314,12 @@ expression: json
         "line": 8,
         "last_line": 8,
         "line_span": {
-          "start": 134,
-          "end": 168
+          "start": 137,
+          "end": 171
         },
         "span": {
-          "start": 134,
-          "end": 169
+          "start": 137,
+          "end": 172
         },
         "heading_path": []
       }
@@ -338,12 +338,12 @@ expression: json
         "line": 12,
         "last_line": 12,
         "line_span": {
-          "start": 285,
-          "end": 309
+          "start": 288,
+          "end": 312
         },
         "span": {
-          "start": 285,
-          "end": 310
+          "start": 288,
+          "end": 313
         },
         "heading_path": []
       }
@@ -362,12 +362,12 @@ expression: json
         "line": 19,
         "last_line": 19,
         "line_span": {
-          "start": 376,
-          "end": 400
+          "start": 379,
+          "end": 403
         },
         "span": {
-          "start": 376,
-          "end": 401
+          "start": 379,
+          "end": 404
         },
         "heading_path": [
           "Setext heading",
@@ -389,12 +389,12 @@ expression: json
         "line": 20,
         "last_line": 20,
         "line_span": {
-          "start": 401,
-          "end": 425
+          "start": 404,
+          "end": 428
         },
         "span": {
-          "start": 401,
-          "end": 426
+          "start": 404,
+          "end": 429
         },
         "heading_path": [
           "Setext heading",
@@ -427,8 +427,8 @@ expression: json
     {
       "tag": "tag",
       "span": {
-        "start": 370,
-        "end": 374
+        "start": 373,
+        "end": 377
       }
     }
   ],
@@ -442,20 +442,31 @@ expression: json
       "end": 85
     }
   ],
+  "blocks": [
+    {
+      "kind": "quote",
+      "line": 3,
+      "last_line": 4,
+      "span": {
+        "start": 50,
+        "end": 115
+      }
+    }
+  ],
   "inline_styles": [
     {
       "kind": "code",
       "span": {
-        "start": 359,
-        "end": 365
+        "start": 362,
+        "end": 368
       },
       "open_span": {
-        "start": 359,
-        "end": 360
+        "start": 362,
+        "end": 363
       },
       "close_span": {
-        "start": 364,
-        "end": 365
+        "start": 367,
+        "end": 368
       }
     }
   ]

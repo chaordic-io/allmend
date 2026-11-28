@@ -9,7 +9,7 @@ import { folderIdOf, openOpfs, type VaultStorage } from "@vault-wasm/js/src/stor
 import { IdbWal } from "@vault-wasm/js/src/wal";
 import type { CoreApi } from "./api";
 import { CoreError, toCoreError } from "./errors";
-import type { CoreEvent, NotePath, VaultId, VaultScope, VaultSummary } from "./types";
+import type { CoreEvent, NewVault, NotePath, VaultId, VaultScope, VaultSummary } from "./types";
 import { BROWSER_VAULT, rememberVault, rememberedVault, takeFolder } from "./webStorage";
 
 /** How often the web client takes in changes made outside this tab (R-3.12.2). */
@@ -31,12 +31,14 @@ export interface WasmModule {
   captureDateOrder(locale: string): unknown;
 }
 
-/** vault-wasm's `mergeTaskResults`, `mergeAssignees` and `mergeHistory`. */
+/** vault-wasm's `mergeTaskResults`, `mergeAssignees`, `mergeHistory` and `mergeSearchResults`. */
 export interface CoreMerge {
   /** Each open vault's answer with its id, in the order the vaults were opened. */
   taskResults(results: readonly { readonly vault: VaultId; readonly result: unknown }[]): unknown;
   assignees(lists: readonly (readonly string[])[]): string[];
   history(lists: readonly (readonly unknown[])[], limit: number | undefined): unknown[];
+  /** Each open vault's ranked search answer, merged by score and cut to `limit` (null: 20). */
+  searchResults(results: readonly unknown[], limit: number | null): unknown;
 }
 
 /** The WebVault methods the adapter calls (crates/vault-wasm/pkg/vault_wasm.d.ts). */
@@ -46,7 +48,8 @@ export interface WebVaultLike {
   queryTasks(query: unknown, status: string | null): unknown;
   getTask(task: unknown): unknown;
   listProjects(): unknown;
-  listNotes(): unknown;
+  /** `limit`: the first that many, in path order. */
+  listNotes(limit?: number | null): unknown;
   listViews(): unknown;
   listAssignees(): unknown;
   readNote(note: string): unknown;
@@ -55,7 +58,8 @@ export interface WebVaultLike {
   addAttachment(note: string, fileName: string, bytes: Uint8Array): unknown;
   readFile(path: string): unknown;
   listAttachments(note: string | null): unknown;
-  search(text: string, kinds: unknown): unknown;
+  suggest(text: string, kinds: unknown): unknown;
+  search(request: unknown): unknown;
   history(filter: unknown): unknown;
   /** `dateOrder`: `"dmy"`, `"mdy"`, `"ymd"` or null for the locale's order (R-3.7.12). */
   capturePreview(text: string, ignored: unknown, locale: string, dateOrder?: string | null): unknown;
@@ -92,6 +96,7 @@ async function loadModule(): Promise<WasmModule> {
       taskResults: (results) => glue.mergeTaskResults(results) as unknown,
       assignees: (lists) => glue.mergeAssignees(lists) as string[],
       history: (lists, limit) => glue.mergeHistory(lists, limit) as unknown[],
+      searchResults: (results, limit) => glue.mergeSearchResults(results, limit) as unknown,
     },
     parseNote: (path, text) => glue.parseNote(path, text) as unknown,
     captureDateOrder: (locale) => glue.captureDateOrder(locale) as unknown,
@@ -214,7 +219,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     window.addEventListener("focus", tick);
   };
 
-  const openStorage = async (key: string): Promise<VaultSummary> => {
+  const openStorage = async (key: string, created?: NewVault): Promise<VaultSummary> => {
     const m = await wasm();
     const folder = key === BROWSER_VAULT ? { name: "Vault", storage: await m.openOpfs(BROWSER_VAULT) } : takeFolder(key);
     if (folder === undefined) throw new CoreError("notFound", `no picked folder ${key}`);
@@ -226,7 +231,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     // files would list every task twice and share one write-ahead copy (E13).
     const already = [...open.values()].find((o) => o.walId === walId);
     if (already !== undefined) return already.summary;
-    const vault = await m.openVault(key, folder.storage, { init: { name: folder.name, timezone: NEW_VAULT_TIMEZONE } });
+    const vault = await m.openVault(key, folder.storage, { init: { name: folder.name, timezone: NEW_VAULT_TIMEZONE, ...(created === undefined ? {} : { statuses: created.statuses }) } });
     const summary = vault.summary() as VaultSummary;
     const client = m.createClient(vault, walId);
     // A write the last visit didn't finish is replayed first; its notes count as changed.
@@ -245,7 +250,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
         if (open.size === 0 && rememberedVault() === BROWSER_VAULT) await openStorage(BROWSER_VAULT);
         return [...open.values()].map((v) => v.summary);
       }),
-    openVault: (folder) => call(() => openStorage(folder)),
+    openVault: (folder, created) => call(() => openStorage(folder, created)),
     closeVault: (vault) =>
       call(() => {
         get(vault);
@@ -267,7 +272,11 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
       }),
     getTask: (task) => call(() => read(get(task.vault), (v) => v.getTask(task))),
     listProjects: (scope) => call(() => all(scope, (v) => v.listProjects())),
-    listNotes: (scope) => call(() => all(scope, (v) => v.listNotes())),
+    listNotes: (scope, limit) =>
+      call(async () => {
+        const notes = await all<unknown>(scope, (v) => v.listNotes(limit ?? null));
+        return (limit === undefined ? notes : notes.slice(0, limit)) as never;
+      }),
     listViews: (scope) => call(() => all(scope, (v) => v.listViews())),
     listAssignees: (scope) => call(async () => (await wasm()).merge.assignees(await each<readonly string[]>(scope, (v) => v.listAssignees()))),
     readNote: (vault, path) => call(() => read(get(vault), (v) => v.readNote(path))),
@@ -277,7 +286,10 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     addAttachment: (vault, note, fileName, bytes) => call(() => write(get(vault), (v) => v.addAttachment(note, fileName, bytes))),
     readFile: (vault, path) => call(() => read<Uint8Array>(get(vault), (v) => v.readFile(path))),
     listAttachments: (vault, note) => call(() => read(get(vault), (v) => v.listAttachments(note ?? null))),
-    search: (scope, text, kinds) => call(() => all(scope, (v) => v.search(text, kinds))),
+    suggest: (scope, text, kinds) => call(() => all(scope, (v) => v.suggest(text, kinds))),
+    // Each vault's ranked hits, merged by score and cut to the limit by the core (merge::search_results).
+    search: (scope, request) =>
+      call(async () => (await wasm()).merge.searchResults(await each<unknown>(scope, (v) => v.search(request)), request.limit ?? null) as never),
     applyOps: (vault, ops) => call(() => write(get(vault), (v) => v.applyOps(ops))),
     undo: (vault, change) => call(() => write(get(vault), (v) => v.undo(change))),
     capturePreview: (text, ignored, locale, vault, dateOrder) =>

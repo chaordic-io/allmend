@@ -48,8 +48,12 @@ fn device(server: &MemoryServer, name: &str, init: bool) -> Device {
         )
         .unwrap()
     } else {
-        // A clone starts with only the config, which then also arrives from the server.
-        let config = VaultConfig::new("Shared", "UTC").to_toml();
+        // A clone starts with only the config, which then also arrives from the server: the
+        // same text `init` wrote, `statuses` included (R-3.1.65, decision
+        // 2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr).
+        let mut config = VaultConfig::new("Shared", "UTC");
+        config.statuses = Some(crate::vault::default_statuses());
+        let config = config.to_toml();
         fs.write_atomic(&p(crate::vault::CONFIG_PATH), config.as_bytes())
             .unwrap();
         Vault::open(fs.clone(), env(seed)).unwrap()
@@ -1771,4 +1775,37 @@ fn r_3_4_25_a_batch_whose_every_file_changed_is_listed_again() {
     let pushes =
         first_sync_with_a_file_edited_after_the_listing(MAX_OPS_PER_PUSH + 1, MAX_OPS_PER_PUSH);
     assert_eq!(pushes, 2);
+}
+
+#[test]
+fn r_3_3_72_a_round_keeps_the_role_the_server_last_reported() {
+    // R-3.3.72: each round stores the caller's role in the local sync state (never in a synced
+    // file); a round whose server reports no role keeps the last one, and one that can't reach
+    // the server fails as its pull would, changing nothing.
+    let server = MemoryServer::new();
+    let a = device(&server, "a", true);
+    a.client.sync().unwrap();
+    assert_eq!(a.client.state().unwrap().role, None);
+    a.transport.set_role(Some(MemberRole::Viewer));
+    a.client.sync().unwrap();
+    assert_eq!(a.client.state().unwrap().role, Some(MemberRole::Viewer));
+    a.transport.set_role(None);
+    a.client.sync().unwrap();
+    assert_eq!(a.client.state().unwrap().role, Some(MemberRole::Viewer));
+    a.transport.set_role(Some(MemberRole::Editor));
+    a.transport.set_online(false);
+    assert!(a.client.sync().is_err());
+    assert_eq!(a.client.state().unwrap().role, Some(MemberRole::Viewer));
+    a.transport.set_online(true);
+    a.client.sync().unwrap();
+    assert_eq!(a.client.state().unwrap().role, Some(MemberRole::Editor));
+    // The role is in the local state only: nothing the server holds names it.
+    let (_, files) = server.snapshot();
+    assert!(
+        files
+            .iter()
+            .all(|(path, _)| !path.as_str().starts_with(".mimirbase/local"))
+    );
+    let state = String::from_utf8(a.fs.read(&p(STATE_PATH)).unwrap().unwrap()).unwrap();
+    assert!(state.contains("\"role\": \"editor\""), "{state}");
 }

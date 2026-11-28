@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { useIntl } from "react-intl";
 import { useT } from "../i18n/useT";
-import { filterCommands, type Command } from "./commands";
+import { arrowStep, filterCommands, type Command } from "./commands";
 import { Dialog } from "./Dialog";
 
 export function CommandPalette({ commands, onClose }: { readonly commands: readonly Command[]; readonly onClose: () => void }) {
@@ -21,10 +21,10 @@ export function CommandPalette({ commands, onClose }: { readonly commands: reado
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const next = arrowStep(event.key, selected, shown.length);
+    if (next !== null) {
       event.preventDefault();
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      setActive((selected + step + shown.length) % Math.max(shown.length, 1));
+      setActive(next);
     } else if (event.key === "Enter") {
       event.preventDefault();
       run(shown[selected]);

@@ -8,6 +8,7 @@ import { formatPlainDate } from "../format";
 import { useReportError } from "../CoreErrorMessage";
 import { useToast } from "../Toast";
 import { useDateFormat } from "../../i18n/I18nProvider";
+import { currentPick, statusOp, type StatusPick } from "./statusMenu";
 
 export const refOf = (row: TaskRow): TaskRef => ({ vault: row.vault, path: row.path, line: row.line, id: row.id });
 
@@ -114,3 +115,25 @@ export const openedOf = (row: TaskRow): OpenedTask => ({ ref: refOf(row), id: ro
 /** Whether `row` is the task that was opened: the same `@id`, or the same note and title. */
 export const isOpened = (opened: OpenedTask, row: TaskRow) =>
   row.vault === opened.ref.vault && row.path === opened.ref.path && (opened.id === null ? row.title === opened.title : row.id === opened.id);
+
+/**
+ * R-3.6.57: what a status menu's choice does to a task
+ * (docs/decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md): a
+ * status sends `set_status` (which reopens a closed task), the checked choice again clears it
+ * (`set_status` null, which reopens a cancelled task) with no toast, and Cancelled cancels it with
+ * an Undo toast (the task leaves a To do list).
+ */
+export function useChooseStatus(): (row: TaskRow, pick: StatusPick) => Promise<void> {
+  const t = useT();
+  const { apply } = useTaskActions();
+  const undoToast = useUndoToast();
+  return useCallback(
+    async (row: TaskRow, pick: StatusPick) => {
+      const op = statusOp(pick, currentPick(row), refOf(row));
+      const result = await apply(row, [op]);
+      if (result === null) return;
+      if (op.kind === "cancel") undoToast(row.vault, result, t("task.cancelledToast"));
+    },
+    [apply, undoToast, t],
+  );
+}

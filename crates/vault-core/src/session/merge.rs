@@ -3,8 +3,8 @@
 //! through vault-wasm, so desktop and web list the same things in the same order.
 
 use super::ApiError;
-use super::api::{ChangeEntry, TaskQueryResult, TaskRow, VaultQueryError};
-use crate::index::order::{self, CompletedAt, GroupOrder, OrderKeys};
+use super::api::{ChangeEntry, SearchResult, TaskQueryResult, TaskRow, VaultQueryError};
+use crate::index::order::{self, CompletedAt, GroupOrder, OrderKeys, status_rank};
 use crate::model::fold::fold;
 use crate::query::Group;
 
@@ -52,6 +52,7 @@ pub fn task_results(
     let Some(TaskQueryResult {
         sort,
         group,
+        statuses,
         status_fixed,
         defaults,
         ..
@@ -67,8 +68,12 @@ pub fn task_results(
         t.group = group;
     }
     // Each row's keys once, not in every comparison; a stable sort of the positions, so equal
-    // rows keep their vault's order.
-    let keys: Vec<OrderKeys<'_>> = tasks.iter().map(|t| order_keys(t, group)).collect();
+    // rows keep their vault's order. Status groups follow the first vault's statuses, as its
+    // group does (R-3.2.25).
+    let keys: Vec<OrderKeys<'_>> = tasks
+        .iter()
+        .map(|t| order_keys(t, group, &statuses))
+        .collect();
     let mut positions: Vec<usize> = (0..tasks.len()).collect();
     positions.sort_by(|&a, &b| order::compare(&sort, &keys[a], &keys[b]));
     drop(keys);
@@ -83,6 +88,7 @@ pub fn task_results(
         error: None,
         sort,
         group,
+        statuses,
         status_fixed,
         defaults,
         failed,
@@ -104,7 +110,11 @@ fn completed_at(t: &TaskRow) -> Option<CompletedAt> {
 }
 
 /// A row's order keys, as `Index::query` computes them for its own rows.
-fn order_keys(t: &TaskRow, group: Option<Group>) -> OrderKeys<'_> {
+///
+/// `statuses` orders `group: status` groups (R-3.2.25): the statuses of the vault whose view
+/// defines the merged list, in its config order; names it does not define come after them by
+/// folded name, as in one vault's list.
+fn order_keys<'a>(t: &'a TaskRow, group: Option<Group>, statuses: &[String]) -> OrderKeys<'a> {
     OrderKeys {
         group: match group {
             Some(Group::Due) => Some(GroupOrder::Due(t.due)),
@@ -112,6 +122,11 @@ fn order_keys(t: &TaskRow, group: Option<Group>) -> OrderKeys<'_> {
             Some(Group::Project) => Some(GroupOrder::Project(
                 t.project.as_ref().map(|p| p.key.as_str()),
             )),
+            Some(Group::Status) => Some(GroupOrder::Status(status_rank(
+                t.status,
+                t.status_name.as_deref(),
+                statuses,
+            ))),
             Some(Group::None) | None => None,
         },
         due: t.due,
@@ -154,6 +169,35 @@ pub fn history(
         out.truncate(limit);
     }
     out
+}
+
+/// Every open vault's ranked search answer as one (R-3.2.29): the hits by score, best first
+/// (stable, so equal scores keep the vaults' order and each vault's own), at most `limit` (20
+/// when `None`); `total` adds up; the words and filter are the first answer's (every vault read
+/// the same text).
+#[must_use]
+pub fn search_results(
+    results: impl IntoIterator<Item = SearchResult>,
+    limit: Option<usize>,
+) -> SearchResult {
+    let mut merged = SearchResult::default();
+    for (i, r) in results.into_iter().enumerate() {
+        if i == 0 {
+            merged.words = r.words;
+            merged.filter = r.filter;
+        }
+        merged.total += r.total;
+        merged.hits.extend(r.hits);
+    }
+    merged.hits.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    merged
+        .hits
+        .truncate(limit.unwrap_or(super::search::DEFAULT_LIMIT));
+    merged
 }
 
 #[cfg(test)]
@@ -230,6 +274,7 @@ mod tests {
             done: None,
             cancelled: None,
             priority: None,
+            status_name: None,
             assignees: Vec::new(),
             project: project.map(|p| super::super::api::ProjectBrief {
                 key: format!("p{p}"),
@@ -243,21 +288,58 @@ mod tests {
         }
     }
 
+    /// The default statuses (R-3.1.65).
+    fn default_statuses() -> Vec<String> {
+        ["In progress", "Blocked", "Waiting"]
+            .map(str::to_owned)
+            .to_vec()
+    }
+
+    /// A row with checkbox `checkbox` (0 open, 1 done, 2 cancelled) showing status `name` when
+    /// open (R-3.10.24: none on a closed task).
+    fn with_status(r: TaskRow, checkbox: u8, name: Option<&str>) -> TaskRow {
+        use crate::model::TaskStatus;
+        let status = match checkbox {
+            0 => TaskStatus::Open,
+            1 => TaskStatus::Done,
+            _ => TaskStatus::Cancelled,
+        };
+        TaskRow {
+            status,
+            status_name: (status == TaskStatus::Open)
+                .then(|| name.map(str::to_owned))
+                .flatten(),
+            ..r
+        }
+    }
+
     proptest::proptest! {
-        /// R-3.6.30: whatever the vaults hold, the merged list keeps every row once and is in
-        /// the list's group and sort order, so each group is one run (one heading).
+        /// R-3.6.30, R-3.2.25: whatever the vaults hold, the merged list keeps every row once and
+        /// is in the list's group and sort order (status groups in the defining vault's config
+        /// order), so each group is one run (one heading).
         #[test]
         fn merged_rows_are_every_row_once_in_group_order(
             vaults in proptest::collection::vec(
                 proptest::collection::vec(
-                    (proptest::option::of(0u8..10), proptest::option::of(0u8..3)),
+                    (
+                        proptest::option::of(0u8..10),
+                        proptest::option::of(0u8..3),
+                        0u8..3,
+                        proptest::option::of(0usize..5),
+                    ),
                     0..8,
                 ),
                 0..4,
             ),
-            by_project in proptest::bool::ANY,
+            which in 0u8..3,
         ) {
-            let group = if by_project { Group::Project } else { Group::Due };
+            let group = match which {
+                0 => Group::Project,
+                1 => Group::Due,
+                _ => Group::Status,
+            };
+            let statuses = if group == Group::Status { default_statuses() } else { Vec::new() };
+            let names = ["In progress", "Blocked", "Waiting", "Someday", "aardvark"];
             let results: Vec<(String, Result<TaskQueryResult, ApiError>)> = vaults
                 .iter()
                 .enumerate()
@@ -265,19 +347,29 @@ mod tests {
                     let mut rows: Vec<TaskRow> = rows
                         .iter()
                         .enumerate()
-                        .map(|(i, (due, project))| TaskRow {
+                        .map(|(i, (due, project, checkbox, name))| TaskRow {
                             group: Some(group),
-                            ..row(&format!("v{v}-"), u32::try_from(i).unwrap(), *due, *project)
+                            ..with_status(
+                                row(&format!("v{v}-"), u32::try_from(i).unwrap(), *due, *project),
+                                *checkbox,
+                                name.map(|n| names[n]),
+                            )
                         })
                         .collect();
                     // Each vault's own list is already in order, as Index::query gives it.
                     rows.sort_by(|a, b| {
-                        order::compare(&[SortKey::Due], &order_keys(a, Some(group)), &order_keys(b, Some(group)))
+                        order::compare(&[SortKey::Due], &order_keys(a, Some(group), &statuses), &order_keys(b, Some(group), &statuses))
                     });
-                    (format!("v{v}"), Ok(listed(rows, vec![SortKey::Due], Some(group))))
+                    let mut result = listed(rows, vec![SortKey::Due], Some(group));
+                    result.statuses.clone_from(&statuses);
+                    (format!("v{v}"), Ok(result))
                 })
                 .collect();
-            let merged = task_results(results).unwrap().tasks.unwrap();
+            let merged = task_results(results).unwrap();
+            if !vaults.is_empty() {
+                proptest::prop_assert_eq!(&merged.statuses, &statuses);
+            }
+            let merged = merged.tasks.unwrap();
             let mut want: Vec<String> = vaults
                 .iter()
                 .enumerate()
@@ -289,10 +381,60 @@ mod tests {
             proptest::prop_assert_eq!(got, want);
             for pair in merged.windows(2) {
                 let (a, b) = (&pair[0], &pair[1]);
-                let order = order::compare(&[SortKey::Due], &order_keys(a, Some(group)), &order_keys(b, Some(group)));
+                let order = order::compare(&[SortKey::Due], &order_keys(a, Some(group), &statuses), &order_keys(b, Some(group), &statuses));
                 proptest::prop_assert_ne!(order, std::cmp::Ordering::Greater);
             }
+            if group == Group::Status {
+                // One run per status group, the runs in config order (R-3.2.25).
+                let ranks: Vec<order::StatusRank> = merged
+                    .iter()
+                    .map(|t| status_rank(t.status, t.status_name.as_deref(), &statuses))
+                    .collect();
+                let mut runs = ranks;
+                runs.dedup();
+                let mut sorted = runs.clone();
+                sorted.sort();
+                sorted.dedup();
+                proptest::prop_assert_eq!(runs, sorted);
+            }
         }
+    }
+
+    #[test]
+    fn r_3_2_25_merged_status_groups_follow_the_first_vault_s_config_order() {
+        // R-3.2.25, docs/decisions/2026-11-27-all-vaults-lists-merge-by-the-first-vault-s-view-and-keep-ot.md:
+        // regression, the groups were ranked by where a name first appeared in the rows of all
+        // vaults, so a first vault holding only a Blocked task put Blocked above In progress,
+        // and its undefined `Someday` above the second vault's defined `Waiting`.
+        let status = |r: TaskRow, name: &str| with_status(r, 0, Some(name));
+        let mut one = listed(
+            vec![
+                status(row("a", 1, None, None), "Blocked"),
+                status(row("a", 2, None, None), "Someday"),
+            ],
+            Vec::new(),
+            Some(Group::Status),
+        );
+        one.statuses = default_statuses();
+        let mut two = listed(
+            vec![
+                status(row("b", 1, None, None), "In progress"),
+                status(row("b", 2, None, None), "Blocked"),
+                status(row("b", 3, None, None), "Waiting"),
+            ],
+            Vec::new(),
+            Some(Group::Status),
+        );
+        two.statuses = default_statuses();
+        let merged = task_results(named([one, two])).unwrap();
+        let titles: Vec<&str> = merged
+            .tasks
+            .iter()
+            .flatten()
+            .map(|r| r.title.as_str())
+            .collect();
+        assert_eq!(titles, ["b1", "a1", "b2", "b3", "a2"]);
+        assert_eq!(merged.statuses, default_statuses());
     }
 
     /// One vault's parsed list.

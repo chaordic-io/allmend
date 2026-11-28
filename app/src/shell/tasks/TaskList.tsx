@@ -1,19 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { useAppState, useInVault } from "../AppState";
-import type { CaptureDefaults, PlainDate, TaskRef, TaskRow, VaultSummary } from "../../core/types";
+import type { CaptureDefaults, NotePath, PlainDate, TaskRef, TaskRow, VaultId, VaultSummary } from "../../core/types";
+import { PdfViewer } from "../attachments/Attachments";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
 import { formatDayHeading, GLYPHS } from "../format";
 import { addDays, localDate } from "./dates";
 import { AddTaskRow } from "./AddTaskRow";
 import { groupHeading, headingsFor, type GroupHeading } from "./groups";
+import { useHeadingText } from "./headingText";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { DueDialog, ProjectDialog } from "./TaskDialogs";
+import { matchShortcut } from "../../shortcuts/keymap";
+import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { matchTaskKey, nextPriority } from "./taskKeys";
+import { firstLink, useOpenTitleLink } from "./titleLinks";
 import { TaskRowView } from "./TaskRowView";
 import { useVirtualList } from "./useVirtualList";
-import { isOpened, openedOf, refOf, useTaskActions, useUndoToast, type OpenedTask } from "./useTaskActions";
+import { isOpened, openedOf, refOf, useChooseStatus, useTaskActions, useUndoToast, type OpenedTask } from "./useTaskActions";
 
 type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage"; readonly row: TaskRow };
 
@@ -51,6 +56,15 @@ export function headingDefaults(heading: GroupHeading, base: CaptureDefaults | n
       return { ...base, project: heading.key };
     case "noProject":
       return without("project");
+    // R-3.6.57: a status group's "+" adds a task with that status; No status's with none; Done and
+    // Cancelled offer none.
+    case "noStatus":
+      return without("status");
+    case "status":
+      return { ...base, status: heading.name };
+    case "done":
+    case "cancelled":
+      return undefined;
   }
 }
 
@@ -72,6 +86,10 @@ export function dropDate(heading: GroupHeading | null, today: PlainDate): PlainD
     case "completed":
     case "project":
     case "noProject":
+    case "noStatus":
+    case "status":
+    case "done":
+    case "cancelled":
     case undefined:
       return undefined;
   }
@@ -113,6 +131,7 @@ export function TaskList({
   reorderable = false,
   reschedule = false,
   addTo,
+  below,
 }: {
   readonly rows: readonly TaskRow[];
   readonly label: string;
@@ -121,6 +140,8 @@ export function TaskList({
   readonly reschedule?: boolean;
   /** Given, each group heading offers an "Add task" row of its own (06 "Add task"). */
   readonly addTo?: AddTo | undefined;
+  /** What each row shows below its meta line: a search hit's snippet (R-3.6.55). */
+  readonly below?: ((row: TaskRow, index: number) => ReactNode) | undefined;
 }) {
   const inVault = useInVault();
   const { vaults } = useAppState();
@@ -142,29 +163,11 @@ export function TaskList({
     return { list: out, keys: out.map((item) => item.key), rowItem, groupOf };
   }, [rows, today]);
   const estimate = useCallback((i: number) => (items.list[i]?.kind === "heading" ? ESTIMATE.heading : ESTIMATE.row), [items]);
-  const headingText = (h: GroupHeading): string => {
-    switch (h.kind) {
-      case "overdue":
-        return t("tasks.group.overdue");
-      case "today":
-        return t("tasks.group.today");
-      case "tomorrow":
-        return t("tasks.group.tomorrow");
-      case "day":
-        return formatDayHeading(intl, h.date);
-      case "noDate":
-        return t("tasks.group.noDate");
-      case "project":
-        return h.title;
-      case "noProject":
-        return t("tasks.group.noProject");
-      case "completed":
-        if (h.date === null) return t("tasks.group.noDate");
-        if (h.date === today) return t("tasks.group.today");
-        return h.date === addDays(today, -1) ? t("tasks.group.yesterday") : formatDayHeading(intl, h.date);
-    }
-  };
+  const headingText = useHeadingText(today);
   const { apply, toggle } = useTaskActions();
+  const chooseStatus = useChooseStatus();
+  /** The row whose status menu `s` opened (R-3.6.57), by its key. */
+  const [statusMenu, setStatusMenu] = useState<string | null>(null);
   const undoToast = useUndoToast();
   /** The heading whose own "Add task" row is open, by its item key. */
   const [adding, setAdding] = useState<string | null>(null);
@@ -172,6 +175,13 @@ export function TaskList({
   const [editing, setEditing] = useState<TaskRef | null>(null);
   const [overlay, setOverlay] = useState<Overlay>({ kind: "none" });
   const [detail, setDetail] = useState<OpenedTask | null>(null);
+  const keyboard = useKeyboardPlatform();
+  /** The PDF a title link opened in the in-app viewer (R-3.6.37). */
+  const [viewing, setViewing] = useState<{ readonly vault: VaultId; readonly path: NotePath } | null>(null);
+  const openPdf = useCallback((vault: VaultId, path: NotePath) => {
+    setViewing({ vault, path });
+  }, []);
+  const openLink = useOpenTitleLink(setDetail, openPdf);
   const [dragging, setDragging] = useState<TaskRow | null>(null);
   const list = useRef<HTMLUListElement>(null);
   const index = Math.min(selected, rows.length - 1);
@@ -196,6 +206,17 @@ export function TaskList({
   const onKeyDown = (event: React.KeyboardEvent) => {
     // Keys act on the selection unless the user is typing in the row's title field.
     if (event.target instanceof HTMLInputElement || current === undefined) return;
+    // Mod+Enter opens the first link in the title (R-3.6.14); a title without one leaves the
+    // chord to the app.
+    const chord = { key: event.key, code: event.code, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, inEditable: false };
+    if (matchShortcut(chord, keyboard) === "openTitleLink") {
+      const link = firstLink(current);
+      if (link === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openLink(current, link);
+      return;
+    }
     const action = matchTaskKey(event);
     if (action === null) return;
     event.preventDefault();
@@ -225,11 +246,13 @@ export function TaskList({
       case "date":
         setOverlay({ kind: "due", row: current });
         return;
-      case "p1":
-      case "p2":
-      case "p3":
-      case "p4":
+      case "high":
+      case "medium":
+      case "low":
         void apply(current, [{ kind: "set_priority", task: refOf(current), priority: nextPriority(action, current.priority) }]);
+        return;
+      case "status":
+        setStatusMenu(rowKey(current));
         return;
       case "detail":
         setDetail(openedOf(current));
@@ -409,14 +432,28 @@ export function TaskList({
                   onCancelEdit={() => {
                     setEditing(null);
                   }}
+                  onOpenLink={(link) => {
+                    setSelected(i);
+                    openLink(row, link);
+                  }}
                   onEdit={() => {
                     setSelected(i);
                     setEditing(refOf(row));
+                  }}
+                  statusOpen={statusMenu === rowKey(row)}
+                  onStatusOpenChange={(open) => {
+                    setStatusMenu(open ? rowKey(row) : null);
+                    // Closed by a choice or Escape: the list's keys go on from the row.
+                    if (!open && statusMenu === rowKey(row)) list.current?.focus();
                   }}
                   actions={{
                     onDate: () => {
                       setSelected(i);
                       setOverlay({ kind: "due", row });
+                    },
+                    onStatus: (pick) => {
+                      setSelected(i);
+                      void chooseStatus(row, pick);
                     },
                     onPriority: (priority) => void apply(row, [{ kind: "set_priority", task: refOf(row), priority }]),
                     onProject: () => {
@@ -439,14 +476,17 @@ export function TaskList({
                         undoToast(row.vault, result, t("task.deleted"));
                       }),
                   }}
-                />
+                >
+                  {below?.(row, i)}
+                </TaskRowView>
               </li>
             );
           }),
         ])}
         {virtual.after > 0 && <li role="presentation" aria-hidden="true" className="task-spacer" style={{ height: virtual.after }} />}
       </ul>
-      <p className="visually-hidden">{t("tasks.keysHint")}</p>
+      {/* The keys it names include Mod+Enter, ⌘ on macOS and the catalogue's Ctrl elsewhere (R-3.6.14). */}
+      <p className="visually-hidden">{t("tasks.keysHint", { mod: keyboard === "mac" ? "⌘" : t("shortcut.mod") })}</p>
       {detail !== null && (
         <TaskDetailPanel
           task={follow(detail, rows)}
@@ -456,6 +496,16 @@ export function TaskList({
             list.current?.focus();
           }}
           onNavigate={navigate}
+        />
+      )}
+      {viewing !== null && (
+        <PdfViewer
+          vault={viewing.vault}
+          path={viewing.path}
+          onClose={() => {
+            setViewing(null);
+            list.current?.focus();
+          }}
         />
       )}
       {overlay.kind === "due" && (

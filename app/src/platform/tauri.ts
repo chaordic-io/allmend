@@ -18,7 +18,7 @@ export function remoteImageBlob(body: ArrayBuffer): Blob {
 }
 
 /** Shell commands and events (app/src-tauri/src/commands.rs, lib.rs). */
-export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file", loadRemoteImage: "fetch_remote_image" } as const;
+export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file", loadRemoteImage: "fetch_remote_image", openWebLink: "open_web_link" } as const;
 export const QUICK_CAPTURE_EVENT = "shell://quick-capture";
 
 export function createTauriPlatform(): PlatformApi {
@@ -61,6 +61,22 @@ export function createTauriPlatform(): PlatformApi {
           },
           raw,
           "loadRemoteImage",
+        );
+        throw toCoreError(raw);
+      }
+    },
+    openWebLink: async (url) => {
+      try {
+        await invoke(SHELL_COMMANDS.openWebLink, { url });
+      } catch (raw: unknown) {
+        // A refused scheme or a system that can't open it is expected; only a failure of the
+        // shell itself (`internal`) is a bug, reported as one (R-3.6.35).
+        reportIfInternal(
+          (error, operation) => {
+            platform.reportError(error, operation);
+          },
+          raw,
+          "openWebLink",
         );
         throw toCoreError(raw);
       }

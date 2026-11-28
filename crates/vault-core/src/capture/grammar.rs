@@ -63,6 +63,8 @@ pub struct Grammar {
     /// Names and abbreviations per month, January first.
     pub(crate) months: [Vec<String>; 12],
     pub(crate) ordinal_suffixes: Vec<String>,
+    /// Words that may stand between a day and its month ("21st of november").
+    pub(crate) day_month_joiners: Vec<String>,
     /// Number words ("a", "two"), for "in a week" and "every two weeks".
     pub(crate) numbers: Vec<(String, u32)>,
     pub(crate) numeric_date_order: DateOrder,
@@ -195,6 +197,7 @@ impl Grammar {
                 words(&["december", "dec"]),
             ],
             ordinal_suffixes: words(&["st", "nd", "rd", "th"]),
+            day_month_joiners: words(&["of"]),
             numbers: [
                 ("a", 1),
                 ("an", 1),

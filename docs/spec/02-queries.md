@@ -14,7 +14,8 @@ One filter language is used by saved views, the search bar, the CLI and MCP.
 | `due:<=2026-12-01`, `due:>=today`, `due:next7d`, `due:this-week` | ranges |
 | `start:<=today` | actionable (the default for Today, Upcoming and Inbox) |
 | `done:last7d` | completed in the last 7 days |
-| `p:1`, `p:<=2` | priority |
+| `p:high`, `p:>=medium` | priority (`high`, `medium`, `low`; `>=medium` is high and medium) |
+| `status:Blocked`, `status:"In progress"`, `status:none` | the in-between status of an open task (SPEC R-3.2.30) |
 | `#writing` | tag, including nested tags (`#work` matches `#work/client`) |
 | `in:projects/` | path prefix |
 | `note:"Website relaunch"` | tasks in that note |
@@ -26,7 +27,14 @@ One filter language is used by saved views, the search bar, the CLI and MCP.
 | `has:due`, `has:remind`, `has:every` | the token is present |
 | `field:est>1h` | custom or built-in fields |
 
-Sorting and grouping are separate parameters (`sort: due, p`; `group: project | due | done | none`).
+Sorting and grouping are separate parameters (`sort: due, p`; `group: project | due | done | status | none`).
+`sort: p` puts high first, none last; `group: status` groups open tasks with no status, then the vault's
+statuses in their `config.toml` order, then done and cancelled ones (SPEC R-3.2.25). A board view over `group: status`
+comes later.
+
+The open tasks of a done or archived project are left out of every query (Today, Upcoming, views,
+`query` blocks, MCP and the CLI) unless the query names that project (`project:birthday`); done and
+cancelled tasks stay, and search finds everything (SPEC R-3.2.31).
 `sort: completed` orders by completion (`@done`, else `@cancelled`), newest first: by the viewer's
 local day, then by the instant within the day (the app, CLI and MCP stamp completions with it,
 `@done(2026-11-27T16:52Z)`), a day's date-only completions after its timed ones; `group: done`

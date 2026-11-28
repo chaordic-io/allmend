@@ -3,11 +3,10 @@ import type { StatusChoice } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 
-const CHOICES: readonly (readonly [StatusChoice, MessageKey])[] = [
-  ["open", "tasks.status.open"],
-  ["done", "tasks.status.done"],
-  ["all", "tasks.status.all"],
-];
+/** Each status choice's label, in the toggle's order (also a printed list's header, R-3.6.52). */
+export const STATUS_LABELS = { open: "tasks.status.open", done: "tasks.status.done", all: "tasks.status.all" } as const satisfies Record<StatusChoice, MessageKey>;
+
+const CHOICES: readonly (readonly [StatusChoice, MessageKey])[] = (["open", "done", "all"] as const).map((choice) => [choice, STATUS_LABELS[choice]] as const);
 
 /**
  * R-3.6.45: "To do · Done · All" above a task list, a radio group of native radio inputs (as the

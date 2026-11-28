@@ -1,5 +1,5 @@
 // The formatting toolbar above a note's text (R-3.6.50): headings, bold, italic,
-// strikethrough, code, link, bullets, numbers, task and quote. A toolbar with roving focus
+// strikethrough, inline code, code block, link, bullets, numbers, task and quote. A toolbar with roving focus
 // (arrow keys, Home, End); the buttons keep the editor's selection and show pressed when the
 // core's parse says the format is there.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -39,6 +39,7 @@ const ICONS: Readonly<Record<string, ReactNode>> = {
   ordered: <path d="M10 6h10M10 12h10M10 18h10M4 4.5h1.5V9M4 9h3M4 15.5c.5-.8 2.8-.9 2.8.5S4 17.6 4 19.5h3" />,
   task: <path d="M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8.5 12l2.5 2.5 4.5-5" />,
   quote: <path d="M5 6v12M10 7h10M10 12h10M10 17h7" />,
+  codeBlock: <path d="M4 4h16v16H4zM9.5 9l-2.5 3 2.5 3M14.5 9l2.5 3-2.5 3" />,
 };
 
 function Icon({ name }: { readonly name: string }) {
@@ -62,6 +63,7 @@ const BUTTONS: readonly ButtonSpec[] = [
   { id: "emphasis", label: "format.italic", action: { kind: "inline", style: "emphasis" }, pressed: (s) => s.emphasis, keys: { key: "i" } },
   { id: "strikethrough", label: "format.strikethrough", action: { kind: "inline", style: "strikethrough" }, pressed: (s) => s.strikethrough },
   { id: "code", label: "format.code", action: { kind: "inline", style: "code" }, pressed: (s) => s.code },
+  { id: "codeBlock", label: "format.codeBlock", action: { kind: "codeBlock" }, pressed: (s) => s.codeBlock, keys: { key: "c", alt: true } },
   { id: "link", label: "format.link", action: { kind: "link" }, pressed: (s) => s.link, keys: { key: "k" } },
   { id: "bullet", label: "format.bullets", action: { kind: "list", list: "bullet" }, pressed: (s) => s.bullet, keys: { key: "8", shift: true } },
   { id: "ordered", label: "format.numbers", action: { kind: "list", list: "ordered" }, pressed: (s) => s.ordered, keys: { key: "7", shift: true } },

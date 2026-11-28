@@ -43,6 +43,19 @@ rename to mimirbase when convenient."
 - Not checked here: trademark registers (EUIPO, USPTO, classes 9 and 42); to do before the first public
   release.
 
+## Reconsidered
+
+- 2026-11-28: the product owner also owns venue.dev and asked whether Venue would be the better name.
+  Kept: "mimirbase stays". Venue is a common English word (crowded search, many companies of that
+  name, harder to register as a trademark) and `.dev` reads as a developer tool; venue.dev stays
+  held, a possible name for something later (for example the gateway product).
+- 2026-11-28: Allmend (the commons; the product owner owns allmend.app, and allmendhq.com was
+  available) weighed as well: it fits the shared, open-source story, and no software of that name
+  turned up in a web search, but the product owner found that Allmend AG and many Allmend-named
+  companies exist in Switzerland, a core market (de-CH), and a Swiss word is muddied by places named
+  Allmend. Kept Mimirbase. cde.app: held; too ambiguous to brand (CDE is also the Common Desktop
+  Environment).
+
 ## Conventions taken during the build
 
 - Made on 2026-11-27, with no migration: nothing is released (product owner: "No migrations necessary,

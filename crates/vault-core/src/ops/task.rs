@@ -164,6 +164,13 @@ pub fn update_task(
     let (note, t) = set.task(task)?;
     let original = &note.source()[t.location.line_span.range()];
     let mut line = original.to_owned();
+    // Setting `@status` reopens a closed task (R-3.1.66).
+    let sets_status = changes_to_make.iter().any(|c| {
+        matches!(c, FieldChange::Set { key, value: Some(_) } if key == KnownKey::Status.as_str())
+    });
+    if sets_status && t.status != TaskStatus::Open {
+        line = reopened_line(&line)?;
+    }
     for c in changes_to_make {
         line = match c {
             FieldChange::Set { key, value } => set_token_in_line(&line, key, value.as_deref())?,
@@ -172,6 +179,44 @@ pub fn update_task(
             FieldChange::Title { title } => set_title(&line, title)?,
         };
     }
+    finish(set, task, t.location.line_span, original, &line, id_gen)
+}
+
+/// `line` reopened as R-3.1.46 reopens: `[ ]`, without `@done` or `@cancelled`.
+fn reopened_line(line: &str) -> Result<String, OpError> {
+    let line = set_status_in_line(line, TaskStatus::Open)?;
+    let line = remove_token_in_line(&line, KnownKey::Done.as_str())?;
+    Ok(remove_token_in_line(&line, KnownKey::Cancelled.as_str())?)
+}
+
+/// The status menu's in-between status (R-3.1.66): `Some(name)` sets `@status(name)`,
+/// `None` removes it; either reopens a done or cancelled task first. The name is written as given:
+/// the session checks it against the vault's statuses and spells it as they do. Only the task
+/// line changes.
+///
+/// # Errors
+/// A value that cannot be written; a missing task.
+pub fn set_task_status(
+    set: &NoteSet<'_>,
+    task: &TaskRef,
+    status: Option<&str>,
+    id_gen: &mut dyn IdGen,
+) -> Result<OpOutcome, OpError> {
+    let (note, t) = set.task(task)?;
+    let original = &note.source()[t.location.line_span.range()];
+    let mut line = if t.status == TaskStatus::Open {
+        original.to_owned()
+    } else {
+        reopened_line(original)?
+    };
+    let key = KnownKey::Status.as_str();
+    line = match status {
+        Some(name) if t.status_token() != Some(name) || t.status != TaskStatus::Open => {
+            set_token_in_line(&line, key, Some(name))?
+        }
+        Some(_) => line,
+        None => remove_token_in_line(&line, key)?,
+    };
     finish(set, task, t.location.line_span, original, &line, id_gen)
 }
 
@@ -299,7 +344,7 @@ fn finish(
 }
 
 /// Sets a task's status (R-3.1.46): done adds `@done(when)` (and runs recurrence, see
-/// [`complete`]); cancelled adds `@cancelled(when)`; open removes both. The other completion
+/// [`complete`]); cancelled adds `@cancelled(when)`; both remove `@status` (R-3.1.65); open removes both dates. The other completion
 /// token is removed. A task already in that status is unchanged. `when` is the completion's
 /// value as written: the instant in UTC (`2026-11-27T16:52Z`, R-3.1.62) from the app, CLI and
 /// MCP, or a date an agent gave; the next instance counts from its date in `zone`, the
@@ -335,10 +380,12 @@ pub fn set_status(
         }
         TaskStatus::Cancelled => {
             line = remove_token_in_line(&line, done)?;
+            line = remove_token_in_line(&line, KnownKey::Status.as_str())?;
             line = set_token_in_line(&line, cancelled, Some(&stamp))?;
         }
         TaskStatus::Done => {
             line = remove_token_in_line(&line, cancelled)?;
+            line = remove_token_in_line(&line, KnownKey::Status.as_str())?;
             line = set_token_in_line(&line, done, Some(&stamp))?;
         }
     }

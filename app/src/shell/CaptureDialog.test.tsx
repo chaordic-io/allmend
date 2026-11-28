@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { CoreError } from "../core/errors";
@@ -6,16 +6,41 @@ import en from "../i18n/locales/en-US.json";
 import fr from "../i18n/locales/fr-FR.json";
 import { createDemoCore } from "../test/demoData";
 import { emptyPreview } from "../test/fakeCore";
-import { ready, renderApp } from "../test/render";
+import { present, ready, renderApp } from "../test/render";
 
-async function openCapture(languages = ["en-US"]) {
+async function openCapture(languages = ["en-US"], keyboard: "mac" | "other" = "other") {
   const core = createDemoCore({ conflicts: false });
-  renderApp({ core, languages });
+  renderApp({ core, languages, keyboard });
   await ready();
   await userEvent.keyboard("q");
   const dialog = await screen.findByRole("dialog");
   const input = within(dialog).getAllByRole("combobox")[0] as HTMLInputElement;
   return { core, dialog, input };
+}
+
+const ERRANDS = "New project “Errands” in:";
+
+/** The question saving a new project's capture asks: its dialog and its folder select. */
+function folderQuestion() {
+  const dialog = screen.getByRole("dialog", { name: ERRANDS });
+  return { dialog, folder: within(dialog).getByRole("combobox", { name: ERRANDS }) };
+}
+
+/** Quick capture with "Prune roses #Errands" typed and Enter pressed: its folder question asked. */
+async function askFolder() {
+  const opened = await openCapture();
+  await userEvent.type(opened.input, "Prune roses #Errands");
+  await screen.findByText("New project: Errands");
+  await userEvent.keyboard("{Enter}");
+  return { ...opened, ...folderQuestion() };
+}
+
+/** Back from the folder question: the capture's text as typed, focused, and nothing saved. */
+function expectBackAtText(core: { readonly captured: readonly unknown[] }) {
+  const back = within(screen.getByRole("dialog", { name: en["capture.title"] })).getAllByRole("combobox")[0];
+  expect(back).toHaveValue("Prune roses #Errands");
+  expect(back).toHaveFocus();
+  expect(core.captured).toHaveLength(0);
 }
 
 describe("R-3.6.18: quick capture with the core's chips", () => {
@@ -45,6 +70,92 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
     });
     // With the date order the setting gives (null: follow the language; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
     expect(core.captured[0]).toEqual({ vault: "v-personal", text: "Call Bob tomorrow 3pm p1", ignored: [{ start: 9, end: 21 }], locale: "en-US", date_order: null });
+  });
+
+  // Clicking the highlighted words keeps them as text, as Todoist does (product owner, 2026-11-27).
+  /** Lays the mark with these words out at x 100–200 (jsdom draws nothing), as the browser would. */
+  const layOut = async (dialog: HTMLElement, words: string) => {
+    const mark = await waitFor(() => present([...dialog.querySelectorAll("mark")].find((m) => m.textContent === words)));
+    mark.getClientRects = () => [new DOMRect(100, 0, 100, 30)] as unknown as DOMRectList;
+  };
+  const click = (input: HTMLInputElement, x: number, caret: number, to = x) => {
+    fireEvent.mouseDown(input, { clientX: x, clientY: 10, button: 0 });
+    input.setSelectionRange(caret, caret);
+    fireEvent.mouseUp(input, { clientX: to, clientY: 10, button: 0 });
+  };
+
+  it("keeps a highlighted phrase as text when it is clicked, with the caret where the click was", async () => {
+    const { core, dialog, input } = await openCapture();
+    await userEvent.type(input, "Call Bob tomorrow 3pm p1");
+    await layOut(dialog, "tomorrow 3pm");
+    click(input, 150, 12);
+    await waitFor(() => {
+      expect(core.previews.at(-1)?.ignored).toEqual([{ start: 9, end: 21 }]);
+    });
+    expect(within(dialog).queryByRole("button", { name: "Keep “tomorrow 3pm” as text (Due)" })).toBeNull();
+    expect(input).toHaveValue("Call Bob tomorrow 3pm p1");
+    expect(input.selectionStart).toBe(12);
+    await userEvent.click(within(dialog).getByRole("button", { name: en["capture.submit"] }));
+    await waitFor(() => {
+      expect(core.captured[0]?.ignored).toEqual([{ start: 9, end: 21 }]);
+    });
+  });
+
+  it("only moves the caret on a click elsewhere, and a drag over the phrase selects as usual", async () => {
+    const { core, dialog, input } = await openCapture();
+    await userEvent.type(input, "Call Bob tomorrow 3pm p1");
+    await layOut(dialog, "tomorrow 3pm");
+    click(input, 40, 3);
+    click(input, 110, 10, 190);
+    fireEvent.mouseDown(input, { clientX: 150, clientY: 10, button: 0 });
+    input.setSelectionRange(9, 15);
+    fireEvent.mouseUp(input, { clientX: 150, clientY: 10, button: 0 });
+    expect(within(dialog).getByRole("button", { name: "Keep “tomorrow 3pm” as text (Due)" })).toBeInTheDocument();
+    expect(core.previews.at(-1)?.ignored).toEqual([]);
+  });
+
+  it("says “Keep as text” when the pointer is over a highlighted phrase", async () => {
+    const { dialog, input } = await openCapture();
+    await userEvent.type(input, "Call Bob tomorrow 3pm p1");
+    await layOut(dialog, "tomorrow 3pm");
+    expect(input).not.toHaveAttribute("title");
+    fireEvent.mouseMove(input, { clientX: 150, clientY: 10 });
+    expect(input).toHaveAttribute("title", en["capture.keepAsText"]);
+    expect(input).toHaveClass("capture__input--over-mark");
+    fireEvent.mouseMove(input, { clientX: 40, clientY: 10 });
+    expect(input).not.toHaveAttribute("title");
+  });
+
+  it("keeps the phrase before the caret as text with Ctrl+Shift+Backspace; Ctrl+Backspace still deletes", async () => {
+    const { core, dialog, input } = await openCapture();
+    await userEvent.type(input, "Call Bob tomorrow 3pm ");
+    await within(dialog).findByRole("button", { name: "Keep “tomorrow 3pm” as text (Due)" });
+    // Ctrl+Backspace is the platform's "delete a word": not taken over.
+    expect(fireEvent.keyDown(input, { key: "Backspace", ctrlKey: true })).toBe(true);
+    expect(core.previews.at(-1)?.ignored).toEqual([]);
+    // Right after the phrase (spaces between are fine): kept as text, nothing deleted.
+    expect(fireEvent.keyDown(input, { key: "Backspace", ctrlKey: true, shiftKey: true })).toBe(false);
+    await waitFor(() => {
+      expect(core.previews.at(-1)?.ignored).toEqual([{ start: 9, end: 21 }]);
+    });
+    expect(input).toHaveValue("Call Bob tomorrow 3pm ");
+    // With the caret elsewhere, the key does nothing of its own.
+    input.setSelectionRange(4, 4);
+    expect(fireEvent.keyDown(input, { key: "Backspace", ctrlKey: true, shiftKey: true })).toBe(true);
+  });
+
+  it("keeps the phrase as text with Cmd+Shift+Backspace on the platform the app is given (macOS)", async () => {
+    // The capture field reads the app's keyboard platform, as every other shortcut does.
+    const { core, dialog, input } = await openCapture(["en-US"], "mac");
+    await userEvent.type(input, "Call Bob tomorrow 3pm ");
+    await within(dialog).findByRole("button", { name: "Keep “tomorrow 3pm” as text (Due)" });
+    // Ctrl+Shift+Backspace is not the key on macOS.
+    expect(fireEvent.keyDown(input, { key: "Backspace", ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(core.previews.at(-1)?.ignored).toEqual([]);
+    expect(fireEvent.keyDown(input, { key: "Backspace", metaKey: true, shiftKey: true })).toBe(false);
+    await waitFor(() => {
+      expect(core.previews.at(-1)?.ignored).toEqual([{ start: 9, end: 21 }]);
+    });
   });
 
   it("picks a note or project after >, and names the button for a target", async () => {
@@ -86,13 +197,92 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
     expect(screen.queryByText(en["capture.added"])).toBeNull();
   });
 
-  it("R-3.6.18: saving a new #Name says the project was made", async () => {
-    const { core, input } = await openCapture();
-    await userEvent.type(input, "Prune roses #Errands{Enter}");
+  it("R-3.6.18, R-3.7.15: saving a new #Name asks for its folder, the root selected, and says the project was made", async () => {
+    // Asked first (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md):
+    // nothing is saved until the folder is chosen; Enter keeps the root.
+    const { core, dialog, folder } = await askFolder();
+    expect(folder).toHaveValue("");
+    expect(within(dialog).getByRole("button", { name: en["notes.save"] })).toHaveFocus();
+    expect(core.captured).toHaveLength(0);
+    await userEvent.keyboard("{Enter}");
     await waitFor(() => {
       expect(core.captured).toHaveLength(1);
     });
+    expect(core.captured[0]?.project_folder).toBeUndefined();
     expect(await screen.findByText(en["addTask.projectCreated"].replace("{name}", "Errands"))).toBeInTheDocument();
+  });
+
+  it("R-3.7.15: makes the new project in the folder picked, and Cancel goes back to the text unsaved", async () => {
+    const { core, dialog: asked } = await askFolder();
+    await userEvent.click(within(asked).getByRole("button", { name: en["capture.cancel"] }));
+    expectBackAtText(core);
+    await userEvent.keyboard("{Enter}");
+    const { dialog, folder } = folderQuestion();
+    await within(folder).findByRole("option", { name: "Work" });
+    await userEvent.selectOptions(folder, "Work");
+    await userEvent.click(within(dialog).getByRole("button", { name: en["notes.save"] }));
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]?.project_folder).toBe("Work");
+    expect(core.data.projects.find((p) => p.title === "Errands")?.folder).toBe("Work/Errands");
+  });
+
+  it("R-3.7.15: Escape in the folder question goes back to the text, not out of quick capture", async () => {
+    const { core } = await askFolder();
+    await userEvent.keyboard("{Escape}");
+    expectBackAtText(core);
+  });
+
+  it("R-3.7.15: the folder is reached and picked with the keyboard", async () => {
+    // Regression: the dialog's Tab trap left out `<select>`, so Tab and Shift+Tab only went
+    // between Cancel and Save and a keyboard user could keep only the root.
+    const { core, dialog, folder } = await askFolder();
+    await within(folder).findByRole("option", { name: "Work" });
+    const save = within(dialog).getByRole("button", { name: en["notes.save"] });
+    expect(save).toHaveFocus();
+    await userEvent.tab();
+    expect(folder).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(save).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    await userEvent.tab({ shift: true });
+    expect(folder).toHaveFocus();
+    await userEvent.selectOptions(folder, "Work");
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(save).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]?.project_folder).toBe("Work");
+  });
+
+  it("R-3.7.15: a second click on Save while the capture is saving saves nothing more", async () => {
+    // Regression: the folder question's Save stayed enabled while the capture was in flight, so a
+    // double click wrote the task twice.
+    const { core, dialog } = await askFolder();
+    const capture = core.capture.bind(core);
+    let calls = 0;
+    let release: () => void = () => undefined;
+    core.capture = (request) => {
+      calls += 1;
+      return new Promise((resolve, reject) => {
+        release = () => {
+          capture(request).then(resolve, reject);
+        };
+      });
+    };
+    const save = within(dialog).getByRole("button", { name: en["notes.save"] });
+    await userEvent.dblClick(save);
+    await userEvent.keyboard("{Enter}");
+    expect(save).toBeDisabled();
+    release();
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(calls).toBe(1);
   });
 
   it("R-3.6.18: names the project the save made, not the one a lagging preview named", async () => {
@@ -129,6 +319,9 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
       expect(core.previews.at(-1)?.text).toBe("Prune roses #Errands");
     });
     core.failNext("listProjects", new CoreError("unavailable"));
+    // Enter asks for the new project's folder (R-3.7.15); Enter again keeps the root.
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("dialog", { name: "New project “Errands” in:" });
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByText(en["addTask.projectCreated"].replace("{name}", "errands"))).toBeInTheDocument();
   });

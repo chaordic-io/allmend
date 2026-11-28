@@ -212,7 +212,7 @@ export class NoteBuilder {
     const close = this.write("```");
     this.endLine();
     const span = { start, end: this.offset };
-    this.codeBlocks.push({ fenced: true, info, line: firstLine, last_line: this.line - 1, span, content_span: content, fence_spans: [open, close] });
+    this.codeBlocks.push({ fenced: true, info, line: firstLine, last_line: this.line - 1, span, content_span: content, code: text, fence_spans: [open, close] });
     return { firstLine, span, content };
   }
 

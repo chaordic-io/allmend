@@ -18,8 +18,17 @@ pub const KNOWN_KEYS: [&str; 7] = [
     "daily_note",
     "week_start",
     "attachments",
-    "projects",
+    "statuses",
 ];
+
+/// The in-between statuses of a vault whose config has no `statuses` (R-3.1.65).
+pub const DEFAULT_STATUSES: [&str; 3] = ["In progress", "Blocked", "Waiting"];
+
+/// [`DEFAULT_STATUSES`] as owned names.
+#[must_use]
+pub fn default_statuses() -> Vec<String> {
+    DEFAULT_STATUSES.iter().map(|s| (*s).to_owned()).collect()
+}
 
 /// Why the config cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -55,8 +64,9 @@ pub struct VaultConfig {
     pub week_start: Weekday,
     /// The folder added files go into (R-3.1.59): `attachments` by default.
     pub attachments: VaultPath,
-    /// The folder whose direct subfolders are projects (R-3.1.36): `projects` by default.
-    pub projects: VaultPath,
+    /// `statuses`, the in-between task statuses in order (R-3.1.65), when the file has the key;
+    /// `None` means [`DEFAULT_STATUSES`] and is not written back. [`VaultConfig::statuses`] reads it.
+    pub statuses: Option<Vec<String>>,
     /// Every key this build does not know, as read.
     pub extra: Table,
 }
@@ -69,9 +79,6 @@ pub const DEFAULT_DAILY_NOTE: &str = "daily/{yyyy}-{MM}-{dd}.md";
 
 /// The default attachments folder (R-3.1.59).
 pub const DEFAULT_ATTACHMENTS: &str = "attachments";
-
-/// The default projects folder (R-3.1.36).
-pub const DEFAULT_PROJECTS: &str = "projects";
 
 /// The name used when the config has none.
 pub const DEFAULT_NAME: &str = "Vault";
@@ -99,6 +106,12 @@ pub fn weekday_name(day: Weekday) -> &'static str {
 }
 
 impl VaultConfig {
+    /// The in-between statuses, in order (R-3.1.65): `statuses`, else [`DEFAULT_STATUSES`].
+    #[must_use]
+    pub fn statuses(&self) -> Vec<String> {
+        self.statuses.clone().unwrap_or_else(default_statuses)
+    }
+
     /// A config with the given name and timezone and 01's defaults for the rest.
     #[must_use]
     pub fn new(name: impl Into<String>, timezone: impl Into<String>) -> Self {
@@ -146,8 +159,8 @@ impl VaultConfig {
         if let Some(v) = take_string(&mut table, "attachments")? {
             config.attachments = folder_key(&v, "attachments")?;
         }
-        if let Some(v) = take_string(&mut table, "projects")? {
-            config.projects = folder_key(&v, "projects")?;
+        if let Some(v) = table.remove("statuses") {
+            config.statuses = Some(statuses_key(v)?);
         }
         config.extra = table;
         Ok(config)
@@ -169,7 +182,12 @@ impl VaultConfig {
             "attachments".into(),
             Value::String(self.attachments.to_string()),
         );
-        known.insert("projects".into(), Value::String(self.projects.to_string()));
+        if let Some(statuses) = &self.statuses {
+            known.insert(
+                "statuses".into(),
+                Value::Array(statuses.iter().cloned().map(Value::String).collect()),
+            );
+        }
         let mut out = String::new();
         for key in KNOWN_KEYS {
             if let Some(value) = known.get(key) {
@@ -193,13 +211,60 @@ impl Default for VaultConfig {
             daily_note: DEFAULT_DAILY_NOTE.into(),
             week_start: Weekday::Monday,
             attachments: VaultPath::new(DEFAULT_ATTACHMENTS).unwrap_or_else(|_| unreachable!()),
-            projects: VaultPath::new(DEFAULT_PROJECTS).unwrap_or_else(|_| unreachable!()),
+            statuses: None,
             extra: Table::new(),
         }
     }
 }
 
-/// A folder setting, `attachments` (R-3.1.59) or `projects` (R-3.1.36): a portable vault path
+/// Checks the names a caller gives a new vault's `statuses` (R-3.1.65) as the config file's
+/// key is checked: each trimmed, non-empty, a valid token value and different from the others
+/// ignoring case. Returns them trimmed.
+///
+/// # Errors
+/// [`ConfigError::Value`] for `statuses` when a name breaks this.
+pub fn checked_statuses(names: &[String]) -> Result<Vec<String>, ConfigError> {
+    statuses_key(Value::Array(
+        names.iter().cloned().map(Value::String).collect(),
+    ))
+}
+
+/// `statuses` (R-3.1.65): an array of names, each trimmed, non-empty, a valid token value and
+/// different from the others ignoring case.
+fn statuses_key(v: Value) -> Result<Vec<String>, ConfigError> {
+    let problem = |problem: String| ConfigError::Value {
+        key: "statuses",
+        problem,
+    };
+    let Value::Array(items) = v else {
+        return Err(problem(format!(
+            "must be an array of names, not {}",
+            v.type_str()
+        )));
+    };
+    let mut out: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::String(name) = item else {
+            return Err(problem(format!(
+                "must hold names (strings), not {}",
+                item.type_str()
+            )));
+        };
+        let name = name.trim().to_owned();
+        if name.is_empty() || !crate::format::token_value_writable(&name) {
+            return Err(problem(format!(
+                "`{name}` is not a status name: it must be one non-empty line without a backtick, `]]` or unbalanced parentheses"
+            )));
+        }
+        if out.iter().any(|s| crate::model::fold::eq_folded(s, &name)) {
+            return Err(problem(format!("names `{name}` twice")));
+        }
+        out.push(name);
+    }
+    Ok(out)
+}
+
+/// A folder setting, `attachments` (R-3.1.59): a portable vault path
 /// (a trailing `/` is dropped), not under `.mimirbase/` and not a note.
 fn folder_key(v: &str, key: &'static str) -> Result<VaultPath, ConfigError> {
     let problem = |problem: String| ConfigError::Value { key, problem };
@@ -266,7 +331,7 @@ mod tests {
             text,
             "name = \"Acme\"\ntimezone = \"Europe/Zurich\"\ninbox = \"Inbox.md\"\n\
              daily_note = \"daily/{yyyy}-{MM}-{dd}.md\"\nweek_start = \"monday\"\n\
-             attachments = \"attachments\"\nprojects = \"projects\"\n"
+             attachments = \"attachments\"\n"
         );
         for (name, day) in WEEKDAYS {
             assert_eq!(weekday_name(day), name);
@@ -310,17 +375,57 @@ mod tests {
     }
 
     #[test]
-    fn r_3_1_36_the_projects_folder_is_configurable() {
-        // R-3.1.36 (proposal projects-tasks-notes-ux §3): `projects` unless set.
-        assert_eq!(VaultConfig::default().projects.as_str(), "projects");
-        let config = VaultConfig::parse("projects = \"work/clients/\"").unwrap();
-        assert_eq!(config.projects.as_str(), "work/clients");
+    fn r_3_3_4_a_projects_key_is_an_unknown_key() {
+        // R-3.3.4, R-3.1.36: there is no projects folder (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md;
+        // this test read `projects` as the projects folder before it), so an older vault's
+        // `projects` key is kept and written back like any unknown key, whatever its value.
+        assert!(!VaultConfig::default().to_toml().contains("projects"));
+        for value in ["\"work/clients/\"", "3", "\".mimirbase\""] {
+            let config = VaultConfig::parse(&format!("projects = {value}")).unwrap();
+            assert_eq!(config.extra.get("projects").unwrap().to_string(), value);
+            assert_eq!(VaultConfig::parse(&config.to_toml()).unwrap(), config);
+        }
+    }
+
+    #[test]
+    fn r_3_1_65_statuses_default_and_are_written_back_only_when_set() {
+        // R-3.1.65, R-3.3.4
+        let config = VaultConfig::parse("").unwrap();
+        assert_eq!(config.statuses, None);
+        assert_eq!(config.statuses(), ["In progress", "Blocked", "Waiting"]);
+        assert!(!config.to_toml().contains("statuses"));
+        let config =
+            VaultConfig::parse("statuses = [\" Doing \", \"On hold (client)\"]\n").unwrap();
+        assert_eq!(config.statuses(), ["Doing", "On hold (client)"]);
+        assert!(config.extra.is_empty());
+        assert!(
+            config
+                .to_toml()
+                .ends_with("statuses = [\"Doing\", \"On hold (client)\"]\n")
+        );
         assert_eq!(VaultConfig::parse(&config.to_toml()).unwrap(), config);
-        for bad in ["\".mimirbase\"", "\"a.md\"", "\"../x\"", "3"] {
-            assert!(
-                VaultConfig::parse(&format!("projects = {bad}")).is_err(),
-                "{bad}"
-            );
+        let none = VaultConfig::parse("statuses = []").unwrap();
+        assert_eq!(none.statuses(), Vec::<String>::new());
+        assert_eq!(VaultConfig::parse(&none.to_toml()).unwrap(), none);
+    }
+
+    #[test]
+    fn r_3_1_65_invalid_statuses_are_an_error() {
+        // R-3.1.65: a name must be a token value, non-empty and unique ignoring case.
+        for text in [
+            "statuses = \"Blocked\"",
+            "statuses = [1]",
+            "statuses = [\"\"]",
+            "statuses = [\"  \"]",
+            "statuses = [\"a)\"]",
+            "statuses = [\"`x`\"]",
+            "statuses = [\"a]]\"]",
+            "statuses = [\"Blocked\", \"blocked\"]",
+        ] {
+            match VaultConfig::parse(text) {
+                Err(ConfigError::Value { key, .. }) => assert_eq!(key, "statuses", "{text}"),
+                other => panic!("{text}: {other:?}"),
+            }
         }
     }
 
@@ -328,5 +433,71 @@ mod tests {
     fn strings_are_escaped() {
         let config = VaultConfig::new("A \"quoted\" \\ name", "UTC");
         assert_eq!(VaultConfig::parse(&config.to_toml()).unwrap(), config);
+    }
+
+    /// A status name a config may hold: quotes, backslashes, spaces, non-ASCII letters (some
+    /// written decomposed, NFD), balanced parentheses.
+    fn arb_status_name() -> impl proptest::strategy::Strategy<Value = String> {
+        proptest::string::string_regex("[a-zA-Z\"\\\\ éÉßüÜ\u{0301}0-9]{0,6}(\\([a-zé]{0,3}\\))?")
+            .unwrap_or_else(|_| unreachable!())
+            .prop_filter("a status name", |n| {
+                let n = n.trim();
+                !n.is_empty() && crate::format::token_value_writable(n)
+            })
+    }
+
+    /// The `statuses` line for `names`, each padded with `pad` spaces, written by the TOML
+    /// library so quotes and backslashes are escaped as TOML says.
+    fn statuses_line(names: &[String], pad: usize) -> String {
+        let pad = " ".repeat(pad);
+        let items = names
+            .iter()
+            .map(|n| Value::String(format!("{pad}{n}{pad}")))
+            .collect();
+        format!("statuses = {}\n", Value::Array(items))
+    }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        /// R-3.1.65: names are trimmed and kept in order when they differ ignoring case (NFC,
+        /// Unicode lower case), rejected as `statuses` when two do not, and what is accepted
+        /// writes back to the same config.
+        #[test]
+        fn r_3_1_65_statuses_round_trip_and_are_unique(
+            names in proptest::collection::vec(arb_status_name(), 0..5),
+            pad in 0usize..3,
+        ) {
+            let trimmed: Vec<String> = names.iter().map(|n| n.trim().to_owned()).collect();
+            let distinct = trimmed.iter().enumerate().all(|(i, a)| {
+                trimmed[..i].iter().all(|b| !crate::model::fold::eq_folded(a, b))
+            });
+            match VaultConfig::parse(&statuses_line(&names, pad)) {
+                Ok(config) => {
+                    prop_assert!(distinct);
+                    prop_assert_eq!(config.statuses.as_deref(), Some(&trimmed[..]));
+                    prop_assert_eq!(VaultConfig::parse(&config.to_toml()).unwrap(), config);
+                }
+                Err(ConfigError::Value { key, .. }) => {
+                    prop_assert!(!distinct);
+                    prop_assert_eq!(key, "statuses");
+                }
+                Err(e) => prop_assert!(false, "{e:?}"),
+            }
+        }
+
+        /// R-3.1.65: a name and its upper-case or decomposed (NFD) spelling are the same status.
+        #[test]
+        fn r_3_1_65_a_case_or_nfd_variant_is_a_duplicate(name in arb_status_name(), upper in any::<bool>()) {
+            use unicode_normalization::UnicodeNormalization;
+            let name = name.trim().to_owned();
+            let variant: String = if upper { name.to_uppercase() } else { name.nfd().collect() };
+            prop_assume!(crate::format::token_value_writable(&variant));
+            prop_assume!(crate::model::fold::eq_folded(&name, &variant));
+            match VaultConfig::parse(&statuses_line(&[name.clone(), variant], 0)) {
+                Err(ConfigError::Value { key, .. }) => prop_assert_eq!(key, "statuses"),
+                other => prop_assert!(false, "{name:?}: {other:?}"),
+            }
+        }
     }
 }

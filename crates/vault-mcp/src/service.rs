@@ -18,11 +18,12 @@ use serde_json::{Value, json};
 use vault_core::format::{Edit, FindReplaceError, find_replace_edits, parse_task_line};
 use vault_core::history::{Actor, ChangeFilter, ChangeId, ChangeRecord};
 use vault_core::ids::{NoteId, TaskId};
-use vault_core::index::{BacklinkTarget, SearchKind};
+use vault_core::index::BacklinkTarget;
 use vault_core::model::{DateValue, Frontmatter};
 use vault_core::ops::{self, FieldChange, NewTask, NoteSet, OpError, Target, TaskRef};
 use vault_core::paths::VaultPath;
 use vault_core::query;
+use vault_core::session::api::{SearchRequest, SearchScope};
 use vault_core::session::{ApiError, Applied, NoteWrite, OpFn, Session, SessionError, WriteMode};
 use vault_core::vault::{ContentHash, UndoOutcome, Vault, VaultConfig, VaultError};
 
@@ -95,7 +96,7 @@ pub const TOOLS: [ToolSpec; 18] = [
     },
     ToolSpec {
         name: "search",
-        description: "Full-text search over notes and tasks.",
+        description: "Ranked full-text search over notes and tasks, best first, with snippets and highlighted words: words, \"phrases\", and query terms (#tag, due:, is:, project:) that filter. Returns {hits, total, words, filter}.",
         read_only: true,
         destructive: false,
     },
@@ -282,7 +283,7 @@ fn field_changes(fields: &BTreeMap<String, Value>) -> Result<Vec<FieldChange>, T
 
 /// The session's notes as a set, borrowed (no copy), for lookups that need them all.
 fn note_set(s: &Session) -> NoteSet<'_> {
-    NoteSet::configured(s.notes(), s.config().inbox.clone(), &s.config().projects)
+    NoteSet::from_refs(s.notes(), s.config().inbox.clone())
 }
 
 fn find_task(set: &NoteSet<'_>, id: &TaskId) -> Result<TaskRef, ToolError> {
@@ -583,7 +584,8 @@ fn create_task(s: &mut Session, a: &args::CreateTask, actor: &Actor) -> Result<V
         .ok_or_else(|| invalid("the text cannot be a task"))?;
     let mut tokens: Vec<(String, Option<String>)> =
         line.tokens.into_iter().map(|t| (t.key, t.value)).collect();
-    for c in field_changes(&a.fields)? {
+    // `p` must be a level and `status` one of the vault's (R-3.1.18, R-3.1.66).
+    for c in s.checked_fields(field_changes(&a.fields)?)? {
         match c {
             FieldChange::Set { key, value } => tokens.push((key, value)),
             // R-3.3.45: a new task's fields are a string, a number or `true`.
@@ -614,14 +616,16 @@ fn create_task(s: &mut Session, a: &args::CreateTask, actor: &Actor) -> Result<V
 }
 
 fn capture(s: &mut Session, a: &args::Capture, actor: &Actor) -> Result<Value, ToolError> {
-    let prepared = s.prepare_capture(
-        &a.text,
-        &[],
-        a.locale.as_deref().unwrap_or("en-US"),
-        None, // agents write ISO dates; the locale's order reads any other
-        None,
-        actor,
-    )?;
+    let request = vault_core::session::api::CaptureRequest {
+        vault: String::new(),
+        text: a.text.clone(),
+        ignored: Vec::new(),
+        locale: a.locale.clone().unwrap_or_else(|| "en-US".to_owned()),
+        date_order: None, // agents write ISO dates; the locale's order reads any other
+        defaults: None,
+        project_folder: String::new(), // a new `#Name` project is made at the vault's root (R-3.3.58)
+    };
+    let prepared = s.prepare_capture(&request, actor)?;
     let (task, target) = (&prepared.task, &prepared.target);
     let mut out = VaultService::run_op(s, actor, None, &|set, g| {
         ops::create_task(set, task, target, g)
@@ -657,6 +661,9 @@ fn update_task(s: &mut Session, a: &args::UpdateTask, actor: &Actor) -> Result<V
     if let Some(t) = &a.title {
         changes.insert(0, FieldChange::Title { title: t.clone() });
     }
+    // `p` must be a level and `status` one of the vault's, which setting reopens a closed task
+    // (R-3.1.66, R-3.3.45).
+    let changes = s.checked_fields(changes)?;
     let path = find_task(&note_set(s), &id)?.path;
     let expected = a.expected_rev.as_deref().map(|r| (&path, r));
     let zone = s.zone();
@@ -717,19 +724,23 @@ fn move_task(s: &mut Session, a: &args::MoveTask, actor: &Actor) -> Result<Value
 
 fn search(s: &Session, a: &args::Search) -> Result<Value, ToolError> {
     let kind = match a.kind.as_deref().unwrap_or("all") {
-        "notes" => SearchKind::Notes,
-        "tasks" => SearchKind::Tasks,
-        "all" => SearchKind::All,
+        "notes" => SearchScope::Notes,
+        "tasks" => SearchScope::Tasks,
+        "all" => SearchScope::All,
         other => {
             return Err(invalid(format!(
                 "kind must be notes, tasks or all, not `{other}`"
             )));
         }
     };
-    let mut hits = s.index().search(&a.query, kind);
-    let total = hits.len();
-    hits.truncate(a.limit.unwrap_or(50));
-    Ok(json!({ "total": total, "hits": hits }))
+    // R-3.3.76: ranked hits, best first, with snippets.
+    let result = s.search(&SearchRequest {
+        text: a.query.clone(),
+        kind,
+        limit: a.limit,
+        ..SearchRequest::default()
+    })?;
+    Ok(json!(result))
 }
 
 fn note_path(s: &Session, a: &args::NoteRef) -> Result<VaultPath, ToolError> {

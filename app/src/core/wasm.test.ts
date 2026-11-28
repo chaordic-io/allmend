@@ -56,7 +56,15 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     const key = registerFolder("Notes", { picked: true });
     expect((await core.openVault(key)).id).toBe(key);
     expect(fake.opened[0]?.storage).toEqual({ picked: true });
+    expect(fake.opened[0]?.init).toEqual({ init: { name: "Notes", timezone: "UTC" } });
     await expect(core.openVault(key)).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("R-3.1.65: gives a vault it creates the statuses the open names", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    await core.openVault(BROWSER_VAULT, { statuses: ["En cours", "Bloquée", "En attente"] });
+    expect(fake.opened[0]?.init).toEqual({ init: { name: "Vault", timezone: "UTC", statuses: ["En cours", "Bloquée", "En attente"] } });
   });
 
   it("opens the same folder picked twice once: one session, one write-ahead copy (E13)", async () => {
@@ -134,6 +142,8 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.queryTasks(scope, { kind: "query", text: "bad:" })).toMatchObject({ ok: false });
     expect(await core.listProjects(all)).toEqual([{ key: "p" }]);
     expect(await core.listNotes(all)).toEqual([{ path: "a.md" }]);
+    // R-3.6.54: the vaults' first notes together are cut to the limit too.
+    expect(await core.listNotes(all, 0)).toEqual([]);
     expect(await core.listViews(all)).toEqual([]);
     expect(await core.listAssignees(all)).toEqual(["mia", "sam"]);
     expect(await core.readNote(v, "a.md" as NotePath)).toEqual({ text: "a.md" });
@@ -143,7 +153,9 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.captureDateOrder("en-US")).toBe("mdy");
     expect(await core.backlinks(v, "a.md" as NotePath)).toEqual([]);
     expect(await core.resolveLink(v, "a.md" as NotePath, { kind: "note", syntax: "wiki", target: "b" })).toEqual({ note: "a.md>b" });
-    expect(await core.search(all, "x", ["notes"])).toEqual([{ label: "x" }]);
+    expect(await core.suggest(all, "x", ["notes"])).toEqual([{ label: "x" }]);
+    // R-3.2.29: each vault's ranked answer goes to the core's merge with the request's limit.
+    expect(await core.search(all, { text: "x", limit: 3 })).toEqual({ merged: [{ hits: [], total: 0, words: [], filter: null }], limit: 3 });
     expect(await core.readFile(v, "attachments/a.png" as NotePath)).toEqual(new TextEncoder().encode("attachments/a.png"));
     expect(await core.listAttachments(v)).toEqual([{ path: "attachments/a.png", size: 3, linkedFrom: [] }]);
     expect(await core.listAttachments(v, "a.md" as NotePath)).toEqual([{ path: "attachments/a.png", size: 3, linkedFrom: ["a.md"] }]);

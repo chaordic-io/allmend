@@ -6,12 +6,17 @@ export interface Target {
   /** By ARIA role (or the role an element's tag implies) and accessible name. */
   readonly role: string;
   readonly name: string | RegExp;
+  /** Only inside the first element found by this role and name: for a name that is on the page twice. */
+  readonly within?: { readonly role: string; readonly name: string | RegExp };
 }
 
 export interface AppDriver {
   /** Which kind of client this is: the desktop shell, or a browser. */
   readonly kind: "desktop" | "web";
   click(target: Target): Promise<void>;
+  /** Clicks with the mouse at a point of the page (CSS pixels from the viewport's top left), for
+   * what has no role of its own, such as a highlighted phrase behind a field (R-3.6.18). */
+  clickAt(x: number, y: number): Promise<void>;
   /** Moves the pointer over the element, as a user does before using what shows on hover. */
   hover(target: Target): Promise<void>;
   /** Types into the element, as key presses. */
@@ -41,6 +46,11 @@ export const MOD = process.platform === "darwin" ? "Meta" : "Control";
 /** Shows the sidebar's Notes tab, with the notes tree (R-3.6.1, R-3.6.41). */
 export async function showNotes(app: AppDriver): Promise<void> {
   await app.click({ role: "tab", name: "Notes" });
+}
+
+/** Shows the sidebar's Tasks tab (R-3.6.1): opening a note switches the sidebar to Notes. */
+export async function showTasks(app: AppDriver): Promise<void> {
+  await app.click({ role: "tab", name: "Tasks" });
 }
 
 /** Opens a note from the notes tree in the sidebar (R-3.6.41) and puts the cursor at its end. */

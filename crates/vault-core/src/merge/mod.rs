@@ -81,7 +81,8 @@ pub enum WinnerRule {
 pub struct FieldResolution {
     /// The task: its `@id`, or its local title when it has none.
     pub task: String,
-    /// `status`, `indent`, or the token key (`due`, `p`).
+    /// `status` (the checkbox, R-3.4.5), `indent`, `@status` (the in-between status token, kept
+    /// apart from the checkbox's `status`, R-3.4.6), or another token's key (`due`, `p`).
     pub field: String,
     /// The side whose value was kept.
     pub winner: Side,

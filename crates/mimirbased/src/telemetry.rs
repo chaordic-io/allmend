@@ -311,6 +311,7 @@ pub fn job_span(name: &'static str) -> tracing::Span {
 pub struct GcMetrics {
     duration: Histogram<f64>,
     vaults: Counter<u64>,
+    purges: Counter<u64>,
 }
 
 /// The histogram of GC pass durations; its count is the number of passes.
@@ -319,6 +320,10 @@ pub const GC_PASS_DURATION: &str = "mimirbased.gc.pass.duration";
 /// The counter of vaults a GC pass handled, by `outcome`: `collected`, `leased` (another
 /// process held its lease), `failed` or `skipped` (the pass stopped before it).
 pub const GC_VAULTS: &str = "mimirbased.gc.vaults";
+
+/// The counter of deleted vaults a GC pass purged (R-3.8.12), by `outcome`: `purged` or
+/// `failed` (tried again by the next pass).
+pub const GC_PURGED_VAULTS: &str = "mimirbased.gc.purged_vaults";
 
 /// What became of the vaults in one GC pass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -331,6 +336,10 @@ pub struct GcPass {
     pub failed: u64,
     /// Not reached: the pass stopped first.
     pub skipped: u64,
+    /// Deleted vaults purged (R-3.8.12).
+    pub purged: u64,
+    /// Deleted vaults whose purge failed.
+    pub purge_failed: u64,
 }
 
 impl GcMetrics {
@@ -347,6 +356,10 @@ impl GcMetrics {
                 .u64_counter(GC_VAULTS)
                 .with_description("Vaults handled by GC passes, by outcome")
                 .build(),
+            purges: meter
+                .u64_counter(GC_PURGED_VAULTS)
+                .with_description("Deleted vaults purged by GC passes, by outcome")
+                .build(),
         }
     }
 
@@ -360,6 +373,9 @@ impl GcMetrics {
             ("skipped", pass.skipped),
         ] {
             self.vaults.add(n, &[KeyValue::new("outcome", outcome)]);
+        }
+        for (outcome, n) in [("purged", pass.purged), ("failed", pass.purge_failed)] {
+            self.purges.add(n, &[KeyValue::new("outcome", outcome)]);
         }
     }
 }

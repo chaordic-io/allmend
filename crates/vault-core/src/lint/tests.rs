@@ -74,9 +74,17 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
             "unused-attachment",
             // Added by R-3.1.36 (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
             "single-note-project",
-            "note-outside-project",
+            // `note-outside-project` went with the projects folder
+            // (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
             // Added by R-3.1.62 (docs/decisions/2026-11-27-task-times-are-stored-in-utc-and-shown-in-the-viewer-s-zone.md).
             "floating-time",
+            // Added by R-3.3.72 (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-full-guide-is-genera.md).
+            "agents-md-unmanaged",
+            // Added by R-3.1.65 and R-3.1.67 (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md,
+            // docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md).
+            "unknown-status",
+            "status-on-closed-task",
+            "invalid-project-status",
         ]
     );
     for c in Code::ALL {
@@ -87,8 +95,103 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
     assert_eq!(Code::NonCanonicalTask.severity(), Severity::Info);
     assert_eq!(Code::UnusedAttachment.severity(), Severity::Info);
     assert_eq!(Code::SingleNoteProject.severity(), Severity::Warning);
-    assert_eq!(Code::NoteOutsideProject.severity(), Severity::Info);
     assert_eq!(Code::FloatingTime.severity(), Severity::Info);
+    assert_eq!(Code::AgentsMdUnmanaged.severity(), Severity::Info);
+    assert_eq!(Code::UnknownStatus.severity(), Severity::Warning);
+    assert_eq!(Code::StatusOnClosedTask.severity(), Severity::Info);
+    assert_eq!(Code::InvalidProjectStatus.severity(), Severity::Warning);
+}
+
+#[test]
+fn r_3_1_65_and_r_3_1_67_statuses_are_linted() {
+    // R-3.1.65: an open task's status the vault does not define warns, one on a closed task is
+    // information; R-3.1.67: a project status none of the four warns.
+    let notes = notes(&[
+        (
+            "Inbox.md",
+            "- [ ] A @status(blocked)\n- [ ] B @status(Someday)\n- [x] C @status(Waiting)\n- [-] D @status(Nope)\n- [ ] E\n",
+        ),
+        (
+            "p/index.md",
+            "---\ntype: project\nstatus: shelved\n---\n# P\n",
+        ),
+        (
+            "q/index.md",
+            "---\ntype: project\nstatus: Archived\n---\n# Q\n",
+        ),
+    ]);
+    let set = NoteSet::new(&notes, VaultPath::new("Inbox.md").unwrap());
+    let d = lint(&set, &[]);
+    assert_eq!(
+        codes(&d),
+        [
+            ("Inbox.md", Some(2), "unknown-status"),
+            ("Inbox.md", Some(3), "status-on-closed-task"),
+            ("Inbox.md", Some(4), "status-on-closed-task"),
+            ("p/index.md", Some(3), "invalid-project-status"),
+        ]
+    );
+    // The vault's own statuses decide (R-3.1.65).
+    let own = lint_vault(
+        &set,
+        &[],
+        &VaultPath::new("attachments").unwrap(),
+        &["Someday".to_owned()],
+    );
+    assert_eq!(
+        codes(&own)
+            .into_iter()
+            .filter(|c| c.2 == "unknown-status")
+            .collect::<Vec<_>>(),
+        [("Inbox.md", Some(1), "unknown-status")]
+    );
+}
+
+#[test]
+fn r_3_1_67_a_project_status_that_is_no_string_warns() {
+    // R-3.1.67: any value other than the four counts as active and warns, a list or a number
+    // too; missing or empty does not.
+    let notes = notes(&[
+        (
+            "a/index.md",
+            "---\ntype: project\nstatus: [done]\n---\n# A\n",
+        ),
+        ("b/index.md", "---\ntype: project\nstatus: 1\n---\n# B\n"),
+        ("c/index.md", "---\ntype: project\nstatus:\n---\n# C\n"),
+        ("d/index.md", "---\ntype: project\nstatus: ''\n---\n# D\n"),
+    ]);
+    let set = NoteSet::new(&notes, VaultPath::new("Inbox.md").unwrap());
+    let d = lint(&set, &[]);
+    assert_eq!(
+        codes(&d),
+        [
+            ("a/index.md", Some(3), "invalid-project-status"),
+            ("b/index.md", Some(3), "invalid-project-status"),
+        ]
+    );
+    assert!(
+        d[0].message.contains("`status: [\"done\"]`"),
+        "{}",
+        d[0].message
+    );
+    assert!(d[1].message.contains("`status: 1`"), "{}", d[1].message);
+}
+
+#[test]
+fn r_3_1_65_unknown_status_in_a_vault_without_statuses_says_so() {
+    // R-3.1.65: `statuses = []` is allowed; the message names no empty list.
+    let notes = notes(&[("Inbox.md", "- [ ] A @status(Blocked)\n")]);
+    let set = NoteSet::new(&notes, VaultPath::new("Inbox.md").unwrap());
+    let d = lint_vault(&set, &[], &VaultPath::new("attachments").unwrap(), &[]);
+    let unknown: Vec<&Diagnostic> = d
+        .iter()
+        .filter(|x| x.code.as_str() == "unknown-status")
+        .collect();
+    assert_eq!(unknown.len(), 1);
+    assert_eq!(
+        unknown[0].message,
+        "the vault defines no statuses; `Blocked` is shown as written"
+    );
 }
 
 #[test]
@@ -117,7 +220,7 @@ fn r_3_1_59_unused_attachments_are_information_only() {
     .map(str::to_owned)
     .to_vec();
     let folder = VaultPath::new("attachments").unwrap();
-    let d = lint_vault(&set, &files, &folder);
+    let d = lint_vault(&set, &files, &folder, &crate::vault::default_statuses());
     assert_eq!(
         codes(&d),
         [
@@ -129,7 +232,12 @@ fn r_3_1_59_unused_attachments_are_information_only() {
     // `lint` alone does not look for them.
     assert_eq!(codes(&lint(&set, &files)), []);
     // Another folder.
-    let d = lint_vault(&set, &files, &VaultPath::new("elsewhere").unwrap());
+    let d = lint_vault(
+        &set,
+        &files,
+        &VaultPath::new("elsewhere").unwrap(),
+        &crate::vault::default_statuses(),
+    );
     assert_eq!(
         codes(&d),
         [("elsewhere/loose.png", None, "unused-attachment")]
@@ -141,7 +249,7 @@ fn r_3_1_55_task_and_token_problems() {
     // R-3.1.55
     let n = notes(&[(
         "a.md",
-        "- [ ] A @due(tomorrow) @every(sometimes) @p(9) @project(nope) @id(t-aaaa)\n- [ ] B @due(2026 and @p(1). `@due(x)` @x(y\n- [X] C @id(t-aaaa)\n- [ ] Canonical @due(2026-11-28) @id(t-bbbb)\n",
+        "- [ ] A @due(tomorrow) @every(sometimes) @p(9) @project(nope) @id(t-aaaa)\n- [ ] B @due(2026 and @p(high). `@due(x)` @x(y\n- [X] C @id(t-aaaa)\n- [ ] Canonical @due(2026-11-28) @id(t-bbbb)\n",
     )]);
     let set = NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap());
     let d = lint(&set, &[]);
@@ -164,7 +272,7 @@ fn r_3_1_55_task_and_token_problems() {
         .map(|x| x.message.as_str())
         .collect();
     assert_eq!(malformed.len(), 2);
-    assert!(malformed[0].contains("@due(2026") && malformed[1].contains("@p(1)."));
+    assert!(malformed[0].contains("@due(2026") && malformed[1].contains("@p(high)."));
     assert_eq!(&n[0].source()[d[0].span.unwrap().range()], "@due(tomorrow)");
     assert!(d.iter().all(|x| x.severity == x.code.severity()));
 }
@@ -204,9 +312,18 @@ fn r_3_1_55_links_recurrence_projects_and_callouts() {
             "b.md",
             "# B\n## Real\n- [x] Rec @every(day) @done(2026-11-20) @id(t-0001)\n- [x] Fed @every(day) @id(t-0002)\n- [ ] Next @prev(t-0002)\n- [x] Bad id @every(day) @id(x)\n> [!conflict] Remote version\n> [!Conflict]\n",
         ),
-        ("projects/p1/index.md", "---\nkey: dup\n---\n"),
-        ("projects/p2/index.md", "---\nkey: dup\n---\n"),
-        ("projects/p3/index.md", "---\nkey: a b\n---\n"),
+        (
+            "projects/p1/index.md",
+            "---\ntype: project\nkey: dup\n---\n",
+        ),
+        (
+            "projects/p2/index.md",
+            "---\ntype: project\nkey: dup\n---\n",
+        ),
+        (
+            "projects/p3/index.md",
+            "---\ntype: project\nkey: a b\n---\n",
+        ),
         ("bad.md", "---\na: [\n---\n"),
     ]);
     let set = NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap());
@@ -279,7 +396,7 @@ fn r_3_1_56_fix_writes_canonical_forms() {
     let n = notes(&[
         (
             "a.md",
-            "intro\n- [X] Rec @id(t-aaaa) @every(day) @zz(1)\n- [ ] Second @id(t-aaaa) @p(2)  copy\n- [ ] Fine @id(t-bbbb)\nend\n",
+            "intro\n- [X] Rec @id(t-aaaa) @every(day) @zz(1)\n- [ ] Second @id(t-aaaa) @p(medium)  copy\n- [ ] Fine @id(t-bbbb)\nend\n",
         ),
         ("b.md", "---\nid: n-1111\n---\n"),
         ("c.md", "---\nid: n-1111\n---\n- [ ] Bad @due(nope)\n"),
@@ -303,7 +420,7 @@ fn r_3_1_56_fix_writes_canonical_forms() {
     };
     assert_eq!(
         text("a.md"),
-        "intro\n- [ ] Rec @due(2026-11-26) @every(day) @prev(t-aaaa) @id(t-300000) @zz(1)\n- [x] Rec @every(day) @done(2026-11-25) @id(t-aaaa) @zz(1)\n- [ ] Second copy @p(2) @id(t-100000)\n- [ ] Fine @id(t-bbbb)\nend\n"
+        "intro\n- [ ] Rec @due(2026-11-26) @every(day) @prev(t-aaaa) @id(t-300000) @zz(1)\n- [x] Rec @every(day) @done(2026-11-25) @id(t-aaaa) @zz(1)\n- [ ] Second copy @p(medium) @id(t-100000)\n- [ ] Fine @id(t-bbbb)\nend\n"
     );
     assert_eq!(
         text("c.md"),
@@ -360,9 +477,9 @@ fn fix_line() -> impl proptest::strategy::Strategy<Value = String> {
         prop::option::of(prop::sample::select(vec!["@every(day)", "@every(nope)"])),
         prop::option::of(prop::sample::select(vec![
             "@done(2026-11-20)",
-            "@p(2)",
-            "`a @p(1)`",
-            "[[N @p(3)]]",
+            "@p(medium)",
+            "`a @p(high)`",
+            "[[N @p(low)]]",
             "@zz(1)",
         ])),
     )
@@ -470,10 +587,12 @@ fn r_3_2_28_lint_and_rename_scale_to_ten_thousand_notes() {
 }
 
 #[test]
-fn r_3_1_36_single_note_projects_and_notes_outside_projects_are_reported() {
-    // R-3.1.36, R-3.1.55, R-3.1.56 (proposal projects-tasks-notes-ux §Q1(a), §Q4(a)): a note
-    // with `type: project` that is not a folder's index.md is reported with where `--fix`
-    // moves it; a note directly in `projects/` gets a hint; a taken folder is left alone.
+fn r_3_1_36_single_note_projects_are_reported_with_their_move_beside_them() {
+    // R-3.1.36, R-3.1.55, R-3.1.56: a note with `type: project` that is not a folder's
+    // index.md is reported with where `--fix` moves it: `<Name>/index.md` in the folder it is in
+    // (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md;
+    // before it, into `projects/`, and a note directly in `projects/` was reported as
+    // `note-outside-project`, which is gone). A taken folder is left alone.
     let n = notes(&[
         (
             "projects/Website.md",
@@ -485,7 +604,7 @@ fn r_3_1_36_single_note_projects_and_notes_outside_projects_are_reported() {
             "---\ntype: project\nkey: home\n---\n# Home base\n",
         ),
         ("Ops.md", "---\ntype: project\n---\n# Ops\n"),
-        ("projects/ops/index.md", "# Ops folder\n"),
+        ("ops/index.md", "# Ops folder\n"),
         (
             "projects/real/index.md",
             "---\ntype: project\n---\n# Real\n",
@@ -498,12 +617,16 @@ fn r_3_1_36_single_note_projects_and_notes_outside_projects_are_reported() {
         [
             ("Ops.md", None, "single-note-project"),
             ("index.md", None, "single-note-project"),
-            ("projects/Loose.md", None, "note-outside-project"),
             ("projects/Website.md", None, "single-note-project"),
         ]
     );
     assert!(d[0].message.contains("can't be moved"), "{}", d[0].message);
-    assert!(d[3].message.contains("projects/Website/index.md"));
+    assert!(
+        d[1].message.contains("`Home base/index.md`"),
+        "{}",
+        d[1].message
+    );
+    assert!(d[2].message.contains("projects/Website/index.md"));
     let moves = project_moves(&set);
     let summary: Vec<_> = moves
         .iter()
@@ -512,7 +635,7 @@ fn r_3_1_36_single_note_projects_and_notes_outside_projects_are_reported() {
     assert_eq!(
         summary,
         [
-            ("index.md", "projects/Home base/index.md", None),
+            ("index.md", "Home base/index.md", None),
             (
                 "projects/Website.md",
                 "projects/Website/index.md",
@@ -542,11 +665,11 @@ fn r_3_1_56_moved_projects_with_one_title_keep_their_numbered_keys() {
         keys,
         [
             (
-                "projects/Site/index.md".to_owned(),
+                "a/Site/index.md".to_owned(),
                 Some("website-relaunch".to_owned())
             ),
             (
-                "projects/Notes/index.md".to_owned(),
+                "x/Notes/index.md".to_owned(),
                 Some("website-relaunch-2".to_owned())
             ),
         ]
@@ -555,19 +678,40 @@ fn r_3_1_56_moved_projects_with_one_title_keep_their_numbered_keys() {
 
 #[test]
 fn r_3_1_56_lint_promises_only_the_moves_the_fix_makes() {
-    // R-3.1.56: two notes that would move to the same folder; only the first is moved, so only
-    // the first is told it will be.
+    // R-3.1.56: two notes that would move to the same folder (letter case ignored); only the
+    // first is moved, so only the first is told it will be.
     let n = notes(&[
         ("a/Web.md", "---\ntype: project\n---\n# Web\n"),
-        ("b/Web.md", "---\ntype: project\n---\n# Web\n"),
+        ("a/web.md", "---\ntype: project\n---\n# Web\n"),
     ]);
     let set = NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap());
-    let d = lint(&set, &[]);
+    let d: Vec<_> = lint(&set, &[])
+        .into_iter()
+        .filter(|d| d.code == Code::SingleNoteProject)
+        .collect();
     assert_eq!(project_moves(&set).len(), 1);
-    assert!(
-        d[0].message.contains("projects/Web/index.md"),
-        "{}",
-        d[0].message
-    );
+    assert!(d[0].message.contains("a/Web/index.md"), "{}", d[0].message);
     assert!(d[1].message.contains("can't be moved"), "{}", d[1].message);
+}
+
+#[test]
+fn r_3_3_72_an_agents_md_without_the_managed_block_is_information() {
+    // R-3.3.72: only the root AGENTS.md, only without a complete block, information only.
+    let n = notes(&[
+        ("AGENTS.md", "# Our own rules\n"),
+        ("sub/AGENTS.md", "# Elsewhere\n"),
+    ]);
+    let d = lint(&NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap()), &[]);
+    assert_eq!(codes(&d), [("AGENTS.md", None, "agents-md-unmanaged")]);
+    assert_eq!(d[0].severity, Severity::Info);
+    assert!(d[0].message.contains("mimirbase help agents"));
+    let managed = notes(&[(
+        "AGENTS.md",
+        &format!("Preface\n{}", crate::vault::AGENTS_MD),
+    )]);
+    let d = lint(
+        &NoteSet::new(&managed, VaultPath::new("Inbox.md").unwrap()),
+        &[],
+    );
+    assert_eq!(codes(&d), Vec::<(&str, Option<u32>, &str)>::new());
 }
