@@ -227,7 +227,7 @@ impl Session {
 
     /// Adds a file ([`Session::add_attachment`]) and appends its link to `note` as a line of
     /// its own, under `heading` when given (R-3.1.57: a missing note or heading is created), as
-    /// `actor`: what the CLI's `mimirbase attach` and MCP's `add_attachment` do (R-3.3.49, R-3.3.68).
+    /// `actor`: what the CLI's `allmend attach` and MCP's `add_attachment` do (R-3.3.49, R-3.3.68).
     /// A note path that cannot be written is refused before the file is added.
     ///
     /// # Errors
@@ -274,11 +274,12 @@ impl Session {
     /// The bytes of a vault file that is not a note (R-3.10.11).
     ///
     /// # Errors
-    /// `invalid` for a note or a path under `.mimirbase/`; `notFound`; storage errors.
+    /// `invalid` for a note or a path under `.allmend/`; `notFound`; storage errors.
     pub fn read_file(&self, path: &VaultPath) -> Result<Vec<u8>, ApiError> {
         if !is_attachment(path) {
             return Err(ApiError::invalid(format!(
-                "`{path}` is a note or under `.mimirbase/`; only other files are read as bytes"
+                "`{path}` is a note or under `{}/`; only other files are read as bytes",
+                crate::paths::VAULT_DIR
             )));
         }
         self.vault
@@ -286,7 +287,7 @@ impl Session {
             .ok_or_else(|| ApiError::not_found(format!("no file `{path}`")))
     }
 
-    /// The files in the vault that are not notes (outside `.mimirbase/`), in path order, each with
+    /// The files in the vault that are not notes (outside `.allmend/`), in path order, each with
     /// its size and the notes linking to it (R-3.10.11); with `note`, only the files that note
     /// links to.
     ///
@@ -578,16 +579,16 @@ mod tests {
         );
         assert_eq!(s.read_file(&vp("Note.md")).unwrap_err().code, "invalid");
         assert_eq!(
-            s.read_file(&vp(".mimirbase/config.toml")).unwrap_err().code,
+            s.read_file(&vp(".allmend/config.toml")).unwrap_err().code,
             "invalid"
         );
-        assert!(fs.exists(&vp(".mimirbase/config.toml")).unwrap());
+        assert!(fs.exists(&vp(".allmend/config.toml")).unwrap());
     }
 
     #[test]
     fn r_3_10_11_lists_files_with_the_notes_linking_to_them() {
         // R-3.10.11, R-3.1.59: embeds, wiki links and markdown links, through the one resolver;
-        // a note wins over a file for the same target; `.mimirbase/` is left out.
+        // a note wins over a file for the same target; `.allmend/` is left out.
         let (mut s, fs) = session(&[]);
         fs.write_atomic(&vp("attachments/a.png"), b"aa").unwrap();
         fs.write_atomic(&vp("docs/b.pdf"), b"bbb").unwrap();
@@ -713,7 +714,7 @@ mod tests {
     #[test]
     fn r_3_10_11_sizes_come_from_the_storage_without_reading_files() {
         // R-3.10.11, R-3.10.10: listing sizes and the same-bytes check on an add ask the storage
-        // for sizes, so a storage without stamps (the web mirror, mimirbased's store) never copies
+        // for sizes, so a storage without stamps (the web mirror, allmend-server's store) never copies
         // every file to list them or to add one.
         let fs = Arc::new(crate::vault::TestFs::default());
         let mut s = session_on(fs.clone(), VaultConfig::new("Personal", "UTC"));

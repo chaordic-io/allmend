@@ -1492,7 +1492,7 @@ fn r_3_1_57_note_operations_write_only_notes() {
     for bad in [
         ".github/workflows/a.yml",
         "x.txt",
-        ".mimirbase/config.md",
+        ".allmend/config.md",
         "a/.git/x.md",
     ] {
         assert!(
@@ -1606,8 +1606,8 @@ fn r_3_1_59_renaming_an_attachment_rewrites_every_link_form() {
         Err(OpError::NotAnAttachment(p("x.md")))
     );
     assert_eq!(
-        rename_file_links(&set, &files, &p("a/scan.png"), &p(".mimirbase/x.png")),
-        Err(OpError::NotAnAttachment(p(".mimirbase/x.png")))
+        rename_file_links(&set, &files, &p("a/scan.png"), &p(".allmend/x.png")),
+        Err(OpError::NotAnAttachment(p(".allmend/x.png")))
     );
 }
 

@@ -1,0 +1,7 @@
+# allmend-server's user-facing text (the OAuth sign-in and consent pages). One file per locale, same keys;
+# `{name}` placeholders are filled in by the server and HTML-escaped. A locale without a file
+# falls back to en-US. Keys are checked by the tests in src/catalogue.rs.
+
+lang = "en-GB"
+# British English reads the same as en-US in these texts so far: only keys that differ go here.
+base = "en-US"

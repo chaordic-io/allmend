@@ -46,7 +46,7 @@ impl Lang {
         })
     }
 
-    /// Its name, as `mimirbase index status` shows it and the index folder is named.
+    /// Its name, as `allmend index status` shows it and the index folder is named.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Danish => "danish",

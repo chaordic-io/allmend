@@ -13,7 +13,7 @@
 // runs under no page policy, draws exactly what Mermaid drew.
 
 /** The data attribute an element's inline style waits in while the SVG text is parsed. */
-export const STYLE_REF = "data-mimirbase-style";
+export const STYLE_REF = "data-allmend-style";
 
 export interface StyleCapture {
   /** `svg` with the captured inline styles and <style> rules written back in. */

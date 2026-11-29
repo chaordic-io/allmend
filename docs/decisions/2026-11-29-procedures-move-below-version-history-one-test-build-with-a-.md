@@ -34,3 +34,12 @@ approvals and the gateway last.
   net of version history.
 - Two separate test builds (after the release and after version history): the release is itself a
   build the product owner tries; one held test build after version history covers both requests.
+
+## Changed later
+
+2026-11-29, later the same day: the rename to Allmend and agents in the app come first (decisions
+2026-11-29-the-product-is-renamed-to-allmend and -agents-in-the-app-ship-in-the-first-release-…);
+test builds are committed by the main session without holds (product owner); and the first release
+moves to after insights, once everything before app sync is built (product owner: "initial release
+comes once the work up to sync server is done … no point in releasing something before, when it is
+only days"). The push, the CLA and the release itself are deferred to the product owner.

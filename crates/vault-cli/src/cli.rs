@@ -6,9 +6,9 @@ use clap::{Parser, Subcommand};
 
 /// Markdown-native tasks and notes, from the command line.
 #[derive(Debug, Parser)]
-#[command(name = "mimirbase", version, about, disable_help_subcommand = true)]
+#[command(name = "allmend", version, about, disable_help_subcommand = true)]
 pub struct Args {
-    /// The vault folder. Default: the nearest folder at or above the current one with a `.mimirbase/`.
+    /// The vault folder. Default: the nearest folder at or above the current one with a `.allmend/`.
     #[arg(long, global = true)]
     pub vault: Option<PathBuf>,
     /// Print JSON instead of text.
@@ -22,7 +22,7 @@ pub struct Args {
 /// The commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Create a vault: `.mimirbase/config.toml`, `AGENTS.md`, the inbox and default views.
+    /// Create a vault: `.allmend/config.toml`, `AGENTS.md`, the inbox and default views.
     Init {
         /// The folder (default: the current one; created if missing).
         path: Option<PathBuf>,
@@ -33,7 +33,7 @@ pub enum Command {
         #[arg(long, default_value = "UTC")]
         timezone: String,
     },
-    /// Add a task from natural language: `mimirbase add "Call Bob tomorrow 3pm #work p1"`.
+    /// Add a task from natural language: `allmend add "Call Bob tomorrow 3pm #work p1"`.
     Add {
         /// The task, in words; `>Name` sends it to a note or project.
         #[arg(required = true, num_args = 1..)]
@@ -108,7 +108,7 @@ pub enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
-    /// The search index of this device (`.mimirbase/local/search/`).
+    /// The search index of this device (`.allmend/local/search/`).
     Index {
         /// What to do with the index.
         #[command(subcommand)]
@@ -165,7 +165,7 @@ pub enum Command {
         #[command(subcommand)]
         command: FolderCommand,
     },
-    /// The change history, oldest first; `mimirbase history compact` applies the retention rules.
+    /// The change history, oldest first; `allmend history compact` applies the retention rules.
     #[command(alias = "changes", args_conflicts_with_subcommands = true)]
     History {
         /// `compact`: apply the retention rules now.
@@ -193,7 +193,7 @@ pub enum Command {
     Login {
         /// The server, e.g. `https://sync.example.org`.
         server: String,
-        /// The account's email (or `MIMIRBASE_EMAIL`). The password comes from `MIMIRBASE_PASSWORD` or
+        /// The account's email (or `ALLMEND_EMAIL`). The password comes from `ALLMEND_PASSWORD` or
         /// stdin.
         #[arg(long)]
         email: Option<String>,
@@ -229,8 +229,8 @@ pub enum Command {
         command: TokenCommand,
     },
     // R-3.3.73.
-    /// Print help: `mimirbase help agents` prints the full guide for agents,
-    /// `mimirbase help <command>` a command's options.
+    /// Print help: `allmend help agents` prints the full guide for agents,
+    /// `allmend help <command>` a command's options.
     Help {
         /// `agents`, or a command (`project new`); none: the list of commands.
         topic: Vec<String>,
@@ -298,7 +298,7 @@ pub enum FolderCommand {
     },
 }
 
-/// `mimirbase index …`.
+/// `allmend index …`.
 #[derive(Debug, Subcommand)]
 pub enum IndexCommand {
     /// What the index holds: notes, tasks, size, language, last update.
@@ -350,7 +350,7 @@ pub enum ProjectCommand {
     },
 }
 
-/// `mimirbase claim` and `mimirbase release` (R-3.3.79).
+/// `allmend claim` and `allmend release` (R-3.3.79).
 #[derive(Debug, clap::Args)]
 pub struct ClaimArgs {
     /// The task id.
@@ -370,7 +370,7 @@ pub struct ClaimArgs {
     pub force: bool,
 }
 
-/// `mimirbase edit`'s arguments (R-3.3.57, R-3.3.78).
+/// `allmend edit`'s arguments (R-3.3.57, R-3.3.78).
 #[derive(Debug, clap::Args)]
 pub struct EditArgs {
     /// The task id.
@@ -419,7 +419,7 @@ mod tests {
 
     use super::*;
 
-    /// Every command a user types, as `mimirbase <name> [<sub>]`: a command with required
+    /// Every command a user types, as `allmend <name> [<sub>]`: a command with required
     /// subcommands by each of them, any other by its name.
     fn command_paths() -> BTreeSet<String> {
         let args = Args::command();
@@ -455,7 +455,7 @@ mod tests {
         }
         let mut args = Args::command();
         args.build();
-        check(&mut args, "mimirbase");
+        check(&mut args, "allmend");
     }
 
     #[test]
@@ -465,7 +465,7 @@ mod tests {
         let mut listed = BTreeSet::new();
         for row in vault_mcp::GUIDE_CLI
             .lines()
-            .filter_map(|l| l.strip_prefix("| `mimirbase "))
+            .filter_map(|l| l.strip_prefix("| `allmend "))
         {
             let mut cmd = &args;
             let mut path = Vec::new();
@@ -487,11 +487,11 @@ mod tests {
     #[test]
     fn r_3_3_78_the_guide_s_edit_row_names_every_option() {
         // Claims match the code (review findings vault-mcp#3, vault-core-vault-history#1):
-        // `mimirbase edit`'s row in the guide names each of its options, `--blocked-by` and
+        // `allmend edit`'s row in the guide names each of its options, `--blocked-by` and
         // `--unblock` (R-3.3.78) among them, and each is one `edit` takes.
         let row = vault_mcp::GUIDE_CLI
             .lines()
-            .find(|l| l.starts_with("| `mimirbase edit "))
+            .find(|l| l.starts_with("| `allmend edit "))
             .unwrap();
         let args = Args::command();
         let edit = args.find_subcommand("edit").unwrap();

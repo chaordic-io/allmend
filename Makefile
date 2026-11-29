@@ -17,15 +17,21 @@ JSCPD := app/node_modules/.bin/jscpd
 APP_DEPS := app/node_modules/.package-lock.json
 # Line coverage floors; raise them, never lower them to let a change through.
 COVERAGE_MIN := 90
-# The Tauri shell (crate vault-app, binary mimirbase-app): main/run, the native folder dialog and X11 hotkey registration need a real
+# The Tauri shell (crate vault-app, binary allmend-app): main/run, the native folder dialog and X11 hotkey registration need a real
 # display and are covered by the desktop end-to-end suite, not unit tests. Ratchet: 67% on 2026-11-25.
 COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: image smoke bundles portability check lint fmt-check clippy test coverage deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+.PHONY: name-check image smoke bundles portability check lint fmt-check clippy test coverage deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
 
-check: lint coverage portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
+check: name-check lint coverage portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
+
+# The product's earlier name appears nowhere outside history (allow-list in the script; decision
+# 2026-11-29-the-product-is-renamed-to-allmend). Its own test runs first.
+name-check:
+	sh scripts/name-check.test.sh
+	sh scripts/name-check.sh
 
 # The fixer's quick check: formatting and clippy with warnings as errors.
 lint: fmt-check clippy app-lint
@@ -112,18 +118,18 @@ app-e2e-web: $(APP_DEPS) wasm
 
 # --- Packaging and slow suites (not part of `check`; the main session runs them) -----------------
 
-MIMIRBASED_IMAGE ?= mimirbased:local
+ALLMEND_SERVER_IMAGE ?= allmend-server:local
 
-# The mimirbased container image (deploy/mimirbased/Dockerfile). The build context is only the files git
+# The allmend-server container image (deploy/allmend-server/Dockerfile). The build context is only the files git
 # knows about (tracked or not ignored), so target/ and node_modules/ never reach the builder.
 image:
 	git ls-files -z -co --exclude-standard | tar --null -T - --ignore-failed-read -cf - 2>/dev/null \
-	  | docker build -f deploy/mimirbased/Dockerfile -t $(MIMIRBASED_IMAGE) -
+	  | docker build -f deploy/allmend-server/Dockerfile -t $(ALLMEND_SERVER_IMAGE) -
 
 # The self-hosting smoke test: the image, deploy/compose.yml, and the critical path through the
 # HTTP API (deploy/smoke.sh). Leaves nothing running.
 smoke: image
-	deploy/smoke.sh $(MIMIRBASED_IMAGE)
+	deploy/smoke.sh $(ALLMEND_SERVER_IMAGE)
 
 # The desktop bundles for Linux (deb, rpm, AppImage), unsigned, into target/release/bundle/.
 # APPIMAGE_EXTRACT_AND_RUN lets linuxdeploy run without FUSE (containers, CI).

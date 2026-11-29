@@ -1,4 +1,4 @@
-//! Vault validation and canonical fixes, `mimirbase lint` (R-3.1.54 to R-3.1.56).
+//! Vault validation and canonical fixes, `allmend lint` (R-3.1.54 to R-3.1.56).
 //!
 //! [`lint`] reports problems as [`Diagnostic`]s with stable [`Code`]s and spans; [`fix`]
 //! returns the span edits that write canonical forms (01 "Validation").
@@ -80,8 +80,8 @@ pub enum Code {
     /// `floating-time`: a `@start`, `@due` or `@remind` time without a zone, shown as written
     /// in every zone (information only, R-3.1.62).
     FloatingTime,
-    /// `agents-md-unmanaged`: the root `AGENTS.md` has no `<!-- mimirbase:start -->` …
-    /// `<!-- mimirbase:end -->` block, so Mimirbase does not keep its guide current there
+    /// `agents-md-unmanaged`: the root `AGENTS.md` has no `<!-- allmend:start -->` …
+    /// `<!-- allmend:end -->` block, so Allmend does not keep its guide current there
     /// (information only, R-3.3.72).
     AgentsMdUnmanaged,
     /// `unknown-status`: an open task's `@status` names no status of the vault (R-3.1.65).
@@ -634,8 +634,8 @@ fn lint_inner(set: &NoteSet<'_>, files: &[String], statuses: &[String]) -> Vec<D
                 path,
                 None,
                 None,
-                "AGENTS.md has no `<!-- mimirbase:start -->` … `<!-- mimirbase:end -->` block, so \
-                 Mimirbase does not keep its guide up to date here; `mimirbase help agents` prints \
+                "AGENTS.md has no `<!-- allmend:start -->` … `<!-- allmend:end -->` block, so \
+                 Allmend does not keep its guide up to date here; `allmend help agents` prints \
                  the current guide"
                     .to_owned(),
             ));
@@ -815,7 +815,7 @@ pub fn project_moves(set: &NoteSet<'_>) -> Vec<ProjectMove> {
     out
 }
 
-/// The edits `mimirbase lint --fix` writes (R-3.1.56): duplicate ids repaired (R-3.1.30), missing
+/// The edits `allmend lint --fix` writes (R-3.1.56): duplicate ids repaired (R-3.1.30), missing
 /// next instances generated (R-3.1.51), and every task line rewritten in canonical form
 /// (R-3.1.26). Each task line is rewritten at most once, with all three applied; other lines are
 /// untouched. Problems that need a person (broken links, invalid values, conflicts, paths) are

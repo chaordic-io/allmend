@@ -166,7 +166,7 @@ fn init_writes_the_default_files_as_the_app() {
         }
     );
     for p in [
-        ".mimirbase/config.toml",
+        ".allmend/config.toml",
         "AGENTS.md",
         "Inbox.md",
         "views/Today.md",
@@ -175,7 +175,7 @@ fn init_writes_the_default_files_as_the_app() {
         assert!(fs.read(&vp(p)).unwrap().is_some(), "{p}");
     }
     assert!(
-        fs.read(&vp(".mimirbase/local/history/log.jsonl"))
+        fs.read(&vp(".allmend/local/history/log.jsonl"))
             .unwrap()
             .is_some()
     );

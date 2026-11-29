@@ -338,7 +338,7 @@ fn r_3_10_25_refusals_change_nothing() {
         ),
         (
             Op::RenameFile {
-                path: vp(".mimirbase/config.toml"),
+                path: vp(".allmend/config.toml"),
                 name: "x.toml".into(),
             },
             "invalid",
@@ -371,7 +371,7 @@ fn r_3_10_25_refusals_change_nothing() {
         (
             Op::MoveFile {
                 path: vp("Work/a.png"),
-                folder: ".mimirbase".into(),
+                folder: ".allmend".into(),
             },
             "invalid",
             None,
@@ -472,7 +472,7 @@ fn r_3_10_26_add_file_refuses_a_taken_name_notes_hidden_and_large_files() {
         ("Work", "x.Md", b"# x\n", "invalid", Some("file_name")),
         ("Work", ".env", b"S=1", "invalid", Some("file_name")),
         ("Work", "big.bin", &big, "invalid", Some("bytes")),
-        (".mimirbase", "x.png", b"x", "invalid", None),
+        (".allmend", "x.png", b"x", "invalid", None),
         ("a/.hidden", "x.png", b"x", "invalid", None),
     ];
     for (folder, name, bytes, code, field) in cases {
@@ -932,7 +932,7 @@ fn r_3_6_63_file_info_gives_one_files_size_and_the_notes_linking_to_it_by_title(
     let paths: Vec<VaultPath> = info.linked_from.iter().map(|n| n.path.clone()).collect();
     assert_eq!(listed.linked_from, paths);
     // A note, a missing file and a hidden one are not files the page shows.
-    for missing in ["Work/Plan.md", "Work/gone.png", ".mimirbase/config.toml"] {
+    for missing in ["Work/Plan.md", "Work/gone.png", ".allmend/config.toml"] {
         let e = s.file_info(&vp(missing)).unwrap_err();
         assert_eq!(e.code, "notFound", "{missing}: {}", e.message);
     }

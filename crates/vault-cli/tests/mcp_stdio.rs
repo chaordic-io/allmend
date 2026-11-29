@@ -1,4 +1,4 @@
-//! `mimirbase mcp` as a real child process, driven over stdio by an rmcp client through every tool,
+//! `allmend mcp` as a real child process, driven over stdio by an rmcp client through every tool,
 //! and a concurrency test with CLI processes, an MCP agent and direct file edits on one vault.
 //! Each test names the `docs/SPEC.md` 3.3 rules it pins.
 
@@ -18,7 +18,7 @@ use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_mimirbase");
+const BIN: &str = env!("CARGO_BIN_EXE_allmend");
 
 type Client = RunningService<RoleClient, ClientConfig>;
 
@@ -36,7 +36,7 @@ fn init(dir: &Path) {
 }
 
 /// Fails the test instead of hanging when the server stops answering (a regression test for
-/// the stdout lock `mimirbase mcp` once held, which deadlocked its first response).
+/// the stdout lock `allmend mcp` once held, which deadlocked its first response).
 async fn within<F: std::future::Future<Output = ()>>(f: F) {
     tokio::time::timeout(std::time::Duration::from_secs(120), f)
         .await
@@ -49,11 +49,11 @@ async fn connect(dir: &Path, extra: &[&str], name: &str) -> Client {
         .arg(dir)
         .arg("mcp")
         .args(extra)
-        .env("MIMIRBASE_LOG", "error");
+        .env("ALLMEND_LOG", "error");
     serve(cmd, name).await
 }
 
-/// An MCP client named `name` over `cmd`, a `mimirbase mcp` process.
+/// An MCP client named `name` over `cmd`, an `allmend mcp` process.
 async fn serve(cmd: Command, name: &str) -> Client {
     let transport = TokioChildProcess::new(cmd).unwrap();
     ClientConfig::new(
@@ -281,7 +281,7 @@ async fn concurrent() {
     assert_eq!(inbox.lines().count(), 1 + 2 * N);
 }
 
-/// `mimirbase mcp` on `dir` with `extra` arguments, no keyring and `home` as the user's
+/// `allmend mcp` on `dir` with `extra` arguments, no keyring and `home` as the user's
 /// config folder (so no login is found but the vault's own).
 async fn connect_in(dir: &Path, home: &Path, extra: &[&str]) -> Client {
     let mut cmd = Command::new(BIN);
@@ -289,8 +289,8 @@ async fn connect_in(dir: &Path, home: &Path, extra: &[&str]) -> Client {
         .arg(dir)
         .arg("mcp")
         .args(extra)
-        .env("MIMIRBASE_LOG", "error")
-        .env("MIMIRBASE_KEYRING", "off")
+        .env("ALLMEND_LOG", "error")
+        .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home);
     serve(cmd, "claimer").await
 }
@@ -320,7 +320,7 @@ async fn r_3_3_79_claims_over_stdio_are_the_run_s_instance_and_confirmed_by_the_
         let v = call(&client, "claim_task", json!({ "id": "t-bugs" })).await;
         assert_eq!(v["already"], true);
         client.cancel().await.unwrap();
-        let log = std::fs::read_to_string(dir.join(".mimirbase/local/history/log.jsonl")).unwrap();
+        let log = std::fs::read_to_string(dir.join(".allmend/local/history/log.jsonl")).unwrap();
         assert!(log.contains("\"instance\":\"one\""), "{log}");
         // A remote without a login: refused, the file as it was.
         let other = tempfile::tempdir().unwrap();
@@ -328,7 +328,7 @@ async fn r_3_3_79_claims_over_stdio_are_the_run_s_instance_and_confirmed_by_the_
         init(dir);
         std::fs::write(dir.join("Inbox.md"), tasks).unwrap();
         std::fs::write(
-            dir.join(".mimirbase/local/remote.json"),
+            dir.join(".allmend/local/remote.json"),
             json!({ "server": "http://127.0.0.1:9", "vault_id": "v-none" }).to_string(),
         )
         .unwrap();

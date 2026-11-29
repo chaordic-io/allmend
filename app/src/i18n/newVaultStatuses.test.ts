@@ -14,7 +14,7 @@ interface Opened {
   flush(): Promise<unknown>;
 }
 
-const CONFIG = ".mimirbase/config.toml";
+const CONFIG = ".allmend/config.toml";
 
 async function created(statuses: readonly string[] | undefined): Promise<{ summary: readonly string[]; config: string }> {
   const storage = new MemoryStorage();

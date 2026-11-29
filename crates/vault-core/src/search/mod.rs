@@ -1,5 +1,5 @@
 //! Ranked full-text search (R-3.2.29; docs/proposals/search-and-rag.md step 1): the app's search
-//! and quick open, MCP `search`, `mimirbase search`. Notes and tasks in a Tantivy index per device
+//! and quick open, MCP `search`, `allmend search`. Notes and tasks in a Tantivy index per device
 //! (`engine`, not in the web build), with words split, stemmed, matched and highlighted here so
 //! the index and the snippets agree. The session ([`crate::session::Session::search`]) applies the
 //! query-language filter and builds the hits.
@@ -32,7 +32,7 @@ pub(crate) struct Doc {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the web build keeps no index on disk
 pub(crate) enum Storage {
-    /// `.mimirbase/local/search/`.
+    /// `.allmend/local/search/`.
     Disk,
     /// In memory, for this session only.
     Memory,
@@ -112,7 +112,7 @@ impl<'a> NoteText<'a> {
     }
 }
 
-/// Whether a note is searched at all: never one under `.mimirbase/` (templates, settings).
+/// Whether a note is searched at all: never one under `.allmend/` (templates, settings).
 pub(crate) fn searchable(path: &VaultPath) -> bool {
     !crate::paths::is_vault_dir(path)
 }

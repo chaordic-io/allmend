@@ -254,7 +254,7 @@ fn r_3_1_59_unused_attachments_are_information_only() {
         "attachments/unused.png",
         "attachments/sub/old.zip",
         "elsewhere/loose.png",
-        ".mimirbase/config.toml",
+        ".allmend/config.toml",
     ]
     .map(str::to_owned)
     .to_vec();
@@ -743,7 +743,7 @@ fn r_3_3_72_an_agents_md_without_the_managed_block_is_information() {
     let d = lint(&NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap()), &[]);
     assert_eq!(codes(&d), [("AGENTS.md", None, "agents-md-unmanaged")]);
     assert_eq!(d[0].severity, Severity::Info);
-    assert!(d[0].message.contains("mimirbase help agents"));
+    assert!(d[0].message.contains("allmend help agents"));
     let managed = notes(&[(
         "AGENTS.md",
         &format!("Preface\n{}", crate::vault::AGENTS_MD),

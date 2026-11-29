@@ -622,7 +622,7 @@ fn r_3_4_26_runner_follows_events_and_local_edits() {
 #[test]
 fn e13_a_file_folder_clash_is_skipped_and_the_rest_still_syncs() {
     // E13, R-3.4.22, R-3.9.5: offline, A makes the file `proj` and B the file `proj/a.md`. A
-    // pushes first. The server refuses a file inside a path that is a file (R-3.9.5, as mimirbased
+    // pushes first. The server refuses a file inside a path that is a file (R-3.9.5, as allmend-server
     // does; this test expected both pushes to be accepted, which only an in-memory server
     // without R-3.9.5's checks did), so B reports both paths, the server's file it cannot hold
     // and its own it cannot push, leaves its own out of the push and keeps syncing the rest
@@ -712,17 +712,17 @@ fn e13_a_path_refused_for_a_change_since_the_pull_is_left_out_after_pulling_agai
 
 #[test]
 fn a_remote_path_in_local_under_another_case_is_skipped_and_never_written() {
-    // R-3.3.1: `.mimirbase/local/` is never synced, whatever the letter case a member pushes it in;
-    // on a case-insensitive filesystem `.mimirbase/Local/` is the same folder.
+    // R-3.3.1: `.allmend/local/` is never synced, whatever the letter case a member pushes it in;
+    // on a case-insensitive filesystem `.allmend/Local/` is the same folder.
     let (_server, a, b) = pair();
     let hash = wire::BlobHash::of(b"evil");
     b.transport.put_blob(&hash, b"evil").unwrap();
     let ops = vec![wire::Op::Put {
-        path: ".mimirbase/Local/sync/state.json".parse().unwrap(),
+        path: ".allmend/Local/sync/state.json".parse().unwrap(),
         hash,
         base_hash: None,
     }];
-    // R-3.9.5: mimirbased refuses this path; a server that does not is what the client guards
+    // R-3.9.5: allmend-server refuses this path; a server that does not is what the client guards
     // against, so the change goes around the check.
     assert!(matches!(
         b.transport.push_unchecked(&ops, "evil-1").unwrap(),
@@ -732,21 +732,21 @@ fn a_remote_path_in_local_under_another_case_is_skipped_and_never_written() {
     assert!(
         report
             .skipped
-            .contains(&".mimirbase/Local/sync/state.json".to_owned()),
+            .contains(&".allmend/Local/sync/state.json".to_owned()),
         "{report:?}"
     );
     assert_eq!(
-        a.fs.read(&p(".mimirbase/Local/sync/state.json")).unwrap(),
+        a.fs.read(&p(".allmend/Local/sync/state.json")).unwrap(),
         None
     );
     assert_ne!(
-        a.fs.read(&p(".mimirbase/local/sync/state.json")).unwrap(),
+        a.fs.read(&p(".allmend/local/sync/state.json")).unwrap(),
         Some(b"evil".to_vec())
     );
 }
 
 /// Pushes `ops` straight through `by`'s transport, as a member's own client could, with the
-/// blobs their puts need. The server skips R-3.9.5's path checks here (mimirbased refuses some of
+/// blobs their puts need. The server skips R-3.9.5's path checks here (allmend-server refuses some of
 /// these paths, an older or compromised server might not): the client must cope either way.
 fn push_raw(by: &Device, blobs: &[&[u8]], ops: &[wire::Op], id: &str) {
     for blob in blobs {
@@ -805,7 +805,7 @@ fn r_3_4_22_a_remote_rename_out_of_a_path_never_synced_moves_nothing() {
 #[test]
 fn r_3_4_22_a_remote_rename_into_a_path_never_synced_writes_nothing() {
     // R-3.4.22: a rename into a hidden folder must not plant content there; one into
-    // `.mimirbase/local/` must not fail the round.
+    // `.allmend/local/` must not fail the round.
     let (_server, a, b) = pair();
     let evil = wire::BlobHash::of(b"evil()");
     push_raw(
@@ -838,7 +838,7 @@ fn r_3_4_22_a_remote_rename_into_a_path_never_synced_writes_nothing() {
             },
             wire::Op::Rename {
                 from: "notes/y.md".parse().unwrap(),
-                to: ".mimirbase/local/y.md".parse().unwrap(),
+                to: ".allmend/local/y.md".parse().unwrap(),
                 base_hash: evil,
             },
         ],
@@ -855,7 +855,7 @@ fn r_3_4_22_a_remote_rename_into_a_path_never_synced_writes_nothing() {
         a.fs.read(&p(".obsidian/plugins/evil/main.js")).unwrap(),
         None
     );
-    assert_eq!(a.fs.read(&p(".mimirbase/local/y.md")).unwrap(), None);
+    assert_eq!(a.fs.read(&p(".allmend/local/y.md")).unwrap(), None);
     assert!(a.client.sync().is_ok(), "and every later round");
 }
 
@@ -1820,7 +1820,7 @@ fn r_3_3_72_a_round_keeps_the_role_the_server_last_reported() {
     assert!(
         files
             .iter()
-            .all(|(path, _)| !path.as_str().starts_with(".mimirbase/local"))
+            .all(|(path, _)| !path.as_str().starts_with(".allmend/local"))
     );
     let state = String::from_utf8(a.fs.read(&p(STATE_PATH)).unwrap().unwrap()).unwrap();
     assert!(state.contains("\"role\": \"editor\""), "{state}");

@@ -1,4 +1,4 @@
-//! End to end (E5): two client vaults on real folders sync through a real `mimirbased` (built from
+//! End to end (E5): two client vaults on real folders sync through a real `allmend-server` (built from
 //! this workspace, SQLite accounts) on a real S3 store (`SeaweedFS` in Docker), over the HTTP
 //! transport. Docker or Podman is required (`test-support`); this test never skips.
 
@@ -6,7 +6,7 @@ use std::fs;
 use std::sync::Arc;
 
 use serde_json::json;
-use test_support::{Method, Mimirbased, Seaweed, api};
+use test_support::{Method, Seaweed, Server, api};
 use vault_core::history::Actor;
 use vault_core::paths::VaultPath;
 use vault_core::sync::wire::{BlobHash, Op, VaultId};
@@ -25,13 +25,7 @@ struct Client {
     transport: Arc<HttpTransport>,
 }
 
-fn client(
-    server: &Mimirbased,
-    vault_id: &VaultId,
-    token: &str,
-    device: &str,
-    init: bool,
-) -> Client {
+fn client(server: &Server, vault_id: &VaultId, token: &str, device: &str, init: bool) -> Client {
     let dir = tempfile::tempdir().unwrap();
     let fs_impl: Arc<dyn Fs> = Arc::new(NativeFs::new(dir.path()));
     // A clone's config is the text `init` wrote, `statuses` included (R-3.1.65).
@@ -97,7 +91,7 @@ impl Client {
 
 /// An owner signed up on `server` with two devices logged in (the laptop's and the phone's
 /// tokens) and a vault "Shared" the laptop created.
-fn owner_with_vault(server: &Mimirbased) -> (String, String, VaultId) {
+fn owner_with_vault(server: &Server) -> (String, String, VaultId) {
     let url = &server.url;
     let (email, password) = ("owner@example.com", "correct horse battery");
     let (token_a, vault_id) = test_support::owner_with_vault(url, email, password, "Shared");
@@ -115,10 +109,10 @@ fn owner_with_vault(server: &Mimirbased) -> (String, String, VaultId) {
 
 #[test]
 #[allow(clippy::too_many_lines)] // one scenario against one server, checked step by step
-fn r_3_4_28_two_devices_sync_through_a_real_mimirbased() {
+fn r_3_4_28_two_devices_sync_through_a_real_allmend_server() {
     // R-3.4.21 to R-3.4.28
     let store = Seaweed::start(false);
-    let server = Mimirbased::start(&store, &format!("e2e-{}", std::process::id()));
+    let server = Server::start(&store, &format!("e2e-{}", std::process::id()));
     let url = &server.url;
     let (token_a, token_b, vault_id) = owner_with_vault(&server);
     let (token_a, token_b) = (token_a.as_str(), token_b.as_str());
@@ -282,7 +276,7 @@ fn r_3_4_28_two_devices_sync_through_a_real_mimirbased() {
     assert_eq!(
         server.error_lines(),
         Vec::<String>::new(),
-        "mimirbased logged errors"
+        "allmend-server logged errors"
     );
     drop(server);
     drop(store);
@@ -327,7 +321,7 @@ fn viewer_of(url: &str, vault_id: &VaultId, owner_token: &str) -> String {
 #[test]
 fn r_3_3_72_a_viewer_learns_its_role_and_leaves_the_guide_refresh_to_an_editor() {
     // R-3.3.72 (review question vault-core-vault-history#1): a sync learns the caller's role
-    // from mimirbased and keeps it in the local sync state; a viewer's device, opened again,
+    // from allmend-server and keeps it in the local sync state; a viewer's device, opened again,
     // leaves an older `AGENTS.md` block as it is (no history, no warning, nothing to push), and
     // the owner's device refreshes it as before.
     use vault_core::history::ChangeFilter;
@@ -335,8 +329,8 @@ fn r_3_3_72_a_viewer_learns_its_role_and_leaves_the_guide_refresh_to_an_editor()
     use vault_core::vault::{GUIDE_END, GUIDE_START};
     let store = Seaweed::start(false);
     // Open sign-up: the viewer is a second account on this server.
-    let storage = store.mimirbased_storage(&format!("e2e-role-{}", std::process::id()));
-    let server = Mimirbased::start_with(&|dir: &std::path::Path| {
+    let storage = store.server_storage(&format!("e2e-role-{}", std::process::id()));
+    let server = Server::start_with(&|dir: &std::path::Path| {
         format!(
             "[signup]\nmode = \"open\"\n{storage}[storage.accounts]\nkind = \"sqlite\"\npath = \"{}\"\n",
             dir.join("accounts.db").display()
@@ -349,7 +343,7 @@ fn r_3_3_72_a_viewer_learns_its_role_and_leaves_the_guide_refresh_to_an_editor()
     // The owner's vault has an older block, as an older app wrote it.
     let a = client(&server, &vault_id, &token_a, "laptop", true);
     let older = format!(
-        "Ours.\n\n{GUIDE_START}\n<!-- mimirbase:guide-version 0 -->\n# Old guide\n{GUIDE_END}\n"
+        "Ours.\n\n{GUIDE_START}\n<!-- allmend:guide-version 0 -->\n# Old guide\n{GUIDE_END}\n"
     );
     a.put("AGENTS.md", &older);
     a.sync.sync().unwrap();
@@ -405,7 +399,7 @@ fn r_3_3_72_a_viewer_learns_its_role_and_leaves_the_guide_refresh_to_an_editor()
     assert_eq!(
         server.error_lines(),
         Vec::<String>::new(),
-        "mimirbased logged errors"
+        "allmend-server logged errors"
     );
     drop(server);
     drop(store);
@@ -413,11 +407,11 @@ fn r_3_3_72_a_viewer_learns_its_role_and_leaves_the_guide_refresh_to_an_editor()
 
 #[test]
 fn r_3_4_21_an_agent_token_syncs_though_the_server_refuses_it_the_role() {
-    // R-3.4.21: mimirbased answers an agent token's role request with a refusal (the route takes
+    // R-3.4.21: allmend-server answers an agent token's role request with a refusal (the route takes
     // user and device tokens only); the round goes on and keeps the role last stored.
     use vault_core::sync::{MemberRole, SyncState};
     let store = Seaweed::start(false);
-    let server = Mimirbased::start(&store, &format!("e2e-agent-{}", std::process::id()));
+    let server = Server::start(&store, &format!("e2e-agent-{}", std::process::id()));
     let url = &server.url;
     let (token_a, _, vault_id) = owner_with_vault(&server);
     let a = client(&server, &vault_id, &token_a, "laptop", true);
@@ -454,7 +448,7 @@ fn r_3_4_21_an_agent_token_syncs_though_the_server_refuses_it_the_role() {
     assert_eq!(
         server.error_lines(),
         Vec::<String>::new(),
-        "mimirbased logged errors"
+        "allmend-server logged errors"
     );
     drop(server);
     drop(store);
@@ -463,11 +457,11 @@ fn r_3_4_21_an_agent_token_syncs_though_the_server_refuses_it_the_role() {
 #[test]
 fn r_3_10_10_a_20_mib_attachment_syncs_unchanged_and_a_larger_one_never_leaves() {
     // R-3.10.10, R-3.1.59 (proposal attachments §5, §Q7(a)): a 20 MiB file added on device A
-    // reaches device B byte for byte through a real mimirbased; one over 32 MiB is refused when it
+    // reaches device B byte for byte through a real allmend-server; one over 32 MiB is refused when it
     // is added, so nothing is uploaded.
     use vault_core::session::{MAX_ATTACHMENT_BYTES, Session};
     let store = Seaweed::start(false);
-    let server = Mimirbased::start(&store, &format!("e2e-att-{}", std::process::id()));
+    let server = Server::start(&store, &format!("e2e-att-{}", std::process::id()));
     let (token_a, token_b, vault_id) = owner_with_vault(&server);
     let a = client(&server, &vault_id, &token_a, "laptop", true);
     let b = client(&server, &vault_id, &token_b, "phone", false);

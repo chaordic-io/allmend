@@ -42,7 +42,7 @@ struct Header {
 const BUILD: &str = env!("CARGO_PKG_VERSION");
 
 impl Index {
-    /// The index as bytes for `.mimirbase/local/index.cache`.
+    /// The index as bytes for `.allmend/local/index.cache`.
     ///
     /// # Errors
     /// Only if serialisation fails, which the record types do not do.
@@ -58,7 +58,7 @@ impl Index {
     }
 
     /// An index from cache bytes, under the caller's current `config` (read from
-    /// `.mimirbase/config.toml` now, so a renamed vault or views folder is never answered from the
+    /// `.allmend/config.toml` now, so a renamed vault or views folder is never answered from the
     /// cache's old copy; the cached records do not depend on it). The version must match
     /// exactly, and every record must carry the hash of its own text and appear once; otherwise
     /// nothing is trusted.

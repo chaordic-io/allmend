@@ -1,0 +1,162 @@
+# Allmend
+
+**Where you and your agents get work done together, in files you own.**
+
+Allmend is a notebook and task list for you and your AI agents, kept as plain markdown files on your
+own computer. It's open source and runs on Linux, macOS and Windows.
+
+<!-- Screenshot of the desktop app goes here once one is in the repository. -->
+
+## What it is
+
+Allmend is the notebook and task list you'd want for yourself: fast capture, projects, a proper
+editor, and everything kept as plain markdown files on your own computer. Your AI agents work in it
+too, as colleagues rather than features. Hand one a task with the notes it needs. It claims the task,
+does the work, and asks you when a decision is yours. Every change shows who made it, you or an agent,
+and anything can be undone.
+
+- **Your files.** A vault is a folder of `.md` files. Open it in any editor, put it under git, back it
+  up however you like. The app's index and search are rebuilt from the files; nothing you see lives
+  only in a database.
+- **Notes and tasks in one place.** A task is a checkbox line in any note, with a due date, priority,
+  assignee or recurrence written as short tokens. Notes link to each other with `[[links]]`.
+- **Agents as colleagues.** Assign a task to `agent:claude`. The agent claims it, so no other agent
+  or instance takes it too, marks what it waits on, and hands you a decision as a task with options.
+  You tick your choice and complete the question; the agent reads your answer and carries on.
+- **Who did what.** The Changes feed lists every change by author (you, an agent, or an edit from
+  outside the app), and any change can be undone from there.
+- **Nothing is lost.** When two edits clash and can't be merged, both versions are kept.
+
+## What's in the first release
+
+- **Desktop app** for Linux (AppImage, deb, rpm). Windows (msi) and macOS (dmg) builds come from CI.
+  None of the builds are signed yet, and Linux gets the most testing.
+- **Notes:** a live-preview markdown editor with a formatting toolbar, tables, code blocks with
+  syntax highlighting, Mermaid diagrams, find and replace, attachments (inline images, PDF previews),
+  a notes tree with folders and files, and print or save as PDF.
+- **Tasks:** Inbox, Today, Upcoming (drag a task onto a day to reschedule it) and Projects; a checkbox
+  for done (or cancelled) plus your own in-between statuses (In progress, Blocked and Waiting to
+  start with), three priorities, subtasks, blockers,
+  recurring tasks, assignees; saved views written as query blocks in notes.
+- **Quick capture** with natural-language dates ("Call Bob tomorrow 3pm #work p1") from a global
+  hotkey in the app or `allmend add` in a terminal. Date phrases are read in English for now. On
+  Linux the global hotkey works under X11, not yet under Wayland.
+- **Ranked full-text search** across your vaults.
+- **History and undo:** every write records who made it; undo any change in the app or with
+  `allmend undo`.
+- **Twelve languages:** English (US and UK), German (Germany and Switzerland), French, Italian,
+  Spanish, Dutch, Swedish, Danish, Norwegian Bokmål and Finnish, with light and dark themes.
+- **The `allmend` CLI:** add, list, show, complete, edit, claim and release tasks; notes, projects,
+  folders and attachments; search, lint, history and undo; sync with a server.
+- **MCP for agents:** `allmend mcp` serves a vault over stdio to a local agent (Claude Code or any
+  other MCP client), with tools to query, create, update, claim, release and complete tasks,
+  and to read and edit notes. A read-only mode offers only the read tools.
+- **A self-hostable sync server, `allmend-server`:** accounts, device tokens, agent tokens per vault
+  (editor or viewer), the vault store on any S3-compatible storage, SQLite or Postgres for accounts,
+  and remote MCP over HTTP with OAuth 2.1, so an agent on another machine works on the same vault.
+  The CLI syncs with it (`allmend login`, `clone`, `sync`, `watch`); **the desktop app doesn't sync
+  yet** (see app sync below).
+- **A web build** of the app, running the same core in the browser as WebAssembly, on a folder you
+  pick (Chromium-based browsers) or in the browser's own storage. It doesn't sync with the server yet.
+
+## Where it's going
+
+Planned, in roughly this order. None of it is in the first release.
+
+1. **LikeC4 diagrams** in notes, next to Mermaid.
+2. **Version history** per note: browse, compare and restore versions, recover deleted notes, and
+   undo everything one agent did since a given time.
+3. **Procedures:** checklists with decision points and branches, run as task trees that people and
+   agents work through together.
+4. **Insights:** a link graph, note health (orphans, broken links) and stats on tasks, projects,
+   people and agents.
+5. **App sync:** the desktop and web apps sign in to a sync server and keep vaults in sync.
+6. **Notifications:** reminders, due and overdue tasks, and work assigned to you or waiting on you,
+   on desktop, web and mobile.
+7. **Mobile:** iOS and Android apps with quick capture and widgets.
+8. **Sharing:** vaults shared with a team, with members and roles. The one-liner then becomes:
+   *where you, your team and your agents get work done together, in files you own.* A hosted
+   service run by us, next to self-hosting, comes with it.
+9. **Approvals:** when an agent needs to act on the outside world (deploy, send, pay), it asks, you
+   approve, and the action is carried out with credentials the agent never sees. The gateway that
+   does this will be a separate product.
+
+Under consideration: a calendar view and calendar sync, a web clipper, live co-editing and
+end-to-end encrypted vaults.
+
+## For developers
+
+### Architecture
+
+- **`crates/vault-core`** (Rust) is the one implementation of the vault format: parsing and lossless
+  writing, the index, queries, the three-way merge, the sync client and history. Pure logic, with IO
+  behind traits. Nothing else parses vault markdown.
+- **`crates/vault-cli`** is the `allmend` CLI; **`crates/vault-mcp`** the MCP server it runs.
+- **`crates/allmend-server`** is the sync server (axum), with remote MCP and OAuth.
+- **`app/`** is the UI (React and TypeScript) with **`app/src-tauri/`**, the Tauri 2 desktop shell.
+  **`crates/vault-wasm`** builds the core as WebAssembly for the web build.
+
+The specification is [`docs/SPEC.md`](docs/SPEC.md), with the detailed design in
+[`docs/spec/`](docs/spec/). Every decision, with the alternatives turned down, is a file in
+[`docs/decisions/`](docs/decisions/); new features start as proposals in
+[`docs/proposals/`](docs/proposals/).
+
+### Build from source
+
+Every tool version is pinned in `mise.toml`. On Linux the desktop shell also needs the WebKitGTK
+development packages that Tauri 2 requires, and the tests need Docker or Podman (they run the server
+against a real S3-compatible store in a container).
+
+```sh
+mise install          # Rust, Node and the gate's tools, at the pinned versions
+make check            # the full gate: fmt, clippy, coverage floors, cargo-deny, the app's checks
+make test             # the Rust tests without coverage
+make app-e2e-desktop  # end-to-end journeys against the desktop app
+make app-e2e-web      # end-to-end journeys against the web build (Chromium, WebKit)
+make bundles          # Linux desktop bundles (deb, rpm, AppImage), unsigned
+make image smoke      # the server's container image and its self-hosting smoke test
+```
+
+### How agents use a vault
+
+- **`AGENTS.md`:** `allmend init` writes one into the vault. Allmend keeps only the block between its
+  markers up to date; whatever you write outside it is yours. `allmend help agents` prints the full
+  guide, which is also the MCP resource `allmend://guide`.
+- **MCP:** `allmend mcp --vault <path>` locally, or `/mcp` on your server for remote agents.
+- **CLI or plain files:** agents can run `allmend` commands, or edit the markdown directly and check
+  it with `allmend lint`. `allmend watch --as agent:<name>` attributes outside edits to that agent.
+
+### The format in brief
+
+A vault is a folder of markdown notes, plus `.allmend/` for its config and local data. A task is a
+list item with a checkbox and optional `@key(value)` tokens:
+
+```markdown
+- [ ] Draft copy for [[Landing page]] #writing @status(In progress) @due(2026-11-28) @p(high) @id(t-8f2k)
+- [ ] Book venue @assign(agent:claude) @blocked-by(t-8f2k) @id(t-c3d4)
+```
+
+`[x]` is done and `[-]` cancelled. Unknown tokens are kept and can be queried, and a change rewrites
+only the lines it changes. The full format is in
+[`docs/spec/01-vault-format.md`](docs/spec/01-vault-format.md).
+
+## Self-hosting
+
+[`deploy/README.md`](deploy/README.md) runs `allmend-server` with Docker Compose, next to SeaweedFS
+as the S3-compatible store, and covers TLS, configuration, backups and checks.
+
+## Contributing
+
+Contributions are welcome. Each one needs a contributor licence agreement (CLA), so the project can
+keep offering the code under other licences as well. Work follows the discipline workflow: read the
+relevant part of the spec first, write tests with the change, keep `make check` green, and record
+decisions in `docs/decisions/`. `CLAUDE.md` holds the binding rules for people and agents alike.
+
+## Licence
+
+The desktop and web client, the CLI, `vault-core` and the other crates in this repository, and the
+sync server `allmend-server` are licensed under the GNU Affero General Public License, version 3
+or (at your option) any later version (AGPL-3.0-or-later). The licence text (`LICENSE`) and the
+licence metadata in the crates are pending: they land with the publishing pass, and until then the
+crates still declare a proprietary licence. The planned approvals gateway is a separate, proprietary
+product and is not part of this repository.

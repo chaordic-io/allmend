@@ -37,7 +37,7 @@
   "error.io": "Die Datei konnte nicht gelesen oder gespeichert werden.",
   "error.internal": "Da ist etwas schiefgelaufen.",
   "error.danglingLink": "„{note}“ verlinkt auf „{link}“, das es in diesem Vault nicht gibt – mit dieser Änderung würde der Link auf diese Datei zeigen. Pass zuerst den Link an oder wähl einen anderen Namen oder Ordner.",
-  "error.duplicateBlockerId": "Eine andere Aufgabe hat ebenfalls die ID {id}, deshalb würde statt der gewählten Aufgabe jene eingetragen. Führ „mimirbase lint --fix“ aus, damit jede Aufgabe ihre eigene ID bekommt, und füg die blockierende Aufgabe dann noch einmal hinzu.",
+  "error.duplicateBlockerId": "Eine andere Aufgabe hat ebenfalls die ID {id}, deshalb würde statt der gewählten Aufgabe jene eingetragen. Führ „allmend lint --fix“ aus, damit jede Aufgabe ihre eigene ID bekommt, und füg die blockierende Aufgabe dann noch einmal hinzu.",
   "error.claimHeld": "{count, plural, one {{names} hat diese Aufgabe schon übernommen.} other {{names} haben diese Aufgabe schon übernommen.}}",
   "error.claimHeldSomeone": "Jemand hat diese Aufgabe schon übernommen.",
   "error.claimDone": "Diese Aufgabe ist schon erledigt, da gibt es nichts mehr zu übernehmen.",

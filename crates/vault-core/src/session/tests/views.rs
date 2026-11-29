@@ -18,7 +18,7 @@ fn text(s: &Session, path: &str) -> String {
 
 #[test]
 fn r_3_10_23_create_view_writes_the_heading_and_a_query_block() {
-    // R-3.10.23: `<views folder>/<name>.md` laid out as `mimirbase init` writes its views
+    // R-3.10.23: `<views folder>/<name>.md` laid out as `allmend init` writes its views
     // (templates.rs TODAY_MD): `# <name>` as typed, a blank line, the query block, a newline.
     let (mut s, _) = session(&[]);
     let before = s.list_views().len();

@@ -37,7 +37,7 @@
   "error.io": "Tiedostoa ei voitu lukea tai tallentaa.",
   "error.internal": "Jokin meni pieleen.",
   "error.danglingLink": "Muistiinpanossa ”{note}” on linkki kohteeseen ”{link}”, jota ei ole tässä vaultissa. Tämä muutos saisi linkin osoittamaan tähän tiedostoon. Muuta ensin linkkiä tai valitse toinen nimi tai kansio.",
-  "error.duplicateBlockerId": "Myös toisella tehtävällä on tunnus {id}, joten esteeksi tulisi se eikä valitsemasi tehtävä. Suorita ”mimirbase lint --fix”, niin jokainen tehtävä saa oman tunnuksen, ja lisää este sitten uudelleen.",
+  "error.duplicateBlockerId": "Myös toisella tehtävällä on tunnus {id}, joten esteeksi tulisi se eikä valitsemasi tehtävä. Suorita ”allmend lint --fix”, niin jokainen tehtävä saa oman tunnuksen, ja lisää este sitten uudelleen.",
   "error.claimHeld": "{count, plural, one {{names} on jo ottanut tämän tehtävän työn alle.} other {{names} ovat jo ottaneet tämän tehtävän työn alle.}}",
   "error.claimHeldSomeone": "Joku on jo ottanut tämän tehtävän työn alle.",
   "error.claimDone": "Tehtävä on jo tehty, joten sitä ei voi ottaa työn alle.",

@@ -111,7 +111,7 @@ const HOLD_CHIPS = "return Array.from(document.querySelectorAll('.chip--held .ch
 test("R-3.6.70: a task an agent claimed shows who took it, and Release claim frees it", async ({ launch }) => {
   const { app, vault } = await launch();
   await app.click({ role: "link", name: "Inbox" });
-  // The claim as `mimirbase claim <id> --as agent:claude` writes it (R-3.10.30), written into
+  // The claim as `allmend claim <id> --as agent:claude` writes it (R-3.10.30), written into
   // the note from outside: no journey runs the CLI yet.
   await vault.write("Inbox.md", `${await vault.read("Inbox.md")}- [ ] Write the release notes @status(In progress) @assign(agent:claude) @id(t-relnotes)\n`);
   await app.waitForText("Write the release notes", 15_000);

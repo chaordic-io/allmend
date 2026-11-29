@@ -552,18 +552,18 @@ fn r_3_2_29_the_index_follows_every_change() {
 }
 
 #[test]
-fn r_3_2_29_notes_under_mimirbase_are_never_found() {
+fn r_3_2_29_notes_under_allmend_are_never_found() {
     let mut s = session(&[]);
     s.vault()
         .fs()
         .write_atomic(
-            &vp(".mimirbase/templates/Meeting.md"),
+            &vp(".allmend/templates/Meeting.md"),
             b"# Meeting template\n",
         )
         .unwrap();
-    s.file_changed(&[vp(".mimirbase/templates/Meeting.md")])
+    s.file_changed(&[vp(".allmend/templates/Meeting.md")])
         .unwrap();
-    assert!(s.note(&vp(".mimirbase/templates/Meeting.md")).is_some());
+    assert!(s.note(&vp(".allmend/templates/Meeting.md")).is_some());
     assert_eq!(hits(&s, "meeting", "en-US"), Vec::<String>::new());
     assert_eq!(hits(&s, "is:open", "en-US"), Vec::<String>::new());
     let _ = &mut s;
@@ -577,16 +577,12 @@ fn r_3_3_76_index_status_and_rebuild() {
     let status = s.search_index_status(Some("en-US")).unwrap();
     assert_eq!(status.storage, "disk");
     assert_eq!(status.language, "english");
-    // `mimirbase init` writes the Inbox and three views; a.md has two tasks.
+    // `allmend init` writes the Inbox and three views; a.md has two tasks.
     assert_eq!(status.notes, s.notes().count());
     assert_eq!(status.tasks, 2);
     assert!(status.bytes > 0);
     assert!(status.updated.is_some());
-    assert!(
-        dir.path()
-            .join(".mimirbase/local/search/v1-english")
-            .is_dir()
-    );
+    assert!(dir.path().join(".allmend/local/search/v1-english").is_dir());
     let rebuilt = s.rebuild_search_index(Some("en-US")).unwrap();
     assert_eq!((rebuilt.notes, rebuilt.tasks), (status.notes, 2));
     assert_eq!(hits(&s, "two", "en-US"), ["a.md#two", "a.md"]);
@@ -595,7 +591,7 @@ fn r_3_3_76_index_status_and_rebuild() {
 #[cfg(unix)]
 #[test]
 fn r_3_2_29_a_linked_search_folder_keeps_the_index_in_memory() {
-    // R-3.2.29: the index is written, reset and cleaned up only inside `.mimirbase/local/`; a
+    // R-3.2.29: the index is written, reset and cleaned up only inside `.allmend/local/`; a
     // symbolic link at `search/` or at the index's own folder is never written or deleted
     // through.
     for linked in ["search", "search/v1-english"] {
@@ -604,7 +600,7 @@ fn r_3_2_29_a_linked_search_folder_keeps_the_index_in_memory() {
         std::fs::create_dir_all(outside.path().join("v1-english/keep")).unwrap();
         std::fs::create_dir_all(outside.path().join("v0-english/keep")).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let link = dir.path().join(".mimirbase/local").join(linked);
+        let link = dir.path().join(".allmend/local").join(linked);
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(outside.path(), &link).unwrap();
         let s = on(
@@ -663,7 +659,7 @@ fn r_3_3_76_rebuild_in_a_fresh_session_throws_the_disk_index_away() {
             .unwrap();
         engine.commit(NOW).unwrap();
     }
-    // `mimirbase index rebuild` opens a fresh session for the command.
+    // `allmend index rebuild` opens a fresh session for the command.
     let s = Session::open("v1", Arc::new(NativeFs::new(dir.path())), env()).unwrap();
     assert_eq!(
         hits(&s, "zebra", "en-US"),
@@ -759,7 +755,7 @@ fn r_3_3_76_a_current_disk_index_reports_its_last_update_in_a_new_session() {
 #[test]
 fn r_3_2_29_an_unusable_index_is_rebuilt_and_old_versions_removed() {
     let dir = tempfile::tempdir().unwrap();
-    let search = dir.path().join(".mimirbase/local/search");
+    let search = dir.path().join(".allmend/local/search");
     std::fs::create_dir_all(search.join("v1-english")).unwrap();
     std::fs::write(search.join("v1-english/meta.json"), "not json").unwrap();
     std::fs::create_dir_all(search.join("v0-english")).unwrap();
@@ -912,7 +908,7 @@ enum Edit {
     Remove(usize),
 }
 
-const NOTE_PATHS: &[&str] = &["a.md", "b/c.md", "b/d.md", ".mimirbase/templates/t.md"];
+const NOTE_PATHS: &[&str] = &["a.md", "b/c.md", "b/d.md", ".allmend/templates/t.md"];
 const TEXTS: &[&str] = &[
     "# Apples\n\nplanning the harvest\n",
     "# Pears\n\n- [ ] pick apples #fruit\n- [x] planned\n",
@@ -969,7 +965,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
     /// R-3.2.29: after any sequence of edits the index answers as one built fresh from the same
-    /// files, and never with a note under `.mimirbase/`.
+    /// files, and never with a note under `.allmend/`.
     #[test]
     fn the_index_after_any_edits_equals_a_fresh_one(edits in edits()) {
         let mut s = session(&[]);
@@ -987,7 +983,7 @@ proptest! {
                 }
             }
             for answer in answers(&s) {
-                prop_assert!(answer.iter().all(|(p, ..)| !p.starts_with(".mimirbase/")));
+                prop_assert!(answer.iter().all(|(p, ..)| !p.starts_with(".allmend/")));
             }
         }
         let incremental = answers(&s);

@@ -53,7 +53,7 @@ export interface LaunchOptions {
 }
 
 const tauriDriverBinary = process.env["TAURI_DRIVER"] ?? join(appRoot, "..", "target", "tools", "bin", "tauri-driver");
-const appBinary = process.env["E2E_APP"] ?? join(process.env["CARGO_TARGET_DIR"] ?? join(appRoot, "..", "target"), "debug", "mimirbase-app");
+const appBinary = process.env["E2E_APP"] ?? join(process.env["CARGO_TARGET_DIR"] ?? join(appRoot, "..", "target"), "debug", "allmend-app");
 
 const fixtureDir = join(here, "vault");
 

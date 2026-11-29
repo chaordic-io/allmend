@@ -1,4 +1,4 @@
-//! The full agent guide (R-3.3.73): what `mimirbase help agents` prints and the MCP resource
+//! The full agent guide (R-3.3.73): what `allmend help agents` prints and the MCP resource
 //! [`GUIDE_URI`] returns. It starts with the managed block of `AGENTS.md`
 //! ([`vault_core::vault::GUIDE_BODY`]), so the two never drift, then adds the reference, the
 //! command line, the MCP tools (from [`TOOLS`], so the list is the server's own) and the dos and
@@ -12,50 +12,50 @@ use crate::server::PROMPTS;
 use crate::service::TOOLS;
 
 /// The MCP resource that holds the full guide (R-3.3.74).
-pub const GUIDE_URI: &str = "mimirbase://guide";
+pub const GUIDE_URI: &str = "allmend://guide";
 
 /// The full guide's command-line section (R-3.3.73). A test in `vault-cli` pins it to the
-/// commands `mimirbase` has: every command is here, and nothing else is.
+/// commands `allmend` has: every command is here, and nothing else is.
 pub const GUIDE_CLI: &str = r#"## Command line
 
-Run `mimirbase <command> --help` for a command's options. Every command works on the vault at
-`--vault <path>`, else the nearest folder at or above the current one with a `.mimirbase/`
+Run `allmend <command> --help` for a command's options. Every command works on the vault at
+`--vault <path>`, else the nearest folder at or above the current one with a `.allmend/`
 folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli` (claims
 with `--as agent:<name>` as that agent).
 
 | Command | What it does |
 |---------|--------------|
-| `mimirbase init [path]` | create a vault: its config, `AGENTS.md`, the inbox and default views |
-| `mimirbase add <words…>` | add a task from natural language: `mimirbase add "Call Bob tomorrow 3pm #work p1"` |
-| `mimirbase ls [query]` | list tasks matching a query (default `is:open`) |
-| `mimirbase show <id>` | show one task |
-| `mimirbase done <id>` | complete a task; a recurring one gets its next instance |
-| `mimirbase edit <id>` | change a task: `--title`, `--due`, `--start`, `--p high\|medium\|low`, `--status <name>`, `--project`, `--set key=value`, `--unset key`, `--blocked-by <id>`, `--unblock <id>` (each repeatable) |
-| `mimirbase claim <id> [--as <who>] [--instance <name>] [--force]` | claim a task: set the vault's claim status and assign it, only if nobody else holds it (exit 7 with who holds it); with a sync server, only once the server has committed it (offline: exit 6) |
-| `mimirbase release <id> [--as <who>] [--instance <name>]` | release a claim: remove the claim status and the assignee the claim added; an agent releases only its own |
-| `mimirbase next --for <who> [--claim] [--instance <name>]` | the next task for an assignee (the first claimable open one by priority, then due date); `--claim` claims it |
-| `mimirbase search <words…> [--kind notes\|tasks\|all] [--limit N]` | ranked full-text search over notes and tasks, best first, with snippets; `"phrases"`, and query terms (`#tag`, `due:`, `is:`) filter |
-| `mimirbase index status` | the device's search index: notes, tasks, size, language, last update |
-| `mimirbase index rebuild` | rebuild the search index from the notes |
-| `mimirbase lint [--fix]` | check the vault; `--fix` writes the canonical forms |
-| `mimirbase attach <file> --note <note>` | copy a file into the attachments folder and link it from the note |
-| `mimirbase attachments [--note <note>]` | the files that are not notes, with the notes linking to them |
-| `mimirbase note new <title>` | create a note |
-| `mimirbase folder new <path>` | create an empty folder |
-| `mimirbase project new <name> [--in <folder>]` | create a project folder with its `index.md` (default: at the vault's root) |
-| `mimirbase project mark <folder>` | make a folder a project: `type: project` in its `index.md`, created when missing |
-| `mimirbase project unmark <folder>` | make a project folder a plain folder again; its `index.md` stays |
-| `mimirbase project status <project> <status> [--complete-open]` | set a project's `status:` (`active`, `paused`, `done`, `archived`); done and archived projects' open tasks leave the task lists |
-| `mimirbase history` | the change history: who changed which file, when |
-| `mimirbase undo <change>` | undo one change from the history |
-| `mimirbase mcp [--instance <name>]` | serve the vault to an agent over MCP on stdin and stdout |
-| `mimirbase login <server>` | log in to a sync server |
-| `mimirbase clone <server>/<vault-id>` | make a local folder that syncs with a vault on a server |
-| `mimirbase remote add <server>/<vault-id>` | attach this vault to a vault on a server |
-| `mimirbase sync` | sync once: pull, then push |
-| `mimirbase watch [--as <actor>]` | watch the folder for outside edits and keep syncing |
-| `mimirbase token create --name <name>` | create an agent token on the vault's server |
-| `mimirbase help agents` | print this guide |
+| `allmend init [path]` | create a vault: its config, `AGENTS.md`, the inbox and default views |
+| `allmend add <words…>` | add a task from natural language: `allmend add "Call Bob tomorrow 3pm #work p1"` |
+| `allmend ls [query]` | list tasks matching a query (default `is:open`) |
+| `allmend show <id>` | show one task |
+| `allmend done <id>` | complete a task; a recurring one gets its next instance |
+| `allmend edit <id>` | change a task: `--title`, `--due`, `--start`, `--p high\|medium\|low`, `--status <name>`, `--project`, `--set key=value`, `--unset key`, `--blocked-by <id>`, `--unblock <id>` (each repeatable) |
+| `allmend claim <id> [--as <who>] [--instance <name>] [--force]` | claim a task: set the vault's claim status and assign it, only if nobody else holds it (exit 7 with who holds it); with a sync server, only once the server has committed it (offline: exit 6) |
+| `allmend release <id> [--as <who>] [--instance <name>]` | release a claim: remove the claim status and the assignee the claim added; an agent releases only its own |
+| `allmend next --for <who> [--claim] [--instance <name>]` | the next task for an assignee (the first claimable open one by priority, then due date); `--claim` claims it |
+| `allmend search <words…> [--kind notes\|tasks\|all] [--limit N]` | ranked full-text search over notes and tasks, best first, with snippets; `"phrases"`, and query terms (`#tag`, `due:`, `is:`) filter |
+| `allmend index status` | the device's search index: notes, tasks, size, language, last update |
+| `allmend index rebuild` | rebuild the search index from the notes |
+| `allmend lint [--fix]` | check the vault; `--fix` writes the canonical forms |
+| `allmend attach <file> --note <note>` | copy a file into the attachments folder and link it from the note |
+| `allmend attachments [--note <note>]` | the files that are not notes, with the notes linking to them |
+| `allmend note new <title>` | create a note |
+| `allmend folder new <path>` | create an empty folder |
+| `allmend project new <name> [--in <folder>]` | create a project folder with its `index.md` (default: at the vault's root) |
+| `allmend project mark <folder>` | make a folder a project: `type: project` in its `index.md`, created when missing |
+| `allmend project unmark <folder>` | make a project folder a plain folder again; its `index.md` stays |
+| `allmend project status <project> <status> [--complete-open]` | set a project's `status:` (`active`, `paused`, `done`, `archived`); done and archived projects' open tasks leave the task lists |
+| `allmend history` | the change history: who changed which file, when |
+| `allmend undo <change>` | undo one change from the history |
+| `allmend mcp [--instance <name>]` | serve the vault to an agent over MCP on stdin and stdout |
+| `allmend login <server>` | log in to a sync server |
+| `allmend clone <server>/<vault-id>` | make a local folder that syncs with a vault on a server |
+| `allmend remote add <server>/<vault-id>` | attach this vault to a vault on a server |
+| `allmend sync` | sync once: pull, then push |
+| `allmend watch [--as <actor>]` | watch the folder for outside edits and keep syncing |
+| `allmend token create --name <name>` | create an agent token on the vault's server |
+| `allmend help agents` | print this guide |
 "#;
 
 /// The full guide (R-3.3.73).
@@ -67,7 +67,7 @@ pub fn full_guide() -> String {
         out.push('\n');
     }
     out.push_str(
-        "## MCP tools\n\n`mimirbase mcp` (stdio) and a sync server's `/mcp` offer these tools; a \
+        "## MCP tools\n\n`allmend mcp` (stdio) and a sync server's `/mcp` offer these tools; a \
          read-only connection offers only the read tools.\n\n| Tool | Reads only | What it does |\n\
          |------|------------|--------------|\n",
     );
@@ -78,7 +78,7 @@ pub fn full_guide() -> String {
     }
     out.push_str(
         "\nResources: every note as `vault://<vault>/<path>`, and this guide as \
-         `mimirbase://guide`. Prompts: ",
+         `allmend://guide`. Prompts: ",
     );
     let prompts: Vec<String> = PROMPTS.iter().map(|(n, _, _)| format!("`{n}`")).collect();
     out.push_str(&prompts.join(", "));

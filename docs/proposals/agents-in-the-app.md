@@ -12,8 +12,7 @@ decisions: []                # to be written in step 0: the queue position (deci
 > `docs/decisions/` are updated in the build steps, not here.
 >
 > Names: written for **Allmend** (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md):
-> the CLI `allmend`, the vault folder `.allmend/`, the guide resource `allmend://guide`. Until the
-> rename step runs the code says `mimirbase`; file references below are to today's paths.
+> the CLI `allmend`, the vault folder `.allmend/`, the guide resource `allmend://guide`, as built.
 
 ## Request (verbatim, in order)
 

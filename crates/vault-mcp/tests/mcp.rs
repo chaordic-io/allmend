@@ -766,17 +766,17 @@ async fn r_3_3_46_resources_and_r_3_3_47_prompts() {
             .is_err()
     );
     let info = client.peer_info().unwrap();
-    // The product name (docs/decisions/2026-11-27-the-product-is-named-mimirbase.md).
+    // The product name (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md).
     let server = info.server_info.as_ref().unwrap();
-    assert_eq!(server.name, "mimirbase");
-    assert_eq!(server.title.as_deref(), Some("Mimirbase"));
+    assert_eq!(server.name, "allmend");
+    assert_eq!(server.title.as_deref(), Some("Allmend"));
     client.cancel().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn r_3_3_74_instructions_and_the_guide_resource() {
     // R-3.3.74: the instructions are the guide's essentials; the full guide is the resource
-    // `mimirbase://guide`, listed first, read as markdown, the same text `mimirbase help agents`
+    // `allmend://guide`, listed first, read as markdown, the same text `allmend help agents`
     // prints.
     let tmp = tempfile::tempdir().unwrap();
     vault(tmp.path());
@@ -911,7 +911,7 @@ async fn r_3_3_49_a_configured_attachments_folder_is_where_files_go() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     vault(dir);
-    let config = dir.join(".mimirbase/config.toml");
+    let config = dir.join(".allmend/config.toml");
     let text = std::fs::read_to_string(&config).unwrap();
     let text: String = text
         .lines()
@@ -1043,7 +1043,7 @@ async fn r_3_3_49_attachments_are_added_and_listed_without_bytes() {
     for args in [
         json!({"note": "Inbox.md", "file_name": "x.png", "content_base64": "not base64!"}),
         json!({"note": "x.png", "file_name": "x.png", "content_base64": "AA=="}),
-        json!({"note": ".mimirbase/x.md", "file_name": "x.png", "content_base64": "AA=="}),
+        json!({"note": ".allmend/x.md", "file_name": "x.png", "content_base64": "AA=="}),
     ] {
         assert_eq!(
             err(&client, "add_attachment", args).await["code"],
@@ -1630,7 +1630,7 @@ fn r_3_3_78_a_blocker_id_more_than_one_task_has_is_refused() {
     .unwrap_err();
     assert_eq!(e.code, "invalid_input");
     assert!(
-        e.message.contains("`t-dupe`") && e.message.contains("mimirbase lint --fix"),
+        e.message.contains("`t-dupe`") && e.message.contains("allmend lint --fix"),
         "{}",
         e.message
     );
@@ -1714,7 +1714,7 @@ async fn r_3_3_79_claim_task_and_release_task_through_mcp() {
     // `assigned` (the default) refuses a task nobody assigned to the agent, even forced.
     let e = err(&one, "claim_task", json!({ "id": "t-free", "force": true })).await;
     assert_eq!(e["data"]["reason"], "not_assigned");
-    let config = dir.join(".mimirbase/config.toml");
+    let config = dir.join(".allmend/config.toml");
     let mut text = std::fs::read_to_string(&config).unwrap();
     text.push_str("\n[agents.test-agent]\nclaim = \"unassigned\"\n");
     std::fs::write(&config, text).unwrap();
@@ -1846,7 +1846,7 @@ fn two_synced(
     let b_dir = tmp_b.path();
     let a_client = synced(&server, vault_open(a_dir), "laptop");
     a_client.sync().unwrap();
-    std::fs::create_dir_all(b_dir.join(".mimirbase")).unwrap();
+    std::fs::create_dir_all(b_dir.join(".allmend")).unwrap();
     std::fs::copy(
         a_dir.join(vault_core::vault::CONFIG_PATH),
         b_dir.join(vault_core::vault::CONFIG_PATH),

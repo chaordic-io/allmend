@@ -1,4 +1,4 @@
-//! The files `mimirbase init` creates besides the config (R-3.3.3): `AGENTS.md` (its text is in
+//! The files `allmend init` creates besides the config (R-3.3.3): `AGENTS.md` (its text is in
 //! [`super::guide`]), the inbox and the default views. The text follows
 //! docs/spec/01-vault-format.md and docs/spec/02-queries.md.
 
@@ -17,7 +17,7 @@ pub const UPCOMING_MD: &str =
 pub const BY_PROJECT_MD: &str =
     "# By project\n\n```query\nis:open\nsort: due, p\ngroup: project\n```\n";
 
-/// The files `mimirbase init` creates besides the config and the inbox (whose path the config
+/// The files `allmend init` creates besides the config and the inbox (whose path the config
 /// sets), by path, in the order it writes them.
 pub const INIT_FILES: [(&str, &str); 4] = [
     ("AGENTS.md", super::guide::AGENTS_MD),

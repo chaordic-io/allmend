@@ -1,6 +1,6 @@
 //! How the sync client reaches the server (R-3.4.28): the [`SyncTransport`] trait, and
 //! [`MemoryServer`], an in-process server with the same per-file compare-and-swap, for tests and
-//! for running the app without a server. The HTTP transport for `mimirbased` is
+//! for running the app without a server. The HTTP transport for `allmend-server` is
 //! [`super::HttpTransport`] (feature `http`); the browser's comes with the web client.
 
 use std::collections::{HashMap, HashSet};
@@ -42,7 +42,7 @@ pub enum ServerEvent {
     /// Some announcements were missed: pull.
     Resync,
     /// A keep-alive: nothing happened, the stream is still open. Yielded so a listener that
-    /// should stop gets the chance to, within one keep-alive interval (mimirbased: 15 s).
+    /// should stop gets the chance to, within one keep-alive interval (allmend-server: 15 s).
     KeepAlive,
 }
 
@@ -156,12 +156,12 @@ struct ServerState {
     blobs: HashMap<BlobHash, Vec<u8>>,
     subscribers: Vec<Sender<Result<ServerEvent, TransportError>>>,
     seen_change_ids: HashMap<String, (Rev, Vec<Op>)>,
-    /// The largest blob accepted (mimirbased's `max_blob_bytes`, R-3.9.2); `None`: no limit.
+    /// The largest blob accepted (allmend-server's `max_blob_bytes`, R-3.9.2); `None`: no limit.
     max_blob_bytes: Option<usize>,
 }
 
 /// An in-process sync server with the API's semantics (R-3.9.3: all-or-nothing per-file
-/// compare-and-swap, blobs before changes; R-3.9.5 path checks, as mimirbased makes them; R-3.9.7
+/// compare-and-swap, blobs before changes; R-3.9.5 path checks, as allmend-server makes them; R-3.9.7
 /// events). Clone it to share it.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryServer {
@@ -186,7 +186,7 @@ impl MemoryServer {
         *self.clock.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
     }
 
-    /// Refuses blobs larger than `limit` bytes with 413 `payload_too_large`, as mimirbased does
+    /// Refuses blobs larger than `limit` bytes with 413 `payload_too_large`, as allmend-server does
     /// past its `max_blob_bytes` (R-3.9.2); `None` (the default) accepts any size.
     pub fn set_max_blob_bytes(&self, limit: Option<usize>) {
         self.state().max_blob_bytes = limit;
@@ -268,7 +268,7 @@ impl MemoryTransport {
     }
 
     /// Pushes `ops` as a server that skips R-3.9.5's path checks would commit them (an older
-    /// or a compromised one): for tests of what a client does with a log `mimirbased` refuses.
+    /// or a compromised one): for tests of what a client does with a log `allmend-server` refuses.
     #[cfg(test)]
     pub(crate) fn push_unchecked(
         &self,
@@ -285,7 +285,7 @@ impl MemoryTransport {
         check_paths: bool,
     ) -> Result<PushOutcome, TransportError> {
         let mut state = self.check()?;
-        // mimirbased's body limit (decision 2026-11-25-vaultd-sync-api-in-memory-head-cache-…).
+        // allmend-server's body limit (decision 2026-11-25-vaultd-sync-api-in-memory-head-cache-…).
         if super::wire::push_body_len(ops, change_id) > super::wire::MAX_PUSH_BODY_BYTES {
             return Err(TransportError::Server {
                 status: 413,
@@ -293,7 +293,7 @@ impl MemoryTransport {
             });
         }
         // A retry of a committed change (same id, same ops) is answered with its revision; the
-        // same id with other ops is refused, as mimirbased does (R-3.9.13).
+        // same id with other ops is refused, as allmend-server does (R-3.9.13).
         if let Some((rev, seen)) = state.seen_change_ids.get(change_id) {
             if seen == ops {
                 return Ok(PushOutcome::Committed(*rev));
@@ -325,7 +325,7 @@ impl MemoryTransport {
         if let Err(e) = next.apply(ops) {
             return Ok(PushOutcome::Conflict(e.conflicts));
         }
-        // The paths the change creates, checked as mimirbased checks them (R-3.9.5).
+        // The paths the change creates, checked as allmend-server checks them (R-3.9.5).
         if check_paths && !super::wire::invalid_new_paths(&next, ops).is_empty() {
             return Err(TransportError::Server {
                 status: 422,

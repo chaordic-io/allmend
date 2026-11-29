@@ -1,0 +1,25 @@
+# allmend-server's user-facing text (the OAuth sign-in and consent pages). One file per locale, same keys;
+# `{name}` placeholders are filled in by the server and HTML-escaped. A locale without a file
+# falls back to en-US. Keys are checked by the tests in src/catalogue.rs.
+
+lang = "nl-NL"
+sign_in_title = "Log in om {client} te koppelen"
+sign_in_intro = "{client} wil je vaults gebruiken. Log in om te kiezen welke, en wat de app ermee mag doen."
+redirect_notice = "Na je keuze word je teruggestuurd naar {host}."
+loopback_warning = "Deze app ontvangt het antwoord op je eigen computer ({host}). Ga alleen verder als je dit hebt gestart vanuit een app die je vertrouwt."
+email = "E-mail"
+password = "Wachtwoord"
+sign_in = "Inloggen"
+sign_in_failed = "E-mailadres of wachtwoord klopt niet."
+consent_title = "{client} koppelen aan je vaults"
+consent_intro = "Kies de vaults die {client} mag gebruiken. Je kunt de toegang altijd intrekken onder ‘Agent-tokens’."
+vaults = "Vaults"
+no_vaults = "Je hebt geen vault die je kunt koppelen."
+access = "Toegang"
+read_only = "Alleen lezen"
+read_write = "Lezen en schrijven"
+allow = "Toestaan"
+deny = "Weigeren"
+error_title = "Dit koppelverzoek is niet te gebruiken"
+error_body = "De app die je hierheen stuurde is onbekend, of het terugkeeradres is niet een van de adressen die de app heeft geregistreerd. Sluit deze pagina en probeer het opnieuw vanuit de app."
+expired = "Deze pagina is verlopen. Begin opnieuw vanuit de app."

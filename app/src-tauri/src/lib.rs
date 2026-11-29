@@ -18,13 +18,13 @@ use tauri::{Builder, Manager, Runtime, WindowEvent};
 /// (R-3.6.32).
 pub const ZONE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
-/// The shell's log subscriber: warnings and errors (`MIMIRBASE_LOG` overrides), in
+/// The shell's log subscriber: warnings and errors (`ALLMEND_LOG` overrides), in
 /// tracing-subscriber's default layout, to `writer` (stderr), as the CLI logs (E9).
 pub fn log_subscriber<W>(writer: W) -> impl tracing::Subscriber + Send + Sync
 where
     W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
 {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("MIMIRBASE_LOG")
+    let filter = tracing_subscriber::EnvFilter::try_from_env("ALLMEND_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -94,7 +94,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         ])
 }
 
-/// The folder named on the command line (`mimirbase-app <folder>`), if any (SPEC R-3.6.28). The
+/// The folder named on the command line (`allmend-app <folder>`), if any (SPEC R-3.6.28). The
 /// arguments are taken as the OS gives them, so one that is not valid UTF-8 is never a reason
 /// to fail here: [`open_argument`] refuses such a folder like any other it cannot open.
 #[must_use]

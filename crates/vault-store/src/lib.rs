@@ -3,7 +3,7 @@
 //!
 //! A [`Store`] is a bucket that passed the conditional-write probe; [`Store::vault`] gives a
 //! [`VaultStore`] with the operations on one vault: blobs, commits (create-only log objects),
-//! the head, the log, manifests, snapshots and GC. `mimirbased` builds on it; clients that sync
+//! the head, the log, manifests, snapshots and GC. `allmend-server` builds on it; clients that sync
 //! straight to a bucket will later use the same layout.
 
 mod config;

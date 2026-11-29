@@ -5,8 +5,11 @@ kind: product                # product | technical
 decided-by: people           # agent | together | people
 people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [brand]
-spec: []
-tests: []                    # the tests that pin it
+spec: ["5", "3.3"]                # the docs/SPEC.md section(s)
+tests:
+  - scripts/name-check.test.sh
+  - crates/vault-core/tests/vaultio/native.rs
+  - crates/vault-wasm/js/test/wasm.test.ts
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 
@@ -45,6 +48,17 @@ the test build for me to test out. allmend-server instead of allmendd is ok."
   Ember, Sinter, …): crowded in notes, sync or agent software, or not easy enough to say.
 
 ## Notes
+
+- Reading earlier records: in decisions before this one, `.agents/HISTORY.md`, the review ledger
+  and history, read `mimirbase` as `allmend`, `mimirbased` as `allmend-server` (crate
+  `crates/allmend-server`), `.mimirbase/` as `.allmend/`, `MIMIRBASE_*` as `ALLMEND_*` and
+  `MIMIRBASED_*` as `ALLMEND_SERVER_*`. They keep the names they were written with.
+- Built 2026-11-29 as a plain rename (product owner: no old-folder guard, no check for old
+  environment variables, no `mimirbase` alias command). One constant names the vault folder
+  (`vault_core::vault::VAULT_DIR`, from the `vault_dir!` macro in `crates/vault-core/src/lib.rs`);
+  the web adapters' copy is checked against it. `make name-check` (in `make check`) fails on the old
+  name outside history (allow-list in `scripts/name-check.sh`). The AGENTS.md block's markers became
+  `allmend:` and its version 12, so an `AGENTS.md` with the old markers counts as unmanaged.
 
 - Allmend AG and other Swiss companies named Allmend exist (company-name law, other fields); a
   lawyer's opinion is the product owner's option, not a blocker.

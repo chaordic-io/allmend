@@ -120,16 +120,16 @@ fn the_mirror_journals_every_change() {
     // R-3.12.1
     let m = mirror_of(&BTreeMap::from([
         (vp("a.md"), b"a".to_vec()),
-        (vp(".mimirbase/local/x"), b"x".to_vec()),
+        (vp(".allmend/local/x"), b"x".to_vec()),
     ]));
     assert!(!m.has_pending());
     assert_eq!(
-        m.read(&vp(".mimirbase/local/x")).unwrap(),
+        m.read(&vp(".allmend/local/x")).unwrap(),
         Some(b"x".to_vec())
     );
     assert_eq!(m.list().unwrap().files, [vp("a.md")]);
     m.write_atomic(&vp("b.md"), b"b").unwrap();
-    m.append(&vp(".mimirbase/local/log"), b"1").unwrap();
+    m.append(&vp(".allmend/local/log"), b"1").unwrap();
     m.rename(&vp("b.md"), &vp("c.md")).unwrap();
     m.remove(&vp("c.md")).unwrap();
     let h = ContentHash::of(b"a");
@@ -145,7 +145,7 @@ fn the_mirror_journals_every_change() {
         .unwrap();
     m.swap(&vp("zz.md"), None, None).unwrap();
     assert_eq!(
-        m.read_from(&vp(".mimirbase/local/log"), 0).unwrap(),
+        m.read_from(&vp(".allmend/local/log"), 0).unwrap(),
         Some(b"1".to_vec())
     );
     let mut count = 0;
@@ -172,7 +172,7 @@ fn the_mirror_journals_every_change() {
                 data: b"b".to_vec()
             },
             Pending::Append {
-                path: vp(".mimirbase/local/log"),
+                path: vp(".allmend/local/log"),
                 data: b"1".to_vec()
             },
             Pending::Rename {
@@ -197,14 +197,14 @@ fn flush_writes_in_order_and_checks_only_notes() {
     let m = mirror_of(&storage);
     m.write_atomic(&vp("a.md"), b"a2").unwrap();
     m.write_atomic(&vp("new.md"), b"n").unwrap();
-    m.append(&vp(".mimirbase/local/history/log.jsonl"), b"l1\n")
+    m.append(&vp(".allmend/local/history/log.jsonl"), b"l1\n")
         .unwrap();
     m.rename(&vp("new.md"), &vp("moved.md")).unwrap();
     assert_eq!(drive(&m, &mut storage), Vec::<VaultPath>::new());
     assert_eq!(
         storage,
         BTreeMap::from([
-            (vp(".mimirbase/local/history/log.jsonl"), b"l1\n".to_vec()),
+            (vp(".allmend/local/history/log.jsonl"), b"l1\n".to_vec()),
             (vp("a.md"), b"a2".to_vec()),
             (vp("moved.md"), b"n".to_vec()),
         ])
@@ -216,13 +216,13 @@ fn flush_writes_in_order_and_checks_only_notes() {
     assert_eq!(m.stored(&vp("new.md")), Some(None));
     assert_eq!(m.stored(&vp("moved.md")), Some(Some(ContentHash::of(b"n"))));
     let local = Pending::Append {
-        path: vp(".mimirbase/local/a"),
+        path: vp(".allmend/local/a"),
         data: vec![],
     };
     assert_eq!(local.checked_path(), None);
     assert_eq!(
         Pending::Write {
-            path: vp(".mimirbase/local/a"),
+            path: vp(".allmend/local/a"),
             data: vec![]
         }
         .checked_path(),
@@ -281,14 +281,7 @@ fn observe_adopts_only_real_changes() {
 }
 
 fn arb_path() -> impl Strategy<Value = VaultPath> {
-    prop::sample::select(vec![
-        "a.md",
-        "b.md",
-        "c.md",
-        "d/e.md",
-        ".mimirbase/local/log",
-    ])
-    .prop_map(vp)
+    prop::sample::select(vec!["a.md", "b.md", "c.md", "d/e.md", ".allmend/local/log"]).prop_map(vp)
 }
 
 #[derive(Debug, Clone)]
@@ -329,7 +322,7 @@ fn two_notes_after(ops: &[FsOp]) -> (Storage, MirrorFs) {
     (storage, m)
 }
 
-const ALL: [&str; 5] = ["a.md", "b.md", "c.md", "d/e.md", ".mimirbase/local/log"];
+const ALL: [&str; 5] = ["a.md", "b.md", "c.md", "d/e.md", ".allmend/local/log"];
 
 proptest! {
     /// R-3.12.2: with nothing changed outside the tab, a flush makes the storage equal the
@@ -414,13 +407,13 @@ fn conflicts_found_before_a_failing_step_are_still_reported() {
     // back.
     let mut storage = BTreeMap::from([
         (vp("a.md"), b"a".to_vec()),
-        (vp(".mimirbase/local/x"), b"x".to_vec()),
+        (vp(".allmend/local/x"), b"x".to_vec()),
     ]);
     let m = mirror_of(&storage);
     m.write_atomic(&vp("a.md"), b"mine").unwrap();
-    m.remove(&vp(".mimirbase/local/x")).unwrap();
+    m.remove(&vp(".allmend/local/x")).unwrap();
     storage.insert(vp("a.md"), b"theirs".to_vec());
-    storage.remove(&vp(".mimirbase/local/x"));
+    storage.remove(&vp(".allmend/local/x"));
     let (conflicts, result) = try_drive(&m, &mut storage);
     assert!(result.is_err());
     assert_eq!(conflicts, [vp("a.md")]);
@@ -515,7 +508,7 @@ fn a_session_over_the_mirror_flushes_and_takes_in_outside_edits() {
     let (mirror, mut s) = new_session(env());
     let mut storage = Storage::new();
     assert_eq!(drive(&mirror, &mut storage).len(), 0);
-    assert!(storage.contains_key(&vp(".mimirbase/config.toml")));
+    assert!(storage.contains_key(&vp(".allmend/config.toml")));
     // Opening what was flushed finds the same vault.
     let reopened = Session::open("v1", Arc::new(mirror_of(&storage)), env()).unwrap();
     assert_eq!(reopened.list_notes(None), s.list_notes(None));
@@ -575,7 +568,7 @@ fn intents_cover_every_unflushed_note_until_a_flush_completes() {
     m.write_atomic(&vp("a.md"), b"a1").unwrap();
     m.write_atomic(&vp("a.md"), b"a2").unwrap();
     m.rename(&vp("b.md"), &vp("c.md")).unwrap();
-    m.append(&vp(".mimirbase/local/log"), b"x").unwrap();
+    m.append(&vp(".allmend/local/log"), b"x").unwrap();
     m.write_atomic(&vp("d.md"), b"d").unwrap();
     m.remove(&vp("d.md")).unwrap();
     let intents = m.intents();
@@ -773,11 +766,11 @@ fn r_3_10_15_empty_folders_load_flush_and_refresh() {
 
 #[test]
 fn r_3_10_15_a_folder_the_mirror_leaves_out_is_not_new_on_every_refresh() {
-    // Regression: the mirror leaves out `.mimirbase/local/` in any letter case and temporary
+    // Regression: the mirror leaves out `.allmend/local/` in any letter case and temporary
     // names, which the browser storage reported as empty folders, so every refresh found them
     // new and told the app its folders changed, every few seconds.
     let mirror = MirrorFs::default();
-    let stored = [vp(".Mimirbase/Local/x"), vp("a/x.mimirbase-tmp-1"), vp("e")];
+    let stored = [vp(".Allmend/Local/x"), vp("a/x.allmend-tmp-1"), vp("e")];
     assert!(mirror.observe_folders(stored.clone()).unwrap());
     assert!(!mirror.observe_folders(stored).unwrap());
     assert_eq!(mirror.empty_folders().unwrap(), [vp("e")]);

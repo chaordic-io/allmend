@@ -7,7 +7,9 @@ use crate::engine::{Container, ContainerSpec, accepts};
 /// `postgres:17-alpine` (17.12), pinned by its multi-arch index digest.
 pub const POSTGRES_IMAGE: &str = "docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73";
 const USER: &str = "vault";
-const PASSWORD: &str = "vault-test";
+/// The password of the test user, in every URL [`Postgres::url`] gives (tests check that it never
+/// reaches the logs).
+pub const PASSWORD: &str = "vault-test";
 
 /// A running Postgres; removed on drop.
 #[derive(Debug)]

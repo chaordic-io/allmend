@@ -2,9 +2,9 @@
 
 Agents get two equally supported routes:
 
-1. **Files:** edit the markdown directly, in a local synced folder (`mimirbase clone` /
-   `mimirbase watch`) or the desktop app's vault folder. `AGENTS.md` describes the rules;
-   `mimirbase help agents` prints the full guide.
+1. **Files:** edit the markdown directly, in a local synced folder (`allmend clone` /
+   `allmend watch`) or the desktop app's vault folder. `AGENTS.md` describes the rules;
+   `allmend help agents` prints the full guide.
 2. **MCP:** structured tools that read and write the same files through the core.
 
 Both routes end in the same file writes, and both are attributed.
@@ -14,8 +14,8 @@ Both routes end in the same file writes, and both are attributed.
 Every change carries an **actor**: `user:<id>`, `device:<id>` or `agent:<token-name>`.
 
 - MCP writes carry the agent token's identity.
-- File edits picked up by `mimirbase watch` are attributed to the actor that runs the
-  watcher. Run the watcher with an agent token (`mimirbase watch --as agent:claude-laptop`)
+- File edits picked up by `allmend watch` are attributed to the actor that runs the
+  watcher. Run the watcher with an agent token (`allmend watch --as agent:claude-laptop`)
   to tag a sandboxed agent's edits.
 - The desktop app's own watcher attributes external edits as `external` on that device.
 
@@ -25,8 +25,8 @@ This feeds the agent change feed in the UX (06) and per-change undo (04).
 
 The same tools are available over two transports:
 
-- **stdio:** `mimirbase mcp --vault <path>`, local, against a folder.
-- **Streamable HTTP:** served by `mimirbased` at `/mcp`, OAuth 2.1 per the MCP
+- **stdio:** `allmend mcp --vault <path>`, local, against a folder.
+- **Streamable HTTP:** served by `allmend-server` at `/mcp`, OAuth 2.1 per the MCP
   authorization spec, scoped to the vaults and roles the token has.
 
 ### Tools
@@ -54,7 +54,7 @@ The same tools are available over two transports:
 | `recent_changes` | `since?`, `actor?` | lets agents see what changed |
 
 Resources: `vault://<vault>/<path>` for notes, plus `vault://<vault>/AGENTS.md`, and
-`mimirbase://guide`, the full agent guide. The server's `instructions` are the guide's essentials
+`allmend://guide`, the full agent guide. The server's `instructions` are the guide's essentials
 and point at that resource.
 
 Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`.
@@ -71,30 +71,30 @@ Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`.
 ## CLI
 
 ```
-mimirbase init [path]                     # create a vault and AGENTS.md
-mimirbase clone <server>/<vault> [path]   # local folder that syncs
-mimirbase sync | mimirbase watch [--as actor] # one-shot or continuous sync, plus the file watcher
-mimirbase add "Call Bob tomorrow 3pm #work p1"   # natural-language capture (#work: the project)
-mimirbase project new <name> [--key K] [--in F]   # a project folder <F>/<name>/ (default: the vault's root) with its index.md
-mimirbase project mark <folder>           # makes a folder a project (writes type: project, creates index.md)
-mimirbase project unmark <folder>         # removes the marker; the note stays
-mimirbase project status <project> <active|paused|done|archived> [--complete-open]   # done and archived leave the task lists
-mimirbase ls [query] [--json]             # query tasks (assignees as assign: terms, a parent's subtasks 1/3, a subtask's parent)
-mimirbase show <id> | mimirbase done <id> [--outcome "…"] | mimirbase edit <id> --due 2026-12-01 --status Blocked --p high   # show lists each blocker's outcome, ticked options and notes
-mimirbase claim <id> --as agent:claude [--instance laptop-1] [--force]   # the conditional claim (exit 7: refused, with who holds it; 6: the server can't confirm it)
-mimirbase release <id> [--as agent:claude --instance laptop-1]           # a person releases any claim, an agent only its own
-mimirbase next --for agent:claude [--claim]   # the next claimable task, by Today's order (priority, then due date)
-mimirbase edit <id> --blocked-by <other id> | --unblock <other id>   # @blocked-by; show lists "blocked by" and "blocks"
-mimirbase search <text> [--kind notes|tasks|all] [--limit N] [--json]   # ranked, with snippets
-mimirbase index status | mimirbase index rebuild   # the device's search index (.mimirbase/local/search/)
-mimirbase lint [--fix]                    # --fix also moves single-note projects into <Name>/index.md beside them
-mimirbase attach <file> --note <note>     # copy a file into attachments/<the note's folder>/ and link it from the note
-mimirbase attachments [--note <note>]     # files that are not notes, with the notes linking to them
-mimirbase note new <title> [--folder F]   # a note titled <title> (file name made portable)
-mimirbase folder new <path>               # an empty folder (no file is written)
-mimirbase mcp [--instance <name>]         # stdio MCP server (one claim instance per run unless named)
-mimirbase token create --name claude-laptop --role editor # agent token (needs server)
-mimirbase help agents                     # the full guide for agents
+allmend init [path]                     # create a vault and AGENTS.md
+allmend clone <server>/<vault> [path]   # local folder that syncs
+allmend sync | allmend watch [--as actor] # one-shot or continuous sync, plus the file watcher
+allmend add "Call Bob tomorrow 3pm #work p1"   # natural-language capture (#work: the project)
+allmend project new <name> [--key K] [--in F]   # a project folder <F>/<name>/ (default: the vault's root) with its index.md
+allmend project mark <folder>           # makes a folder a project (writes type: project, creates index.md)
+allmend project unmark <folder>         # removes the marker; the note stays
+allmend project status <project> <active|paused|done|archived> [--complete-open]   # done and archived leave the task lists
+allmend ls [query] [--json]             # query tasks (assignees as assign: terms, a parent's subtasks 1/3, a subtask's parent)
+allmend show <id> | allmend done <id> [--outcome "…"] | allmend edit <id> --due 2026-12-01 --status Blocked --p high   # show lists each blocker's outcome, ticked options and notes
+allmend claim <id> --as agent:claude [--instance laptop-1] [--force]   # the conditional claim (exit 7: refused, with who holds it; 6: the server can't confirm it)
+allmend release <id> [--as agent:claude --instance laptop-1]           # a person releases any claim, an agent only its own
+allmend next --for agent:claude [--claim]   # the next claimable task, by Today's order (priority, then due date)
+allmend edit <id> --blocked-by <other id> | --unblock <other id>   # @blocked-by; show lists "blocked by" and "blocks"
+allmend search <text> [--kind notes|tasks|all] [--limit N] [--json]   # ranked, with snippets
+allmend index status | allmend index rebuild   # the device's search index (.allmend/local/search/)
+allmend lint [--fix]                    # --fix also moves single-note projects into <Name>/index.md beside them
+allmend attach <file> --note <note>     # copy a file into attachments/<the note's folder>/ and link it from the note
+allmend attachments [--note <note>]     # files that are not notes, with the notes linking to them
+allmend note new <title> [--folder F]   # a note titled <title> (file name made portable)
+allmend folder new <path>               # an empty folder (no file is written)
+allmend mcp [--instance <name>]         # stdio MCP server (one claim instance per run unless named)
+allmend token create --name claude-laptop --role editor # agent token (needs server)
+allmend help agents                     # the full guide for agents
 ```
 
 `--json` on every read command, for scripting and agents.
@@ -102,19 +102,19 @@ mimirbase help agents                     # the full guide for agents
 Renaming, moving, deleting and adding files in folders (the notes tree's file ops, SPEC
 R-3.10.25, R-3.10.26) have no CLI command or MCP tool yet: a follow-up (docs/proposals/files-in-the-tree.md
 covers the app only). Agents that edit the files directly can move a file and rewrite its links
-themselves; `mimirbase lint` reports the links that point nowhere.
+themselves; `allmend lint` reports the links that point nowhere.
 
 ## The agent guide
 
 One source in `vault-core` gives three forms (SPEC 3.3.4):
 
-- **`AGENTS.md`**, short, in every vault: its block between `<!-- mimirbase:start -->` and
-  `<!-- mimirbase:end -->` is written by `mimirbase init` and refreshed, as the actor `system`,
+- **`AGENTS.md`**, short, in every vault: its block between `<!-- allmend:start -->` and
+  `<!-- allmend:end -->` is written by `allmend init` and refreshed, as the actor `system`,
   when a newer version opens the vault; the rest of the file is the user's.
-- **`mimirbase help agents`**, the full guide: the block's text, then every token, dates and
+- **`allmend help agents`**, the full guide: the block's text, then every token, dates and
   times, recurrence, links, projects, the query language, the CLI commands, the MCP tools,
   and dos and don'ts.
-- **MCP**: the full guide as the resource `mimirbase://guide`; a short version in the server's
+- **MCP**: the full guide as the resource `allmend://guide`; a short version in the server's
   `instructions`.
 
 Its "Working with people" section (version 11) says what people and agents can do together today:

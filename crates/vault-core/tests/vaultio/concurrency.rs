@@ -154,7 +154,7 @@ fn r_3_3_7_threads_a_second_process_and_an_editor_lose_nothing() {
 
     let final_text = fs::read_to_string(root.join("Inbox.md")).unwrap();
     let final_lines: HashSet<&str> = final_text.lines().collect();
-    let log_bytes = fs::read(root.join(".mimirbase/local/history/log.jsonl")).unwrap();
+    let log_bytes = fs::read(root.join(".allmend/local/history/log.jsonl")).unwrap();
     let (records, consumed, corrupt) = parse_log(&log_bytes);
     assert_eq!(corrupt, 0, "every log line parses");
     assert_eq!(consumed, log_bytes.len(), "no partial line left");
@@ -243,7 +243,7 @@ fn r_3_3_7_threads_a_second_process_and_an_editor_lose_nothing() {
     let leftovers: Vec<_> = fs::read_dir(&root)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.contains(".mimirbase-tmp-") || n.contains(".swp"))
+        .filter(|n| n.contains(".allmend-tmp-") || n.contains(".swp"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }

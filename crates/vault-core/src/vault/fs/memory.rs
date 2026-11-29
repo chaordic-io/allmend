@@ -55,9 +55,9 @@ impl MemoryFs {
     }
 
     /// Forgets the made folders that held `path` and hold nothing now, innermost first, outside
-    /// `.mimirbase/`, as [`super::NativeFs`] removes them: a folder the vault empties is removed.
+    /// `.allmend/`, as [`super::NativeFs`] removes them: a folder the vault empties is removed.
     fn prune(&self, files: &BTreeMap<VaultPath, Vec<u8>>, path: &VaultPath) {
-        if path.as_str().starts_with(".mimirbase/") {
+        if path.as_str().starts_with(concat!(vault_dir!(), "/")) {
             return;
         }
         let mut folders = self.folders();
@@ -225,7 +225,7 @@ impl Fs for MemoryFs {
             .iter()
             .filter(|f| !is_unlisted(f.as_str()))
             .filter(|f| {
-                // `.mimirbase/local/` counts as holding the vault's own files, made empty or not.
+                // `.allmend/local/` counts as holding the vault's own files, made empty or not.
                 let prefix = format!("{}/", f.as_str());
                 !files.keys().any(|k| k.as_str().starts_with(&prefix))
                     && !folders

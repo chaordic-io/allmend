@@ -37,7 +37,7 @@
   "error.io": "Impossible de lire ou d’enregistrer le fichier.",
   "error.internal": "Un problème est survenu.",
   "error.danglingLink": "« {note} » renvoie à « {link} », absent de ce vault. Avec ce changement, ce lien mènerait à ce fichier. Modifie d’abord le lien ou choisis un autre nom ou un autre dossier.",
-  "error.duplicateBlockerId": "Une autre tâche porte aussi l’identifiant {id} : c’est elle qui serait liée, et non celle que tu as choisie. Lance « mimirbase lint --fix » pour que chaque tâche ait son propre identifiant, puis ajoute de nouveau la tâche bloquante.",
+  "error.duplicateBlockerId": "Une autre tâche porte aussi l’identifiant {id} : c’est elle qui serait liée, et non celle que tu as choisie. Lance « allmend lint --fix » pour que chaque tâche ait son propre identifiant, puis ajoute de nouveau la tâche bloquante.",
   "error.claimHeld": "{count, plural, one {{names} a déjà pris cette tâche en charge.} other {{names} ont déjà pris cette tâche en charge.}}",
   "error.claimHeldSomeone": "Quelqu’un a déjà pris cette tâche en charge.",
   "error.claimDone": "Cette tâche est déjà terminée : il n’y a plus rien à prendre en charge.",

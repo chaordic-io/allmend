@@ -1,4 +1,4 @@
-//! The client's sync state in `.mimirbase/local/sync/` (R-3.4.21): the last pulled revision, the
+//! The client's sync state in `.allmend/local/sync/` (R-3.4.21): the last pulled revision, the
 //! base manifest (the server's files at that revision) and the base contents for 3-way merges.
 
 use serde::{Deserialize, Serialize};
@@ -9,13 +9,13 @@ use crate::vault::{Fs, FsError};
 use super::wire::{BlobHash, Manifest, Rev};
 
 /// The folder of the sync state.
-pub const SYNC_DIR: &str = ".mimirbase/local/sync";
+pub const SYNC_DIR: &str = concat!(vault_dir!(), "/local/sync");
 
 /// The state file.
-pub const STATE_PATH: &str = ".mimirbase/local/sync/state.json";
+pub const STATE_PATH: &str = concat!(vault_dir!(), "/local/sync/state.json");
 
 /// The folder of base contents, each named by its SHA-256.
-pub const BASE_BLOBS_DIR: &str = ".mimirbase/local/sync/blobs";
+pub const BASE_BLOBS_DIR: &str = concat!(vault_dir!(), "/local/sync/blobs");
 
 /// The persisted sync state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,14 +37,14 @@ pub struct SyncState {
     pub clashed: std::collections::BTreeMap<crate::sync::wire::VaultPath, Option<BlobHash>>,
     /// The member's role in the vault as the server last reported it (`GET /vaults/{id}`),
     /// learnt at each sync round; `None` until a server told it. This is a local, unsynced
-    /// cache of the server's answer, kept under `.mimirbase/local/` and never in a vault file:
+    /// cache of the server's answer, kept under `.allmend/local/` and never in a vault file:
     /// membership and roles live only on the server (CLAUDE.md), which checks every write
     /// itself. It only lets the device skip writes the server would refuse (R-3.3.72).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<MemberRole>,
 }
 
-/// A member's role in a vault, as `mimirbased` names it (R-2.2).
+/// A member's role in a vault, as `allmend-server` names it (R-2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MemberRole {
@@ -101,7 +101,7 @@ pub enum StateError {
     #[error(transparent)]
     Fs(#[from] FsError),
     /// The file is not a sync state.
-    #[error("`.mimirbase/local/sync/state.json` cannot be read: {0}")]
+    #[error("`{path}` cannot be read: {0}", path = STATE_PATH)]
     Corrupt(String),
 }
 

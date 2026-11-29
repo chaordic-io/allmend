@@ -1,4 +1,4 @@
-# Mimirbase: product and technical specification
+# Allmend: product and technical specification
 
 The source of truth for behaviour. Read the relevant section before changing behaviour; update it in
 the same change. `docs/decisions/` records why each rule exists.
@@ -16,7 +16,7 @@ owner's answer, not a settled rule (`discipline assumptions` lists them).
 - **Users:** At first the product owner, for their own work. Then individuals and small teams sharing
   workspaces (vaults), on self-hosted servers or our SaaS. Agents (coding and personal assistants)
   are users too, through the files or MCP.
-- **Positioning:** Mimirbase is a shared workspace where people and their agents work as equals, in
+- **Positioning:** Allmend is a shared workspace where people and their agents work as equals, in
   plain files you own. It is two things in one: a notes and tasks app in which people organise their
   own work, and the place where people and agents coordinate the work they share: who is doing what,
   what is waiting on whom, and which decisions need a person. In time it is also the approval and
@@ -32,7 +32,7 @@ owner's answer, not a settled rule (`discipline assumptions` lists them).
 - **Success looks like:**
   - The product owner uses it daily as their only task manager and notebook by the end of phase 3.
   - Capturing a task takes under 3 seconds from hotkey, widget or share sheet, offline included.
-  - An agent session (through MCP or by editing files) leaves the vault `mimirbase lint`-clean.
+  - An agent session (through MCP or by editing files) leaves the vault `allmend lint`-clean.
   - No edit is ever lost: every sync conflict keeps both versions.
 - **Non-goals:**
   - **Obsidian compatibility.** Our own format, designed for people and agents
@@ -73,7 +73,7 @@ Vault-level roles:
 | Create and revoke agent tokens | ✓ | own tokens | – | – |
 | Rename, delete or export the vault | ✓ | export | – | – |
 
-`crates/mimirbased/src/authz.rs` decides every one of these; its tests check every role against every
+`crates/allmend-server/src/authz.rs` decides every one of these; its tests check every role against every
 row.
 
 - **R-2.1** Every role reads the vault: its files, views and history, its name, and its members'
@@ -420,7 +420,7 @@ them)
   the old title's tags; its tokens stay. An empty title is
   refused.
 
-**Validation** (`mimirbase lint`)
+**Validation** (`allmend lint`)
 
 - **R-3.1.54** Diagnostics carry a stable code, a severity, the path as written, and for problems
   inside a note the 1-based line and span. Errors: `invalid-frontmatter`, `duplicate-id`,
@@ -488,7 +488,7 @@ them)
   and last line and its line-aligned span. A quote's span takes in its lazy continuation lines, and a quote inside a
   quote is a block of its own; a setext underline is a heading's, never a rule; nothing in a code
   block is a block. In the JSON, `blocks` is left out when empty (docs/decisions/2026-11-27-the-live-view-renders-quotes-rules-and-code-blocks.md).
-- **R-3.1.59** Attachments are files in the vault that are not notes and not under `.mimirbase/`. A
+- **R-3.1.59** Attachments are files in the vault that are not notes and not under `.allmend/`. A
   link resolves to one when no note matches it, through the one resolver (R-3.1.49): a wiki target
   by path, then, without `/`, by file name with its extension (never by stem or title); a markdown
   destination by path relative to its note; NFC-folded, ignoring case. An added file goes into the
@@ -543,7 +543,7 @@ them)
 
 - **R-3.1.65** Statuses (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md):
   the checkbox keeps the ends, `[ ]` to do, `[x]` done, `[-]` cancelled; only the in-between states
-  are statuses. They are `statuses` in `.mimirbase/config.toml`, an array of names in the order menus
+  are statuses. They are `statuses` in `.allmend/config.toml`, an array of names in the order menus
   and groups show them; a config without the key has `["In progress", "Blocked", "Waiting"]`, and
   `[]` means none. A new vault (R-3.3.3) gets `statuses` written into its config in the creating
   client's language: the app passes its catalogue's default names (de-DE `["In Arbeit", "Blockiert",
@@ -720,7 +720,7 @@ resolves its relative dates and matches it against one task; the index supplies 
   is their checkbox (`is:`). An empty name is an error (`query.missing_value`)
   (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
 - **R-3.2.31** Every task query (the built-in lists, views, `query` blocks, project lists, MCP
-  `query_tasks` and `agenda`, `mimirbase ls`) leaves out the open tasks of a closed project
+  `query_tasks` and `agenda`, `allmend ls`) leaves out the open tasks of a closed project
   (R-3.1.67), unless its filter has a `project:` term naming that project or one in its chain
   (R-3.2.11), so a project's own page, its open-task count and `project:birthday` still list them.
   Done and cancelled tasks are not left out, and search (R-3.2.29) finds them all
@@ -809,8 +809,8 @@ does no IO; queries are evaluated over it.
 - **R-3.2.28** With 10,000 notes and 50,000 tasks, building the index takes under 10 s and a query
   or search under 50 ms in a release build.
 
-- **R-3.2.29** Ranked search (the app's search and quick open, MCP `search`, `mimirbase search`;
-  docs/proposals/search-and-rag.md step 1) is full text over a per-device index in `.mimirbase/local/search/`: derived, never
+- **R-3.2.29** Ranked search (the app's search and quick open, MCP `search`, `allmend search`;
+  docs/proposals/search-and-rag.md step 1) is full text over a per-device index in `.allmend/local/search/`: derived, never
   synced, rebuilt from the files at any time and updated from the changes the session sees (the
   watcher, the core's own writes). Fields, boosted in this order: note title, headings, task title,
   tags, body, task description, path. Words are stemmed in the device's UI language (the index is
@@ -837,8 +837,8 @@ does no IO; queries are evaluated over it.
   matches a note, so it leaves only tasks; a note carries every tag written in it, its tasks' tags
   included, and its project is its location's (R-3.2.21). A request without a status choice gets
   every task (MCP, the CLI); the search page starts at To do
-  (R-3.6.55) (both product owner, 2026-11-28; docs/decisions/2026-11-28-the-search-assumptions-of-step-1-are-confirmed-as-built.md). Notes under `.mimirbase/` are never searched. The index
-  lives in `.mimirbase/local/search/v<schema>-<language>/`; while another process holds it (the CLI
+  (R-3.6.55) (both product owner, 2026-11-28; docs/decisions/2026-11-28-the-search-assumptions-of-step-1-are-confirmed-as-built.md). Notes under `.allmend/` are never searched. The index
+  lives in `.allmend/local/search/v<schema>-<language>/`; while another process holds it (the CLI
   or MCP beside the app) a session keeps its own index in memory *(convention)*. The CLI and stdio
   MCP stem in the system's language (`LC_ALL`, `LC_MESSAGES`, `LANG`; else en-US). **The web build
   has no ranked index** (product owner, 2026-11-28, same decision: until app sync brings a server-side index): Tantivy runs in wasm32 only without
@@ -861,7 +861,7 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
 - **R-3.3.1** Storage is reached through one interface over vault paths (R-3.1.1), with a native
   folder and an in-memory implementation that pass the same contract tests. Reading a missing file
   gives "none"; writing creates missing folders; a rename never replaces an existing file. Listing
-  walks the whole vault in path order except `.mimirbase/local/` and the vault's temporary files, and
+  walks the whole vault in path order except `.allmend/local/` and the vault's temporary files, and
   reports, without failing, names that are not portable, not UTF-8 or not in NFC on disk, and
   symbolic links, which are never followed: a read, write, rename or removal by a path with a
   symbolic link (or a Windows junction) in any segment is refused with a "symbolic link" error
@@ -869,27 +869,27 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   such a file out and reports it as it does a file/folder clash. The vault's own root folder may
   be a link. The interface also makes an empty folder (with its parents), removes a folder that
   holds nothing, and lists the empty folders (those holding no file at any depth, outside
-  `.mimirbase/local/`). A folder made empty stays until it is removed or the vault empties it again: a
+  `.allmend/local/`). A folder made empty stays until it is removed or the vault empties it again: a
   rename, removal or swap that takes the last file out of a folder removes that folder and every
-  parent it leaves empty (outside `.mimirbase/`), on every storage; nothing else removes a folder.
+  parent it leaves empty (outside `.allmend/`), on every storage; nothing else removes a folder.
   Storage that keeps files only (the server's store) cannot make an empty folder and says so (MCP
   and the app: `invalid`) (docs/decisions/2026-11-27-new-folder-makes-an-empty-folder-numeric-dates-follow-the-da.md).
 - **R-3.3.2** A write never leaves a partial file: the content goes to a temporary file in the
-  target's folder (named with `.mimirbase-tmp-`), is flushed to disk, renamed over the target, and the
+  target's folder (named with `.allmend-tmp-`), is flushed to disk, renamed over the target, and the
   folder is flushed. A failed write removes its temporary file.
-- **R-3.3.3** `init` writes `.mimirbase/config.toml` (R-3.3.4), `AGENTS.md` (the managed block of
+- **R-3.3.3** `init` writes `.allmend/config.toml` (R-3.3.4), `AGENTS.md` (the managed block of
   R-3.3.71 alone: what the vault is, notes and links (`[[Note|text]]` included), task syntax, never
   remove `@id`, recurrence, projects as folders, where to capture, files in `attachments/` linked with
-  `![[attachments/<name>]]`, working through the CLI or MCP or editing files until `mimirbase lint` is
-  clean, `mimirbase help agents`; no `CLAUDE.md`, R-3.3.75), the inbox at the
+  `![[attachments/<name>]]`, working through the CLI or MCP or editing files until `allmend lint` is
+  clean, `allmend help agents`; no `CLAUDE.md`, R-3.3.75), the inbox at the
   config's `inbox` path (`# Inbox`), `views/Today.md` (02's Today query), `views/Upcoming.md`
   (`has:due is:open`, sorted by due date then priority, grouped by due date: every dated open task,
   overdue ones first) and `views/By project.md` (`is:open`, sorted by due date then priority,
   grouped by project: every open task, dated or not; docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md). A file that already exists is kept as it is. Each new file is a change by the
-  actor that ran `init`. `init` fails if `.mimirbase/config.toml` exists.
-- **R-3.3.4** `open` reads `.mimirbase/config.toml` (TOML) with 01's keys `name`, `timezone`, `inbox` (a
+  actor that ran `init`. `init` fails if `.allmend/config.toml` exists.
+- **R-3.3.4** `open` reads `.allmend/config.toml` (TOML) with 01's keys `name`, `timezone`, `inbox` (a
   portable path), `daily_note`, `week_start` (`monday` … `sunday`), `attachments` (a portable
-  folder path outside `.mimirbase/`, a trailing `/` dropped; R-3.1.59) and `statuses` (an array of
+  folder path outside `.allmend/`, a trailing `/` dropped; R-3.1.59) and `statuses` (an array of
   status names, R-3.1.65), and the claim keys of R-3.3.79: `claim_status` (a status name),
   `claim_stale_minutes` (a whole number, 1 or more) and the `[agents.<name>]` tables (`claim`,
   `assigned` or `unassigned`; other keys in them kept), and `overwrite_minutes` (a whole number
@@ -899,7 +899,7 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   so a vault without it keeps the defaults (product owner, 2026-11-28).
   There is no projects folder (R-3.1.36): a `projects` key from an older vault is an unknown key.
   Every new vault
-  records `timezone = "UTC"`, whichever client creates it (`mimirbase init`, the desktop app, the web
+  records `timezone = "UTC"`, whichever client creates it (`allmend init`, the desktop app, the web
   build); the viewer's own zone applies to what a client shows (R-3.6.32, docs/decisions/2026-11-27-new-vaults-are-in-utc-and-the-app-shows-the-device-s-time-zo.md). Unknown keys are kept and written back unchanged. Invalid
   TOML, or a known key of the wrong type or form, is an error, never silently replaced.
 - **R-3.3.5** Every write is a compare-and-swap on the file's content hash (SHA-256 of its bytes, 64
@@ -909,7 +909,7 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   content. New content equal to the current content writes and records nothing. A rename expects
   the source's hash and fails as a conflict if the target exists. A rename that changes only
   letter case (R-3.1.3) goes through a temporary name in the same folder, so it works where the
-  filesystem folds case; while the file has that name, `.mimirbase/local/case-rename.json` records
+  filesystem folds case; while the file has that name, `.allmend/local/case-rename.json` records
   where it was, and `open` puts a file a rename left there (a crash, power loss) back under its
   old name, which history still has, or beside it as `<stem> 2.<ext>`, … when another file has
   taken that name. A folder renamed only in letter case on folding storage (R-3.10.16) is recorded
@@ -918,13 +918,13 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   temporary names, the record stays for the next open to try again, and the error is kept for the
   caller to report as a warning, as a failed compaction's is (R-3.3.12; docs/decisions/2026-11-27-folder-case-renames-in-two-steps-project-index-notes-keep-th.md). A folder the
   vault empties (a rename, a delete) is removed on disk (R-3.3.1); a folder made empty is not.
-  Files under `.mimirbase/local/` are not written through this path.
+  Files under `.allmend/local/` are not written through this path.
 - **R-3.3.6** Retried writes re-read the file and re-run the operation on its current content (not
   the earlier edits), up to 3 retries by default, then fail with the last conflict. A claim or a
   release (R-3.3.79) never re-applies: each attempt decides again, on the current content, whether
   it may go ahead, and is refused when it may not.
 - **R-3.3.7** Writers of one vault, in any thread or process, take the lock file
-  `.mimirbase/local/write.lock` around each write and its history record, so they never overwrite each
+  `.allmend/local/write.lock` around each write and its history record, so they never overwrite each
   other. Against other programs the swap is atomic where the platform offers an atomic exchange
   (Linux, Android, Apple platforms): the content it replaces is the content it checked; if another
   program saved in between, its content is put back and the write is a conflict. Elsewhere, or on a
@@ -936,7 +936,7 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   record's before-hash is the previous record's after-hash.
 - **R-3.3.8** An actor is written `user:<id>`, `device:<id>`, `agent:<name>`, `app`, `cli`, `system`
   or `external`; the id or name is 1 to 128 bytes without whitespace or control characters.
-- **R-3.3.9** History lives in `.mimirbase/local/history/`: `log.jsonl` holds one JSON object per line
+- **R-3.3.9** History lives in `.allmend/local/history/`: `log.jsonl` holds one JSON object per line
   per change, with `id` (`c-`, 12 hex digits of Unix milliseconds, 10 random hex digits), `time`
   (RFC 3339, UTC), `actor`, `op` (`create`, `modify`, `delete`, `rename`), `path`, `from` (renames
   only), `before` and `after` (content hashes, `null` for absent), and optionally `undoes`,
@@ -967,30 +967,30 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   keeps them and is never merged into another; a record with a claim note (R-3.3.79) is kept as
   it is and ends the file's run (decision 2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an). Blobs no remaining record refers to are removed;
   the ones a compaction could not remove (a removal failed, or the process ended) are noted in
-  `.mimirbase/local/history/unreferenced` before the log is rewritten, and the next compaction removes
+  `.allmend/local/history/unreferenced` before the log is rewritten, and the next compaction removes
   them (decision 2026-11-27-history-compaction-notes-the-blobs-it-removes-before-rewriti).
   Compaction runs when a vault opens, at most once a day (the time it last looked is in
-  `.mimirbase/local/history/compacted`), when the oldest record is older than the retention period; a
+  `.allmend/local/history/compacted`), when the oldest record is older than the retention period; a
   failed compaction leaves history as it was and never stops the vault opening; the CLI, the
-  desktop app and `mimirbased` log it as a warning. `mimirbase history
+  desktop app and `allmend-server` log it as a warning. `allmend history
   compact` runs it at once (decisions
   2026-11-27-history-compaction-keeps-what-it-cannot-read and
   2026-11-27-history-compaction-runs-at-vault-open-at-most-once-a-day).
 - **R-3.3.13** The native watcher waits until the folder has been quiet for the debounce interval
   (150 ms by default), then checks each touched file once: if its content differs from history's
   newest record of it, it records and reports a change by the watcher's actor (`external`, or the
-  actor `mimirbase watch --as` names). Writes through any vault, in any process, are in history already
+  actor `allmend watch --as` names). Writes through any vault, in any process, are in history already
   and are not reported. A save through a temporary file and a rename is one change of the target;
   a removed or moved-in folder covers the files in it; after an event overflow the whole vault is
-  reconciled. It ignores `.mimirbase/local/`, temporary files, names ending in `~`, and hidden names
-  and folders outside `.mimirbase/` (`.git/`, `.DS_Store`, editor swap files).
+  reconciled. It ignores `.allmend/local/`, temporary files, names ending in `~`, and hidden names
+  and folders outside `.allmend/` (`.git/`, `.DS_Store`, editor swap files).
 - **R-3.3.14** The vault takes its clock and randomness from its environment. On native platforms
   and the web, ids are seeded from the operating system's randomness (`getrandom`, which uses
   `Crypto.getRandomValues` in browsers); tests inject a fixed clock and a seeded generator.
 #### 3.3.2 MCP server
 `crates/vault-mcp/`: the tools of 03 over one open vault (`VaultService`, transport-independent) and
-the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp` and, later, over HTTP in
-`mimirbased`.
+the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` and, later, over HTTP in
+`allmend-server`.
 
 - **R-3.3.40** The server offers the tools `list_vaults`, `query_tasks`, `get_task`, `create_task`,
   `capture`, `update_task`, `complete_task`, `move_task`, `search`, `read_note`, `write_note`,
@@ -1008,7 +1008,7 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
 - **R-3.3.41** Every write is attributed to `agent:<name>`, the name being the MCP client's
   `clientInfo.name` with whitespace and control characters replaced by `-` and cut at 128 bytes, or
   `agent:unknown` when it is empty. `assign:me` in queries means that name.
-- **R-3.3.42** A read-only server (a viewer, `mimirbase mcp --read-only`) lists only `list_vaults`,
+- **R-3.3.42** A read-only server (a viewer, `allmend mcp --read-only`) lists only `list_vaults`,
   `query_tasks`, `get_task`, `search`, `read_note`, `list_attachments`, `get_backlinks`, `agenda` and
   `recent_changes`, and refuses every other tool with `read_only` without writing.
 - **R-3.3.43** A write with `expected_rev` fails with `rev_mismatch` when the note's rev differs,
@@ -1052,7 +1052,7 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
 - **R-3.3.46** Every note is a resource `vault://<vault name>/<path>` (both percent-encoded except
   letters, digits and `-._~`; the path also keeps the `/` between its folders, while a `/` in the
   vault name is encoded as `%2F`), `AGENTS.md` included, read as `text/markdown`; a URI of another
-  vault or a missing note is "resource not found". The guide is the resource `mimirbase://guide`
+  vault or a missing note is "resource not found". The guide is the resource `allmend://guide`
   (R-3.3.74).
 - **R-3.3.47** The prompts `daily-review`, `weekly-review` and `triage-inbox` return one user
   message that tells the agent which tools to call and to ask before writing; an optional `focus`
@@ -1060,13 +1060,13 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
 
 - **R-3.3.48** Each request is resolved to a caller: an actor and the vaults in scope, each with an
   id, a name and whether it is read-only (stdio: one vault, id = its name, writable unless
-  `--read-only`, the actor from R-3.3.41, re-read from the files before each request; `mimirbased`:
+  `--read-only`, the actor from R-3.3.41, re-read from the files before each request; `allmend-server`:
   from the request's credentials). `tools/list` gives the read tools, and the write tools when a
   vault in scope is writable. Every tool but `list_vaults` takes an optional `vault` (an id),
   needed when more than one vault is in scope (`invalid_input`); a vault out of scope is
   `not_found`, a write to a read-only vault is `read_only`. `list_vaults` returns each vault's id,
   name, `read_only`, inbox and timezone; resources are `vault://<id>/<path>` across the vaults in
-  scope. A vault with no `.mimirbase/config.toml` is the error `vault_not_initialised`. A request
+  scope. A vault with no `.allmend/config.toml` is the error `vault_not_initialised`. A request
   opens (and re-reads) only the vaults it uses: a tool call the one it names or the caller's only
   vault, `list_vaults` none (each vault's settings are read without opening it), resources every
   vault in scope (docs/decisions/2026-11-27-mcp-opens-only-the-vault-a-call-uses.md).
@@ -1079,7 +1079,7 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
   (R-3.10.11); no tool returns a file's bytes (docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md).
 
 #### 3.3.3 Command-line tool
-`crates/vault-cli/`: the `mimirbase` binary. Its task and note commands call the MCP tools
+`crates/vault-cli/`: the `allmend` binary. Its task and note commands call the MCP tools
 (R-3.3.40 to R-3.3.45) as the actor `cli`, so both routes write the same way. Text output is English.
 
 - **R-3.3.53** Exit codes: 0 success; 1 the command failed (not found, invalid input, a rev
@@ -1090,26 +1090,26 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
   cannot confirm, R-3.4.30); 7 a claim or release was refused (R-3.3.79). Errors go to stderr as
   `error: <message>`.
 - **R-3.3.54** The vault is `--vault <path>`, else the nearest folder at or above the current one
-  that has a `.mimirbase/` folder.
+  that has a `.allmend/` folder.
 - **R-3.3.55** Every read command (`ls`, `show`, `search`, `lint`, `history`) and every write
   command prints JSON with `--json`: the tool's result for task commands.
-- **R-3.3.56** `mimirbase init [path] [--name] [--timezone]` creates the folder if needed and the vault
+- **R-3.3.56** `allmend init [path] [--name] [--timezone]` creates the folder if needed and the vault
   (R-3.3.3) as the actor `cli`; the name defaults to the folder's name and the timezone to `UTC`
   (an unknown IANA zone is refused); an existing vault is exit code 1.
-- **R-3.3.57** `mimirbase add <words…> [--locale]` captures (R-3.3.45); `mimirbase ls [query] [--sort]
-  [--limit]` lists tasks (default query `is:open`, limit 100); `mimirbase show <id>`; `mimirbase done <id>
-  [--date]`; `mimirbase edit <id>` with `--title`, `--due`, `--start`, `--p` (`high`, `medium`,
+- **R-3.3.57** `allmend add <words…> [--locale]` captures (R-3.3.45); `allmend ls [query] [--sort]
+  [--limit]` lists tasks (default query `is:open`, limit 100); `allmend show <id>`; `allmend done <id>
+  [--date]`; `allmend edit <id>` with `--title`, `--due`, `--start`, `--p` (`high`, `medium`,
   `low`), `--status` (a status of the vault, R-3.1.66), `--project`, `--set
   key=value` or `--set key` (a flag) and `--unset key`, applied in key order, `--blocked-by <id>` and
-  `--unblock <id>` (R-3.3.78), and at least one of them (else exit code 2); `mimirbase search <words…> [--kind notes|tasks|all]`. These commands work
+  `--unblock <id>` (R-3.3.78), and at least one of them (else exit code 2); `allmend search <words…> [--kind notes|tasks|all]`. These commands work
   in the system's time zone (R-3.1.62): times given are local there and stored in UTC, `ls` shows
   a due time on that zone's clock (`due 2026-12-01 15:00`), a priority as `p:high`, a status as
   `status:Blocked` and each assignee as `assign:sam` or `assign:agent:claude` (the terms that find
   them), a parent's `subtasks 1/3` (its progress, R-3.2.32) and a subtask's `in: <parent title>`,
   and `show` each time in UTC also as
-  local (`due: 2026-12-01T14:00Z (2026-12-01 15:00 local)`); `mimirbase mcp` serves in the vault's
+  local (`due: 2026-12-01T14:00Z (2026-12-01 15:00 local)`); `allmend mcp` serves in the vault's
   `timezone`, as the server does.
-- **R-3.3.58** `mimirbase project new <name> [--key] [--in <folder>]` creates a project folder:
+- **R-3.3.58** `allmend project new <name> [--key] [--in <folder>]` creates a project folder:
   `<folder>/<name>/index.md` (R-3.1.36; `--in` defaults to the vault's root), with `type: project` in
   its frontmatter, the name's unportable characters replaced by `-` in the
   folder's name (a name with no character a file name can use gives `Untitled`, then `Untitled 2`,
@@ -1124,79 +1124,79 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
   folder }`; a taken name is `invalid`), in the folder the user picks, the vault's root selected
   (R-3.6.43). A hidden folder, or the views or attachments folder or one inside them, cannot hold
   a new project (`invalid`, exit code 1); MCP's
-  `capture` makes a new `#Name` project at the vault's root. `mimirbase project mark <folder>` and `mimirbase project unmark <folder>` mark and
-  unmark a folder (R-3.10.22). `mimirbase project status <project> <active|paused|done|archived>
+  `capture` makes a new `#Name` project at the vault's root. `allmend project mark <folder>` and `allmend project unmark <folder>` mark and
+  unmark a folder (R-3.10.22). `allmend project status <project> <active|paused|done|archived>
   [--complete-open]` sets a project's status (R-3.1.67), the project named by key, title or folder
   name (ignoring case and accents, as R-3.7.15) or by its folder's path; it asks nothing (the app
   confirms, R-3.6.61), and `--complete-open` completes its open tasks first; an unknown project or
   value is exit code 1 (product owner, 2026-11-28). Single-note projects are gone, so `--single` is too (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
-- **R-3.3.59** `mimirbase lint` prints every diagnostic as `<path>[:<line>]: <severity> <code>:
+- **R-3.3.59** `allmend lint` prints every diagnostic as `<path>[:<line>]: <severity> <code>:
   <message>` and a count of errors and warnings, checking every file the listing found (and the
   names it skipped); `--fix` first applies `lint::fix` (R-3.1.56) as the actor `cli`. With
   `--json` it prints `{problems, diagnostics}`, and with `--fix` also `fixed`: the write's result
-  (R-3.3.55), whose `changes` name each rewritten file and the change id `mimirbase undo` takes.
-- **R-3.3.60** `mimirbase history` (alias `changes`) lists changes oldest first, filtered by `--actor`,
-  `--since` (RFC 3339) and `--path`, the newest `--limit` (default 50); `mimirbase undo <change>` undoes
+  (R-3.3.55), whose `changes` name each rewritten file and the change id `allmend undo` takes.
+- **R-3.3.60** `allmend history` (alias `changes`) lists changes oldest first, filtered by `--actor`,
+  `--since` (RFC 3339) and `--path`, the newest `--limit` (default 50); `allmend undo <change>` undoes
   it as the actor `cli` (R-3.3.11), printing the diff and exiting with 4 when the file moved on.
-  `mimirbase history compact` applies the retention rules now (R-3.3.12) and prints how many records
+  `allmend history compact` applies the retention rules now (R-3.3.12) and prints how many records
   there were before and after, the blobs removed and the unreadable lines kept.
-- **R-3.3.61** `mimirbase login <server> [--email] [--device-name]` logs in (`POST /auth/login`, the
-  password from `MIMIRBASE_PASSWORD`, else typed at a `Password:` prompt that does not echo when stdin
+- **R-3.3.61** `allmend login <server> [--email] [--device-name]` logs in (`POST /auth/login`, the
+  password from `ALLMEND_PASSWORD`, else typed at a `Password:` prompt that does not echo when stdin
   is a terminal (Linux, macOS and Windows), else the first line of stdin; the device name defaulting
   to the host name) and keeps the device token, device id and device name for that server (the URL without a
-  trailing `/`) in the OS keychain (service `mimirbase`, account the server URL). Without a
-  keychain (or with `MIMIRBASE_KEYRING=off`) they go to a credentials file only its owner can read
+  trailing `/`) in the OS keychain (service `allmend`, account the server URL). Without a
+  keychain (or with `ALLMEND_KEYRING=off`) they go to a credentials file only its owner can read
   (mode 0600 on Unix; on Windows an access list with only the current user, set with `icacls
   /inheritance:r /grant:r` before the token is written, and nothing is written if that fails), with
-  a warning on stderr: the vault's `.mimirbase/local/credentials` when a vault is in
-  scope, else `$XDG_CONFIG_HOME/mimirbase/credentials`. Lookup tries the
+  a warning on stderr: the vault's `.allmend/local/credentials` when a vault is in
+  scope, else `$XDG_CONFIG_HOME/allmend/credentials`. Lookup tries the
   keychain, the vault's file, then the user's file.
-- **R-3.3.62** A vault's remote is `.mimirbase/local/remote.json` (`server`, `vault_id`), per device and
-  never synced. `mimirbase remote add <server>/<vault-id>` sets it (the URL must be `http(s)://`, the id
+- **R-3.3.62** A vault's remote is `.allmend/local/remote.json` (`server`, `vault_id`), per device and
+  never synced. `allmend remote add <server>/<vault-id>` sets it (the URL must be `http(s)://`, the id
   1 to 64 of `A-Z a-z 0-9 _ -`); a vault that already has one is exit code 1.
-- **R-3.3.63** `mimirbase clone <server>/<vault-id> [path]` needs an empty or missing folder (default
-  the vault id) and the server's credentials; it writes the server's `.mimirbase/config.toml` byte for
+- **R-3.3.63** `allmend clone <server>/<vault-id> [path]` needs an empty or missing folder (default
+  the vault id) and the server's credentials; it writes the server's `.allmend/config.toml` byte for
   byte (a default config named after the id when the server has none), the remote, and a copy of
   the user-file credentials into the vault, then runs one sync. If that sync fails, the vault is
   left as set up (nothing is deleted) and the error ends with "the vault is set up; run `vault
   sync` in <path> to finish".
-- **R-3.3.64** `mimirbase sync` runs one round of the sync client (R-3.4.26) with the remote and the
+- **R-3.3.64** `allmend sync` runs one round of the sync client (R-3.4.26) with the remote and the
   stored device, and prints the revision and the files updated, merged and pushed, then one line
   per file left out (R-3.4.22): too large ("make it smaller to sync it") or with a name the server
   or another device cannot use ("rename it to sync it"); `--json` gives them as `skipped` and
   `too_large`.
-- **R-3.3.65** `mimirbase watch [--as actor]` records outside edits as the actor (default `external`;
+- **R-3.3.65** `allmend watch [--as actor]` records outside edits as the actor (default `external`;
   R-3.3.13) and, when the vault has a remote, keeps the sync loop running, pushing after each
   recorded edit; it prints `changed <path> (<actor>)` per edit and each round's result, and stops
   cleanly with exit code 0 on Ctrl-C or SIGTERM, printing `Stopped`.
-- **R-3.3.66** `mimirbase token create --name --role viewer|editor [--vault-id …]` creates an agent
+- **R-3.3.66** `allmend token create --name --role viewer|editor [--vault-id …]` creates an agent
   token on the remote's server (`POST /agent-tokens`) for the remote's vault (or the given ids)
   and prints it once; another role or a name the server refuses is exit code 1.
-- **R-3.3.67** The CLI logs with `tracing` to stderr only, at the level `MIMIRBASE_LOG` sets (default
+- **R-3.3.67** The CLI logs with `tracing` to stderr only, at the level `ALLMEND_LOG` sets (default
   `warn`); stdout carries only the command's output, so `--json` output stays parseable at any log
   level. It exports no traces or metrics: E9's export is for server processes and jobs, and the CLI
-  (including `mimirbase mcp` and `mimirbase watch`, which run for one local user) is not one.
-- **R-3.3.68** `mimirbase attach <file> --note <note> [--heading <h>]` copies a file of at most 32 MiB
+  (including `allmend mcp` and `allmend watch`, which run for one local user) is not one.
+- **R-3.3.68** `allmend attach <file> --note <note> [--heading <h>]` copies a file of at most 32 MiB
   (larger is exit code 1, before it is read) into the attachments folder, at the note's folder path, as R-3.10.10 does and
   appends its link to the note (created if missing) as `cli`, printing `Attached <path> to
-  <note>`; `--json` gives `path`, `link` and `note`. `mimirbase attachments [--note <note>]` lists the
+  <note>`; `--json` gives `path`, `link` and `note`. `allmend attachments [--note <note>]` lists the
   files that are not notes, one per line with the size and the notes linking to it (`--json`:
-  `attachments` as in R-3.3.49). `mimirbase lint` adds `unused-attachment` for the vault's attachments
+  `attachments` as in R-3.3.49). `allmend lint` adds `unused-attachment` for the vault's attachments
   folder (R-3.1.59) (docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md).
-- **R-3.3.69** `mimirbase note new <title> [--folder <folder>]` creates a note as R-3.10.15 does, as
+- **R-3.3.69** `allmend note new <title> [--folder <folder>]` creates a note as R-3.10.15 does, as
   `cli`, printing `Created <path>`; `--json` gives `path` and `change`.
-- **R-3.3.70** `mimirbase folder new <path>` creates an empty folder as R-3.10.15 does, printing
+- **R-3.3.70** `allmend folder new <path>` creates an empty folder as R-3.10.15 does, printing
   `Created <path>`; `--json` gives `path` and `change` (null: no file is written). A folder that
   exists, holding a file or empty, is a conflict (exit code 4).
 
 #### 3.3.4 The agent guide
 One text tells agents how to work in a vault: the short form in each vault's `AGENTS.md`, the full
-form from `mimirbase help agents` and MCP. Both come from the same source in `vault-core`, so they
+form from `allmend help agents` and MCP. Both come from the same source in `vault-core`, so they
 never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-full-guide-is-genera.md).
 
-- **R-3.3.71** `AGENTS.md` is the single entry for agents. Mimirbase's part of it is the managed
-  block: the lines from `<!-- mimirbase:start -->` to the first `<!-- mimirbase:end -->` after it,
-  the start marker followed by the version line `<!-- mimirbase:guide-version N -->`. Only `init`
+- **R-3.3.71** `AGENTS.md` is the single entry for agents. Allmend's part of it is the managed
+  block: the lines from `<!-- allmend:start -->` to the first `<!-- allmend:end -->` after it,
+  the start marker followed by the version line `<!-- allmend:guide-version N -->`. Only `init`
   writes the block (R-3.3.3); text outside the markers belongs to the user.
 - **R-3.3.72** When a vault opens (`open`, after the compaction of R-3.3.12), a root `AGENTS.md`
   whose block is of an older version, or has no version line, gets this version's block, written as
@@ -1210,16 +1210,16 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   the server last reported it, can't write (a viewer, R-2.2), the refresh is skipped and left to an
   owner's or editor's device, so a viewer never makes a change the server refuses
   (docs/decisions/2026-11-28-morning-answers-notes-tree-projects-agents-md-print-licences.md). An `AGENTS.md` without the block gets the lint
-  information `agents-md-unmanaged` (R-3.1.54), which points at `mimirbase help agents`.
-- **R-3.3.73** `mimirbase help agents` prints the full guide, needing no vault: the managed block's
+  information `agents-md-unmanaged` (R-3.1.54), which points at `allmend help agents`.
+- **R-3.3.73** `allmend help agents` prints the full guide, needing no vault: the managed block's
   text, then every task token, dates and times, recurrence, links, projects, the query language
-  (02), the CLI commands (a table a test pins to the commands `mimirbase` has), the MCP tools (from
+  (02), the CLI commands (a table a test pins to the commands `allmend` has), the MCP tools (from
   the server's own tool list, with whether each only reads), resources and prompts, and dos and
-  don'ts. `mimirbase help <command…>` prints that command's options, `mimirbase help` the list of
+  don'ts. `allmend help <command…>` prints that command's options, `allmend help` the list of
   commands; an unknown topic is exit code 2.
-- **R-3.3.74** The MCP server's `instructions` are the guide's essentials (read `mimirbase://guide`,
+- **R-3.3.74** The MCP server's `instructions` are the guide's essentials (read `allmend://guide`,
   pass `expected_rev`, prefer `edit_note`, never remove or copy `@id`, complete recurring tasks with
-  `complete_task`). The resource `mimirbase://guide` (`text/markdown`, listed before the notes) is
+  `complete_task`). The resource `allmend://guide` (`text/markdown`, listed before the notes) is
   the full guide of R-3.3.73, word for word.
 - **R-3.3.75** `init` writes no `CLAUDE.md`: Claude Code (v2.1.277 and later) reads `AGENTS.md` by
   itself when no `CLAUDE.md` is in the folder or above it, and a `CLAUDE.md` in the vault would make
@@ -1227,14 +1227,14 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   file to import `@AGENTS.md`, or Claude Code's "Project instructions" setting
   `claude-md-and-agents-md`.
 
-- **R-3.3.76** `mimirbase search <query> [--kind notes|tasks|all] [--limit N] [--json]` and MCP
+- **R-3.3.76** `allmend search <query> [--kind notes|tasks|all] [--limit N] [--json]` and MCP
   `search { query, kind?, limit? }` use ranked search (R-3.2.29) and return its hits, best first
-  (default limit 20); `mimirbase index status` reports the search index (documents, size, last
-  update) and `mimirbase index rebuild` rebuilds it. Read-only tokens may search.
+  (default limit 20); `allmend index status` reports the search index (documents, size, last
+  update) and `allmend index rebuild` rebuilds it. Read-only tokens may search.
 - **R-3.3.77** People and agents through MCP and the CLI (docs/proposals/agent-collaboration.md
   step 1): `query_tasks` hits name each task's `parent` and direct `subtasks` (line, `@id`, title,
   status), its `depth` and `progress` (R-3.2.32) and its `assignees` (R-3.2.33), so an agent sees
-  the tree in one call; its description says so. `mimirbase ls` shows them as R-3.3.57 says. A saved
+  the tree in one call; its description says so. `allmend ls` shows them as R-3.3.57 says. A saved
   view can hold an assignee filter (`assign:agent:claude -is:blocked`: an agent's tasks no open task
   blocks, R-3.2.1, R-3.2.13, R-3.2.34; `-status:Blocked` also leaves out those set Blocked by hand).
   The agent guide's "Working with people" (version 8) says what this step built and nothing of the
@@ -1245,14 +1245,14 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   `title` and `fields` in the same write of the task's line, as R-3.10.29's ops do: an added id
   already on the task is kept once, an id no task of the vault has is `not_found` and the task's
   own id `invalid_input`, nothing being written; a removed id goes whether it resolves or not.
-  An added id more than one task has (lint's `duplicate-id`, R-3.1.30) is `invalid_input`, naming the id and `mimirbase lint --fix`, nothing written, since which task was meant cannot be told (assumed 2026-11-29, not confirmed).
-  Blockers change only this way, so `update_task`'s `fields` naming `blocked-by` (keys are case-sensitive, R-3.1.13) is `invalid_input`, naming `add_blocked_by` and `remove_blocked_by`, and `mimirbase edit`'s `--set` or `--unset` of `blocked-by` is exit code 1, naming `--blocked-by` and `--unblock`, nothing written either way (review question vault-mcp#5; assumed 2026-11-29, not confirmed).
+  An added id more than one task has (lint's `duplicate-id`, R-3.1.30) is `invalid_input`, naming the id and `allmend lint --fix`, nothing written, since which task was meant cannot be told (assumed 2026-11-29, not confirmed).
+  Blockers change only this way, so `update_task`'s `fields` naming `blocked-by` (keys are case-sensitive, R-3.1.13) is `invalid_input`, naming `add_blocked_by` and `remove_blocked_by`, and `allmend edit`'s `--set` or `--unset` of `blocked-by` is exit code 1, naming `--blocked-by` and `--unblock`, nothing written either way (review question vault-mcp#5; assumed 2026-11-29, not confirmed).
   `query_tasks` reads `is:blocked` (R-3.2.34), and its hits and `agenda`'s carry `blocked` and
   `blocked_by`. `get_task` adds `blocked`, `blocked_by` (each `{id, state, path?, line?, title?}`,
   `state` one of `open`, `done`, `cancelled`, `missing`) and `blocks` (each `{id, path, line,
   title, status}`), so an agent sees what it waits on, and what waits on it, in one call.
-  `mimirbase edit <id>` takes `--blocked-by <id>` and `--unblock <id>`, each repeatable, mapped to
-  them; `mimirbase show` prints a `blocked by:` and a `blocks:` line per task (checkbox, title and
+  `allmend edit <id>` takes `--blocked-by <id>` and `--unblock <id>`, each repeatable, mapped to
+  them; `allmend show` prints a `blocked by:` and a `blocks:` line per task (checkbox, title and
   id; a missing one as `(missing) <id>`), and `ls` marks a blocked task `is:blocked`. The agent
   guide's "Working with people" (version 9) adds blockers and says nothing of claims, the decision
   handoff's Outcome or overwrite detection.
@@ -1291,13 +1291,13 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   (with `hold: {by, instance, since, stale}`), `done`, `cancelled`, `blocked`, `has_status`
   (`status`), `not_assigned`, `assigned_to_others` (`assignees`).
   With a sync server, a claim that would change nothing in the file is refused as `unconfirmable` (R-3.4.30) (assumed 2026-11-29, not confirmed).
-  The instance is `mimirbase mcp
-  --instance`, else one per process (stdio), or the MCP session (R-3.13.8). CLI: `mimirbase claim
-  <id> [--as <who>] [--instance <name>] [--force]` and `mimirbase release <id> [--as <who>]
+  The instance is `allmend mcp
+  --instance`, else one per process (stdio), or the MCP session (R-3.13.8). CLI: `allmend claim
+  <id> [--as <who>] [--instance <name>] [--force]` and `allmend release <id> [--as <who>]
   [--instance <name>]`, where `--as agent:<name>` claims as that agent (the actor `agent:<name>`),
   `--as <handle>` as a person (the actor `cli`), and no `--as` as a person without a handle; the
   instance is one per run unless named; a refusal is exit 7 naming the holder (R-3.3.53).
-  `mimirbase next --for <who> [--claim] [--instance <name>]` prints the next task: the first, in
+  `allmend next --for <who> [--claim] [--instance <name>]` prints the next task: the first, in
   Today's order (`sort: p, due`, 02; then path and line), of the open tasks assigned to it (an
   agent in the `unassigned` mode: or to nobody) that no open task blocks and a claim would take;
   `null` ("Nothing to do for …") when there is none; `--claim` claims it, and the next one when
@@ -1307,11 +1307,11 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
 - **R-3.3.80** The decision handoff through MCP and the CLI (docs/proposals/agent-collaboration.md
   "Summary" 5 and 9, steps 4 and 5): `complete_task` takes `outcome`, written as R-3.1.71 says in
   the same change as the completion (R-3.10.31); a task already done gets only the Outcome.
-  MCP and the CLI show no dialog: an agent or a script gives the Outcome with `outcome` on `complete_task` or `mimirbase done <id> --outcome <text>` (assumed 2026-11-29, not confirmed).
+  MCP and the CLI show no dialog: an agent or a script gives the Outcome with `outcome` on `complete_task` or `allmend done <id> --outcome <text>` (assumed 2026-11-29, not confirmed).
   `get_task` gives each `blocked_by` entry that resolves its answer (R-3.10.31): `outcome` (null
   without one), `ticked` (the blocker's done direct subtasks: `{id, title, line}`) and `notes`
   (each note the Outcome and the ticked options link to, once: `{path, title, text}`), and the
-  task's own `outcome`; `mimirbase show` prints them under each `blocked by:` line
+  task's own `outcome`; `allmend show` prints them under each `blocked by:` line
   (`outcome:`, `ticked:`, `note: <title> (<path>)`). So an agent that asked a person reads the
   decision in one call. The agent guide's "Working with people" (version 11) adds the handoff
   (options ending in `Other: …`, the Outcome, reading it back, giving one when completing a
@@ -1427,7 +1427,7 @@ in docs/decisions/2026-11-25-merge-uses-its-own-diff-over-atoms-instead-of-diffy
 
 #### 3.4.1 Sync client
 `crates/vault-core/src/sync/` is every client's sync (04 "Protocol"; server side in 3.9): the wire
-types shared with `vault-store` and `mimirbased` (`sync::wire`, one definition, E2), the client state
+types shared with `vault-store` and `allmend-server` (`sync::wire`, one definition, E2), the client state
 machine over a transport trait, an HTTP transport (feature `http`) and an in-process server for
 tests, and a runner thread for native clients.
 
@@ -1436,11 +1436,11 @@ tests, and a runner thread for native clients.
   with the JSON shapes of R-3.5.3. A change's optional `client_change_id` is left out when absent. A
   manifest applies a change's ops in order, each against its base hash, all or nothing. Clients and
   the store read an op leniently, ignoring fields they do not know, so a newer server's changes
-  still sync; `mimirbased` reads a push's ops strictly and refuses an unknown field (400
+  still sync; `allmend-server` reads a push's ops strictly and refuses an unknown field (400
   `invalid_body`) (decision 2026-11-27-sync-ops-tolerate-unknown-fields-when-read-pushes-stay-stric).
-- **R-3.4.21** The client's state is `.mimirbase/local/sync/state.json`: the last pulled revision and the
+- **R-3.4.21** The client's state is `.allmend/local/sync/state.json`: the last pulled revision and the
   bases, which are exactly the server's files (path → hash) at that revision; the base contents are
-  kept in `.mimirbase/local/sync/blobs/<hash>` for 3-way merges, and those no base refers to are
+  kept in `.allmend/local/sync/blobs/<hash>` for 3-way merges, and those no base refers to are
   removed. It also keeps the member's role as the server last reported it (`GET /vaults/{id}`,
   asked at the start of each round; a refusal of that request, as for an agent token, keeps the
   last one), a local cache that never reaches a synced file, for R-3.3.72. It is written atomically after every pull. One client syncs a vault at a time.
@@ -1520,7 +1520,7 @@ tests, and a runner thread for native clients.
 - **R-3.4.29** Binary files sync whole: a clash keeps the winner at the path and the loser as the
   conflict copy, on every device.
 - **R-3.4.30** Server-confirmed claims (docs/decisions/2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an.md): in a vault with a sync server
-  (`.mimirbase/local/remote.json` for the CLI and stdio MCP) a claim or release (R-3.3.79)
+  (`.allmend/local/remote.json` for the CLI and stdio MCP) a claim or release (R-3.3.79)
   counts only once the server has committed it. Under the client's round lock it pulls, decides
   and writes locally, and pushes that one file alone at once; committed, it succeeds. A push the
   server refuses as out of date (another device's write came first, R-3.9.3) puts the local
@@ -1538,7 +1538,7 @@ tests, and a runner thread for native clients.
   yet: its "Take this" is a local claim until app sync comes.
 
 ### 3.5 Server, storage, hosting and sharing
-[docs/spec/05-server.md](spec/05-server.md): `mimirbased`, storage, deployment, identity, sharing.
+[docs/spec/05-server.md](spec/05-server.md): `allmend-server`, storage, deployment, identity, sharing.
 `crates/vault-store/` is the vault store on S3-compatible object storage (05 "Storage" and "Vault
 store layout"): blobs, the change log, snapshots, the conditional-write probe and GC. The JSON of
 its objects is documented in `crates/vault-store/src/model.rs`. A change's `device` (04 "Model")
@@ -1570,7 +1570,7 @@ may be null, for writes that come from no device.
   with a create-only write. Writing it again finds one with the same manifest and timestamp and
   succeeds; a different snapshot at that revision is reported as corrupt. The ids are derived and
   optional (a snapshot without them is valid); ids that don't fit their snapshot are corrupt
-  (decision 2026-11-26-mimirbased-snapshots-carry-the-client-change-ids-of-the-retry-wi).
+  (decision 2026-11-26-vaultd-snapshots-carry-the-client-change-ids-of-the-retry-wi).
 - **R-3.5.8** Connecting to a store runs the conditional-write probe: a fresh key under
   `<prefix>/.probe/` is written twice create-only, and the second write must be refused (then the
   key is removed). A store that accepts it, or has no create-only writes, is refused with a typed
@@ -1796,15 +1796,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.27** The editor runs in a shadow root, so CodeMirror's styles are constructed stylesheets
   and the page keeps `style-src 'self'`; shortcuts look through the shadow boundary, so typing in the
   editor never triggers single-key shortcuts.
-- **R-3.6.28** The desktop app opens the folder named on its command line (`mimirbase-app <folder>`, the
+- **R-3.6.28** The desktop app opens the folder named on its command line (`allmend-app <folder>`, the
   first argument that isn't an option) before the UI asks for vaults; a folder that can't be opened
   leaves the app on its "no vault" screen. Opening a folder (by
   the command line or the folder dialog) opens the vault it is in: the nearest folder at or above it
-  that has a `.mimirbase/`, as the CLI finds its vault (R-3.3.54), so a folder inside a vault never
+  that has a `.allmend/`, as the CLI finds its vault (R-3.3.54), so a folder inside a vault never
   becomes a second, nested vault. Only a folder in no vault becomes one (R-3.3.3); one that holds an
-  vault is refused with `invalid` instead: an open vault, or any folder with a `.mimirbase/` below it,
+  vault is refused with `invalid` instead: an open vault, or any folder with a `.allmend/` below it,
   found by a breadth-first walk of at most 8 folder levels and 20,000 entries read that follows no
-  symbolic link, doesn't look into `.mimirbase/` and passes over folders it can't read. When the walk
+  symbolic link, doesn't look into `.allmend/` and passes over folders it can't read. When the walk
   reaches its bound without finding one, the folder becomes a vault (docs/decisions/2026-11-27-the-desktop-app-opens-the-enclosing-vault-remembers-its-fold.md,
   docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md).
 - **R-3.6.29** The web build runs the core as WASM (3.12), loaded only when a vault opens. It starts
@@ -1841,11 +1841,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.33** The desktop app remembers the folders it has mounted, per device, in `mounts.json` in
   the app's config folder (never in a vault), in the order they were opened, and opens them again at
   the next start, before the command-line folder (R-3.6.28). Closing a vault forgets it. A remembered
-  folder whose `.mimirbase/` can't be seen at start (a drive that isn't plugged in, a share that isn't
+  folder whose `.allmend/` can't be seen at start (a drive that isn't plugged in, a share that isn't
   connected, a folder deleted or no longer a vault), or that can't be opened, is never made a vault:
   it stays remembered but not open, listed as unavailable in Settings (its folder name, "Can't be
   reached: <path>", "Try again", "Close") and in the sidebar ("<n> vault(s) can't be reached",
-  linking to Settings). "Try again" opens it once its `.mimirbase/` is visible, never initialising it,
+  linking to Settings). "Try again" opens it once its `.allmend/` is visible, never initialising it,
   and otherwise says "<path> still can't be reached."; "Close" forgets it, and nothing else does
   (docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md). A
   folder keeps its place in the remembered order while it is unavailable and when it opens again
@@ -1892,7 +1892,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `http:` image gets no button. Nothing is ever loaded without the click. (docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md)
   A note embed (`![[Note]]`) stays a link. An embed the core can't resolve reads "<name>
   isn't in this vault". A file card opens the file in the
-  system's app on desktop (`core_open_file`, which refuses notes, `.mimirbase/`, paths outside the vault
+  system's app on desktop (`core_open_file`, which refuses notes, `.allmend/`, paths outside the vault
   and program or script types; a refusal is shown as "Couldn't open <name>" with the reason, and
   nothing else is offered) and downloads it on the web. A
   Ctrl/Cmd-click on a plain link to such a file (`[[report.pdf]]`) opens it the same way
@@ -1955,7 +1955,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   which also opens a PDF full of scripts and actions and checks that none runs) (docs/decisions/2026-11-27-attachments-in-the-app-inline-images-pdf-previews-with-pdf-j.md).
 - **R-3.6.41** The notes tree shows a vault's folders, notes and other files (R-3.6.62) as the core lists them
   (`listFolders`: every folder holding a note and every empty folder, folders first and
-  alphabetical, notes by file name, a note shown by its file name without `.md`; the file name and the heading change independently, docs/decisions/2026-11-27-file-names-and-headings-change-independently.md), without `.mimirbase/`, `views/` and the
+  alphabetical, notes by file name, a note shown by its file name without `.md`; the file name and the heading change independently, docs/decisions/2026-11-27-file-names-and-headings-change-independently.md), without `.allmend/`, `views/` and the
   attachments folder; project folders are in it (R-3.10.14). Each project
   folder (a folder that is a project's `ProjectSummary.folder`) carries a small project mark,
   named "Open project “<title>”", which opens the project's page, and its menu offers "Open
@@ -2501,9 +2501,9 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
 
 ### 3.8 Accounts and access
-`crates/mimirbased/` holds the account database (SQLite or Postgres: users, vaults, memberships, device
+`crates/allmend-server/` holds the account database (SQLite or Postgres: users, vaults, memberships, device
 and agent tokens, invites; 05 "Storage") and the account API; its routes and their JSON are listed
-in `crates/mimirbased/src/http/mod.rs`. The roles are section 2. Only local passwords exist so far;
+in `crates/allmend-server/src/http/mod.rs`. The roles are section 2. Only local passwords exist so far;
 OIDC (05 "Identity and auth") comes later.
 
 - **R-3.8.1** An email address is trimmed, put in Unicode NFC and lowercased once, when it enters
@@ -2569,12 +2569,12 @@ OIDC (05 "Identity and auth") comes later.
   restored, so a restore never races it; then removes every object of the vault from the store,
   `vault.json` last, then its account record with its memberships, invites and place in agent
   tokens' scopes. A purge that fails keeps the record and is finished by the next pass; failures
-  are logged once per pass, and `mimirbased.gc.purged_vaults` counts purges by `outcome`
+  are logged once per pass, and `allmend_server.gc.purged_vaults` counts purges by `outcome`
   (`purged`, `failed`). No client lists or restores deleted vaults yet (the API only).
 - **R-3.8.13** Every database function on vault-scoped data takes a grant from `authz` and scopes
   every query by the grant's vault id as well as the row's own id, so ids of another vault's rows
   match nothing.
-- **R-3.8.14** With `[telemetry] otlp_endpoint` set (off by default), `mimirbased` exports traces and
+- **R-3.8.14** With `[telemetry] otlp_endpoint` set (off by default), `allmend-server` exports traces and
   metrics over OTLP/HTTP (protobuf) to `<endpoint>/v1/traces` and `<endpoint>/v1/metrics`, and
   flushes them on shutdown. Each request is a server span named `<method> <route template>`, a
   child of the caller's `traceparent` when there is one, so the trace id is the same in the caller,
@@ -2590,11 +2590,11 @@ OIDC (05 "Identity and auth") comes later.
   `account_owner_id` (docs/decisions/2026-11-27-the-account-owner-stays-until-a-transfer.md).
 
 ### 3.9 Sync API
-`mimirbased`'s sync API on the vault store (`crates/mimirbased/src/sync.rs`, routes in
-`crates/mimirbased/src/http/mod.rs`; protocol in [04](spec/04-sync.md) "Protocol", layout in 3.5). Callers
+`allmend-server`'s sync API on the vault store (`crates/allmend-server/src/sync.rs`, routes in
+`crates/allmend-server/src/http/mod.rs`; protocol in [04](spec/04-sync.md) "Protocol", layout in 3.5). Callers
 use a device token or an agent token.
 
-- **R-3.9.1** `mimirbased` connects to the vault store at start and refuses to start when the store is
+- **R-3.9.1** `allmend-server` connects to the vault store at start and refuses to start when the store is
   unreachable or fails the conditional-write probe (R-3.5.8). A new vault is created in the store
   (`vault.json`) before its account record, so a store failure (503 `store_unavailable`) leaves no
   vault behind.
@@ -2602,7 +2602,7 @@ use a device token or an agent token.
   `hash` (otherwise 422 `blob_hash_mismatch`), is idempotent, and takes at most `[sync]
   max_blob_bytes` (32 MiB by default; 413 `payload_too_large`). `POST /vaults/{id}/blobs/missing`
   names which of up to 1000 hashes still need uploading. `GET /vaults/{id}/blobs/{hash}` streams the
-  content through `mimirbased` (no presigned URLs).
+  content through `allmend-server` (no presigned URLs).
 - **R-3.9.3** `POST /vaults/{id}/changes` `{ops}` (1 to 1000 put, delete and rename ops, each with its
   base hash; an empty or a longer list is refused with 422 `validation_failed` on `ops`) is committed only if every op's base hash matches the head (per-file compare-and-swap);
   otherwise nothing is committed and 409 `cas_conflict` lists each conflicting path with the
@@ -2616,7 +2616,7 @@ use a device token or an agent token.
   is present.
 - **R-3.9.5** Every path a change creates (a new file, a rename target) follows the vault-format
   path rules, is already in Unicode NFC, and does not differ only in letter case from another file
-  (R-3.1.1 to R-3.1.3), is not under `.mimirbase/local/`, and is neither a file where another file
+  (R-3.1.1 to R-3.1.3), is not under `.allmend/local/`, and is neither a file where another file
   needs a folder nor inside a path that is a file; otherwise 422 `invalid_path` names it.
 - **R-3.9.6** A snapshot is written at every revision divisible by `[sync] snapshot_every` (100). A
   failed snapshot is logged and does not fail the push.
@@ -2645,11 +2645,11 @@ use a device token or an agent token.
 - **R-3.9.10** `GET /vaults/{id}/changes?since=&limit=` returns up to `limit` (default 100, at most
   1000) changes after `since`, in order, and the head; `GET /vaults/{id}/head` the head revision;
   `GET /vaults/{id}/manifest?rev=` the files at `rev` (default the head).
-- **R-3.9.11** `mimirbased verify <vault>` checks that every blob GC keeps (R-3.9.9: the head's files
+- **R-3.9.11** `allmend-server verify <vault>` checks that every blob GC keeps (R-3.9.9: the head's files
   and every blob put by a change inside the `[gc] retention_days` window) exists and matches its
   hash, that the log has no gaps, and that it replays; blobs GC was allowed to remove are not
   checked. It prints a JSON report and exits 1 when there is a problem (decision
-  2026-11-27-mimirbased-verify-checks-the-blobs-gc-keeps).
+  2026-11-27-vaultd-verify-checks-the-blobs-gc-keeps).
 - **R-3.9.12** Blobs, changes and events reach only the vault in the path: a hash or a revision from
   another vault matches nothing there.
 - **R-3.9.13** A push may carry a `client_change_id` (1 to 128 of `A-Z a-z 0-9 . _ : -`), which the
@@ -2694,7 +2694,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   Moving a task before another task puts it, with its subtree, at that task's line and
   indentation, in that task's note (R-3.6.16).
 - **R-3.10.5** Lists: the Inbox per R-3.2.26; Today and Upcoming are the first `query` block of
-  `views/Today.md` and `views/Upcoming.md`, or the defaults `mimirbase init` writes when the note is
+  `views/Today.md` and `views/Upcoming.md`, or the defaults `allmend init` writes when the note is
   missing; a project's list is `project:<key>` (sub-projects included); any query text. A project's
   open-task count uses the same query. `[[` search offers notes (by title and text), headings
   (`Note#Heading`) and only tasks with an `@id` (`@t-…`), since only those can be linked (the
@@ -2752,8 +2752,8 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   (33,554,432 bytes; the sync server's default per-file limit, so a file taken in always syncs) is
   `invalid` with `field` `bytes` and a message naming the limit, before anything is written.
 - **R-3.10.11** `read_file(path)` returns the bytes of a vault file that is not a note (`invalid`
-  for a note or a path under `.mimirbase/`, `notFound` when missing). `list_attachments(note?)` lists the
-  files that are not notes, outside `.mimirbase/`, in path order, each with its `size` in bytes and
+  for a note or a path under `.allmend/`, `notFound` when missing). `list_attachments(note?)` lists the
+  files that are not notes, outside `.allmend/`, in path order, each with its `size` in bytes and
   `linkedFrom`: the notes with a link resolving to it (R-3.1.59), in path order; with `note`, only
   the files that note links to (`notFound` for a note the vault lacks). `file_info(path)` gives one
   such file's `size` and `linkedFrom` as `list_attachments` does, each linking note with its `title`,
@@ -2767,7 +2767,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   takes the file as the request body and the vault, note and file name percent-encoded in the
   `x-vault`, `x-note` and `x-file-name` headers; `core_read_file` answers with the bytes
   (`ArrayBuffer`). `core_open_file(vault, path)` opens a file in the system's app only when it is a
-  file of that vault that is not a note, not under `.mimirbase/`, reached through no symbolic link
+  file of that vault that is not a note, not under `.allmend/`, reached through no symbolic link
   (R-3.3.1), and not a program or script (`exe`, `bat`, `cmd`, `sh`, `js`, `desktop`, `lnk`,
   `msi`, `ps1`, `chm`, `iso`, … , and on Unix a file with an execute bit unless its extension is a
   known document type such as `pdf`, `csv` or `png`, since every file on an exFAT, FAT or NTFS
@@ -2786,7 +2786,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   without reading the file (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md). Without `root`, the views folder and the attachments folder (R-3.1.59) are left out; project
   folders (R-3.1.36) are shown with their notes, and the app marks them by `ProjectSummary.folder` (product owner, 2026-11-27: "Project folders should be
   first class notes in our new notes navigation tab."; docs/decisions/2026-11-27-new-folder-makes-an-empty-folder-numeric-dates-follow-the-da.md). With `root`, only that
-  folder and what is under it. A hidden folder (`.mimirbase/`, any segment starting with `.`) is
+  folder and what is under it. A hidden folder (`.allmend/`, any segment starting with `.`) is
   `invalid` as `root` and never listed, nor is a file whose name starts with `.` (R-3.1.68).
 - **R-3.10.15** `create_note { folder, name }` writes `<folder>/<stem>.md` holding `# <name>`
   (`""`: the root); the stem is the name made portable as R-3.1.53 makes a promoted note's
@@ -2898,7 +2898,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   status, complete_open }` (R-3.1.67); the latter's result lists every change it made, so one undo
   takes all of them back.
 - **R-3.10.25** File ops in the notes tree (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md), each through `applyOps` as the caller,
-  on a vault file that is not a note and not under `.mimirbase/` (else `invalid`; a file the vault
+  on a vault file that is not a note and not under `.allmend/` (else `invalid`; a file the vault
   lacks is `notFound`): `rename_file { path, name }` renames it in its folder to a name as typed,
   made portable as R-3.1.59 makes an added file's name (never numbered); `move_file { path, folder }`
   moves it into `folder` (`""`: the root), keeping its name; both first rewrite every link that
@@ -2948,7 +2948,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `@blocked-by`, else at the token's canonical place (R-3.1.27), with the task's own `@id` when it
   has none; it changes only those lines, one change per note in one apply. A blocker already on
   the task writes nothing; the task itself, or a blocker whose `@id` is invalid, is `invalid`.
-  A blocker whose existing `@id` resolves (R-3.1.70) to another task, a duplicate id (R-3.1.30) on the task itself or a third task, is `invalid` with the refusal `{ kind: "duplicateBlockerId", id }`, which the app words, telling the user to run `mimirbase lint --fix`, nothing written and every `@id` kept (assumed 2026-11-29, not confirmed).
+  A blocker whose existing `@id` resolves (R-3.1.70) to another task, a duplicate id (R-3.1.30) on the task itself or a third task, is `invalid` with the refusal `{ kind: "duplicateBlockerId", id }`, which the app words, telling the user to run `allmend lint --fix`, nothing written and every `@id` kept (assumed 2026-11-29, not confirmed).
   `remove_blocker { task, id }` removes every `@blocked-by` whose value, trimmed, is `id` from the
   task's line; one not there writes nothing. Both go through `apply` on the desktop and the web
   alike, with no new bridge command.
@@ -2987,9 +2987,9 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   version history no longer keeps `conflict`. The desktop shell's command is `core_restore
   { vault, change }`, the web binding's `restore(change)`.
 ### 3.11 Remote MCP: OAuth
-`mimirbased` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
-the MCP authorization spec (revision 2026-07-28); code in `crates/mimirbased/src/oauth.rs` and
-`crates/mimirbased/src/http/oauth.rs`. The page text is in `crates/mimirbased/locales/`.
+`allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
+the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and
+`crates/allmend-server/src/http/oauth.rs`. The page text is in `crates/allmend-server/locales/`.
 
 - **R-3.11.1** Metadata: `/.well-known/oauth-authorization-server` (RFC 8414: issuer = the public
   URL, `code_challenge_methods_supported` `["S256"]`, `authorization_response_iss_parameter_supported`)
@@ -3021,7 +3021,7 @@ the MCP authorization spec (revision 2026-07-28); code in `crates/mimirbased/src
   after they expired, and clients with no token, code or consent 30 days after they registered
   (docs/decisions/2026-11-26-oauth-rows-pruned-by-the-gc-pass.md).
 - **R-3.11.7** The sign-in and consent pages are in the first language of the browser's
-  `Accept-Language` (by quality) that has a catalogue in `crates/mimirbased/locales/`: the exact tag,
+  `Accept-Language` (by quality) that has a catalogue in `crates/allmend-server/locales/`: the exact tag,
   else the first catalogue of its language (`en`, `en-AU` → en-US; `de`, `de-AT` → de-DE; `no`,
   `nn` → nb), as the app does (R-3.6.5); else en-US. Every catalogue has the same keys and
   placeholders as en-US.
@@ -3039,7 +3039,7 @@ the storage adapters and a client wrapper
 - **R-3.12.1** A vault lives in a folder the user picked (File System Access API, Chromium-based
   browsers) or in the origin's private file system (OPFS, in a folder per vault), both behind one
   storage interface (list, read, write, append, rename, remove, make, remove and list empty
-  folders, lock; R-3.3.1). Opening loads every file, `.mimirbase/local/` included, and the empty
+  folders, lock; R-3.3.1). Opening loads every file, `.allmend/local/` included, and the empty
   folders into memory; the session runs on that mirror, and every change is journaled. Making and
   removing an empty folder are written unchecked; the storage leaves a folder that holds anything.
 - **R-3.12.2** Flushing writes the journal to the storage in order, under the vault's lock (Web Locks
@@ -3048,7 +3048,7 @@ the storage adapters and a client wrapper
   stored version is taken into the mirror and recorded in history as an external change (the tab's
   change stays in history), the note is reported as a conflict, and later changes to it (and to the
   target of a rename that was not written) in the same flush are skipped. Files under
-  `.mimirbase/local/` are written unchecked: history's log by appends, blobs by content.
+  `.allmend/local/` are written unchecked: history's log by appends, blobs by content.
 - **R-3.12.3** Refreshing lists the storage, re-reads files whose size or modification time changed
   and takes in those whose content differs (or that are gone): they are recorded as external
   changes and re-indexed, and the changed notes are reported. Empty folders made or removed
@@ -3074,8 +3074,8 @@ the storage adapters and a client wrapper
   window.
 
 ### 3.13 Remote MCP: server-side sessions
-`mimirbased` serves the MCP tools at `<public_url>/mcp` on the server's copy of each vault (code in
-`crates/mimirbased/src/mcp/`; the tools are `crates/vault-mcp`'s, the session 3.10's).
+`allmend-server` serves the MCP tools at `<public_url>/mcp` on the server's copy of each vault (code in
+`crates/allmend-server/src/mcp/`; the tools are `crates/vault-mcp`'s, the session 3.10's).
 
 - **R-3.13.1** Callers of `/mcp` present an agent token, made by hand or issued through OAuth
   (R-3.11.6), as `Authorization: Bearer`. Without a valid one the answer is 401 with
@@ -3085,7 +3085,7 @@ the storage adapters and a client wrapper
   are pushes as `agent:<token name>` (R-3.9.8), each file compared with the head (R-3.9.3) and
   re-checked against the store before a write is refused; the token's right to write the vault is
   decided again for every write, so a revoked or demoted token stops writing at once. The
-  session's history and caches (`.mimirbase/local/`) stay on the server and are never pushed. They
+  session's history and caches (`.allmend/local/`) stay on the server and are never pushed. They
   live in memory with the vault's copy (R-3.13.6), which keeps at most 32 MiB of the before and
   after versions behind undo and conflict records; past that the oldest are dropped, and undoing a
   change whose versions were dropped answers `unavailable` (undo unavailable), never an internal
@@ -3096,7 +3096,7 @@ the storage adapters and a client wrapper
   only for being initialised (R-3.13.4: one read of the store's manifest, remembered once a vault
   is), and `list_vaults` reads their settings from the config at the store's head
   (docs/decisions/2026-11-27-mcp-opens-only-the-vault-a-call-uses.md).
-- **R-3.13.4** A vault whose files no client has synced yet (no `.mimirbase/config.toml`) is left out
+- **R-3.13.4** A vault whose files no client has synced yet (no `.allmend/config.toml`) is left out
   of the caller's vaults until a client has synced it; a caller with no other vault gets
   `vault_not_initialised`.
 - **R-3.13.5** A token reaches only the vaults in its scope it can read (R-2.6, R-2.7); those it may
@@ -3124,7 +3124,7 @@ the storage adapters and a client wrapper
                   └──┬──────────┬──────────┬──────────┬─────────┘
         native       │   WASM   │  native  │  native  │
      ┌───────────────┴┐ ┌───────┴──────┐ ┌─┴──────┐ ┌─┴──────────────┐
-     │ Tauri 2 shells │ │ web (folder  │ │ vault  │ │ mimirbased (axum)  │
+     │ Tauri 2 shells │ │ web (folder  │ │ vault  │ │ allmend-server (axum)  │
      │ desktop+mobile │ │ or OPFS)     │ │ CLI    │ │ sync, MCP, auth│
      └──────┬─────────┘ └──────┬───────┘ └────────┘ └──┬──────────┬──┘
             └── React UI ──────┘                       │          │
@@ -3149,18 +3149,19 @@ the storage adapters and a client wrapper
 ## 5. Conventions
 
 - **Files:** UTF-8, LF written (CRLF accepted), portable paths (3.1).
-- **Names:** the product is **Mimirbase**, never translated and never shortened to "Mimir"
-  (docs/decisions/2026-11-27-the-product-is-named-mimirbase.md): the CLI `mimirbase`, the server
-  `mimirbased`, the desktop app `mimirbase-app` (app identifier `app.mimirbase`), a vault's own folder
-  `.mimirbase/`, environment variables `MIMIRBASE_*` and `MIMIRBASED_*`, the user config folder
-  `$XDG_CONFIG_HOME/mimirbase/`, the MCP server name `mimirbase`. "Vault" stays the word for a workspace.
+- **Names:** the product is **Allmend**, written with one capital in running text and never translated
+  (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md): the CLI `allmend`, the server
+  `allmend-server`, the desktop app `allmend-app` (app identifier `app.allmend`), a vault's own folder
+  `.allmend/`, environment variables `ALLMEND_*` and `ALLMEND_SERVER_*`, the user config folder
+  `$XDG_CONFIG_HOME/allmend/`, the keychain service and the MCP server name `allmend`. No code reads,
+  moves or detects the earlier name's folders or variables (no migration, same decision). "Vault" stays the word for a workspace.
 - **Locales:** en-US, en-GB, de-DE, de-CH, fr, it, es, nl, sv, da, nb, fi
   (docs/decisions/2026-11-25-twelve-launch-locales.md). Dates, times and numbers are formatted with
   `Intl` for the user's locale, never by hand. de-CH: no ß, Swiss formats.
   - Norwegian is Bokmål (nb). French, Italian, Spanish and Dutch use one variant each (fr-FR, it-IT, es-ES, nl-NL).
   - Register: informal address (du, tu, tú, je), as personal productivity apps usually do.
   - Quick-capture date parsing ("tomorrow 3pm") works in English at launch, and other locales are added as per-locale grammar data on the same parser. The UI is fully translated in all twelve.
-- **Error shapes:** problem+json from `mimirbased`; MCP tool errors carry a code and, for revision
+- **Error shapes:** problem+json from `allmend-server`; MCP tool errors carry a code and, for revision
   conflicts, the current revision and content.
 
 ## 6. Quality workflow
@@ -3171,7 +3172,7 @@ The gate (`make check`), the slow suites and the review loop: see CLAUDE.md and 
 
 1. **Local core:** vault-core (format, index, query), CLI, stdio MCP, desktop app against a local
    folder.
-2. **Sync server:** `mimirbased` with the vault store on S3-compatible storage (authoritative) and SQLite for
+2. **Sync server:** `allmend-server` with the vault store on S3-compatible storage (authoritative) and SQLite for
    accounts; device and agent tokens; web client; history; change feed
    (docs/proposals/sync-server.md).
 3. **Mobile:** iOS and Android shells, quick capture, widgets, local notifications.

@@ -212,15 +212,15 @@
     {
       "id": "vaultd-http",
       "include": [
-        "crates/mimirbased/src/http/**",
-        "crates/mimirbased/src/oauth.rs",
-        "crates/mimirbased/src/token.rs",
-        "crates/mimirbased/src/ratelimit.rs",
-        "crates/mimirbased/src/password.rs",
-        "crates/mimirbased/tests/db/cases/oauth.rs",
-        "crates/mimirbased/tests/db/cases/accounts.rs",
-        "crates/mimirbased/tests/db/cases/agent_tokens.rs",
-        "crates/mimirbased/tests/db/cases/health.rs"
+        "crates/allmend-server/src/http/**",
+        "crates/allmend-server/src/oauth.rs",
+        "crates/allmend-server/src/token.rs",
+        "crates/allmend-server/src/ratelimit.rs",
+        "crates/allmend-server/src/password.rs",
+        "crates/allmend-server/tests/db/cases/oauth.rs",
+        "crates/allmend-server/tests/db/cases/accounts.rs",
+        "crates/allmend-server/tests/db/cases/agent_tokens.rs",
+        "crates/allmend-server/tests/db/cases/health.rs"
       ],
       "lenses": [
         "security",
@@ -236,12 +236,12 @@
     {
       "id": "vaultd-db",
       "include": [
-        "crates/mimirbased/src/db/**",
-        "crates/mimirbased/migrations/**",
-        "crates/mimirbased/src/authz.rs",
-        "crates/mimirbased/tests/db/cases/members.rs",
-        "crates/mimirbased/tests/db/cases/isolation.rs",
-        "crates/mimirbased/tests/db/cases/vaults.rs"
+        "crates/allmend-server/src/db/**",
+        "crates/allmend-server/migrations/**",
+        "crates/allmend-server/src/authz.rs",
+        "crates/allmend-server/tests/db/cases/members.rs",
+        "crates/allmend-server/tests/db/cases/isolation.rs",
+        "crates/allmend-server/tests/db/cases/vaults.rs"
       ],
       "lenses": [
         "security",
@@ -257,9 +257,9 @@
     {
       "id": "vaultd-mcp",
       "include": [
-        "crates/mimirbased/src/mcp/**",
-        "crates/mimirbased/tests/db/cases/mcp.rs",
-        "crates/mimirbased/tests/db/cases/mcp_http.rs"
+        "crates/allmend-server/src/mcp/**",
+        "crates/allmend-server/tests/db/cases/mcp.rs",
+        "crates/allmend-server/tests/db/cases/mcp_http.rs"
       ],
       "lenses": [
         "security",
@@ -275,28 +275,28 @@
     {
       "id": "vaultd",
       "include": [
-        "crates/mimirbased/**"
+        "crates/allmend-server/**"
       ],
       "exclude": [
-        "crates/mimirbased/Cargo.toml",
-        "crates/mimirbased/migrations/**",
-        "crates/mimirbased/src/authz.rs",
-        "crates/mimirbased/src/db/**",
-        "crates/mimirbased/src/http/**",
-        "crates/mimirbased/src/mcp/**",
-        "crates/mimirbased/src/oauth.rs",
-        "crates/mimirbased/src/password.rs",
-        "crates/mimirbased/src/ratelimit.rs",
-        "crates/mimirbased/src/token.rs",
-        "crates/mimirbased/tests/db/cases/accounts.rs",
-        "crates/mimirbased/tests/db/cases/agent_tokens.rs",
-        "crates/mimirbased/tests/db/cases/health.rs",
-        "crates/mimirbased/tests/db/cases/isolation.rs",
-        "crates/mimirbased/tests/db/cases/mcp.rs",
-        "crates/mimirbased/tests/db/cases/mcp_http.rs",
-        "crates/mimirbased/tests/db/cases/members.rs",
-        "crates/mimirbased/tests/db/cases/oauth.rs",
-        "crates/mimirbased/tests/db/cases/vaults.rs"
+        "crates/allmend-server/Cargo.toml",
+        "crates/allmend-server/migrations/**",
+        "crates/allmend-server/src/authz.rs",
+        "crates/allmend-server/src/db/**",
+        "crates/allmend-server/src/http/**",
+        "crates/allmend-server/src/mcp/**",
+        "crates/allmend-server/src/oauth.rs",
+        "crates/allmend-server/src/password.rs",
+        "crates/allmend-server/src/ratelimit.rs",
+        "crates/allmend-server/src/token.rs",
+        "crates/allmend-server/tests/db/cases/accounts.rs",
+        "crates/allmend-server/tests/db/cases/agent_tokens.rs",
+        "crates/allmend-server/tests/db/cases/health.rs",
+        "crates/allmend-server/tests/db/cases/isolation.rs",
+        "crates/allmend-server/tests/db/cases/mcp.rs",
+        "crates/allmend-server/tests/db/cases/mcp_http.rs",
+        "crates/allmend-server/tests/db/cases/members.rs",
+        "crates/allmend-server/tests/db/cases/oauth.rs",
+        "crates/allmend-server/tests/db/cases/vaults.rs"
       ],
       "lenses": [
         "security",
@@ -537,7 +537,7 @@
         "duplication"
       ],
       "exclude": [
-        "deploy/mimirbased/Dockerfile"
+        "deploy/allmend-server/Dockerfile"
       ]
     }
   ]

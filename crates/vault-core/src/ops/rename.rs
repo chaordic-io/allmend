@@ -514,7 +514,7 @@ fn reads_back(
 ///
 /// # Errors
 /// [`OpError::NoSuchFile`] for `old`; [`OpError::NotAnAttachment`] if `old` or `new` is a note
-/// or under `.mimirbase/`; [`OpError::Exists`] if a file or note has `new`'s path (ignoring case).
+/// or under `.allmend/`; [`OpError::Exists`] if a file or note has `new`'s path (ignoring case).
 pub fn rename_file_links(
     set: &NoteSet<'_>,
     files: &FileTable,

@@ -1,5 +1,5 @@
 /**
- * The product's name (docs/decisions/2026-11-27-the-product-is-named-mimirbase.md).
+ * The product's name (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md).
  * A name, so it is the same in every locale.
  */
-export const PRODUCT_NAME = "Mimirbase";
+export const PRODUCT_NAME = "Allmend";

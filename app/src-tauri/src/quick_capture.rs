@@ -2,7 +2,7 @@
 //!
 //! It is registered through the OS's global-shortcut API (tauri-plugin-global-shortcut). On Linux
 //! that API is X11 only, so under Wayland the hotkey is not registered; there the fallback is
-//! binding a system shortcut to `mimirbase add --gui`. A hotkey another app already holds is not
+//! binding a system shortcut to `allmend add --gui`. A hotkey another app already holds is not
 //! registered either. Neither is an error: the app works without it, and `app_info` says so.
 
 use tauri::{App, Emitter, Manager, Runtime};

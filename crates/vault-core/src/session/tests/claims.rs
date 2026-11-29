@@ -296,7 +296,7 @@ fn r_3_3_79_release_frees_the_task_and_takes_off_only_what_the_claim_added() {
 #[test]
 fn r_3_3_79_an_agent_releases_only_its_own_claim_a_person_any() {
     // R-3.3.79: another instance's release is refused with the holder; a person's ("Release
-    // claim" in the app, `mimirbase release`) frees it.
+    // claim" in the app, `allmend release`) frees it.
     let (mut s, _) = session(&[("Inbox.md", TASKS)]);
     let one = agent("claude", "one", ClaimMode::Assigned);
     claim(&mut s, "t-bugs", &one, false);

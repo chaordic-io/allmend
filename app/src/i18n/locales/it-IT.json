@@ -37,7 +37,7 @@
   "error.io": "Impossibile leggere o salvare il file.",
   "error.internal": "Qualcosa è andato storto.",
   "error.danglingLink": "«{note}» rimanda a «{link}», che in questo vault non c’è. Con questa modifica quel link porterebbe a questo file. Modifica prima il link oppure scegli un altro nome o un’altra cartella.",
-  "error.duplicateBlockerId": "Anche un’altra attività ha l’ID {id}: verrebbe collegata quest’ultima, non quella che hai scelto. Esegui «mimirbase lint --fix» per dare a ogni attività un ID suo, poi aggiungi di nuovo l’attività bloccante.",
+  "error.duplicateBlockerId": "Anche un’altra attività ha l’ID {id}: verrebbe collegata quest’ultima, non quella che hai scelto. Esegui «allmend lint --fix» per dare a ogni attività un ID suo, poi aggiungi di nuovo l’attività bloccante.",
   "error.claimHeld": "{count, plural, one {{names} ha già preso in carico questa attività.} other {{names} hanno già preso in carico questa attività.}}",
   "error.claimHeldSomeone": "Qualcuno ha già preso in carico questa attività.",
   "error.claimDone": "Questa attività è già completata, non c’è più niente da prendere in carico.",

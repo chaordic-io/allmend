@@ -71,7 +71,7 @@ format unchanged (§3, §Q6).
   - a folder project, the `index.md` of a folder, whose notes and subfolders all belong to it.
 
   A task's project is its own `@project(key)`, else its parent task's project, else its location
-  (R-3.1.39). The app can't create a project. The CLI can: `mimirbase project new` writes
+  (R-3.1.39). The app can't create a project. The CLI can: `allmend project new` writes
   `projects/<Title>.md`, R-3.3.58.
 - **Capture** (R-3.6.4, R-3.7, 06-ux "Quick capture"):
   - it saves to the Inbox note;
@@ -159,7 +159,7 @@ format unchanged (§3, §Q6).
   - **Shows:** the vault's folders and notes, folders first, alphabetical. A disclosure arrow
     expands or collapses a folder, and the expanded state is remembered per device.
   - **Hidden:** the projects folder, which has its own "Projects" section; `views/` (under Views);
-    `attachments/` (§Q10); and `.mimirbase/`.
+    `attachments/` (§Q10); and `.allmend/`.
   - **Actions:** a click opens a note in the editor. A "+" on hover makes a new note or folder.
   - **Right-click or "…":** rename, move to…, delete.
   - **Drag:** drag a note onto a folder to move it.
@@ -201,8 +201,8 @@ format unchanged (§3, §Q6).
   the next date, and the next instance in Upcoming with its chip.
 
 **CLI and MCP** *(convention: kept small)*
-- `mimirbase project new` creates the folder.
-- `mimirbase note new` and `mimirbase folder new` are added.
+- `allmend project new` creates the folder.
+- `allmend note new` and `allmend folder new` are added.
 - MCP `create_task` accepts `project` by name, as it does by key.
 
 ## 4. Options considered
@@ -264,7 +264,7 @@ Both still fit.
 ## Q. Questions for the user
 
 1. **Single-note projects (a note with `type: project` that isn't an `index.md`)?** Options:
-   - (a) no longer projects; `mimirbase lint` reports each one, and `lint --fix` (or a button in the
+   - (a) no longer projects; `allmend lint` reports each one, and `lint --fix` (or a button in the
      app) moves it to `projects/<Name>/index.md` *(recommended: one construct)*;
    - (b) keep them as a second kind for small projects.
 2. **Project folders outside `projects/`?** Options:
@@ -305,10 +305,10 @@ Both still fit.
      saves *(recommended)*;
    - (b) an Edit mode with Save and Cancel.
 10. **What the notes tree shows:** Options:
-    - (a) everything except `.mimirbase/`, the projects folder (its own section), `views/` (under
+    - (a) everything except `.allmend/`, the projects folder (its own section), `views/` (under
       Views) and `attachments/` (reached from notes and the task panel) *(recommended)*;
-    - (b) everything except `.mimirbase/`, `attachments/` included;
-    - (c) everything except `.mimirbase/`, the projects folder included as a plain folder too.
+    - (b) everything except `.allmend/`, `attachments/` included;
+    - (c) everything except `.allmend/`, the projects folder included as a plain folder too.
 11. **Deleting a note or folder from the tree:** Options:
     - (a) asks first, then deletes through history (undoable, and listed under "Recently deleted"
       once version history is built) *(recommended)*;
@@ -329,7 +329,7 @@ inside a project are plain folders; 4 notes directly in `projects/` are not proj
 5 a project's new tasks go into its `index.md`; 6 `#Name` in capture is a project, tags are added in
 the detail panel or editor; 7 an unknown name shows a "New project" chip and is created on save;
 8 "Add task" in your own views takes the fields their query fixes when unambiguous; 9 detail-panel
-fields save as they change; 10 the tree hides `.mimirbase/`, the projects folder, `views/` and
+fields save as they change; 10 the tree hides `.allmend/`, the projects folder, `views/` and
 `attachments/`; 11 deleting asks first and is undoable; 12 built right after the current round,
 before version history.
 
@@ -362,7 +362,7 @@ created. And we should highlight them in views as recurring." (product owner, 20
   (new: status choice, list defaults, project page order, recurrence data,
   `fix_project_notes`), `session/capture_save.rs` (new: capture with defaults, new projects),
   `session/files.rs` (new: note and folder ops, `list_folders`), `vault/config.rs` (`projects`).
-  `vault-cli`: `mimirbase note new`, `mimirbase folder new`, `project new` makes the folder, `lint --fix`
+  `vault-cli`: `allmend note new`, `allmend folder new`, `project new` makes the folder, `lint --fix`
   moves single-note projects. `vault-mcp`: `create_task` takes a project by name. Bridges:
   `core_query_tasks` (`status`), `core_list_folders`, `core_capture_preview` (`vault`); wasm
   `queryTasks(query, status)`, `listFolders(root)`. All writes go through `applyOps` with the new

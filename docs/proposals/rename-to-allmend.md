@@ -1,6 +1,6 @@
 ---
 title: Rename the product from Mimirbase to Allmend
-status: proposal             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-11-29
 area: [product, brand]
 decisions: [2026-11-29-the-product-is-renamed-to-allmend]
@@ -463,8 +463,30 @@ allmend.com not bought.
 
 ## Q-a. Answers
 
-<!-- Filled in when the user answers, with their words and the date. -->
+- 2026-11-29, product owner (through the main session's brief): build the recommended answers, except
+  Q3 (c), no old-folder guard and no AGENTS.md marker refresh, and Q4 (b), the old variables are
+  neither read nor checked ("a plain rename"); Q6 (a), no `mimirbase` command. Q7 to Q10 are brand
+  and ops to-dos, not build steps.
 
 ## Built
 
-<!-- Conventions taken during the build, so they can be revisited. -->
+Built 2026-11-29 as one change (uncommitted at the time of writing), with these conventions:
+
+- `vault_dir!()` in `crates/vault-core/src/lib.rs` is the one literal; `VAULT_DIR` (in `paths`,
+  re-exported by `vault`), `LOCAL_DIR`, `TEMP_MARKER`, `CONFIG_PATH`, the history, sync and
+  case-rename paths are `concat!`ed from it, and the error texts that name the folder are formatted
+  from the constants. The Tauri shell and the CLI use `VAULT_DIR`/`LOCAL_DIR`. The web adapters
+  (`crates/vault-wasm/js/src/storage.ts`) keep a TS `VAULT_DIR`, checked against the wasm export
+  `vaultDir()` in `js/test/wasm.test.ts`. Doc comments and the agent guide's prose still spell
+  `.allmend/` out.
+- `make name-check` (`scripts/name-check.sh`, its test `scripts/name-check.test.sh`) looks at text and
+  paths of tracked and new unignored files. Allow-list: `docs/decisions/`, `docs/DECISIONS.md`,
+  `docs/history.md` and `CHANGELOG*` (if ever present), `.agents/HISTORY.md`, the review loop's
+  `ledger.jsonl`, `history.jsonl` and `trees.jsonl`, this proposal, the generated proptest seeds in
+  `crates/vault-wasm/proptest-regressions/`, and the script and its test.
+- Not built, by the product owner's answers: the old-folder guard, the old-env refusal, the shim; and
+  deploy/README's "Coming from mimirbased" note (§3.4) was left out, since no kept self-hosted
+  server is known (Q7) and the name check would flag it. Built proposals were renamed too (the brief:
+  only history-of-naming text keeps the old name). The broken decision links
+  `2026-11-26-…snapshots…` and `2026-11-27-…verify…` in the spec now name the files as they are
+  (`vaultd-…`).

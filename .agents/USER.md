@@ -9,7 +9,12 @@
 
 ## Standing preferences (in the team's own words)
 
-- Agents don't commit, branch or push; the product owner commits (chosen 2026-11-25).
+- Commits (changed 2026-11-29): agents commit at verified points (after a test build's checks pass) as
+  the product owner, `Wille Faler <wfaler@chaordic.io>`, on main, with no attribution line; agents
+  don't push or branch. Product owner: "make the builds, make commits at the opportune points, but use
+  my name and email … Just keep going, I will check in once in a while. If decisions are needed that
+  are blocking progress, take your recommendation, but keep going. If I am at the keyboard, let me
+  know so I can know." (Until 2026-11-29: agents didn't commit; the product owner did.)
 - Suggested commit messages carry no `Co-Authored-By:` or other attribution line (product owner, 2026-11-28: "I do the committing here. No Co-Authored-By commits!").
 - Runs coding agents sandboxed, always ("I don't want accidental actions outside the scope of what I am working on", 2026-11-29): design agent features so a sandboxed agent with only the vault and the binary is a first-class, recommended setup.
 - "I prefer correctness over swiftness" (2026-11-28): verify each build step on its own (review

@@ -132,7 +132,7 @@ fn under_heading(note: &ParsedNote, heading: &str) -> (usize, String) {
 }
 
 /// Refuses a path a note operation may not write (R-3.1.57: notes are `.md` files): a file
-/// that is not markdown, or one inside a hidden folder or named with a leading dot (`.mimirbase/`,
+/// that is not markdown, or one inside a hidden folder or named with a leading dot (`.allmend/`,
 /// `.git/`, `.github/`), which are not notes (R-3.3.13). Without this, the note operations
 /// would let an agent write any file in the vault.
 ///

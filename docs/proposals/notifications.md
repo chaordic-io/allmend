@@ -48,7 +48,7 @@ created and assigned to us, but not made by us - do we have a way of dealing wit
    (b) everything on; (c) everything off.
 2. **Desktop running in the background** (tray, start at login), so notifications arrive with the
    window closed: (a) offered, off by default *(recommended)*; (b) on by default; (c) not offered.
-3. **Mobile push provider:** (a) APNs and FCM directly from `mimirbased` *(recommended: no third
+3. **Mobile push provider:** (a) APNs and FCM directly from `allmend-server` *(recommended: no third
    party)*; (b) a push service.
 
 ## Q-a. Answers
@@ -56,6 +56,6 @@ created and assigned to us, but not made by us - do we have a way of dealing wit
 After app sync; no email digest; desktop, mobile and the web browser (product owner, 2026-11-28,
 quoted above); "Otherwise, as recommended.": §Q1 (a) reminders, assigned-by-someone-else and
 waiting-on-your-decision on, the due/overdue digest on at 09:00, changes to your tasks off; §Q2 (a)
-background running offered, off by default; §Q3 (a) APNs and FCM directly from `mimirbased`.
+background running offered, off by default; §Q3 (a) APNs and FCM directly from `allmend-server`.
 
 ## Built

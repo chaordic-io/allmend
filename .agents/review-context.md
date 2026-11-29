@@ -5,7 +5,7 @@ reviewer reads its lens's section here first. Keep each section short: facts a
 reviewer needs (paths, commands, sizes, rules), not explanations.
 
 **Project:** offline-first markdown tasks and notes. A Rust core (`crates/vault-core`) is used natively
-and as WASM. Tauri 2 shells with a React UI (`app/`). A multi-tenant Rust server (`crates/mimirbased`)
+and as WASM. Tauri 2 shells with a React UI (`app/`). A multi-tenant Rust server (`crates/allmend-server`)
 keeps vault data in an authoritative object store (S3-compatible: blobs, a log created with conditional
 writes, snapshots) and accounts in SQLite or Postgres. A CLI (`crates/vault-cli`). MCP is
 offered over stdio and HTTP. Most of this is planned; paths take effect as code lands.
@@ -14,7 +14,7 @@ offered over stdio and HTTP. Most of this is planned; paths take effect as code 
 
 - Rules: docs/SPEC.md section 2 (roles), docs/spec/05-server.md (identity, sharing, security notes),
   docs/spec/03-agents-mcp-cli.md (tokens).
-- Isolation: the vault is the tenant boundary. Every `mimirbased` data access is scoped by vault ID and
+- Isolation: the vault is the tenant boundary. Every `allmend-server` data access is scoped by vault ID and
   checked against the caller's role (user, device or agent token) before it touches the account database or the vault store.
   A vault ID from a request is never trusted without that check. Each access path has a cross-vault test.
 - Never in vault files: membership, roles, tokens. Tokens are stored hashed. Vault content is
@@ -34,15 +34,15 @@ offered over stdio and HTTP. Most of this is planned; paths take effect as code 
 - Rust: `cargo test`, `cargo llvm-cov` with thresholds; app: `npx vitest run --coverage` (planned).
 - Property and fuzz tests: proptest and cargo-fuzz (parser round-trip, merge never drops text, query
   parser), fast-check (UI-side logic).
-- Real services: testcontainers-rs for Postgres and SeaweedFS (S3) in `mimirbased` tests. Never mock the database
+- Real services: testcontainers-rs for Postgres and SeaweedFS (S3) in `allmend-server` tests. Never mock the database
   or the blob store.
-- Isolation: every `mimirbased` data-access path has a cross-vault isolation test.
+- Isolation: every `allmend-server` data-access path has a cross-vault isolation test.
 
 ## architecture
 
 - **Layers and what each may import:** `vault-core` domain modules (format, query, merge) are pure,
   with no IO. The core's IO adapters (fs, index database, network) sit behind traits. `vault-cli`,
-  `mimirbased` and `app/src-tauri` compose the core and do IO, and hold no format or merge logic.
+  `allmend-server` and `app/src-tauri` compose the core and do IO, and hold no format or merge logic.
   `app/src` (React) calls the core through Tauri commands or WASM, and never parses or writes
   markdown itself (E12).
 - **Invariants:** the files are the source of truth (E11); only the core writes vault markdown, with
@@ -85,8 +85,8 @@ offered over stdio and HTTP. Most of this is planned; paths take effect as code 
 - Contracts:
   - the vault file format (docs/spec/01-vault-format.md), a published format that agents and
     every client depend on;
-  - the sync API between clients and `mimirbased` (docs/spec/04-sync.md; the OpenAPI document is
-    generated from `mimirbased` when it is built);
+  - the sync API between clients and `allmend-server` (docs/spec/04-sync.md; the OpenAPI document is
+    generated from `allmend-server` when it is built);
   - the MCP tool schemas (docs/spec/03-agents-mcp-cli.md);
   - the CLI's `--json` output.
 - Consumers on old versions: mobile and desktop app versions in the field talk to newer servers,
@@ -98,7 +98,7 @@ offered over stdio and HTTP. Most of this is planned; paths take effect as code 
 ## localisation
 
 - Locales: en-US (default), en-GB, de-DE, de-CH, fr, it, es, nl, sv, da, nb, fi.
-- Catalogues: `app/src/i18n/locales/<locale>.json` (planned). `mimirbased` emails and error messages are
+- Catalogues: `app/src/i18n/locales/<locale>.json` (planned). `allmend-server` emails and error messages are
   localised too. API error codes stay language-neutral.
 - Register and variants: docs/SPEC.md section 5. de-CH never uses ß. Dates and numbers are formatted
   through `Intl`, never by hand.

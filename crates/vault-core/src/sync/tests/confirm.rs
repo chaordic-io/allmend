@@ -1,7 +1,7 @@
 //! Server-confirmed claims (R-3.4.30) over the in-process server: of two devices claiming one
 //! task, exactly one wins; a claim the server refuses as out of date is put back and decided
 //! again on the server's version; offline, nothing is claimed. The same flow against a real
-//! `mimirbased` is in `crates/vault-cli/tests/claims.rs`.
+//! `allmend-server` is in `crates/vault-cli/tests/claims.rs`.
 
 use std::sync::Arc;
 

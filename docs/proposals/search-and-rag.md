@@ -28,18 +28,18 @@ useful. Search index can live in the vault as files. Spitball with me." Then, as
    replace in the open note.
 2. **Proper full-text ranking with Tantivy** (Rust, Lucene-like, MIT): BM25, phrases, prefix and
    fuzzy matching, field boosts (title > headings > body > attachment text), Snowball stemming for
-   all 12 UI languages, highlighted snippets. The index is per device in `.mimirbase/local/search/`:
+   all 12 UI languages, highlighted snippets. The index is per device in `.allmend/local/search/`:
    derived, never synced, rebuilt from the files at any time, updated incrementally from the watcher.
 3. **Attachments' text**, extracted in the core and cached by content hash
-   (`.mimirbase/local/extract/<hash>.txt`): text-like files, PDF, Word / PowerPoint / Excel
+   (`.allmend/local/extract/<hash>.txt`): text-like files, PDF, Word / PowerPoint / Excel
    (`.docx/.pptx/.xlsx`), OpenDocument; results point at the file and page.
 4. **Semantic search**: notes, tasks and attachment text in chunks, embedded by a local model by
    default (nothing leaves the device) or by a provider with your own key; vectors per device in
-   `.mimirbase/local/vectors/`; hybrid ranking (BM25 + vectors, reciprocal rank fusion).
+   `.allmend/local/vectors/`; hybrid ranking (BM25 + vectors, reciprocal rank fusion).
 5. **"Ask your vault"** (RAG): retrieval, then your chosen model with your own key (Claude, GPT, a
    local model) answers with citations that open the exact note line, task or page. It never writes.
 6. **For agents**: MCP `search` (hybrid retrieval, paths and lines, no LLM of ours involved) and
-   `mimirbase search`. This is "bring your own agent" done properly: agents get the vault's best
+   `allmend search`. This is "bring your own agent" done properly: agents get the vault's best
    context, through their own models.
 7. **Hosted service**: a server-side index and embeddings for the web app, phones and remote MCP, as
    part of the subscription (docs/proposals/business-model.md).
@@ -97,17 +97,17 @@ bring-your-own models over a built-in AI.
 - **CLI and stdio MCP for local agents** (Claude Code and others), every step, same results as the app
   (product owner, 2026-11-27: "I presume these would also be available to local agents like claude code
   as CLI tools."):
-  - `mimirbase search <query> [--kind notes|tasks|files] [--mode text|semantic|hybrid] [--limit N]
+  - `allmend search <query> [--kind notes|tasks|files] [--mode text|semantic|hybrid] [--limit N]
     [--json]`: ranked hits with path, line or page, snippet and score (step 1 text; steps 2–3 add files
     and semantic/hybrid);
-  - `mimirbase text <file> [--json]`: an attachment's extracted text with page or slide markers, so an
+  - `allmend text <file> [--json]`: an attachment's extracted text with page or slide markers, so an
     agent can read a PDF or PowerPoint without its own parser (step 2);
-  - `mimirbase index status|rebuild`: what is indexed, what is not and why (steps 1–3);
-  - `mimirbase ask "<question>" [--json]`: the RAG answer with citations through the vault's configured
+  - `allmend index status|rebuild`: what is indexed, what is not and why (steps 1–3);
+  - `allmend ask "<question>" [--json]`: the RAG answer with citations through the vault's configured
     provider and key (step 4); agents that bring their own model will mostly use `search` and `text`.
   - The same as MCP tools (`search`, `read_file_text`, `ask`), over stdio and remote MCP, read-only
     tokens allowed (they don't write). Output is stable JSON for scripts (`--json`), documented in
-    `mimirbase help agents` and the AGENTS.md guide.
+    `allmend help agents` and the AGENTS.md guide.
 - Web app: until app sync, searches its in-browser index (if Tantivy runs in wasm) or the simple core
   search; with a server, the server's index.
 
@@ -133,7 +133,7 @@ injected instructions ignored); e2e journeys for quick open, search, Save as vie
 
 | # | Step | Estimate |
 |---|---|---|
-| 1 | Search UI (quick open, search, find in note, Save as view) on Tantivy full text for notes and tasks; MCP `search`, `mimirbase search` | ~½ day |
+| 1 | Search UI (quick open, search, find in note, Save as view) on Tantivy full text for notes and tasks; MCP `search`, `allmend search` | ~½ day |
 | 2 | Attachment text: text-like files, PDF, OOXML, OpenDocument; "not indexed" report | ~½ day |
 | 3 | Embeddings (local default or your key), hybrid search, MCP; E10 in the profile | ~1 day |
 | 4 | "Ask your vault" with your key, citations, evals | ~1 day |

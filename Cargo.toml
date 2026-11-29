@@ -5,7 +5,7 @@ members = [
     "crates/vault-store",
     "crates/vault-mcp",
     "crates/vault-cli",
-    "crates/mimirbased",
+    "crates/allmend-server",
     "crates/vault-wasm",
     "crates/test-support",
     "app/src-tauri",
@@ -62,12 +62,12 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false }
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 # The CLI's device token store: the OS keychain (macOS, Windows; Secret Service over zbus on Linux).
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
-# mimirbased's OAuth encodings (RFC 4648 base64url, RFC 3986 and form encoding); already in the
+# allmend-server's OAuth encodings (RFC 4648 base64url, RFC 3986 and form encoding); already in the
 # lockfile through other crates.
 base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
 form_urlencoded = "1.2.3"
 percent-encoding = "2.3.2"
-# `mimirbase login`: reads the password from the terminal with echo off (Linux, macOS, Windows).
+# `allmend login`: reads the password from the terminal with echo off (Linux, macOS, Windows).
 rpassword = "7.5.5"
 # Ranked full-text search (R-3.2.29): BM25, Snowball stemmers, phrases, prefix and fuzzy terms.
 # No zstd (C, and it does not cross-compile for every portability target); mmap only on native.

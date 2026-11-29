@@ -21,11 +21,11 @@ use crate::paths::{PathError, VaultPath};
 
 use super::hash::ContentHash;
 
-/// The folder under `.mimirbase/` that is never synced, listed or watched (R-3.3.1).
-pub const LOCAL_DIR: &str = ".mimirbase/local";
+/// The folder under `.allmend/` that is never synced, listed or watched (R-3.3.1).
+pub const LOCAL_DIR: &str = concat!(vault_dir!(), "/local");
 
 /// The marker in the names of the temporary files atomic writes use (R-3.3.2).
-pub const TEMP_MARKER: &str = ".mimirbase-tmp-";
+pub const TEMP_MARKER: &str = concat!(vault_dir!(), "-tmp-");
 
 /// Why a storage operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -161,7 +161,7 @@ impl Stamp {
 /// - `swap` compares and replaces in one step with respect to other callers of the same storage,
 ///   and, as far as the platform allows, with respect to other programs (R-3.3.7);
 /// - `with_lock` serialises every process and thread that uses the same vault;
-/// - `list` walks the whole vault except `.mimirbase/local/` and temporary files, and reports names
+/// - `list` walks the whole vault except `.allmend/local/` and temporary files, and reports names
 ///   it cannot use;
 /// - a folder made by `create_folder` stays, empty, until `remove_folder` removes it or a
 ///   `remove`, `rename` or `swap` takes the last file out of it: a folder the vault empties is
@@ -251,14 +251,14 @@ pub trait Fs: Send + Sync {
         Ok(None)
     }
 
-    /// The vault's `.mimirbase/local/` as a folder of the device's own filesystem, for state
+    /// The vault's `.allmend/local/` as a folder of the device's own filesystem, for state
     /// that needs real files (the search index, R-3.2.29); `None` (the default) where the
     /// storage is not a local folder.
     fn local_dir(&self) -> Option<std::path::PathBuf> {
         None
     }
 
-    /// Every file, recursively, except `.mimirbase/local/` and temporary files (R-3.3.1).
+    /// Every file, recursively, except `.allmend/local/` and temporary files (R-3.3.1).
     ///
     /// # Errors
     /// Storage errors.
@@ -285,7 +285,7 @@ pub trait Fs: Send + Sync {
     }
 
     /// Every folder that holds no file at any depth (only empty folders, or nothing), in path
-    /// order, except under `.mimirbase/local/` (R-3.3.1). Folders with names the listing would skip
+    /// order, except under `.allmend/local/` (R-3.3.1). Folders with names the listing would skip
     /// are left out. The default has none.
     ///
     /// # Errors
@@ -329,13 +329,13 @@ pub trait Fs: Send + Sync {
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError>;
 }
 
-/// Whether a path is under `.mimirbase/local/` (R-3.3.1), ignoring letter case and Unicode
+/// Whether a path is under `.allmend/local/` (R-3.3.1), ignoring letter case and Unicode
 /// normalisation as the case key does: on a case-insensitive filesystem (macOS, Windows)
-/// `.mimirbase/Local/x` is the same folder, so it is never synced or written as a vault file.
+/// `.allmend/Local/x` is the same folder, so it is never synced or written as a vault file.
 #[must_use]
 pub fn is_local(path: &str) -> bool {
     use unicode_normalization::UnicodeNormalization as _;
-    // Only the first segments matter: `.mimirbase/local/` is 13 characters.
+    // Only the first segments matter: `LOCAL_DIR` and the `/` after it.
     let head: String = path
         .chars()
         .take(LOCAL_DIR.len() + 1)
@@ -343,7 +343,8 @@ pub fn is_local(path: &str) -> bool {
         .collect::<String>()
         .nfc()
         .collect();
-    head == LOCAL_DIR || head.starts_with(".mimirbase/local/")
+    head.strip_prefix(LOCAL_DIR)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Whether a file name is one of the temporary files atomic writes use (R-3.3.2).
@@ -352,7 +353,7 @@ pub fn is_temp_name(name: &str) -> bool {
     name.contains(TEMP_MARKER)
 }
 
-/// Whether a listing leaves `path` out silently: `.mimirbase/local/` and temporary files (R-3.3.1).
+/// Whether a listing leaves `path` out silently: `.allmend/local/` and temporary files (R-3.3.1).
 #[must_use]
 pub fn is_unlisted(path: &str) -> bool {
     is_local(path) || path.rsplit('/').next().is_some_and(is_temp_name)
@@ -366,16 +367,16 @@ mod tests {
     #[test]
     fn r_3_3_1_unlisted_paths() {
         // R-3.3.1
-        assert!(is_local(".mimirbase/local"));
-        assert!(is_local(".mimirbase/local/history/log.jsonl"));
-        assert!(!is_local(".mimirbase/config.toml"));
-        assert!(!is_local(".mimirbase/localx"));
-        // A case-insensitive filesystem holds these in the real `.mimirbase/local/`.
-        assert!(is_local(".mimirbase/Local/history/blobs/x"));
-        assert!(is_local(".MIMIRBASE/LOCAL"));
-        assert!(is_local(".Mimirbase/local/sync/state.json"));
-        assert!(!is_local(".mimirbase/Localx/y"));
-        assert!(is_unlisted("a/.x.md.mimirbase-tmp-1"));
+        assert!(is_local(".allmend/local"));
+        assert!(is_local(".allmend/local/history/log.jsonl"));
+        assert!(!is_local(".allmend/config.toml"));
+        assert!(!is_local(".allmend/localx"));
+        // A case-insensitive filesystem holds these in the real `.allmend/local/`.
+        assert!(is_local(".allmend/Local/history/blobs/x"));
+        assert!(is_local(".ALLMEND/LOCAL"));
+        assert!(is_local(".Allmend/local/sync/state.json"));
+        assert!(!is_local(".allmend/Localx/y"));
+        assert!(is_unlisted("a/.x.md.allmend-tmp-1"));
         assert!(!is_unlisted("a/x.md"));
         let err = FsError::io("read", "a.md", &std::io::Error::other("boom"));
         assert!(err.to_string().contains("read `a.md`: boom"));

@@ -37,7 +37,7 @@
   "error.io": "Filen kunne ikke leses eller lagres.",
   "error.internal": "Noe gikk galt.",
   "error.danglingLink": "«{note}» lenker til «{link}», som ikke finnes i denne vaulten, så med denne endringen ville lenken peke på denne filen. Endre lenken først, eller velg et annet navn eller en annen mappe.",
-  "error.duplicateBlockerId": "En annen oppgave har også ID-en {id}, så den ville blitt koblet til i stedet for den du valgte. Kjør «mimirbase lint --fix», så hver oppgave får sin egen ID, og legg deretter til den blokkerende oppgaven på nytt.",
+  "error.duplicateBlockerId": "En annen oppgave har også ID-en {id}, så den ville blitt koblet til i stedet for den du valgte. Kjør «allmend lint --fix», så hver oppgave får sin egen ID, og legg deretter til den blokkerende oppgaven på nytt.",
   "error.claimHeld": "{count, plural, one {{names} har allerede tatt denne oppgaven.} other {{names} har allerede tatt denne oppgaven.}}",
   "error.claimHeldSomeone": "Noen har allerede tatt denne oppgaven.",
   "error.claimDone": "Oppgaven er allerede fullført, så det er ingenting å ta.",

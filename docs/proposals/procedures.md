@@ -37,7 +37,7 @@ source?" (product owner, 2026-11-27)
   section's steps to the run, in the same write; branches not taken never appear. Branches may
   nest, and join back to the steps after the decision.
 - **No workflow engine and no second format:** the core expands; people and agents read prose.
-- **CLI and MCP:** `mimirbase procedures`, `mimirbase run <procedure> --set client=Acme`, MCP
+- **CLI and MCP:** `allmend procedures`, `allmend run <procedure> --set client=Acme`, MCP
   `list_procedures` / `start_procedure`; deciding is completing the decision task (`complete_task`
   with the option), so agents and people use the same operations.
 - **Effort:** about 1.5 build days in 6 steps (§6), after people + agents (it needs nested
@@ -106,7 +106,7 @@ inputs: [client, plan owner]
   front matter says `type: procedure`, as projects are the folders in `projects/` plus folders
   marked elsewhere (01-vault-format.md:189-196). "Mark as procedure"
   / "Unmark" in a note's "…" menu writes or removes that one line (a minimal write); the CLI and MCP
-  do the same (`mimirbase mark <note> procedure`, *(name a convention)*). **Scope from where it
+  do the same (`allmend mark <note> procedure`, *(name a convention)*). **Scope from where it
   lives:** inside a project's folder, at any depth, it is that project's; anywhere else it is
   vault-wide. "New procedure" makes the note in `procedures/` (the vault's, or the project's)
   *(convention)*, so they gather in one place by default without the folder being required. The
@@ -123,7 +123,7 @@ inputs: [client, plan owner]
 
 ### A run
 
-- "Start procedure" (app), `mimirbase run`, MCP `start_procedure` ask for the inputs and write one
+- "Start procedure" (app), `allmend run`, MCP `start_procedure` ask for the inputs and write one
   task: `- [ ] Client onboarding: Acme [[procedures/Client onboarding]] @procedure(procedures/Client onboarding.md)`
   with the main path's steps as subtasks, up to and including the first decision; the steps after
   a decision are written `@blocked-by` the decision. Where the run task goes: §Q2.
@@ -141,7 +141,7 @@ inputs: [client, plan owner]
   steps' `@blocked-by` move to the branch's last step. Nested decisions inside it work the same.
 - **Read from where:** §Q1.
 - **Ticked in a plain editor** (no core op): the app's watcher notices a completed decision whose
-  branch is not expanded, and `mimirbase lint` reports it (`procedure-branch-pending`); `lint --fix`
+  branch is not expanded, and `allmend lint` reports it (`procedure-branch-pending`); `lint --fix`
   and the app's notice ("Continue the run") expand it.
 - **Loops:** a branch that points back adds its steps again (each pass is new tasks, so the run's
   history reads in order). §Q3.

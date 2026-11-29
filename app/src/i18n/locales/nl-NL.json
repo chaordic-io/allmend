@@ -37,7 +37,7 @@
   "error.io": "Het bestand kon niet worden gelezen of opgeslagen.",
   "error.internal": "Er ging iets mis.",
   "error.danglingLink": "‘{note}’ linkt naar ‘{link}’, dat niet in deze vault staat. Door deze wijziging zou die link naar dit bestand gaan wijzen. Pas eerst de link aan of kies een andere naam of map.",
-  "error.duplicateBlockerId": "Een andere taak heeft ook de ID {id}, dus die zou worden gekoppeld in plaats van de taak die je hebt gekozen. Voer ‘mimirbase lint --fix’ uit zodat elke taak een eigen ID krijgt, en voeg de blokkerende taak daarna opnieuw toe.",
+  "error.duplicateBlockerId": "Een andere taak heeft ook de ID {id}, dus die zou worden gekoppeld in plaats van de taak die je hebt gekozen. Voer ‘allmend lint --fix’ uit zodat elke taak een eigen ID krijgt, en voeg de blokkerende taak daarna opnieuw toe.",
   "error.claimHeld": "{count, plural, one {{names} heeft deze taak al opgepakt.} other {{names} hebben deze taak al opgepakt.}}",
   "error.claimHeldSomeone": "Iemand heeft deze taak al opgepakt.",
   "error.claimDone": "Deze taak is al afgerond, er valt niets meer op te pakken.",

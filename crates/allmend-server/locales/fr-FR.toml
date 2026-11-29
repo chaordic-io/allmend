@@ -1,0 +1,25 @@
+# allmend-server's user-facing text (the OAuth sign-in and consent pages). One file per locale, same keys;
+# `{name}` placeholders are filled in by the server and HTML-escaped. A locale without a file
+# falls back to en-US. Keys are checked by the tests in src/catalogue.rs.
+
+lang = "fr-FR"
+sign_in_title = "Connecte-toi pour relier {client}"
+sign_in_intro = "{client} veut utiliser tes vaults. Connecte-toi pour choisir lesquels, et ce qu’il a le droit d’y faire."
+redirect_notice = "Une fois ta décision prise, tu seras renvoyé vers {host}."
+loopback_warning = "Cette app reçoit la réponse sur ton propre ordinateur ({host}). Ne continue que si tu as lancé cette demande depuis une app en laquelle tu as confiance."
+email = "E-mail"
+password = "Mot de passe"
+sign_in = "Se connecter"
+sign_in_failed = "E-mail ou mot de passe incorrect."
+consent_title = "Relier {client} à tes vaults"
+consent_intro = "Choisis les vaults que {client} peut utiliser. Tu peux lui retirer cet accès à tout moment dans « Jetons d’agent »."
+vaults = "Vaults"
+no_vaults = "Tu n’as aucun vault à relier."
+access = "Accès"
+read_only = "Lecture seule"
+read_write = "Lecture et écriture"
+allow = "Autoriser"
+deny = "Refuser"
+error_title = "Cette demande de connexion n’est pas utilisable"
+error_body = "L’app qui t’a envoyé ici est inconnue, ou son adresse de retour ne fait pas partie de celles qu’elle a enregistrées. Ferme cette page et réessaie depuis l’app."
+expired = "Cette page a expiré. Recommence depuis l’app."

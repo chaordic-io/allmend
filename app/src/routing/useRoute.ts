@@ -2,7 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { DEFAULT_ROUTE, formatHash, parseHash, type Route } from "./routes";
 
 /** Fired when the app replaces the address itself: `replaceState` fires no `hashchange`. */
-const REPLACED = "mimirbase:route-replaced";
+const REPLACED = "allmend:route-replaced";
 
 function subscribe(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);

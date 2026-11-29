@@ -314,7 +314,7 @@ fn r_3_1_67_complete_open_completes_every_open_task_first() {
 
 #[test]
 fn r_3_3_58_find_project_by_key_folder_title_or_name() {
-    // R-3.3.58 (`mimirbase project status`): by key, by folder path, else by name.
+    // R-3.3.58 (`allmend project status`): by key, by folder path, else by name.
     let s = trip();
     for name in ["trip", "Trip", "/Trip/", "TRIP", "Trip/Hotel", "hotel"] {
         assert!(s.find_project(name).is_some(), "{name}");

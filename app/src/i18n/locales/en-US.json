@@ -37,7 +37,7 @@
   "error.io": "The file couldn’t be read or saved.",
   "error.internal": "Something went wrong.",
   "error.danglingLink": "“{note}” links to “{link}”, which isn’t in this vault, so this change would make that link point to this file. Change the link first, or pick a different name or folder.",
-  "error.duplicateBlockerId": "Another task also has the ID {id}, so it would be linked instead of the one you picked. Run “mimirbase lint --fix” to give each task its own ID, then add the blocker again.",
+  "error.duplicateBlockerId": "Another task also has the ID {id}, so it would be linked instead of the one you picked. Run “allmend lint --fix” to give each task its own ID, then add the blocker again.",
   "error.claimHeld": "{count, plural, one {{names} has already taken this task.} other {{names} have already taken this task.}}",
   "error.claimHeldSomeone": "Someone has already taken this task.",
   "error.claimDone": "This task is already done, so it can’t be taken.",

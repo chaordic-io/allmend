@@ -37,7 +37,7 @@
   "error.io": "Filen kunde inte läsas eller sparas.",
   "error.internal": "Något gick fel.",
   "error.danglingLink": "”{note}” länkar till ”{link}”, som inte finns i det här vaultet, och med den här ändringen skulle länken leda till den här filen. Ändra länken först eller välj ett annat namn eller en annan mapp.",
-  "error.duplicateBlockerId": "En annan uppgift har också ID:t {id}, så den skulle kopplas i stället för den du valde. Kör ”mimirbase lint --fix” så att varje uppgift får ett eget ID, och lägg sedan till den blockerande uppgiften igen.",
+  "error.duplicateBlockerId": "En annan uppgift har också ID:t {id}, så den skulle kopplas i stället för den du valde. Kör ”allmend lint --fix” så att varje uppgift får ett eget ID, och lägg sedan till den blockerande uppgiften igen.",
   "error.claimHeld": "{count, plural, one {{names} har redan tagit den här uppgiften.} other {{names} har redan tagit den här uppgiften.}}",
   "error.claimHeldSomeone": "Någon har redan tagit den här uppgiften.",
   "error.claimDone": "Den här uppgiften är redan klar, så det finns inget att ta.",

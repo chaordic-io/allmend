@@ -77,7 +77,7 @@ fn r_3_3_1_read_write_and_folders(fs: &Arc<dyn Fs>) {
 
 fn r_3_3_1_read_from_and_append(fs: &Arc<dyn Fs>) {
     // R-3.3.1, R-3.3.9
-    let log = p(".mimirbase/local/history/log.jsonl");
+    let log = p(".allmend/local/history/log.jsonl");
     assert_eq!(fs.read_from(&log, 0).unwrap(), None);
     fs.append(&log, b"abc\n").unwrap();
     fs.append(&log, b"def\n").unwrap();
@@ -122,9 +122,9 @@ fn r_3_3_1_list_skips_local_and_temp(fs: &Arc<dyn Fs>) {
         "z.md",
         "a/b.md",
         "a/a.md",
-        ".mimirbase/config.toml",
-        ".mimirbase/local/index.cache",
-        "a/.mimirbase-tmp-1-1",
+        ".allmend/config.toml",
+        ".allmend/local/index.cache",
+        "a/.allmend-tmp-1-1",
         "Ä.md",
     ] {
         fs.write_atomic(&p(path), b"x").unwrap();
@@ -137,7 +137,7 @@ fn r_3_3_1_list_skips_local_and_temp(fs: &Arc<dyn Fs>) {
         .collect();
     assert_eq!(
         files,
-        [".mimirbase/config.toml", "a/a.md", "a/b.md", "z.md", "Ä.md"]
+        [".allmend/config.toml", "a/a.md", "a/b.md", "z.md", "Ä.md"]
     );
     assert_eq!(listing.skipped, Vec::new());
 }
@@ -189,7 +189,7 @@ fn r_3_3_1_empty_folders_are_made_listed_and_removed(fs: &Arc<dyn Fs>) {
     assert_eq!(empties(fs), Vec::<String>::new());
     fs.create_folder(&p("a/b")).unwrap();
     fs.create_folder(&p("a/b")).unwrap(); // one that exists is kept
-    fs.create_folder(&p(".mimirbase/local/x")).unwrap();
+    fs.create_folder(&p(".allmend/local/x")).unwrap();
     // Both are empty at every depth; a listing of files has neither.
     assert_eq!(empties(fs), ["a", "a/b"]);
     assert_eq!(fs.list().unwrap().files, Vec::new());

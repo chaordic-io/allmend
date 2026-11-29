@@ -179,7 +179,7 @@ pub const TOOLS: [ToolSpec; 20] = [
 #[derive(Debug, Clone)]
 pub struct VaultService {
     session: Arc<Mutex<Session>>,
-    /// This server's instance for claims (R-3.3.79): `mimirbase mcp --instance`, else one per
+    /// This server's instance for claims (R-3.3.79): `allmend mcp --instance`, else one per
     /// process; a remote caller's comes with each call.
     instance: Option<String>,
     /// How claims are confirmed by a sync server (R-3.4.30).
@@ -332,7 +332,7 @@ impl VaultService {
         Self::shared(Arc::new(Mutex::new(session))).with_config_modes(true)
     }
 
-    /// The tools over a session shared with others (mimirbased's per-vault sessions).
+    /// The tools over a session shared with others (allmend-server's per-vault sessions).
     #[must_use]
     pub fn shared(session: Arc<Mutex<Session>>) -> Self {
         Self {

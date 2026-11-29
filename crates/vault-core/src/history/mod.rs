@@ -1,7 +1,7 @@
 //! The local change history: who changed which file, with the content before and after
 //! (R-3.3.9 to R-3.3.12; docs/decisions/2026-11-25-clients-index-in-memory-and-keep-local-history-as-files-with.md).
 //!
-//! History lives in `.mimirbase/local/history/` (never synced): `log.jsonl`, one JSON record per
+//! History lives in `.allmend/local/history/` (never synced): `log.jsonl`, one JSON record per
 //! change, appended under the vault's write lock, and `blobs/<sha256>`, the contents by hash.
 //! The vault's write path ([`crate::vault::Vault`]) appends; this module reads, filters, groups
 //! the records into the changes feed ([`feed`]) and compacts them ([`compact`]).
@@ -28,24 +28,24 @@ use crate::paths::VaultPath;
 use crate::vault::{ContentHash, Fs, FsError};
 
 /// The history folder.
-pub const HISTORY_DIR: &str = ".mimirbase/local/history";
+pub const HISTORY_DIR: &str = concat!(vault_dir!(), "/local/history");
 
 /// The change log.
-pub const LOG_PATH: &str = ".mimirbase/local/history/log.jsonl";
+pub const LOG_PATH: &str = concat!(vault_dir!(), "/local/history/log.jsonl");
 
 /// When compaction was last considered (R-3.3.12): an RFC 3339 time.
-pub const COMPACTED_PATH: &str = ".mimirbase/local/history/compacted";
+pub const COMPACTED_PATH: &str = concat!(vault_dir!(), "/local/history/compacted");
 
 /// The blobs a compaction found no record refers to and has not removed yet (one hash per
 /// line), written before it rewrites the log, so a removal that fails or never runs (the
 /// process ends) is done by the next compaction (R-3.3.12).
-pub const UNREFERENCED_PATH: &str = ".mimirbase/local/history/unreferenced";
+pub const UNREFERENCED_PATH: &str = concat!(vault_dir!(), "/local/history/unreferenced");
 
 /// How often [`History::compact_if_due`] considers compacting.
 pub const COMPACT_EVERY: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
 
 /// The folder of content blobs, each named by its SHA-256.
-pub const BLOBS_DIR: &str = ".mimirbase/local/history/blobs";
+pub const BLOBS_DIR: &str = concat!(vault_dir!(), "/local/history/blobs");
 
 /// A change's id: `c-`, 12 hex digits of the Unix time in milliseconds, then 10 random hex
 /// digits, so ids sort roughly by time and two processes never pick the same one (R-3.3.9).

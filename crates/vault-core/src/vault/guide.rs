@@ -1,33 +1,33 @@
-//! The agent guide (R-3.3.3, R-3.3.71 to R-3.3.74): the block Mimirbase keeps in a vault's
+//! The agent guide (R-3.3.3, R-3.3.71 to R-3.3.74): the block Allmend keeps in a vault's
 //! `AGENTS.md`, its refresh when a newer version opens the vault, and the reference sections
-//! the full guide (`mimirbase help agents`, the MCP resource `mimirbase://guide`) adds to it.
+//! the full guide (`allmend help agents`, the MCP resource `allmend://guide`) adds to it.
 //!
 //! One source: the block's text ([`GUIDE_BODY`]) is what `init` writes, what a refresh puts
 //! back, and the start of the full guide, so the three never drift
 //! (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-full-guide-is-genera.md).
 
 /// The line that opens the managed block of `AGENTS.md` (R-3.3.71).
-pub const GUIDE_START: &str = "<!-- mimirbase:start -->";
+pub const GUIDE_START: &str = "<!-- allmend:start -->";
 
 /// The line that closes the managed block of `AGENTS.md` (R-3.3.71).
-pub const GUIDE_END: &str = "<!-- mimirbase:end -->";
+pub const GUIDE_END: &str = "<!-- allmend:end -->";
 
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 11;
+pub const GUIDE_VERSION: u32 = 12;
 
-/// The version line written right after [`GUIDE_START`], `<!-- mimirbase:guide-version N -->`.
-const VERSION_PREFIX: &str = "<!-- mimirbase:guide-version ";
+/// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
+const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
 const VERSION_SUFFIX: &str = " -->";
 
 macro_rules! guide_body {
     () => {
         r#"# Working in this vault
 
-This folder is a Mimirbase vault: a task manager and notebook kept as plain markdown files.
-People, the app and agents edit the same files, so follow these conventions. Mimirbase keeps the
-text between the `mimirbase:start` and `mimirbase:end` markers up to date; write your own notes
+This folder is an Allmend vault: a task manager and notebook kept as plain markdown files.
+People, the app and agents edit the same files, so follow these conventions. Allmend keeps the
+text between the `allmend:start` and `allmend:end` markers up to date; write your own notes
 for agents below the end marker, where they are never changed.
 
 ## Notes and links
@@ -69,12 +69,12 @@ A task is a list item with a checkbox:
 
 - A project is a folder, anywhere, whose `index.md` has `type: project` in its frontmatter;
   every note in it belongs to the project. Its `index.md` holds the project's settings and,
-  under `## Tasks`, its tasks. `mimirbase project mark <folder>` makes a folder a project.
+  under `## Tasks`, its tasks. `allmend project mark <folder>` makes a folder a project.
 - A project whose `index.md` says `status: done` or `status: archived` is finished: its open
-  tasks drop out of the task lists. `mimirbase project status <project> archived` sets it.
+  tasks drop out of the task lists. `allmend project status <project> archived` sets it.
 - New tasks without a better home go to the inbox, `Inbox.md` (see `inbox` in the config).
 - Daily notes live under `daily/`, saved views (notes with a `query` block) under `views/`.
-- Don't edit anything in `.mimirbase/local/`: it is this device's cache and history.
+- Don't edit anything in `.allmend/local/`: it is this device's cache and history.
 
 ## Files and images
 
@@ -90,41 +90,41 @@ when you move or rename a file, rewrite the links to it.
 People and agents share this vault as equals: assign, track and hand over work the same way.
 
 - Assign a task with `@assign(name)`: a person as `@assign(sam)`, an agent as
-  `@assign(agent:claude)`; a task can have several. `mimirbase ls "assign:agent:claude is:open"`
+  `@assign(agent:claude)`; a task can have several. `allmend ls "assign:agent:claude is:open"`
   lists an agent's tasks (`assign:me`, `assign:none` work too); a saved view can hold the same
   filter, such as `assign:agent:claude -is:blocked`. People filter any list in the app by
   who a task is assigned to.
 - When a task can't go on until another one is done, add `@blocked-by(<that task's id>)`
-  (`mimirbase edit <id> --blocked-by <other id>`, or `add_blocked_by` in MCP `update_task`); a
+  (`allmend edit <id> --blocked-by <other id>`, or `add_blocked_by` in MCP `update_task`); a
   task can wait on several. It counts as blocked while any of them is open, and stops counting
   as blocked once they are done or cancelled, with nothing to change: `is:blocked` lists blocked
-  tasks, `mimirbase show <id>` and MCP `get_task` name what a task waits on and what waits on
+  tasks, `allmend show <id>` and MCP `get_task` name what a task waits on and what waits on
   it. Blocked is not a status: `@status(...)` stays as it is, so don't set or clear it for this.
-- Break work down into subtasks (indented checkbox items). `mimirbase ls` shows how many of a
+- Break work down into subtasks (indented checkbox items). `allmend ls` shows how many of a
   task's subtasks are done (`subtasks 2/3`) and a subtask's parent (`in: <parent>`);
-  `mimirbase ls --json` and MCP `query_tasks` name each task's parent and subtasks, so you can
+  `allmend ls --json` and MCP `query_tasks` name each task's parent and subtasks, so you can
   follow the tree without reading the file. Completing a task leaves its subtasks as they are.
 - Every change is recorded with its author and shown in the app's Changes feed, where people can
-  review and undo it. When you edit the files directly while `mimirbase watch` runs, start it as
-  `mimirbase watch --as agent:<your name>` so your changes carry your name.
+  review and undo it. When you edit the files directly while `allmend watch` runs, start it as
+  `allmend watch --as agent:<your name>` so your changes carry your name.
 - State through the command line or MCP, content directly: claim, status, assign and complete
-  a task with `mimirbase claim`, `mimirbase edit <id> --set status=…`, `--set assign=…` and
-  `mimirbase done <id>` (or the MCP tools) rather than by editing its line, since they check the
+  a task with `allmend claim`, `allmend edit <id> --set status=…`, `--set assign=…` and
+  `allmend done <id>` (or the MCP tools) rather than by editing its line, since they check the
   task's current state, can be conditional and keep history right. Editing a task's title,
   description and notes directly is fine.
 - Read a file again just before you write it, and write only what you changed: a whole file
   written from an older copy replaces what someone added since. The app's Changes feed flags a
   write that removed text someone else added in the last few minutes (10 by default), and the
   person can restore it alongside yours.
-- Before you start on a task, claim it: `mimirbase claim <id> --as agent:<your name>` (or MCP
+- Before you start on a task, claim it: `allmend claim <id> --as agent:<your name>` (or MCP
   `claim_task`) sets the vault's claim status (`In progress` by default) and assigns you, in
   one step and only if nobody else holds the task; otherwise it says who holds it and since
-  when, so pick another. `mimirbase next --for agent:<your name> --claim` claims the next task
+  when, so pick another. `allmend next --for agent:<your name> --claim` claims the next task
   for you. You claim tasks assigned to you; the vault's `config.toml` can let you take tasks
   nobody is assigned to as well (`[agents.<your name>]` with `claim = "unassigned"`). Several
   copies of you each pass their own `--instance <name>`: one copy's claim is refused to the
   others. Claims don't expire: when you stop without finishing, release it
-  (`mimirbase release <id> --as agent:<your name>`, MCP `release_task`); people see a claimed
+  (`allmend release <id> --as agent:<your name>`, MCP `release_task`); people see a claimed
   task that hasn't changed for a while as stale, and may release it.
 - Don't take over or rewrite a task assigned to someone else; ask instead.
 - To ask a person for a decision, add a task assigned to them next to yours, with the question
@@ -132,10 +132,10 @@ People and agents share this vault as equals: assign, track and hand over work t
   ending with `- [ ] Other: …`, where they can write their own or link a note); mark your task
   blocked by it (`--blocked-by <its id>`), and pick your task up again once it is done. When
   they complete it, the app asks them for an Outcome, written under the question as
-  `Outcome: <text>` (it may link a note, `[[Decision]]`). `mimirbase show <your task's id>` and
+  `Outcome: <text>` (it may link a note, `[[Decision]]`). `allmend show <your task's id>` and
   MCP `get_task` give each blocker's `outcome`, the options they `ticked` and the `notes` those
   link to (with the text of a short note), so you read the decision in one call. When you
-  complete a task others wait on, give its Outcome too: `mimirbase done <id> --outcome "…"`, or
+  complete a task others wait on, give its Outcome too: `allmend done <id> --outcome "…"`, or
   `outcome` in MCP `complete_task`.
 - Keep a work log with the work, so people and other agents can follow what was done and why:
   under the task's description, a line `Log:` followed by one bullet per entry, newest last
@@ -144,12 +144,12 @@ People and agents share this vault as equals: assign, track and hand over work t
 
 ## Working safely
 
-- Prefer the command line (`mimirbase add`, `mimirbase done <id>`, `mimirbase edit <id>`, …)
-  or the MCP server (`mimirbase mcp`): they keep ids, recurrence and history right.
+- Prefer the command line (`allmend add`, `allmend done <id>`, `allmend edit <id>`, …)
+  or the MCP server (`allmend mcp`): they keep ids, recurrence and history right.
 - Editing the files directly is fine too: change only the lines you mean to, keep tokens you
-  don't know, then run `mimirbase lint` and fix what it reports until it is clean
-  (`mimirbase lint --fix` writes the canonical forms).
-- `mimirbase help agents` prints the full guide: every token, the query language, the
+  don't know, then run `allmend lint` and fix what it reports until it is clean
+  (`allmend lint --fix` writes the canonical forms).
+- `allmend help agents` prints the full guide: every token, the query language, the
   commands and the MCP tools.
 "#
     };
@@ -162,14 +162,14 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// `AGENTS.md` as `init` writes it (R-3.3.3): the managed block alone, version
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
-    "<!-- mimirbase:start -->\n",
-    "<!-- mimirbase:guide-version 11 -->\n",
+    "<!-- allmend:start -->\n",
+    "<!-- allmend:guide-version 12 -->\n",
     guide_body!(),
-    "<!-- mimirbase:end -->\n"
+    "<!-- allmend:end -->\n"
 );
 
 /// The guide in a few sentences, for the MCP server's `instructions` (R-3.3.74).
-pub const GUIDE_ESSENTIALS: &str = "Tasks and notes in markdown vaults (Mimirbase). Read the resource mimirbase://guide for the full guide: the file format, every task token, the query language and the tools. Pass the rev from read_note or get_task back as expected_rev when writing, and prefer edit_note over write_note. Never remove or change @id tokens, and never copy one onto a new task. To complete a recurring task use complete_task; don't add its next instance yourself.";
+pub const GUIDE_ESSENTIALS: &str = "Tasks and notes in markdown vaults (Allmend). Read the resource allmend://guide for the full guide: the file format, every task token, the query language and the tools. Pass the rev from read_note or get_task back as expected_rev when writing, and prefer edit_note over write_note. Never remove or change @id tokens, and never copy one onto a new task. To complete a recurring task use complete_task; don't add its next instance yourself.";
 
 /// The reference the full guide adds after [`GUIDE_BODY`] (R-3.3.73): every token, dates and
 /// times, recurrence, links, projects and the query language (docs/spec/01-vault-format.md,
@@ -204,7 +204,7 @@ Any other `@key(value)` is kept as a custom field and can be queried with `field
 - A time in UTC, `YYYY-MM-DDTHH:MMZ`, or with an offset, `2026-11-28T15:00+01:00`, is an
   instant, shown in the reader's zone (`@due(2026-11-28T14:00Z)` is 15:00 in Berlin). The app,
   the command line and MCP take times in the caller's zone and write them in UTC.
-- A time without a zone (`2026-11-28T15:00`) shows as written everywhere; `mimirbase lint`
+- A time without a zone (`2026-11-28T15:00`) shows as written everywhere; `allmend lint`
   notes it.
 
 ## Recurrence
@@ -234,10 +234,10 @@ done instances that a `@prev(...)` points at.
   `@project(...)` names), `title:` and `status:` (`active`, `paused`, `done`, `archived`). The
   open tasks of a `done` or `archived` project, and of the projects inside it, are left out of
   every task list and query unless the query names the project (`project:birthday`); search
-  still finds them. `mimirbase project status <project> <status>` sets it.
+  still finds them. `allmend project status <project> <status>` sets it.
 - A marked folder inside a project is a sub-project; other folders inside it are plain folders.
-- `mimirbase project mark <folder>` writes the marker (creating the `index.md` when missing),
-  `mimirbase project unmark <folder>` removes it again; `mimirbase project new <name> --in
+- `allmend project mark <folder>` writes the marker (creating the `index.md` when missing),
+  `allmend project unmark <folder>` removes it again; `allmend project new <name> --in
   <folder>` makes a new project folder.
 - A task belongs to the project its `@project(key)` names, else to the project folder it is in,
   else to none: then it shows in the Inbox. Subtasks belong to their parent's project. Linking
@@ -245,7 +245,7 @@ done instances that a `@prev(...)` points at.
 
 ## Queries
 
-Saved views, search, `mimirbase ls` and the MCP tool `query_tasks` share one filter language.
+Saved views, search, `allmend ls` and the MCP tool `query_tasks` share one filter language.
 Terms separated by spaces must all match; `or` combines terms, `-` negates one, parentheses
 group. Bare words and `"quoted phrases"` match a task's title and description.
 
@@ -290,9 +290,9 @@ pub const GUIDE_RULES: &str = r"## Dos and don'ts
 - Do change only the lines you mean to change; leave the rest of a file as it is.
 - Do pass the `rev` you read back as `expected_rev` when writing through MCP; on a mismatch,
   read the note again and redo your change on its current text.
-- Do run `mimirbase lint` after editing files, and fix what it reports.
+- Do run `allmend lint` after editing files, and fix what it reports.
 - Don't add the next instance of a recurring task; complete it and the app adds it.
-- Don't edit `.mimirbase/local/`, and don't write membership, passwords or tokens into the
+- Don't edit `.allmend/local/`, and don't write membership, passwords or tokens into the
   vault.
 - Don't resolve a sync conflict callout (`> [!conflict]`) by deleting one side without
   reading both.
@@ -367,7 +367,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 11] = [
+    const BODY_HASHES: [(u32, &str); 12] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -406,7 +406,7 @@ mod tests {
             7,
             "7cc1b8268db4dab39943b47b4c3cbad9e0ab987b0f11e4acae7a6af8ffc3314c",
         ),
-        // `mimirbase ls` shows the subtask count and the parent; `--json` and `query_tasks`
+        // `allmend ls` shows the subtask count and the parent; `--json` and `query_tasks`
         // name the subtasks (R-3.3.57).
         (
             8,
@@ -418,7 +418,7 @@ mod tests {
             9,
             "dd6dcb413168d229ae974a74549ce8afa8eb020b2bb6a0a0e29b8c9214f715f3",
         ),
-        // Claims: `mimirbase claim`, `next --claim`, `release`, modes and instances, stale
+        // Claims: `allmend claim`, `next --claim`, `release`, modes and instances, stale
         // (docs/proposals/agent-collaboration.md step 3, R-3.3.79).
         (
             10,
@@ -430,6 +430,12 @@ mod tests {
         (
             11,
             "eb23f32471188fafc08476f1f1124de362ec72d292404dd27c93fb28ddd8afdb",
+        ),
+        // The product is renamed to Allmend: new markers, `allmend …` commands, `.allmend/`
+        // (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md).
+        (
+            12,
+            "022c67759ad713216ab78e15840c6bb0c0ac88557ec016d1094521c29051358c",
         ),
     ];
 
@@ -512,7 +518,7 @@ mod tests {
     fn r_3_3_72_an_older_block_is_replaced_and_the_rest_kept() {
         let text = old_file(
             "My preface\n\n",
-            "\n<!-- mimirbase:guide-version 0 -->\n# Old guide\n",
+            "\n<!-- allmend:guide-version 0 -->\n# Old guide\n",
             "\n\n## Our team's rules\n\nAsk Sam first.\n",
         );
         let new = refreshed_agents_md(&text).unwrap();
@@ -547,8 +553,8 @@ mod tests {
         assert_eq!(refreshed_agents_md(&newer), None);
         for text in [
             "# My own rules\n",
-            "<!-- mimirbase:start -->\nno end marker\n",
-            "<!-- mimirbase:end -->\n<!-- mimirbase:start -->\n",
+            "<!-- allmend:start -->\nno end marker\n",
+            "<!-- allmend:end -->\n<!-- allmend:start -->\n",
         ] {
             assert_eq!(guide_block(text), GuideBlock::Missing, "{text}");
             assert_eq!(refreshed_agents_md(text), None, "{text}");

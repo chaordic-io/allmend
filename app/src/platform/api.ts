@@ -15,7 +15,7 @@ export interface AppInfo {
 /**
  * The global quick-capture hotkey. It may fail to register: another app holds it, or the desktop
  * has no global-shortcut API (Wayland without the portal), where the fallback is binding a system
- * shortcut to `mimirbase add --gui` (docs/spec/06-ux.md "Desktop specifics").
+ * shortcut to `allmend add --gui` (docs/spec/06-ux.md "Desktop specifics").
  */
 export interface QuickCaptureShortcut {
   readonly accelerator: string;
@@ -36,7 +36,7 @@ export interface PlatformApi {
   pickFolder(): Promise<string | null>;
   /**
    * Opens a vault file that is not a note in the system's app for it (desktop only; the core
-   * refuses notes, `.mimirbase/` and anything outside the vault). Absent on the web, which downloads.
+   * refuses notes, `.allmend/` and anything outside the vault). Absent on the web, which downloads.
    */
   readonly openFile?: (vault: VaultId, path: NotePath) => Promise<void>;
   /**

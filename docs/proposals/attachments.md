@@ -51,7 +51,7 @@ size syntax (`![[x.png|300]]`) is not adopted unless §Q11 says so.
 
 What exists:
 - **Format.** The vault layout has an `attachments/` folder (docs/spec/01-vault-format.md:19), but
-  `mimirbase init` doesn't create it (`INIT_FILES` in `crates/vault-core/src/vault/templates.rs`).
+  `allmend init` doesn't create it (`INIT_FILES` in `crates/vault-core/src/vault/templates.rs`).
   Notes link to files with the embed `![[file.png]]`, with `[[file.pdf]]`, or with standard markdown
   `![alt](path)`. All of these are parsed and indexed, and images count as embeds (R-3.1.23 and
   R-3.1.24, docs/SPEC.md:186, :192). Links resolve by path, then by file name (R-3.2.22,
@@ -62,7 +62,7 @@ What exists:
   wins and the losing copy is kept as `name (conflict YYYY-MM-DD).ext` (R-3.4.15,
   docs/SPEC.md:812; docs/spec/04-sync.md:88). History and undo cover them.
 - **Server.** Each uploaded blob may be at most `sync.max_blob_bytes`, 32 MiB by default; larger ones
-  get 413 `payload_too_large` (docs/SPEC.md:1193, crates/mimirbased/src/config.rs:291). There is no
+  get 413 `payload_too_large` (docs/SPEC.md:1193, crates/allmend-server/src/config.rs:291). There is no
   per-vault quota.
 - **Lint.** Links to files other than notes are checked only when it is given a file list
   (R-3.1.55, docs/SPEC.md:378).
@@ -143,7 +143,7 @@ What's missing:
   written for each market. Sizes and page counts use `Intl`.
 
 **CLI and MCP** (§Q10)
-- `mimirbase attach <file> --note <note>` copies the file in and appends the link.
+- `allmend attach <file> --note <note>` copies the file in and appends the link.
 - MCP `add_attachment` takes base64 content and has a lower size limit. MCP `list_attachments`
   returns paths, sizes and linking notes, but no bytes.
 - Agents that edit files can put a file in `attachments/` and write the link themselves, as they
@@ -181,7 +181,7 @@ What's missing:
 - Rename: a test that renaming an attachment rewrites every link form (wiki, embed, markdown,
   relative and absolute).
 - Lint: tests for `unused-attachment`, and that it isn't counted as a problem.
-- Sync: a real-server test (mimirbased in the test harness) that a 20 MiB file goes from device A to
+- Sync: a real-server test (allmend-server in the test harness) that a 20 MiB file goes from device A to
   device B unchanged. A file over 32 MiB is refused when it is added, before any upload.
 - App (Vitest): the image widget, the PDF card with a small fixture PDF, the file card, paste and
   drop handlers, the size message, and that each `blob:` URL is revoked.
@@ -202,7 +202,7 @@ What's missing:
 | 3 | App: paste, drop and "Attach file…", size check, i18n in 12 locales | 0.5–1 day |
 | 4 | PDF: pdf.js dependency (supply-chain review), preview card, in-app viewer, security fixtures | 1–1.5 days |
 | 5 | Rename rewrites attachment links; lint `unused-attachment`; task detail list | 0.5–1 day |
-| 6 | CLI `mimirbase attach`, MCP `add_attachment` and `list_attachments`, AGENTS.md paragraph | 0.5 day |
+| 6 | CLI `allmend attach`, MCP `add_attachment` and `list_attachments`, AGENTS.md paragraph | 0.5 day |
 | 7 | Sync test with a large file; e2e journeys; review loop; gate | 0.5–1 day |
 | (8) | Only if §Q9(b): download attachments only when needed on web and mobile (protocol change) | 2–3 days |
 
@@ -256,7 +256,7 @@ Steps 1 to 3 give working images. Step 4 adds PDFs.
    - (b) download attachments only when they are opened, and cache them (about 2–3 more days, a
      sync-protocol change).
 10. **Agents and attachments?** Options:
-    - (a) CLI `mimirbase attach`, MCP `add_attachment` (base64, limited to 5 MiB) and `list_attachments`;
+    - (a) CLI `allmend attach`, MCP `add_attachment` (base64, limited to 5 MiB) and `list_attachments`;
       no file bytes back through MCP *(recommended)*;
     - (b) also let MCP return images to agents that can read them;
     - (c) no new tools: agents write files into the folder themselves.
@@ -290,7 +290,7 @@ Rules R-3.1.59, R-3.3.4, R-3.3.49, R-3.3.68, R-3.10.3, R-3.10.10 to R-3.10.13; d
 docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md. Code in
 `crates/vault-core/src/session/attach.rs`, `crates/vault-core/src/paths/portable.rs`,
 `ops::rename_file_links`, `lint::lint_vault`, `app/src-tauri/src/attach.rs`, the `vault-wasm`
-bindings, `mimirbase attach`/`mimirbase attachments`, and the MCP tools. Conventions taken (the user-visible
+bindings, `allmend attach`/`allmend attachments`, and the MCP tools. Conventions taken (the user-visible
 ones are marked assumed in the spec):
 - Links resolve to files only when no note matches, by path or by the full file name (never the
   stem), through the one resolver (`ops::FileTable`); lint checks file links the same way.

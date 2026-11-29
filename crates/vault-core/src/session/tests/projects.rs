@@ -82,7 +82,7 @@ fn r_3_3_58_create_project_op_in_the_root_or_a_folder() {
         folder: String::new(),
     };
     assert_eq!(refused(&mut s, blank), "invalid");
-    for folder in [".mimirbase", "views", "views/x", "attachments", ".hidden/x"] {
+    for folder in [".allmend", "views", "views/x", "attachments", ".hidden/x"] {
         let op = Op::CreateProject {
             name: "New".into(),
             folder: folder.into(),
@@ -180,7 +180,7 @@ fn r_3_10_22_refusals() {
         "P",
         "",
         "/",
-        ".mimirbase",
+        ".allmend",
         "views",
         "views/Mine",
         "attachments/x",

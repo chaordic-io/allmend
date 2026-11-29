@@ -113,7 +113,7 @@ interface Open {
   readonly walId: string;
 }
 
-/** A new vault's timezone: UTC, as `mimirbase init` writes it; what the app shows follows the device's zone (R-3.6.32). */
+/** A new vault's timezone: UTC, as `allmend init` writes it; what the app shows follows the device's zone (R-3.6.32). */
 const NEW_VAULT_TIMEZONE = "UTC";
 
 /** The device's time zone, as the browser has it now. */

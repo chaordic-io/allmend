@@ -71,19 +71,19 @@ fn vault_failure(e: &VaultError) -> Failure {
 }
 
 /// The vault folder (R-3.3.54): `--vault`, else the nearest folder at or above the current one
-/// with a `.mimirbase/` folder.
+/// with a `.allmend/` folder.
 pub(crate) fn find_root(given: Option<&Path>) -> Result<PathBuf, Failure> {
     if let Some(p) = given {
         return Ok(p.to_path_buf());
     }
     let cwd = std::env::current_dir()?;
     cwd.ancestors()
-        .find(|d| d.join(".mimirbase").is_dir())
+        .find(|d| d.join(vault_core::vault::VAULT_DIR).is_dir())
         .map(Path::to_path_buf)
         .ok_or_else(|| {
             fail(
                 3,
-                "no vault here or in any folder above; pass --vault <path> or run `mimirbase init`",
+                "no vault here or in any folder above; pass --vault <path> or run `allmend init`",
             )
         })
 }
@@ -129,7 +129,7 @@ fn locale_from(var: impl Fn(&str) -> Option<String>) -> String {
         .unwrap_or_else(|| vault_core::session::SEARCH_DEFAULT_LOCALE.to_owned())
 }
 
-/// `mimirbase index status|rebuild` (R-3.3.76).
+/// `allmend index status|rebuild` (R-3.3.76).
 fn index(
     given: Option<&Path>,
     command: &crate::cli::IndexCommand,
@@ -173,7 +173,7 @@ pub(crate) fn print(
     Ok(())
 }
 
-/// `mimirbase help [topic…]`: the full guide for `agents` (R-3.3.73), else the help of the
+/// `allmend help [topic…]`: the full guide for `agents` (R-3.3.73), else the help of the
 /// command named (all commands when none is). Needs no vault.
 fn help(topic: &[String], out: &mut dyn Write) -> Result<u8, Failure> {
     if topic == ["agents"] {
@@ -181,7 +181,7 @@ fn help(topic: &[String], out: &mut dyn Write) -> Result<u8, Failure> {
         return Ok(0);
     }
     let mut cmd = <Args as clap::CommandFactory>::command();
-    // Built first, so each subcommand carries its full name (`mimirbase project new`) and the
+    // Built first, so each subcommand carries its full name (`allmend project new`) and the
     // global options, as `<command> --help` shows them.
     cmd.build();
     for word in topic {
@@ -189,7 +189,7 @@ fn help(topic: &[String], out: &mut dyn Write) -> Result<u8, Failure> {
             fail(
                 2,
                 format!(
-                    "no help for `{}`; try `mimirbase help agents` or `mimirbase --help`",
+                    "no help for `{}`; try `allmend help agents` or `allmend --help`",
                     topic.join(" ")
                 ),
             )
@@ -288,10 +288,10 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
     }
 }
 
-/// `mimirbase edit` with no change (R-3.3.57).
+/// `allmend edit` with no change (R-3.3.57).
 const NOTHING_TO_EDIT: &str = "nothing to change: give --title, --due, --start, --p, --project, --set, --unset, --blocked-by or --unblock";
 
-/// `mimirbase mcp` (R-3.3.40): the MCP server on stdio.
+/// `allmend mcp` (R-3.3.40): the MCP server on stdio.
 fn mcp(given: Option<&Path>, read_only: bool, instance: Option<String>) -> Result<u8, Failure> {
     // An agent's times are read in the vault's timezone, as on the server (R-3.1.62).
     let session = session(given)?;
@@ -502,7 +502,7 @@ fn lint_cmd(
         .filter(|d| d.severity != Severity::Info)
         .count();
     let mut v = json!({ "problems": problems, "diagnostics": diagnostics });
-    // R-3.3.59: with --fix, what was rewritten, with the change ids `mimirbase undo` takes.
+    // R-3.3.59: with --fix, what was rewritten, with the change ids `allmend undo` takes.
     if let Some(fixed) = fixed {
         v["fixed"] = fixed;
     }
@@ -514,7 +514,7 @@ fn note_arg(note: &str) -> Result<VaultPath, Failure> {
     VaultPath::new(note).map_err(|e| fail(1, format!("`{note}` is not a vault path: {e}")))
 }
 
-/// `mimirbase attach <file> --note <note>` (R-3.3.68): copies the file into the attachments folder
+/// `allmend attach <file> --note <note>` (R-3.3.68): copies the file into the attachments folder
 /// (or finds the same bytes there) and appends its link to the note, as the actor `cli`.
 fn attach(
     given: Option<&Path>,
@@ -558,7 +558,7 @@ fn attach(
     Ok(0)
 }
 
-/// `mimirbase project new|mark|unmark` (R-3.3.58, R-3.10.22).
+/// `allmend project new|mark|unmark` (R-3.3.58, R-3.10.22).
 fn project(
     given: Option<&Path>,
     command: ProjectCommand,
@@ -579,7 +579,7 @@ fn project(
     }
 }
 
-/// `mimirbase project status <project> <status> [--complete-open]` (R-3.1.67, R-3.3.58): the
+/// `allmend project status <project> <status> [--complete-open]` (R-3.1.67, R-3.3.58): the
 /// project by key, folder, title or folder name; the session writes its `status:` as the actor
 /// `cli`, completing its open tasks first with `--complete-open`. It asks nothing.
 fn project_status(
@@ -626,7 +626,7 @@ fn project_status(
     Ok(0)
 }
 
-/// `mimirbase project new` (R-3.3.58): vault-core plans the project folder in `folder` (`""`:
+/// `allmend project new` (R-3.3.58): vault-core plans the project folder in `folder` (`""`:
 /// the vault's root) and its `index.md` (path, key, text) and creates it.
 fn project_new(
     given: Option<&Path>,
@@ -676,8 +676,8 @@ fn apply_one(
         .map_err(ToolError::from)?)
 }
 
-/// `mimirbase project mark` and `mimirbase project unmark` (R-3.10.22): the session marks
-/// (`marked`) or unmarks the folder as the actor `cli`, in one change `mimirbase undo` takes. The
+/// `allmend project mark` and `allmend project unmark` (R-3.10.22): the session marks
+/// (`marked`) or unmarks the folder as the actor `cli`, in one change `allmend undo` takes. The
 /// output names the folder as the vault path it resolved to (`/Areas/Health/`: `Areas/Health`).
 fn project_mark(
     given: Option<&Path>,
@@ -714,7 +714,7 @@ fn project_mark(
     Ok(0)
 }
 
-/// `mimirbase note new` and `mimirbase folder new` (R-3.3.69, R-3.3.70): the session creates the note
+/// `allmend note new` and `allmend folder new` (R-3.3.69, R-3.3.70): the session creates the note
 /// as the actor `cli`.
 fn create(given: Option<&Path>, op: &Op, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
     let r = apply_one(given, op)?;
@@ -763,7 +763,7 @@ fn undo(
     }
 }
 
-/// `mimirbase history` (R-3.3.60) and its `compact` (R-3.3.12).
+/// `allmend history` (R-3.3.60) and its `compact` (R-3.3.12).
 fn history(
     command: Command,
     given: Option<&Path>,
@@ -793,7 +793,7 @@ fn history(
     Ok(0)
 }
 
-/// `mimirbase history compact` (R-3.3.12, R-3.3.60): applies the retention rules now, whenever
+/// `allmend history compact` (R-3.3.12, R-3.3.60): applies the retention rules now, whenever
 /// they last ran, and prints what they did.
 fn compact_history(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
     let root = find_root(given)?;

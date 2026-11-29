@@ -15,14 +15,14 @@ decisions: []                # the docs/decisions/ files this proposal led to
 
 "Did we not have an app sync proposal? But if not, write it." (product owner, 2026-11-29)
 
-There was none. Phase 2 (docs/proposals/sync-server.md) built `mimirbased`, the sync client in
-`vault-core`, `mimirbase login/remote add/clone/sync/watch`, the web client and remote MCP. Its step 4
+There was none. Phase 2 (docs/proposals/sync-server.md) built `allmend-server`, the sync client in
+`vault-core`, `allmend login/remote add/clone/sync/watch`, the web client and remote MCP. Its step 4
 named "desktop sync status and conflict cards", but neither app syncs yet: "app sync" is the
 roadmap item after the MVP (.agents/STATUS.md "Roadmap" 2; docs/SPEC.md section 7).
 
 ## Summary
 
-- **What:** the desktop app (Tauri) and then the web app sign in to a `mimirbased` server, connect
+- **What:** the desktop app (Tauri) and then the web app sign in to an `allmend-server` server, connect
   their vaults to server vaults, and keep them in sync in the background. They use the sync client
   that is already built (`vault-core::sync`, R-3.4.20 to R-3.4.30). No new merge and no new
   protocol. Mobile reuses the desktop work in phase 3.
@@ -46,7 +46,7 @@ roadmap item after the MVP (.agents/STATUS.md "Roadmap" 2; docs/SPEC.md section 
   certificate the OS doesn't trust is refused with a clear message (§Q4). Each sync request carries
   a `traceparent`. Internal client errors go to a new `POST /client-errors` endpoint on the server
   (CLAUDE.md E9; decision 2026-11-27-internal-client-errors-are-reported-through-a-platform-port).
-- **Tests:** a real `mimirbased` with SeaweedFS (the existing `test-support` harness), desktop and web
+- **Tests:** a real `allmend-server` with SeaweedFS (the existing `test-support` harness), desktop and web
   e2e journeys against it, and the journey the product owner asked for: an agent on the server
   completes a task, and the app shows it.
 - **It unblocks:** notifications, review mode and agent triggers (agent-collaboration step 6),
@@ -94,17 +94,17 @@ the claim decisions, both cited below.
 - `HttpTransport` (crates/vault-core/src/sync/http.rs:21) uses blocking `reqwest` with rustls.
   `SyncTransport` is a synchronous trait (crates/vault-core/src/sync/transport.rs:91).
 - The HTTP transport and the runner aren't built for `wasm32` (crates/vault-core/src/sync/mod.rs:11-14).
-- Base and sync state live in `.mimirbase/local/sync/` (R-3.4.21). The member's role is cached there
+- Base and sync state live in `.allmend/local/sync/` (R-3.4.21). The member's role is cached there
   too (decision 2026-11-28-web-links-in-task-titles-open-through-a-shell-command-the-me).
 
 **CLI (built)**
 
 - crates/vault-cli/src/remote.rs:
-  - `login` (:375): keychain service `mimirbase`, account the server URL (:90), with an owner-only
+  - `login` (:375): keychain service `allmend`, account the server URL (:90), with an owner-only
     file as fallback (:94-:147; decisions 2026-11-25-the-cli-keeps-device-tokens-in-the-os-keychain-through-the-k
     and 2026-11-27-the-cli-credentials-file-is-owner-only-on-windows-through-ic);
   - `clone` (:606), which also copies the user-file credentials into the vault's
-    `.mimirbase/local/credentials` (:637-:645, R-3.3.63);
+    `.allmend/local/credentials` (:637-:645, R-3.3.63);
   - `watch` (:724) and `claim_confirm` (:681).
 - `remote.json` per vault, never synced (R-3.3.62).
 
@@ -135,9 +135,9 @@ the claim decisions, both cited below.
 
 **Server**
 
-- Routes are in crates/mimirbased/src/http/mod.rs:321-386:
+- Routes are in crates/allmend-server/src/http/mod.rs:321-386:
   - `/auth/login`, `/auth/logout`, `/me`, `/me/devices` (list, revoke);
-  - `/vaults` (list, create; the server picks the id, crates/mimirbased/src/http/vaults.rs:94);
+  - `/vaults` (list, create; the server picks the id, crates/allmend-server/src/http/vaults.rs:94);
   - the sync API and members.
 - CORS covers only the OAuth routes (mod.rs:217-237).
 - There is no client-error endpoint.
@@ -153,7 +153,7 @@ the claim decisions, both cited below.
 
 **Tests to build on**
 
-- `test_support::Mimirbased::start(&Seaweed)` (crates/test-support/src/mimirbased.rs:93) runs the
+- `test_support::Server::start(&Seaweed)` (crates/test-support/src/allmend-server.rs:93) runs the
   real server binary against SeaweedFS in a container.
 - crates/vault-cli/tests/sync_e2e.rs.
 - deploy/smoke.sh (compose).
@@ -236,7 +236,7 @@ the claim decisions, both cited below.
 
 | Platform | Store | Fallback |
 |---|---|---|
-| Desktop (Linux, macOS, Windows) | OS keychain via `keyring`: service `mimirbase`, account the server URL, secret `{token, device_id, device_name}`, the CLI's entry (R-3.3.61; §Q1) | owner-only file `$XDG_CONFIG_HOME/mimirbase/credentials` (the CLI's user file; on Windows through `icacls`), with a visible warning in Accounts. Never `.mimirbase/local/` inside a vault folder: agents work in that folder |
+| Desktop (Linux, macOS, Windows) | OS keychain via `keyring`: service `allmend`, account the server URL, secret `{token, device_id, device_name}`, the CLI's entry (R-3.3.61; §Q1) | owner-only file `$XDG_CONFIG_HOME/allmend/credentials` (the CLI's user file; on Windows through `icacls`), with a visible warning in Accounts. Never `.allmend/local/` inside a vault folder: agents work in that folder |
 | Web | HttpOnly cookie set by the server that serves the app (§Q2) | none |
 | iOS, Android (phase 3) | iOS Keychain (`keyring` apple-native); Android Keystore through a small plugin **(verify)** | — |
 
@@ -267,7 +267,7 @@ There are three entry points, all in Settings → Vaults and in the vault menu:
    - The status shows "Uploading N of M files" from the round's batches *(convention)*.
    - The local config's vault id stays, and `remote.json` carries the server's id *(convention)*.
 2. **Open from server:** lists `GET /vaults` and asks for an empty folder (or one it creates). It
-   then does what `mimirbase clone` does (R-3.3.63) without copying credentials into the vault, and
+   then does what `allmend clone` does (R-3.3.63) without copying credentials into the vault, and
    mounts the vault. On the web, the target is a new OPFS folder or a picked empty folder
    (R-3.12.1).
 3. **Link a folder to an existing server vault:** refused when both sides have files (§Q3). With
@@ -295,8 +295,8 @@ untouched *(convention)*.
   - new: an event stream that hears neither an event nor a keep-alive for twice the server's
     interval is reopened *(convention)*.
 - **One client per folder across processes** (new, in `vault-core`):
-  - Rounds and confirmed writes take a lock file in `.mimirbase/local/sync/` (the vault's
-    existing lock pattern, R-3.3.7), so the app, `mimirbase watch`, `mimirbase sync` and a stdio
+  - Rounds and confirmed writes take a lock file in `.allmend/local/sync/` (the vault's
+    existing lock pattern, R-3.3.7), so the app, `allmend watch`, `allmend sync` and a stdio
     MCP agent in the same folder never run rounds at once. Today the lock is per process
     (client.rs:275), which R-3.4.21's "one client syncs a vault at a time" assumed was enough.
   - A process that finds the lock taken waits for it (a confirmed claim) or skips the round,
@@ -380,7 +380,7 @@ untouched *(convention)*.
   - `device:<id>` becomes the device's name (`GET /me/devices`; another person's device shows as
     that person);
   - `agent:<name>` stays the token's name.
-  - The names are cached in the app's data folder, not in `.mimirbase/local/` inside the vault,
+  - The names are cached in the app's data folder, not in `.allmend/local/` inside the vault,
     so no member's email sits where agents read *(convention)*. The cache is rebuilt from the
     server.
 - Undo of a remote change is the existing merge-based undo (R-3.4.16). It is pushed as this
@@ -430,7 +430,7 @@ untouched *(convention)*.
 - **Cookies (web):**
   - `HttpOnly; Secure; SameSite=Strict`, holding a device token. The server stores only its
     hash, as for every token (R-3.8.5).
-  - Every state-changing request also needs a custom header (`X-Mimirbase-Client: web`), as a
+  - Every state-changing request also needs a custom header (`X-Allmend-Client: web`), as a
     second guard against cross-site requests *(convention)*.
 - **Rate limits** stay as built (R-3.8.10).
 - **Logging:** login failures are expected outcomes and logged at info, never error (E9).
@@ -445,7 +445,7 @@ untouched *(convention)*.
     (or cookie).
   - Rate-limited per token: burst 20, then 10 a minute *(convention)*.
   - `detail` is cut to 2,000 characters (as the desktop log does).
-  - Logged once at error level with the trace id, and counted in `mimirbased.client_errors` by
+  - Logged once at error level with the trace id, and counted in `allmend_server.client_errors` by
     `platform` and `code`, never by user or path (R-3.8.14).
   - The app's `reportError` port (decision 2026-11-27-internal-client-errors-…) sends there when
     the vault's server is known and signed in, and to the local log otherwise. Only `internal`
@@ -468,7 +468,7 @@ untouched *(convention)*.
 - **Where it runs:** on the in-memory mirror (R-3.12.1), so the client's writes are journaled and
   flushed like any write (R-3.12.2). A round holds no lock across an `await`. Rounds across tabs
   are serialised by a Web Lock per vault (R-3.12.2's mechanism).
-- **Serving:** `mimirbased` serves the web build as static assets at `/` (05 lists this; not built
+- **Serving:** `allmend-server` serves the web build as static assets at `/` (05 lists this; not built
   yet). The cookie session then works on the same origin.
 - **Sign-in:** `POST /auth/login` with `{"session": "cookie"}` sets the cookie instead of returning
   the token. Logout clears it.
@@ -498,7 +498,7 @@ untouched *(convention)*.
   - No new dependency.
   - The decision for the CLI already weighed and rejected the kernel keyring and libdbus
     (2026-11-25-the-cli-keeps-device-tokens-in-the-os-keychain-through-the-k).
-  - One device per machine, and `mimirbase sync` in a vault the app opened just works.
+  - One device per machine, and `allmend sync` in a vault the app opened just works.
 - **A separate keychain entry for the app:** the app and the CLI count as two devices. Signing
   out of one leaves the other signed in. That is clearer in the Devices list, but it means two
   sign-ins.
@@ -575,14 +575,14 @@ untouched *(convention)*.
   - Keep theirs is refused when the local text moved on.
   - The async transport conversion keeps every existing test in crates/vault-core/src/sync/tests.rs
     green, unchanged (CLAUDE.md "fix the code, not the tests").
-- **Server, against the real database and store** (`crates/mimirbased/tests/db`, SQLite and
+- **Server, against the real database and store** (`crates/allmend-server/tests/db`, SQLite and
   Postgres):
   - `POST /client-errors`: one error log line with the trace id, which the test asserts, as
     CLAUDE.md requires for a failure path; the rate limit; no personal data in labels.
   - The cookie session: login, every sync route, logout; a missing CSRF header refused; a
     cross-vault isolation test for cookie auth.
   - Static assets served.
-- **Desktop shell (`app/src-tauri/tests`, mock runtime plus a real `Mimirbased` with SeaweedFS
+- **Desktop shell (`app/src-tauri/tests`, mock runtime plus a real `Server` with SeaweedFS
   through `test-support`):**
   - sign-in, sign-out, revoked token → signed out;
   - upload, open from server, refused link;
@@ -595,7 +595,7 @@ untouched *(convention)*.
 - **UI (vitest):** the status per vault and the most urgent state; the skipped-files list; Accounts
   and Devices; conflict cards; actor names in Changes; every new string in all twelve catalogues
   (i18n completeness in the gate).
-- **E2e** (Playwright for the web build, tauri-driver for the desktop app; a `mimirbased` and
+- **E2e** (Playwright for the web build, tauri-driver for the desktop app; an `allmend-server` and
   SeaweedFS started by the suite):
   1. Two devices: a task completed on device A shows on device B within 5 s, and Changes on B names
      A's person.
@@ -702,11 +702,11 @@ client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4
 11. **Scope:**
     - (a) *(recommended)* Accounts, devices and vaults only. Inviting people and managing members
       stays in phase 4 (sharing). Agent tokens: list and revoke in Settings → Agents (about 2 h more),
-      and create them with `mimirbase token create` or remote MCP's OAuth consent.
+      and create them with `allmend token create` or remote MCP's OAuth consent.
     - (b) Also create agent tokens in the app (about 1 h more).
     - (c) No agent tokens in the app.
-12. **The CLI's extra credentials copy:** `mimirbase clone` copies the token into the vault's
-    `.mimirbase/local/credentials` (R-3.3.63), where an agent working in the folder can read it.
+12. **The CLI's extra credentials copy:** `allmend clone` copies the token into the vault's
+    `.allmend/local/credentials` (R-3.3.63), where an agent working in the folder can read it.
     - (a) *(recommended)* Stop writing it there, and keep only the keychain or the user config file.
     - (b) Keep it.
 13. **Order:**

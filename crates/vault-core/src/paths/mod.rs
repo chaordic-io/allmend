@@ -16,6 +16,9 @@ use unicode_normalization::UnicodeNormalization;
 
 pub use portable::{FALLBACK_NAME, numbered, numbered_path, plain_file_name, portable_file_name};
 
+/// A vault's own folder at the vault's root (settings, templates, and `local/`), R-3.3.1.
+pub const VAULT_DIR: &str = vault_dir!();
+
 /// The characters no path segment may contain (R-3.1.1).
 pub const FORBIDDEN_CHARS: [char; 8] = ['\\', ':', '*', '?', '"', '<', '>', '|'];
 
@@ -234,18 +237,18 @@ fn validate_segment(path: &str, segment: &str) -> Result<(), PathError> {
     Ok(())
 }
 
-/// Whether `path` is under `.mimirbase/` (the vault's own settings and local state, R-3.3.1), letter
+/// Whether `path` is under `.allmend/` (the vault's own settings and local state, R-3.3.1), letter
 /// case ignored as a case-insensitive filesystem does: never an attachment (R-3.1.59).
 #[must_use]
 pub fn is_vault_dir(path: &VaultPath) -> bool {
     path.segments()
         .next()
-        .is_some_and(|first| first.to_lowercase() == ".mimirbase")
+        .is_some_and(|first| first.to_lowercase() == VAULT_DIR)
         && path.as_str().contains('/')
 }
 
 /// Whether `path` is an attachment (R-3.1.59): a file that is not a note and not under
-/// `.mimirbase/`. The one rule for what links resolve to as a file and what lint, rename and the
+/// `.allmend/`. The one rule for what links resolve to as a file and what lint, rename and the
 /// app treat as an attachment.
 #[must_use]
 pub fn is_attachment(path: &VaultPath) -> bool {
@@ -296,7 +299,7 @@ mod tests {
             "Inbox.md",
             "daily/2026-11-25.md",
             "projects/Website relaunch.md",
-            ".mimirbase/config.toml",
+            ".allmend/config.toml",
             "Zürich/Notizen.md",
             "a/b/c/d.md",
             "conference.md",
@@ -404,21 +407,21 @@ mod tests {
 
     #[test]
     fn r_3_1_59_vault_dir_paths() {
-        assert!(is_vault_dir(&ok(".mimirbase/config.toml")));
-        assert!(is_vault_dir(&ok(".Mimirbase/x/y.png")));
-        assert!(!is_vault_dir(&ok(".mimirbase")));
-        assert!(!is_vault_dir(&ok("a/.mimirbase/x")));
+        assert!(is_vault_dir(&ok(".allmend/config.toml")));
+        assert!(is_vault_dir(&ok(".Allmend/x/y.png")));
+        assert!(!is_vault_dir(&ok(".allmend")));
+        assert!(!is_vault_dir(&ok("a/.allmend/x")));
         assert!(!is_vault_dir(&ok(".vaults/x")));
     }
 
     #[test]
     fn r_3_1_59_attachments_are_files_that_are_not_notes_or_vault_settings() {
         assert!(is_attachment(&ok("attachments/scan.png")));
-        assert!(is_attachment(&ok("a/.mimirbase/x.png")));
-        assert!(is_attachment(&ok(".mimirbase")));
+        assert!(is_attachment(&ok("a/.allmend/x.png")));
+        assert!(is_attachment(&ok(".allmend")));
         assert!(!is_attachment(&ok("notes/Plan.MD")));
-        assert!(!is_attachment(&ok(".mimirbase/config.toml")));
-        assert!(!is_attachment(&ok(".Mimirbase/x/y.png")));
+        assert!(!is_attachment(&ok(".allmend/config.toml")));
+        assert!(!is_attachment(&ok(".Allmend/x/y.png")));
     }
 
     #[test]

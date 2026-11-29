@@ -76,12 +76,12 @@ impl Seaweed {
         }
     }
 
-    /// The `[storage.vaults]` table of a `mimirbased` config for this store under `prefix`.
+    /// The `[storage.vaults]` table of an `allmend-server` config for this store under `prefix`.
     #[must_use]
-    pub fn mimirbased_storage(&self, prefix: &str) -> String {
+    pub fn server_storage(&self, prefix: &str) -> String {
         format!(
             "[storage.vaults]\n{}\n",
-            Self::mimirbased_storage_at(&self.endpoint, prefix)
+            Self::server_storage_at(&self.endpoint, prefix)
         )
     }
 
@@ -89,7 +89,7 @@ impl Seaweed {
     /// (this store, a proxy in front of it, or an address nothing listens on) under `prefix`,
     /// with this harness's credentials.
     #[must_use]
-    pub fn mimirbased_storage_at(endpoint: &str, prefix: &str) -> String {
+    pub fn server_storage_at(endpoint: &str, prefix: &str) -> String {
         format!(
             "kind = \"s3\"\nbucket = \"{BUCKET}\"\nendpoint = \"{endpoint}\"\nprefix = \"{prefix}\"\nallow_http = true\n\
              credentials = {{ access_key_id = \"{ACCESS_KEY}\", secret_access_key = \"{SECRET_KEY}\" }}"

@@ -22,14 +22,15 @@ fn is_hidden(path: &VaultPath) -> bool {
 
 impl Session {
     /// Checks that `path` names a file of the vault the file ops act on (R-3.10.25): not a
-    /// note, not under `.mimirbase/`, not hidden, and known to the session.
+    /// note, not under `.allmend/`, not hidden, and known to the session.
     ///
     /// # Errors
-    /// `invalid` for a note, a path under `.mimirbase/` or a hidden one; `notFound`.
+    /// `invalid` for a note, a path under `.allmend/` or a hidden one; `notFound`.
     fn require_other_file(&self, path: &VaultPath) -> Result<(), ApiError> {
         if !is_attachment(path) {
             return Err(ApiError::invalid(format!(
-                "`{path}` is a note or under `.mimirbase/`; only other files are changed here"
+                "`{path}` is a note or under `{}/`; only other files are changed here",
+                crate::paths::VAULT_DIR
             )));
         }
         if is_hidden(path) {

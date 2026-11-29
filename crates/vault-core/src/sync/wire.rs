@@ -1,7 +1,7 @@
 //! The sync wire types: revisions, blob hashes, store paths, actors, changes and manifests
 //! (`docs/spec/04-sync.md` "Model", `docs/SPEC.md` 3.4.1 and 3.5). One definition (E2) used by
 //! the sync client here, by `vault-store` (which re-exports them under the same names) and by
-//! `mimirbased`. Pure data and checks: no IO, so it builds for `wasm32`.
+//! `allmend-server`. Pure data and checks: no IO, so it builds for `wasm32`.
 //!
 //! # JSON shapes
 //!
@@ -137,7 +137,7 @@ impl<'de> Deserialize<'de> for Rev {
 pub type BlobHash = crate::vault::ContentHash;
 
 /// A vault's identifier in the store: 1 to 64 characters of `A-Z a-z 0-9 _ -`, used as one key
-/// segment. `mimirbased` chooses the ids.
+/// segment. `allmend-server` chooses the ids.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VaultId(String);
 
@@ -237,7 +237,7 @@ impl VaultPath {
 pub enum ActorKind {
     /// A signed-in person: `user:<id>`.
     User,
-    /// A device acting on its own (for example `mimirbase watch`): `device:<id>`.
+    /// A device acting on its own (for example `allmend watch`): `device:<id>`.
     Device,
     /// An agent token: `agent:<token-name>`.
     Agent,
@@ -686,9 +686,9 @@ fn new_paths(ops: &[Op]) -> impl Iterator<Item = &VaultPath> {
 
 /// Checks the paths `ops` create against the vault-format rules, given `result`, the files
 /// after the ops (R-3.9.5): a valid [`crate::paths::VaultPath`] (R-3.1.1), already NFC
-/// (R-3.1.2), not under `.mimirbase/local/`, no other file differing only in letter case (R-3.1.3),
+/// (R-3.1.2), not under `.allmend/local/`, no other file differing only in letter case (R-3.1.3),
 /// and neither a folder of another file nor inside a path that is a file. The one definition,
-/// for `mimirbased`'s push and the clients that must not push what it refuses.
+/// for `allmend-server`'s push and the clients that must not push what it refuses.
 #[must_use]
 pub fn invalid_new_paths(result: &Manifest, ops: &[Op]) -> Vec<InvalidPath> {
     /// The case keys of the result's files (with how many files share each) and of every
@@ -718,10 +718,14 @@ pub fn invalid_new_paths(result: &Manifest, ops: &[Op]) -> Vec<InvalidPath> {
             refuse("not in Unicode NFC");
             continue;
         }
-        // `.mimirbase/local/` is each device's own and never synced, in any letter case (on a
-        // case-insensitive filesystem `.mimirbase/Local/` is the same folder).
+        // `.allmend/local/` is each device's own and never synced, in any letter case (on a
+        // case-insensitive filesystem `.allmend/Local/` is the same folder).
         if crate::vault::is_local(raw) {
-            refuse("is under .mimirbase/local/, which is never synced");
+            refuse(concat!(
+                "is under ",
+                vault_dir!(),
+                "/local/, which is never synced"
+            ));
             continue;
         }
         let keys = keys.get_or_insert_with(|| {

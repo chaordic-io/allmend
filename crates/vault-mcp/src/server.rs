@@ -115,7 +115,7 @@ impl CallerVault {
     }
 
     /// A vault whose session `open` opens on first use in the request, and whose settings
-    /// (for `list_vaults`) `settings` reads without opening the session (`mimirbased`).
+    /// (for `list_vaults`) `settings` reads without opening the session (`allmend-server`).
     #[must_use]
     pub fn lazy(
         id: String,
@@ -209,13 +209,13 @@ pub struct Caller {
     /// The actor their writes are attributed to.
     pub actor: Actor,
     /// Their instance, for claims (R-3.3.79): a remote MCP session's id; stdio's from the
-    /// service (`mimirbase mcp --instance`, else one per process).
+    /// service (`allmend mcp --instance`, else one per process).
     pub instance: Option<String>,
     /// The vaults in scope.
     pub vaults: Vec<CallerVault>,
 }
 
-/// Works out the caller of each request: stdio has one vault and the client's name; `mimirbased`
+/// Works out the caller of each request: stdio has one vault and the client's name; `allmend-server`
 /// authenticates the request's HTTP parts (in `RequestContext::extensions`) per request.
 pub trait Resolver: Send + Sync + 'static {
     /// The caller of this request.
@@ -236,7 +236,7 @@ pub trait Resolver: Send + Sync + 'static {
     }
 
     /// The span to work under for this request, so the logs of resolving the caller and of the
-    /// tool itself carry the request's trace id (`mimirbased`: the HTTP request's span). Tools run
+    /// tool itself carry the request's trace id (`allmend-server`: the HTTP request's span). Tools run
     /// on blocking threads outside the transport's tasks, so the span is entered there. None by
     /// default.
     fn span(&self, _ctx: &RequestContext<RoleServer>) -> tracing::Span {
@@ -373,7 +373,7 @@ impl McpServer {
         Self::with_resolver(Arc::new(StdioResolver { service, read_only }))
     }
 
-    /// A server whose callers and vaults are resolved per request (`mimirbased`'s `/mcp`).
+    /// A server whose callers and vaults are resolved per request (`allmend-server`'s `/mcp`).
     #[must_use]
     pub fn with_resolver(resolver: Arc<dyn Resolver>) -> Self {
         Self { resolver }
@@ -464,7 +464,7 @@ impl ServerHandler for McpServer {
             .build();
         ServerConfig::new(caps)
             .with_server_info(
-                Implementation::new("mimirbase", env!("CARGO_PKG_VERSION")).with_title("Mimirbase"),
+                Implementation::new("allmend", env!("CARGO_PKG_VERSION")).with_title("Allmend"),
             )
             .with_instructions(vault_core::vault::GUIDE_ESSENTIALS)
     }
@@ -515,7 +515,7 @@ impl ServerHandler for McpServer {
             let _entered = span.enter();
             let caller = resolver.caller(&context)?;
             let mut out = vec![
-                Resource::new(GUIDE_URI, "Mimirbase guide for agents")
+                Resource::new(GUIDE_URI, "Allmend guide for agents")
                     .with_mime_type("text/markdown"),
             ];
             for v in &caller.vaults {

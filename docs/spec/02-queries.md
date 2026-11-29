@@ -70,5 +70,5 @@ group: project
 - Notes under `views/` (configurable) appear in the sidebar as views.
 - Built-in views (Inbox, Today, Upcoming) are defaults that can be overridden by
   creating a file with the same name. Upcoming lists every open task with a due date, overdue
-  ones first, grouped by day; `mimirbase init` also writes a "By project" view of every open task,
+  ones first, grouped by day; `allmend init` also writes a "By project" view of every open task,
   grouped by project (R-3.3.3).

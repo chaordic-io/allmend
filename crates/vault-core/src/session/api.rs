@@ -42,7 +42,7 @@ pub(crate) mod date_text {
 pub struct VaultSummary {
     /// The id the app gave the vault when it opened it.
     pub id: String,
-    /// The vault's name (`.mimirbase/config.toml`).
+    /// The vault's name (`.allmend/config.toml`).
     pub name: String,
     /// Where it lives.
     pub location: VaultLocation,
@@ -626,7 +626,7 @@ pub enum SearchScope {
 }
 
 /// A ranked search (R-3.2.29): the app's search page and quick open (R-3.6.54, R-3.6.55),
-/// MCP `search` and `mimirbase search` (R-3.3.76).
+/// MCP `search` and `allmend search` (R-3.3.76).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchRequest {
     /// What was typed: words and `"phrases"` for the full text, query-language terms
@@ -709,7 +709,7 @@ pub struct SearchResult {
 pub struct SearchIndexStatus {
     /// The vault id.
     pub vault: String,
-    /// Where it lives: `disk` (`.mimirbase/local/search/`) or `memory` (the web build, or a
+    /// Where it lives: `disk` (`.allmend/local/search/`) or `memory` (the web build, or a
     /// vault whose index another process is writing).
     pub storage: String,
     /// The stemmer's language, `none` when the language has none.

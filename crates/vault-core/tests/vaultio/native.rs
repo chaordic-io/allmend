@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use proptest::prelude::*;
 use vault_core::history::{Actor, ChangeOp};
 use vault_core::vault::{
-    AGENTS_MD, Fs, FsError, NativeFs, NewContent, SkipReason, UndoOutcome, Vault, VaultEnv,
-    WriteOutcome, is_temp_name,
+    AGENTS_MD, Fs, FsError, NativeFs, NewContent, SkipReason, UndoOutcome, VAULT_DIR, Vault,
+    VaultEnv, WriteOutcome, is_temp_name,
 };
 
 use super::{h, native_vault, p};
@@ -176,7 +176,7 @@ fn r_3_3_3_init_and_open_on_disk() {
     let (dir, vault) = native_vault();
     let root = dir.path();
     for file in [
-        ".mimirbase/config.toml",
+        ".allmend/config.toml",
         "AGENTS.md",
         "Inbox.md",
         "views/Today.md",
@@ -190,10 +190,10 @@ fn r_3_3_3_init_and_open_on_disk() {
         fs::read_to_string(root.join("AGENTS.md")).unwrap(),
         AGENTS_MD
     );
-    assert!(root.join(".mimirbase/local/history/log.jsonl").is_file());
-    assert!(root.join(".mimirbase/local/write.lock").is_file());
+    assert!(root.join(".allmend/local/history/log.jsonl").is_file());
+    assert!(root.join(".allmend/local/write.lock").is_file());
     // A user adds an unknown key by hand; open keeps it.
-    let config = root.join(".mimirbase/config.toml");
+    let config = root.join(".allmend/config.toml");
     let mut text = fs::read_to_string(&config).unwrap();
     text.push_str("\n[sync]\nserver = \"https://example.invalid\"\n");
     fs::write(&config, &text).unwrap();
@@ -207,6 +207,22 @@ fn r_3_3_3_init_and_open_on_disk() {
             .to_toml()
             .contains("server = \"https://example.invalid\"")
     );
+    drop(vault);
+}
+
+#[test]
+fn a_new_vault_on_disk_has_only_the_allmend_folder() {
+    // R-3.3.3; decision 2026-11-29-the-product-is-renamed-to-allmend: a fresh vault's one hidden
+    // folder is `.allmend/` (`VAULT_DIR`), so nothing is made under an earlier product name.
+    let (dir, vault) = native_vault();
+    assert_eq!(VAULT_DIR, ".allmend");
+    let hidden: Vec<String> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with('.'))
+        .collect();
+    assert_eq!(hidden, [VAULT_DIR]);
+    assert!(dir.path().join(VAULT_DIR).join("config.toml").is_file());
     drop(vault);
 }
 
@@ -292,9 +308,9 @@ fn r_3_3_1_storage_errors_are_reported() {
         matches!(listing, Err(FsError::Io { op: "list", .. })),
         "{listing:?}"
     );
-    // `.mimirbase/local` blocked by a file: the lock cannot be taken.
-    fs::create_dir_all(dir.path().join(".mimirbase")).unwrap();
-    fs::write(dir.path().join(".mimirbase/local"), "not a folder").unwrap();
+    // `.allmend/local` blocked by a file: the lock cannot be taken.
+    fs::create_dir_all(dir.path().join(".allmend")).unwrap();
+    fs::write(dir.path().join(".allmend/local"), "not a folder").unwrap();
     let err = fs_impl.with_lock(&mut || Ok(())).unwrap_err();
     assert!(matches!(err, FsError::Io { op: "lock", .. }), "{err:?}");
 }
@@ -388,7 +404,7 @@ fn r_3_3_1_paths_through_a_symlink_are_refused() {
 #[cfg(unix)]
 #[test]
 fn r_3_2_29_the_local_folder_is_never_reached_through_a_link() {
-    // R-3.2.29: the search index lives in `.mimirbase/local/`; a symbolic link or a file on
+    // R-3.2.29: the search index lives in `.allmend/local/`; a symbolic link or a file on
     // that path gives no local folder (the index then stays in memory), never one elsewhere.
     use std::os::unix::fs::symlink;
     type Setup<'a> = &'a dyn Fn(&Path);
@@ -399,23 +415,23 @@ fn r_3_2_29_the_local_folder_is_never_reached_through_a_link() {
         (NativeFs::new(dir.path()).local_dir(), dir)
     };
     let (got, dir) = local_of(&|_| {});
-    assert_eq!(got, Some(dir.path().join(".mimirbase/local")));
-    let (got, dir) = local_of(&|root| fs::create_dir_all(root.join(".mimirbase/local")).unwrap());
-    assert_eq!(got, Some(dir.path().join(".mimirbase/local")));
+    assert_eq!(got, Some(dir.path().join(".allmend/local")));
+    let (got, dir) = local_of(&|root| fs::create_dir_all(root.join(".allmend/local")).unwrap());
+    assert_eq!(got, Some(dir.path().join(".allmend/local")));
     let refused: [(&str, Setup<'_>); 4] = [
-        ("a linked .mimirbase", &|root| {
-            symlink(outside.path(), root.join(".mimirbase")).unwrap();
+        ("a linked .allmend", &|root| {
+            symlink(outside.path(), root.join(".allmend")).unwrap();
         }),
         ("a linked local", &|root| {
-            fs::create_dir(root.join(".mimirbase")).unwrap();
-            symlink(outside.path(), root.join(".mimirbase/local")).unwrap();
+            fs::create_dir(root.join(".allmend")).unwrap();
+            symlink(outside.path(), root.join(".allmend/local")).unwrap();
         }),
-        ("a file at .mimirbase", &|root| {
-            fs::write(root.join(".mimirbase"), "x").unwrap();
+        ("a file at .allmend", &|root| {
+            fs::write(root.join(".allmend"), "x").unwrap();
         }),
         ("a file at local", &|root| {
-            fs::create_dir(root.join(".mimirbase")).unwrap();
-            fs::write(root.join(".mimirbase/local"), "x").unwrap();
+            fs::create_dir(root.join(".allmend")).unwrap();
+            fs::write(root.join(".allmend/local"), "x").unwrap();
         }),
     ];
     for (case, setup) in refused {
@@ -444,13 +460,13 @@ fn r_3_3_5_a_folder_the_vault_empties_is_removed() {
     assert!(!root.join("Work").exists());
     store.remove(&p("Other/c.md")).unwrap();
     assert!(!root.join("Other").exists());
-    // A delete through compare-and-swap, too; the vault root and `.mimirbase/` stay.
+    // A delete through compare-and-swap, too; the vault root and `.allmend/` stay.
     store.write_atomic(&p("x/y.md"), b"y").unwrap();
     store.swap(&p("x/y.md"), Some(&h("y")), None).unwrap();
     assert!(!root.join("x").exists());
-    store.write_atomic(&p(".mimirbase/local/t"), b"t").unwrap();
-    store.remove(&p(".mimirbase/local/t")).unwrap();
-    assert!(root.join(".mimirbase/local").is_dir());
+    store.write_atomic(&p(".allmend/local/t"), b"t").unwrap();
+    store.remove(&p(".allmend/local/t")).unwrap();
+    assert!(root.join(".allmend/local").is_dir());
     assert!(root.is_dir());
 }
 
@@ -458,7 +474,7 @@ fn r_3_3_5_a_folder_the_vault_empties_is_removed() {
 #[test]
 fn r_3_3_1_a_folder_the_vault_cannot_name_is_never_listed_as_empty() {
     // R-3.3.1, R-3.1.1: a folder whose name is not portable or not NFC is not listed, nor any
-    // empty folder in it, and its folder counts as holding something; `.mimirbase/local/` is
+    // empty folder in it, and its folder counts as holding something; `.allmend/local/` is
     // the vault's own and counts as holding too.
     use std::os::unix::ffi::OsStrExt;
     let dir = tempfile::tempdir().unwrap();
@@ -467,7 +483,7 @@ fn r_3_3_1_a_folder_the_vault_cannot_name_is_never_listed_as_empty() {
     for path in [
         "top/odd:name/inner".to_owned(),
         format!("nfc/{decomposed}/inner"),
-        ".mimirbase/local".to_owned(),
+        ".allmend/local".to_owned(),
         "plain/empty".to_owned(),
     ] {
         fs::create_dir_all(root.join(path)).unwrap();

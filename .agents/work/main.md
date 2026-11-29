@@ -10,27 +10,28 @@ owns: []
 
 ## Continuation point (start here)
 
-Product owner commits on main; I never commit, and suggested commit messages carry no attribution
-(USER.md). Last commit: f96482b (test build 1b). Renamed to **Allmend** by decision
+AUTONOMOUS (product owner 2026-11-29): I make the builds and COMMIT at verified points on main as
+`Wille Faler <wfaler@chaordic.io>`, no attribution line, never push (WORKING.md "Git"); no holds;
+blocking decisions take my recommendation; tell the owner what I decided and committed when they
+check in. STOP POINT (owner 2026-11-29): "We stop before the sync server, that is your only point to
+stop working, unless I say otherwise." Work on through insights; don't start app sync. Last commit: ca47280 (test build 3, committed by the owner 2026-11-29). Renamed to **Allmend** by decision
 2026-11-29-the-product-is-renamed-to-allmend (CLI `allmend`, server `allmend-server`, NO migration
-code; plan docs/proposals/rename-to-allmend.md). Until the rename step runs, the code says Mimirbase.
+code; plan docs/proposals/rename-to-allmend.md). The rename is built in the tree (uncommitted; see In progress).
 
-Order (product owner 2026-11-29: "I could have a test build now, and then again after"):
-1. DONE 16:07: **test build 3 (as Mimirbase) + HOLD**: what-to-try (3a, 3b, people + agents, projects change),
-   commit message, the questions below.
-2. On their word: **rename to Allmend** (one change; `make name-check`; take the proposal's
-   recommendations except no old-folder guard and no old-env check) → review loop → checks →
-   **test build 3b + HOLD** (notes: `mv .mimirbase .allmend`, `~/.config/mimirbase` → `allmend`,
-   app preferences reset once, re-add MCP configs).
-3. AGENTS IN THE APP (docs/proposals/agents-in-the-app.md; owner: in the first release) → test
-   build 3c + HOLD.
-4. Publishing pass (history scan for secrets/personal data, LICENSE AGPL-3.0 + headers, licence
-   checks, trademark notice, CLA, README claims, release notes; clearance of the name is done by the
-   owner) → **first release** (0.1.0; release.yml; the owner pushes the tag).
-5. Then (decision 2026-11-29-procedures-move-below-version-history-…): LikeC4 → version history
-   (+ retention) → test build + HOLD → procedures → insights → app sync (docs/proposals/app-sync.md,
-   13 questions open) → notifications, calendar (proposal under the owner's review), mobile,
-   sharing → approvals and the gateway.
+Order (product owner 2026-11-29, last word: "Forget about the release push. We can defer that to
+later. Likewise CLA. Right now, initial release comes once the work up to sync server is done."):
+1. NOW: rename to Allmend → review → checks → TEST BUILD 3b → commit.
+2. Agents in the app (+ `allmend add --gui`) → test build 3c → commit.
+3. LikeC4 → version history (+ retention) → test build → commit.
+4. Procedures → insights → test build → commit.
+5. Publishing pass (history scan, LICENSE AGPL-3.0-or-later + headers + crate metadata, licence
+   checks, trademark notice, CONTRIBUTING, README check, release notes, CLI token out of the vault)
+   → prepare 0.1.0 locally. The push, the CLA and the release itself: the owner, later.
+README: every step's brief updates README.md for what that step built (claims only what exists;
+the step's review checks it); the publishing pass gives the pitch and the feature list their final
+first-release form (owner 2026-11-29: "update the README appropriately, to include the pitch and
+featureset up to the sync server").
+STOP before app sync (owner).
 
 ## Questions for test build 3
 
@@ -45,31 +46,23 @@ Order (product owner 2026-11-29: "I could have a test build now, and then again 
   "Übernehmen", the "in: <parent>" wording, fi blocker headings; a column-0 lazy first description
   line under a closed fence/rule still refuses an Outcome; decision handoff follow-ups offered
   (single-choice mode, tick-to-answer).
-- App sync's 13 questions (in the proposal) and the CLI token in `.mimirbase/local/credentials`
+- App sync's 13 questions (in the proposal) and the CLI token in `.allmend/local/credentials`
   (its Q12: recommend fixing soon).
 
 ## In progress
 
-- Launch drafts (60-s demo script, Show HN, channel order, 3 questions) in private/launch.md —
-  git-ignored (/private/ in .gitignore; owner: "gitignore the launch so we don't put it in the repo").
-
-- Agents in the app ACCEPTED (decision 2026-11-29-agents-in-the-app-ship-in-the-first-release-…):
-  full scope ~33.5 h, every recommended answer, targets Claude Code, Copilot CLI, Codex CLI, Gemini
-  CLI (+ Run sandboxed), Claude Desktop, Cursor, VS Code, OpenClaw, Hermes, Goose; Copy setup for
-  others; cloud agents after app sync. Built after the rename (test build 3c).
-- HOLD since 16:07 2026-11-29: TEST BUILD 3 (AppImage 16:06) handed over; nothing running; waiting
-  for the owner's commit and answers (44 assumptions, 16 review questions, Wayland --gui (a)/(b),
-  launch Qs). On their word: the rename to Allmend.
-- README.md written (2026-11-29; as Allmend) and HELD OUT OF THE TREE until the rename (review
-  finding: its Allmend names/LICENSE aren't true yet): copies at ~/allmend-README.draft.md and
-  scratchpad/held/README.md; the rename step restores it to /workspace/README.md (commit with 3b; claims checked to code; I
-  fixed two lines: statuses = checkbox + in-between statuses; the decision handoff = tick, then
-  complete). Found: (1) the web build doesn't sync (my brief said it did; README is right);
-  (2) GAP: spec 06-ux.md:384, quick_capture.rs:5 and platform/api.ts:18 point Wayland users to
-  `mimirbase add --gui`, which doesn't exist — fix before release (build it or correct the
-  spec + comments; ask the owner); (3) LICENSE/CLA/CONTRIBUTING missing (publishing pass);
-  Licence: AGPL-3.0-or-later (owner 2026-11-29, recorded in the AGPL decision; README updated; its Licence section marks LICENSE and the crate
-  licence metadata as pending until the publishing pass, review delta1#1).
+- RENAME TO ALLMEND built (16:50) and reviewed: all 173 pairs current, 0 open (fixed: a vacuous
+  no-secrets-in-logs server test; a vault-wasm test). NOW: chain gate, e2e web + desktop, smoke,
+  bundles, AppImage → TEST BUILD 3b → COMMIT as the owner → agents in the app. Tester notes: proposal
+  §3.6 + "a test server from this build starts empty".
+- Next after 3b: agents in the app (ACCEPTED: decision 2026-11-29-agents-in-the-app-ship-in-the-
+  first-release-…; full scope ~33.5 h; targets in the proposal's Q-a) → test build 3c.
+- Taken on the owner's standing instruction (decision 2026-11-29-wayland-gets-allmend-add-gui-…):
+  build `allmend add --gui` in agents in the app; move the CLI token out of the vault in the
+  publishing pass. Still open, not blocking: the 60 choices; the launch plan's 3 Qs (private/).
+- DECISIONS TO REPORT at the owner's next check-in: the two above; commits made (none yet).
+- README: restored by the rename; claims checked; Licence section says LICENSE is pending until the
+  publishing pass (AGPL-3.0-or-later, owner 2026-11-29).
 
 ## State
 

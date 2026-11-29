@@ -294,7 +294,7 @@ pub fn decide_claim(
 }
 
 /// Whether a release by `releaser` may go ahead on `task` as it is, and what it writes
-/// (R-3.3.79). A person releases any claim (the app's "Release claim", `mimirbase release`); an
+/// (R-3.3.79). A person releases any claim (the app's "Release claim", `allmend release`); an
 /// agent only its own: its instance's standing claim, or, with none in history, a hold whose
 /// assignees include it.
 ///

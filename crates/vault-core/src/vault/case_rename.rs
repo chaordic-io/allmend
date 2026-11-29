@@ -1,6 +1,6 @@
 //! Renames that change only letter case (R-3.1.3, R-3.3.5, R-3.10.16): a file renamed in two
 //! steps through a temporary name, and a folder's files moved out to temporary names and back
-//! under its new spelling where the storage folds case, recorded in `.mimirbase/local/` while they
+//! under its new spelling where the storage folds case, recorded in `.allmend/local/` while they
 //! are under those names so that the next open puts them back if the rename stopped between
 //! its steps.
 
@@ -13,7 +13,7 @@ use crate::history::{Actor, ChangeOp, ChangeRecord};
 use crate::paths::{VaultPath, numbered, numbered_path};
 
 /// Where a case-only rename records the files it has under temporary names (R-3.3.5).
-pub const CASE_RENAME_RECORD: &str = ".mimirbase/local/case-rename.json";
+pub const CASE_RENAME_RECORD: &str = concat!(vault_dir!(), "/local/case-rename.json");
 
 /// A file a case-only rename has under a temporary name: where it was, and that name.
 #[derive(Serialize, Deserialize)]

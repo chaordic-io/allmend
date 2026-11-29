@@ -16,14 +16,14 @@ decisions: [2026-11-28-approvals-gate-agents-and-grow-into-an-approval-and-privi
 "human-in-the-loop" style approvals? And how could this work, across a heterogenous set of systems,
 such that an agent couldn't go rogue and by-pass humans by using their identity/tokens?" Then: "Can
 we turn this into a proposal, to be queued somewhere, probably last on the list, after sync server?
-I kind of like the idea of Mimirbase being both a notes+todo app for people organizing their work,
+I kind of like the idea of Allmend being both a notes+todo app for people organizing their work,
 as well as a coordination tool for humans and agents collaborating." (product owner, 2026-11-28)
 
 ## Summary
 
-- **Two kinds of approval.** *Inside Mimirbase:* an agent token with an approval policy makes
+- **Two kinds of approval.** *Inside Allmend:* an agent token with an approval policy makes
   pending changes (a diff in the Changes feed) that take effect only when a person approves them.
-  *Outside Mimirbase:* an agent asks for approval of an action elsewhere (deploy, send, pay, merge);
+  *Outside Allmend:* an agent asks for approval of an action elsewhere (deploy, send, pay, merge);
   a person approves; the server issues a signed, single-use proof that the other system checks before
   acting.
 - **An approval is real only if the server can prove a person gave it:** approvals live on the
@@ -35,11 +35,11 @@ as well as a coordination tool for humans and agents collaborating." (product ow
 - **Verifiable anywhere:** a signed JWT with the server's public keys at a JWKS endpoint, checkable
   by a CI gate, a script, an email or payment wrapper, or an MCP tool proxy with standard libraries
   **(verify the profile: JWS/JWT, RFC 7515/7519; JWKS, RFC 7517)**.
-- **For agents:** MCP `request_approval`, `get_approval`; `mimirbase approval request|wait|get`;
+- **For agents:** MCP `request_approval`, `get_approval`; `allmend approval request|wait|get`;
   waiting through the event stream ("waking up on events").
 - **Honest limits:** without a server there is no guarantee (an agent running as the user can do
   what the user can); and only systems that check the proof are protected (an agent holding a raw
-  key to a payment API can skip Mimirbase).
+  key to a payment API can skip Allmend).
 - **When:** last in the queue, after app sync and the sync server work; it needs agent identities,
   the decision handoff and waking on events (docs/proposals/agent-collaboration.md), review mode, and
   passkeys on the server. About 4–5 build days (§6).
@@ -50,7 +50,7 @@ None beyond §Q.
 
 ## Purpose fit
 
-Section 0 positions Mimirbase as "a shared workspace where people and their agents work as equals",
+Section 0 positions Allmend as "a shared workspace where people and their agents work as equals",
 with "the same accountability" and "their own identity and permissions". Approvals are where that
 accountability gets teeth: agents act on their own up to a line people draw, and the line holds even
 against an agent that tries to step over it. The product owner's framing (2026-11-28): both "a
@@ -88,7 +88,7 @@ per-vault policies, not permissions finer than a vault for reading.
 - Who may approve: §Q3. A person can't approve their own request made through an agent token they
   own *(convention: optional "four eyes" per vault, §Q4)*.
 
-### 3.2 Inside Mimirbase: pending changes
+### 3.2 Inside Allmend: pending changes
 
 - A gated write is not applied; the server keeps it as a pending change (op, base revision, actor,
   reason); the vault files show nothing until approved *(convention)*. The Changes feed lists pending
@@ -97,7 +97,7 @@ per-vault policies, not permissions finer than a vault for reading.
   callout as usual (never lose an edit).
 - Pending changes expire after a time (§Q5); rejected and expired ones stay in history.
 
-### 3.3 Outside Mimirbase: proofs
+### 3.3 Outside Allmend: proofs
 
 - `request_approval { action, parameters, summary, scope, expires_in }`: the server stores the
   request, hashes the canonical parameters (JCS, RFC 8785 **(verify)**), and notifies the approvers
@@ -107,7 +107,7 @@ per-vault policies, not permissions finer than a vault for reading.
   the server's key (Ed25519) *(convention)*; JWKS at `/.well-known/jwks.json`.
 - The checking system verifies signature, expiry and `params_hash` against what it is about to do,
   and spends `jti` once (either itself, or by `POST /approvals/{jti}/use` on the server, §Q6).
-- Ready-made checkers: a small verify library (Rust and TypeScript), a `mimirbase approval verify`
+- Ready-made checkers: a small verify library (Rust and TypeScript), an `allmend approval verify`
   command for scripts and CI, and a guide for wrapping a tool so agents get only the gated wrapper,
   never the raw key.
 
@@ -138,9 +138,9 @@ agreed to the gateway design ("I'm ok with taking your recommendations"). Decisi
   OpenAPI spec whose operations become tools; configuration gives its credentials, the tools to
   expose and the policy. Nothing is built into our codebase; providers publish theirs as they already
   publish MCP servers.
-- **The gateway:** `mimirbased` connects to each upstream, lists its tools and offers them through its
+- **The gateway:** `allmend-server` connects to each upstream, lists its tools and offers them through its
   own MCP endpoint, namespaced (`github.create_issue`, `stripe.refund`), so agents talk only to
-  Mimirbase. Upstream credentials (OAuth as MCP specifies, or API keys) are held in the server's
+  Allmend. Upstream credentials (OAuth as MCP specifies, or API keys) are held in the server's
   secret store and never reach agents.
 - **Policy per agent token and tool,** with rules over the arguments ("refunds over €100 need
   approval"): each call is allowed, held for approval (§3.3, the exact tool and arguments shown,
@@ -154,7 +154,7 @@ agreed to the gateway design ("I'm ok with taking your recommendations"). Decisi
   history and one set of rules (docs/proposals/procedures.md).
 - **Safety:** each upstream tool's definition is pinned by hash, and a changed definition suspends
   the tool until an owner re-approves it (tool poisoning, "rug pulls"); results are marked untrusted
-  data for agents and never acted on by Mimirbase; upstreams run outside our process; the raw HTTP
+  data for agents and never acted on by Allmend; upstreams run outside our process; the raw HTTP
   proxy stays only as a fallback for an API without a spec.
 - **Identity:** calls are made with the vault's upstream credential on behalf of a named person and
   agent, both recorded; where the upstream supports it (OAuth token exchange, RFC 8693 **(verify)**),
@@ -167,7 +167,7 @@ agreed to the gateway design ("I'm ok with taking your recommendations"). Decisi
 
 App and web: an "Approvals" inbox (pending changes and action requests), counts in the sidebar,
 Approve/Reject with the passkey prompt. MCP: `request_approval`, `get_approval`, `list_approvals`.
-CLI: `mimirbase approval request|wait|get|verify`. Server: the endpoints, JWKS, key rotation.
+CLI: `allmend approval request|wait|get|verify`. Server: the endpoints, JWKS, key rotation.
 
 ## 4. Options considered
 
@@ -176,7 +176,7 @@ CLI: `mimirbase approval request|wait|get|verify`. Server: the endpoints, JWKS, 
   same machine may read them; user verification at approval time is the line.
 - **MCP elicitation through the agent's client:** turned down: the agent controls the client.
 - **A workflow engine with a connector per external system:** turned down: many moving parts (E1).
-  Mimirbase carrying out actions itself is not turned down: it is §3.5, through a generic HTTP and MCP
+  Allmend carrying out actions itself is not turned down: it is §3.5, through a generic HTTP and MCP
   proxy instead of connectors (changed 2026-11-28 at the product owner's request).
 - **Opaque approval ids checked by calling the server:** kept as an option (§Q6) beside self-
   contained signed proofs, for systems that can't verify signatures.
@@ -203,7 +203,7 @@ CLI: `mimirbase approval request|wait|get|verify`. Server: the endpoints, JWKS, 
 
 ## Q. Questions for the user
 
-1. **Positioning:** should section 0 say Mimirbase is both "a notes and tasks app for people
+1. **Positioning:** should section 0 say Allmend is both "a notes and tasks app for people
    organising their work" and "a coordination tool for people and agents"? Options: (a) yes, in
    Positioning *(recommended: it is how the product owner describes it)*; (b) not yet, after approvals
    are built.

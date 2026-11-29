@@ -1,4 +1,4 @@
-# Mimirbase
+# Allmend
 
 **Starting a new session?** Read `.agents/README.md` first. It covers the shared status, your branch's
 work file (`discipline work`: its continuation point), the team's preferences, how we work and
@@ -29,7 +29,7 @@ designing, check what was turned down already (`discipline decisions list --area
 - `Makefile`: the gate. `mise.toml`: every tool version. `.github/workflows/check.yml`: CI runs the gate.
 - Built (each new directory is added to a review unit in the change that creates it): `crates/vault-core`
   (format, index, query, merge, sync client, MCP tools; pure logic plus IO adapters behind traits),
-  `crates/vault-cli` (the `mimirbase` CLI), `crates/mimirbased` (the `mimirbased` server), `app/` (React + TypeScript UI) with
+  `crates/vault-cli` (the `allmend` CLI), `crates/allmend-server` (the `allmend-server` server), `app/` (React + TypeScript UI) with
   `app/src-tauri/` (Tauri 2 shell), `app/src/i18n/locales/` (translation catalogues).
 - `.claude/settings.json`: enables the discipline plugin (marketplace `chaordic`), which brings the
   reviewer agents, the review loop (`/discipline:review-loop`), the guides (`/discipline:working`,
@@ -40,11 +40,12 @@ designing, check what was turned down already (`discipline decisions list --area
 ## Commands
 - `mise install` once, then `make check`: the full gate. It must pass before you declare any work done.
   It runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo llvm-cov` (line floor in the Makefile),
-  `cargo deny check` (licences, RustSec advisories, sources), jscpd, and `discipline check` (pinned).
+  `cargo deny check` (licences, RustSec advisories, sources), jscpd, `discipline check` (pinned), and `make name-check` (the earlier product name nowhere outside
+  history; allow-list in `scripts/name-check.sh`).
   The app's steps (tsc, eslint, vitest with coverage, npm audit, npm licences against deny.toml (`make app-licences`), i18n completeness) are added with `app/`.
 - `make test`: the Rust tests without coverage. `cargo test -p <crate>` for one crate.
 - `make lint`: the fixer's quick check. Slow suites (Playwright end-to-end against the production build
-  on Linux, macOS and Windows; a `mimirbased` image smoke test) are run by the main session after agents
+  on Linux, macOS and Windows; an `allmend-server` image smoke test) are run by the main session after agents
   finish; their make targets are added with the code.
 
 ## Non-negotiable rules
@@ -78,7 +79,7 @@ request loop, verification, delegation, handover) is /discipline:working.
   failures, not found, access denied, a retry that succeeds) are never logged as errors. No secrets or
   personal data in logs, traces or metric labels. Tests fail on error logs they did not expect, and a
   test of a failure path asserts the one error log it expects. Client errors are reported through our
-  own endpoint. (E9) `mimirbased` and the CLI use `tracing` with OpenTelemetry export; a test helper captures logs (added in phase 1).
+  own endpoint. (E9) `allmend-server` and the CLI use `tracing` with OpenTelemetry export; a test helper captures logs (added in phase 1).
 - **Strict lint.** Don't add lint suppressions without a specific reason in a trailing comment. Never
   weaken the lint configs to make code pass.
 - **Generated code** is never edited by hand; regenerate it (E2). Commands are added with the first generated code.
@@ -103,7 +104,7 @@ request loop, verification, delegation, handover) is /discipline:working.
 - **Never lose an edit.** A merge that cannot reconcile keeps both versions (a conflict callout).
 - **Every write has an actor** (user, device, agent token or external), recorded in history.
 - **Portable paths** on Linux, macOS, Windows and mobile (docs/spec/01-vault-format.md).
-- **Tenant isolation in `mimirbased`:** every query is scoped by vault and checked against the caller's
+- **Tenant isolation in `allmend-server`:** every query is scoped by vault and checked against the caller's
   role; each data-access path has a cross-vault isolation test.
 
 ## Review loop

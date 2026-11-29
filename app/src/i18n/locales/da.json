@@ -37,7 +37,7 @@
   "error.io": "Filen kunne ikke læses eller gemmes.",
   "error.internal": "Noget gik galt.",
   "error.danglingLink": "»{note}« linker til »{link}«, som ikke findes i denne vault, så med denne ændring ville linket pege på denne fil. Ret linket først, eller vælg et andet navn eller en anden mappe.",
-  "error.duplicateBlockerId": "En anden opgave har også ID'et {id}, så den ville blive tilknyttet i stedet for den, du valgte. Kør »mimirbase lint --fix«, så hver opgave får sit eget ID, og tilføj derefter den blokerende opgave igen.",
+  "error.duplicateBlockerId": "En anden opgave har også ID'et {id}, så den ville blive tilknyttet i stedet for den, du valgte. Kør »allmend lint --fix«, så hver opgave får sit eget ID, og tilføj derefter den blokerende opgave igen.",
   "error.claimHeld": "{count, plural, one {{names} har allerede taget denne opgave.} other {{names} har allerede taget denne opgave.}}",
   "error.claimHeldSomeone": "Nogen har allerede taget denne opgave.",
   "error.claimDone": "Opgaven er allerede afsluttet, så der er intet at tage.",

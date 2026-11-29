@@ -192,7 +192,7 @@ pub enum OpError {
     /// `@blocked-by` with it would not name the blocker alone (R-3.10.29, R-3.3.78).
     #[error(
         "`{0}` is the id of more than one task (lint's `duplicate-id`), so `@blocked-by({0})` \
-         would not point at this blocker alone; run `mimirbase lint --fix` to give each task its \
+         would not point at this blocker alone; run `allmend lint --fix` to give each task its \
          own id, then add the blocker again"
     )]
     DuplicateBlockerId(String),
@@ -233,9 +233,9 @@ pub enum OpError {
     /// There is no file (other than a note) at this path.
     #[error("no file at `{0}`")]
     NoSuchFile(VaultPath),
-    /// Attachment operations take files that are not notes and not under `.mimirbase/`
+    /// Attachment operations take files that are not notes and not under `.allmend/`
     /// (R-3.1.59).
-    #[error("`{0}` is a note or under `.mimirbase/`, not an attachment")]
+    #[error("`{0}` is a note or under `{dir}/`, not an attachment", dir = crate::paths::VAULT_DIR)]
     NotAnAttachment(VaultPath),
     /// A token or frontmatter edit failed.
     #[error(transparent)]

@@ -1,22 +1,22 @@
 //! Test harnesses shared by the crates' integration tests (dev-dependency only, never in a shipped
 //! binary): containers under Docker or Podman ([`Container`]), `SeaweedFS` ([`Seaweed`]) and
-//! Postgres ([`Postgres`]) in them, a `mimirbased` process ([`Mimirbased`]), a JSON request helper
+//! Postgres ([`Postgres`]) in them, an `allmend-server` process ([`Server`]), a JSON request helper
 //! ([`api`]), and a fault-injecting proxy in front of a store ([`Proxy`]). Everything but the
 //! proxy is blocking; async tests call it through `spawn_blocking`.
 //!
 //! These tests never skip: without a working container engine they fail (E5).
 
 mod engine;
-mod mimirbased;
 mod postgres;
 mod proxy;
 mod seaweed;
+mod server;
 
 pub use engine::{Container, ContainerSpec, Engine, accepts, answers_http, engine};
-pub use mimirbased::{Mimirbased, is_error_line, mimirbased_binary};
-pub use postgres::{POSTGRES_IMAGE, Postgres};
+pub use postgres::{PASSWORD as POSTGRES_PASSWORD, POSTGRES_IMAGE, Postgres};
 pub use proxy::Proxy;
 pub use seaweed::{ACCESS_KEY, BUCKET, S3_PORT, SEAWEEDFS_IMAGE, SECRET_KEY, Seaweed};
+pub use server::{Server, is_error_line, server_binary};
 
 pub use reqwest::Method;
 use serde_json::Value;

@@ -56,7 +56,7 @@ fn r_3_10_15_create_note_portable_and_numbered() {
     );
     assert_eq!(r.created, Some(vp("Untitled.md")));
     assert!(exists(&fs, "Untitled.md"));
-    for (folder, name) in [(".mimirbase", "x"), ("a/.hidden", "x"), ("", "two\nlines")] {
+    for (folder, name) in [(".allmend", "x"), ("a/.hidden", "x"), ("", "two\nlines")] {
         let e = s
             .apply_ops(
                 &[Op::CreateNote {
@@ -662,7 +662,7 @@ fn r_3_10_14_list_folders_hides_views_and_attachments_and_shows_projects() {
     let paths: Vec<&str> = sub.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["b/c", "b/c/d"]);
     assert_eq!(
-        s.list_folders(Some(".mimirbase")).unwrap_err().code,
+        s.list_folders(Some(".allmend")).unwrap_err().code,
         "invalid"
     );
 }
@@ -791,7 +791,7 @@ fn listed(fs: &dyn Fs) -> Vec<String> {
         .iter()
         .map(|p| p.as_str().to_owned())
         .filter(|p| {
-            let started = p.starts_with(".mimirbase/") || p.starts_with("views/");
+            let started = p.starts_with(".allmend/") || p.starts_with("views/");
             !started && !["AGENTS.md", "Inbox.md"].contains(&p.as_str())
         })
         .collect()
@@ -931,7 +931,7 @@ fn r_3_10_16_a_folder_case_rename_the_storage_cannot_do_changes_nothing() {
     // Something the listing leaves out (here a temporary file) keeps the folder's spelling:
     // every file is moved back, the links are put back, and it is `invalid`.
     let (mut s, fs) = work_on_folding_storage();
-    fs.write_atomic(&vp("Work/.mimirbase-tmp-stray"), b"x")
+    fs.write_atomic(&vp("Work/.allmend-tmp-stray"), b"x")
         .unwrap();
     // R-3.10.16: what keeps the folder is something the listing leaves out, so the message
     // says that, not "rename the folder itself" (the advice for moving one note, which the
@@ -1441,11 +1441,11 @@ fn r_3_10_17_a_folder_still_holding_a_stray_file_is_left_in_place() {
     let (mut s, fs) = session(&[("p/n.md", "# N\n"), ("r/m.md", "# M\n")]);
     apply(&mut s, Op::CreateFolder { path: "p/e".into() });
     apply(&mut s, Op::CreateFolder { path: "r/e".into() });
-    fs.write_atomic(&vp("p/.mimirbase-tmp-1"), b"x").unwrap();
-    fs.write_atomic(&vp("r/.mimirbase-tmp-2"), b"x").unwrap();
+    fs.write_atomic(&vp("p/.allmend-tmp-1"), b"x").unwrap();
+    fs.write_atomic(&vp("r/.allmend-tmp-2"), b"x").unwrap();
     apply(&mut s, Op::DeleteFolder { path: "p".into() });
     assert!(!exists(&fs, "p/n.md"));
-    assert!(exists(&fs, "p/.mimirbase-tmp-1"));
+    assert!(exists(&fs, "p/.allmend-tmp-1"));
     apply(
         &mut s,
         Op::RenameFolder {
@@ -1454,6 +1454,6 @@ fn r_3_10_17_a_folder_still_holding_a_stray_file_is_left_in_place() {
         },
     );
     assert!(exists(&fs, "x/m.md"));
-    assert!(exists(&fs, "r/.mimirbase-tmp-2"));
+    assert!(exists(&fs, "r/.allmend-tmp-2"));
     assert_eq!(fs.empty_folders().unwrap(), [vp("x/e")]);
 }

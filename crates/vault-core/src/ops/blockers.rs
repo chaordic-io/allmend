@@ -84,7 +84,7 @@ fn blocks(has: &[&str], id: &TaskId) -> bool {
     has.contains(&id.as_str())
 }
 
-/// A blocker id as given to MCP's `update_task` or `mimirbase edit` (R-3.3.78): trimmed,
+/// A blocker id as given to MCP's `update_task` or `allmend edit` (R-3.3.78): trimmed,
 /// without a leading `@`, as the task ids they are given are read.
 fn given_id(id: &str) -> &str {
     let id = id.trim();

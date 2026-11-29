@@ -53,7 +53,7 @@ export interface CoreApi {
   /** The vaults this client has mounted. */
   listVaults(): Promise<readonly VaultSummary[]>;
   /**
-   * Mounts the vault in a folder (desktop, mobile), creating its `.mimirbase/` if needed; a
+   * Mounts the vault in a folder (desktop, mobile), creating its `.allmend/` if needed; a
    * vault created so gets `created` (R-3.1.65), without it the English default statuses.
    */
   openVault(folder: string, created?: NewVault): Promise<VaultSummary>;
@@ -116,7 +116,7 @@ export interface CoreApi {
    * a hidden folder is `invalid`; over 32 MiB is `invalid` (field `bytes`).
    */
   addFile(vault: VaultId, folder: string, fileName: string, bytes: Uint8Array): Promise<AddedAttachment>;
-  /** The bytes of a vault file that is not a note (not `.md`, not under `.mimirbase/`). */
+  /** The bytes of a vault file that is not a note (not `.md`, not under `.allmend/`). */
   readFile(vault: VaultId, path: NotePath): Promise<Uint8Array>;
   /** The vault's files that are not notes, with the notes linking to them; with `note`, only those it links to. */
   listAttachments(vault: VaultId, note?: NotePath): Promise<readonly AttachmentInfo[]>;
@@ -137,7 +137,7 @@ export interface CoreApi {
   /**
    * The notes tree (06 "Notes tree", R-3.10.14): every folder holding a note or another file at any depth and
    * every empty folder (one holding no file at any depth, R-3.10.15), parents before children, in
-   * path order, the root (`""`) first. Hidden folders (`.mimirbase/`, any name starting with `.`)
+   * path order, the root (`""`) first. Hidden folders (`.allmend/`, any name starting with `.`)
    * are never listed; without `root`, `views/` and the attachments folder are left out too, and project
    * folders are listed like any other (R-3.6.41); with `root` (a project's folder), only
    * that subtree. Each folder lists its notes and its other files (`files`, R-3.1.68). Notes,

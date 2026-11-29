@@ -8,17 +8,18 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
 
 0. **Set up** (discipline bootstrap): done. Decision:
    docs/decisions/2026-11-25-working-method-set-up-with-discipline-0-5-0.md.
-1. **Local core:** built (vault-core, `mimirbase` CLI, stdio MCP, desktop app). The product is named
-   **Mimirbase** (docs/decisions/2026-11-27-the-product-is-named-mimirbase.md).
-2. **Sync server:** built (`mimirbased`, S3-compatible store only, SQLite/Postgres accounts, remote MCP,
+1. **Local core:** built (vault-core, `allmend` CLI, stdio MCP, desktop app). The product is named
+   **Allmend** (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md).
+2. **Sync server:** built (`allmend-server`, S3-compatible store only, SQLite/Postgres accounts, remote MCP,
    web client). The apps don't sync with the server yet: "app sync" comes after the MVP.
    MVP (local app) committed by the product owner as 62f80ec; MVP+ round (UX feedback, UTC times,
    rename, editor round) in progress on main.
 3. **Mobile:** iOS and Android shells, capture, widgets, notifications. iOS needs macOS.
 4. **Sharing:** members, roles, `@assign`, Today across vaults, SaaS deployment (server side mostly built).
 5. **Later:** direct client-to-store sync, live co-editing, comments, ICS feed, E2EE, web clipper,
-   calendar view and sync. Accepted and queued, in this order (2026-11-29): LikeC4 diagrams, version
-   history (docs/proposals/version-history.md), procedures (docs/proposals/procedures.md). Before app sync: insights (link graph, note health, stats; proposals/insights.md).
+   calendar view and sync. Accepted and queued, in this order (2026-11-29): the rename to Allmend,
+   agents in the app, LikeC4 diagrams, version history, procedures, insights; then the publishing
+   pass and the first release (the release comes once everything before app sync is built). Before app sync: insights (link graph, note health, stats; proposals/insights.md).
    After app sync: notifications (desktop, web, mobile; no email; proposals/notifications.md).
    Last, after app sync and the sync server work: approvals (human-in-the-loop gates for agents,
    server-enforced, verifiable by other systems; proposals/approvals.md). Backlog proposals: calendar.md, web-clipper.md, business-model.md.
@@ -41,7 +42,7 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
 
 ## Follow-ups and known issues
 
-- mimirbased's per-vault history GC inside `gc_once` (server.rs ~165) reads `jiff::Timestamp::now()`
+- allmend-server's per-vault history GC inside `gc_once` (server.rs ~165) reads `jiff::Timestamp::now()`
   instead of the server's `Clock`, so tests can't freeze it (found 2026-11-29; no test depends on it yet).
 - Mobile file access (phase 3):
   - Android: a user-picked folder is a content URI, not a filesystem path, so it needs an `Fs` adapter over Tauri's Android storage plugin.

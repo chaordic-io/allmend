@@ -1,5 +1,5 @@
-//! `mimirbase claim`, `release` and `next` (R-3.3.79, R-3.4.30): the binary on a folder, many
-//! processes racing for one task, and devices racing through a real `mimirbased` on a real S3
+//! `allmend claim`, `release` and `next` (R-3.3.79, R-3.4.30): the binary on a folder, many
+//! processes racing for one task, and devices racing through a real `allmend-server` on a real S3
 //! store (`SeaweedFS`, through `test-support`; Docker or Podman is required, E5).
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
@@ -10,9 +10,9 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
-use test_support::{Mimirbased, Seaweed};
+use test_support::{Seaweed, Server};
 
-const BIN: &str = env!("CARGO_BIN_EXE_mimirbase");
+const BIN: &str = env!("CARGO_BIN_EXE_allmend");
 const EMAIL: &str = "owner@example.com";
 const PASSWORD: &str = "correct horse battery";
 const TASKS: &str = "# Inbox\n- [ ] Write docs @id(t-docs)\n- [ ] Fix bug @assign(agent:claude) @id(t-bugs)\n- [ ] Low one @p(low) @assign(agent:claude) @id(t-low1)\n";
@@ -22,10 +22,10 @@ fn command(home: &Path, dir: &Path, args: &[&str]) -> Command {
     c.arg("--vault")
         .arg(dir)
         .args(args)
-        .env("MIMIRBASE_KEYRING", "off")
+        .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home)
-        .env("MIMIRBASE_PASSWORD", PASSWORD)
-        .env("MIMIRBASE_LOG", "error")
+        .env("ALLMEND_PASSWORD", PASSWORD)
+        .env("ALLMEND_LOG", "error")
         .env("TZ", "UTC");
     c
 }
@@ -217,7 +217,7 @@ fn r_3_3_79_claim_release_and_next_from_the_command_line() {
         "Nothing to do for agent:claude\n"
     );
     // The `unassigned` mode, set in the vault's config, also takes a task nobody has.
-    let config = d.join(".mimirbase/config.toml");
+    let config = d.join(".allmend/config.toml");
     let mut text = fs::read_to_string(&config).unwrap();
     text.push_str("\n[agents.claude]\nclaim = \"unassigned\"\n");
     fs::write(&config, text).unwrap();
@@ -234,24 +234,24 @@ fn r_3_3_79_claim_release_and_next_from_the_command_line() {
     ok(h, d, &["claim", "t-docs", "--as", "sam", "--force"]);
     assert!(inbox(d).contains("- [ ] Write docs @status(In progress) @assign(sam) @id(t-docs)"));
     // History keeps who claimed, as which instance.
-    let log = fs::read_to_string(d.join(".mimirbase/local/history/log.jsonl")).unwrap();
+    let log = fs::read_to_string(d.join(".allmend/local/history/log.jsonl")).unwrap();
     assert!(log.contains("\"instance\":\"one\""), "{log}");
 }
 
 #[test]
 fn r_3_3_79_processes_racing_for_one_task_one_wins() {
-    // R-3.3.79, R-3.3.7: N `mimirbase claim` processes started together on one folder: exactly
+    // R-3.3.79, R-3.3.7: N `allmend claim` processes started together on one folder: exactly
     // one exits 0, every other exits 7 naming the one holder. Repeated with fresh folders.
     const PROCESSES: usize = 8;
     const ROUNDS: usize = 25;
     for round in 0..ROUNDS {
         let (home, dir) = local_vault();
-        let mut config = fs::read_to_string(dir.path().join(".mimirbase/config.toml")).unwrap();
+        let mut config = fs::read_to_string(dir.path().join(".allmend/config.toml")).unwrap();
         for i in 0..PROCESSES {
             let _ = write!(config, "\n[agents.bot{i}]\nclaim = \"unassigned\"\n");
         }
         config.push_str("\n[agents.claude]\nclaim = \"unassigned\"\n");
-        fs::write(dir.path().join(".mimirbase/config.toml"), config).unwrap();
+        fs::write(dir.path().join(".allmend/config.toml"), config).unwrap();
         let children: Vec<Command> = (0..PROCESSES)
             .map(|i| {
                 // Half are instances of one agent, half other agents.
@@ -293,14 +293,14 @@ fn r_3_3_79_processes_racing_for_one_task_one_wins() {
     }
 }
 
-/// Runs `mimirbase` without `--vault` (login to the user's credentials file, clone).
+/// Runs `allmend` without `--vault` (login to the user's credentials file, clone).
 fn bare(home: &Path, args: &[&str]) -> String {
     let o = Command::new(BIN)
         .args(args)
-        .env("MIMIRBASE_KEYRING", "off")
+        .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home)
-        .env("MIMIRBASE_PASSWORD", PASSWORD)
-        .env("MIMIRBASE_LOG", "error")
+        .env("ALLMEND_PASSWORD", PASSWORD)
+        .env("ALLMEND_LOG", "error")
         .output()
         .unwrap();
     assert!(o.status.success(), "{args:?}: {}{}", out(&o), err(&o));
@@ -310,7 +310,7 @@ fn bare(home: &Path, args: &[&str]) -> String {
 /// A server with one vault, and devices that cloned it.
 struct Shared {
     _store: Seaweed,
-    server: Mimirbased,
+    server: Server,
     home: tempfile::TempDir,
     /// Each device's folder, under a temporary folder kept alive here.
     devices: Vec<(tempfile::TempDir, std::path::PathBuf)>,
@@ -319,7 +319,7 @@ struct Shared {
 impl Shared {
     fn start(devices: usize) -> Self {
         let store = Seaweed::start(false);
-        let server = Mimirbased::start(&store, &format!("claims-{}", std::process::id()));
+        let server = Server::start(&store, &format!("claims-{}", std::process::id()));
         let url = server.url.clone();
         let (_, vault_id) = test_support::owner_with_vault(&url, EMAIL, PASSWORD, "Shared");
         let remote = format!("{url}/{vault_id}");
@@ -369,7 +369,7 @@ impl Shared {
 
 #[test]
 #[allow(clippy::too_many_lines)] // one scenario against one server, step by step
-fn r_3_4_30_devices_claiming_through_mimirbased() {
+fn r_3_4_30_devices_claiming_through_allmend_server() {
     // R-3.4.30, R-3.3.79 (E5: a real server): of devices claiming one task, exactly one
     // succeeds, the server having committed it; a device whose claim the server refuses as out
     // of date puts it back, pulls and is refused with the holder; offline, a claim is refused.
@@ -460,7 +460,7 @@ fn r_3_4_30_devices_claiming_through_mimirbased() {
     // history): races decide it, so it is reported, not asserted (the in-process tests pin it).
     let put_back: usize = (0..DEVICES)
         .map(|n| {
-            fs::read_to_string(shared.folder(n).join(".mimirbase/local/history/log.jsonl"))
+            fs::read_to_string(shared.folder(n).join(".allmend/local/history/log.jsonl"))
                 .unwrap()
                 .matches("\"action\":\"release\"")
                 .count()
@@ -469,17 +469,17 @@ fn r_3_4_30_devices_claiming_through_mimirbased() {
     eprintln!("claims put back after a server refusal: {put_back}");
     // Offline: the remote points at a server that is not there (with the same login).
     let dead = shared.folder(2);
-    let remote_file = dead.join(".mimirbase/local/remote.json");
+    let remote_file = dead.join(".allmend/local/remote.json");
     let mut remote: Value =
         serde_json::from_str(&fs::read_to_string(&remote_file).unwrap()).unwrap();
     let url = remote["server"].as_str().unwrap().to_owned();
     remote["server"] = json!("http://127.0.0.1:9");
     fs::write(&remote_file, remote.to_string()).unwrap();
-    let creds_file = dead.join(".mimirbase/local/credentials");
+    let creds_file = dead.join(".allmend/local/credentials");
     let creds_path = if creds_file.is_file() {
         creds_file
     } else {
-        h.join("mimirbase/credentials")
+        h.join("allmend/credentials")
     };
     let mut creds: Value = serde_json::from_str(&fs::read_to_string(&creds_path).unwrap()).unwrap();
     creds["http://127.0.0.1:9"] = creds[&url].clone();
@@ -497,7 +497,7 @@ fn r_3_4_30_devices_claiming_through_mimirbased() {
 fn vault_without_login() -> (tempfile::TempDir, tempfile::TempDir) {
     let (home, dir) = local_vault();
     fs::write(
-        dir.path().join(".mimirbase/local/remote.json"),
+        dir.path().join(".allmend/local/remote.json"),
         json!({ "server": "http://127.0.0.1:9", "vault_id": "v-none" }).to_string(),
     )
     .unwrap();
@@ -533,7 +533,7 @@ fn r_3_4_30_next_claim_of_a_task_without_id_writes_nothing_when_unconfirmed() {
     let o = run(h, d, &["next", "--for", "agent:claude", "--claim"]);
     assert_eq!(o.status.code(), Some(6), "{}{}", out(&o), err(&o));
     assert_eq!(inbox(d), text);
-    let log = fs::read_to_string(d.join(".mimirbase/local/history/log.jsonl")).unwrap_or_default();
+    let log = fs::read_to_string(d.join(".allmend/local/history/log.jsonl")).unwrap_or_default();
     assert!(!log.contains("agent:claude"), "{log}");
 }
 
@@ -569,7 +569,7 @@ fn r_3_4_30_next_claim_refuses_a_claim_the_server_cannot_confirm() {
     // as `claim` is (exit 7, `unconfirmable`), and nothing is written.
     let shared = Shared::start(1);
     let (h, d) = (shared.home.path(), shared.folder(0));
-    let config = d.join(".mimirbase/config.toml");
+    let config = d.join(".allmend/config.toml");
     let toml: String = fs::read_to_string(&config)
         .unwrap()
         .lines()
@@ -596,7 +596,7 @@ fn r_3_4_30_next_claim_refuses_a_claim_the_server_cannot_confirm() {
     );
     assert!(!both.contains("other claimants"), "{both}");
     assert_eq!(inbox(&d), before);
-    let log = fs::read_to_string(d.join(".mimirbase/local/history/log.jsonl")).unwrap_or_default();
+    let log = fs::read_to_string(d.join(".allmend/local/history/log.jsonl")).unwrap_or_default();
     assert!(!log.contains("\"action\":\"claim\""), "{log}");
     shared.server.assert_no_error_lines();
 }

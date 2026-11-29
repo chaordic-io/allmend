@@ -8,7 +8,7 @@ variations, and write the canonical form when the app itself changes a line.
 
 ```
 my-vault/
-  .mimirbase/
+  .allmend/
     config.toml        # synced: vault settings
     local/             # NOT synced: index.sqlite, sync state, caches
   AGENTS.md            # conventions for agents (its marked block is kept current; the rest is yours)
@@ -52,7 +52,7 @@ work everywhere:
 - UTF-8, normalised to NFC;
 - `/` as the separator in links and on the wire.
 
-The app and `mimirbase lint` enforce these rules. Sync rejects pushes that break them.
+The app and `allmend lint` enforce these rules. Sync rejects pushes that break them.
 Files are UTF-8 with LF line endings. Parsers accept CRLF and CR, and an edit keeps each line's
 own ending, so a note a Windows editor saved with CRLF gets no whole-file diff; lines the app adds
 end in the note's dominant ending: CRLF in a note whose lines mostly end in CRLF, else LF (SPEC
@@ -152,7 +152,7 @@ Unknown `@key(value)` tokens are preserved and indexed as custom fields, so they
   so they follow a change of zone, as in a calendar. A time with an offset
   (`2026-11-28T15:00+01:00`) is the same kind of instant and stays as written.
 - A time **without a zone** (`2026-11-28T15:00`, typed by hand or by an agent editing the file) is
-  floating wall-clock time, shown as written everywhere; `mimirbase lint` notes it as information
+  floating wall-clock time, shown as written everywhere; `allmend lint` notes it as information
   (`floating-time`) and nothing rewrites it.
 - A recurring task's next instance keeps the local time of day of its times in the completer's
   zone, across changes to and from summer time (SPEC R-3.1.62, `docs/decisions/2026-11-27-task-times-are-stored-in-utc-and-shown-in-the-viewer-s-zone.md`).
@@ -192,7 +192,7 @@ Unknown `@key(value)` tokens are preserved and indexed as custom fields, so they
   The marker is always the English word `Outcome:`, case-sensitive, after the task's content
   indentation and at most three more spaces; the first such line outside a code block counts,
   and the Outcome is the rest of that line, trimmed. It is ordinary description text, so any
-  editor shows it and every parse writes it back unchanged. Mimirbase writes it as one line,
+  editor shows it and every parse writes it back unchanged. Allmend writes it as one line,
   after the description lines above the first subtask (directly under the task line when there
   are none), at the description's indentation, after a blank line when the line above is a
   table row or a quote so that it never joins them, and with a blank line after it when a
@@ -256,10 +256,10 @@ status: active        # active | paused | done | archived (done and archived lea
   Projects page's status filter and the Notes menu's "Show done and archived projects" bring it
   back into view (SPEC R-3.6.60); a query naming it (`project:birthday`), its page and search still
   find it. Nothing moves: archiving is that one line (SPEC R-3.1.67, R-3.2.31; docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md).
-  `mimirbase project status <project> done` sets it from the CLI.
+  `allmend project status <project> done` sets it from the CLI.
 - **Sub-projects:** a folder inside a project whose `index.md` has `type: project`. A task
   belongs to the nearest one, and parent projects roll up their children's tasks in their views.
-- **Not projects:** a note with `type: project` that is not a folder's `index.md` (`mimirbase lint`
+- **Not projects:** a note with `type: project` that is not a folder's `index.md` (`allmend lint`
   reports it; `lint --fix` moves it to `<Name>/index.md` beside it) (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md,
   docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
 
@@ -322,7 +322,7 @@ task shows the notes linking to `[[@its-id]]`.
 
 ## Attachments
 
-Any file that is not a note (and not under `.mimirbase/`) is an attachment: an image, a PDF, anything.
+Any file that is not a note (and not under `.allmend/`) is an attachment: an image, a PDF, anything.
 It stays a plain file in the vault, synced whole, and the note links to it:
 
 - `![[attachments/receipt.pdf]]` embeds it (the app shows images inline and PDFs as a preview
@@ -343,7 +343,7 @@ It stays a plain file in the vault, synced whole, and the note links to it:
   folder under their own name made portable; a name already taken there is refused, never
   overwritten.
 - Deleting a note never deletes its files. Renaming or moving a file rewrites the links to it, as
-  renaming a note does; deleting a file leaves the links to it, which then point nowhere. `mimirbase lint` lists files in the folder that nothing links to, as information only.
+  renaming a note does; deleting a file leaves the links to it, which then point nowhere. `allmend lint` lists files in the folder that nothing links to, as information only.
 - A task has no attachment syntax of its own: files linked from its line or the lines under it
   are its attachments.
 
@@ -358,34 +358,34 @@ vault, because it writes to files.
 
 ## AGENTS.md
 
-Generated on `mimirbase init` and kept in the vault root: the single entry for agents, short.
+Generated on `allmend init` and kept in the vault root: the single entry for agents, short.
 It summarises this spec (what the vault is, notes and links, task syntax, the "don't remove
 `@id`" rule, recurrence, projects as folders, where to capture, attachments) and how to work
-safely: through the CLI or MCP, or by editing files until `mimirbase lint` is clean.
+safely: through the CLI or MCP, or by editing files until `allmend lint` is clean.
 
-Mimirbase's part sits between two markers, and a newer version refreshes only that part when
+Allmend's part sits between two markers, and a newer version refreshes only that part when
 it opens the vault (SPEC R-3.3.71, R-3.3.72); everything outside them is the user's and is never
 touched:
 
 ```markdown
-<!-- mimirbase:start -->
-<!-- mimirbase:guide-version 1 -->
+<!-- allmend:start -->
+<!-- allmend:guide-version 1 -->
 # Working in this vault
 …
-<!-- mimirbase:end -->
+<!-- allmend:end -->
 
 ## Our team's rules        ← the user's own text, kept as it is
 ```
 
-An `AGENTS.md` without the markers (one the user wrote) is left alone, and `mimirbase lint`
+An `AGENTS.md` without the markers (one the user wrote) is left alone, and `allmend lint`
 gives the information `agents-md-unmanaged`. The full guide (every token, the query language,
-the commands, the MCP tools) is `mimirbase help agents` and the MCP resource `mimirbase://guide`,
+the commands, the MCP tools) is `allmend help agents` and the MCP resource `allmend://guide`,
 from the same source as the block (SPEC R-3.3.73, R-3.3.74). No `CLAUDE.md` is written: Claude
 Code reads `AGENTS.md` itself (SPEC R-3.3.75).
 
 ## Validation
 
-`mimirbase lint` reports: malformed tokens, invalid dates, duplicate ids, broken links,
+`allmend lint` reports: malformed tokens, invalid dates, duplicate ids, broken links,
 recurring tasks missing their next instance, `@status` names the config does not define and
 project `status:` values other than the four; as information, attachments nothing links to,
-an `AGENTS.md` without Mimirbase's markers and a `@status` left on a done or cancelled task. `mimirbase lint --fix` writes canonical forms.
+an `AGENTS.md` without Allmend's markers and a `@status` left on a done or cancelled task. `allmend lint --fix` writes canonical forms.

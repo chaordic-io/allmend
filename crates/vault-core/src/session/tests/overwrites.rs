@@ -51,7 +51,7 @@ fn write(s: &mut Session, text: &str, actor: &Actor) {
     .unwrap();
 }
 
-/// An agent writing the file directly, seen by `mimirbase watch --as agent:claude`.
+/// An agent writing the file directly, seen by `allmend watch --as agent:claude`.
 fn outside(s: &mut Session, fs: &MemoryFs, text: Option<&str>) {
     match text {
         Some(t) => fs.write_atomic(&vp("Plan.md"), t.as_bytes()).unwrap(),

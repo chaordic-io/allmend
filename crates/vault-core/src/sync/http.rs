@@ -1,4 +1,4 @@
-//! The HTTP transport to `mimirbased`'s sync API (R-3.4.28; endpoints in `docs/SPEC.md` 3.9):
+//! The HTTP transport to `allmend-server`'s sync API (R-3.4.28; endpoints in `docs/SPEC.md` 3.9):
 //! blocking `reqwest` with rustls, a device or agent token as `Authorization: Bearer`.
 
 use std::io::{BufRead, BufReader};
@@ -17,7 +17,7 @@ use super::wire::{BlobHash, Change, Manifest, Op, OpConflict, Rev, VaultId, Vaul
 /// How long one request may take (the event stream has no limit).
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// `mimirbased`'s sync API for one vault and one token.
+/// `allmend-server`'s sync API for one vault and one token.
 #[derive(Clone)]
 pub struct HttpTransport {
     client: Client,
@@ -338,8 +338,8 @@ mod tests {
     }
 
     /// A local HTTP server that answers each connection with the next of `responses` (status
-    /// line and body): for the answers a real mimirbased cannot be made to give on purpose (a 5xx,
-    /// a body that is not JSON). Everything mimirbased can answer is tested against it (e2e).
+    /// line and body): for the answers a real allmend-server cannot be made to give on purpose (a 5xx,
+    /// a body that is not JSON). Everything allmend-server can answer is tested against it (e2e).
     fn stub(responses: Vec<(&'static str, String)>) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn r_3_3_72_a_role_this_version_does_not_know_is_no_role() {
         // R-3.3.72: a role name a newer server might send is read as no role (the refresh then
-        // runs as on a local vault); the roles mimirbased sends are tested against it (e2e).
+        // runs as on a local vault); the roles allmend-server sends are tested against it (e2e).
         let url = stub(vec![(
             "200 OK",
             r#"{"vault":{"id":"v1","name":"S","role":"auditor"}}"#.into(),

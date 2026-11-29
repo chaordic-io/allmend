@@ -1,5 +1,5 @@
 //! The search index on Tantivy (R-3.2.29): one document per note and per task, BM25 over boosted
-//! fields, kept on disk in `.mimirbase/local/search/` where the vault is a folder, in memory
+//! fields, kept on disk in `.allmend/local/search/` where the vault is a folder, in memory
 //! otherwise. Derived and per device: rebuilt when missing, unreadable or of another schema
 //! version or language, and brought up to date note by note by content hash.
 
@@ -99,8 +99,8 @@ struct Fields {
     path_words: TextField,
 }
 
-const STEMMED: &str = "mimirbase_stemmed";
-const WRITTEN: &str = "mimirbase_written";
+const STEMMED: &str = "allmend_stemmed";
+const WRITTEN: &str = "allmend_written";
 const NO_TASK: u64 = u64::MAX;
 
 fn schema() -> (Schema, Fields) {
@@ -239,7 +239,7 @@ pub(crate) struct Engine {
     updated: Option<String>,
 }
 
-/// The folder an index of this schema and language lives in, under `.mimirbase/local/`;
+/// The folder an index of this schema and language lives in, under `.allmend/local/`;
 /// `None` when `search/` or that folder is a symbolic link or a file, so nothing is written or
 /// deleted where a link points.
 fn folder(local: &Path, lang: Option<Lang>) -> Option<PathBuf> {
@@ -248,7 +248,7 @@ fn folder(local: &Path, lang: Option<Lang>) -> Option<PathBuf> {
 }
 
 impl Engine {
-    /// The index for `lang`: on disk under `local` (`.mimirbase/local/`) when given, read back
+    /// The index for `lang`: on disk under `local` (`.allmend/local/`) when given, read back
     /// if it is there and usable, else built anew; in memory without `local`, or when the disk
     /// index cannot be opened or another process is writing it.
     ///

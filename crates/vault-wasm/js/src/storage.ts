@@ -39,7 +39,7 @@ export interface VaultStorage {
   createFolder(path: string): Promise<void>;
   /** Removes a folder that holds nothing; one that is missing or holds anything is left. */
   removeFolder(path: string): Promise<void>;
-  /** Every folder that holds no file at any depth, in path order, except under `.mimirbase/local/`. */
+  /** Every folder that holds no file at any depth, in path order, except under `.allmend/local/`. */
   emptyFolders(): Promise<string[]>;
   /** Takes the vault's write lock; resolves to the function that releases it. */
   acquire(): Promise<() => Promise<void>>;
@@ -65,11 +65,18 @@ function parts(path: string): { folders: string[]; name: string } {
   return { folders: segments, name };
 }
 
+/**
+ * A vault's own folder: the core's `VAULT_DIR`, which the built module exports as `vaultDir()`
+ * (test/wasm.test.ts checks they agree). A plain constant, since the adapters run before the
+ * module is loaded.
+ */
+export const VAULT_DIR = ".allmend";
+
 /** The folders that hold `path`, innermost first: the ones a removal may leave empty. */
 function holders(path: string): string[] {
   const out: string[] = [];
-  // A folder the vault empties is removed (R-3.3.1, R-3.3.5); `.mimirbase/` keeps its folders.
-  if (path.startsWith(".mimirbase/")) return out;
+  // A folder the vault empties is removed (R-3.3.1, R-3.3.5); `.allmend/` keeps its folders.
+  if (path.startsWith(`${VAULT_DIR}/`)) return out;
   let i = path.lastIndexOf("/");
   while (i > 0) {
     path = path.slice(0, i);
@@ -79,7 +86,7 @@ function holders(path: string): string[] {
   return out;
 }
 
-const LOCAL = ".mimirbase/local";
+const LOCAL = `${VAULT_DIR}/local`;
 
 function isLocal(path: string): boolean {
   return path === LOCAL || path.startsWith(`${LOCAL}/`);
@@ -189,7 +196,7 @@ export class DirectoryStorage implements VaultStorage {
     // after another: refresh lists the vault every few seconds, and the browser's calls are
     // slow one by one (R-3.2.28: 10,000 notes). The same walk finds the empty folders, so the
     // tree is enumerated once per refresh. Whether `dir` holds a file at any depth; the folders
-    // that hold none go to `empty` (`.mimirbase/local/` counts as holding the vault's own files).
+    // that hold none go to `empty` (`.allmend/local/` counts as holding the vault's own files).
     const walk = async (dir: FileSystemDirectoryHandle, prefix: string): Promise<boolean> => {
       const found: [string, FileSystemFileHandle][] = [];
       const folders: [string, FileSystemDirectoryHandle][] = [];
@@ -424,7 +431,7 @@ export async function pickFolder(id: string): Promise<DirectoryStorage> {
 }
 
 /** Where a folder keeps the id this device's browser knows it by: device-local, never synced. */
-export const FOLDER_ID_PATH = ".mimirbase/local/web-folder-id";
+export const FOLDER_ID_PATH = `${LOCAL}/web-folder-id`;
 
 /**
  * The id this browser knows a picked folder by (R-3.12.6): read from the folder, or made and

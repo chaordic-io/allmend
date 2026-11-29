@@ -32,12 +32,12 @@ describe.each(adapters)("%s storage (R-3.12.1)", (_name, make) => {
     const s = make();
     expect(await s.read("a.md")).toBeNull();
     await s.write("notes/deep/a.md", text("hello"));
-    await s.write(".mimirbase/local/history/log.jsonl", text("1\n"));
+    await s.write(".allmend/local/history/log.jsonl", text("1\n"));
     expect(str(await s.read("notes/deep/a.md"))).toBe("hello");
     await s.write("notes/deep/a.md", text("hi"));
     expect(str(await s.read("notes/deep/a.md"))).toBe("hi");
     const listed = await s.list();
-    expect(listed.map((f) => f.path)).toEqual([".mimirbase/local/history/log.jsonl", "notes/deep/a.md"]);
+    expect(listed.map((f) => f.path)).toEqual([".allmend/local/history/log.jsonl", "notes/deep/a.md"]);
     expect(listed[1]?.size).toBe(2);
     expect(await s.read("notes/missing/a.md")).toBeNull();
   });
@@ -47,7 +47,7 @@ describe.each(adapters)("%s storage (R-3.12.1)", (_name, make) => {
     expect(await s.emptyFolders()).toEqual([]);
     await s.createFolder("a/b");
     await s.createFolder("a/b");
-    await s.createFolder(".mimirbase/local/x");
+    await s.createFolder(".allmend/local/x");
     expect(await s.emptyFolders()).toEqual(["a", "a/b"]);
     expect(await s.list()).toEqual([]);
     await s.write("a/n.md", text("n"));
@@ -74,24 +74,24 @@ describe.each(adapters)("%s storage (R-3.12.1)", (_name, make) => {
   it("scans files and empty folders in one walk, as list and emptyFolders report them", async () => {
     const s = make();
     await s.write("n/a.md", text("a"));
-    await s.write(".mimirbase/local/history/log.jsonl", text("1\n"));
+    await s.write(".allmend/local/history/log.jsonl", text("1\n"));
     await s.createFolder("n/e/f");
-    await s.createFolder(".mimirbase/local/x");
+    await s.createFolder(".allmend/local/x");
     await s.createFolder("kept");
     const scan = await s.scan();
     expect(scan.emptyFolders).toEqual(["kept", "n/e", "n/e/f"]);
     expect(scan).toEqual({ files: await s.list(), emptyFolders: await s.emptyFolders() });
-    expect(scan.files.map((f) => f.path)).toEqual([".mimirbase/local/history/log.jsonl", "n/a.md"]);
+    expect(scan.files.map((f) => f.path)).toEqual([".allmend/local/history/log.jsonl", "n/a.md"]);
   });
 
   it("keeps the vault's own folders when their last file goes (R-3.3.5)", async () => {
     const s = make();
-    await s.createFolder(".mimirbase/views");
-    await s.write(".mimirbase/views/a.md", text("a"));
-    await s.write(".mimirbase/views/b.md", text("b"));
-    await s.remove(".mimirbase/views/a.md");
-    await s.rename(".mimirbase/views/b.md", "b.md");
-    expect(await s.emptyFolders()).toEqual([".mimirbase", ".mimirbase/views"]);
+    await s.createFolder(".allmend/views");
+    await s.write(".allmend/views/a.md", text("a"));
+    await s.write(".allmend/views/b.md", text("b"));
+    await s.remove(".allmend/views/a.md");
+    await s.rename(".allmend/views/b.md", "b.md");
+    expect(await s.emptyFolders()).toEqual([".allmend", ".allmend/views"]);
   });
 
   it("appends, renames and removes", async () => {
@@ -277,7 +277,7 @@ describe("a picked folder's id (R-3.12.6)", () => {
     expect(await folderIdOf(a.storage, make)).toBe("id-1");
     expect(await folderIdOf(a.storage, make)).toBe("id-1");
     expect(await folderIdOf(b.storage, make)).toBe("id-2");
-    expect(str(await a.storage.read(".mimirbase/local/web-folder-id"))).toBe("id-1\n");
+    expect(str(await a.storage.read(".allmend/local/web-folder-id"))).toBe("id-1\n");
     expect(typeof (await folderIdOf(new MemoryStorage()))).toBe("string");
     expect(new DirectoryStorage({ name: "Notes" } as unknown as FileSystemDirectoryHandle, "x", pageLocker()).name).toBe("Notes");
   });

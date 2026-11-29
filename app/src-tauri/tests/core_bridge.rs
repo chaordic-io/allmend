@@ -252,12 +252,12 @@ fn r_3_6_28_opens_a_plain_folder_as_a_vault_and_lists_it() -> TestResult {
     assert_eq!(listed[0]["name"], "Personal");
     assert_eq!(listed[0]["location"]["kind"], "folder");
     assert!(
-        f.root.join(".mimirbase").is_dir(),
-        "the folder got its .mimirbase/"
+        f.root.join(".allmend").is_dir(),
+        "the folder got its .allmend/"
     );
-    // R-3.3.4, R-3.6.32: a vault the app creates is in UTC, as `mimirbase init` makes it; what the
+    // R-3.3.4, R-3.6.32: a vault the app creates is in UTC, as `allmend init` makes it; what the
     // app shows follows the device's zone instead.
-    let config = std::fs::read_to_string(f.root.join(".mimirbase/config.toml"))?;
+    let config = std::fs::read_to_string(f.root.join(".allmend/config.toml"))?;
     assert!(config.contains("timezone = \"UTC\""), "{config}");
     // Opening it again returns the same vault.
     assert_eq!(f.open()?, id);
@@ -281,7 +281,7 @@ fn r_3_3_4_a_vault_lists_the_day_its_weeks_start_on() -> TestResult {
         "monday"
     );
     f.invoke("core_close_vault", json!({ "vault": id }))?;
-    let path = f.root.join(".mimirbase/config.toml");
+    let path = f.root.join(".allmend/config.toml");
     let config = std::fs::read_to_string(&path)?;
     let rest: Vec<&str> = config
         .lines()
@@ -307,7 +307,7 @@ fn r_3_1_65_a_vault_lists_its_statuses_in_config_order() -> TestResult {
     let defaults = &f.invoke("core_list_vaults", json!({}))?[0]["statuses"];
     assert_eq!(defaults, &json!(["In progress", "Blocked", "Waiting"]));
     f.invoke("core_close_vault", json!({ "vault": first }))?;
-    let config = f.root.join(".mimirbase/config.toml");
+    let config = f.root.join(".allmend/config.toml");
     let mut custom = String::from("statuses = [\"Waiting\", \"Review\"]\n");
     for l in std::fs::read_to_string(&config)?.lines() {
         if !l.trim_start().starts_with("statuses") {
@@ -901,14 +901,14 @@ fn r_3_10_31_complete_takes_an_outcome() -> TestResult {
 fn r_3_6_28_the_folder_argument_is_the_first_non_flag_argument() {
     let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     assert_eq!(
-        vault_app::folder_argument(args(&["mimirbase-app", "/home/me/Notes"])),
+        vault_app::folder_argument(args(&["allmend-app", "/home/me/Notes"])),
         Some("/home/me/Notes".into())
     );
     assert_eq!(
-        vault_app::folder_argument(args(&["mimirbase-app", "--flag", "/v"])),
+        vault_app::folder_argument(args(&["allmend-app", "--flag", "/v"])),
         Some("/v".into())
     );
-    assert_eq!(vault_app::folder_argument(args(&["mimirbase-app"])), None);
+    assert_eq!(vault_app::folder_argument(args(&["allmend-app"])), None);
 }
 
 // R-3.6.28: an argument that is not valid UTF-8 leaves the app without a vault; it never
@@ -920,12 +920,12 @@ fn r_3_6_28_a_folder_argument_that_is_not_utf8_opens_nothing() -> TestResult {
     let f = Fixture::new()?;
     let raw = std::ffi::OsString::from_vec(b"/home/me/Notizen\xff".to_vec());
     assert_eq!(
-        vault_app::folder_argument([std::ffi::OsString::from("mimirbase-app"), raw.clone()]),
+        vault_app::folder_argument([std::ffi::OsString::from("allmend-app"), raw.clone()]),
         Some(raw.clone().into())
     );
     vault_app::open_argument(
         f.app.handle(),
-        [std::ffi::OsString::from("mimirbase-app"), raw],
+        [std::ffi::OsString::from("allmend-app"), raw],
     );
     assert_eq!(f.invoke("core_list_vaults", json!({}))?, json!([]));
     Ok(())
@@ -937,12 +937,12 @@ fn r_3_6_28_open_argument_opens_the_folder_or_leaves_the_app_without_one() -> Te
     let handle = f.app.handle();
     vault_app::open_argument(
         handle,
-        ["mimirbase-app".to_owned(), "/no/such/folder".to_owned()],
+        ["allmend-app".to_owned(), "/no/such/folder".to_owned()],
     );
     assert_eq!(f.invoke("core_list_vaults", json!({}))?, json!([]));
     vault_app::open_argument(
         handle,
-        ["mimirbase-app".to_owned(), f.root.display().to_string()],
+        ["allmend-app".to_owned(), f.root.display().to_string()],
     );
     assert_eq!(
         f.invoke("core_list_vaults", json!({}))?[0]["name"],
@@ -1171,7 +1171,7 @@ fn closing_a_vault_stops_its_watcher() -> TestResult {
     vaults.close(&id)?;
     // Whatever the watcher reported before the close is drained first.
     while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
-    let log = f.root.join(".mimirbase/local/history/log.jsonl");
+    let log = f.root.join(".allmend/local/history/log.jsonl");
     let before = std::fs::read_to_string(&log).unwrap_or_default();
     let inbox = f.root.join("Inbox.md");
     std::fs::write(
@@ -1199,7 +1199,7 @@ fn an_app_session_takes_its_zone_from_the_device() -> TestResult {
     let open = vaults.open::<MockRuntime>(&f.root, None)?;
     vaults.close(&open.id)?;
     drop(open);
-    let path = f.root.join(".mimirbase/config.toml");
+    let path = f.root.join(".allmend/config.toml");
     let config = std::fs::read_to_string(&path)?;
     assert!(config.contains("timezone = \"UTC\""), "{config}");
     std::fs::write(
@@ -1265,14 +1265,14 @@ fn startup_opens_run_on_a_worker_and_the_list_waits_for_them() -> TestResult {
     let state = tempfile::tempdir()?;
     let file = state.path().join("mounts.json");
     let team_root = second_vault(&f, "Team")?;
-    std::fs::create_dir_all(team_root.join(".mimirbase"))?;
+    std::fs::create_dir_all(team_root.join(".allmend"))?;
     std::fs::write(
         &file,
         serde_json::to_string(&json!({ "folders": [team_root] }))?,
     )?;
     let (release, gate) = mpsc::channel::<()>();
     let args = vec![
-        std::ffi::OsString::from("mimirbase-app"),
+        std::ffi::OsString::from("allmend-app"),
         f.root.clone().into_os_string(),
     ];
     let worker = vault_app::start_vaults(f.app.handle(), move |handle| {
@@ -1328,7 +1328,7 @@ fn concurrent_opens_and_closes_remember_the_open_vaults() -> TestResult {
     let mut roots = Vec::new();
     for n in 0..6 {
         let root = second_vault(&f, &format!("V{n}"))?;
-        std::fs::create_dir_all(root.join(".mimirbase"))?;
+        std::fs::create_dir_all(root.join(".allmend"))?;
         roots.push(root);
     }
     std::thread::scope(|scope| {
@@ -1375,7 +1375,7 @@ fn r_3_6_34_the_webview_opens_only_folders_the_user_gave() -> TestResult {
         f.error_code("core_open_vault", json!({ "folder": f.root })),
         Some(json!("invalid"))
     );
-    assert!(!f.root.join(".mimirbase").exists(), "nothing written");
+    assert!(!f.root.join(".allmend").exists(), "nothing written");
     assert_eq!(f.invoke("core_list_vaults", json!({}))?, json!([]));
     // A missing folder is still not found, granted or not.
     assert_eq!(
@@ -1388,7 +1388,7 @@ fn r_3_6_34_the_webview_opens_only_folders_the_user_gave() -> TestResult {
     let other = second_vault(&f, "Team")?;
     vault_app::open_argument(
         f.app.handle(),
-        ["mimirbase-app".to_owned(), other.display().to_string()],
+        ["allmend-app".to_owned(), other.display().to_string()],
     );
     let team = f.invoke("core_list_vaults", json!({}))?[1]["id"].clone();
     f.invoke("core_close_vault", json!({ "vault": team }))?;
@@ -1397,7 +1397,7 @@ fn r_3_6_34_the_webview_opens_only_folders_the_user_gave() -> TestResult {
 }
 
 // R-3.6.28: regression, opening a folder inside an open vault initialised a second vault in it
-// (its own .mimirbase/, Inbox.md and views/), whose files then showed up in the first vault too.
+// (its own .allmend/, Inbox.md and views/), whose files then showed up in the first vault too.
 #[test]
 fn r_3_6_28_a_folder_inside_a_vault_opens_that_vault() -> TestResult {
     let f = Fixture::new()?;
@@ -1405,7 +1405,7 @@ fn r_3_6_28_a_folder_inside_a_vault_opens_that_vault() -> TestResult {
     let inner = f.root.join("projects");
     assert!(inner.is_dir());
     assert_eq!(f.open_folder(&inner)?, id, "the enclosing vault");
-    assert!(!inner.join(".mimirbase").exists(), "no nested vault");
+    assert!(!inner.join(".allmend").exists(), "no nested vault");
     assert!(!inner.join("Inbox.md").exists());
     assert_eq!(
         f.invoke("core_list_vaults", json!({}))?
@@ -1416,7 +1416,7 @@ fn r_3_6_28_a_folder_inside_a_vault_opens_that_vault() -> TestResult {
     // Also when the enclosing vault is not open yet: the vault opens, not a new one inside it.
     f.invoke("core_close_vault", json!({ "vault": id }))?;
     assert_eq!(f.open_folder(&inner)?, id);
-    assert!(!inner.join(".mimirbase").exists());
+    assert!(!inner.join(".allmend").exists());
     Ok(())
 }
 
@@ -1435,7 +1435,7 @@ fn r_3_6_28_a_folder_around_an_open_vault_is_refused() -> TestResult {
         f.error_code("core_open_vault", json!({ "folder": around })),
         Some(json!("invalid"))
     );
-    assert!(!around.join(".mimirbase").exists());
+    assert!(!around.join(".allmend").exists());
     Ok(())
 }
 
@@ -1454,23 +1454,20 @@ fn r_3_6_28_a_folder_around_a_closed_vault_is_refused() -> TestResult {
     // Made a vault, then closed: it isn't open when the folder around it is opened.
     let id = f.open_folder(&inner)?;
     f.invoke("core_close_vault", json!({ "vault": id }))?;
-    assert!(inner.join(".mimirbase").is_dir());
+    assert!(inner.join(".allmend").is_dir());
     f.app.state::<Vaults>().grant(around.path());
     assert_eq!(
         f.error_code("core_open_vault", json!({ "folder": around.path() })),
         Some(json!("invalid"))
     );
-    assert!(
-        !around.path().join(".mimirbase").exists(),
-        "not initialised"
-    );
+    assert!(!around.path().join(".allmend").exists(), "not initialised");
     assert!(!around.path().join("Inbox.md").exists());
     // A plain folder with no vault in it still becomes one.
     let plain = tempfile::tempdir()?;
     std::fs::create_dir_all(plain.path().join("a/b"))?;
     f.app.state::<Vaults>().grant(plain.path());
     f.invoke("core_open_vault", json!({ "folder": plain.path() }))?;
-    assert!(plain.path().join(".mimirbase").is_dir());
+    assert!(plain.path().join(".allmend").is_dir());
     Ok(())
 }
 
@@ -1484,7 +1481,7 @@ fn r_3_1_65_a_new_vault_gets_the_ui_s_statuses() -> TestResult {
     f.app.state::<Vaults>().grant(plain.path());
     let bad = json!({ "folder": plain.path(), "statuses": ["Blockiert", "blockiert"] });
     assert_eq!(f.error_code("core_open_vault", bad), Some(json!("invalid")));
-    assert!(!plain.path().join(".mimirbase/config.toml").exists());
+    assert!(!plain.path().join(".allmend/config.toml").exists());
     let german =
         json!({ "folder": plain.path(), "statuses": ["In Arbeit", "Blockiert", "Wartet"] });
     let summary = f.invoke("core_open_vault", german)?;
@@ -1492,15 +1489,15 @@ fn r_3_1_65_a_new_vault_gets_the_ui_s_statuses() -> TestResult {
         summary["statuses"],
         json!(["In Arbeit", "Blockiert", "Wartet"])
     );
-    let config = std::fs::read_to_string(plain.path().join(".mimirbase/config.toml"))?;
+    let config = std::fs::read_to_string(plain.path().join(".allmend/config.toml"))?;
     assert!(
         config.contains("statuses = [\"In Arbeit\", \"Blockiert\", \"Wartet\"]\n"),
         "{config}"
     );
     // An existing vault without the key, opened with names, keeps its config as it is.
     let existing = tempfile::tempdir()?;
-    std::fs::create_dir_all(existing.path().join(".mimirbase"))?;
-    let config = existing.path().join(".mimirbase/config.toml");
+    std::fs::create_dir_all(existing.path().join(".allmend"))?;
+    let config = existing.path().join(".allmend/config.toml");
     std::fs::write(&config, "name = \"Old\"\n")?;
     f.app.state::<Vaults>().grant(existing.path());
     let french = json!({ "folder": existing.path(), "statuses": ["En cours"] });
@@ -1545,7 +1542,7 @@ fn r_3_6_33_mounted_folders_are_remembered_and_reopened() -> TestResult {
         "closing forgets it"
     );
     // The app quits (every watcher stops); before the next start one remembered folder is
-    // deleted and another loses its .mimirbase/.
+    // deleted and another loses its .allmend/.
     for v in f
         .invoke("core_list_vaults", json!({}))?
         .as_array()
@@ -1561,7 +1558,7 @@ fn r_3_6_33_mounted_folders_are_remembered_and_reopened() -> TestResult {
     // "Gone" is on a drive that is unplugged: moved away, to come back later.
     let unplugged = gone_root.with_file_name("Unplugged");
     std::fs::rename(&gone_root, &unplugged)?;
-    std::fs::remove_dir_all(plain_root.join(".mimirbase"))?;
+    std::fs::remove_dir_all(plain_root.join(".allmend"))?;
     let next = Fixture::new()?;
     let restored = next.app.state::<Vaults>();
     restored.remember_in(file.clone());
@@ -1569,7 +1566,7 @@ fn r_3_6_33_mounted_folders_are_remembered_and_reopened() -> TestResult {
     let ids: Vec<&str> = opened.iter().map(|v| v.id.as_str()).collect();
     assert_eq!(ids, [team.as_str(), personal.as_str()], "in their order");
     assert!(
-        !plain_root.join(".mimirbase").exists(),
+        !plain_root.join(".allmend").exists(),
         "never initialised again"
     );
     assert!(!gone_root.exists());
@@ -1730,7 +1727,7 @@ fn retry_and_close_unavailable(
         next.error_code("core_retry_vault", json!({ "folder": plain_root })),
         Some(json!("notFound"))
     );
-    assert!(!plain_root.join(".mimirbase").exists());
+    assert!(!plain_root.join(".allmend").exists());
     // Only a remembered unavailable folder can be retried from the webview.
     assert_eq!(
         next.error_code("core_retry_vault", json!({ "folder": "/somewhere/else" })),
@@ -2006,8 +2003,8 @@ fn made_vaults(f: &Fixture) -> Result<(PathBuf, PathBuf), Box<dyn std::error::Er
     Ok((a, b))
 }
 
-// R-3.6.33: regression, "Open folder" on an unavailable folder whose .mimirbase/ can't be seen (an
-// empty mount point while the drive is unplugged, a folder whose .mimirbase/ was deleted) made it a
+// R-3.6.33: regression, "Open folder" on an unavailable folder whose .allmend/ can't be seen (an
+// empty mount point while the drive is unplugged, a folder whose .allmend/ was deleted) made it a
 // new vault and dropped it from the unavailable list. It opens as "Try again" would: never
 // initialised, still unavailable.
 #[test]
@@ -2025,7 +2022,7 @@ fn r_3_6_33_open_folder_never_initialises_an_unavailable_folder() -> TestResult 
         next.error_code("core_open_vault", json!({ "folder": a })),
         Some(json!("notFound"))
     );
-    assert!(!a.join(".mimirbase").exists(), "never initialised");
+    assert!(!a.join(".allmend").exists(), "never initialised");
     assert_eq!(
         next.invoke("core_unavailable_vaults", json!({}))?,
         json!([a])

@@ -29,11 +29,11 @@ None yet.
 
 ## Test infrastructure
 
-None yet. Planned: testcontainers-rs for Postgres and SeaweedFS (`chrislusf/seaweedfs`, `server -s3`) in `mimirbased` tests.
+None yet. Planned: testcontainers-rs for Postgres and SeaweedFS (`chrislusf/seaweedfs`, `server -s3`) in `allmend-server` tests.
 
 ## Deployment
 
-Nothing deployed. `mimirbased` will ship as a container image; desktop apps as signed packages per OS;
+Nothing deployed. `allmend-server` will ship as a container image; desktop apps as signed packages per OS;
 mobile through the app stores.
 
 ## Gotchas
@@ -48,13 +48,13 @@ mobile through the app stores.
   - `locales` (glibc's locale sources in `/usr/share/i18n/locales` and `localedef`). WebKitGTK takes the UI language from `setlocale`, which falls back to English for a locale the system hasn't generated; the desktop journeys therefore build each locale they use into `target/e2e-locales` (LOCPATH, no root; app/src/test/e2e/fixtures.ts `localeEnv`), so nothing needs enabling in `/etc/locale.gen`.
   Playwright browsers go to `~/.cache/ms-playwright`. tauri-driver is installed by `make app-e2e-desktop` into `target/tools`.
 - `docker compose` isn't installed in the container. The official plugin v2.40.3 (checksum verified) was put in `~/.docker/cli-plugins/`, which a rebuilt container loses; reinstall it for `make smoke`. Podman ignores an image's own `HEALTHCHECK`, so compose defines its own.
-- `deploy/compose.yml` publishes mimirbased on the host's loopback by default, which this container
+- `deploy/compose.yml` publishes allmend-server on the host's loopback by default, which this container
   cannot reach; inside a container (`/run/.containerenv` or `/.dockerenv`) `deploy/smoke.sh` joins
   the stack's compose network for the run (`docker network connect`, undone at teardown) and
-  reaches mimirbased at its container address. It no longer publishes on 0.0.0.0 (review finding
+  reaches allmend-server at its container address. It no longer publishes on 0.0.0.0 (review finding
   infra#1). Another podman network's container IPs are not reachable from here, and a port
   published on the gateway address (10.88.0.1:…) never starts.
-- **Checking the AppImage:** `APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/release/bundle/appimage/Mimirbase_0.1.0_amd64.AppImage <empty dir>`;
+- **Checking the AppImage:** `APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/release/bundle/appimage/Allmend_0.1.0_amd64.AppImage <empty dir>`;
   exit 124 (the timeout) and the vault's files in the folder is a pass. Expected noise: the binfmt
   bypass's "child exited with code 15" (the timeout's SIGTERM) and tauri_utils' "`APPDIR` or
   `APPIMAGE` … not detected as an AppImage" (extract-and-run runs it outside `/tmp/.mount_*`, which
@@ -73,6 +73,6 @@ mobile through the app stores.
 - `discipline review answer N` renumbers the open questions after each answer: closing several in a
   loop over N closes the wrong ones. Answer `1` each time and pick the reason by the question's title
   (2026-11-27: 23 records got another question's reason and were corrected in history.jsonl).
-- After renaming a crate or binary (2026-11-27: vaultd -> mimirbased), coverage reports the old
+- After renaming a crate or binary (2026-11-27: vaultd to the server's next name; 2026-11-29: to allmend-server), coverage reports the old
   instrumented binaries too and the floor fails: delete `target/llvm-cov-target` and
   `target/coverage-app/llvm-cov-target` once.

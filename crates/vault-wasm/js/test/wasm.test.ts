@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { VaultClient } from "../src/client";
-import { MemoryStorage } from "../src/storage";
+import { MemoryStorage, VAULT_DIR } from "../src/storage";
 import { MemoryWal } from "../src/wal";
 
 const pkg = fileURLToPath(new URL("../../pkg/", import.meta.url));
@@ -47,8 +47,8 @@ describe("vault-wasm in Node", () => {
     expect(vault.hasPending()).toBe(true);
     const report = await vault.flush();
     expect(report.conflicts).toEqual([]);
-    expect(storage.files.has(".mimirbase/config.toml")).toBe(true);
-    expect(storage.files.has(".mimirbase/local/history/log.jsonl")).toBe(true);
+    expect(storage.files.has(".allmend/config.toml")).toBe(true);
+    expect(storage.files.has(".allmend/local/history/log.jsonl")).toBe(true);
     const again = (await wasm.openVault("v1", storage, undefined)) as WebVault;
     expect(again.listNotes()).toEqual(vault.listNotes());
     // R-3.6.54: the first notes only, in the same order.
@@ -64,7 +64,7 @@ describe("vault-wasm in Node", () => {
     const vault = (await wasm.openVault("v2", storage, { init: { name: "Web", timezone: "UTC", statuses } })) as WebVault;
     expect((vault.summary() as { statuses: string[] }).statuses).toEqual(statuses);
     await vault.flush();
-    const config = text(storage.files.get(".mimirbase/config.toml")?.data) ?? "";
+    const config = text(storage.files.get(".allmend/config.toml")?.data) ?? "";
     for (const name of statuses) expect(config).toContain(`"${name}"`);
     const again = (await wasm.openVault("v2", storage, undefined)) as WebVault;
     expect((again.summary() as { statuses: string[] }).statuses).toEqual(statuses);
@@ -222,7 +222,7 @@ describe("vault-wasm in Node", () => {
     expect(ranked.total).toBe(1);
     expect(ranked.hits[0]).toMatchObject({ kind: "task", title: "Call Bob", snippet: "Call Bob" });
     expect(ranked.hits[0]?.highlights).toEqual([{ start: 0, end: 4 }]);
-    // `mimirbase init` writes Today, Upcoming and By project (R-3.3.3; was 2 before
+    // `allmend init` writes Today, Upcoming and By project (R-3.3.3; was 2 before
     // docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md).
     expect((vault.listViews() as { title: string }[]).map((v) => v.title).sort()).toEqual(["By project", "Today", "Upcoming"]);
     expect(vault.listProjects()).toEqual([]);
@@ -502,6 +502,16 @@ describe("the bytes a flush writes", () => {
     expect(table.blocks[0]?.table.rows[1]?.cells[0]).toEqual({ start: 22, end: 26 });
     expect(table.blocks[0]?.table.escapes).toEqual([{ start: 24, end: 25 }]);
     expect(thrown(() => wasm.parseNote("../a.md", ""))).toMatchObject({ code: "invalid" });
+  });
+  it("keeps the adapters' vault folder in step with the core's, and a new vault has only that one", async () => {
+    expect(wasm.vaultDir()).toBe(VAULT_DIR);
+    const { vault, storage } = await fresh();
+    await vault.flush();
+    // The rename (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md): every hidden
+    // top-level folder a new vault gets (holding a file, or made empty with `createFolder`) is the one
+    // the core names, nothing under an older name.
+    const hidden = new Set([...storage.files.keys(), ...storage.folders].map((p) => p.split("/")[0]).filter((s) => s?.startsWith(".")));
+    expect([...hidden]).toEqual([VAULT_DIR]);
   });
   it("gives the capture grammar's numeric date order, the one capture reads without date_order (R-3.7.12)", async () => {
     const { vault } = await fresh();

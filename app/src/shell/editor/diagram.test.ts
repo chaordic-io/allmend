@@ -311,7 +311,7 @@ describe("R-3.6.48: drawing meets no content security policy refusal (the real l
     if (!("svg" in result)) throw new Error(`not drawn: ${result.error}`);
     expect(watch.refused).toEqual([]);
     // The styles are back in the image, as Mermaid drew them: the theme's rules and each element's own.
-    expect(result.svg).toMatch(/^<svg[^>]*><style>#mimirbase-diagram-\d+\{/);
+    expect(result.svg).toMatch(/^<svg[^>]*><style>#allmend-diagram-\d+\{/);
     expect(result.svg).toMatch(/<rect [^>]*style="stroke-width: 4px !important;?"/);
     expect(result.svg).not.toContain(STYLE_REF);
     // Nothing is left patched once it is drawn.

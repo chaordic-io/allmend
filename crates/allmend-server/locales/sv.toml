@@ -1,0 +1,25 @@
+# allmend-server's user-facing text (the OAuth sign-in and consent pages). One file per locale, same keys;
+# `{name}` placeholders are filled in by the server and HTML-escaped. A locale without a file
+# falls back to en-US. Keys are checked by the tests in src/catalogue.rs.
+
+lang = "sv"
+sign_in_title = "Logga in för att ansluta {client}"
+sign_in_intro = "{client} vill använda dina vaults. Logga in för att välja vilka, och vad appen får göra."
+redirect_notice = "När du har bestämt dig skickas du tillbaka till {host}."
+loopback_warning = "Den här appen tar emot svaret på din egen dator ({host}). Fortsätt bara om du startade det här från en app du litar på."
+email = "E-post"
+password = "Lösenord"
+sign_in = "Logga in"
+sign_in_failed = "Fel e-postadress eller lösenord."
+consent_title = "Anslut {client} till dina vaults"
+consent_intro = "Välj de vaults som {client} får använda. Du kan när som helst återkalla åtkomsten under ”Agenttokens”."
+vaults = "Vaults"
+no_vaults = "Du har inget vault som du kan ansluta."
+access = "Åtkomst"
+read_only = "Bara läsa"
+read_write = "Läsa och skriva"
+allow = "Tillåt"
+deny = "Neka"
+error_title = "Den här anslutningsbegäran går inte att använda"
+error_body = "Appen som skickade dig hit är okänd, eller så är dess returadress inte en som appen har registrerat. Stäng sidan och försök igen från appen."
+expired = "Sidan har gått ut. Börja om från appen."

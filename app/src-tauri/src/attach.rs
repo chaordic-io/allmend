@@ -345,7 +345,7 @@ fn is_program(_meta: &std::fs::Metadata, _extension: Option<&str>) -> bool {
 }
 
 /// The file on disk `path` names in the vault folder `root`, checked: a file that is not a
-/// note and not under `.mimirbase/`, of a type that does not run when opened ([`NEVER_OPENED`], and
+/// note and not under `.allmend/`, of a type that does not run when opened ([`NEVER_OPENED`], and
 /// on Unix no execute bit unless a known document type), that exists, and that is reached through no symbolic link (R-3.3.1,
 /// docs/decisions/2026-11-27-paths-through-a-symlink-are-refused.md), so the file opened is the
 /// file checked. The vault's root folder itself may be a link. The path is returned without
@@ -357,9 +357,10 @@ pub fn openable(root: &Path, path: &str) -> Result<PathBuf, ApiError> {
     let p = vault_path(path)?;
     let refused = |why: &str| ApiError::invalid(format!("`{p}` {why}")).with_field("path");
     if !is_attachment(&p) {
-        return Err(refused(
-            "is a note or under `.mimirbase/`; only attachments are opened",
-        ));
+        return Err(refused(&format!(
+            "is a note or under `{}/`; only attachments are opened",
+            vault_core::vault::VAULT_DIR
+        )));
     }
     if p.extension()
         .is_some_and(|e| NEVER_OPENED.iter().any(|x| x.eq_ignore_ascii_case(e)))
@@ -392,7 +393,7 @@ pub fn openable(root: &Path, path: &str) -> Result<PathBuf, ApiError> {
 }
 
 /// Opens a vault file that is not a note in the system app (R-3.10.13): only files inside that
-/// vault, never under `.mimirbase/`, never a program or script ([`openable`]).
+/// vault, never under `.allmend/`, never a program or script ([`openable`]).
 ///
 /// # Errors
 /// As [`openable`]; `io` when the system could not open it.
@@ -444,13 +445,13 @@ mod tests {
         };
         write("attachments/a.pdf");
         write("Note.md");
-        write(".mimirbase/config.toml");
+        write(".allmend/config.toml");
         write("attachments/run.EXE");
         std::fs::write(dir.path().join("outside.pdf"), b"x").unwrap_or_else(|e| panic!("{e}"));
         assert!(openable(&root, "attachments/a.pdf").is_ok());
         let code = |p: &str| openable(&root, p).err().map(|e| e.code);
         assert_eq!(code("Note.md"), Some("invalid"));
-        assert_eq!(code(".mimirbase/config.toml"), Some("invalid"));
+        assert_eq!(code(".allmend/config.toml"), Some("invalid"));
         assert_eq!(code("attachments/run.EXE"), Some("invalid"));
         assert_eq!(code("../outside.pdf"), Some("invalid"));
         assert_eq!(code("/etc/passwd"), Some("invalid"));
@@ -469,13 +470,13 @@ mod tests {
             symlink(dir.path().join("outside.pdf"), root.join("link.pdf"))
                 .unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(code("link.pdf"), Some("invalid"));
-            // A link inside the vault to a script, or into `.mimirbase/`, under an innocent name: the
+            // A link inside the vault to a script, or into `.allmend/`, under an innocent name: the
             // checks see the file opened, not only the name asked for (R-3.3.1).
             write("payload.sh");
             symlink(root.join("payload.sh"), root.join("attachments/report.pdf"))
                 .unwrap_or_else(|e| panic!("{e}"));
             symlink(
-                root.join(".mimirbase/config.toml"),
+                root.join(".allmend/config.toml"),
                 root.join("attachments/notes.txt"),
             )
             .unwrap_or_else(|e| panic!("{e}"));

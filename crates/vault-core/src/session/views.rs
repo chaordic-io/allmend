@@ -9,7 +9,7 @@ use crate::history::Actor;
 use crate::ops::{self, FileChange};
 use crate::paths::VaultPath;
 
-/// The text of a view named `name` holding `query`, laid out as the views `mimirbase init`
+/// The text of a view named `name` holding `query`, laid out as the views `allmend init`
 /// writes (`crate::vault::templates::TODAY_MD`): the heading, a blank line, the `query` block
 /// and a final newline. The query's trailing blank lines are dropped; its line endings become
 /// `\n`. The fence is longer than any run of backticks in the query, so no line of it can close

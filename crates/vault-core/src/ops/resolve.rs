@@ -107,7 +107,7 @@ pub struct FileTable {
 }
 
 impl FileTable {
-    /// A table of `paths`; those that are not attachments (notes, files under `.mimirbase/`,
+    /// A table of `paths`; those that are not attachments (notes, files under `.allmend/`,
     /// [`crate::paths::is_attachment`]) are left out.
     pub fn new<'a>(paths: impl IntoIterator<Item = &'a VaultPath>) -> Self {
         let mut t = Self::default();
@@ -117,7 +117,7 @@ impl FileTable {
         t
     }
 
-    /// Adds a file (a note or a file under `.mimirbase/` is ignored).
+    /// Adds a file (a note or a file under `.allmend/` is ignored).
     pub fn insert(&mut self, path: VaultPath) {
         if !crate::paths::is_attachment(&path) {
             return;
@@ -292,11 +292,11 @@ mod tests {
 
     #[test]
     fn r_3_1_59_a_file_table_holds_only_attachments() {
-        // R-3.1.59: notes and the vault's own files under `.mimirbase/` are never link targets as
+        // R-3.1.59: notes and the vault's own files under `.allmend/` are never link targets as
         // files.
         let p = |s: &str| VaultPath::new(s).unwrap();
-        let mut t = FileTable::new(&[p("a/scan.png"), p("Plan.md"), p(".mimirbase/config.toml")]);
-        t.insert(p(".Mimirbase/state.json"));
+        let mut t = FileTable::new(&[p("a/scan.png"), p("Plan.md"), p(".allmend/config.toml")]);
+        t.insert(p(".Allmend/state.json"));
         let all: Vec<&str> = t.paths().map(VaultPath::as_str).collect();
         assert_eq!(all, ["a/scan.png"]);
         assert_eq!(
@@ -304,7 +304,7 @@ mod tests {
                 &p("x.md"),
                 LinkKind::Note,
                 LinkSyntax::Wiki,
-                ".mimirbase/config.toml"
+                ".allmend/config.toml"
             ),
             None
         );

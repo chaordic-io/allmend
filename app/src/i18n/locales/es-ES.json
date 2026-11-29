@@ -37,7 +37,7 @@
   "error.io": "No se ha podido leer ni guardar el archivo.",
   "error.internal": "Algo ha salido mal.",
   "error.danglingLink": "«{note}» enlaza a «{link}», que no está en este vault, y con este cambio ese enlace llevaría a este archivo. Cambia antes el enlace o elige otro nombre u otra carpeta.",
-  "error.duplicateBlockerId": "Otra tarea también tiene el ID {id}, así que se vincularía esa en lugar de la que has elegido. Ejecuta «mimirbase lint --fix» para que cada tarea tenga su propio ID y luego vuelve a añadir la tarea bloqueante.",
+  "error.duplicateBlockerId": "Otra tarea también tiene el ID {id}, así que se vincularía esa en lugar de la que has elegido. Ejecuta «allmend lint --fix» para que cada tarea tenga su propio ID y luego vuelve a añadir la tarea bloqueante.",
   "error.claimHeld": "{count, plural, one {{names} ya se está encargando de esta tarea.} other {{names} ya se están encargando de esta tarea.}}",
   "error.claimHeldSomeone": "Alguien ya se está encargando de esta tarea.",
   "error.claimDone": "Esta tarea ya está hecha, así que no hay nada de lo que encargarse.",

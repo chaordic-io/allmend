@@ -208,7 +208,7 @@ struct RemoteInfo {
 }
 
 /// Whether a file takes part in sync (R-3.4.22): the files the watcher records
-/// (`is_watch_ignored`: not `.mimirbase/local/`, not hidden outside `.mimirbase/`, no backups).
+/// (`is_watch_ignored`: not `.allmend/local/`, not hidden outside `.allmend/`, no backups).
 #[must_use]
 pub fn is_synced(path: &str) -> bool {
     !is_watch_ignored(path)
@@ -1238,7 +1238,7 @@ impl SyncClient {
         }
     }
 
-    /// A base content from `.mimirbase/local/sync/blobs/`, else from the server.
+    /// A base content from `.allmend/local/sync/blobs/`, else from the server.
     /// Removes the base contents of `old` and those written since the last pull that `new`
     /// does not refer to (R-3.4.21).
     fn sweep_bases(&self, old: &Manifest, new: &Manifest) -> Result<(), SyncError> {

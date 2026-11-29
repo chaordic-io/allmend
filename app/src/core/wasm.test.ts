@@ -31,7 +31,7 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.listVaults()).toEqual([]);
     const summary = await core.openVault(BROWSER_VAULT);
     expect(summary.id).toBe("browser");
-    // A new vault is in UTC, as `mimirbase init` makes it (R-3.3.4; was the browser's zone before
+    // A new vault is in UTC, as `allmend init` makes it (R-3.3.4; was the browser's zone before
     // docs/decisions/2026-11-27-new-vaults-are-in-utc-and-the-app-shows-the-device-s-time-zo.md).
     expect(fake.opened[0]).toEqual({ id: "browser", storage: { opfs: "browser" }, init: { init: { name: "Vault", timezone: "UTC" } } });
     expect(window.localStorage.getItem("web-vault")).toBe("browser");

@@ -1,8 +1,8 @@
 //! The sync client (`docs/spec/04-sync.md` "Protocol", `docs/SPEC.md` 3.4.1) and the sync wire
-//! types it shares with the vault store and `mimirbased` ([`wire`]).
+//! types it shares with the vault store and `allmend-server` ([`wire`]).
 //!
 //! [`SyncClient`] runs one round at a time over a [`SyncTransport`]: [`MemoryServer`] in
-//! process, [`HttpTransport`] (feature `http`) to `mimirbased`. [`SyncRunner`] (native) keeps a
+//! process, [`HttpTransport`] (feature `http`) to `allmend-server`. [`SyncRunner`] (native) keeps a
 //! client going: it follows the server's event stream, pushes local edits after a short
 //! debounce and retries with backoff while offline.
 

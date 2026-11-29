@@ -34,7 +34,7 @@ toml = { workspace = true, features = ["parse", "display", "serde", "std"] }
 # Vault IO (`vault`, `history`): native-only parts stay off wasm32 so the core still builds for the web.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 notify = { workspace = true, optional = true }
-# Ranked search (R-3.2.29) on Tantivy, its index in `.mimirbase/local/search/`. Not on wasm32: there
+# Ranked search (R-3.2.29) on Tantivy, its index in `.allmend/local/search/`. Not on wasm32: there
 # Tantivy's IndexWriter cannot start (it needs threads), so the web build has no incremental index
 # and keeps the R-3.2.24 matching (docs/decisions/2026-11-28-ranked-search-runs-on-tantivy-with-its-index-per-device-in-m.md).
 tantivy = { workspace = true, features = ["mmap"] }
@@ -48,7 +48,7 @@ rustix = { version = "1.1.6", features = ["fs"] }
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
 
 [dev-dependencies]
-# The HTTP transport for the end-to-end sync tests against a real mimirbased (tests/syncclient).
+# The HTTP transport for the end-to-end sync tests against a real allmend-server (tests/syncclient).
 vault-core = { path = ".", features = ["http"] }
 proptest.workspace = true
 insta.workspace = true

@@ -335,7 +335,7 @@ fn refused_as_duplicate(note: &str, task: u32, blocker: u32, id: &str) {
         Some(Refusal::DuplicateBlockerId { id: id.into() })
     );
     assert!(
-        err.message.contains(&format!("`{id}`")) && err.message.contains("mimirbase lint --fix"),
+        err.message.contains(&format!("`{id}`")) && err.message.contains("allmend lint --fix"),
         "{}",
         err.message
     );

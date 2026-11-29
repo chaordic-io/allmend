@@ -23,6 +23,16 @@ macro_rules! serde_as_text {
     )+};
 }
 
+/// A vault's own folder as a string literal: the one place the name is written, so every path
+/// under it is built from it with `concat!` (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md;
+/// a later rename is a change of this line). Code outside the macro's reach uses
+/// [`paths::VAULT_DIR`].
+macro_rules! vault_dir {
+    () => {
+        ".allmend"
+    };
+}
+
 pub mod capture;
 mod diff;
 pub mod format;

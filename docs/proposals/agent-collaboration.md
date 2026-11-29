@@ -56,7 +56,7 @@ decisions: [2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-ca
      a claim is refused ("can't claim while offline").
    - People's edits stay last-write-wins, with a notice when what they changed moved underneath them
      ("Sam took this task a moment ago", Undo); a "Take this" action uses the conditional claim.
-   - MCP `claim_task`, CLI `mimirbase claim <task>` and `mimirbase next --for <assignee>` (the next task to
+   - MCP `claim_task`, CLI `allmend claim <task>` and `allmend next --for <assignee>` (the next task to
      do, optionally claiming it).
 4. **Blockers: `@blocked-by(id)`**, its own token (several allowed, merged as a set), not part of the status.
    **A task with an open blocker counts as Blocked automatically** (chip, `status:blocked`, lists); when every
@@ -76,7 +76,7 @@ decisions: [2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-ca
 7. **Review mode** (06-ux): changes from a chosen agent token stay "unreviewed" until acknowledged;
    unreviewed counts in the sidebar.
 8. **Triggers**: an agent can wait for events (a task assigned to it, a blocker resolved) through the server's
-   event stream; `mimirbase next --wait` *(convention)*. Repeating tasks can start recurring agent jobs.
+   event stream; `allmend next --wait` *(convention)*. Repeating tasks can start recurring agent jobs.
 9. **A log convention** in the agent guide: where agents write work logs and results (a `Log` section under
    the task's description, or a linked note), so memory stays tidy.
 
@@ -87,7 +87,7 @@ decisions: [2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-ca
   1. everything through the core (app, CLI, MCP) is atomic (lock file + compare-and-swap, R-3.3.5, R-3.3.7)
      and re-applies its op on the current text, so a direct edit in between is never overwritten by the core;
   2. the watcher records every outside write with before/after content (`external`, or the agent with
-     `mimirbase watch --as agent:<name>`), so anything overwritten is in history and can be restored;
+     `allmend watch --as agent:<name>`), so anything overwritten is in history and can be restored;
   3. the open note in the app merges outside changes with unsaved text (R-3.6.20);
   4. sync merges task-aware.
 - **Agents**: the guide says to edit content directly if they like, but to change state (claim, status,
@@ -102,7 +102,7 @@ decisions: [2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-ca
 AGENTS.md's managed block (guide version 2, 2026-11-27, at the product owner's request: "can you add to the
 AGENTS.md template so we document the people and agents together?") has a "Working with people" section
 describing what is built today: assignees as `@assign(name)` / `@assign(agent:<name>)`, listing an agent's
-tasks (`mimirbase ls "assign:agent:claude is:open"`), attribution (`mimirbase watch --as agent:<name>`),
+tasks (`allmend ls "assign:agent:claude is:open"`), attribution (`allmend watch --as agent:<name>`),
 changing state through the CLI/MCP and content directly, not taking over others' tasks, asking a person with
 a task + options as subtasks + a `[[@t-…]]` link, and keeping working notes with the work. **Each build step
 below adds its part to the guide (and raises the guide version) in the change that builds it** — never
@@ -116,7 +116,7 @@ After statuses and priority (which this builds on):
 |---|---|---|
 | 1 | Nested subtasks in lists; "Assigned to" filter; assignee identities (local) | ~2 h |
 | 2 | `@blocked-by` with derived Blocked; "Blocked by / Blocks" in the UI; `get_task` with blockers | ~1.5 h |
-| 3 | Conditional claim (local, and server-confirmed when a server is set), claim modes, instances, release and stale; `mimirbase claim/next/release`; MCP | ~2.5 h |
+| 3 | Conditional claim (local, and server-confirmed when a server is set), claim modes, instances, release and stale; `allmend claim/next/release`; MCP | ~2.5 h |
 | 4 | The decision handoff: Outcome on completion, `[[` in the outcome, resolved links in `get_task`; guide | ~1.5 h |
 | 5 | Overwrite detection in the Changes feed; the agent guide's state-vs-content rule and log convention | ~1 h |
 | 6 | Review mode; triggers (`next --wait`, event stream) — with app sync | later |
@@ -134,7 +134,7 @@ All of the above is the product owner's agreement in conversation, 2026-11-27 (q
   task tree (SPEC R-3.2.32, R-3.2.33). `query_tasks(query, status?, assign?)` takes the "Assigned
   to" choice as an `assign:` term; the op `complete_subtasks` completes every open subtask in one
   change (R-3.10.28). Bridges: `core_query_tasks` `assign`, the web binding's third argument.
-- **MCP and CLI:** `query_tasks` hits name the tree and assignees; `mimirbase ls` shows
+- **MCP and CLI:** `query_tasks` hits name the tree and assignees; `allmend ls` shows
   `assign:` terms, `subtasks 1/3` and `in: <parent>` (R-3.3.57, R-3.3.77). No CLI `ls --tree`
   (follow-up if wanted).
 - **App:** every task list nests subtasks under their parents (indent, guide line, smaller text,
@@ -166,7 +166,7 @@ All of the above is the product owner's agreement in conversation, 2026-11-27 (q
   (`assign:agent:claude -status:blocked`) now read `-is:blocked`.
 - **MCP and CLI:** `update_task` `add_blocked_by` / `remove_blocked_by`; `get_task` `blocked`,
   `blocked_by` (id, state open/done/cancelled/missing, title, place) and `blocks`; hits carry
-  `blocked` and `blocked_by`; `mimirbase edit --blocked-by / --unblock`, `show` lists "blocked by"
+  `blocked` and `blocked_by`; `allmend edit --blocked-by / --unblock`, `show` lists "blocked by"
   and "blocks", `ls` marks `is:blocked` (R-3.3.45, R-3.3.57, R-3.3.78).
 - **App:** the row's "Blocked by …" chip beside the status chip; the detail panel's "Blocked by"
   (states, links, remove, missing ones), "Add blocker…" (a task search, combobox) and "Blocks"
@@ -190,8 +190,8 @@ All of the above is the product owner's agreement in conversation, 2026-11-27 (q
   apply results `held_before`; ops `claim_task`, `release_claim` (R-3.10.30).
 - **Sync:** `SyncClient::confirmed`: pull, claim, push that file at once; a server refusal puts the
   claim back, pulls and decides again; offline it is refused (R-3.4.30).
-- **MCP and CLI:** `claim_task`, `release_task`; `mimirbase claim`, `release`, `next --for
-  [--claim]`, `--instance`, `mimirbase mcp --instance`; exit 7 for a refusal (R-3.3.53,
+- **MCP and CLI:** `claim_task`, `release_task`; `allmend claim`, `release`, `next --for
+  [--claim]`, `--instance`, `allmend mcp --instance`; exit 7 for a refusal (R-3.3.53,
   R-3.3.79); remote MCP sessions are instances, and the server reads no mode from the file
   (R-3.13.8; a mode on the agent token is a follow-up).
 - **App:** the "Taken by" and "Stale" chips, "Take this" and "Release claim", the "moved
@@ -219,7 +219,7 @@ All of the above is the product owner's agreement in conversation, 2026-11-27 (q
   resolving blocker's Outcome, ticked options and linked notes, a note's text up to 4 KiB).
   Backlinks already named the task whose Outcome links a note (a test pins it).
 - **MCP and CLI (step 4):** `complete_task` `outcome`; `get_task` gives each blocker's
-  `outcome`, `ticked`, `notes`, and the task's own `outcome`; `mimirbase done --outcome`,
+  `outcome`, `ticked`, `notes`, and the task's own `outcome`; `allmend done --outcome`,
   `show` prints the answer under each `blocked by:` (R-3.3.80).
 - **App (step 4):** the "What was decided?" dialog on completing a task an open task waits on
   (row, `x`, query blocks, the editor's checkbox): pre-filled with the ticked options or the

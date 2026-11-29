@@ -26,7 +26,7 @@ etc." Then: "Ok, in that case, done and archived should be possible to get in an
   move would change paths, links and generated keys.
 - **Actions:** "Mark project done" and "Archive project" (and "Reopen" / "Unarchive") in a project's
   menus: the sidebar, the project page, its folder's menu in the notes tree; CLI
-  `mimirbase project status <project> active|paused|done|archived` *(convention)*. One minimal write
+  `allmend project status <project> active|paused|done|archived` *(convention)*. One minimal write
   of the `status:` line, undoable.
 - **Always confirmed:** marking a project done or archived asks first ("Archive “Plan a birthday”?").
   When it has open tasks the same dialog says "3 open tasks will be hidden" and offers "Complete them"
@@ -53,7 +53,7 @@ with statuses (recommended).
 
 Built 2026-11-28 in the statuses + priority round: SPEC R-3.1.67 (the status, `set_project_status`,
 "Complete them"), R-3.2.31 (open tasks leave every list unless the query names the project),
-R-3.3.58 (`mimirbase project status`), R-3.6.60 (the filter, the notes tree, pickers, labels),
+R-3.3.58 (`allmend project status`), R-3.6.60 (the filter, the notes tree, pickers, labels),
 R-3.6.61 (menus and confirmations), R-3.10.24 (the shapes). Sub-projects inside a done or archived
 project count as closed with it, and "Archive project" is offered on a done project too
 (both assumed 2026-11-28, not confirmed).

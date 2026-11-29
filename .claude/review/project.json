@@ -1,6 +1,6 @@
 {
   "_comment": "This project's settings for the review-loop workflow; the workflow itself is generic. Every field is optional: a missing one uses the workflow's generic default. A worked example is in /discipline:stack (reference/examples/go-react-postgres.md).",
-  "name": "Mimirbase",
+  "name": "Allmend",
   "docs": "CLAUDE.md and docs/SPEC.md",
   "gate": "make check",
   "fixGate": "`make lint`, `make dup` (the gate fails on any copied block, tests included) and `make discipline-check`",

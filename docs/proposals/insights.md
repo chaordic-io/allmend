@@ -29,7 +29,7 @@ prepare for large vaults." (product owner, 2026-11-28)
   once, and no layout runs on the UI thread (§3.1).
 - **The core computes, the app draws** (one implementation): numbers come from the index and
   history, incrementally maintained, never from re-reading files. The same numbers through MCP
-  (`vault_stats`, `get_graph`) and the CLI (`mimirbase stats`, `mimirbase graph --json`).
+  (`vault_stats`, `get_graph`) and the CLI (`allmend stats`, `allmend graph --json`).
 - **Embeddable:** a ```` ```stats ```` block in a note, like `query` blocks (a project's `index.md` can
   show its burn-down).
 - **Everything is derived:** nothing new is stored in the files; it can all be rebuilt from them and
@@ -72,7 +72,7 @@ No non-goal is touched (no Obsidian compatibility is implied: the graph reads ou
   1 s and settles in the background.
 - **Incremental, never a full walk:** link counts, orphan and hub lists, and per-day task counters
   are kept by the index as files change (the index already re-parses only changed notes); history
-  aggregates (done per week, per actor) are kept as rolling daily buckets in `.mimirbase/local/`,
+  aggregates (done per week, per actor) are kept as rolling daily buckets in `.allmend/local/`,
   rebuildable from history *(convention)*.
 - **Bounded answers:** every list is paged (`limit`, cursor); the graph API returns a neighbourhood
   (`depth` 1–3, at most N nodes, the most linked first) or a filtered subgraph, never the whole vault
@@ -112,7 +112,7 @@ In a shared vault every member sees these for the vault (no finer permissions, a
 ### 3.6 Surfaces
 
 An Insights page (sidebar); the local graph panel; ```` ```stats ```` blocks; MCP `vault_stats` and
-`get_graph`; CLI `mimirbase stats`, `mimirbase graph --json`. Charts drawn with one small charting
+`get_graph`; CLI `allmend stats`, `allmend graph --json`. Charts drawn with one small charting
 dependency or our own SVG for the few chart types *(§Q5)*.
 
 ## 4. Options considered

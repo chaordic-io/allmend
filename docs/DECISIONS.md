@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-11-29 | [Wayland gets allmend add --gui and the CLI token leaves the vault folder before the first release](decisions/2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va.md) | product | together (product owner (delegated)) | ux, security |  |
 | 2026-11-29 | [The task query takes a limit, used by the blocker search](decisions/2026-11-29-the-task-query-takes-a-limit-used-by-the-blocker-search.md) | technical | agent | ux, queries |  |
 | 2026-11-29 | [The sidebar lists active projects; the Notes menu shows closed ones; the Projects page sets status](decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md) | product | people (product owner) | ux |  |
 | 2026-11-29 | [The product is renamed to Allmend](decisions/2026-11-29-the-product-is-renamed-to-allmend.md) | product | people (product owner) | brand |  |

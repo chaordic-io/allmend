@@ -1,4 +1,4 @@
-//! End-to-end tests of the `mimirbase` binary in temporary folders. Each test names the
+//! End-to-end tests of the `allmend` binary in temporary folders. Each test names the
 //! `docs/SPEC.md` 3.3 rules it pins.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
@@ -8,7 +8,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-const BIN: &str = env!("CARGO_BIN_EXE_mimirbase");
+const BIN: &str = env!("CARGO_BIN_EXE_allmend");
 
 struct Run {
     code: i32,
@@ -34,7 +34,7 @@ fn run_in_zone(cwd: &Path, args: &[&str], zone: &str) -> Run {
 fn run_with(cwd: &Path, args: &[&str], zone: &str, lang: &str) -> Run {
     let o = Command::new(BIN)
         .current_dir(cwd)
-        .env("MIMIRBASE_LOG", "error")
+        .env("ALLMEND_LOG", "error")
         .env("TZ", zone)
         .env_remove("LC_ALL")
         .env_remove("LC_MESSAGES")
@@ -107,7 +107,7 @@ fn r_3_1_65_init_writes_the_english_statuses() {
     // 2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr).
     let tmp = init();
     assert!(
-        read(tmp.path(), ".mimirbase/config.toml")
+        read(tmp.path(), ".allmend/config.toml")
             .contains("statuses = [\"In progress\", \"Blocked\", \"Waiting\"]\n")
     );
 }
@@ -118,7 +118,7 @@ fn r_3_3_56_init_creates_a_vault_once() {
     let tmp = init();
     let dir = tmp.path();
     for f in [
-        ".mimirbase/config.toml",
+        ".allmend/config.toml",
         "AGENTS.md",
         "Inbox.md",
         "views/Today.md",
@@ -128,7 +128,7 @@ fn r_3_3_56_init_creates_a_vault_once() {
     ] {
         assert!(dir.join(f).is_file(), "{f}");
     }
-    assert!(read(dir, ".mimirbase/config.toml").contains("name = \"Test\""));
+    assert!(read(dir, ".allmend/config.toml").contains("name = \"Test\""));
     let again = vault(dir, &["init"]);
     assert_eq!(again.code, 1);
     assert!(again.err.contains("already a vault"));
@@ -173,7 +173,7 @@ fn r_3_3_53_exit_codes_and_r_3_3_54_finding_the_vault() {
     assert_eq!(vault(dir, &["show", "t-zzzz"]).code, 1);
     assert_eq!(vault(dir, &["edit", "t-zzzz"]).code, 2);
     assert_eq!(vault(dir, &["ls", "due:<<"]).code, 1);
-    std::fs::write(dir.join(".mimirbase/config.toml"), "name = [").unwrap();
+    std::fs::write(dir.join(".allmend/config.toml"), "name = [").unwrap();
     assert_eq!(vault(dir, &["ls"]).code, 3);
 }
 
@@ -513,7 +513,7 @@ fn r_3_3_58_project_new_refuses_folders_that_hold_no_projects() {
     // 2026-11-28, not confirmed); exit code 1 and nothing written.
     let tmp = init();
     let dir = tmp.path();
-    for folder in ["views", "views/x", "attachments", ".mimirbase"] {
+    for folder in ["views", "views/x", "attachments", ".allmend"] {
         let r = vault(dir, &["project", "new", "X", "--in", folder]);
         assert_eq!(r.code, 1, "{folder}: {}", r.err);
         assert!(!dir.join(folder).join("X").exists(), "{folder}");
@@ -772,7 +772,7 @@ fn r_3_3_67_logs_go_to_stderr_only() {
     ok(dir, &["add", "Logged"]);
     let o = Command::new(BIN)
         .current_dir(dir)
-        .env("MIMIRBASE_LOG", "trace")
+        .env("ALLMEND_LOG", "trace")
         .args(["--json", "ls"])
         .output()
         .unwrap();
@@ -783,23 +783,23 @@ fn r_3_3_67_logs_go_to_stderr_only() {
 
 // R-3.3.12, E9: a history compaction that fails while a command opens the vault never stops
 // the command, and is one warning on stderr, no error: for a local command and for one that
-// opens the vault to sync (`mimirbase sync`, which then fails on the unreachable server). A
+// opens the vault to sync (`allmend sync`, which then fails on the unreachable server). A
 // compaction marker that is a directory stands in for storage that fails.
 #[test]
 fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
     let tmp = init();
     let dir = tmp.path();
-    let marker = dir.join(".mimirbase/local/history/compacted");
+    let marker = dir.join(".allmend/local/history/compacted");
     let _ = std::fs::remove_file(&marker);
     std::fs::create_dir_all(&marker).unwrap();
     let server = "http://127.0.0.1:9";
     std::fs::write(
-        dir.join(".mimirbase/local/remote.json"),
+        dir.join(".allmend/local/remote.json"),
         serde_json::json!({ "server": server, "vault_id": "v" }).to_string(),
     )
     .unwrap();
     std::fs::write(
-        dir.join(".mimirbase/local/credentials"),
+        dir.join(".allmend/local/credentials"),
         serde_json::json!({ server: { "token": "t", "device_id": "d", "device_name": "n" } })
             .to_string(),
     )
@@ -807,8 +807,8 @@ fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
     for (args, code) in [(&["ls"][..], 0), (&["sync"][..], 6)] {
         let o = Command::new(BIN)
             .current_dir(dir)
-            .env("MIMIRBASE_LOG", "warn")
-            .env("MIMIRBASE_KEYRING", "off")
+            .env("ALLMEND_LOG", "warn")
+            .env("ALLMEND_KEYRING", "off")
             .env("XDG_CONFIG_HOME", dir)
             .args(args)
             .output()
@@ -820,11 +820,11 @@ fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
             "history compaction failed, history was left as it was: ",
         );
     }
-    // `mimirbase watch` without a remote opens the vault itself: it warns before it watches.
-    std::fs::remove_file(dir.join(".mimirbase/local/remote.json")).unwrap();
+    // `allmend watch` without a remote opens the vault itself: it warns before it watches.
+    std::fs::remove_file(dir.join(".allmend/local/remote.json")).unwrap();
     let mut watch = Command::new(BIN)
         .current_dir(dir)
-        .env("MIMIRBASE_LOG", "warn")
+        .env("ALLMEND_LOG", "warn")
         .arg("watch")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -848,14 +848,14 @@ fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
 #[test]
 fn r_3_3_12_history_compact() {
     // R-3.3.12, R-3.3.60, docs/decisions/2026-11-27-history-compaction-runs-at-vault-open-at-most-once-a-day.md:
-    // `mimirbase history compact` applies the retention rules now, keeping lines it cannot read.
+    // `allmend history compact` applies the retention rules now, keeping lines it cannot read.
     let tmp = init();
     let dir = tmp.path();
-    let log = dir.join(".mimirbase/local/history/log.jsonl");
+    let log = dir.join(".allmend/local/history/log.jsonl");
     let now = jiff::Timestamp::now();
     // Opening looked a moment ago, so only the command compacts.
     std::fs::write(
-        dir.join(".mimirbase/local/history/compacted"),
+        dir.join(".allmend/local/history/compacted"),
         now.to_string(),
     )
     .unwrap();
@@ -900,7 +900,7 @@ fn r_3_3_60_history_compact_reports_what_the_daily_compaction_would_have_done() 
     // reported "N change(s) to N, 0 stored version(s) removed".
     let tmp = init();
     let dir = tmp.path();
-    let history = dir.join(".mimirbase/local/history");
+    let history = dir.join(".allmend/local/history");
     let _ = std::fs::remove_file(history.join("compacted"));
     let old = (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(40 * 24)).to_string();
     let sha = |s: &str| vault_core::vault::ContentHash::of(s.as_bytes()).to_string();
@@ -1064,7 +1064,7 @@ fn r_3_3_73_help_agents_prints_the_full_guide_without_a_vault() {
     // As `project new --help` shows them: the full usage line and the global options.
     assert!(
         new.out
-            .contains("Usage: mimirbase project new [OPTIONS] <TITLE>"),
+            .contains("Usage: allmend project new [OPTIONS] <TITLE>"),
         "{}",
         new.out
     );
@@ -1077,7 +1077,7 @@ fn r_3_3_73_help_agents_prints_the_full_guide_without_a_vault() {
     );
     let bad = run_in(outside.path(), &["help", "frobnicate"]);
     assert_eq!(bad.code, 2);
-    assert!(bad.err.contains("mimirbase help agents"), "{}", bad.err);
+    assert!(bad.err.contains("allmend help agents"), "{}", bad.err);
 }
 
 #[test]
@@ -1141,7 +1141,7 @@ fn r_3_3_76_search_is_ranked_and_the_index_has_status_and_rebuild() {
     let status = json(dir, &["index", "status"]);
     assert_eq!(status["storage"], "disk");
     assert!(status["notes"].as_u64().unwrap() >= 3);
-    assert!(dir.join(".mimirbase/local/search").is_dir());
+    assert!(dir.join(".allmend/local/search").is_dir());
     let text = ok(dir, &["index", "rebuild"]);
     assert!(
         text.contains(" notes, 1 tasks, ") && text.contains("disk"),
@@ -1288,7 +1288,7 @@ fn r_3_3_78_edit_refuses_a_blocker_id_more_than_one_task_has() {
     assert!(
         r.err
             .starts_with("error: `t-2b2b` is the id of more than one task")
-            && r.err.contains("mimirbase lint --fix"),
+            && r.err.contains("allmend lint --fix"),
         "{}",
         r.err
     );

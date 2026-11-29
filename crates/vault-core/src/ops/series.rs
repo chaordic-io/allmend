@@ -162,7 +162,7 @@ fn is_done_recurring(t: &Task) -> bool {
 
 /// Whether task `t` misses its next instance (R-3.1.51): done, with a valid `@every`, an `@id`
 /// that is valid or absent, and no task pointing at it with `@prev`. The one selection rule
-/// behind both the indexer's generation and `mimirbase lint --fix`.
+/// behind both the indexer's generation and `allmend lint --fix`.
 pub(crate) fn needs_next_instance(t: &Task, pointed: &HashSet<&str>) -> bool {
     let invalid_id = t.token(KnownKey::Id.as_str()).is_some() && t.id().is_none();
     is_done_recurring(t) && !invalid_id && !t.id().is_some_and(|id| pointed.contains(id.as_str()))

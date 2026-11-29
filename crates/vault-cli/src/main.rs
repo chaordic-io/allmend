@@ -1,7 +1,7 @@
-//! The `mimirbase` command-line tool (`docs/spec/03-agents-mcp-cli.md` "CLI", `docs/SPEC.md` 3.3.3).
+//! The `allmend` command-line tool (`docs/spec/03-agents-mcp-cli.md` "CLI", `docs/SPEC.md` 3.3.3).
 //!
 //! Every command works on one vault: `--vault <path>`, or the nearest folder at or above the
-//! current one that has a `.mimirbase/` folder. Reads print text, or JSON with `--json`. Writes go
+//! current one that has a `.allmend/` folder. Reads print text, or JSON with `--json`. Writes go
 //! through the same tools the MCP server offers ([`vault_mcp::VaultService`]), attributed to the
 //! actor `cli`.
 //!
@@ -39,10 +39,10 @@ where
 
 fn main() -> ExitCode {
     let args = cli::Args::parse();
-    let filter = tracing_subscriber::EnvFilter::try_from_env("MIMIRBASE_LOG")
+    let filter = tracing_subscriber::EnvFilter::try_from_env("ALLMEND_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     tracing_subscriber::util::SubscriberInitExt::init(subscriber(filter, std::io::stderr));
-    // Not `lock()`: `mimirbase mcp` writes stdout from the MCP transport, which takes the same lock.
+    // Not `lock()`: `allmend mcp` writes stdout from the MCP transport, which takes the same lock.
     let mut out = std::io::stdout();
     let code = match commands::run(args, &mut out) {
         Ok(code) => code,

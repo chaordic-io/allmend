@@ -62,7 +62,7 @@ fn r_3_3_3_init_creates_the_layout() {
     assert_eq!(
         files,
         [
-            ".mimirbase/config.toml",
+            ".allmend/config.toml",
             "AGENTS.md",
             "Inbox.md",
             "views/By project.md",
@@ -209,11 +209,11 @@ fn r_3_3_3_default_views_are_valid_queries() {
     }
     for needle in [
         "@id",
-        "mimirbase lint",
+        "allmend lint",
         "Inbox.md",
         "@every",
         "@prev",
-        ".mimirbase/local",
+        ".allmend/local",
         // R-3.1.59 (proposal attachments step 6).
         "![[attachments/",
     ] {
@@ -318,7 +318,7 @@ fn r_3_3_5_cas_write_create_modify_delete() {
 fn r_3_3_5_write_errors() {
     // R-3.3.5
     let (fs, vault) = new_vault();
-    let local = p(".mimirbase/local/x.md");
+    let local = p(".allmend/local/x.md");
     assert_eq!(
         vault
             .write(&local, None, &text("x"), &Actor::Cli)
@@ -484,14 +484,9 @@ fn r_3_3_5_rename() {
     );
     assert_eq!(
         vault
-            .rename(
-                &p(".mimirbase/local/a"),
-                &p("b.md"),
-                &inbox.hash,
-                &Actor::Cli
-            )
+            .rename(&p(".allmend/local/a"), &p("b.md"), &inbox.hash, &Actor::Cli)
             .unwrap_err(),
-        VaultError::LocalPath(p(".mimirbase/local/a"))
+        VaultError::LocalPath(p(".allmend/local/a"))
     );
 }
 
@@ -944,7 +939,7 @@ fn r_3_3_13_record_external_and_reconcile() {
     );
     assert_eq!(
         vault
-            .record_external(&p(".mimirbase/local/x"), &watcher_actor)
+            .record_external(&p(".allmend/local/x"), &watcher_actor)
             .unwrap(),
         None
     );
@@ -954,12 +949,12 @@ fn r_3_3_13_record_external_and_reconcile() {
 #[test]
 fn r_3_3_13_a_path_that_is_a_folder_now_records_no_file() {
     // R-3.3.13, R-3.10.1: a watcher reports a path as gone and a folder of that name appears
-    // before it is checked (`.mimirbase`, when history's appends recreate it after the vault folder
+    // before it is checked (`.allmend`, when history's appends recreate it after the vault folder
     // was removed): not a failure of the check. A file history knew there is recorded removed.
     let (fs, vault) = new_vault();
     assert_eq!(
         vault
-            .record_external(&p(".mimirbase"), &Actor::External)
+            .record_external(&p(".allmend"), &Actor::External)
             .unwrap(),
         None
     );
@@ -979,20 +974,20 @@ fn r_3_3_13_a_path_that_is_a_folder_now_records_no_file() {
 fn r_3_3_13_watch_ignore_rules() {
     // R-3.3.13
     for ignored in [
-        ".mimirbase/local/history/log.jsonl",
+        ".allmend/local/history/log.jsonl",
         ".git/HEAD",
         ".DS_Store",
         "notes/.a.md.swp",
         "notes/a.md~",
-        "notes/.mimirbase-tmp-1-2",
-        ".mimirbase/.hidden",
+        "notes/.allmend-tmp-1-2",
+        ".allmend/.hidden",
         "a/.obsidian/x.json",
     ] {
         assert!(is_watch_ignored(ignored), "{ignored}");
     }
     for watched in [
-        ".mimirbase/config.toml",
-        ".mimirbase/templates/t.md",
+        ".allmend/config.toml",
+        ".allmend/templates/t.md",
         "Inbox.md",
         "a/b.md",
         "a.b/c.md",
@@ -1164,7 +1159,7 @@ fn r_3_3_12_a_failed_compaction_at_open_is_kept_for_the_caller() {
 
 #[test]
 fn r_3_3_60_opening_without_compaction_leaves_history_as_it_is() {
-    // R-3.3.60: `mimirbase history compact` opens without the daily compaction, so it reports what
+    // R-3.3.60: `allmend history compact` opens without the daily compaction, so it reports what
     // it compacted itself.
     let (fs, vault) = new_vault();
     let note = p("notes/a.md");
@@ -1290,11 +1285,11 @@ fn r_3_10_16_a_folder_case_rename_with_a_stale_hash_is_a_conflict_and_moves_noth
 
 #[test]
 fn r_3_10_16_a_folder_case_rename_never_touches_local_paths() {
-    // R-3.3.1: `.mimirbase/local/` is not written through the vault's paths, either side of
+    // R-3.3.1: `.allmend/local/` is not written through the vault's paths, either side of
     // a move.
     let (fs, vault, moves) = folder_case_vault();
     let changes = vault.history().records().unwrap().len();
-    let local = p(".mimirbase/local/x.md");
+    let local = p(".allmend/local/x.md");
     for bad in [
         (local.clone(), p("work/x.md"), h("x")),
         (p("Work/x.md"), local.clone(), h("x")),
@@ -1361,7 +1356,7 @@ fn overwrite_agents_md(vault: &Vault, content: &NewContent) {
 /// `AGENTS.md` with an older version's managed block between the user's own text.
 fn older_agents_md() -> String {
     format!(
-        "Read this first.\n\n{GUIDE_START}\n<!-- mimirbase:guide-version 0 -->\n# Old guide\n{GUIDE_END}\n\n## Ours\n\nAsk Sam.\n"
+        "Read this first.\n\n{GUIDE_START}\n<!-- allmend:guide-version 0 -->\n# Old guide\n{GUIDE_END}\n\n## Ours\n\nAsk Sam.\n"
     )
 }
 
@@ -1467,7 +1462,7 @@ fn r_3_3_72_open_leaves_an_agents_md_without_markers_or_with_a_newer_block() {
     // and a missing file are left alone.
     for content in [
         "# Our own rules\n".to_owned(),
-        format!("{GUIDE_START}\n<!-- mimirbase:guide-version 999 -->\n# Newer\n{GUIDE_END}\n"),
+        format!("{GUIDE_START}\n<!-- allmend:guide-version 999 -->\n# Newer\n{GUIDE_END}\n"),
     ] {
         let (fs, vault) = new_vault();
         overwrite_agents_md(&vault, &text(&content));

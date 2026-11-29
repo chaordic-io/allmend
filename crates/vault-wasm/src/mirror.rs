@@ -58,7 +58,7 @@ pub enum Pending {
 
 impl Pending {
     /// The file whose stored content the change replaces, if it must be checked first:
-    /// notes are checked, files under `.mimirbase/local/` (history, caches) are not (R-3.12.2).
+    /// notes are checked, files under `.allmend/local/` (history, caches) are not (R-3.12.2).
     #[must_use]
     pub fn checked_path(&self) -> Option<&VaultPath> {
         let path = match self {
@@ -91,7 +91,7 @@ pub struct MirrorFs {
 }
 
 impl MirrorFs {
-    /// A mirror of the files read from the browser storage at open (every file, `.mimirbase/local/`
+    /// A mirror of the files read from the browser storage at open (every file, `.allmend/local/`
     /// included) and its empty folders. Nothing is journaled.
     ///
     /// # Errors
@@ -123,7 +123,7 @@ impl MirrorFs {
         empty_folders: impl IntoIterator<Item = VaultPath>,
     ) -> Result<bool, FsError> {
         // The storage's own folders are left out as the mirror leaves them out, or each refresh
-        // would find them new (`.mimirbase/local/` in any letter case, temporary names).
+        // would find them new (`.allmend/local/` in any letter case, temporary names).
         let stored: std::collections::BTreeSet<VaultPath> = empty_folders
             .into_iter()
             .filter(|f| !vault_core::vault::is_unlisted(f.as_str()))
@@ -299,7 +299,7 @@ impl Fs for MirrorFs {
     fn append(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
         self.note_base(path)?;
         self.mem.append(path, data)?;
-        // Appends stay appends only under `.mimirbase/local/` (history's log, which several tabs
+        // Appends stay appends only under `.allmend/local/` (history's log, which several tabs
         // append to). A note's append is journaled as a write of its whole new content, so the
         // flush checks it like any other note write (R-3.12.2).
         if is_local(path.as_str()) {

@@ -294,6 +294,14 @@ pub fn capture_date_order(locale: &str) -> Result<JsValue, JsValue> {
     to_js(&vault_core::session::capture_date_order(locale).map_err(|e| err(&e))?)
 }
 
+/// `vaultDir`: a vault's own folder (`vault_core::vault::VAULT_DIR`), which the storage adapters'
+/// `VAULT_DIR` must equal (their test checks it). Needs no vault.
+#[wasm_bindgen(js_name = vaultDir)]
+#[must_use]
+pub fn vault_dir() -> String {
+    vault_core::vault::VAULT_DIR.to_owned()
+}
+
 /// Opens the vault kept in `storage` (a `VaultStorage`), loading every file into memory.
 /// `options.init = { name, timezone, statuses? }` creates a vault when the storage holds none.
 /// `id` is how the app names the vault. Resolves to a `WebVault`.

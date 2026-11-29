@@ -1,4 +1,4 @@
-//! End to end (E5): the `mimirbase` binary's server commands against a real `mimirbased` (built from
+//! End to end (E5): the `allmend` binary's server commands against a real `allmend-server` (built from
 //! this workspace, SQLite accounts) on a real S3 store (`SeaweedFS`), through
 //! `test-support`. Docker or Podman is required; this test never skips.
 
@@ -12,20 +12,20 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use test_support::{Method, Mimirbased, Seaweed, api};
+use test_support::{Method, Seaweed, Server, api};
 
-const BIN: &str = env!("CARGO_BIN_EXE_mimirbase");
+const BIN: &str = env!("CARGO_BIN_EXE_allmend");
 const EMAIL: &str = "owner@example.com";
 const PASSWORD: &str = "correct horse battery";
 
-/// Runs `mimirbase` with the keychain off and the user's config folder in `home`.
+/// Runs `allmend` with the keychain off and the user's config folder in `home`.
 fn vault(home: &Path, args: &[&str]) -> Output {
     Command::new(BIN)
         .args(args)
-        .env("MIMIRBASE_KEYRING", "off")
+        .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home)
-        .env("MIMIRBASE_PASSWORD", PASSWORD)
-        .env("MIMIRBASE_LOG", "error")
+        .env("ALLMEND_PASSWORD", PASSWORD)
+        .env("ALLMEND_LOG", "error")
         .output()
         .unwrap()
 }
@@ -44,7 +44,7 @@ fn ok(home: &Path, args: &[&str]) -> String {
     String::from_utf8(o.stdout).unwrap()
 }
 
-/// Starts `mimirbase watch` and waits until it says it is watching; returns the child, its printed
+/// Starts `allmend watch` and waits until it says it is watching; returns the child, its printed
 /// lines and the lines read so far.
 fn start_watch(
     home: &Path,
@@ -52,9 +52,9 @@ fn start_watch(
 ) -> (std::process::Child, mpsc::Receiver<String>, Vec<String>) {
     let mut watch = Command::new(BIN)
         .args(args)
-        .env("MIMIRBASE_KEYRING", "off")
+        .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home)
-        .env("MIMIRBASE_LOG", "error")
+        .env("ALLMEND_LOG", "error")
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -114,10 +114,10 @@ fn code(home: &Path, args: &[&str]) -> i32 {
 
 #[test]
 #[allow(clippy::too_many_lines)] // one scenario against one server, step by step
-fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
+fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
     // R-3.3.61 R-3.3.62 R-3.3.63 R-3.3.64 R-3.3.65 R-3.3.66 R-3.3.53
     let store = Seaweed::start(false);
-    let server = Mimirbased::start(&store, &format!("cli-{}", std::process::id()));
+    let server = Server::start(&store, &format!("cli-{}", std::process::id()));
     let url = server.url.clone();
     let (admin_token, vault_id) = test_support::owner_with_vault(&url, EMAIL, PASSWORD, "Shared");
 
@@ -136,9 +136,9 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
     );
     let wrong = Command::new(BIN)
         .args(["--vault", &a, "login", &url, "--email", EMAIL])
-        .env("MIMIRBASE_KEYRING", "off")
+        .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home_dir)
-        .env("MIMIRBASE_PASSWORD", "wrong")
+        .env("ALLMEND_PASSWORD", "wrong")
         .output()
         .unwrap();
     assert_eq!(wrong.status.code(), Some(1));
@@ -173,7 +173,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
     );
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("warning: no OS keychain"));
-    let creds = laptop.path().join(".mimirbase/local/credentials");
+    let creds = laptop.path().join(".allmend/local/credentials");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -206,7 +206,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
         home_dir,
         &["login", &url, "--email", EMAIL, "--device-name", "desk"],
     );
-    assert!(home_dir.join("mimirbase/credentials").is_file());
+    assert!(home_dir.join("allmend/credentials").is_file());
     let desk = tempfile::tempdir().unwrap();
     let b = desk.path().join("shared");
     let bs = b.to_str().unwrap().to_owned();
@@ -221,10 +221,10 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
             .contains("Hello from the laptop")
     );
     assert_eq!(
-        fs::read(b.join(".mimirbase/config.toml")).unwrap(),
-        fs::read(laptop.path().join(".mimirbase/config.toml")).unwrap()
+        fs::read(b.join(".allmend/config.toml")).unwrap(),
+        fs::read(laptop.path().join(".allmend/config.toml")).unwrap()
     );
-    assert!(b.join(".mimirbase/local/credentials").is_file());
+    assert!(b.join(".allmend/local/credentials").is_file());
     assert_eq!(code(home_dir, &["clone", &remote, &bs]), 1);
     assert_eq!(
         code(
@@ -240,7 +240,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
 
     // A clone whose first sync fails is left set up, and says how to finish it (R-3.3.63): here
     // the stored device id is broken, which only the sync notices.
-    let user_file = home_dir.join("mimirbase/credentials");
+    let user_file = home_dir.join("allmend/credentials");
     let good = fs::read_to_string(&user_file).unwrap();
     let mut broken: Value = serde_json::from_str(&good).unwrap();
     broken[&url]["device_id"] = json!("");
@@ -251,14 +251,14 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
     let stderr = String::from_utf8_lossy(&o.stderr);
     assert!(
         stderr.contains(&format!(
-            "the vault is set up; run `mimirbase sync` in {} to finish",
+            "the vault is set up; run `allmend sync` in {} to finish",
             half.display()
         )),
         "{stderr}"
     );
-    assert!(half.join(".mimirbase/local/remote.json").is_file());
+    assert!(half.join(".allmend/local/remote.json").is_file());
     fs::write(&user_file, &good).unwrap();
-    fs::write(half.join(".mimirbase/local/credentials"), &good).unwrap();
+    fs::write(half.join(".allmend/local/credentials"), &good).unwrap();
     let out = ok(home_dir, &["--vault", half.to_str().unwrap(), "sync"]);
     assert!(out.starts_with("Synced at rev "), "{out}");
     assert!(
@@ -395,7 +395,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
     .unwrap();
     assert_eq!(v["pushed"], 1, "{v}");
     assert!(
-        fs::read_to_string(fresh.join(".mimirbase/config.toml"))
+        fs::read_to_string(fresh.join(".allmend/config.toml"))
             .unwrap()
             .contains(&format!("name = \"{empty_id}\""))
     );
@@ -422,9 +422,9 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
     // Login: the password from stdin; no email is a usage error.
     let mut child = Command::new(BIN)
         .args(["login", &url, "--email", EMAIL])
-        .env("MIMIRBASE_KEYRING", "off")
+        .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home_dir)
-        .env_remove("MIMIRBASE_PASSWORD")
+        .env_remove("ALLMEND_PASSWORD")
         .env_remove("HOSTNAME")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -438,7 +438,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
     #[cfg(target_os = "linux")]
     {
         let stored: Value = serde_json::from_str(
-            &fs::read_to_string(home_dir.join("mimirbase/credentials")).unwrap(),
+            &fs::read_to_string(home_dir.join("allmend/credentials")).unwrap(),
         )
         .unwrap();
         let host = fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
@@ -451,7 +451,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
         let o = Command::new(BIN)
             .args(["--vault", &bs, "login", &url, "--email", EMAIL])
             .env("XDG_CONFIG_HOME", home_dir)
-            .env("MIMIRBASE_PASSWORD", PASSWORD)
+            .env("ALLMEND_PASSWORD", PASSWORD)
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
             .output()
             .unwrap();
@@ -483,7 +483,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
     assert!(revoked.status().is_success(), "{}", revoked.status());
     let refused = vault(home_dir, &["--vault", &a, "sync"]);
     assert_eq!(refused.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("mimirbase login"));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("allmend login"));
 
     server.assert_no_error_lines();
 
@@ -526,7 +526,7 @@ fn r_3_3_65_watch_without_a_remote_only_watches() {
         1
     );
     // A remote file that cannot be read.
-    fs::write(dir.path().join(".mimirbase/local/remote.json"), "not json").unwrap();
+    fs::write(dir.path().join(".allmend/local/remote.json"), "not json").unwrap();
     assert_eq!(code(home.path(), &["--vault", &d, "sync"]), 3);
     // `watch` does not quietly stop syncing over it either.
     assert_eq!(code(home.path(), &["--vault", &d, "watch"]), 3);

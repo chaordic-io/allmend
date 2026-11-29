@@ -116,7 +116,7 @@ export function renderDiagram(code: string, theme: "light" | "dark"): Promise<Di
     host.className = "diagram-measure";
     host.setAttribute("aria-hidden", "true");
     document.body.append(host);
-    const id = `mimirbase-diagram-${String(nextId)}`;
+    const id = `allmend-diagram-${String(nextId)}`;
     // Mermaid draws into, and serialises, the div `d<id>` it makes in the host.
     const styles = captureStyles(host, `d${id}`);
     try {

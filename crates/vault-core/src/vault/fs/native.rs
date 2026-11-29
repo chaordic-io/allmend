@@ -81,13 +81,13 @@ impl NativeFs {
     }
 
     /// Removes the folders that held `path` and are empty now, innermost first, up to the vault
-    /// root, outside `.mimirbase/`. A folder the vault empties is removed (R-3.3.1, R-3.3.5): on
+    /// root, outside `.allmend/`. A folder the vault empties is removed (R-3.3.1, R-3.3.5): on
     /// storage that folds case one left behind would keep its spelling for the next file
     /// created in any spelling of it (R-3.10.16). A folder made empty on purpose
     /// ([`Fs::create_folder`]) is never touched here: only a removal or rename out of it prunes.
     /// Best effort: a folder that is not empty, or cannot be removed, ends it.
     fn prune_empty(&self, path: &VaultPath) {
-        if path.as_str().starts_with(".mimirbase/") {
+        if path.as_str().starts_with(concat!(vault_dir!(), "/")) {
             return;
         }
         let mut folder = path.parent();
@@ -206,7 +206,7 @@ impl NativeFs {
             };
             let rel = format!("{prefix}{name}");
             if is_local(&rel) {
-                // `.mimirbase/local/` holds the vault's own files.
+                // `.allmend/local/` holds the vault's own files.
                 holds = true;
                 continue;
             }
@@ -425,7 +425,7 @@ pub(crate) fn real_folder<'a>(
 }
 
 impl Fs for NativeFs {
-    /// `<root>/.mimirbase/local/`, unless a part of it is a symbolic link (the index would be
+    /// `<root>/.allmend/local/`, unless a part of it is a symbolic link (the index would be
     /// written where it points) or a file. The search index checks its own folders below it
     /// the same way ([`real_folder`]).
     fn local_dir(&self) -> Option<std::path::PathBuf> {

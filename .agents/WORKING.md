@@ -7,9 +7,10 @@ this project.
 
 ## Git
 
-- The product owner commits, branches and pushes; agents leave work uncommitted, gated and described
-  in the branch's work file, and say when nothing is running so the product owner can commit
-  (chosen 2026-11-25).
+- Commits (product owner, 2026-11-29): the main session commits on main at verified points (a test
+  build whose review loop, gate, both e2e suites, smoke and AppImage passed), as `Wille Faler
+  <wfaler@chaordic.io>` (`git -c user.name=… -c user.email=… commit`), message without any attribution
+  line; never with a red gate; never pushes or branches. Sub-agents never commit.
 
 ## Lessons learned in this project
 

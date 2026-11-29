@@ -13,7 +13,7 @@ use crate::paths::VaultPath;
 use crate::vault::{ContentHash, FolderCaseRename, NewContent, WriteOutcome};
 
 /// A folder as a request names it: `""` (or `/`) is the vault's root (`None`). A folder under a
-/// hidden one (`.mimirbase/`, any segment starting with `.`) is refused.
+/// hidden one (`.allmend/`, any segment starting with `.`) is refused.
 pub(crate) fn folder_arg(folder: &str) -> Result<Option<VaultPath>, ApiError> {
     let trimmed = folder.trim_matches('/');
     if trimmed.is_empty() {
@@ -144,7 +144,7 @@ impl Session {
     /// and the attachments folder are left out (they have their own places); project folders are
     /// shown like any folder, with their notes (product owner, 2026-11-27: "Project folders
     /// should be first class notes in our new notes navigation tab."). With `root`, only that
-    /// folder and what is under it. Hidden folders and files (`.mimirbase/`, any segment
+    /// folder and what is under it. Hidden folders and files (`.allmend/`, any segment
     /// starting with `.`) are never listed.
     ///
     /// # Errors

@@ -1,4 +1,4 @@
-//! `mimirbase claim`, `release` and `next` (R-3.3.79): the conditional claim through the same
+//! `allmend claim`, `release` and `next` (R-3.3.79): the conditional claim through the same
 //! code as MCP's `claim_task` and `release_task`, confirmed by the vault's sync server when it
 //! has one (R-3.4.30).
 
@@ -95,7 +95,7 @@ fn on_task(given: Option<&Path>, args: &ClaimArgs, step: &TaskStep<'_>) -> Resul
     Ok(step(&mut s, &id, &claimant, &actor, &confirm)?)
 }
 
-/// `mimirbase claim <id>` (R-3.3.79).
+/// `allmend claim <id>` (R-3.3.79).
 ///
 /// # Errors
 /// Exit 7 when refused, 6 when the server cannot confirm it, as R-3.3.53 says.
@@ -113,7 +113,7 @@ pub fn claim(
     Ok(0)
 }
 
-/// `mimirbase release <id>` (R-3.3.79).
+/// `allmend release <id>` (R-3.3.79).
 ///
 /// # Errors
 /// As [`claim`].
@@ -143,7 +143,7 @@ pub fn release(
     Ok(0)
 }
 
-/// `mimirbase next --for <assignee> [--claim]` (R-3.3.79): the next task, `null` (and "Nothing
+/// `allmend next --for <assignee> [--claim]` (R-3.3.79): the next task, `null` (and "Nothing
 /// to do") when there is none; with `--claim`, claimed, trying the next one when another
 /// claimant takes it first.
 ///

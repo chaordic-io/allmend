@@ -1,0 +1,25 @@
+# allmend-server's user-facing text (the OAuth sign-in and consent pages). One file per locale, same keys;
+# `{name}` placeholders are filled in by the server and HTML-escaped. A locale without a file
+# falls back to en-US. Keys are checked by the tests in src/catalogue.rs.
+
+lang = "es-ES"
+sign_in_title = "Inicia sesión para conectar {client}"
+sign_in_intro = "{client} quiere usar tus vaults. Inicia sesión para elegir cuáles y qué puede hacer en ellos."
+redirect_notice = "Cuando decidas, volverás a {host}."
+loopback_warning = "Esta app recibe la respuesta en tu propio ordenador ({host}). Continúa solo si has iniciado esto desde una app de confianza."
+email = "Correo electrónico"
+password = "Contraseña"
+sign_in = "Iniciar sesión"
+sign_in_failed = "El correo o la contraseña no son correctos."
+consent_title = "Conecta {client} a tus vaults"
+consent_intro = "Elige los vaults que {client} puede usar. Puedes retirarle el acceso cuando quieras en «Tokens de agente»."
+vaults = "Vaults"
+no_vaults = "No tienes ningún vault que puedas conectar."
+access = "Acceso"
+read_only = "Solo lectura"
+read_write = "Lectura y escritura"
+allow = "Permitir"
+deny = "Denegar"
+error_title = "Esta solicitud de conexión no se puede usar"
+error_body = "La app que te ha enviado aquí es desconocida, o su dirección de retorno no es una de las que ha registrado. Cierra esta página y vuelve a intentarlo desde la app."
+expired = "Esta página ha caducado. Vuelve a empezar desde la app."

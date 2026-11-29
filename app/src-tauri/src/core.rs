@@ -26,7 +26,8 @@ use vault_core::session::api::{
 };
 use vault_core::session::{ApiError, Session, merge};
 use vault_core::vault::{
-    NativeFs, OsIdGen, SystemClock, VaultConfig, VaultEnv, WatchEvent, WatchOptions, Watcher,
+    NativeFs, OsIdGen, SystemClock, VAULT_DIR, VaultConfig, VaultEnv, WatchEvent, WatchOptions,
+    Watcher,
 };
 
 /// The event every `CoreEvent` goes out as (`app/src/core/tauri.ts` `CORE_EVENT`).
@@ -187,10 +188,10 @@ fn canonical(folder: &Path) -> Result<PathBuf, ApiError> {
         .map_err(|e| ApiError::not_found(format!("{}: {e}", folder.display())))
 }
 
-/// The nearest folder at or above `folder` that has a `.mimirbase/` folder, as the CLI finds its
+/// The nearest folder at or above `folder` that has a `.allmend/` folder, as the CLI finds its
 /// vault (R-3.3.54).
 fn enclosing_vault(folder: &Path) -> Option<&Path> {
-    folder.ancestors().find(|d| d.join(".mimirbase").is_dir())
+    folder.ancestors().find(|d| d.join(VAULT_DIR).is_dir())
 }
 
 /// How many folder levels below a plain folder [`nested_vault`] finds a vault (R-3.6.28):
@@ -200,9 +201,9 @@ pub const NESTED_VAULT_DEPTH: usize = 8;
 /// How many entries (files and folders) [`nested_vault`] reads at most (R-3.6.28).
 pub const NESTED_VAULT_ENTRIES: usize = 20_000;
 
-/// A folder below `folder` that has a `.mimirbase/` folder, looked for breadth first, at most
+/// A folder below `folder` that has a `.allmend/` folder, looked for breadth first, at most
 /// `max_depth` folder levels down and `max_entries` entries read (R-3.6.28). Symbolic links are not
-/// followed, `.mimirbase/` folders are not looked into, and a folder that can't be read is passed
+/// followed, `.allmend/` folders are not looked into, and a folder that can't be read is passed
 /// over. `None` when none was found within the bound.
 fn nested_vault(folder: &Path, max_depth: usize, max_entries: usize) -> Option<PathBuf> {
     let mut queue = std::collections::VecDeque::from([(folder.to_path_buf(), 0usize)]);
@@ -221,7 +222,7 @@ fn nested_vault(folder: &Path, max_depth: usize, max_entries: usize) -> Option<P
                 continue;
             }
             let path = entry.path();
-            if entry.file_name() == ".mimirbase" {
+            if entry.file_name() == VAULT_DIR {
                 if dir != folder {
                     return Some(dir);
                 }
@@ -314,18 +315,18 @@ impl Vaults {
     }
 
     /// Opens the vault `folder` belongs to, indexes it and starts its watcher; opening an open
-    /// vault again returns it. A folder inside a vault (at or below a folder with a `.mimirbase/`)
+    /// vault again returns it. A folder inside a vault (at or below a folder with a `.allmend/`)
     /// opens that vault, as the CLI does (R-3.3.54); a folder in no vault becomes one (its
-    /// `.mimirbase/` is created, R-3.3.3), unless a vault is inside it: an open one, or a `.mimirbase/`
+    /// `.allmend/` is created, R-3.3.3), unless a vault is inside it: an open one, or a `.allmend/`
     /// found by [`nested_vault`] within [`NESTED_VAULT_DEPTH`] and [`NESTED_VAULT_ENTRIES`]
     /// (R-3.6.28).
     ///
     /// A remembered folder that is unavailable opens as [`Vaults::retry`] would: only once its
-    /// `.mimirbase/` can be seen, never initialised (R-3.6.33).
+    /// `.allmend/` can be seen, never initialised (R-3.6.33).
     ///
     /// # Errors
     /// The folder can't be read, or isn't a directory; `invalid` for a folder in no vault that
-    /// holds a vault; `notFound` for an unavailable folder whose `.mimirbase/` still can't be seen.
+    /// holds a vault; `notFound` for an unavailable folder whose `.allmend/` still can't be seen.
     pub fn open<R: Runtime>(
         &self,
         folder: &Path,
@@ -458,7 +459,7 @@ impl Vaults {
     }
 
     /// Opens the folders remembered in the mounts file, in their order, and lets the webview
-    /// open them again (R-3.6.33, R-3.6.34). A folder whose `.mimirbase/` can't be seen (a drive
+    /// open them again (R-3.6.33, R-3.6.34). A folder whose `.allmend/` can't be seen (a drive
     /// that isn't mounted, a share that isn't connected, a folder deleted or no longer a vault)
     /// is never initialised: it stays remembered as unavailable ([`Vaults::unavailable`]), as
     /// does one that can't be opened, until a retry opens it or the user closes it. Returns the
@@ -492,7 +493,7 @@ impl Vaults {
         }
         let mut opened = Vec::new();
         for folder in mounts.folders {
-            if !folder.join(".mimirbase").is_dir() {
+            if !folder.join(VAULT_DIR).is_dir() {
                 tracing::info!(folder = %folder.display(), "a remembered folder can't be reached, kept as unavailable");
                 self.keep_unavailable(folder);
                 continue;
@@ -530,12 +531,12 @@ impl Vaults {
         lock(&self.unavailable).clone()
     }
 
-    /// Opens a remembered folder that was unavailable (R-3.6.33), now that its `.mimirbase/` can be
+    /// Opens a remembered folder that was unavailable (R-3.6.33), now that its `.allmend/` can be
     /// seen, and lets the webview open it again; it is never initialised.
     ///
     /// # Errors
     /// `invalid` for a folder that isn't a remembered unavailable one; `notFound` while its
-    /// `.mimirbase/` still can't be seen (it stays unavailable); else as [`Vaults::open`].
+    /// `.allmend/` still can't be seen (it stays unavailable); else as [`Vaults::open`].
     pub fn retry<R: Runtime>(
         &self,
         folder: &Path,
@@ -547,7 +548,7 @@ impl Vaults {
                 folder.display()
             )));
         }
-        if !folder.join(".mimirbase").is_dir() {
+        if !folder.join(VAULT_DIR).is_dir() {
             return Err(ApiError::not_found(format!(
                 "{} can't be reached, or is no longer a vault",
                 folder.display()
@@ -672,7 +673,7 @@ fn open_session(id: &str, root: &Path, statuses: Option<&[String]>) -> Result<Se
             let name = root
                 .file_name()
                 .map_or_else(|| "Vault".to_owned(), |n| n.to_string_lossy().into_owned());
-            // A new vault's timezone is UTC, as `mimirbase init` writes (R-3.3.4); what the app
+            // A new vault's timezone is UTC, as `allmend init` writes (R-3.3.4); what the app
             // shows and counts as today follows the device's zone (R-3.6.32).
             // Its statuses are the UI's, in the user's language (R-3.1.65).
             let mut config = VaultConfig::new(name, "UTC");
@@ -1307,7 +1308,7 @@ mod tests {
     fn r_3_6_28_nested_vaults_are_found_within_the_bound() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
-        std::fs::create_dir_all(root.join("a/b/c/.mimirbase"))?;
+        std::fs::create_dir_all(root.join("a/b/c/.allmend"))?;
         std::fs::write(root.join("a/note.md"), "x")?;
         assert_eq!(nested_vault(root, 8, 1000), Some(root.join("a/b/c")));
         // Deeper than the bound: not found, so the folder may become a vault (assumed).
@@ -1316,9 +1317,9 @@ mod tests {
         assert_eq!(nested_vault(root, 3, 1000), Some(root.join("a/b/c")));
         // More entries than the bound: not found.
         assert_eq!(nested_vault(root, 8, 2), None);
-        // The folder's own `.mimirbase/` is not one below it.
+        // The folder's own `.allmend/` is not one below it.
         let own = tempfile::tempdir()?;
-        std::fs::create_dir(own.path().join(".mimirbase"))?;
+        std::fs::create_dir(own.path().join(".allmend"))?;
         assert_eq!(nested_vault(own.path(), 8, 1000), None);
         Ok(())
     }
@@ -1328,7 +1329,7 @@ mod tests {
     #[test]
     fn r_3_6_28_links_are_not_followed() -> std::io::Result<()> {
         let elsewhere = tempfile::tempdir()?;
-        std::fs::create_dir(elsewhere.path().join(".mimirbase"))?;
+        std::fs::create_dir(elsewhere.path().join(".allmend"))?;
         let dir = tempfile::tempdir()?;
         std::os::unix::fs::symlink(elsewhere.path(), dir.path().join("link"))?;
         assert_eq!(nested_vault(dir.path(), 8, 1000), None);

@@ -57,6 +57,8 @@ use crate::history::{
 use crate::ids::IdGen;
 use crate::paths::{PathError, VaultPath};
 
+pub use crate::paths::VAULT_DIR;
+
 /// The default number of retries of [`Vault::write_with_retry`] (R-3.3.6).
 pub const DEFAULT_RETRIES: usize = 3;
 
@@ -72,11 +74,11 @@ pub enum VaultError {
     /// A path is not portable.
     #[error(transparent)]
     Path(#[from] PathError),
-    /// `init` found an existing `.mimirbase/config.toml`.
-    #[error("this folder is already a vault (`.mimirbase/config.toml` exists)")]
+    /// `init` found an existing `.allmend/config.toml`.
+    #[error("this folder is already a vault (`{path}` exists)", path = CONFIG_PATH)]
     AlreadyInitialised,
-    /// `open` found no `.mimirbase/config.toml`.
-    #[error("this folder is not a vault (no `.mimirbase/config.toml`); run `mimirbase init`")]
+    /// `open` found no `.allmend/config.toml`.
+    #[error("this folder is not a vault (no `{path}`); run `allmend init`", path = CONFIG_PATH)]
     NotInitialised,
     /// A note is not valid UTF-8.
     #[error("`{0}` is not valid UTF-8 text")]
@@ -93,8 +95,8 @@ pub enum VaultError {
     /// A blob a record refers to is missing (removed by hand, or the log was edited).
     #[error("history has no content for `{0}`")]
     MissingBlob(ContentHash),
-    /// Writes under `.mimirbase/local/` go through history and caches, not the vault write path.
-    #[error("`{0}` is under `.mimirbase/local/`, which the vault does not write through this path")]
+    /// Writes under `.allmend/local/` go through history and caches, not the vault write path.
+    #[error("`{0}` is under `{local}/`, which the vault does not write through this path", local = LOCAL_DIR)]
     LocalPath(VaultPath),
     /// A move into another letter-case spelling of a folder, on storage that folds case
     /// (R-3.10.16), where the folder keeps its spelling while it holds a file.
@@ -278,7 +280,7 @@ fn config_path() -> VaultPath {
 }
 
 impl Vault {
-    /// Creates a vault (R-3.3.3): `.mimirbase/config.toml`, `AGENTS.md`, the inbox and the default
+    /// Creates a vault (R-3.3.3): `.allmend/config.toml`, `AGENTS.md`, the inbox and the default
     /// views. Files that already exist are left as they are; each new file is a change by
     /// `actor` in history.
     ///
@@ -322,7 +324,7 @@ impl Vault {
         Ok(vault)
     }
 
-    /// Opens an existing vault: reads `.mimirbase/config.toml` (R-3.3.4).
+    /// Opens an existing vault: reads `.allmend/config.toml` (R-3.3.4).
     ///
     /// # Errors
     /// [`VaultError::NotInitialised`], an unreadable config, storage errors.
@@ -387,7 +389,7 @@ impl Vault {
     }
 
     /// [`Vault::open`] without the history compaction it runs when due: for a caller that
-    /// compacts at once itself and reports what it did (`mimirbase history compact`, R-3.3.60).
+    /// compacts at once itself and reports what it did (`allmend history compact`, R-3.3.60).
     ///
     /// # Errors
     /// As [`Vault::open`].
@@ -550,7 +552,7 @@ impl Vault {
     /// returns [`WriteOutcome::Conflict`] with the current content and writes nothing.
     ///
     /// # Errors
-    /// Edits that do not fit, a path under `.mimirbase/local/`, storage errors.
+    /// Edits that do not fit, a path under `.allmend/local/`, storage errors.
     pub fn write(
         &self,
         path: &VaultPath,
@@ -962,7 +964,7 @@ impl Vault {
 
     /// Records a change made outside the vault (R-3.3.13): if the file's content differs from
     /// history's newest record of it, appends a change by `actor` (normally
-    /// [`Actor::External`]; `mimirbase watch --as …` passes its own). Writes made through any
+    /// [`Actor::External`]; `allmend watch --as …` passes its own). Writes made through any
     /// vault, in any process, are in history already and are not recorded again.
     ///
     /// # Errors
@@ -980,7 +982,7 @@ impl Vault {
             let current = match self.inner.fs.read(path) {
                 Err(FsError::Symlink(_)) => return Ok(None),
                 // A folder stands there now (a watcher reported the path as gone, and something
-                // made a folder of that name since, as history's own appends do for `.mimirbase/`
+                // made a folder of that name since, as history's own appends do for `.allmend/`
                 // after the vault folder was removed): no file, so a file history knew there is
                 // recorded as removed; the folder's files are recorded by their own paths.
                 Err(FsError::Io {
@@ -1025,9 +1027,9 @@ struct Notes<'a> {
 }
 
 /// Whether the watcher and [`Vault::reconcile`] leave a path out of history (R-3.3.13):
-/// `.mimirbase/local/`, temporary files, names ending in `~` (editor backups) and anything inside a
+/// `.allmend/local/`, temporary files, names ending in `~` (editor backups) and anything inside a
 /// hidden folder or named with a leading dot (`.git/`, `.DS_Store`, editor swap files), except
-/// under `.mimirbase/`.
+/// under `.allmend/`.
 #[must_use]
 pub fn is_watch_ignored(path: &str) -> bool {
     if is_unlisted(path) || path.ends_with('~') {
@@ -1035,7 +1037,7 @@ pub fn is_watch_ignored(path: &str) -> bool {
     }
     let mut segments = path.split('/');
     let first = segments.next().unwrap_or_default();
-    if first == ".mimirbase" {
+    if first == crate::paths::VAULT_DIR {
         return segments.any(|s| s.starts_with('.'));
     }
     first.starts_with('.') || segments.any(|s| s.starts_with('.'))
