@@ -131,10 +131,11 @@ image:
 smoke: image
 	deploy/smoke.sh $(ALLMEND_SERVER_IMAGE)
 
-# The desktop bundles for Linux (deb, rpm, AppImage), unsigned, into target/release/bundle/.
+# The desktop bundles for Linux (deb, rpm, AppImage), unsigned, into target/release/bundle/, each
+# with the `allmend` CLI beside the app (tauri.bundle.json, app/scripts/sidecar.ts; R-3.6.74).
 # APPIMAGE_EXTRACT_AND_RUN lets linuxdeploy run without FUSE (containers, CI).
 bundles: $(APP_DEPS)
-	cd app && APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles deb,rpm,appimage
+	cd app && APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles deb,rpm,appimage --config src-tauri/tauri.bundle.json
 
 # The web client's core: vault-core as WASM (crates/vault-wasm) and its JavaScript storage adapters.
 WASM_JS_DEPS := crates/vault-wasm/js/node_modules/.package-lock.json

@@ -90,3 +90,12 @@ end-to-end and smoke numbers). Example:
   4.3 claims, 4.4 Outcome, 4.5 overwrite detection), the projects change, narrow rows. Verified:
   review all units, 0 open; gate; e2e web 137, desktop 67; smoke; AppImage 16:06. Decided today:
   rename to Allmend (next), agents in the app in the first release, AGPL-3.0-or-later.
+
+- 2026-11-29 17:27: TEST BUILD 3b, committed d0b86fd (as the product owner, by the main session):
+  the rename to Allmend (decision 2026-11-29-the-product-is-renamed-to-allmend). Verified: review
+  173/173, gate (1105 app), e2e web 137 + desktop 67, smoke, AppImage Allmend_0.1.0 (17:25).
+
+- 2026-11-29 18:55: agents in the app steps 0+1 verified and committed: `allmend mcp --as`, presence,
+  `allmend add --gui`, the CLI shipped in every bundle and copied per user, static Linux builds;
+  targets verified from each agent's docs. Fixed on the way: a search text-folding bug; an orphaned
+  test process from a crashed session that had slowed gates for two days.

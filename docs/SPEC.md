@@ -1007,7 +1007,8 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   tool says false (history and undo, R-3.3.60, make the rest easy to reverse).
 - **R-3.3.41** Every write is attributed to `agent:<name>`, the name being the MCP client's
   `clientInfo.name` with whitespace and control characters replaced by `-` and cut at 128 bytes, or
-  `agent:unknown` when it is empty. `assign:me` in queries means that name.
+  `agent:unknown` when it is empty. `assign:me` in queries means that name. `allmend mcp --as`
+  names the agent instead (R-3.3.82).
 - **R-3.3.42** A read-only server (a viewer, `allmend mcp --read-only`) lists only `list_vaults`,
   `query_tasks`, `get_task`, `search`, `read_note`, `list_attachments`, `get_backlinks`, `agenda` and
   `recent_changes`, and refuses every other tool with `read_only` without writing.
@@ -1340,6 +1341,24 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   each version's lines; the merge runs only for a write the line count flagged. A version no
   longer kept (compacted, R-3.3.12) flags nothing.
   The window is `overwrite_minutes` in config.toml, 10 by default, 0 flagging nothing (assumed 2026-11-29, not confirmed).
+- **R-3.3.82** `allmend mcp --as agent:<name>` (docs/proposals/agents-in-the-app.md §3.1, step 1)
+  attributes every write of that server to `agent:<name>`, whatever the client's `clientInfo.name`
+  (R-3.3.41), with the run's instance (`--instance`, else one per run, R-3.3.79); claims, claim
+  modes (`[agents.<name>]`) and `recent_changes` see that name. The name is checked as R-3.3.8
+  says; anything but `agent:<name>` (`user:…`, `cli`, a bare name) is refused with exit code 1
+  before the server starts, since what speaks MCP to it is an agent. Every setup the app's Connect
+  writes passes it, so agents are named as the user named them.
+- **R-3.3.83** Presence (docs/proposals/agents-in-the-app.md §3.1 and §Q12 (a)): `allmend mcp`
+  writes `.allmend/local/agents/<stem>.json`, `{name, last_seen, client, read_only, instance}`
+  (`client` the client's `clientInfo.name` made a valid actor name, R-3.3.41), when the client
+  sends `initialized` and on a request, at most once a minute after its first write (a clock that
+  went back writes again). The stem keeps `a`–`z`, `0`–`9`, `-` and `_` and writes every other
+  byte as `%XX` (a Windows device name gets its first letter escaped, a stem over 96 bytes is cut
+  and ends in `~` and 16 hex digits of the name's SHA-256), so every name has a file of its own on
+  any filesystem; the name inside the file is what counts. Presence is device state like the sync
+  status: under `.allmend/local/`, so never listed, watched, synced or in history (R-3.3.1), and a
+  damaged file is no presence rather than an error. Presence is noted only for an agent
+  actor; a vault folder it can't be written to costs one warning per run and nothing else.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -1624,7 +1643,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   core writes the canonical line. With no vault open it asks for one first. On desktop a global hotkey,
   `CommandOrControl+Shift+Space`, raises the window and opens
   quick capture. It is not registered under Wayland (the OS hotkey API there is X11-only) or when
-  another app holds it; the app works without it and reports which (`app_info`).
+  another app holds it; the app works without it and reports which (`app_info`). A desktop
+  shortcut to `allmend add --gui` stands in for it (R-3.6.73).
 - **R-3.6.5** The UI language is the first of the system's preferred languages that has a catalogue:
   the same region first, then the language's first listed variant (`de-AT` gets de-DE, `en-AU`
   en-US), Norwegian and Nynorsk get nb; otherwise en-US. That is the default, "System"; in Settings
@@ -2395,6 +2415,29 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   is back beside the newer one, or, when the merge kept both versions of the same lines in a
   conflict callout, that the note now shows both. Once `restored`, the band says "Restored" and
   offers no Restore. The entry's Undo stays as it is.
+- **R-3.6.73** Quick capture from outside the app (docs/decisions/2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va.md;
+  docs/decisions/2026-11-29-capture-requests-reach-a-running-app-over-loopback-with-a-to.md):
+  `allmend add --gui` opens quick capture in the desktop app as the hotkey does (R-3.6.4), so a
+  desktop shortcut can stand in where the hotkey can't be registered (Wayland). It takes no text
+  and no `--locale` (exit code 2 with either) and needs no vault. It starts the app's program
+  with `--capture`: `ALLMEND_APP` when set, else `allmend-app` beside the CLI, else the path the
+  app recorded beside its per-user copy of the CLI (R-3.6.74); exit code 1 when none is found or
+  it can't start. A running app takes the request and the new process ends; with none running
+  the app starts, rather than a capture window of its own, and opens quick capture once its window listens (assumed 2026-11-29, not confirmed). The running app
+  listens on a loopback port it writes, with a random 128-bit token, to `instance.json` in its
+  config folder (readable by the user only); a request without the token is ignored. The app
+  works on if it can't listen (a warning); a later `--capture` then starts a second app.
+- **R-3.6.74** The desktop app ships the `allmend` CLI (docs/proposals/agents-in-the-app.md §3.1,
+  step 1; docs/decisions/2026-11-29-the-desktop-bundles-carry-the-cli-from-a-bundle-only-tauri-c.md): every bundle (AppImage, deb, rpm, msi,
+  dmg) carries it beside the app's program (Tauri `bundle.externalBin`). On each start the app
+  copies it, unless the copy there already has the same bytes, to a stable folder for the user,
+  where agent setups point: `~/.local/share/allmend/bin/allmend` (`$XDG_DATA_HOME`) on Linux,
+  `~/Library/Application Support/app.allmend/bin/allmend` on macOS,
+  `%LOCALAPPDATA%\Allmend\bin\allmend.exe` on Windows; atomically, executable, and beside it
+  `allmend-app.path` with the app's own path (under AppImage the `.AppImage` file, `$APPIMAGE`,
+  since its mount moves with every launch). A copy that can't be made (on Windows, one an agent
+  is running) is a warning and is tried again at the next start. Tauri's packaging puts a sidecar beside the app's program, so the deb and rpm install the CLI as `/usr/bin/allmend`, on `PATH` from the install on, as system packages are expected to; the AppImage, dmg and msi put it on `PATH` only on request (§Q9 (a); product owner's standing instruction, 2026-11-29, decision 2026-11-29-wayland-gets-allmend-add-gui-…). Each release also builds the CLI as static Linux programs (musl, x86_64 and
+  aarch64) with SHA-256 sums, for the sandboxes people bring (a container, a VM), checked to link no shared library and to work with an empty environment.
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.

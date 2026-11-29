@@ -46,3 +46,6 @@ project belongs in the plugin's way of working instead. -->
   drawer's menu button there instead (fixtures.ts; 2026-11-29, the 390 px row-click journey). A
   journey older than a step that adds a dialog to an action (the Outcome dialog on a blocker's tick,
   R-3.6.71) waits forever on that action's write: answer the dialog, citing the spec.
+- Gates slow or tests time out under load: look for orphaned test binaries first
+  (`ps -eo pid,ppid,etime,time,cmd --sort=-time`, PPID 1 under target/). A `core_bridge` test binary
+  from a crashed session had spun for two days (12 CPU-hours) on 2026-11-29 and slowed every gate.

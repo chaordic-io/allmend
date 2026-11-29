@@ -29,6 +29,12 @@ at their next check-in.
    (CLAUDE.md: tokens never in vault files). docs/proposals/app-sync.md Q12 (a). Built in the
    publishing pass, before the first release.
 
+3. **The CLI on PATH from system packages** (raised while building agents-in-the-app step 1; taken on
+   the same standing instruction): the `.deb` and `.rpm` install `allmend` as `/usr/bin/allmend`, as
+   system packages are expected to, removed by the package manager; the AppImage, `.dmg` and `.msi`
+   keep docs/proposals/agents-in-the-app.md §Q9 (a): on PATH only on request, with Undo (§Q9 was
+   about the app changing the user's PATH itself). Clears the assumption marked at R-3.6.74.
+
 ## Alternatives turned down
 
 - Wayland: drop the promise from the spec and comments (the cheaper option): Wayland is common on

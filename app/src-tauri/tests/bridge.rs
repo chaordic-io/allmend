@@ -85,3 +85,31 @@ fn r_3_6_52_the_app_may_open_the_print_dialog_and_a_remote_page_may_not() {
     // No other webview command is granted.
     assert!(invoke("plugin:webview|set_webview_zoom", APP_ORIGIN).is_err());
 }
+
+#[test]
+fn r_3_6_73_a_capture_asked_for_at_start_is_taken_once() -> Result<(), Box<dyn std::error::Error>> {
+    use vault_app::instance::PendingCapture;
+
+    assert_eq!(invoke("take_capture_request", APP_ORIGIN)?, false);
+    let app =
+        vault_app::with_commands(mock_builder()).build(tauri::generate_context!(test = true))?;
+    // What `run` does for `allmend-app --capture`.
+    app.state::<PendingCapture>().ask();
+    let webview = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build()?;
+    let take = || -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let request = InvokeRequest {
+            cmd: "take_capture_request".into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: APP_ORIGIN.parse()?,
+            body: InvokeBody::default(),
+            headers: HeaderMap::default(),
+            invoke_key: INVOKE_KEY.to_owned(),
+        };
+        let response = get_ipc_response(&webview, request).map_err(|e| e.to_string())?;
+        Ok(response.deserialize::<serde_json::Value>()?)
+    };
+    assert_eq!(take()?, true);
+    assert_eq!(take()?, false);
+    Ok(())
+}

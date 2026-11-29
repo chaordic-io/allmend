@@ -28,4 +28,6 @@ base64.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 tempfile.workspace = true
 tracing-subscriber.workspace = true
+# The log buffer and the one-warning assertion (E9).
+test-support.workspace = true
 proptest.workspace = true

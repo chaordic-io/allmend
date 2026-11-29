@@ -121,6 +121,57 @@ describe("the Tauri platform adapter", () => {
   });
 });
 
+describe("a capture asked for at start", () => {
+  it("R-3.6.73: opens quick capture once, for the listener still listening", async () => {
+    let pending = true;
+    let asked = 0;
+    mockIPC(
+      (cmd) => {
+        if (cmd !== SHELL_COMMANDS.takeCaptureRequest) return undefined;
+        asked += 1;
+        const was = pending;
+        pending = false;
+        return was;
+      },
+      { shouldMockEvents: true },
+    );
+    const platform = createTauriPlatform();
+    // A listener stopped at once (a remount) never takes it.
+    const early = vi.fn();
+    platform.onQuickCapture(early)();
+    const listener = vi.fn();
+    const stop = platform.onQuickCapture(listener);
+    await vi.waitFor(() => {
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+    expect(early).not.toHaveBeenCalled();
+    expect(asked).toBe(1);
+    // A later listener finds nothing pending.
+    const later = vi.fn();
+    platform.onQuickCapture(later);
+    await vi.waitFor(() => {
+      expect(asked).toBe(2);
+    });
+    expect(later).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("R-3.6.73: a shell without the command opens nothing", async () => {
+    mockIPC(
+      (cmd) => {
+        if (cmd === SHELL_COMMANDS.takeCaptureRequest) throw new Error("unknown command");
+        return undefined;
+      },
+      { shouldMockEvents: true },
+    );
+    const listener = vi.fn();
+    const stop = createTauriPlatform().onQuickCapture(listener);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(listener).not.toHaveBeenCalled();
+    stop();
+  });
+});
+
 describe("the web platform", () => {
   it("offers the folder picker where the browser has one, and the browser's own storage where it keeps files", async () => {
     const picked = { storage: true };

@@ -582,7 +582,12 @@ fn r_3_3_76_index_status_and_rebuild() {
     assert_eq!(status.tasks, 2);
     assert!(status.bytes > 0);
     assert!(status.updated.is_some());
-    assert!(dir.path().join(".allmend/local/search/v1-english").is_dir());
+    assert!(
+        dir.path()
+            .join(".allmend/local/search")
+            .join(current_english())
+            .is_dir()
+    );
     let rebuilt = s.rebuild_search_index(Some("en-US")).unwrap();
     assert_eq!((rebuilt.notes, rebuilt.tasks), (status.notes, 2));
     assert_eq!(hits(&s, "two", "en-US"), ["a.md#two", "a.md"]);
@@ -594,13 +599,14 @@ fn r_3_2_29_a_linked_search_folder_keeps_the_index_in_memory() {
     // R-3.2.29: the index is written, reset and cleaned up only inside `.allmend/local/`; a
     // symbolic link at `search/` or at the index's own folder is never written or deleted
     // through.
-    for linked in ["search", "search/v1-english"] {
+    let (current, old) = (current_english(), old_english());
+    for linked in ["search".to_owned(), format!("search/{current}")] {
         let outside = tempfile::tempdir().unwrap();
         // What a reset or the clean-up of old versions would delete, were the link followed.
-        std::fs::create_dir_all(outside.path().join("v1-english/keep")).unwrap();
-        std::fs::create_dir_all(outside.path().join("v0-english/keep")).unwrap();
+        std::fs::create_dir_all(outside.path().join(&current).join("keep")).unwrap();
+        std::fs::create_dir_all(outside.path().join(&old).join("keep")).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let link = dir.path().join(".allmend/local").join(linked);
+        let link = dir.path().join(".allmend/local").join(&linked);
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(outside.path(), &link).unwrap();
         let s = on(
@@ -615,8 +621,8 @@ fn r_3_2_29_a_linked_search_folder_keeps_the_index_in_memory() {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, ["v0-english", "v1-english"], "{linked}");
-        for v in ["v0-english", "v1-english"] {
+        assert_eq!(left, [old.clone(), current.clone()], "{linked}");
+        for v in [&old, &current] {
             let held: Vec<_> = std::fs::read_dir(outside.path().join(v)).unwrap().collect();
             assert_eq!(held.len(), 1, "{linked}: {v}");
         }
@@ -756,16 +762,46 @@ fn r_3_3_76_a_current_disk_index_reports_its_last_update_in_a_new_session() {
 fn r_3_2_29_an_unusable_index_is_rebuilt_and_old_versions_removed() {
     let dir = tempfile::tempdir().unwrap();
     let search = dir.path().join(".allmend/local/search");
-    std::fs::create_dir_all(search.join("v1-english")).unwrap();
-    std::fs::write(search.join("v1-english/meta.json"), "not json").unwrap();
-    std::fs::create_dir_all(search.join("v0-english")).unwrap();
+    std::fs::create_dir_all(search.join(current_english())).unwrap();
+    std::fs::write(search.join(current_english()).join("meta.json"), "not json").unwrap();
+    std::fs::create_dir_all(search.join(old_english())).unwrap();
     let s = on(
         Arc::new(NativeFs::new(dir.path())),
         &[("a.md", "# Apples\n")],
     );
     assert_eq!(hits(&s, "apples", "en-US"), ["a.md"]);
     assert_eq!(s.search_index_status(None).unwrap().storage, "disk");
-    assert!(!search.join("v0-english").exists());
+    assert!(!search.join(old_english()).exists());
+}
+
+/// The English index's folder at the current schema version (raised when the analysis changes,
+/// R-3.2.29), and at the one before.
+fn current_english() -> String {
+    format!("v{}-english", super::engine::SCHEMA_VERSION)
+}
+
+fn old_english() -> String {
+    format!("v{}-english", super::engine::SCHEMA_VERSION - 1)
+}
+
+#[test]
+fn r_3_2_29_the_folding_change_raised_the_schema_version() {
+    // `fold` (the index's `normalise`) now runs NFC again after lower case, so an index written
+    // with the earlier folding holds other terms for `İ` before a combining mark: version 2
+    // makes every device rebuild it.
+    const { assert!(super::engine::SCHEMA_VERSION >= 2) };
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join(".allmend/local/search");
+    std::fs::create_dir_all(search.join("v1-english")).unwrap();
+    let s = on(
+        Arc::new(NativeFs::new(dir.path())),
+        &[("a.md", "# Apples\n")],
+    );
+    assert_eq!(hits(&s, "apples", "en-US"), ["a.md"]);
+    assert!(
+        !search.join("v1-english").exists(),
+        "the v1 index is dropped"
+    );
 }
 
 #[test]

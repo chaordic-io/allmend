@@ -30,7 +30,9 @@ and anything can be undone.
 ## What's in the first release
 
 - **Desktop app** for Linux (AppImage, deb, rpm). Windows (msi) and macOS (dmg) builds come from CI.
-  None of the builds are signed yet, and Linux gets the most testing.
+  None of the builds are signed yet, and Linux gets the most testing. Every desktop build ships the
+  `allmend` CLI and keeps a copy of it in a fixed folder for you (on Linux
+  `~/.local/share/allmend/bin/allmend`), so an agent's setup can point there. Static Linux builds of the CLI, with checksums, come from CI for containers.
 - **Notes:** a live-preview markdown editor with a formatting toolbar, tables, code blocks with
   syntax highlighting, Mermaid diagrams, find and replace, attachments (inline images, PDF previews),
   a notes tree with folders and files, and print or save as PDF.
@@ -40,7 +42,8 @@ and anything can be undone.
   recurring tasks, assignees; saved views written as query blocks in notes.
 - **Quick capture** with natural-language dates ("Call Bob tomorrow 3pm #work p1") from a global
   hotkey in the app or `allmend add` in a terminal. Date phrases are read in English for now. On
-  Linux the global hotkey works under X11, not yet under Wayland.
+  Linux the global hotkey works under X11 only; under Wayland, bind a desktop shortcut to
+  `allmend add --gui`, which opens the app's quick capture (starting the app if it isn't running).
 - **Ranked full-text search** across your vaults.
 - **History and undo:** every write records who made it; undo any change in the app or with
   `allmend undo`.
@@ -122,7 +125,10 @@ make image smoke      # the server's container image and its self-hosting smoke 
 - **`AGENTS.md`:** `allmend init` writes one into the vault. Allmend keeps only the block between its
   markers up to date; whatever you write outside it is yours. `allmend help agents` prints the full
   guide, which is also the MCP resource `allmend://guide`.
-- **MCP:** `allmend mcp --vault <path>` locally, or `/mcp` on your server for remote agents.
+- **MCP:** `allmend mcp --vault <path>` locally, or `/mcp` on your server for remote agents. Add
+  `--as agent:<name>` to name the agent every write is attributed to (otherwise it is the name the
+  agent's client gives itself); `allmend mcp` also notes when each agent was last seen, in the
+  vault's device-local `.allmend/local/agents/`, which never syncs.
 - **CLI or plain files:** agents can run `allmend` commands, or edit the markdown directly and check
   it with `allmend lint`. `allmend watch --as agent:<name>` attributes outside edits to that agent.
 

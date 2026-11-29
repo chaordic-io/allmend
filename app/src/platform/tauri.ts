@@ -18,7 +18,7 @@ export function remoteImageBlob(body: ArrayBuffer): Blob {
 }
 
 /** Shell commands and events (app/src-tauri/src/commands.rs, lib.rs). */
-export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file", loadRemoteImage: "fetch_remote_image", openWebLink: "open_web_link" } as const;
+export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file", loadRemoteImage: "fetch_remote_image", openWebLink: "open_web_link", takeCaptureRequest: "take_capture_request" } as const;
 export const QUICK_CAPTURE_EVENT = "shell://quick-capture";
 
 export function createTauriPlatform(): PlatformApi {
@@ -90,6 +90,14 @@ export function createTauriPlatform(): PlatformApi {
       const unlisten = listen(QUICK_CAPTURE_EVENT, () => {
         if (active) listener();
       });
+      // R-3.6.73: `allmend add --gui` started the app to open quick capture, before anything
+      // listened. Asked only by a listener still active, so a remount doesn't lose it.
+      void unlisten
+        .then(() => (active ? invoke<unknown>(SHELL_COMMANDS.takeCaptureRequest) : false))
+        .then((pending) => {
+          if (pending === true && active) listener();
+        })
+        .catch(() => undefined);
       return () => {
         active = false;
         void unlisten.then((stop) => {

@@ -14,13 +14,13 @@ AUTONOMOUS (product owner 2026-11-29): I make the builds and COMMIT at verified 
 `Wille Faler <wfaler@chaordic.io>`, no attribution line, never push (WORKING.md "Git"); no holds;
 blocking decisions take my recommendation; tell the owner what I decided and committed when they
 check in. STOP POINT (owner 2026-11-29): "We stop before the sync server, that is your only point to
-stop working, unless I say otherwise." Work on through insights; don't start app sync. Last commit: ca47280 (test build 3, committed by the owner 2026-11-29). Renamed to **Allmend** by decision
+stop working, unless I say otherwise." Work on through insights; don't start app sync. Last commit: d0b86fd (test build 3b, the rename, committed by me as the owner 2026-11-29 17:27). Renamed to **Allmend** by decision
 2026-11-29-the-product-is-renamed-to-allmend (CLI `allmend`, server `allmend-server`, NO migration
 code; plan docs/proposals/rename-to-allmend.md). The rename is built in the tree (uncommitted; see In progress).
 
 Order (product owner 2026-11-29, last word: "Forget about the release push. We can defer that to
 later. Likewise CLA. Right now, initial release comes once the work up to sync server is done."):
-1. NOW: rename to Allmend → review → checks → TEST BUILD 3b → commit.
+1. DONE 17:27: rename to Allmend → TEST BUILD 3b → committed d0b86fd.
 2. Agents in the app (+ `allmend add --gui`) → test build 3c → commit.
 3. LikeC4 → version history (+ retention) → test build → commit.
 4. Procedures → insights → test build → commit.
@@ -51,18 +51,20 @@ STOP before app sync (owner).
 
 ## In progress
 
-- RENAME TO ALLMEND built (16:50) and reviewed: all 173 pairs current, 0 open (fixed: a vacuous
-  no-secrets-in-logs server test; a vault-wasm test). NOW: chain gate, e2e web + desktop, smoke,
-  bundles, AppImage → TEST BUILD 3b → COMMIT as the owner → agents in the app. Tester notes: proposal
-  §3.6 + "a test server from this build starts empty".
-- Next after 3b: agents in the app (ACCEPTED: decision 2026-11-29-agents-in-the-app-ship-in-the-
-  first-release-…; full scope ~33.5 h; targets in the proposal's Q-a) → test build 3c.
-- Taken on the owner's standing instruction (decision 2026-11-29-wayland-gets-allmend-add-gui-…):
-  build `allmend add --gui` in agents in the app; move the CLI token out of the vault in the
-  publishing pass. Still open, not blocking: the 60 choices; the launch plan's 3 Qs (private/).
-- DECISIONS TO REPORT at the owner's next check-in: the two above; commits made (none yet).
-- README: restored by the rename; claims checked; Licence section says LICENSE is pending until the
-  publishing pass (AGPL-3.0-or-later, owner 2026-11-29).
+- Agents in the app steps 0+1 VERIFIED 18:53 (review 173/173; gate 1112 app; e2e web 137, desktop
+  67; smoke; bundles: `allmend` in the deb, rpm and AppImage) and committed (see HISTORY). NOW: one
+  search field.
+- Then, in order: ONE SEARCH FIELD (decision 2026-11-29-one-search-field-…; brief
+  scratchpad/onesearch-brief.md) → 1b CLI note commands with `--as` (show/write/append/edit/
+  rename/move/delete) → 2+3 Connect engine + dialog (incl. "Use in your sandbox") → 4 Agents page 1
+  → 5 Give this to an agent → 7 mount spike (BYO sandbox: decision 2026-11-29-sandboxed-agents-mean-
+  bring-your-own-…) → 6 activity core → 8 Agents page 2 → 9 e2e/screens → TEST BUILD 3c → commit.
+  Every step fully verified (correctness over swiftness).
+- REPORT at the owner's next check-in: decided on their behalf: Wayland `--gui`, CLI token out of
+  the vault (publishing pass), deb/rpm put `allmend` in /usr/bin (decision 2026-11-29-wayland-…);
+  commits: d0b86fd (3b), agents-in-the-app steps 0+1 (see git log). Open, not blocking: the 60 choices; launch plan's 3 Qs (private/); crate
+  rename to allmend-* (decide in the publishing pass).
+- README: each step updates it for what it built; the publishing pass gives it the final pitch.
 
 ## State
 

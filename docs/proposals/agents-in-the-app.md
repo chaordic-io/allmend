@@ -1,9 +1,9 @@
 ---
 title: Agents in the app — connect an agent (sandboxed by default), agents as colleagues, and what they did
-status: accepted             # proposal | accepted | building | built | dropped
+status: building             # proposal | accepted | building | built | dropped
 date: 2026-11-29
 area: [ux, mcp]
-decisions: []                # to be written in step 0: the queue position (decided), and the answers to §Q
+decisions: [2026-11-29-agents-in-the-app-ship-in-the-first-release-local-agents-fir.md, 2026-11-29-capture-requests-reach-a-running-app-over-loopback-with-a-to.md, 2026-11-29-the-desktop-bundles-carry-the-cli-from-a-bundle-only-tauri-c.md]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the user's
@@ -169,64 +169,133 @@ Related proposals:
 
 ## 2. Requirements and sources
 
-Third-party behaviour, each to be checked **(verify)** before the step that relies on it.
+Third-party behaviour. Step 0 (2026-11-29) checked each against its own current documentation;
+for sandboxes only whether the agent runs in a sandbox the user brings (a container,
+devcontainer, bubblewrap or a VM) with the vault mounted, the static `allmend` and its MCP line
+(decision 2026-11-29-sandboxed-agents-mean-bring-your-own-sandbox-no-generated-sa: no generated
+sandbox and no proxy, so their details are not researched);
+what that documentation doesn't say stays **(verify)**, to be settled by the step that relies on
+it (step 2's real-CLI tests in a temp `HOME` settle the paths a command writes). A target whose
+connect mechanism isn't confirmed is "Copy setup" until it is.
 
-- **Claude Code:** MCP scopes are *local* (the default; in `~/.claude.json` under the project's
-  path), *project* (`.mcp.json` at the project root, for version control) and *user*
-  (`~/.claude.json`, every project). `claude mcp add [--scope local|project|user] <name> --
-  <command> [args…]` and `claude mcp add-json <name> '<json>'`. Project servers from `.mcp.json`
-  need the user's approval in interactive sessions. Source: https://code.claude.com/docs/en/mcp
-  **(verify)**. It reads `AGENTS.md` when no `CLAUDE.md` is present (R-3.3.75, as pinned).
-- **Claude Code in a container:** the Dev Container Feature
-  `ghcr.io/anthropics/devcontainer-features/claude-code:1.0`. The reference `.devcontainer/` has an
-  `init-firewall.sh` egress allowlist, which needs the `NET_ADMIN` and `NET_RAW` capabilities. MCP
-  servers in a container are defined at project scope and their binaries installed in the
-  Dockerfile. Auth is a browser sign-in, or `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`)
-  or `ANTHROPIC_API_KEY` as environment. `CLAUDE_CONFIG_DIR` keeps `~/.claude` on a volume.
-  `--dangerously-skip-permissions` is refused as root. The network domains are listed at
-  https://code.claude.com/docs/en/network-config.md. Sources:
-  https://code.claude.com/docs/en/devcontainer and
-  https://github.com/anthropics/claude-code/tree/main/.devcontainer **(verify)**. Claude Code also
-  has a built-in sandbox for its Bash tool (https://code.claude.com/docs/en/sandbox-environments.md)
-  **(verify what it confines; §4)**.
-- **GitHub Copilot CLI:** user config is `~/.copilot/mcp-config.json`; `copilot mcp add <name> --
-  <command> [args…]` adds a local server. It also reads project files `.mcp.json` (from the working
-  directory up to the repository root) and `.github/mcp.json`, and the closer file wins. It does
-  not read `.vscode/mcp.json`. Servers in an untrusted folder don't start. Source:
-  https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers
-  **(verify, including `XDG_CONFIG_HOME`/`COPILOT_HOME` overrides, the token environment variables
-  for headless auth, the npm package name and the network domains)**.
-- **Claude Desktop:** `claude_desktop_config.json` with `mcpServers`, at
-  `~/Library/Application Support/Claude/` on macOS and `%APPDATA%\Claude\` on Windows. There is no
-  official Linux build. It reads the config at start, so it needs a restart. Source:
-  https://modelcontextprotocol.io/quickstart/user **(verify the paths, the Microsoft Store install's
-  virtualised path, and the restart)**. Its one-click install format is the **MCP Bundle**
-  (`.mcpb`, formerly Desktop Extensions `.dxt`): a zip with `manifest.json`, a `server` of type
-  `binary` per platform, and `user_config` (a directory picker for the vault). Source:
-  https://github.com/modelcontextprotocol/mcpb **(verify name, manifest version and the binary
-  type)**.
-- **Cursor:** `~/.cursor/mcp.json` (user) and `.cursor/mcp.json` (project), with `mcpServers`, and
-  an install deep link `cursor://anysphere.cursor-deeplink/mcp/install?name=…&config=<base64>`.
-  Source: https://docs.cursor.com/context/model-context-protocol **(verify)**.
-- **VS Code** (Copilot Chat agent mode, for "others"): `code --add-mcp '<json>'` and `mcp.json`
-  with a `servers` key. Source: https://code.visualstudio.com/docs/copilot/chat/mcp-servers
-  **(verify)**.
+- **Claude Code** (verified): `claude mcp add [-s|--scope local|project|user] [--env K=V]
+  <name> -- <command> [args…]` (default scope `local`), `claude mcp add-json <name> '<json>'`,
+  `claude mcp list`, `get`, `remove`. Local and user scope live in `~/.claude.json` (local under
+  `projects["<abs path>"].mcpServers`); project scope is `.mcp.json` (`mcpServers`), which
+  interactive sessions ask to approve (`claude -p` and SDK sessions don't). `CLAUDE_CONFIG_DIR`
+  moves the whole config, `.claude.json` included. Detected by `claude` on `PATH` or
+  `~/.claude.json`. Whether a running session picks up `mcp add` without a restart: **(verify)**.
+  Source: https://code.claude.com/docs/en/mcp. It reads `AGENTS.md` when no `CLAUDE.md` is
+  present (R-3.3.75, as pinned).
+- **Claude Code in the user's sandbox** (verified): documented to run in a devcontainer (the Dev
+  Container Feature `ghcr.io/anthropics/devcontainer-features/claude-code:1.0`, or npm
+  `@anthropic-ai/claude-code`), with MCP servers at project scope (`.mcp.json` in the container's
+  working folder) and their binaries installed in the container: the static `allmend` and the
+  vault mounted fit that as they are. Source: https://code.claude.com/docs/en/devcontainer.
+  Claude Code's own Bash sandbox (https://code.claude.com/docs/en/sandbox-environments.md):
+  what it confines **(verify; §4)**.
+- **GitHub Copilot CLI** (verified): `copilot mcp add [--env K=V] <name> -- <command> [args…]`,
+  `copilot mcp remove <name>`, `copilot mcp list [--json]`, and `/mcp add` in a session (no
+  restart). User config `~/.copilot/mcp-config.json` (`mcpServers`, entries with `type: "local"`,
+  `command`, `args`, `env`, `tools`), moved by `COPILOT_HOME`. Project files `.mcp.json` (wins)
+  and `.github/mcp.json`, from the working directory up to the repository root, only in a trusted
+  folder; `.vscode/mcp.json` is not read. `XDG_CONFIG_HOME`: **(verify)**. Detected by `copilot`
+  on `PATH` or `~/.copilot/`. In the user's sandbox: installed by npm (`@github/copilot`, Node 22+)
+  in any Linux container, signed in headless by a token variable (`COPILOT_GITHUB_TOKEN`); no
+  container page of its own **(verify)**. Sources:
+  https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers,
+  https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference.
+- **OpenAI Codex CLI** (new, verified): `codex mcp add <name> [--env K=V…] -- <command>
+  [args…]`, `codex mcp list`. Config is TOML, `~/.codex/config.toml`, one
+  `[mcp_servers.<name>]` table (`command`, `args`, `env`, `env_vars`, `cwd`, `enabled`), and
+  `.codex/config.toml` per project, read only in a trusted project. `CODEX_HOME` moves the folder
+  (which must exist). A `codex mcp remove` is not on the page **(verify; else Disconnect edits
+  the TOML table)**; the Windows path beyond `~` **(verify)**. Detected by `codex` on `PATH` or
+  `~/.codex/`. In the user's sandbox: an npm (`@openai/codex`) or single-binary install
+  in a container; no container page found **(verify)**. Source:
+  https://learn.chatgpt.com/docs/extend/mcp?surface=cli (the old developers.openai.com/codex/mcp
+  redirects there).
+- **Gemini CLI** (new, verified): `gemini mcp add [-s|--scope user|project] [-e K=V]
+  <name> <command> [args…]` and `gemini mcp remove [-s …] <name>`; the default scope is
+  **project** (`.gemini/settings.json` in the working folder), so Connect passes `-s user`
+  (`~/.gemini/settings.json`, `mcpServers`). `GEMINI_CLI_HOME` moves the folder holding
+  `.gemini`. Detected by `gemini` on `PATH` or `~/.gemini/`. In the user's sandbox: an npm install (`@google/gemini-cli`
+  **(verify)**) signed in by `GEMINI_API_KEY`; Gemini CLI also documents running itself in Docker
+  or Podman (`GEMINI_SANDBOX=docker|podman`), where an MCP server must be inside that container
+  **(verify how its sandbox reaches a host MCP binary)**. Its documentation says Gemini CLI
+  "was replaced by Antigravity CLI on June 18th, 2026" for unpaid-tier and Google One users:
+  the target stays for the others, its future **(verify before the release)**. Sources:
+  https://geminicli.com/docs/tools/mcp-server/, https://geminicli.com/docs/reference/configuration/,
+  https://geminicli.com/docs/get-started/authentication/.
+- **Claude Desktop** (verified): `claude_desktop_config.json` with `mcpServers`, at
+  `~/Library/Application Support/Claude/` (macOS), `%APPDATA%\Claude\` (Windows), and now also
+  `~/.config/Claude/` on **Linux**, listed as supported. It reads the config at start: a full quit
+  and reopen. The Microsoft Store (MSIX) install's virtualised path
+  (`%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\`) is from bug reports only
+  **(verify)**. Source: https://modelcontextprotocol.io/docs/develop/connect-local-servers. Its
+  one-click format is the **MCP Bundle** (`.mcpb`): `manifest.json` with `server.type` one of
+  `node`, `python`, `binary`, `uv`, a relative `command` (`.exe` added on Windows),
+  `compatibility.platforms` `darwin`/`win32`/`linux`; `manifest_version` "0.3" in the spec text
+  but "0.4" in an example **(verify, after the release: §Q8)**. Source:
+  https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/MANIFEST.md.
+- **Cursor** (verified): `~/.cursor/mcp.json` (user) and `.cursor/mcp.json` (project),
+  `mcpServers` (`type: "stdio"`, `command`, `args`, `env`, `envFile`); a server change needs a
+  restart of Cursor. Install link `cursor://anysphere.cursor-deeplink/mcp/install?name=<name>&config=<base64
+  of the server object's JSON>`. Sources: https://cursor.com/docs/context/mcp,
+  https://cursor.com/docs/context/mcp/install-links.
+- **VS Code** (verified, with a change): `code --add-mcp '{"name":…,"type":"stdio","command":…,"args":[…]}'`
+  adds a server to the user profile's `mcp.json`. That file and `.vscode/mcp.json` use the key
+  `servers`; the documentation now calls `.vscode/mcp.json` part of a deprecated "Local harness"
+  and prefers the format shared with Copilot CLI: `mcpServers` in a workspace `.mcp.json` (behind
+  the experimental `chat.mcp.workspaceRootConfig.enabled`) or `$COPILOT_HOME/mcp-config.json`
+  (default `~/.copilot/mcp-config.json`), **the same file as Copilot CLI's**. So one Copilot CLI
+  connection also reaches VS Code's agent mode. The profile `mcp.json`'s path per OS isn't given,
+  and there is no `--remove-mcp` **(verify; Disconnect needs the path)**. Detected by `code` on
+  `PATH`. Sources: https://code.visualstudio.com/docs/copilot/customization/mcp-servers,
+  https://code.visualstudio.com/docs/agents/reference/mcp-configuration.
+- **OpenClaw** (new, verified): an MCP client with its own commands, `openclaw mcp set <name>
+  '<json>'` (`{"command":…,"args":[…]}`), `openclaw mcp add <name> --command <cmd> --arg <a>…`,
+  `openclaw mcp unset <name>`, `list`, `show`, `status`. Servers are kept under `mcp.servers` in
+  `~/.openclaw/openclaw.json` (JSON5 with a strict schema: an unknown key stops its Gateway, so
+  we use its command, never the file). `OPENCLAW_CONFIG_PATH` moves the file. The Gateway reloads
+  the config itself. Detected by `openclaw` on `PATH` or `~/.openclaw/`. Windows paths
+  **(verify)**. A Docker install is mentioned on its install page, details **(verify)**. Sources: https://docs.openclaw.ai/cli/mcp.md,
+  https://docs.openclaw.ai/gateway/configuration.
+- **Hermes Agent** (Nous Research; new, verified): no generic add command (`hermes mcp add`
+  takes presets only), so Connect edits YAML: `mcp_servers.<name>: {command, args, env}` in
+  `config.yaml` under `HERMES_HOME` (default `~/.hermes/`; Windows `%LOCALAPPDATA%\hermes\`).
+  `/reload mcp` in a session, or `hermes gateway run` picks edits up within about a minute.
+  Detected by `hermes` on `PATH` (`~/.local/bin/`, Windows `%LOCALAPPDATA%\hermes\bin\`) or the
+  folder. A Docker layout is documented (code in `/opt/hermes`, data mounted at `/opt/data`), so
+  it runs in a container the user brings (Source:
+  https://hermes-agent.nousresearch.com/docs/getting-started/installation). Source:
+  https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp.
+- **Goose** (now under the Agentic AI Foundation, `github.com/aaif-goose/goose`; new, verified):
+  YAML `extensions.<id>: {type: stdio, name, enabled: true, cmd, args, env_keys: [], envs: {},
+  timeout: 300}` in `~/.config/goose/config.yaml` (macOS, Linux) or
+  `%APPDATA%\Block\goose\config\config.yaml` (Windows); `goose configure` is interactive only, and
+  a file edit needs a restart of Goose. Its `goose://extension?cmd=…` install link seems to allow
+  only `jbang`, `npx`, `uvx`, `goosed` and `docker` as `cmd` **(verify; so not used)**. Detected by
+  `goose` on `PATH` or the config folder. Running it in a container: **(verify)**.
+  Source: https://goose-docs.ai/docs/guides/config-files (the old block.github.io pages are gone).
 - **GUI apps on macOS don't inherit the shell's `PATH`**, so configs written for GUI apps use an
-  absolute path to `allmend` *(convention; widely documented, verify with Claude Desktop)*.
-- **The AppImage** runs from a temporary mount (`/tmp/.mount_*`) whose path changes per launch, and
-  exposes its own path as `$APPIMAGE`. Source: https://docs.appimage.org/packaging-guide/environment-variables.html
-  **(verify)**. A config can't point inside the mount.
-- **Tauri sidecars:** `bundle.externalBin` ships extra binaries per target triple. Source:
-  https://v2.tauri.app/develop/sidecar/ **(verify)**.
-- **Containers:** Docker's `--network none`, user-defined `internal: true` networks in Compose,
-  read-only root filesystems (`--read-only`) and bind mounts. Sources:
-  https://docs.docker.com/engine/network/ and https://docs.docker.com/reference/compose-file/networks/
-  **(verify)**. Podman is the same for these flags **(verify)**. Two points are verified by a spike
-  in step 7: whether **file locks (`flock`) and inotify events cross a bind mount** between host and
-  container. They do on a Linux host (one kernel). Under Docker Desktop on macOS and Windows (a VM,
-  virtiofs or gRPC-FUSE) they are **(verify)**.
-- **Dev Containers spec:** `devcontainer.json` has a published JSON schema. Source:
-  https://containers.dev/implementors/json_reference/ **(verify the schema URL)**.
+  absolute path to `allmend` *(convention; every config Connect writes does, so it holds either
+  way)*.
+- **The AppImage** (verified): `$APPIMAGE` is the `.AppImage` file's absolute path, `$APPDIR` the
+  mount point. That the mount (`/tmp/.mount_*`) moves per launch isn't in the documentation
+  **(verify)**, so nothing points into it either way. Source:
+  https://docs.appimage.org/packaging-guide/environment-variables.html.
+- **Tauri sidecars** (verified): `bundle.externalBin: ["binaries/allmend"]`, resolved from
+  `src-tauri`, takes `binaries/allmend-<target triple>[.exe]` and ships it beside the app's
+  program without the triple (the shell plugin resolves a sidecar as `current_exe()`'s folder,
+  from its source code). Tauri's build script checks and copies the file, so it must exist before
+  the app crate builds (decision 2026-11-29-the-desktop-bundles-carry-the-cli-from-a-bundle-only-tauri-c).
+  Our deb build puts it at `/usr/bin/allmend` beside `/usr/bin/allmend-app` (seen in the
+  AppImage's and deb's layout); where msi and dmg put it **(verify in the release build)**.
+  Source: https://v2.tauri.app/develop/sidecar/.
+- **Mounts in the user's sandbox:** two points are verified by a spike in step 7: whether **file locks (`flock`) and inotify events cross a bind mount** between
+  host and container. They do on a Linux host (one kernel). Under Docker Desktop on macOS and
+  Windows (a VM, virtiofs or gRPC-FUSE) they are **(verify)**.
 - **Accessibility:** WCAG 2.2 AA: 1.4.1 (colour isn't the only means), 1.1.1 (text alternatives
   for charts), 4.1.3 (status messages). Source: https://www.w3.org/TR/WCAG22/.
 
@@ -265,13 +334,19 @@ entry.
 
 **Targets in the release:**
 
-| Target | Detected by | Connect directly | Run sandboxed |
+| Target | Detected by | Connect directly | In the user's own sandbox (vault mounted, static `allmend`, MCP line) |
 |---|---|---|---|
-| Claude Code | `claude` on `PATH` (`which`/`where`), `~/.claude.json` | runs `claude mcp add --scope local allmend-<vault> -- <allmend> mcp --vault <path> --as agent:<name>` in the vault folder; shows the command and "start Claude Code in: <vault folder>" | yes *(recommended)* |
-| GitHub Copilot CLI | `copilot` on `PATH`, `~/.copilot/` | runs `copilot mcp add allmend-<vault> -- <allmend> mcp --vault <path> --as agent:<name>` (user level, named per vault); shows the command and the folder | yes *(recommended)* |
-| Claude Desktop | macOS `/Applications/Claude.app` or the config folder; Windows the `%APPDATA%\Claude` folder or the install | merges one `mcpServers` entry into `claude_desktop_config.json`; "Quit and reopen Claude Desktop" | no (a GUI app on the host); read-only offered |
-| Cursor | `~/.cursor/`, the app install | merges into `~/.cursor/mcp.json` (or offers the deep link) | no (GUI); read-only offered |
-| Anything else | — | **Copy setup**: the JSON entry, the command line, and the sandbox files | **Copy sandbox setup** |
+| Claude Code | `claude` on `PATH` (`which`/`where`), `~/.claude.json` | runs `claude mcp add --scope local allmend-<vault> -- <allmend> mcp --vault <path> --as agent:<name>` in the vault folder; shows the command and "start Claude Code in: <vault folder>" | yes *(recommended)*: documented devcontainer, project-scope `.mcp.json` |
+| GitHub Copilot CLI | `copilot` on `PATH`, `~/.copilot/` | runs `copilot mcp add allmend-<vault> -- <allmend> mcp --vault <path> --as agent:<name>` (user level, named per vault); shows the command and the folder. VS Code's agent mode reads the same file | yes *(recommended)*: npm install in a container, token sign-in; no container page **(verify)** |
+| OpenAI Codex CLI | `codex` on `PATH`, `~/.codex/` | runs `codex mcp add allmend-<vault> -- <allmend> mcp --vault <path> --as agent:<name>` (user level); Disconnect removes the `[mcp_servers.allmend-<vault>]` table **(verify: no `remove` documented)** | yes *(recommended)*: npm or binary install in a container **(verify: no container page)** |
+| Gemini CLI | `gemini` on `PATH`, `~/.gemini/` | runs `gemini mcp add -s user allmend-<vault> <allmend> mcp --vault <path> --as agent:<name>` (`-s user`: its default is the project); `gemini mcp remove -s user` | yes *(recommended)*: npm install with `GEMINI_API_KEY`; its own Docker sandbox **(verify)** |
+| Claude Desktop | macOS `/Applications/Claude.app` or the config folder; Windows the `%APPDATA%\Claude` folder or the install; Linux `~/.config/Claude/` | merges one `mcpServers` entry into `claude_desktop_config.json`; "Quit and reopen Claude Desktop". The MSIX path **(verify)** | no (a GUI app on the host); read-only offered |
+| Cursor | `~/.cursor/`, the app install | merges into `~/.cursor/mcp.json` (or offers the deep link); "Restart Cursor" | no (GUI); read-only offered |
+| VS Code | `code` on `PATH` | runs `code --add-mcp '<json>'` (user profile) | no (GUI); read-only offered. **Copy setup until** the profile `mcp.json` path per OS is confirmed (Disconnect needs it; step 2) |
+| OpenClaw | `openclaw` on `PATH`, `~/.openclaw/` | runs `openclaw mcp set allmend-<vault> '<json>'`; `openclaw mcp unset` to disconnect | Docker install mentioned **(verify)**; "Copy setup" for it until then |
+| Hermes Agent | `hermes` on `PATH`, `~/.hermes/` (`HERMES_HOME`) | merges one `mcp_servers` entry into `config.yaml` (YAML: the minimal edit needs a YAML-aware editor, step 2); "`/reload mcp`" | yes: a documented Docker layout (the line in its `config.yaml` names `/vault`) |
+| Goose | `goose` on `PATH`, its config folder | merges one `extensions` entry (`type: stdio`) into `config.yaml` (YAML, step 2); "Restart Goose" | **(verify)**; "Copy setup" for it until then |
+| Anything else | — | **Copy setup**: the JSON entry and the command line | **Use in your sandbox**: the binary, the mount, the MCP line |
 
 Detection only checks whether the files or commands exist. The app reads no other app's content
 except the one config file it is asked to change *(convention)*.
@@ -281,16 +356,17 @@ except the one config file it is asked to change *(convention)*.
 1. **Choose how:** "Run sandboxed (recommended)" or "Connect directly", where both exist. The
    sandboxed choice says why in one line: "The agent can see this vault and nothing else on your
    computer."
-2. **Name and access:** the agent's name (default `claude`, `claude-desktop`, `copilot` or
-   `cursor`, editable; §Q5), shown with its generated mark and colour (§3.3). Then "Can edit" or
+2. **Name and access:** the agent's name (default `claude`, `claude-desktop`, `copilot`,
+   `codex`, `gemini`, `cursor`, `vscode`, `openclaw`, `hermes` or `goose`, editable; §Q5), shown with its generated mark and colour (§3.3). Then "Can edit" or
    "Can only read" (`--read-only`; §Q6).
 3. **Review the change:** for a file write, a diff of the other app's config file (only our entry
    added), the file's path, and "Nothing secret is written: the setup names a program and a folder
    on this computer." For a command, the exact command. For a sandbox, the files and where they go.
-4. **Connect:** the write is a minimal JSON edit that inserts or replaces our one key and keeps
-   the rest of the file byte for byte *(convention; spike in step 2 on the JSON edit library)*. A
-   backup `<file>.allmend-backup` is written first. Where the app has its own command (Claude Code,
-   Copilot CLI, VS Code), we run that command instead of editing its file *(convention: their file
+4. **Connect:** the write is a minimal JSON (or, for Hermes Agent and Goose, YAML) edit that
+   inserts or replaces our one key and keeps the rest of the file byte for byte *(convention;
+   spike in step 2 on the edit libraries)*. A backup `<file>.allmend-backup` is written first.
+   Where the app has its own command (Claude Code, Copilot CLI, Codex CLI, Gemini CLI, VS Code,
+   OpenClaw), we run that command instead of editing its file *(convention: their file
    may hold much else, such as Claude Code's `~/.claude.json`)*.
 5. **Test:** "Waiting for <name>…" with one suggestion to type into the agent ("What's in my
    Allmend inbox?"), localised. The first `initialize` or tool call (presence, §3.1) turns it into
@@ -463,9 +539,10 @@ Choosing between them is a technical decision for step 7, recorded then. Until t
 README for macOS and Windows says "close the vault in the app while the sandboxed agent writes"
 (assumed, to be reported).
 
-**3.4.5 Which agents can run sandboxed.** The terminal agents (Claude Code, Copilot CLI) can. GUI
-agents (Claude Desktop, Cursor) run on the host and get "Connect directly", with read-only
-offered. The **Recommended setup** help page (in-app, under Help, also on allmend.app with the
+**3.4.5 Which agents can run sandboxed.** The four terminal agents (Claude Code, Copilot CLI,
+Codex CLI, Gemini CLI) can, in the user's own sandbox (§Q-a, §2), and so can Hermes Agent. GUI
+agents (Claude Desktop, Cursor, VS Code) run on the host and get "Connect directly", with
+read-only offered. OpenClaw and Goose in a sandbox are (verify) (§2). The **Recommended setup** help page (in-app, under Help, also on allmend.app with the
 first release) explains why sandboxed is recommended, what it protects and what it doesn't, the
 Docker or Podman install, signing in, and the network allowlist. It claims only what is built.
 
@@ -694,8 +771,8 @@ follow in the first update. The recommendation is to keep all of it: the visuals
 
 - the Claude Desktop `.mcpb` extension (§Q8);
 - the Cursor deep link;
-- more targets as table entries: VS Code, Windsurf, Zed, OpenAI Codex CLI, Gemini CLI (each
-  **(verify)**);
+- more targets as table entries: Windsurf, Zed (each **(verify)**); sandboxes for OpenClaw,
+  Hermes Agent and Goose;
 - Claude Code hooks to attribute its direct edits without a watcher (§Q10);
 - an opt-in shared `.mcp.json` in the vault (§Q2 (c));
 - uploaded avatars;
@@ -761,6 +838,20 @@ follow in the first update. The recommendation is to keep all of it: the visuals
 
 ## Built
 
+- **Step 0** (2026-11-29): §2 checked against each target's own documentation, the targets table
+  extended to the ten of §Q-a (VS Code "Copy setup" until its profile path is confirmed), its
+  sandbox column made "in the user's own sandbox" (decision
+  2026-11-29-sandboxed-agents-mean-bring-your-own-sandbox-no-generated-sa),
+  app-sync.md's note, the decisions.
+- **Step 1** (2026-11-29): the bundles carry the CLI as a sidecar from `tauri.bundle.json`, built
+  by `app/scripts/sidecar.ts` (decision 2026-11-29-the-desktop-bundles-carry-the-cli-from-a-bundle-only-tauri-c);
+  the app copies it to the stable folder at each start, with `allmend-app.path` beside it
+  (`app/src-tauri/src/cli_copy.rs`, R-3.6.74); static musl CLIs with SHA-256 sums in release.yml;
+  `allmend mcp --as agent:<name>` (R-3.3.82); presence in `.allmend/local/agents/`
+  (`crates/vault-core/src/vault/presence.rs`, R-3.3.83); `allmend add --gui` and the app's
+  `--capture` hand-over (R-3.6.73; decision 2026-11-29-capture-requests-reach-a-running-app-over-loopback-with-a-to).
+  The deb and rpm put `allmend` on `PATH` as `/usr/bin/allmend` (assumed, R-3.6.74; §Q9).
+
 ## Q-a. Answers
 
 Product owner, 2026-11-29: "Agree with everything." Every recommended answer in §Q; the full scope
@@ -768,3 +859,7 @@ Product owner, 2026-11-29: "Agree with everything." Every recommended answer in 
 GitHub Copilot CLI, OpenAI Codex CLI, Gemini CLI (these four also "Run sandboxed", recommended),
 Claude Desktop, Cursor, VS Code, OpenClaw, Hermes Agent, Goose; "Copy setup" for any other MCP
 client; local first, cloud agents by URL after app sync. Decision: 2026-11-29-agents-in-the-app-ship-in-the-first-release-local-agents-fir.md
+
+**Changed (2026-11-29):** sandboxed agents are bring-your-own-sandbox; the generator and the
+network proxy are out of the first release; step 7 shrinks to the mount spike plus "Use in your
+sandbox" (decision 2026-11-29-sandboxed-agents-mean-bring-your-own-sandbox-no-generated-sa.md).

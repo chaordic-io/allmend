@@ -11,14 +11,14 @@ use rmcp::model::{
     ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
     ResourceContents, Role, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
-use rmcp::service::RequestContext;
+use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
 use vault_core::history::Actor;
 use vault_core::history::actor::sanitised_name;
 use vault_core::paths::VaultPath;
 use vault_core::session::Session;
-use vault_core::vault::VaultConfig;
+use vault_core::vault::{VaultConfig, presence};
 
 use crate::guide::{GUIDE_URI, full_guide};
 use crate::service::{TOOLS, VaultService, vault_json};
@@ -242,19 +242,32 @@ pub trait Resolver: Send + Sync + 'static {
     fn span(&self, _ctx: &RequestContext<RoleServer>) -> tracing::Span {
         tracing::Span::none()
     }
+
+    /// The client (named `client`, its `clientInfo.name`) sent `initialized` or a request (a
+    /// tool or resource call or listing): stdio
+    /// notes its presence (R-3.3.83). Nothing by default. Blocking.
+    fn seen(&self, _client: Option<&str>) {}
 }
 
-/// Stdio: one vault, reloaded before each request, the actor from `clientInfo` (R-3.3.41).
+/// Stdio: one vault, reloaded before each request, the actor from `allmend mcp --as` or else
+/// `clientInfo` (R-3.3.41, R-3.3.82), its presence noted on this device (R-3.3.83).
 struct StdioResolver {
     service: VaultService,
     read_only: bool,
+    actor: Option<Actor>,
+    /// When this server last wrote its presence, and whether a failed write was logged.
+    presence: Mutex<(Option<jiff::Timestamp>, bool)>,
 }
 
 impl StdioResolver {
+    fn actor(&self, client: Option<&str>) -> Actor {
+        self.actor.clone().unwrap_or_else(|| actor_for(client))
+    }
+
     fn caller_with(&self, ctx: &RequestContext<RoleServer>, name: String) -> Caller {
         let client = ctx.peer.peer_info().map(|i| i.client_info.name.clone());
         Caller {
-            actor: actor_for(client.as_deref()),
+            actor: self.actor(client.as_deref()),
             instance: self.service.instance().map(str::to_owned),
             vaults: vec![
                 CallerVault::open(name.clone(), name, self.read_only, self.service.handle())
@@ -272,6 +285,42 @@ impl Resolver for StdioResolver {
 
     fn listing_caller(&self, ctx: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
         Ok(self.caller_with(ctx, self.service.vault_name()))
+    }
+
+    fn seen(&self, client: Option<&str>) {
+        let Actor::Agent(name) = self.actor(client) else {
+            return;
+        };
+        let (fs, now) = {
+            let handle = self.service.handle();
+            let session = handle.lock().unwrap_or_else(PoisonError::into_inner);
+            (
+                Arc::clone(session.vault().fs()),
+                session.vault().clock().now(),
+            )
+        };
+        let mut last = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
+        if !presence::due(last.0, now) {
+            return;
+        }
+        let record = presence::Presence {
+            name,
+            last_seen: now,
+            client: client.map(sanitised_name),
+            read_only: self.read_only,
+            instance: self.service.instance().map(str::to_owned),
+        };
+        // Tried at most once a minute, written or not: a folder that can't be written costs no
+        // write attempt on every request (R-3.3.83).
+        last.0 = Some(now);
+        if let Err(error) = presence::record(fs.as_ref(), &record) {
+            // Presence is only "last used" on this device: a vault folder the agent can't write
+            // (mounted read-only) costs nothing else, so it is a warning, once.
+            if !last.1 {
+                last.1 = true;
+                tracing::warn!("could not note the agent's presence: {error}");
+            }
+        }
     }
 }
 
@@ -367,10 +416,23 @@ pub fn dispatch(caller: &Caller, name: &str, mut args: Value) -> Result<Value, T
 }
 
 impl McpServer {
-    /// A server over one vault (stdio): `read_only` for a viewer (R-3.3.42).
+    /// A server over one vault (stdio): `read_only` for a viewer (R-3.3.42), its writes
+    /// attributed to the client's name (R-3.3.41).
     #[must_use]
     pub fn new(service: VaultService, read_only: bool) -> Self {
-        Self::with_resolver(Arc::new(StdioResolver { service, read_only }))
+        Self::stdio(service, read_only, None)
+    }
+
+    /// A server over one vault (stdio) whose writes are attributed to `actor` when given
+    /// (`allmend mcp --as`, R-3.3.82), else to the client's name (R-3.3.41).
+    #[must_use]
+    pub fn stdio(service: VaultService, read_only: bool, actor: Option<Actor>) -> Self {
+        Self::with_resolver(Arc::new(StdioResolver {
+            service,
+            read_only,
+            actor,
+            presence: Mutex::new((None, false)),
+        }))
     }
 
     /// A server whose callers and vaults are resolved per request (`allmend-server`'s `/mcp`).
@@ -469,6 +531,14 @@ impl ServerHandler for McpServer {
             .with_instructions(vault_core::vault::GUIDE_ESSENTIALS)
     }
 
+    async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
+        let resolver = Arc::clone(&self.resolver);
+        let client = client_name(&context.peer);
+        // A presence that can't be noted is logged by the resolver; the join fails only when
+        // the runtime is shutting down.
+        let _ = tokio::task::spawn_blocking(move || resolver.seen(client.as_deref())).await;
+    }
+
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -477,7 +547,10 @@ impl ServerHandler for McpServer {
         let resolver = Arc::clone(&self.resolver);
         let span = resolver.span(&context);
         let caller = tokio::task::spawn_blocking(move || {
-            span.in_scope(|| resolver.listing_caller(&context))
+            span.in_scope(|| {
+                resolver.seen(client_name(&context.peer).as_deref());
+                resolver.listing_caller(&context)
+            })
         })
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
@@ -496,6 +569,7 @@ impl ServerHandler for McpServer {
         let span = resolver.span(&context);
         let outcome = tokio::task::spawn_blocking(move || {
             let _entered = span.enter();
+            resolver.seen(client_name(&context.peer).as_deref());
             let caller = resolver.caller(&context)?;
             dispatch(&caller, &name, args)
         })
@@ -513,6 +587,7 @@ impl ServerHandler for McpServer {
         let span = resolver.span(&context);
         let resources = tokio::task::spawn_blocking(move || -> Result<Vec<Resource>, ToolError> {
             let _entered = span.enter();
+            resolver.seen(client_name(&context.peer).as_deref());
             let caller = resolver.caller(&context)?;
             let mut out = vec![
                 Resource::new(GUIDE_URI, "Allmend guide for agents")
@@ -543,6 +618,7 @@ impl ServerHandler for McpServer {
         let span = resolver.span(&context);
         let text = tokio::task::spawn_blocking(move || -> Result<String, ToolError> {
             let _entered = span.enter();
+            resolver.seen(client_name(&context.peer).as_deref());
             // The guide is a constant: it needs the caller authenticated, not the vault re-read.
             if uri_text == GUIDE_URI {
                 resolver.listing_caller(&context)?;
@@ -585,6 +661,11 @@ impl ServerHandler for McpServer {
     ) -> impl Future<Output = Result<GetPromptResponse, ErrorData>> + Send + '_ {
         std::future::ready(prompt(&request))
     }
+}
+
+/// The client's `clientInfo.name`, once it has introduced itself.
+fn client_name(peer: &rmcp::service::Peer<RoleServer>) -> Option<String> {
+    peer.peer_info().map(|i| i.client_info.name.clone())
 }
 
 /// The text of a prompt (R-3.3.47), with an optional `focus`.

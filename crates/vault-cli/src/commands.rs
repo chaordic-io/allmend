@@ -217,7 +217,8 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             name,
             timezone,
         } => init(given, path, name, &timezone, json, out),
-        Command::Add { text, locale } => tool(
+        Command::Add { gui: true, .. } => crate::gui::open_capture(),
+        Command::Add { text, locale, .. } => tool(
             "capture",
             json!({ "text": text.join(" "), "locale": locale }),
             output::added,
@@ -262,7 +263,8 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
         Command::Mcp {
             read_only,
             instance,
-        } => mcp(given, read_only, instance),
+            actor,
+        } => mcp(given, read_only, instance, actor.as_deref()),
         Command::Help { topic } => help(&topic, out),
         Command::Project { command } => project(given, command, json, out),
         Command::Note {
@@ -292,7 +294,13 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
 const NOTHING_TO_EDIT: &str = "nothing to change: give --title, --due, --start, --p, --project, --set, --unset, --blocked-by or --unblock";
 
 /// `allmend mcp` (R-3.3.40): the MCP server on stdio.
-fn mcp(given: Option<&Path>, read_only: bool, instance: Option<String>) -> Result<u8, Failure> {
+fn mcp(
+    given: Option<&Path>,
+    read_only: bool,
+    instance: Option<String>,
+    actor: Option<&str>,
+) -> Result<u8, Failure> {
+    let actor = actor.map(mcp_actor).transpose()?;
     // An agent's times are read in the vault's timezone, as on the server (R-3.1.62).
     let session = session(given)?;
     // One instance per run unless named (R-3.3.79); claims confirmed by the vault's sync
@@ -305,9 +313,24 @@ fn mcp(given: Option<&Path>, read_only: bool, instance: Option<String>) -> Resul
         .with_confirm(confirm);
     let runtime = tokio::runtime::Runtime::new()?;
     runtime
-        .block_on(vault_mcp::serve_stdio(McpServer::new(s, read_only)))
+        .block_on(vault_mcp::serve_stdio(McpServer::stdio(
+            s, read_only, actor,
+        )))
         .map_err(|e| fail(1, e.to_string()))?;
     Ok(0)
+}
+
+/// `allmend mcp --as`'s actor (R-3.3.82): `agent:<name>` as R-3.3.8 writes it; anything else
+/// is refused with exit code 1, since what speaks MCP to the server is an agent.
+fn mcp_actor(text: &str) -> Result<Actor, Failure> {
+    match text.parse::<Actor>() {
+        Ok(actor @ Actor::Agent(_)) => Ok(actor),
+        Ok(other) => Err(fail(
+            1,
+            format!("--as takes an agent, `agent:<name>`, not `{other}`"),
+        )),
+        Err(e) => Err(fail(1, e.to_string())),
+    }
 }
 
 /// `update_task`'s arguments for `edit` (R-3.3.57), or exit code 2 when it changes nothing.

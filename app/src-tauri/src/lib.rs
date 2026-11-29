@@ -3,8 +3,10 @@
 //! Mobile shells reuse this crate in phase 3.
 
 pub mod attach;
+pub mod cli_copy;
 pub mod commands;
 pub mod core;
+pub mod instance;
 pub mod quick_capture;
 pub mod remote;
 
@@ -50,8 +52,10 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         .manage(core::Vaults::default())
         .manage(core::ZoneWatch::default())
         .manage(attach::FileOpener::default())
+        .manage(instance::PendingCapture::default())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            instance::take_capture_request,
             commands::pick_vault_folder,
             commands::report_client_error,
             remote::fetch_remote_image,
@@ -168,11 +172,29 @@ pub fn start_vaults<R: Runtime>(
 /// When the webview or the event loop can't be created.
 pub fn run() -> tauri::Result<()> {
     tracing_subscriber::util::SubscriberInitExt::init(log_subscriber(std::io::stderr));
+    // `args_os`: `args` panics on an argument that is not valid Unicode.
+    let args: Vec<OsString> = std::env::args_os().collect();
+    let context = tauri::generate_context!();
+    // The app's config folder, as Tauri's `app_config_dir` resolves it, known before the app
+    // is built: a running app takes `--capture` over and this process ends (R-3.6.73).
+    let config_dir = dirs::config_dir().map(|d| d.join(&context.config().identifier));
+    let capture = instance::wants_capture(&args);
+    // Only a bundle build (tauri.bundle.json merged into the context) carries the CLI (R-3.6.74).
+    let carries_cli = cli_copy::carries_cli(context.config().bundle.external_bin.as_deref());
+    if capture && config_dir.as_deref().is_some_and(instance::forward) {
+        return Ok(());
+    }
     with_commands(Builder::default())
-        .setup(|app| {
+        .setup(move |app| {
             quick_capture::install(app)?;
-            // `args_os`: `args` panics on an argument that is not valid Unicode.
-            let args: Vec<OsString> = std::env::args_os().collect();
+            if capture {
+                app.state::<instance::PendingCapture>().ask();
+            }
+            let handle = app.handle().clone();
+            // Off the main thread: listening first checks whether another app still answers.
+            std::thread::spawn(move || listen_for_capture(&handle, config_dir));
+            let local_data = app.path().local_data_dir().ok();
+            std::thread::spawn(move || cli_copy::install_for_user(carries_cli, local_data));
             start_vaults(app.handle(), move |handle| {
                 restore_mounts(handle);
                 open_argument(handle, args);
@@ -192,5 +214,24 @@ pub fn run() -> tauri::Result<()> {
                 app.state::<core::ZoneWatch>().check(app);
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
+}
+
+/// Lets `allmend add --gui` reach this app (R-3.6.73): each request opens quick capture as the
+/// hotkey does, or, while the UI is still loading, waits for it as `--capture` does. Without it
+/// the app works on; a later `--capture` starts a second app.
+fn listen_for_capture<R: Runtime>(app: &tauri::AppHandle<R>, config_dir: Option<PathBuf>) {
+    let handle = app.clone();
+    let listening = config_dir
+        .ok_or_else(|| std::io::Error::other("the app's config folder is unknown"))
+        .and_then(|dir| {
+            instance::listen(&dir, instance::new_token()?, move || {
+                if handle.state::<instance::PendingCapture>().deliver() {
+                    quick_capture::open_capture(&handle);
+                }
+            })
+        });
+    if let Err(error) = listening {
+        tracing::warn!("`allmend add --gui` can't reach this app: {error}");
+    }
 }

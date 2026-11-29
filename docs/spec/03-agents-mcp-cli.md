@@ -13,7 +13,10 @@ Both routes end in the same file writes, and both are attributed.
 
 Every change carries an **actor**: `user:<id>`, `device:<id>` or `agent:<token-name>`.
 
-- MCP writes carry the agent token's identity.
+- MCP writes carry the agent token's identity. Over stdio they carry `allmend mcp --as
+  agent:<name>`, the name the user gave the agent when connecting it, or else the client's own
+  name for itself (SPEC R-3.3.41, R-3.3.82). `allmend mcp` also notes when each agent was last
+  seen, in a device-local file that is never synced (R-3.3.83).
 - File edits picked up by `allmend watch` are attributed to the actor that runs the
   watcher. Run the watcher with an agent token (`allmend watch --as agent:claude-laptop`)
   to tag a sandboxed agent's edits.
@@ -75,6 +78,7 @@ allmend init [path]                     # create a vault and AGENTS.md
 allmend clone <server>/<vault> [path]   # local folder that syncs
 allmend sync | allmend watch [--as actor] # one-shot or continuous sync, plus the file watcher
 allmend add "Call Bob tomorrow 3pm #work p1"   # natural-language capture (#work: the project)
+allmend add --gui                       # quick capture in the desktop app, started if not running (a desktop shortcut for Wayland)
 allmend project new <name> [--key K] [--in F]   # a project folder <F>/<name>/ (default: the vault's root) with its index.md
 allmend project mark <folder>           # makes a folder a project (writes type: project, creates index.md)
 allmend project unmark <folder>         # removes the marker; the note stays
@@ -92,7 +96,7 @@ allmend attach <file> --note <note>     # copy a file into attachments/<the note
 allmend attachments [--note <note>]     # files that are not notes, with the notes linking to them
 allmend note new <title> [--folder F]   # a note titled <title> (file name made portable)
 allmend folder new <path>               # an empty folder (no file is written)
-allmend mcp [--instance <name>]         # stdio MCP server (one claim instance per run unless named)
+allmend mcp [--as agent:<name>] [--instance <name>] [--read-only]   # stdio MCP server (one claim instance per run unless named)
 allmend token create --name claude-laptop --role editor # agent token (needs server)
 allmend help agents                     # the full guide for agents
 ```

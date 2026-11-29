@@ -4,20 +4,24 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-/// NFC, then Unicode lower case.
+/// NFC, then Unicode lower case, then NFC again: lower case can add a combining mark (`İ` is
+/// `i` and U+0307) that belongs before one already there, so without it a folded word could
+/// fold to something else. The search index stores folded words: a change here raises the
+/// search schema's `SCHEMA_VERSION` (`crate::search::engine`), so every device rebuilds it.
 pub(crate) fn fold(s: &str) -> String {
     // ASCII is its own NFC form: the common case skips the normaliser.
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
-    s.nfc().flat_map(char::to_lowercase).collect()
+    s.nfc().flat_map(char::to_lowercase).nfc().collect()
 }
 
 /// Whether `a` and `b` are the same name once folded.
 pub(crate) fn eq_folded(a: &str, b: &str) -> bool {
     a.nfc()
         .flat_map(char::to_lowercase)
-        .eq(b.nfc().flat_map(char::to_lowercase))
+        .nfc()
+        .eq(b.nfc().flat_map(char::to_lowercase).nfc())
 }
 
 /// Whether `a` and `b` are the same name ignoring case and accents (R-3.7.15): decomposed, the
@@ -50,6 +54,16 @@ pub(crate) fn tag_within_folded(tag: &str, ancestor: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folded_word_folds_to_itself() {
+        // Regression (proptest `both_searches_split_alike`, 2026-11-29): `İ` lower-cases to `i`
+        // and U+0307, which canonical order puts after U+0C55 (class 84 before 230).
+        let once = fold("İ\u{c55}");
+        assert_eq!(once, "i\u{c55}\u{307}");
+        assert_eq!(fold(&once), once);
+        assert!(eq_folded("İ\u{c55}", &once));
+    }
 
     #[test]
     fn r_3_7_15_loose_names_ignore_case_and_accents() {

@@ -1341,3 +1341,60 @@ fn r_3_3_78_edit_refuses_set_and_unset_of_blocked_by() {
         "# Inbox\n- [ ] Ship @blocked-by(t-2b2b) @id(t-1a1a) @client(acme)\n- [ ] Decide @id(t-2b2b)\n"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn r_3_6_73_add_gui_starts_the_desktop_app_for_quick_capture() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let seen = tmp.path().join("args");
+    let app = tmp.path().join("app.sh");
+    std::fs::write(
+        &app,
+        format!("#!/bin/sh\nprintf '%s' \"$*\" > '{}'\n", seen.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // No vault is needed: the app captures into its own open vault (R-3.6.4).
+    let o = Command::new(BIN)
+        .current_dir(tmp.path())
+        .env("ALLMEND_LOG", "error")
+        .env("ALLMEND_APP", &app)
+        .args(["add", "--gui"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty(), "printed: {:?}", o.stdout);
+    // The shell creates the file before it writes to it: wait for the content, not the file.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let read = || std::fs::read_to_string(&seen).unwrap_or_default();
+    while read() != "--capture" && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(read(), "--capture");
+    // A program that isn't there: exit code 1, with its path.
+    let o = Command::new(BIN)
+        .env("ALLMEND_APP", tmp.path().join("missing"))
+        .args(["add", "--gui"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("could not start"));
+}
+
+#[test]
+fn r_3_6_73_add_takes_text_or_gui_not_both() {
+    let tmp = init();
+    // Text with --gui, or neither: invalid usage (R-3.3.53).
+    assert_eq!(vault(tmp.path(), &["add", "--gui", "Call Bob"]).code, 2);
+    assert_eq!(
+        vault(tmp.path(), &["add", "--gui", "--locale", "en-GB"]).code,
+        2
+    );
+    assert_eq!(vault(tmp.path(), &["add"]).code, 2);
+}

@@ -347,3 +347,114 @@ async fn r_3_3_79_claims_over_stdio_are_the_run_s_instance_and_confirmed_by_the_
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_82_mcp_as_attributes_every_write_and_r_3_3_83_notes_presence() {
+    // R-3.3.82: `mcp --as agent:<name>` names every write after that agent, whatever the client
+    // calls itself, with the run's instance; the claim mode is that agent's.
+    // R-3.3.83: presence is noted under `.allmend/local/agents/`, never in history or a listing.
+    within(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        init(dir);
+        let tasks = "# Inbox\n- [ ] Fix bug @assign(agent:helper) @id(t-bugs)\n";
+        std::fs::write(dir.join("Inbox.md"), tasks).unwrap();
+        let mut cmd = Command::new(BIN);
+        cmd.arg("--vault")
+            .arg(dir)
+            .args(["mcp", "--as", "agent:helper", "--instance", "one"])
+            .env("ALLMEND_LOG", "error")
+            .env("ALLMEND_KEYRING", "off")
+            .env("XDG_CONFIG_HOME", home.path());
+        let client = serve(cmd, "Claude Code").await;
+        // Noted on `initialized` or, at the latest, on the first request.
+        let mine = call(
+            &client,
+            "query_tasks",
+            json!({ "query": "assign:agent:helper" }),
+        )
+        .await;
+        assert_eq!(mine["tasks"].as_array().unwrap().len(), 1, "{mine}");
+        let presence = dir.join(".allmend/local/agents/helper.json");
+        let seen: Value =
+            serde_json::from_str(&std::fs::read_to_string(&presence).unwrap()).unwrap();
+        assert_eq!(seen["name"], "helper");
+        assert_eq!(seen["client"], "Claude-Code");
+        assert_eq!(seen["instance"], "one");
+        assert_eq!(seen["read_only"], false);
+        assert!(seen["last_seen"].as_str().unwrap().ends_with('Z'), "{seen}");
+        let v = call(&client, "claim_task", json!({ "id": "t-bugs" })).await;
+        assert_eq!(v["claimed"], true, "{v}");
+        call(
+            &client,
+            "create_task",
+            json!({ "text": "Write the report" }),
+        )
+        .await;
+        let changes = call(
+            &client,
+            "recent_changes",
+            json!({ "actor": "agent:helper" }),
+        )
+        .await;
+        assert_eq!(changes["total"], 2, "{changes}");
+        client.cancel().await.unwrap();
+        let log = std::fs::read_to_string(dir.join(".allmend/local/history/log.jsonl")).unwrap();
+        assert!(!log.contains("Claude"), "the client's own name: {log}");
+        assert!(log.contains("\"instance\":\"one\""), "{log}");
+        assert!(!log.contains("local/agents"), "presence in history: {log}");
+        // The CLI's history shows the agent (R-3.3.8).
+        let o = StdCommand::new(BIN)
+            .arg("--vault")
+            .arg(dir)
+            .args(["history", "--actor", "agent:helper", "--json"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let history: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(history["changes"].as_array().unwrap().len(), 2, "{history}");
+        // A read-only server notes that it is one.
+        let mut cmd = Command::new(BIN);
+        cmd.arg("--vault")
+            .arg(dir)
+            .args(["mcp", "--read-only", "--as", "agent:viewer"])
+            .env("ALLMEND_LOG", "error");
+        let client = serve(cmd, "Other").await;
+        call(&client, "query_tasks", json!({})).await;
+        client.cancel().await.unwrap();
+        let seen: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(".allmend/local/agents/viewer.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(seen["read_only"], true);
+        assert!(
+            seen["instance"].as_str().unwrap().starts_with("mcp-"),
+            "{seen}"
+        );
+    })
+    .await;
+}
+
+#[test]
+fn r_3_3_82_mcp_as_takes_only_an_agent() {
+    let tmp = tempfile::tempdir().unwrap();
+    init(tmp.path());
+    for (given, says) in [
+        ("user:alice", "--as takes an agent"),
+        ("cli", "--as takes an agent"),
+        ("agent:", "agent"),
+        ("claude", "claude"),
+    ] {
+        let o = StdCommand::new(BIN)
+            .arg("--vault")
+            .arg(tmp.path())
+            .args(["mcp", "--as", given])
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(1), "{given}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains(says), "{given}: {err}");
+    }
+    assert!(!tmp.path().join(".allmend/local/agents").exists());
+}

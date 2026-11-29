@@ -12,6 +12,7 @@ mod env;
 mod fs;
 mod guide;
 mod hash;
+pub mod presence;
 mod templates;
 mod undo;
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]

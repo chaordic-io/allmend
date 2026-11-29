@@ -31,8 +31,9 @@ use super::words::{MAX_WORD_BYTES, words};
 use super::{Doc, NoteText, Storage};
 
 /// The schema's version: a change of the fields, their analysis or the documents' content
-/// raises it, so every device rebuilds its index (R-3.2.29).
-pub(crate) const SCHEMA_VERSION: u32 = 1;
+/// raises it, so every device rebuilds its index (R-3.2.29). 2: `fold` normalises again after
+/// lower case (`crate::model::fold`).
+pub(crate) const SCHEMA_VERSION: u32 = 2;
 
 /// What each indexing thread of a disk index may buffer before it flushes a segment (Tantivy's
 /// minimum is 15 MB), and how many threads index and merge it.

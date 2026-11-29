@@ -48,7 +48,7 @@ with `--as agent:<name>` as that agent).
 | `allmend project status <project> <status> [--complete-open]` | set a project's `status:` (`active`, `paused`, `done`, `archived`); done and archived projects' open tasks leave the task lists |
 | `allmend history` | the change history: who changed which file, when |
 | `allmend undo <change>` | undo one change from the history |
-| `allmend mcp [--instance <name>]` | serve the vault to an agent over MCP on stdin and stdout |
+| `allmend mcp [--as agent:<name>] [--instance <name>] [--read-only]` | serve the vault to an agent over MCP on stdin and stdout; `--as` names the agent its writes are attributed to (default: the client's own name), `--read-only` offers only the read tools |
 | `allmend login <server>` | log in to a sync server |
 | `allmend clone <server>/<vault-id>` | make a local folder that syncs with a vault on a server |
 | `allmend remote add <server>/<vault-id>` | attach this vault to a vault on a server |

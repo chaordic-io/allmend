@@ -473,6 +473,21 @@ untouched *(convention)*.
 - **Sign-in:** `POST /auth/login` with `{"session": "cookie"}` sets the cookie instead of returning
   the token. Logout clears it.
 
+### 3.13a Agents: connect by URL, and the tokens list in Settings → Agents
+
+From docs/proposals/agents-in-the-app.md (accepted 2026-11-29; decision
+2026-11-29-agents-in-the-app-ship-in-the-first-release-local-agents-fir), which builds Settings →
+Agents and the Agents page locally, before app sync:
+
+- **Connect by URL:** once a vault syncs, the Agents page's "Connect an agent" also offers cloud
+  agents (Claude.ai and ChatGPT connectors, other hosted agents): the server's `/mcp` URL and the
+  OAuth flow it already has (`/.well-known/oauth-authorization-server`, SPEC 3.11), with the
+  consent naming the agent, so its writes are attributed as `agent:<name>` like a local one's.
+  Those agents can't reach a local folder, so they wait for this proposal.
+- **§Q11's agent-token list joins Settings → Agents:** the server's tokens become a "Server
+  tokens" part of the section agents-in-the-app creates (list and revoke, §Q11 (a)), beside the
+  local connections, rather than a section of their own. Step 6's estimate is unchanged.
+
 ### 3.14 Spec changes in the build steps
 
 - SPEC 3.4.1:

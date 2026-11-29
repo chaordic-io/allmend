@@ -13,6 +13,7 @@
 mod claims;
 mod cli;
 mod commands;
+mod gui;
 mod output;
 mod remote;
 

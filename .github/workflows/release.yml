@@ -1,6 +1,7 @@
 name: release
 
-# Release builds: the desktop bundles on Linux, macOS and Windows, and the allmend-server container image.
+# Release builds: the desktop bundles on Linux, macOS and Windows (each with the `allmend` CLI), the
+# CLI as static Linux programs, and the allmend-server container image.
 # Everything is unsigned (phase 1: proprietary, unsigned builds) and kept as workflow artifacts;
 # nothing is published. The image is built and smoke-tested but not pushed: no registry has been
 # decided yet.
@@ -47,11 +48,13 @@ jobs:
       - name: Install the app's dependencies (lockfile, no install scripts)
         working-directory: app
         run: npm ci
+      # Each bundle carries the `allmend` CLI beside the app (R-3.6.74): tauri.bundle.json builds
+      # it (app/scripts/sidecar.ts) and names it in bundle.externalBin.
       - name: Build the bundles (unsigned)
         working-directory: app
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: npx tauri build --bundles ${{ matrix.bundles }}
+        run: npx tauri build --bundles ${{ matrix.bundles }} --config src-tauri/tauri.bundle.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ runner.os }}
@@ -61,6 +64,68 @@ jobs:
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/dmg/*.dmg
             target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 30
+
+  # The `allmend` CLI as static Linux programs (musl) for containers, such as an agent's sandbox
+  # (docs/proposals/agents-in-the-app.md §3.4; R-3.6.74), each with its SHA-256 sum. Built
+  # natively on an x86_64 and an arm64 runner, so no cross toolchain is needed.
+  cli-static:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The musl C toolchain (aws-lc-sys builds C)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+      - name: Build the static CLI
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup target add "$TARGET"
+          cargo build --locked --release -p vault-cli --bin allmend --target "$TARGET"
+          mkdir -p dist
+          cp "target/$TARGET/release/allmend" "dist/allmend-$TARGET"
+      # It is the program people put into their own sandbox (decision
+      # 2026-11-29-sandboxed-agents-mean-bring-your-own-sandbox-no-generated-sa): no shared
+      # libraries, and a vault works with an empty environment (no HOME, no XDG folders).
+      - name: Check that it is self-contained
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          bin="$PWD/dist/allmend-$TARGET"
+          file "$bin" | tee /dev/stderr | grep -Eq "static(ally linked|-pie linked)"
+          if ldd "$bin" 2>&1 | grep -q "=>"; then echo "links shared libraries" >&2; exit 1; fi
+          vault="$(mktemp -d)/vault"
+          env -i "$bin" --version
+          env -i "$bin" init "$vault" --name Sandbox
+          env -i "$bin" --vault "$vault" add "Check the sandbox"
+          env -i "$bin" --vault "$vault" ls | grep -q "Check the sandbox"
+      - name: SHA-256 sum
+        working-directory: dist
+        env:
+          TARGET: ${{ matrix.target }}
+        run: sha256sum "allmend-$TARGET" > "allmend-$TARGET.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.target }}
+          path: |
+            dist/allmend-${{ matrix.target }}
+            dist/allmend-${{ matrix.target }}.sha256
           if-no-files-found: error
           retention-days: 30
 

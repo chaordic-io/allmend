@@ -41,3 +41,6 @@ playwright-report/
 
 # Private planning (launch and marketing drafts): never committed.
 /private/
+
+# the CLI the desktop bundles carry, built by app/scripts/sidecar.ts
+app/src-tauri/binaries/

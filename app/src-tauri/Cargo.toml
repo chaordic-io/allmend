@@ -34,6 +34,9 @@ reqwest.workspace = true
 # The shell's log (stderr), like the CLI's; client errors the UI reports go to it too (E9).
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# The app's config folder before the app is built, as Tauri itself resolves it (`dirs`, already
+# in the build through tauri): `--capture` hands over to a running app first (instance.rs).
+dirs = "7.0.0"
 
 [dev-dependencies]
 tempfile.workspace = true

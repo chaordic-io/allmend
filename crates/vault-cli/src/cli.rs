@@ -36,11 +36,16 @@ pub enum Command {
     /// Add a task from natural language: `allmend add "Call Bob tomorrow 3pm #work p1"`.
     Add {
         /// The task, in words; `>Name` sends it to a note or project.
-        #[arg(required = true, num_args = 1..)]
+        #[arg(required_unless_present = "gui", num_args = 1..)]
         text: Vec<String>,
         /// The language of the text (`en-US`, `en-GB`).
         #[arg(long, default_value = "en-US")]
         locale: String,
+        // R-3.6.73.
+        /// Open quick capture in the desktop app instead (starting it if it isn't running), for
+        /// a desktop shortcut where the app's global hotkey can't work (Wayland).
+        #[arg(long, conflicts_with_all = ["text", "locale"])]
+        gui: bool,
     },
     /// List tasks matching a query (default `is:open`).
     Ls {
@@ -146,6 +151,11 @@ pub enum Command {
         /// This server's instance for claims (default: one per run).
         #[arg(long)]
         instance: Option<String>,
+        // R-3.3.82.
+        /// Who every write is attributed to, `agent:<name>` (default: the agent's own name for
+        /// itself, its MCP `clientInfo.name`).
+        #[arg(long = "as")]
+        actor: Option<String>,
     },
     /// Projects.
     Project {
@@ -484,23 +494,43 @@ mod tests {
         assert_eq!(listed, command_paths());
     }
 
+    /// The guide's row for `allmend <name>`, and the long options that command takes.
+    fn guide_row_and_options(name: &str) -> (&'static str, BTreeSet<String>) {
+        let row = vault_mcp::GUIDE_CLI
+            .lines()
+            .find(|l| l.starts_with(&format!("| `allmend {name} ")))
+            .unwrap();
+        let args = Args::command();
+        let command = args.find_subcommand(name).unwrap();
+        let longs = command
+            .get_arguments()
+            .filter_map(|a| a.get_long().map(str::to_owned))
+            .collect();
+        (row, longs)
+    }
+
     #[test]
     fn r_3_3_78_the_guide_s_edit_row_names_every_option() {
         // Claims match the code (review findings vault-mcp#3, vault-core-vault-history#1):
         // `allmend edit`'s row in the guide names each of its options, `--blocked-by` and
         // `--unblock` (R-3.3.78) among them, and each is one `edit` takes.
-        let row = vault_mcp::GUIDE_CLI
-            .lines()
-            .find(|l| l.starts_with("| `allmend edit "))
-            .unwrap();
-        let args = Args::command();
-        let edit = args.find_subcommand("edit").unwrap();
-        let longs: BTreeSet<&str> = edit.get_arguments().filter_map(|a| a.get_long()).collect();
+        let (row, longs) = guide_row_and_options("edit");
         for long in &longs {
             assert!(row.contains(&format!("`--{long}")), "--{long}: {row}");
         }
         for long in ["blocked-by", "unblock"] {
             assert!(longs.contains(long), "{long}");
         }
+    }
+
+    #[test]
+    fn r_3_3_82_the_guide_s_mcp_row_names_every_option() {
+        // Claims match the code: an agent setting up its own server learns `--as agent:<name>`
+        // (R-3.3.82) from the guide.
+        let (row, longs) = guide_row_and_options("mcp");
+        for long in &longs {
+            assert!(row.contains(&format!("[--{long}")), "--{long}: {row}");
+        }
+        assert!(row.contains("[--as agent:<name>]"), "{row}");
     }
 }
