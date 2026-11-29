@@ -25,7 +25,7 @@ import { Highlighted } from "./highlight";
 import { isClosed, shownStatus } from "../notes/projectFilter";
 import { ProjectStatusLabel } from "../notes/ProjectStatus";
 import { isWithin } from "../notes/tree";
-import { SEARCH_DELAY_MS, useSettled } from "./QuickOpen";
+import { SEARCH_DELAY_MS, useSettled } from "./SearchOrCommand";
 
 /** How many hits the page asks for. */
 export const SEARCH_LIMIT = 50;

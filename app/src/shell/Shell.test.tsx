@@ -17,7 +17,7 @@ function present<T>(value: T | null | undefined): T {
   return value;
 }
 
-/** The sidebar's palette button (the top bar has one too, for phones). */
+/** The sidebar's one field, "Search or type a command" (the top bar has its icon, for phones). */
 const paletteButton = () =>
   present(screen.getAllByRole("button", { name: en["palette.title"] }).find((b) => b.hasAttribute("aria-keyshortcuts")));
 
@@ -96,6 +96,20 @@ describe("R-3.6.1: the sidebar", () => {
     expect(document.getElementById("sidebar")).not.toHaveClass("sidebar--open");
     await userEvent.click(present(document.querySelector<HTMLElement>(".fab")));
     expect(screen.getByRole("dialog", { name: en["capture.title"] })).toBeInTheDocument();
+  });
+
+  it("R-3.6.11: the top bar's magnifying glass opens the one field, and closes the drawer", async () => {
+    renderApp({ core: withVault() });
+    await ready();
+    await userEvent.click(screen.getByRole("button", { name: en["nav.openMenu"] }));
+    // The top bar's button: the one without the sidebar's shortcut hint.
+    const glass = present(screen.getAllByRole("button", { name: en["palette.title"] }).find((b) => b.closest(".topbar") !== null));
+    expect(glass).toHaveAttribute("aria-haspopup", "dialog");
+    await userEvent.click(glass);
+    expect(screen.getByRole("dialog", { name: en["palette.title"] })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: en["palette.title"] })).toHaveFocus();
+    expect(document.getElementById("sidebar")).not.toHaveClass("sidebar--open");
+    expect(screen.getByRole("combobox")).toHaveAttribute("placeholder", en["palette.placeholder"]);
   });
 });
 
@@ -225,18 +239,28 @@ describe("sections list what the core returns", () => {
 });
 
 describe("R-3.6.3: shortcuts", () => {
-  it("opens the command palette with Ctrl-K, filters, and runs a command with Enter", async () => {
+  it("opens the one field with Ctrl-K, filters the commands, and runs one with Enter", async () => {
     renderApp({ core: withVault() });
     await ready();
     expect(paletteButton()).toHaveAttribute("aria-keyshortcuts", "Control+K");
-    expect(paletteButton()).toHaveTextContent("Ctrl+K");
+    expect(paletteButton()).toHaveTextContent(en["palette.title"]);
+    expect(paletteButton()).toHaveAttribute("title", "Ctrl+K");
     await userEvent.keyboard("{Control>}k{/Control}");
     const input = screen.getByRole("combobox", { name: en["palette.title"] });
     expect(input).toHaveFocus();
     await userEvent.type(input, "upcom");
-    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual([en["nav.upcoming"]]);
+    // No note or task matches: the matching command, then "Search everywhere" (R-3.6.54).
+    await waitFor(() => {
+      expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual([
+        en["nav.upcoming"],
+        en["palette.searchEverywhere"].replace("{text}", "upcom"),
+      ]);
+    });
+    // Enter waits for the notes and tasks the text finds (none here), then runs the first row.
     await userEvent.keyboard("{Enter}");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     expect(await screen.findByRole("heading", { level: 1, name: en["nav.upcoming"] })).toBeInTheDocument();
   });
 
@@ -244,7 +268,7 @@ describe("R-3.6.3: shortcuts", () => {
     renderApp({ core: withVault(), keyboard: "mac" });
     await ready();
     expect(paletteButton()).toHaveAttribute("aria-keyshortcuts", "Meta+K");
-    expect(paletteButton()).toHaveTextContent("⌘K");
+    expect(paletteButton()).toHaveAttribute("title", "⌘K");
     await userEvent.keyboard("{Control>}k{/Control}");
     expect(screen.queryByRole("dialog")).toBeNull();
     await userEvent.keyboard("{Meta>}k{/Meta}");
@@ -261,8 +285,10 @@ describe("R-3.6.3: shortcuts", () => {
     expect(options().at(-1)).toHaveAttribute("aria-selected", "true");
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     expect(options()[1]).toHaveAttribute("aria-selected", "true");
-    await userEvent.type(screen.getByRole("combobox", { name: en["palette.title"] }), "zzz");
+    // `>`: commands only, so no "Search everywhere" row either, and Enter runs nothing.
+    await userEvent.type(screen.getByRole("combobox", { name: en["palette.title"] }), ">zzz");
     expect(screen.getByText(en["palette.empty"])).toBeInTheDocument();
+    expect(within(screen.getByRole("listbox")).queryAllByRole("option")).toEqual([]);
     await userEvent.keyboard("{Enter}");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
@@ -276,7 +302,7 @@ describe("R-3.6.3: shortcuts", () => {
     renderApp({ core: withVault() });
     await ready();
     await userEvent.keyboard("{Control>}k{/Control}");
-    await userEvent.type(screen.getByRole("combobox", { name: en["palette.title"] }), en["attach.button"]);
+    await userEvent.type(screen.getByRole("combobox", { name: en["palette.title"] }), `>${en["attach.button"]}`);
     expect(screen.getByText(en["palette.empty"])).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     act(() => {
@@ -285,7 +311,7 @@ describe("R-3.6.3: shortcuts", () => {
     const asked = vi.fn();
     const stop = onAttachRequest(asked);
     await userEvent.keyboard("{Control>}k{/Control}");
-    await userEvent.type(screen.getByRole("combobox", { name: en["palette.title"] }), en["attach.button"]);
+    await userEvent.type(screen.getByRole("combobox", { name: en["palette.title"] }), `>${en["attach.button"]}`);
     expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual([en["attach.button"]]);
     await userEvent.keyboard("{Enter}");
     expect(asked).toHaveBeenCalledTimes(1);

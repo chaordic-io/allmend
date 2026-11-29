@@ -12,7 +12,7 @@ import { useAppState, useInVault } from "../AppState";
 import { arrowStep } from "../commands";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { GLYPHS } from "../format";
-import { SEARCH_DELAY_MS, useSettled } from "../search/QuickOpen";
+import { SEARCH_DELAY_MS, useSettled } from "../search/SearchOrCommand";
 import { useLoad } from "../useLoad";
 import { refOf, type OpenedTask } from "./useTaskActions";
 

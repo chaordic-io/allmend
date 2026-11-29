@@ -183,17 +183,39 @@ svg {
   font-size: 0.875rem;
 }
 
+/* The one field, "Search or type a command" (R-3.6.3, R-3.6.54): drawn as a search field, it
+   opens the field's dialog. */
 .sidebar__palette {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--muted);
-  cursor: pointer;
+  font: inherit;
+  font-size: 0.8125rem;
+  text-align: start;
+  cursor: text;
+}
+
+.sidebar__palette:hover {
+  border-color: var(--accent);
+}
+
+.sidebar__palette-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* The label is shown whole (R-3.6.1): one longer than the narrow sidebar (220px; de, da, nb, sv,
+   es) wraps between its words onto a second line, never ends in an ellipsis. The shortcut is the
+   button's tooltip. */
+.sidebar__palette-text {
+  flex: 1;
+  min-width: 0;
 }
 
 .nav {
@@ -2035,17 +2057,74 @@ svg {
   margin-bottom: 4px;
 }
 
-.tree__filter {
+/* A project's Notes tab: the filter's chip takes the bar's free space, the icon and "+" stay right. */
+.tree__chip {
   flex: 1;
   min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
+}
+
+/* The tree's filter (R-3.6.41): a "Filtering: …" chip, shown only while it filters. */
+.filter-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 2px 2px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.875rem;
+}
+
+.filter-chip__label {
+  flex: none;
+  font-weight: 600;
+}
+
+.filter-chip__field {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
   color: var(--text);
   font: inherit;
-  /* A long placeholder (fi "Suodata muistiinpanoja") ends in an ellipsis in the narrow sidebar. */
-  text-overflow: ellipsis;
+  outline: none;
+}
+
+.filter-chip__field::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.filter-chip:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.filter-chip__clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.filter-chip__clear:hover {
+  background: var(--surface);
+}
+
+.filter-chip__clear svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.25;
 }
 
 .tree__more svg,
@@ -3658,38 +3737,39 @@ svg {
   }
 }
 
-/* Search (R-3.6.54 quick open, R-3.6.55 the search page): theme tokens in both themes. */
-.sidebar__search {
-  margin: 0;
-}
-
-.sidebar__search-field {
-  width: 100%;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  /* A placeholder longer than the narrow sidebar ends in an ellipsis, not cut mid-word. */
-  text-overflow: ellipsis;
-}
-
-.sidebar__search-field::placeholder {
-  color: var(--muted);
-}
-
-.quick-open__option {
-  display: flex;
+/* Search (R-3.6.54 the one field's notes and tasks, R-3.6.55 the search page): theme tokens in
+   both themes. */
+.palette__option--hit {
   flex-direction: column;
+  align-items: stretch;
   gap: 2px;
 }
 
-.quick-open__title {
+.palette__hit-title {
   font-weight: 500;
 }
 
-.quick-open__path,
+/* "Search everywhere for “…”": the list's last row, set off from the rows above it. */
+.palette__option--search {
+  justify-content: flex-start;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 6px 6px;
+}
+
+.palette__icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.palette__search-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.palette__hit-path,
 .search-hit__path {
   color: var(--muted);
   font-size: 0.8125rem;

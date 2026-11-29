@@ -1,29 +1,32 @@
-// Search through the real core (R-3.2.29): quick open (R-3.6.54), the search page and Save as
+// Search through the real core (R-3.2.29): the one field (R-3.6.54), the search page and Save as
 // view (R-3.6.55, R-3.10.23), and find and replace in the open note (R-3.6.56).
 import { MOD, openNoteAtEnd } from "./app";
 import { expect, test } from "./fixtures";
 
-test("R-3.6.54: Mod+O finds a note by its title and Enter opens it", async ({ launch }) => {
+// docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md
+test("R-3.6.54: Mod+O opens the one field, which finds a note by its title; Enter opens it", async ({ launch }) => {
   const { app } = await launch();
   await app.waitFor({ role: "heading", name: "Today" });
   await app.press(`${MOD}+o`);
-  await app.waitFor({ role: "dialog", name: "Open note" });
-  await app.type({ role: "combobox", name: "Open note" }, "landing");
+  await app.waitFor({ role: "dialog", name: "Search or type a command" });
+  await app.type({ role: "combobox", name: "Search or type a command" }, "landing");
   await app.waitFor({ role: "option", name: /^Landing page/ });
+  // The last row searches everywhere.
+  await app.waitFor({ role: "option", name: "Search everywhere for “landing”" });
   await app.press("Enter");
   await app.waitFor({ role: "textbox", name: "Text of Landing page" });
   expect(await app.hash()).toBe("#/notes/Landing%20page.md");
-  expect(await app.exists({ role: "dialog", name: "Open note" })).toBe(false);
+  expect(await app.exists({ role: "dialog", name: "Search or type a command" })).toBe(false);
 });
 
 test("R-3.6.55, R-3.10.23: search a word, see the hits, then Save as view writes the view", async ({ launch }) => {
   const { app, vault } = await launch();
   await app.waitFor({ role: "heading", name: "Today" });
-  // The sidebar's field (R-3.6.55): Enter opens the search page with its text. (The page's own
-  // field has the same name, and the driver finds the first; its typing is covered by
-  // Search.test.tsx.)
-  await app.type({ role: "searchbox", name: "Search notes and tasks" }, "passport");
-  await app.press("Enter");
+  // The one field's last row, "Search everywhere" (R-3.6.54, R-3.6.55), opens the search page
+  // with the text typed.
+  await app.click({ role: "button", name: "Search or type a command" });
+  await app.type({ role: "combobox", name: "Search or type a command" }, "passport");
+  await app.click({ role: "option", name: "Search everywhere for “passport”" });
   await app.waitFor({ role: "heading", name: "Search" });
   await app.waitFor({ role: "region", name: "Tasks" });
   await app.waitForText(/Renew passport/);

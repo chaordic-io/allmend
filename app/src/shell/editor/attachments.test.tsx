@@ -450,8 +450,11 @@ describe("R-3.6.38: adding files to a note", () => {
       screen.getByRole("combobox", { name: en["palette.title"] }),
       en["attach.button"],
     );
+    // Enter waits for the notes and tasks the text finds (none), then runs the command.
     await userEvent.keyboard("{Enter}");
-    expect(picked).toHaveBeenCalledTimes(before + 1);
+    await waitFor(() => {
+      expect(picked).toHaveBeenCalledTimes(before + 1);
+    });
   });
 });
 

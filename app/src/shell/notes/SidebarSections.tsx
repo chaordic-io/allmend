@@ -1,7 +1,7 @@
 // The sidebar's sections (06 "Information architecture"): Projects in the Tasks tab, with its "+"
-// and the project folders, and the Notes tab: a filter, the recent notes and the notes tree of
-// each open vault (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
-import { useId, useMemo, useState, type ReactNode } from "react";
+// and the project folders, and the Notes tab: the recent notes and the notes tree of each open
+// vault, narrowed by typing in a tree (the "Filtering: …" chip above them, ./TreeFilter.tsx) (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
@@ -23,6 +23,7 @@ import { GLYPHS } from "../format";
 import { RowMenu } from "../tasks/RowMenu";
 import { pickableProjects, shownStatus } from "./projectFilter";
 import { ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
+import { FilterChip, focusTreeIn, useTreeFilter } from "./TreeFilter";
 
 /** "New project": asks for a name and a folder (the vault's root selected, R-3.6.43), has the
  * core make the project's folder in it, and opens the project. In the
@@ -219,29 +220,27 @@ function RecentNotes({ route, filter, onNavigate }: { readonly route: Route; rea
   );
 }
 
-/** The Notes tab (R-3.6.1): one filter over everything below it, the recent notes, then the notes
- * tree of each open vault with its "+" (under the vault's name when several are open). */
+/** The Notes tab (R-3.6.1): the recent notes, then the notes tree of each open vault with its "+"
+ * (under the vault's name when several are open); one filter, started by typing in any tree or
+ * from a tree's filter icon, narrows them all, its chip above them. */
 export function SidebarNotes({ route, onNavigate }: { readonly route: Route; readonly onNavigate: () => void }) {
   const t = useT();
   const { vaults, vault } = useAppState();
-  const [filter, setFilter] = useState("");
+  const filter = useTreeFilter();
+  const container = useRef<HTMLDivElement>(null);
   const several = (vaults?.length ?? 0) > 1;
   const current = route.section === "notes" ? route.path : undefined;
   // The open note is the route's vault's: every vault has an `Inbox.md`.
   const currentVault = route.section === "notes" ? (route.vault ?? vault?.id) : undefined;
   return (
-    <div className="sidebar__notes">
-      <input
-        type="search"
-        className="tree__filter"
-        aria-label={t("notes.filter")}
-        placeholder={t("notes.filter")}
-        value={filter}
-        onChange={(event) => {
-          setFilter(event.target.value);
+    <div className="sidebar__notes" ref={container}>
+      <FilterChip
+        filter={filter}
+        onLeave={(first) => {
+          focusTreeIn(container.current, first);
         }}
       />
-      <RecentNotes route={route} filter={filter} onNavigate={onNavigate} />
+      <RecentNotes route={route} filter={filter.text} onNavigate={onNavigate} />
       {(vaults ?? []).map((v) => (
         <NotesTree
           key={v.id}

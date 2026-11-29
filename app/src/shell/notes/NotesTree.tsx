@@ -25,6 +25,7 @@ import { canMove, fileStem, folderPaths, isWithin, joinPath, loadExpanded, paren
 import { closedProjectFolders, useShowClosedProjects } from "./projectFilter";
 import { ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
 import { RowMenu } from "../tasks/RowMenu";
+import { FilterButton, FilterChip, focusTreeIn, typesIntoFilter, useTreeFilter, type TreeFilter } from "./TreeFilter";
 
 /** What a row's menu, or a dialog, acts on: a row, or a folder to make something in. */
 interface Target {
@@ -156,8 +157,9 @@ export function NotesTree({
   readonly followFilter?: boolean;
   /** The heading the "+" sits beside (the sidebar's Notes tab: "Notes", or the vault's name). */
   readonly heading?: string;
-  /** The filter typed above every tree of the Notes tab; without it the tree has its own field. */
-  readonly filter?: string;
+  /** The Notes tab's one filter, over every tree and "Recent" (its chip is above them all);
+   * without it the tree has its own, its chip in the tree's bar. */
+  readonly filter?: TreeFilter;
   /** The folder the tree starts at: the vault's root, or a project's folder (its Notes tab). */
   readonly root?: string;
   readonly label: string;
@@ -176,8 +178,10 @@ export function NotesTree({
   const storageId = `${vault.id}|${root}`;
   const folders = useLoad(() => core.listFolders(vault.id, root === "" ? undefined : (root as NotePath)), [core, vault.id, root, revision]);
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded(storageId));
-  const [ownFilter, setFilter] = useState("");
-  const filter = shared ?? ownFilter;
+  const ownFilter = useTreeFilter();
+  const filtering = shared ?? ownFilter;
+  const filter = filtering.text;
+  const container = useRef<HTMLDivElement>(null);
   // Project folders carry a mark that opens the project (R-3.6.41), matched by folder.
   const projects = useLoad(() => core.listProjects({ kind: "vault", vault: vault.id }), [core, vault.id, revision]);
   const projectAt = useMemo(() => new Map((projects.status === "ready" ? projects.value : []).map((p) => [p.folder, p])), [projects]);
@@ -423,7 +427,18 @@ export function NotesTree({
       event.preventDefault();
       event.stopPropagation();
     };
+    // Typing filters the tree (R-3.6.41): the chip's field takes the key and what follows.
+    if (!event.nativeEvent.isComposing && typesIntoFilter(event, filtering.on)) {
+      handled();
+      filtering.start(event.key);
+      return;
+    }
     switch (event.key) {
+      case "Escape":
+        if (!filtering.on) return;
+        handled();
+        filtering.end();
+        return;
       case "ArrowDown":
         handled();
         go(rows[at + 1]);
@@ -560,22 +575,21 @@ export function NotesTree({
   };
 
   return (
-    <div className="tree" {...dropProps(root)}>
+    <div className="tree" ref={container} {...dropProps(root)}>
       <div className={heading === undefined ? "tree__bar" : "section-head"}>
         {heading !== undefined && <h2 className="section-head__title">{heading}</h2>}
         {shared === undefined && (
-          <input
-            type="search"
-            className="tree__filter"
-            aria-label={t("notes.filter")}
-            placeholder={t("notes.filter")}
-            value={filter}
-            onChange={(event) => {
-              setFilter(event.target.value);
-            }}
-          />
+          <span className="tree__chip">
+            <FilterChip
+              filter={ownFilter}
+              onLeave={(first) => {
+                focusTreeIn(container.current, first);
+              }}
+            />
+          </span>
         )}
         <span className="section-head__actions">
+          <FilterButton filter={filtering} />
           {followFilter && heading !== undefined && (
             // The Notes header's "…" (R-3.6.60): what the tree shows.
             <RowMenu

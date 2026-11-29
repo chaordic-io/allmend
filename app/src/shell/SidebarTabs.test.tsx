@@ -35,7 +35,9 @@ describe("R-3.6.1: the sidebar's Tasks and Notes tabs", () => {
     await userEvent.click(tab(en["nav.notes"]));
     expect(tab(en["nav.notes"])).toHaveAttribute("aria-selected", "true");
     expect(await within(sidebar()).findByRole("tree", { name: en["nav.notes"] })).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("searchbox", { name: en["notes.filter"] })).toBeInTheDocument();
+    // No filter field: the tree filters by typing, or from the filter icon beside its heading.
+    expect(within(sidebar()).getByRole("button", { name: en["notes.filter"] })).toBeInTheDocument();
+    expect(within(sidebar()).queryByRole("searchbox")).toBeNull();
     expect(within(sidebar()).queryByRole("link", { name: en["nav.inbox"] })).toBeNull();
     // Changes and Settings stay below both tabs.
     expect(within(sidebar()).getByRole("link", { name: en["nav.changes"] })).toBeInTheDocument();
@@ -71,10 +73,9 @@ describe("R-3.6.1: the sidebar's Tasks and Notes tabs", () => {
     await userEvent.keyboard("{Control>}2{/Control}");
     expect(tab(en["nav.notes"])).toHaveAttribute("aria-selected", "true");
     await within(sidebar()).findByRole("treeitem", { name: "Inbox" });
-    // In a field, too: a chord with the modifier is the app's.
-    act(() => {
-      within(sidebar()).getByRole("searchbox", { name: en["notes.filter"] }).focus();
-    });
+    // In a field, too: a chord with the modifier is the app's (the tree's filter field here).
+    await userEvent.click(within(sidebar()).getByRole("button", { name: en["notes.filter"] }));
+    expect(within(sidebar()).getByRole("searchbox", { name: en["notes.filter"] })).toHaveFocus();
     await userEvent.keyboard("{Control>}1{/Control}");
     expect(tab(en["sidebar.tasks"])).toHaveAttribute("aria-selected", "true");
     // A layout whose 2 key needs Shift for the digit (French AZERTY: `é`) matches by physical key.
@@ -169,9 +170,14 @@ describe("R-3.6.1: the Notes tab", () => {
       expect(within(recent).getAllByRole("link").map((l) => l.textContent)).toEqual(["Website relaunch", "Landing page"]);
     });
     expect(within(recent).getByRole("link", { name: "Website relaunch" })).toHaveAttribute("aria-current", "page");
-    await userEvent.type(within(sidebar()).getByRole("searchbox", { name: en["notes.filter"] }), "land");
-    expect(within(recent).getAllByRole("link").map((l) => l.textContent)).toEqual(["Landing page"]);
+    // Typing in the tree filters it and "Recent" alike (R-3.6.41).
     const tree = within(sidebar()).getByRole("tree", { name: en["nav.notes"] });
+    act(() => {
+      within(tree).getAllByRole("treeitem")[0]?.focus();
+    });
+    await userEvent.keyboard("land");
+    expect(within(sidebar()).getByRole("searchbox", { name: en["notes.filter"] })).toHaveValue("land");
+    expect(within(recent).getAllByRole("link").map((l) => l.textContent)).toEqual(["Landing page"]);
     expect(within(tree).queryByRole("treeitem", { name: "Inbox" })).toBeNull();
     expect(within(tree).getByRole("treeitem", { name: /^Landing page/ })).toBeInTheDocument();
   });

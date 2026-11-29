@@ -1615,13 +1615,15 @@ React app for desktop, mobile and web: shell, task views, capture, editor, Chang
 settings) and the desktop shell in `app/src-tauri`. The core API behind it is a draft until the Rust
 side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 
-- **R-3.6.1** The sidebar has two tabs at its top, Tasks and Notes (the ARIA tabs pattern: the
+- **R-3.6.1** At the sidebar's top, below the product's and vault's names, is the one field,
+  "Search or type a command", drawn as a search field with its shortcut as its tooltip, as the tabs' are (R-3.6.54); there is no other search or command
+  field in the sidebar (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md). Below it the sidebar has two tabs, Tasks and Notes (the ARIA tabs pattern: the
   arrows, Home and End move between them). Tasks lists, in order: Capture, Inbox, Today, Upcoming,
   Views, Projects; Capture opens quick capture, the others are places, each with its own address.
   Beside Projects is its "+" ("New project", R-3.6.43) and below it the projects (links to their
-  pages). Notes has a filter field, "Recent" (the last 5 notes opened on this device that still
-  exist, newest first, by title, narrowed by the filter too), then the notes tree of each open vault
-  (R-3.6.41) under a "Notes" heading (the vault's name when several are open) with its "+". Changes
+  pages). Notes has "Recent" (the last 5 notes opened on this device that still
+  exist, newest first, by title, narrowed by the tree's filter too, R-3.6.41), then the notes tree of each open vault
+  (R-3.6.41) under a "Notes" heading (the vault's name when several are open) with its filter icon and its "+"; no filter field. Changes
   and Settings, and the sync, conflict and unavailable-vault indicators, stay below both tabs. The
   tab shown is remembered on the device; going to a note or the Notes place shows Notes, going to
   Inbox, Today, Upcoming, Views or a project shows Tasks, and Changes, conflicts and Settings keep
@@ -1630,8 +1632,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the action's name, never a row of the list below it. The Notes place itself lists nothing: it
   points to the tree (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md, docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
 - **R-3.6.2** The app opens on Today, and an unknown address shows Today.
-- **R-3.6.3** Shortcuts: `Mod-K` opens the command palette (in a note's text it makes a link, R-3.6.50; confirmed by the product owner, 2026-11-27, docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md), which lists every place and action
-  (the places and Settings, the sidebar's two tabs with their shortcuts; quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), open folder, the three themes) and filters by words, ignoring case and accents;
+- **R-3.6.3** Shortcuts: `Mod-K` opens the one field, "Search or type a command" (R-3.6.54; in a note's text it makes a link, R-3.6.50; confirmed by the product owner, 2026-11-27, docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md), whose commands (the command palette) are every place and action
+  (the places and Settings, the sidebar's two tabs with their shortcuts, Search with its shortcut (R-3.6.55); quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), open folder, the three themes), filtered by words, ignoring case and accents;
   `q` opens quick capture; `Mod-1` and `Mod-2` show the sidebar's Tasks and Notes tabs, also from a
   field, matched by physical key where the digit needs Shift (French AZERTY); web browsers keep
   `Ctrl-1`/`Ctrl-2` for their own tabs (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md). `Mod` is Cmd on Apple platforms and Ctrl elsewhere; the other platform's
@@ -1683,7 +1685,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   Errors from the core are shown in the UI's words for their code, never as raw codes or messages.
 - **R-3.6.11** Below 768 px wide the sidebar is a drawer behind a menu button, with the same Tasks
   and Notes tabs (R-3.6.1), and quick capture is a round button in thumb reach; no width scrolls
-  sideways (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
+  sideways (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md). The one field (R-3.6.54) is not in the drawer: the top bar's
+  magnifying glass, named "Search or type a command", opens it over the page as `Mod-K` does, closing the drawer (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md).
 - **R-3.6.12** The UI reaches vault content only through the core boundary (`app/src/core`, `CoreApi`)
   and has no markdown parser (E12). Only the app's own pages can call the desktop shell's commands.
 - **R-3.6.13** A task row shows a checkbox ringed in its priority's colour (R-3.6.59), the title with links (by
@@ -1985,13 +1988,22 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   vault's root, or a project's folder on its Notes tab) lists its `index.md` as "index" (docs/spec/06-ux.md "Notes tree"). A folder's disclosure (its chevron, or
   the arrow keys) opens and closes it; the open folders are
   remembered per vault on the device (none open when the device can't keep them). A click on a note
-  opens it in the editor, and the open note is marked. A filter field above the tree keeps the notes
+  opens it in the editor, and the open note is marked. The tree has no filter field; it filters by typing
+  (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md): a printable character typed on a row (no Ctrl, Cmd or Alt held; a space only once a
+  filter is started) starts the filter, shown above the tree as a chip, "Filtering:" with the text in
+  its own field, which then takes the typing (the caret at its end); Escape there or on a row, or the
+  chip's clear button ("Clear filter"), ends it and puts focus back on the tree's row; Down or Enter
+  in the chip's field goes to the first row; the chip left with its text emptied goes. A filter icon
+  ("Filter notes") beside the tree's "+" starts it, empty, for pointer users. The filter keeps the notes
   whose shown name has every typed word (ignoring case and accents), the folders whose name has them (with
-  their notes), and the folders above them, open. Keys: up and down move, right opens a folder or
+  their notes), and the folders above them, open. None of the tree's keys below is a printable
+  character, so typing never shadows one; `q`, quick capture's key outside fields (R-3.6.3), types
+  into the filter on a row, as in a field (assumed 2026-11-29, not confirmed). Keys: up and down move, right opens a folder or
   goes to its first child, left closes it or goes to the parent, Home and End go to the ends, Enter
   opens a note or a folder's `index.md` (toggling a folder without one), F2 renames, Delete deletes, Shift+F10 or the menu key opens the
   row's menu (docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
-  In the sidebar's Notes tab the filter is the tab's one field, over every tree and "Recent" (R-3.6.1).
+  In the sidebar's Notes tab the filter is one, over every tree and "Recent" (R-3.6.1), started from any
+  of them, its chip at the tab's top; a project's Notes tab has its own, its chip in the tree's bar.
 - **R-3.6.42** Changing notes and folders from the tree: "+" beside the tree's heading (in the
   sidebar) or above it (a project's Notes tab), the same control as R-3.6.1's, makes a new note or
   folder at the top level, and a folder's menu (right-click or "…") makes one in it; a note's and a
@@ -2160,11 +2172,23 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   quotes in the text; their cards stay as they are (R-3.6.22). Tables are drawn as grids (R-3.6.65)
   (docs/decisions/2026-11-27-the-live-view-renders-quotes-rules-and-code-blocks.md).
 
-- **R-3.6.54** Quick open (`Mod+O`, and in the command palette) is a dialog with one field: notes by
-  title and path through ranked search (R-3.2.29), the recent notes first while the field is empty;
-  Enter opens the selected note, `Mod+Enter` opens it beside the open one where the layout has room
-  *(convention)*.
-- **R-3.6.55** Search (`Mod+Shift+F`, a search field atop the sidebar, the command palette) is a page
+- **R-3.6.54** The one field, "Search or type a command" (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md), is a dialog with one
+  combobox over one listbox, opened by `Mod+K` (R-3.6.3), `Mod+O` (quick open is this field, not a dialog of its own), the
+  field at the sidebar's top (R-3.6.1) and, below 768 px, the top bar's magnifying glass (R-3.6.11). Its rows,
+  in labelled groups and in this order: the notes by title and path through ranked search (R-3.2.29,
+  quick open's ranking, at most 10), then the open tasks the same text finds (at most 5, as the search page
+  starts at To do, R-3.6.55), then the commands whose name has every word (R-3.6.3), Go to before
+  Actions; the last row is always "Search everywhere for “<text>”" ("Search everywhere" while the
+  field is empty), which opens the search page with the text. While the field is empty the notes are
+  the recent ones first (R-3.6.1 "Recent"), then the vault's first others, then every command. A leading `>`
+  (spaces before or after it are fine) lists the commands only: nothing is searched and there is no
+  search row. With no vault open it lists the commands only, without a search row. The arrows move
+  the selection round the ends, Enter runs the selected row (a note opens, a task opens its note at
+  its line (assumed 2026-11-29, not confirmed), a command runs, the search row opens the search page),
+  Escape closes it; Enter pressed before the typed text's hits arrive runs the row selected once they
+  have, never a row of the earlier list. `Mod+Enter` opens a note beside the open one where the layout has room
+  *(convention)*; with one note pane it opens it as Enter does. Nothing matching says so, above the search row.
+- **R-3.6.55** Search (`Mod+Shift+F`, the one field's last row "Search everywhere" with the field's text (R-3.6.54), the Search command) is a page
   whose field searches as you type (R-3.2.29): hits grouped Notes, Tasks, each with its snippet and
   the matched words highlighted, a task with its checkbox and chips; filters for kind, vault (when
   several are open), folder or project, and To do · Done · All for tasks; query terms typed in the

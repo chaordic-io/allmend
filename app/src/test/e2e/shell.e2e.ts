@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LOCALES } from "../../i18n/locales";
-import { MOD } from "./app";
+import { MOD, showNotes } from "./app";
 import { expect, test } from "./fixtures";
 
 // The Tasks tab's places, the two tabs, and Changes below them (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
@@ -39,15 +39,44 @@ test("R-3.6.1: the sidebar navigates by address", async ({ launch }) => {
   expect(await app.hash()).toBe("#/settings");
 });
 
-test("R-3.6.3: the command palette opens with Mod-K, filters and runs a command", async ({ launch }) => {
+// The one field, "Search or type a command" (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md).
+test("R-3.6.3: the one field opens with Mod-K; a leading > lists commands only and Enter runs one", async ({ launch }) => {
   const { app } = await launch();
   await app.press(`${MOD}+k`);
-  await app.waitFor({ role: "dialog", name: "Commands" });
-  await app.type({ role: "combobox", name: "Commands" }, "upcom");
+  await app.waitFor({ role: "dialog", name: "Search or type a command" });
+  await app.type({ role: "combobox", name: "Search or type a command" }, ">upcom");
   await app.waitFor({ role: "option", name: "Upcoming" });
+  expect(await app.exists({ role: "option", name: /^Search everywhere/ })).toBe(false);
   await app.press("Enter");
   await app.waitFor({ role: "heading", name: "Upcoming" });
-  expect(await app.exists({ role: "dialog", name: "Commands" })).toBe(false);
+  expect(await app.exists({ role: "dialog", name: "Search or type a command" })).toBe(false);
+});
+
+test("R-3.6.41: the notes tree filters by typing on a row, and from the filter icon", async ({ launch }) => {
+  const { app } = await launch();
+  await showNotes(app);
+  await app.waitFor({ role: "treeitem", name: "Inbox" });
+  expect(await app.exists({ role: "searchbox", name: "Filter notes" })).toBe(false);
+  // Task lists are trees too (R-3.6.67), so every query names the sidebar's notes tree.
+  await app.evaluate<null>("document.querySelector('#sidebar [role=tree] [role=treeitem][tabindex=\"0\"]').focus(); return null;");
+  await app.press("l");
+  await app.press("a");
+  await app.press("n");
+  // The "Filtering: …" chip, its field holding what was typed.
+  await app.waitFor({ role: "searchbox", name: "Filter notes" });
+  await expect.poll(() => app.evaluate<string>("return document.querySelector('.filter-chip input').value;")).toBe("lan");
+  await expect.poll(() => app.evaluate<number>("return document.querySelectorAll('#sidebar [role=tree] [role=treeitem]').length;")).toBe(1);
+  await app.waitFor({ role: "treeitem", name: "Landing page" });
+  await app.press("Escape");
+  await app.waitFor({ role: "treeitem", name: "Inbox" });
+  expect(await app.exists({ role: "searchbox", name: "Filter notes" })).toBe(false);
+  // The icon beside the heading, for pointer users; the chip's clear button ends it.
+  await app.click({ role: "button", name: "Filter notes" });
+  await app.type({ role: "searchbox", name: "Filter notes" }, "meeting");
+  await app.waitFor({ role: "treeitem", name: "Meeting notes" });
+  expect(await app.exists({ role: "treeitem", name: "Inbox" })).toBe(false);
+  await app.click({ role: "button", name: "Clear filter" });
+  await app.waitFor({ role: "treeitem", name: "Inbox" });
 });
 
 test("R-3.6.3: q opens quick capture and Escape closes it", async ({ launch }) => {
@@ -61,7 +90,8 @@ test("R-3.6.3: q opens quick capture and Escape closes it", async ({ launch }) =
 test("R-3.6.5: the UI follows the system's language (German)", async ({ launch }) => {
   const { app } = await launch({ locale: "de-DE" });
   await app.waitFor({ role: "link", name: "Eingang" });
-  await app.waitForText("Strg+K");
+  // The shortcut is the one field's tooltip (R-3.6.1), not text on the page.
+  expect(await app.evaluate<string>("return document.querySelector('.sidebar__palette').title;")).toBe("Strg+K");
   expect(await app.evaluate<string>("return document.documentElement.lang;")).toBe("de-DE");
 });
 
@@ -80,7 +110,8 @@ test("R-3.6.5, R-3.6.25: German picked in Settings applies at once and is kept a
 test("R-3.6.5: Swiss Standard German names the key Ctrl", async ({ launch }) => {
   const { app } = await launch({ locale: "de-CH" });
   await app.waitFor({ role: "link", name: "Eingang" });
-  await app.waitForText("Ctrl+K");
+  // The shortcut is the one field's tooltip (R-3.6.1), not text on the page.
+  expect(await app.evaluate<string>("return document.querySelector('.sidebar__palette').title;")).toBe("Ctrl+K");
   expect(await app.evaluate<string>("return document.documentElement.lang;")).toBe("de-CH");
 });
 
@@ -139,8 +170,9 @@ test("R-3.12.7: a private window that keeps no files says private browsing isn't
 // CSS unit tests pin the declarations; this pins what a user sees.
 
 /**
- * In the page: what of the sidebar's tabs doesn't fit, as descriptions; none when everything
- * fits. A label fits when it is shown whole (no ellipsis) on one line.
+ * In the page: what of the sidebar's one field and tabs doesn't fit, as descriptions; none when
+ * everything fits. A tab's label fits when it is shown whole (no ellipsis) on one line; the one
+ * field's when it is shown whole on at most two.
  */
 const OVERFLOWS = `
   const problems = [];
@@ -173,6 +205,15 @@ const OVERFLOWS = `
     inside(text, button.getBoundingClientRect(), what + "'s label", what);
     if (lines(text) !== 1) problems.push(what + "'s label takes " + lines(text) + " lines");
   };
+  // The one field's label: shown whole inside its button, wrapping between words to at most two
+  // lines rather than cut (review app-ui#2).
+  const field = sidebar.querySelector(".sidebar__palette");
+  inside(field, content(sidebar), "the one field", "the sidebar");
+  whole(field, "the one field");
+  const fieldText = field.querySelector(".sidebar__palette-text");
+  whole(fieldText, "the one field's label");
+  inside(fieldText, content(field), "the one field's label", "the one field");
+  if (lines(fieldText) > 2) problems.push("the one field's label takes " + lines(fieldText) + " lines");
   const tablist = sidebar.querySelector('[role="tablist"]');
   inside(tablist, content(sidebar), "the tabs", "the sidebar");
   for (const tab of tablist.querySelectorAll(".sidebar__tab")) label(tab, "tab " + tab.firstElementChild.textContent, content(tablist), "the tabs");
@@ -180,7 +221,7 @@ const OVERFLOWS = `
 `;
 
 for (const locale of LOCALES) {
-  test(`R-3.6.1: the tabs fit the 220px sidebar in ${locale}`, async ({ launch }) => {
+  test(`R-3.6.1: the one field and the tabs fit the 220px sidebar in ${locale}`, async ({ launch }) => {
     const messages = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "i18n", "locales", `${locale}.json`), "utf8")) as Record<string, string>;
     const { app } = await launch({ locale });
     await app.waitFor({ role: "tab", name: messages["sidebar.tasks"] ?? "" });

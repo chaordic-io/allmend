@@ -2,7 +2,7 @@ import type { VaultSummary } from "../core/types";
 import { useT } from "../i18n/useT";
 import { formatHash, type Route } from "../routing/routes";
 import { PRODUCT_NAME } from "../product";
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, type KeyboardEvent } from "react";
 import { SidebarNotes, SidebarProjects } from "./notes/SidebarSections";
 import { SIDEBAR_ITEMS, SIDEBAR_LABELS, SIDEBAR_TAB_LABELS, SIDEBAR_TABS, type SidebarItem, type SidebarTab } from "./sidebar";
 import { SyncStatusIndicator } from "./SyncStatusIndicator";
@@ -92,35 +92,6 @@ function SidebarTabs({
   );
 }
 
-/** The search field atop the sidebar (R-3.6.55): Enter opens the search page with its text. */
-function SidebarSearch({ shortcut, onSearch }: { readonly shortcut: ShortcutLabel; readonly onSearch: (text: string) => void }) {
-  const t = useT();
-  const [text, setText] = useState("");
-  return (
-    <form
-      role="search"
-      className="sidebar__search"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSearch(text.trim());
-        setText("");
-      }}
-    >
-      <input
-        type="search"
-        className="sidebar__search-field"
-        aria-label={t("search.field")}
-        aria-keyshortcuts={shortcut.aria}
-        placeholder={t("search.sidebarPlaceholder", { shortcut: shortcut.label })}
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-        }}
-      />
-    </form>
-  );
-}
-
 export function Sidebar({
   route,
   vault,
@@ -129,8 +100,6 @@ export function Sidebar({
   onTab,
   paletteShortcut,
   captureShortcut,
-  searchShortcut,
-  onSearch,
   tabShortcuts,
   onCapture,
   onPalette,
@@ -148,9 +117,6 @@ export function Sidebar({
   readonly onTab: (tab: SidebarTab) => void;
   readonly paletteShortcut: ShortcutLabel;
   readonly captureShortcut: ShortcutLabel;
-  readonly searchShortcut: ShortcutLabel;
-  /** Opens the search page with what was typed in the sidebar's field (R-3.6.55). */
-  readonly onSearch: (text: string) => void;
   readonly tabShortcuts: Readonly<Record<SidebarTab, ShortcutLabel>>;
   readonly onCapture: () => void;
   readonly onPalette: () => void;
@@ -171,13 +137,22 @@ export function Sidebar({
         <span className="sidebar__product">{PRODUCT_NAME}</span>
         {vault !== null && <span className="sidebar__vault">{vault.name}</span>}
       </div>
-      <button type="button" className="sidebar__palette" aria-keyshortcuts={paletteShortcut.aria} onClick={onPalette}>
-        <span>{t("palette.title")}</span>
-        <kbd className="kbd" aria-hidden="true">
-          {paletteShortcut.label}
-        </kbd>
+      {/* The one field, "Search or type a command" (R-3.6.3, R-3.6.54): it opens the field's
+          dialog, where the typing goes. Its shortcut is its tooltip, as the tabs' are: beside the
+          label it would cut the label short in the sidebar's width. */}
+      <button
+        type="button"
+        className="sidebar__palette"
+        aria-keyshortcuts={paletteShortcut.aria}
+        aria-haspopup="dialog"
+        title={paletteShortcut.label}
+        onClick={onPalette}
+      >
+        <svg className="sidebar__palette-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4" />
+        </svg>
+        <span className="sidebar__palette-text">{t("palette.title")}</span>
       </button>
-      {vault !== null && <SidebarSearch shortcut={searchShortcut} onSearch={onSearch} />}
       <SidebarTabs tab={tab} onTab={onTab} panelId={panelId} shortcuts={tabShortcuts} />
       <div className="sidebar__panel" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`}>
         {tab === "tasks" ? (

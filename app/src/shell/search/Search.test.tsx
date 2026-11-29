@@ -9,7 +9,7 @@ import { createFakeCore, detailOf, keyOf, refOf, task, VAULT, type FakeInit } fr
 import { folder } from "../../test/fakeFolders";
 import { present, ready, renderApp } from "../../test/render";
 import { RECENT_LIMIT, rememberNote } from "../notes/recent";
-import { QUICK_OPEN_LIMIT } from "./QuickOpen";
+import { NOTE_LIMIT, TASK_LIMIT } from "./SearchOrCommand";
 import { SEARCH_FIELD_ID } from "./SearchPage";
 
 const note = (path: string, title: string) => ({ vault: VAULT.id, path: path as NotePath, title });
@@ -40,6 +40,14 @@ const press = (key: string, extra: { shift?: boolean } = {}) => {
 
 const options = () => screen.getAllByRole("option");
 
+/** Opens the search page from the one field's last row, "Search everywhere" (R-3.6.54). */
+async function searchEverywhere(text: string) {
+  press("k");
+  const field = await screen.findByRole("combobox", { name: en["palette.title"] });
+  if (text !== "") await userEvent.type(field, text);
+  await userEvent.click(await waitFor(() => screen.getByRole("option", { name: text === "" ? en["palette.searchPage"] : en["palette.searchEverywhere"].replace("{text}", text) })));
+}
+
 /** The search page's own field (the sidebar has one of the same name). */
 const pageField = () => {
   const field = present(document.getElementById(SEARCH_FIELD_ID));
@@ -47,19 +55,38 @@ const pageField = () => {
   return field;
 };
 
-describe("R-3.6.54: quick open", () => {
-  it("opens with Mod+O; with the field empty the recent notes come first, then the others", async () => {
+/** The rows of one labelled group of the one field's list. */
+const group = (name: string) => within(screen.getByRole("group", { name })).getAllByRole("option");
+/** The note and task rows, by title. */
+const hitTitles = () => options().flatMap((o) => o.querySelector(".palette__hit-title")?.textContent ?? []);
+const searchRow = (text: string) => screen.getByRole("option", { name: text === "" ? en["palette.searchPage"] : en["palette.searchEverywhere"].replace("{text}", text) });
+
+describe("R-3.6.54: the one field, “Search or type a command” (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md)", () => {
+  it("opens with Mod+O as with Mod+K; with the field empty the recent notes come first, then the others, then the commands", async () => {
     rememberNote(VAULT.id, "Ideas.md");
     setup({ noteList: [note("Alpha.md", "Alpha"), note("Beta.md", "Beta"), note("Ideas.md", "Ideas")] });
     await ready();
     press("o");
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("combobox", { name: en["quickOpen.title"] })).toHaveFocus();
+    const dialog = await screen.findByRole("dialog", { name: en["palette.title"] });
+    expect(within(dialog).getByRole("combobox", { name: en["palette.title"] })).toHaveFocus();
+    expect(within(dialog).getByRole("combobox")).toHaveAttribute("placeholder", en["palette.placeholder"]);
     await waitFor(() => {
-      expect(options().map((o) => o.querySelector(".quick-open__title")?.textContent)).toEqual(["Ideas", "Alpha", "Beta"]);
+      expect(hitTitles()).toEqual(["Ideas", "Alpha", "Beta"]);
     });
     expect(within(dialog).getByRole("group", { name: en["notes.recent"] })).toHaveTextContent("Ideas");
+    expect(group(en["nav.notes"]).map((o) => o.querySelector(".palette__hit-title")?.textContent)).toEqual(["Alpha", "Beta"]);
+    // Then the commands, and last "Search everywhere".
+    expect(group(en["palette.group.navigate"])[0]).toHaveTextContent(en["nav.inbox"]);
+    expect(options().at(-1)).toBe(searchRow(""));
     expect(options()[0]).toHaveAttribute("aria-selected", "true");
+    // One combobox over one listbox, its rows in labelled groups (screen readers).
+    expect(within(dialog).getAllByRole("combobox")).toHaveLength(1);
+    expect(within(dialog).getByRole("listbox", { name: en["palette.title"] })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    press("k");
+    await waitFor(() => {
+      expect(hitTitles()).toEqual(["Ideas", "Alpha", "Beta"]);
+    });
   });
 
   it("with the field empty asks the core for its first notes only, and reads the recent ones by path", async () => {
@@ -72,31 +99,113 @@ describe("R-3.6.54: quick open", () => {
     const readNote = vi.spyOn(core, "readNote");
     press("o");
     await waitFor(() => {
-      expect(options()).toHaveLength(QUICK_OPEN_LIMIT);
+      expect(hitTitles()).toHaveLength(NOTE_LIMIT);
     });
     // The recent note far beyond the first rows comes first; a gone one is left out.
-    expect(options().map((o) => o.querySelector(".quick-open__title")?.textContent).slice(0, 3)).toEqual(["Note 59", "Note 0", "Note 1"]);
+    expect(hitTitles().slice(0, 3)).toEqual(["Note 59", "Note 0", "Note 1"]);
     expect(listNotes).toHaveBeenCalled();
-    for (const [, limit] of listNotes.mock.calls) expect(limit).toBe(QUICK_OPEN_LIMIT + RECENT_LIMIT);
+    for (const [, limit] of listNotes.mock.calls) expect(limit).toBe(NOTE_LIMIT + RECENT_LIMIT);
     expect(readNote.mock.calls.map(([, path]) => path).sort()).toEqual(["gone.md", "n59.md"]);
   });
 
-  it("searches titles and paths through ranked search as you type, and Enter opens the selected note", async () => {
+  it("lists notes by title and path, then open tasks, through ranked search as you type, then the commands; Enter opens the selected note", async () => {
+    const plan = task("Plan the launch", { path: "work/Launch.md" as NotePath, line: 4 });
     const { core } = setup({
       noteList: [note("Alpha.md", "Alpha")],
-      ranked: { plan: [hit("note", "work/Plan.md", "Plan", "Plan"), hit("note", "Planning.md", "Planning", "Planning")] },
+      ranked: { plan: [hit("note", "work/Plan.md", "Plan", "Plan"), hit("note", "Planning.md", "Planning", "Planning"), taskHit(plan, "Plan the launch", ["Plan"])] },
     });
     await ready();
-    press("o");
+    press("k");
     await userEvent.type(await screen.findByRole("combobox"), "plan");
     await waitFor(() => {
-      expect(options()).toHaveLength(2);
+      expect(hitTitles()).toEqual(["Plan", "Planning", "Plan the launch"]);
     });
-    expect(core.searched.at(-1)).toEqual({ scope: { kind: "all" }, request: { text: "plan", kind: "notes", titles: true, limit: 20, locale: "en-US" } });
-    expect(options()[0]).toHaveTextContent("work/Plan.md");
+    const requests = core.searched.filter((s) => s.request.text === "plan").map((s) => s.request);
+    expect(requests).toContainEqual({ text: "plan", kind: "notes", titles: true, limit: NOTE_LIMIT, locale: "en-US" });
+    expect(requests).toContainEqual({ text: "plan", kind: "tasks", status: "open", limit: TASK_LIMIT, locale: "en-US" });
+    expect(group(en["nav.notes"])[0]).toHaveTextContent("work/Plan.md");
+    expect(group(en["sidebar.tasks"])[0]).toHaveTextContent("work/Launch.md");
+    // The rows in order: notes, tasks, then no command has "plan", and "Search everywhere" last.
+    expect(options()).toHaveLength(4);
+    expect(options()[3]).toBe(searchRow("plan"));
     await userEvent.keyboard("{Enter}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(window.location.hash).toBe("#/notes/work/Plan.md");
+  });
+
+  it("a task opens in its note at its line", async () => {
+    const plan = task("Plan the launch", { path: "work/Launch.md" as NotePath, line: 4 });
+    setup({ ranked: { launch: [taskHit(plan, "Plan the launch", ["launch"])] } });
+    await ready();
+    press("k");
+    await userEvent.type(await screen.findByRole("combobox"), "launch");
+    await waitFor(() => {
+      expect(hitTitles()).toEqual(["Plan the launch"]);
+    });
+    await userEvent.keyboard("{Enter}");
+    expect(window.location.hash).toBe("#/notes/work/Launch.md?line=4");
+  });
+
+  it("a leading > lists the commands only: nothing is searched and there is no search row", async () => {
+    const { core } = setup({ noteList: [note("Upcoming ideas.md", "Upcoming ideas")], ranked: { upcom: [hit("note", "Upcoming ideas.md", "Upcoming ideas", "Upcoming ideas")] } });
+    await ready();
+    press("k");
+    const field = await screen.findByRole("combobox");
+    await userEvent.type(field, ">upcom");
+    expect(options().map((o) => o.textContent)).toEqual([en["nav.upcoming"]]);
+    // Spaces around the > are fine.
+    await userEvent.clear(field);
+    await userEvent.type(field, " >  upcom");
+    expect(options().map((o) => o.textContent)).toEqual([en["nav.upcoming"]]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(core.searched).toEqual([]);
+    expect(options().map((o) => o.textContent)).toEqual([en["nav.upcoming"]]);
+    // Without it, the note that matches comes first.
+    await userEvent.clear(field);
+    await userEvent.type(field, "upcom");
+    await waitFor(() => {
+      expect(hitTitles()).toEqual(["Upcoming ideas"]);
+    });
+    expect(options()[1]).toHaveTextContent(en["nav.upcoming"]);
+  });
+
+  it("the last row, “Search everywhere”, opens the search page with the text, or empty", async () => {
+    const { core } = setup();
+    await ready();
+    press("k");
+    await userEvent.type(await screen.findByRole("combobox"), "größe café");
+    await userEvent.click(await waitFor(() => searchRow("größe café")));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(pageField()).toHaveValue("größe café");
+    });
+    await waitFor(() => {
+      expect(core.searched.at(-1)?.request).toMatchObject({ text: "größe café", kind: "all" });
+    });
+    act(() => {
+      window.location.hash = "#/today";
+    });
+    await screen.findByRole("heading", { level: 1, name: en["nav.today"] });
+    press("k");
+    await userEvent.click(searchRow(""));
+    expect(await screen.findByRole("heading", { level: 1, name: en["search.title"] })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/search");
+  });
+
+  it("Enter on a text nothing matches opens the search page with it", async () => {
+    setup();
+    await ready();
+    press("k");
+    const field = await screen.findByRole("combobox");
+    await userEvent.type(field, "xyz");
+    await screen.findByText(en["palette.nothing"]);
+    expect(options()).toEqual([searchRow("xyz")]);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(pageField()).toHaveValue("xyz");
+    });
   });
 
   it("Enter pressed before the typed text's hits arrive opens the first of them, not the list shown before", async () => {
@@ -166,22 +275,24 @@ describe("R-3.6.54: quick open", () => {
     }
   });
 
-  it("an Enter that found no match is spent: a later change that brings a match opens nothing", async () => {
+  it("an Enter is spent once it has run: a later change opens nothing more", async () => {
+    // Regression (an Enter that found no match stayed armed): the pending Enter runs once, when
+    // the text's answer is in, and a sync that brings new hits afterwards changes nothing.
     const { core } = setup();
     await ready();
-    press("o");
+    press("k");
     const field = await screen.findByRole("combobox");
-    fireEvent.change(field, { target: { value: "xyz" } });
+    fireEvent.change(field, { target: { value: ">zzz" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    expect(await screen.findByText(en["quickOpen.empty"])).toBeInTheDocument();
+    expect(await screen.findByText(en["palette.empty"])).toBeInTheDocument();
     const before = window.location.hash;
-    // A sync or an agent adds a match; the dialog shows it and stays open.
-    core.data.ranked["xyz"] = [hit("note", "xyz.md", "xyz", "xyz")];
+    core.data.ranked["zzz"] = [hit("note", "zzz.md", "zzz", "zzz")];
+    fireEvent.change(field, { target: { value: "zzz" } });
     act(() => {
-      core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: ["xyz.md" as NotePath] });
+      core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: ["zzz.md" as NotePath] });
     });
     await waitFor(() => {
-      expect(options()[0]).toHaveTextContent("xyz.md");
+      expect(options()[0]).toHaveTextContent("zzz.md");
     });
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(window.location.hash).toBe(before);
@@ -193,31 +304,41 @@ describe("R-3.6.54: quick open", () => {
     press("o");
     const field = await screen.findByRole("combobox");
     await waitFor(() => {
-      expect(options()).toHaveLength(3);
+      expect(hitTitles()).toHaveLength(3);
     });
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     expect(options()[2]).toHaveAttribute("aria-selected", "true");
     expect(field).toHaveAttribute("aria-activedescendant", options()[2]?.id);
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}");
+    expect(options().at(-1)).toHaveAttribute("aria-selected", "true");
     await userEvent.keyboard("{ArrowDown}");
     expect(options()[0]).toHaveAttribute("aria-selected", "true");
-    await userEvent.keyboard("{ArrowUp}");
-    expect(options()[2]).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     expect(window.location.hash).toBe("#/notes/C.md");
   });
 
-  it("says when no note matches, and is in the command palette", async () => {
+  it("says when nothing matches, and closes on Escape", async () => {
     setup({ noteList: [note("A.md", "A")] });
     await ready();
     press("k");
-    await userEvent.type(await screen.findByRole("combobox"), en["command.quickOpen"].slice(0, 6));
-    await userEvent.keyboard("{Enter}");
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("combobox", { name: en["quickOpen.title"] })).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByRole("combobox"), "zzz");
-    expect(await within(dialog).findByText(en["quickOpen.empty"])).toBeInTheDocument();
+    await userEvent.type(await screen.findByRole("combobox"), "zzz");
+    const dialog = screen.getByRole("dialog");
+    expect(await within(dialog).findByText(en["palette.nothing"])).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("with no vault open lists the commands only, without a search row", async () => {
+    const { core } = renderApp({ core: createFakeCore() });
+    expect(await screen.findByText(en["vault.none.title"])).toBeInTheDocument();
+    press("k");
+    const field = await screen.findByRole("combobox", { name: en["palette.title"] });
+    expect(field).toHaveAttribute("placeholder", en["palette.commandsPlaceholder"]);
+    await userEvent.type(field, "zzz");
+    expect(screen.getByText(en["palette.empty"])).toBeInTheDocument();
+    expect(screen.queryAllByRole("option")).toEqual([]);
+    expect(core.searched).toEqual([]);
   });
 
   it("names each note's vault when several are open, and opens it in its own vault", async () => {
@@ -410,17 +531,15 @@ describe("R-3.6.55: the search page", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("opens from the sidebar's field with what was typed, and from the command palette", async () => {
+  it("opens from the one field's last row with what was typed, and from the Search command with its shortcut", async () => {
     const { core } = setup({ ranked });
     await ready();
-    const sidebarField = present(document.querySelector<HTMLInputElement>(".sidebar__search-field"));
-    expect(sidebarField).toHaveAccessibleName(en["search.field"]);
-    expect(sidebarField).toHaveAttribute("aria-keyshortcuts", "Control+Shift+F");
-    await userEvent.type(sidebarField, "größe café{Enter}");
+    // No search field of its own in the sidebar any more: the one field opens the page.
+    expect(document.querySelector(".sidebar__search-field")).toBeNull();
+    await searchEverywhere("größe café");
     await waitFor(() => {
       expect(pageField()).toHaveValue("größe café");
     });
-    expect(sidebarField).toHaveValue("");
     await waitFor(() => {
       expect(core.searched.at(-1)?.request.text).toBe("größe café");
     });
@@ -429,13 +548,13 @@ describe("R-3.6.55: the search page", () => {
     });
     await screen.findByRole("heading", { level: 1, name: en["nav.today"] });
     press("k");
-    await userEvent.type(await screen.findByRole("combobox"), en["search.title"]);
+    await userEvent.type(await screen.findByRole("combobox"), `>${en["search.title"]}`);
+    expect(screen.getByRole("option", { name: en["search.title"] })).toHaveTextContent("Ctrl+Shift+F");
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("heading", { level: 1, name: en["search.title"] })).toBeInTheDocument();
   });
 
   describe("the field and the address (06 \"Search page\": going back finds the search again)", () => {
-    const sidebarField = () => present(document.querySelector<HTMLInputElement>(".sidebar__search-field"));
     const ADDRESS = "#/search?q=gr%C3%B6%C3%9Fe%20caf%C3%A9";
 
     it("starts from the address: the field holds its words and they are searched", async () => {
@@ -468,10 +587,10 @@ describe("R-3.6.55: the search page", () => {
       expect(window.location.hash).toBe(ADDRESS);
     });
 
-    it("takes the sidebar field's words while the page is open, also words it showed before", async () => {
+    it("takes the one field's words while the page is open, also words it showed before", async () => {
       const view = setup({ ranked });
       await ready();
-      await userEvent.type(sidebarField(), "größe café{Enter}");
+      await searchEverywhere("größe café");
       await waitFor(() => {
         expect(pageField()).toHaveValue("größe café");
       });
@@ -480,7 +599,7 @@ describe("R-3.6.55: the search page", () => {
       await waitFor(() => {
         expect(window.location.hash).toBe("#/search?q=other");
       });
-      await userEvent.type(sidebarField(), "größe café{Enter}");
+      await searchEverywhere("größe café");
       await waitFor(() => {
         expect(pageField()).toHaveValue("größe café");
       });
@@ -490,13 +609,13 @@ describe("R-3.6.55: the search page", () => {
       expect(window.location.hash).toBe(ADDRESS);
     });
 
-    it("follows the address the sidebar's empty field opens", async () => {
+    it("follows the address the one field's empty search row opens", async () => {
       const { field } = await openSearch();
       await userEvent.type(field, "abc");
       await waitFor(() => {
         expect(window.location.hash).toBe("#/search?q=abc");
       });
-      await userEvent.type(sidebarField(), "{Enter}");
+      await searchEverywhere("");
       await waitFor(() => {
         expect(window.location.hash).toBe("#/search");
       });

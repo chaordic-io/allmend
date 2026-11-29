@@ -12,7 +12,7 @@ describe("R-3.6.5: the app speaks the user's language", () => {
   it("renders German with German key names", async () => {
     renderApp({ core: createFakeCore({ vaults: [VAULT] }), languages: ["de-DE", "en-US"] });
     expect(await screen.findByRole("link", { name: de["nav.inbox"] })).toBeInTheDocument();
-    expect(paletteButton()).toHaveTextContent("Strg+K");
+    expect(paletteButton()).toHaveAttribute("title", "Strg+K");
     // The page's language is set in an effect after the catalogue renders.
     await waitFor(() => {
       expect(document.documentElement.lang).toBe("de-DE");
@@ -22,7 +22,7 @@ describe("R-3.6.5: the app speaks the user's language", () => {
   it("renders Swiss Standard German with Swiss key names", async () => {
     renderApp({ core: createFakeCore({ vaults: [VAULT] }), languages: ["de-CH"] });
     expect(await screen.findByRole("button", { name: deCH["nav.openMenu"] })).toBeInTheDocument();
-    expect(paletteButton()).toHaveTextContent("Ctrl+K");
+    expect(paletteButton()).toHaveAttribute("title", "Ctrl+K");
     await waitFor(() => {
       expect(document.documentElement.lang).toBe("de-CH");
     });

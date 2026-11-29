@@ -5,7 +5,9 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../App";
 import "../../styles.css";
 import { loadCoreWasm } from "../coreParse";
+import type { NotePath } from "../../core/types";
 import { createDemoCore, withClosed, withHandoff } from "../demoData";
+import { VAULT } from "../fakeCore";
 import { createFakePlatform } from "../render";
 
 const root = document.getElementById("root");
@@ -26,6 +28,14 @@ if (params.has("moved")) {
 if (params.has("handoff")) withHandoff(core);
 // `?closed`: a paused, a done and an archived project beside the demo's two (R-3.6.60).
 if (params.has("closed")) withClosed(core, { kitchen: "Kitchen", trip: "Trip to Rome", birthday: "Plan a birthday" });
+// The one field's mixed rows for "lan" (R-3.6.54): notes, then open tasks, then the commands.
+const hit = (kind: "note" | "task", path: string, line: number, title: string) => ({ kind, vault: VAULT.id, path: path as NotePath, line, title, snippet: title, highlights: [], score: 1, task: null });
+core.data.ranked["lan"] = [
+  hit("note", "Landing page.md", 1, "Landing page"),
+  hit("note", "projects/Website relaunch/Research/Competitors.md", 1, "Competitors"),
+  hit("task", "projects/Website relaunch/index.md", 7, "Draft copy for Landing page"),
+  hit("task", "Inbox.md", 3, "Plan the landing page launch"),
+];
 createRoot(root).render(
   <StrictMode>
     <App core={core} platform={createFakePlatform("desktop")} keyboard="other" languages={languages} />

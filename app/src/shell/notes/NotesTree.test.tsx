@@ -37,6 +37,15 @@ async function sidebarTree(setup?: (core: ReturnType<typeof createDemoCore>) => 
   return { ...view, tree };
 }
 
+/** The Website relaunch project's Notes tab: the tree of its folder. */
+async function projectTree() {
+  at("#/projects/website?tab=notes");
+  renderApp({ core: createDemoCore({ conflicts: false }) });
+  const tree = await screen.findByRole("tree", { name: "Website relaunch" });
+  await within(tree).findByRole("treeitem", { name: "Research" });
+  return tree;
+}
+
 const focus = (element: HTMLElement) => {
   act(() => {
     element.focus();
@@ -128,7 +137,8 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
 
   it("filters notes by their file name (R-3.6.41)", async () => {
     const { tree } = await sidebarTree();
-    await userEvent.type(screen.getByRole("searchbox", { name: en["notes.filter"] }), "2026");
+    focus(item(tree, "Inbox"));
+    await userEvent.keyboard("2026");
     expect(await within(tree).findByRole("treeitem", { name: "2026-11-25" })).toBeInTheDocument();
     expect(within(tree).queryByRole("treeitem", { name: "Inbox" })).toBeNull();
   });
@@ -475,7 +485,8 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
 
   it("filters, ignoring case and accents", async () => {
     const { tree } = await sidebarTree();
-    await userEvent.type(screen.getByRole("searchbox", { name: en["notes.filter"] }), "q1 REVIEW");
+    focus(item(tree, "Inbox"));
+    await userEvent.keyboard("q1 REVIEW");
     expect(names(tree)).toEqual(["Work", "Q1 review"]);
     await userEvent.clear(screen.getByRole("searchbox", { name: en["notes.filter"] }));
     await userEvent.type(screen.getByRole("searchbox", { name: en["notes.filter"] }), "zzz");
@@ -506,6 +517,166 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     expect(screen.getByRole("menuitem", { name: en["notes.rename"] })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+/**
+ * Starts the filter on `later` with `letter`, which keeps several rows with `later` not the first,
+ * and checks that Down, and after Escape and a fresh start Enter, focus the first kept row
+ * (R-3.6.41; regression for review app-ui#3 and delta1#1).
+ */
+async function downAndEnterGoToFirst(tree: HTMLElement, later: string, letter: string) {
+  focus(item(tree, later));
+  await userEvent.keyboard(letter);
+  const kept = names(tree);
+  expect(kept.length).toBeGreaterThan(1);
+  expect(kept).toContain(later);
+  expect(kept[0]).not.toBe(later);
+  await userEvent.keyboard("{ArrowDown}");
+  expect(item(tree, kept[0] ?? "")).toHaveFocus();
+  // Escape on the row ends it there; started again on the later row, Enter goes to the first.
+  await userEvent.keyboard("{Escape}");
+  focus(item(tree, later));
+  await userEvent.keyboard(letter);
+  expect(names(tree)).toEqual(kept);
+  await userEvent.keyboard("{Enter}");
+  expect(item(tree, kept[0] ?? "")).toHaveFocus();
+}
+
+describe("R-3.6.41: the tree filters by typing (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md)", () => {
+  const chipField = () => screen.getByRole("searchbox", { name: en["notes.filter"] });
+  const chip = () => present(document.querySelector<HTMLElement>(".filter-chip"));
+
+  it("has no filter field until a key is typed on a row; then a “Filtering: …” chip takes the typing", async () => {
+    const { tree } = await sidebarTree();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(document.querySelector(".filter-chip")).toBeNull();
+    focus(item(tree, "Inbox"));
+    await userEvent.keyboard("lan");
+    expect(chip()).toHaveTextContent(en["notes.filtering"]);
+    expect(chipField()).toHaveValue("lan");
+    expect(chipField()).toHaveFocus();
+    expect(names(tree)).toEqual(["Landing page"]);
+    // The typing goes on in the chip's field.
+    await userEvent.keyboard("{Backspace}{Backspace}{Backspace}meet");
+    expect(names(tree)).toEqual(["Meeting notes"]);
+  });
+
+  it("q types into the filter on a row, not quick capture (R-3.6.3), and a space starts nothing", async () => {
+    const { tree } = await sidebarTree();
+    focus(item(tree, "Inbox"));
+    await userEvent.keyboard(" ");
+    expect(document.querySelector(".filter-chip")).toBeNull();
+    await userEvent.keyboard("q");
+    expect(screen.queryByRole("dialog", { name: en["capture.title"] })).toBeNull();
+    expect(chipField()).toHaveValue("q");
+    // A space goes into a filter already started: a second word.
+    await userEvent.keyboard("1 rev");
+    expect(chipField()).toHaveValue("q1 rev");
+    expect(names(tree)).toEqual(["Work", "Q1 review"]);
+  });
+
+  it("leaves the tree's own keys and every chord alone", async () => {
+    const { tree } = await sidebarTree();
+    focus(item(tree, "Inbox"));
+    await userEvent.keyboard("{ArrowDown}");
+    expect(item(tree, "Landing page")).toHaveFocus();
+    await userEvent.keyboard("{F2}");
+    expect(screen.getByRole("dialog", { name: "Rename “Landing page”" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    focus(item(tree, "Landing page"));
+    await userEvent.keyboard("{Delete}");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Landing page");
+    await userEvent.keyboard("{Escape}");
+    focus(item(tree, "Landing page"));
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    // A chord is the app's (Mod+K opens the one field), never the filter's.
+    focus(item(tree, "Landing page"));
+    await userEvent.keyboard("{Control>}k{/Control}");
+    expect(screen.getByRole("dialog", { name: en["palette.title"] })).toBeInTheDocument();
+    expect(document.querySelector(".filter-chip")).toBeNull();
+  });
+
+  it("Escape in the chip's field ends the filter and goes back to the tree", async () => {
+    const { tree } = await sidebarTree();
+    focus(item(tree, "Inbox"));
+    await userEvent.keyboard("zzz");
+    expect(await screen.findByText(en["notes.noMatch"])).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(document.querySelector(".filter-chip")).toBeNull();
+    const again = screen.getByRole("tree", { name: en["nav.notes"] });
+    expect(names(again)).toEqual(["daily", "projects", "Work", "Inbox", "Landing page", "Meeting notes"]);
+    // The row the filter was started on.
+    expect(item(again, "Inbox")).toHaveFocus();
+  });
+
+  it("Escape on a row while it filters ends the filter there; Down and Enter in the field go to the first match", async () => {
+    const { tree } = await sidebarTree();
+    focus(item(tree, "Inbox"));
+    await userEvent.keyboard("landing");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(item(tree, "Landing page")).toHaveFocus();
+    expect(chipField()).toHaveValue("landing");
+    await userEvent.keyboard("{Escape}");
+    expect(document.querySelector(".filter-chip")).toBeNull();
+    expect(item(tree, "Landing page")).toHaveFocus();
+    expect(names(tree)).toHaveLength(6);
+    // Enter in the field: the same.
+    await userEvent.keyboard("meet");
+    await userEvent.keyboard("{Enter}");
+    expect(item(tree, "Meeting notes")).toHaveFocus();
+  });
+
+  // Regression (review app-ui#3): Down and Enter went to the row the filter was started on, the
+  // tree's current row, when it still matched, not to the first row (R-3.6.41).
+  it("Down and Enter in the field go to the first row when the filter keeps several, started on a later one", async () => {
+    const { tree } = await sidebarTree();
+    await downAndEnterGoToFirst(tree, "Meeting notes", "n");
+  });
+
+  it("the chip's clear button ends the filter", async () => {
+    const { tree } = await sidebarTree();
+    focus(item(tree, "Inbox"));
+    await userEvent.keyboard("work");
+    expect(names(tree)).toEqual(["Work", "Q1 review"]);
+    await userEvent.click(screen.getByRole("button", { name: en["notes.clearFilter"] }));
+    expect(document.querySelector(".filter-chip")).toBeNull();
+    expect(names(tree)).toHaveLength(6);
+    expect(item(tree, "Inbox")).toHaveFocus();
+  });
+
+  it("the filter icon beside the heading starts it for pointer users; an emptied filter left goes", async () => {
+    const { tree } = await sidebarTree();
+    await userEvent.click(screen.getByRole("button", { name: en["notes.filter"] }));
+    expect(chipField()).toHaveFocus();
+    expect(chipField()).toHaveValue("");
+    await userEvent.keyboard("daily");
+    expect(names(tree)).toEqual(["daily", "2026-11-25"]);
+    await userEvent.clear(chipField());
+    // Leaving the empty field takes the chip away.
+    focus(item(tree, "daily"));
+    expect(document.querySelector(".filter-chip")).toBeNull();
+  });
+
+  it("a project's Notes tab has the same: its chip in the tree's bar", async () => {
+    const tree = await projectTree();
+    expect(screen.queryByRole("searchbox", { name: en["notes.filter"] })).toBeNull();
+    focus(item(tree, "Research"));
+    await userEvent.keyboard("design");
+    expect(chipField()).toHaveValue("design");
+    expect(chip().closest(".tree__bar")).not.toBeNull();
+    expect(names(tree)).toEqual(["Design notes"]);
+    await userEvent.keyboard("{Escape}");
+    expect(names(tree)).toEqual(["Research", "Design notes", "index"]);
+  });
+
+  // Regression (review delta1#1): the project tree's own chip went to the row the filter was
+  // started on, not the first row (R-3.6.41).
+  it("a project's tree: Down and Enter in its chip's field go to the first row", async () => {
+    const tree = await projectTree();
+    await downAndEnterGoToFirst(tree, "Design notes", "s");
   });
 });
 
@@ -556,10 +727,7 @@ describe("R-3.6.1, R-3.6.43: projects in the sidebar and on their page", () => {
   });
 
   it("shows a project's folder in its Notes tab", async () => {
-    at("#/projects/website?tab=notes");
-    renderApp({ core: createDemoCore({ conflicts: false }) });
-    const tree = await screen.findByRole("tree", { name: "Website relaunch" });
-    await within(tree).findByRole("treeitem", { name: "Research" });
+    const tree = await projectTree();
     // Notes by file name: the project's index.md is "index" (R-3.6.41).
     expect(names(tree)).toEqual(["Research", "Design notes", "index"]);
     await userEvent.click(item(tree, "Design notes"));
