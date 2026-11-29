@@ -389,6 +389,287 @@ trademark checks and the CLA review happen there anyway; .agents/work/main.md "O
 protocol is published as `0.1` with the code. `1.0` follows once the owner has confirmed the
 assumptions it covers.
 
+## Prior art
+
+Asked for by the product owner on 2026-11-29 ("we should research if any existing efforts exist,
+such that we do not jump the gun"). Researched on 2026-11-29 from the web. A source marked *read
+2026-11-29* was read on that date at the URL given (the project's own spec, repository or
+announcement). A point marked **(verify: …)** came from a search summary, a third party or a page
+that didn't say it outright, and must be checked against the primary source before anything rests
+on it. Our parts are abbreviated as **F** (the task line format in files), **C** (claims), **B**
+(derived blocked state), **H** (the decision handoff), **O** (the Outcome), **A** (attribution) and
+**S** (a conformance suite).
+
+**This corrects §2.** §2 says that none of the adjacent tools "specifies claims or a decision
+handoff as far as known". That holds for the decision handoff. It is wrong for claims: Beads,
+TASKS.md, `.tasks` and Claude Code's agent teams all have one (below).
+
+### P.1 Wire protocols between agents and clients (AAIF projects)
+
+The Agentic AI Foundation (Linux Foundation) has hosted MCP, goose and AGENTS.md since its founding.
+A2A joined it on 2026-08-17. On 2026-10-22/23 it added Agent Skills (Anthropic), Open Responses
+(OpenAI), OpenEnv (Hugging Face) and OpenSandbox (Alibaba), so it has ten projects, among them
+agentgateway and Agent Router (*read 2026-11-29*: https://aaif.io/blog/a2a-joins-aaif;
+https://www.techzine.eu/news/applications/145242/agentic-ai-foundation-expands-with-four-open-source-projects/;
+the project count and Agent Router **(verify: https://aaif.io/news/)**). None of the ten is a task
+tracker or a coordination format for shared work items.
+
+- **A2A (Agent2Agent).** Google published it in April 2025 and gave it to the Linux Foundation in
+  June 2025. It moved to the AAIF on 2026-08-17. v1.0 came in March 2026. The licence is
+  Apache-2.0 (*read 2026-11-29*: https://a2a-protocol.org/latest/specification/,
+  https://github.com/a2aproject/A2A, https://aaif.io/blog/a2a-joins-aaif).
+  - *What it covers:* one client agent delegates a task to one remote agent over HTTP/JSON-RPC or
+    gRPC. A `Task` has `id`, `contextId`, `status` (`state`, `message`, `timestamp`), `artifacts`
+    (the outputs), `history` and `metadata`. The states are `SUBMITTED`, `WORKING`,
+    `INPUT_REQUIRED`, `AUTH_REQUIRED`, and the terminal `COMPLETED`, `FAILED`, `CANCELED` and
+    `REJECTED`. Push notifications are webhooks. Extensions are identified by URI and declared in
+    the Agent Card, and "anyone is able to define, publish, and implement an extension"
+    (*read 2026-11-29*: https://a2a-protocol.org/latest/topics/extensions/).
+  - *Overlap:* **F** none. **C** none: a task belongs to the remote agent that received it, and
+    there is no assignee, lock or claim. **B** none: `referenceTaskIds` on a message gives context
+    only and orders nothing. **H** partial: `INPUT_REQUIRED` is the remote agent pausing to ask its
+    own client, inside one conversation. Our question is a separate, durable task assigned to a
+    person that anyone can see. **O** partial: artifacts are a task's results, but they aren't a
+    one-line decision. **A** partial: signed Agent Cards identify agents, but there is no change log
+    of edits.
+  - *Verdict: ALIGN.* A2A is a different layer: delegating work across organisations, not a shared
+    list of work. Allmend could later offer an A2A agent that maps our derived states onto A2A's: a
+    held task is `WORKING`, a task blocked by an open question task is `INPUT_REQUIRED`, done is
+    `COMPLETED`, cancelled is `CANCELED`, and a refused claim is `REJECTED`. Our names shouldn't
+    contradict theirs.
+- **ACP (Agent Communication Protocol, IBM/BeeAI).** It is merged into A2A. Its README says "ACP is
+  now part of A2A under the Linux Foundation!" and links a migration guide. The licence is
+  Apache-2.0 (*read 2026-11-29*: https://raw.githubusercontent.com/i-am-bee/acp/main/README.md).
+  The merger was announced in August 2025 **(verify:
+  https://lfaidata.foundation/?p=7689)**.
+  *Verdict:* nothing to adopt. It is covered by A2A.
+- **"ACP" is also the Agent Client Protocol** of Zed and JetBrains: a protocol between an editor and
+  a coding agent, governed by an interim Zed–JetBrains model with an RFD process **(verify:
+  https://agentclientprotocol.com/community/governance)**. It has no shared tasks. It matters only
+  for naming: three-letter agent-protocol acronyms collide (§3.7).
+- **ANP (Agent Network Protocol).** A W3C *Community Group* draft (AI Agent Protocol CG, since May
+  2025) about agent identity (DIDs), discovery and messaging on the open web. It is not a W3C
+  standard **(verify: https://www.w3.org/groups/cg/agentprotocol)**. *Verdict:* no overlap with
+  F–O. DIFFER, nothing to adopt.
+- **MCP tasks.** These were an experimental core feature in revision 2025-11-25, with the statuses
+  `working`, `input_required`, `completed`, `failed` and `cancelled`, plus a TTL, polling and
+  `tasks/list` (*read 2026-11-29*:
+  https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks). Revision
+  2026-07-28 moved them into the official extension `io.modelcontextprotocol/tasks` (SEP-2663). It
+  drops `tasks/result` and `tasks/list`, adds `tasks/update` for input in mid-flight, and lists
+  "human approvals" as a use (*read 2026-11-29*:
+  https://modelcontextprotocol.io/specification/2026-07-28/changelog.md,
+  https://modelcontextprotocol.io/extensions/tasks/overview). The extension's licence is
+  Apache-2.0. Its stage is unclear: the extensions page says "Beta, to Core", while the repository
+  README calls the 2026-07-28 schema "Stable" **(verify:
+  https://modelcontextprotocol.io/extensions/overview;
+  https://github.com/modelcontextprotocol/ext-tasks)**.
+  - *Overlap:* an MCP task is a **handle for one long-running request**, bound to its requestor and
+    deleted after its TTL. It is not a work item that people and several agents share. There is no
+    **F**, **C**, **B** or **A**. **H** is analogous (`input_required` with elicitations).
+  - *Verdict: DIFFER on the concept, ALIGN on the words.* The word "task" now means two things to
+    MCP users. Our spec must say that a protocol task is a work item, not an MCP task. If a
+    `complete_task` call or a claim ever takes long, Allmend's server could return an MCP task
+    handle for it.
+- **MCP elicitation and sampling.** Elicitation is a server asking the *user of the current client*
+  for structured input (form mode) or sending them to a URL (URL mode, added in 2025-11-25
+  **(verify:
+  https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)**). In 2026-07-28,
+  the multi round-trip request pattern (`InputRequiredResult`) carries it. Sampling is deprecated
+  in that revision (*read 2026-11-29*: changelog above).
+  - *Overlap:* **H** only. Elicitation is synchronous and needs that person to be at that client.
+    Our handoff works when the person is elsewhere or answers days later, and it leaves a record in
+    the vault.
+  - *Verdict: ALIGN.* `claim_task` or `next` could *also* send an elicitation when the person is
+    present. The question task stays the durable form.
+- **MCP's extension framework** (2026-07-28). Third parties name extensions
+  `{reversed-domain}/{name}`, for example `com.example/my-extension`. Extensions are opt-in, and
+  official ones go through Experimental → Beta → Stable. Becoming Stable needs two interoperating
+  implementations and a *conformance scenario* (*read 2026-11-29*:
+  https://modelcontextprotocol.io/extensions/overview). This is the nearest existing home for our
+  operations binding (§3.1 part 5). It is also the same idea as our conformance suite.
+- **AGENTS.md.** Plain markdown instructions for coding agents ("a README for agents"), with no
+  required fields or schema. The AAIF stewards it, and the site is © "AGENTS.md a Series of LF
+  Projects, LLC". The site states no licence (*read 2026-11-29*: https://agents.md). It has nothing
+  on tasks, claims or handoffs. *Verdict: ADOPT, as now.* It is the delivery channel: Allmend's
+  managed block already writes our rules into it (R-3.3.71). Whether a "Working with tasks" section
+  could become a recognised AGENTS.md convention is a question for that project, not something we
+  can decide.
+- **goose** (Block). It is an agent runtime, not a task format. No overlap.
+
+### P.2 Trackers with agents as assignees (proprietary products)
+
+- **Linear's agent platform.** Agents are app users. Assigning an issue to an agent sets it as
+  `delegate`, and the human stays `assignee` ("keeps humans in ownership"). An Agent Session has the
+  states `pending`, `active`, `awaitingInput`, `error`, `complete` and `stale`, which Linear derives
+  from the activities the agent emits: `thought`, `action`, `elicitation`, `response` and `error`.
+  A human answers with a `prompt` activity (*read 2026-11-29*:
+  https://linear.app/developers/agents, https://linear.app/developers/agent-interaction).
+  - *Overlap:* **C** partial (delegation, no compare-and-swap described). **H** close:
+    elicitation is a question in the session, not a separate task. **A** yes: agents are actors.
+    **F** none. It is proprietary and API-only.
+  - *Verdict: ALIGN.* It is the strongest outside evidence for two of our choices. One is the
+    distinction between delegate and owner, which our `assigned` mode expresses through `@assign`.
+    The other is `stale` as a derived state, as in our R-3.3.79. A Linear adapter could map our
+    question task onto `elicitation`.
+- **Jira (Atlassian).** "Agents in Jira" has been generally available since May 2026. Rovo and
+  third-party agents (for example GitHub Copilot) appear in the assignee field, can be triggered by
+  @mention, a workflow transition or a board column, and every action an agent takes is logged on
+  the work item **(verify:
+  https://support.atlassian.com/jira-software-cloud/docs/collaborate-on-work-items-with-ai-agents/;
+  https://www.atlassian.com/blog/announcements/ai-agents-in-jira)**. *Overlap:* **C** as
+  assignment, **A**. *Verdict:* proprietary. Nothing to adopt, but it confirms the pattern of
+  agents as assignees.
+- **GitHub Copilot coding agent.** An issue is assigned to Copilot like any user (on the web, with
+  `gh issue edit`, or through the GraphQL mutation `replaceActorsForAssignable`). The agent
+  acknowledges with a reaction and opens a pull request for review **(verify:
+  https://docs.github.com/en/copilot/using-github-copilot/coding-agent/using-copilot-to-work-on-an-issue)**.
+  The current cloud-agent page doesn't cover attribution or asking for input (*read 2026-11-29*:
+  https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/create-a-pr).
+  *Verdict:* proprietary. The pull request plays the part of the Outcome. Nothing to adopt.
+- **Notion Custom Agents.** These are autonomous agents with their own permissions that track
+  requests in databases and are triggered by @mention. Assigning tasks to agents through an
+  Assignee property is a third-party recommendation, not a documented feature **(verify:
+  https://www.notion.com/blog/introducing-custom-agents)**. *Verdict:* no specification to align
+  with.
+
+### P.3 File-based task tools for agents (closest to us)
+
+- **Beads** (Steve Yegge). An issue tracker for coding agents, MIT licence. Its store is now Dolt:
+  an embedded single writer by default, or a `dolt sql-server` for several writers. The
+  `issues.jsonl` file is only an export, "not the source of truth". Dependencies are `blocks`,
+  `related` and `parent-child`. `bd ready` lists tasks with no open blockers. `bd update <id>
+  --claim` "atomically claim[s] a task (sets assignee + in_progress)". There is threaded messaging,
+  and an audit trail (*read 2026-11-29*: https://github.com/steveyegge/beads, which now shows the
+  `gastownhall/beads` repository **(verify that it moved)**).
+  - *Overlap:* **C** yes (atomic, one mode). **B** yes (derived ready and blocked). **A** partial.
+    **F** no: the files are a database, not markdown people edit. **H** and **O** no.
+  - *Verdict: ALIGN.* It is independent evidence that atomic claims and derived blocked state are
+    what agents need. Our `claim`/`next --claim` match `bd update --claim`/`bd ready --claim`. It is
+    not a format we could adopt, because it isn't plain markdown.
+- **Backlog.md.** One markdown file per task with YAML front matter, in a Git repository. It has
+  dependencies ("what a task waits on and what waits on it"), acceptance criteria, a Definition of
+  Done, an MCP server and AGENTS.md set-up. The licence is MIT, with about 7.5k stars. It has no
+  claim or lock: its advice is one task per agent session (*read 2026-11-29*:
+  https://github.com/MrLesk/Backlog.md).
+  - *Overlap:* **F** different shape (a file per task, front matter, not task lines). **B** partial
+    (it shows dependencies, and no derived blocked state is described). No **C**, **H**, **O** or
+    **A**.
+  - *Verdict:* a possible adopter of a Reader level (§3.5) rather than a competing standard.
+- **TASKS.md** (`tasksmd/tasks.md`). A community spec positioned as "the companion to AGENTS.md",
+  MIT licence, 7 stars. It has priority headings `## P0`–`## P3`, checkbox tasks, and metadata as
+  bold bullets (`**ID**`, `**Blocked by**`, and `**Blocked**` with a free-text reason such as
+  `needs-user-approval`). An agent claims a task by appending `(@agent-id)`, which is "best-effort"
+  and racy. In a git-native backend, `tasks claim <id>` uses compare-and-swap on a git ref. There is
+  a linter, and an MCP server `tasks-mcp` (`pick_task` returns `missing`, `already_claimed`,
+  `blocked` or `ready`). Finished tasks are deleted, "git log is your history"
+  (*read 2026-11-29*: https://github.com/tasksmd/tasks.md).
+  - *Overlap:* **F** similar (markdown checkboxes), but the syntax is incompatible. **C** yes, with
+    refusal reasons, like ours. **B** yes. **H** only as a free-text `Blocked` reason. No **O**.
+    History lives in git, not in attribution.
+  - *Verdict: DIFFER.* Deleting finished tasks contradicts our Outcome and read-back, which needs
+    the done question task to stay. The name **TASKS.md is taken** (§3.7 option (c)).
+- **`.tasks`** (agenttasks.dev, `@speekl/tasks`). "An open format for agent task state", spec v2,
+  versioned apart from its CLI, MIT licence, 13 stars. A task is a directory with a `task.md`
+  manifest. Its front matter has `status`, `priority`, `depends_on`, `assignee`, `claimed_by` and
+  `claimed_session`, and the directory also holds `design.md`, `state.md` (where to resume) and
+  `log.md`. A claim fails if the task is blocked or another live session holds it. Every write
+  takes the tree's single lock, and "a crashed session's claim is taken over, not lost"
+  (*read 2026-11-29*: https://agenttasks.dev/, https://github.com/speekl-official/tasks).
+  - *Overlap:* **C** yes, close to ours, including sessions, which are like our instances. **B**
+    yes. `log.md` is like our `Log:`. **A** partial. **F** different (a directory per task). **H**
+    and **O** no.
+  - *Verdict: ALIGN.* It is the effort closest to ours in spirit. It shows that "an open format for
+    agent tasks" is already claimed by small projects. Contacting its author before publishing
+    would be courteous, and it is a likely Reader/Host adopter.
+- **todo.txt.** A one-line plain-text task format: `x` for done, `(A)` for priority, dates,
+  `+project`, `@context`, and `key:value` extensions. It has no ids, dependencies or assignment.
+  The repository is GPL-3.0, and whether that covers the format text is unclear (*read
+  2026-11-29*: https://github.com/todotxt/todo.txt). *Verdict:* precedent for one-line tasks with
+  extensible tokens, and for keeping unknown tokens. Nothing on coordination.
+- **Taskwarrior.** Hooks (`on-add`, `on-modify`) receive and return each task as JSON on one line,
+  and a non-zero exit refuses the change (*read 2026-11-29*: https://taskwarrior.org/docs/hooks/).
+  `depends` and the TaskChampion sync server exist **(verify:
+  https://taskwarrior.org/docs/)**. *Verdict:* precedent for a hook that refuses a write (our
+  claim refusal) and for derived blocked state (`+BLOCKED`, **(verify)**). It doesn't use markdown
+  and has no agent conventions.
+- **Claude Code task lists and agent teams** (Anthropic). The `TaskCreate`/`TaskUpdate`/`TaskList`/
+  `TaskGet` tools use the statuses `pending`, `in_progress`, `completed` and `deleted`. In
+  *experimental* agent teams, a task "can also depend on other tasks and shows as blocked … until
+  they're completed". Teammates "self-claim" "the next unassigned, unblocked task", and "task
+  claiming uses file locking to prevent race conditions". Tasks are stored under
+  `~/.claude/tasks/{team-name}/`. Hooks (`TaskCreated`, `TaskCompleted`) can refuse a change
+  (*read 2026-11-29*: https://code.claude.com/docs/en/agent-teams,
+  https://code.claude.com/docs/en/agent-sdk/todo-tracking.md). Sharing a list across sessions with
+  `CLAUDE_CODE_TASK_LIST_ID` **(verify)** comes from third-party guides only.
+  - *Overlap:* **C** yes (file lock). **B** yes (derived). **F** no (a private JSON store in the
+    user's home, not the project's files). No **H**, **O** or human participants in the list.
+  - *Verdict: ALIGN.* It is the same claim-and-blocked model inside one vendor's tool, and it isn't
+    published as a format for others.
+- **Seen but not assessed:** SLOP.md (a "v1.0 draft" envelope for handoffs between agents and
+  human operators), the `.agents` protocol (scheduled `tasks/*/task.md`) and Open Task Relay
+  **(verify: https://eclecticventures.net/slopmd/; https://dotagentsprotocol.com/)**. They are
+  small, and none showed claims combined with a durable decision record.
+
+### P.4 Human-in-the-loop in SDKs and UI protocols
+
+- **AG-UI** (CopilotKit), a protocol between an agent and a front end. A run can end with
+  `outcome: "interrupt"` and interrupts carrying `id`, `reason` (for example `human_approval`) and
+  `payload`. A resume must answer every open interrupt. It is marked *draft* **(verify:
+  https://docs.ag-ui.com/concepts/interrupts.md)**.
+- **OpenAI Agents SDK.** A tool can set `needs_approval`, and a run pauses with `interruptions`. A
+  `RunState` can be saved as JSON and resumed in another process after `approve`/`reject`
+  (*read 2026-11-29*: https://openai.github.io/openai-agents-python/human_in_the_loop/). It is an
+  SDK feature, not a protocol.
+- *Overlap:* **H** only, and only as approve or reject of one step in one run. *Verdict: DIFFER.*
+  Ours is a question with options, an Outcome text and links, answered asynchronously by any person
+  in the shared files. Those are runtime mechanisms for one session.
+
+### P.5 What this means
+
+1. **Nothing existing covers the combination.** No effort found combines a format people edit
+   directly (F), an atomic claim with modes, instances and refusal reasons (C), blocked as a
+   derived state (B), a decision handoff to a person that stays on record with a one-line Outcome
+   the agent reads back (H, O), a per-write actor log (A), and a conformance suite (S). The decision
+   handoff with its Outcome appears nowhere as a written rule. It is the part that is genuinely
+   new.
+2. **The parts are converging without a standard.** Atomic claims plus derived blocked state appear
+   independently in Beads, TASKS.md, `.tasks` and Claude Code. "Agent as assignee or delegate"
+   appears in Linear, Jira and GitHub. Human input as an interrupted state appears in A2A
+   (`INPUT_REQUIRED`), MCP (`input_required`), Linear (`awaitingInput`) and AG-UI (interrupt). That
+   is evidence that our design is right. It also means that "an open protocol for agent tasks" is a
+   crowded phrase: at least two small projects (TASKS.md and `.tasks`) already call themselves an
+   open format for this, and neither has visible adoption beyond its author.
+3. **The foundations work at a different layer.** A2A and MCP standardise the *wire* (delegating a
+   request, operation handles, asking the person at the client). Neither standardises a *shared
+   work list*, and the AAIF has no project for one. MCP's extension framework does give a
+   recognised home for third-party operation sets, with conformance scenarios.
+4. **Recommendation (the owner decides; it is not yet a numbered question):** don't launch a standalone "protocol" now.
+   Instead:
+   - (a) Publish the coordination rules as an *Allmend profile*. The file rules are delivered
+     through the AGENTS.md managed block as now, and the operations as an MCP extension under our
+     own prefix (for example `app.allmend/tasks`, following the MCP naming rule), with the
+     conformance suite as that extension's conformance scenarios.
+   - (b) Align the words: name the derived states so they map onto A2A and MCP (`input_required`
+     for "blocked on an open question task", `rejected` for a refused claim), and say in the text
+     that a protocol task is a work item, not an MCP task.
+   - (c) Contact the TASKS.md and `.tasks` authors before publishing, to compare semantics.
+   - (d) Revisit a neutral, standalone protocol, possibly proposed to the AAIF, once outside
+     implementers ask for one.
+5. **Consequences for §Q:**
+   - **Name (§Q1):** TASKS.md is taken. "Protocol" over-claims for a profile. Three-letter
+     acronyms collide (ACP means two things already, and CTP and STP are in use elsewhere). A
+     profile can carry the brand ("Allmend task conventions"), and §3.7's argument for a neutral
+     name only applies when we seek a standalone standard.
+   - **Licence (§Q2):** Apache-2.0 is the norm in this space (A2A, MCP, the MCP tasks extension,
+     ACP). The small file formats are MIT. Recommendation (a), Apache-2.0 for schemas and suite
+     with CC-BY-4.0 text, stays consistent with that.
+   - **Scope (§Q4):** a profile scoped to F, C, B, H, O and A, with the operations as an MCP
+     extension, is option (a) of §Q4 with a different home for part 5.
+   - **Governance (§Q7):** an MCP extension under our prefix stays ours. Moving toward the AAIF
+     would mean the MCP extension track (Experimental → Beta → Stable, which needs two
+     interoperating implementations) rather than a new foundation project.
+
 ## Q. Questions for the user
 
 1. **Name:** Options: (a) Commons Task Protocol *(recommended: neutral, echoes "Allmend", after a
@@ -422,3 +703,7 @@ assumptions it covers.
 ## Built
 
 <!-- Conventions taken during the build, so they can be revisited. -->
+
+**Deferred (2026-11-29):** product owner: "I think open-agent task protocol can wait. Also, we should
+research if any existing efforts exist, such that we do not jump the gun." Not built before the
+first release; a prior-art review comes first (see "Prior art").

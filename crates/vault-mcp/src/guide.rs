@@ -20,8 +20,10 @@ pub const GUIDE_CLI: &str = r#"## Command line
 
 Run `allmend <command> --help` for a command's options. Every command works on the vault at
 `--vault <path>`, else the nearest folder at or above the current one with a `.allmend/`
-folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli` (claims
-with `--as agent:<name>` as that agent).
+folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli`; claims
+and every `note` and `file` command but `note new` take `--as agent:<name>` (and `--instance
+<name>` for one of several copies) to record them as that agent. A `<note>` is a note's path, file name or title, as
+a `[[link]]` names it.
 
 | Command | What it does |
 |---------|--------------|
@@ -41,6 +43,17 @@ with `--as agent:<name>` as that agent).
 | `allmend attach <file> --note <note>` | copy a file into the attachments folder and link it from the note |
 | `allmend attachments [--note <note>]` | the files that are not notes, with the notes linking to them |
 | `allmend note new <title>` | create a note |
+| `allmend note show <note>` | print a note's text; `--json` gives its `path`, `rev` and `content` |
+| `allmend note write <note> [--if-rev <rev>] [--file <path>]` | replace a note's whole text with stdin (or the file); a note that exists needs `--if-rev` with the rev `note show --json` gave, and is refused when it changed since; without it, only a new note (a path ending in `.md`) is written |
+| `allmend note append <note> [text] [--heading <heading>]` | append the text (or stdin) to a note, under the heading if given; a missing note is created when `<note>` is a path ending in `.md` |
+| `allmend note edit <note> --replace <old> --with <new> [--if-rev <rev>]` | replace text that occurs exactly once in the note, as written; repeatable, the edits may not overlap |
+| `allmend note rename <note> <name>` | rename a note in its folder; links to it are rewritten, its heading stays |
+| `allmend note move <note> <folder>` | move a note into a folder; links to it are rewritten |
+| `allmend note delete <note>` | delete a note; `allmend undo <change>` brings it back |
+| `allmend file add <file> [--folder <folder>]` | copy a file that is not a note into a folder of the vault; a taken name is refused |
+| `allmend file rename <path> <name>` | rename a file that is not a note; links to it are rewritten |
+| `allmend file move <path> <folder>` | move a file that is not a note into a folder; links to it are rewritten |
+| `allmend file delete <path>` | delete a file that is not a note; `allmend undo <change>` brings it back |
 | `allmend folder new <path>` | create an empty folder |
 | `allmend project new <name> [--in <folder>]` | create a project folder with its `index.md` (default: at the vault's root) |
 | `allmend project mark <folder>` | make a folder a project: `type: project` in its `index.md`, created when missing |

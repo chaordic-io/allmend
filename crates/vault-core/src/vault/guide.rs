@@ -15,7 +15,7 @@ pub const GUIDE_END: &str = "<!-- allmend:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 12;
+pub const GUIDE_VERSION: u32 = 13;
 
 /// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
@@ -146,6 +146,12 @@ People and agents share this vault as equals: assign, track and hand over work t
 
 - Prefer the command line (`allmend add`, `allmend done <id>`, `allmend edit <id>`, …)
   or the MCP server (`allmend mcp`): they keep ids, recurrence and history right.
+- Without MCP (a sandbox with only the command line), work on notes with `allmend note show`,
+  `write`, `append`, `edit`, `rename`, `move` and `delete`, each with `--as agent:<your name>`
+  so your changes carry your name. `allmend note write <note> --if-rev <rev>` replaces the text
+  only if the note still has the rev `allmend note show <note> --json` gave; `allmend note edit
+  <note> --replace <old> --with <new>` changes only that text; `rename` and `move` rewrite the
+  links to the note.
 - Editing the files directly is fine too: change only the lines you mean to, keep tokens you
   don't know, then run `allmend lint` and fix what it reports until it is clean
   (`allmend lint --fix` writes the canonical forms).
@@ -163,7 +169,7 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- allmend:start -->\n",
-    "<!-- allmend:guide-version 12 -->\n",
+    "<!-- allmend:guide-version 13 -->\n",
     guide_body!(),
     "<!-- allmend:end -->\n"
 );
@@ -367,7 +373,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 12] = [
+    const BODY_HASHES: [(u32, &str); 13] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -436,6 +442,11 @@ mod tests {
         (
             12,
             "022c67759ad713216ab78e15840c6bb0c0ac88557ec016d1094521c29051358c",
+        ),
+        // The note commands with `--as` for agents without MCP (R-3.3.84, R-3.3.85).
+        (
+            13,
+            "c2b45d3b0705f96c0d5c1709707188918d6d714160f37114984fb929c69f0672",
         ),
     ];
 

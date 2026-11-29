@@ -1081,7 +1081,8 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
 
 #### 3.3.3 Command-line tool
 `crates/vault-cli/`: the `allmend` binary. Its task and note commands call the MCP tools
-(R-3.3.40 to R-3.3.45) as the actor `cli`, so both routes write the same way. Text output is English.
+(R-3.3.40 to R-3.3.45) as the actor `cli` (or the agent `--as` names, R-3.3.79, R-3.3.84), so both
+routes write the same way. Text output is English.
 
 - **R-3.3.53** Exit codes: 0 success; 1 the command failed (not found, invalid input, a rev
   mismatch, an existing vault or project); 2 invalid usage; 3 no vault, or a vault that cannot be
@@ -1359,6 +1360,43 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   status: under `.allmend/local/`, so never listed, watched, synced or in history (R-3.3.1), and a
   damaged file is no presence rather than an error. Presence is noted only for an agent
   actor; a vault folder it can't be written to costs one warning per run and nothing else.
+- **R-3.3.84** Note commands for agents without MCP, so CLI-only and sandboxed agents get the
+  same attribution and safe writes as MCP agents
+  (docs/decisions/2026-11-29-the-cli-gets-note-and-file-commands-with-as-for-agents-witho.md). They run MCP's note
+  tools (R-3.3.43), so both routes write the same way. `allmend note show <note>` prints the
+  note's text byte for byte (`--json`: `read_note`'s `{path, rev, content}`). `allmend note write
+  <note> [--if-rev <rev>] [--file <path>]` replaces the text with stdin (or the file, UTF-8)
+  through `write_note`, `--if-rev` being its `expected_rev`: a note that exists needs it and is
+  refused when it has another rev, and without it only a new note is written (exit 1 either way,
+  naming the current rev and `note show --json`). `allmend note append <note> [text] [--heading
+  <h>]` appends the text (else stdin) through `append_to_note`. `allmend note edit <note> --replace
+  <old> --with <new> [--if-rev <rev>]` is `edit_note` with the pairs in order (repeatable; each
+  `--replace` needs its `--with`, else exit 2) and its refusals: text that does not occur, occurs
+  more than once or overlaps another edit is exit 1. Text and `--replace`/`--with` values may
+  start with `-`. `<note>` names a note as a wiki link does (R-3.1.49: path, file name, then
+  title, ignoring letter case); a write or append to a name no note has creates the note when the
+  name is a vault path ending in `.md`, else exit 1. Writes print `Wrote <path> (rev <rev>)`, or
+  `Unchanged <path> (rev <rev>)`; `--json` gives the tool's `changes` and `rev`, and `path`. Every
+  `note` and `file` command but `note new` takes `--as agent:<name>`, checked as R-3.3.82's
+  (anything else exit 1), and records its writes as that agent; without it the actor is `cli`.
+  `--instance <name>` needs `--as` (else exit 2). A command with `--as` notes the agent's presence
+  as R-3.3.83 does, with `client` null, `read_only` false and `instance` from `--instance` (assumed
+  2026-11-29, not confirmed). The agent guide's "Working safely" (version 13) points agents
+  without MCP at these commands.
+- **R-3.3.85** `allmend note rename <note> <name>` renames a note in its folder as `rename_note_as`
+  does (R-3.6.42: the name made portable, the heading left as written, links rewritten,
+  R-3.1.49); `allmend note move <note> <folder>` moves it as `move_note` does (`""`: the root;
+  R-3.10.16). Both print `Renamed|Moved <from> to <to>`; `--json` gives `from`, `path` and
+  `changes` (every change made, the link rewrites among them). `allmend note delete <note>` deletes
+  it through history as `delete_note` does (R-3.10.17; links left as written), printing the change
+  `allmend undo` takes; `--json` gives `path` and `change`. A missing note is exit 1, a name that
+  is taken exit 4.
+- **R-3.3.86** `allmend file add <file> [--folder <folder>]` adds a file as `add_file` does
+  (R-3.10.26; at most 32 MiB, refused before it is read; a taken name is exit 4 and never
+  overwritten), printing `Added <path>`; `--json` gives `path` and `link`. `allmend file rename
+  <path> <name>`, `allmend file move <path> <folder>` and `allmend file delete <path>` are
+  `rename_file`, `move_file` and `delete_file` (R-3.10.25) on a file that is not a note, named by
+  its vault path (a note is exit 1), printing and giving JSON as R-3.3.85 says.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the

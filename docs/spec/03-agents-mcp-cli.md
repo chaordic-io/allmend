@@ -17,6 +17,8 @@ Every change carries an **actor**: `user:<id>`, `device:<id>` or `agent:<token-n
   agent:<name>`, the name the user gave the agent when connecting it, or else the client's own
   name for itself (SPEC R-3.3.41, R-3.3.82). `allmend mcp` also notes when each agent was last
   seen, in a device-local file that is never synced (R-3.3.83).
+- CLI writes carry `--as agent:<name>` on the commands that take it (claims, and the note and
+  file commands an agent without MCP uses, SPEC R-3.3.84), else the actor `cli`.
 - File edits picked up by `allmend watch` are attributed to the actor that runs the
   watcher. Run the watcher with an agent token (`allmend watch --as agent:claude-laptop`)
   to tag a sandboxed agent's edits.
@@ -95,6 +97,13 @@ allmend lint [--fix]                    # --fix also moves single-note projects 
 allmend attach <file> --note <note>     # copy a file into attachments/<the note's folder>/ and link it from the note
 allmend attachments [--note <note>]     # files that are not notes, with the notes linking to them
 allmend note new <title> [--folder F]   # a note titled <title> (file name made portable)
+allmend note show <note> [--json]       # its text; --json adds the rev for --if-rev (<note>: path, file name or title)
+allmend note write <note> --if-rev <rev> [--file F] --as agent:claude   # replace the text (stdin); refused if it changed since
+allmend note append <note> [text] [--heading H]   # append (stdin without text); a missing note is created only when <note> is a vault path ending in .md
+allmend note edit <note> --replace "<old>" --with "<new>" [--if-rev <rev>]   # edit_note: the old text must occur once
+allmend note rename <note> <name> | allmend note move <note> <folder>   # links rewritten, as in the app
+allmend note delete <note>              # through history: allmend undo <change> brings it back
+allmend file add <file> [--folder F] | file rename <path> <name> | file move <path> <folder> | file delete <path>
 allmend folder new <path>               # an empty folder (no file is written)
 allmend mcp [--as agent:<name>] [--instance <name>] [--read-only]   # stdio MCP server (one claim instance per run unless named)
 allmend token create --name claude-laptop --role editor # agent token (needs server)
@@ -103,10 +112,12 @@ allmend help agents                     # the full guide for agents
 
 `--json` on every read command, for scripting and agents.
 
-Renaming, moving, deleting and adding files in folders (the notes tree's file ops, SPEC
-R-3.10.25, R-3.10.26) have no CLI command or MCP tool yet: a follow-up (docs/proposals/files-in-the-tree.md
-covers the app only). Agents that edit the files directly can move a file and rewrite its links
-themselves; `allmend lint` reports the links that point nowhere.
+Every `note` and `file` command but `note new` takes `--as agent:<name>` (and `--instance`), so a
+CLI-only or sandboxed agent's writes carry its name as an MCP agent's do; they run the same code
+as MCP's note tools and the app's notes tree (SPEC R-3.3.84 to R-3.3.86). Renaming, moving,
+deleting and adding files in folders (the notes tree's file ops, SPEC R-3.10.25, R-3.10.26) have
+no MCP tool yet: a follow-up. Agents that edit the files directly can move a file and rewrite its
+links themselves; `allmend lint` reports the links that point nowhere.
 
 ## The agent guide
 

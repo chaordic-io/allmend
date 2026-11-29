@@ -32,7 +32,13 @@ fn run_in_zone(cwd: &Path, args: &[&str], zone: &str) -> Run {
 /// Runs the binary with the system's time zone `zone` and language `lang` (`LANG`, with
 /// `LC_ALL` and `LC_MESSAGES` unset, R-3.2.29).
 fn run_with(cwd: &Path, args: &[&str], zone: &str, lang: &str) -> Run {
-    let o = Command::new(BIN)
+    run_fed(cwd, args, zone, lang, b"")
+}
+
+/// [`run_with`] with `input` on stdin.
+fn run_fed(cwd: &Path, args: &[&str], zone: &str, lang: &str, input: &[u8]) -> Run {
+    use std::io::Write as _;
+    let mut child = Command::new(BIN)
         .current_dir(cwd)
         .env("ALLMEND_LOG", "error")
         .env("TZ", zone)
@@ -40,8 +46,14 @@ fn run_with(cwd: &Path, args: &[&str], zone: &str, lang: &str) -> Run {
         .env_remove("LC_MESSAGES")
         .env("LANG", lang)
         .args(args)
-        .output()
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .unwrap();
+    // A command that reads no stdin may exit before taking it all: a broken pipe is no failure.
+    let _ = child.stdin.take().unwrap().write_all(input);
+    let o = child.wait_with_output().unwrap();
     Run {
         code: o.status.code().unwrap_or(-1),
         out: String::from_utf8(o.stdout).unwrap(),
@@ -1397,4 +1409,561 @@ fn r_3_6_73_add_takes_text_or_gui_not_both() {
         2
     );
     assert_eq!(vault(tmp.path(), &["add"]).code, 2);
+}
+
+/// Runs a command with `input` on stdin that must succeed without logging an error (E9).
+fn ok_fed(dir: &Path, args: &[&str], input: &str) -> String {
+    let r = fed(dir, args, input);
+    assert_eq!(r.code, 0, "{args:?}: {}{}", r.out, r.err);
+    let errors = test_support::error_log_lines(&r.err);
+    assert!(errors.is_empty(), "{args:?} logged errors: {errors:#?}");
+    r.out
+}
+
+/// Runs a command on the vault `dir` with `input` on stdin, whatever its exit code.
+fn fed(dir: &Path, args: &[&str], input: &str) -> Run {
+    let mut all = vec!["--vault", dir.to_str().unwrap()];
+    all.extend_from_slice(args);
+    run_fed(dir, &all, "UTC", LANG, input.as_bytes())
+}
+
+/// Runs a command with `input` on stdin that must be refused with exit `code`, an expected
+/// outcome, without logging an error (E9).
+fn refused(dir: &Path, args: &[&str], input: &str, code: i32) -> Run {
+    let r = fed(dir, args, input);
+    assert_eq!(r.code, code, "{args:?}: {}{}", r.out, r.err);
+    let errors = test_support::error_log_lines(&r.err);
+    assert!(errors.is_empty(), "{args:?} logged errors: {errors:#?}");
+    r
+}
+
+/// The actors of the changes to `path`, oldest first.
+fn actors(dir: &Path, path: &str) -> Vec<String> {
+    json(dir, &["history", "--path", path])["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["actor"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn r_3_3_84_note_show_and_write_compare_and_swap_as_an_agent() {
+    // R-3.3.84: the note commands run MCP's note tools, attributed to `--as agent:<name>`.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::create_dir(dir.join("work")).unwrap();
+    std::fs::write(dir.join("work/plan.md"), "# Launch plan\n\nDraft.\n").unwrap();
+    // By path, file name or title, as a link names it (R-3.1.49).
+    for name in ["work/plan.md", "work/plan", "plan", "launch plan"] {
+        assert_eq!(
+            ok(dir, &["note", "show", name]),
+            "# Launch plan\n\nDraft.\n"
+        );
+    }
+    let shown = json(dir, &["note", "show", "Launch plan"]);
+    assert_eq!(shown["path"], "work/plan.md");
+    assert_eq!(shown["content"], "# Launch plan\n\nDraft.\n");
+    let rev = shown["rev"].as_str().unwrap().to_owned();
+    let r = refused(dir, &["note", "show", "Nowhere"], "", 1);
+    assert!(r.err.contains("no note is called `Nowhere`"), "{}", r.err);
+
+    // A note that exists is replaced only with the rev it was read at (compare-and-swap).
+    let r = refused(dir, &["note", "write", "plan"], "# Other\n", 1);
+    assert!(
+        r.err.contains("exists; to replace its text, pass --if-rev"),
+        "{}",
+        r.err
+    );
+    let as_claude = ["--as", "agent:claude", "--instance", "laptop-1"];
+    let mut args = vec!["note", "write", "plan", "--if-rev", &rev];
+    args.extend_from_slice(&as_claude);
+    let out = ok_fed(dir, &args, "# Launch plan\n\nFinal.\n");
+    assert!(out.starts_with("Wrote work/plan.md (rev "), "{out}");
+    assert_eq!(read(dir, "work/plan.md"), "# Launch plan\n\nFinal.\n");
+    assert_eq!(actors(dir, "work/plan.md").last().unwrap(), "agent:claude");
+    // Its use is noted as its presence, with the instance (R-3.3.83).
+    let presence: Value =
+        serde_json::from_str(&read(dir, ".allmend/local/agents/claude.json")).unwrap();
+    assert_eq!(presence["name"], "claude");
+    assert_eq!(presence["instance"], "laptop-1");
+    assert_eq!(presence["client"], Value::Null);
+    assert_eq!(presence["read_only"], false);
+    // The same text again changes nothing.
+    let now = json(dir, &["note", "show", "plan"])["rev"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let out = ok_fed(
+        dir,
+        &["note", "write", "plan", "--if-rev", &now],
+        "# Launch plan\n\nFinal.\n",
+    );
+    assert_eq!(out, format!("Unchanged work/plan.md (rev {now})\n"));
+    // The rev read before that write is stale now: refused, and nothing is written.
+    let r = refused(
+        dir,
+        &["note", "write", "plan", "--if-rev", &rev],
+        "# Lost\n",
+        1,
+    );
+    assert!(r.err.contains("has changed since that rev"), "{}", r.err);
+    assert_eq!(read(dir, "work/plan.md"), "# Launch plan\n\nFinal.\n");
+}
+
+#[test]
+fn r_3_3_84_note_write_creates_and_append_appends() {
+    // R-3.3.84: `note write` creates a note at a `.md` path; `note append` is `append_to_note`.
+    let tmp = init();
+    let dir = tmp.path();
+    // A new note, from a file; without `--as`, the actor is `cli`.
+    let source = dir.join("source.txt");
+    std::fs::write(&source, "# Ideas\n").unwrap();
+    let v = json(
+        dir,
+        &[
+            "note",
+            "write",
+            "ideas.md",
+            "--file",
+            source.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(v["path"], "ideas.md");
+    assert_eq!(v["changes"][0]["path"], "ideas.md");
+    assert_eq!(read(dir, "ideas.md"), "# Ideas\n");
+    assert_eq!(actors(dir, "ideas.md"), ["cli"]);
+    // Text that is not UTF-8 is refused.
+    std::fs::write(&source, b"# \xff\n").unwrap();
+    let r = refused(
+        dir,
+        &[
+            "note",
+            "write",
+            "bytes.md",
+            "--file",
+            source.to_str().unwrap(),
+        ],
+        "",
+        1,
+    );
+    assert!(r.err.contains("not UTF-8"), "{}", r.err);
+    assert!(!dir.join("bytes.md").exists());
+    // A name that is no note and no `.md` path: nothing to create.
+    let r = refused(dir, &["note", "write", "Brand new"], "x\n", 1);
+    assert!(
+        r.err.contains("give a vault path ending in `.md`"),
+        "{}",
+        r.err
+    );
+
+    // Append, from an argument or from stdin, under a heading.
+    ok(
+        dir,
+        &["note", "append", "ideas", "- one", "--as", "agent:claude"],
+    );
+    ok_fed(
+        dir,
+        &["note", "append", "ideas", "--heading", "Later"],
+        "- two\n",
+    );
+    let text = read(dir, "ideas.md");
+    assert!(
+        text.starts_with("# Ideas\n") && text.contains("- one"),
+        "{text}"
+    );
+    assert!(
+        text.contains("## Later\n") && text.ends_with("- two\n"),
+        "{text}"
+    );
+    assert_eq!(actors(dir, "ideas.md"), ["cli", "agent:claude", "cli"]);
+    // Appending to a `.md` path no note has creates the note.
+    ok(dir, &["note", "append", "fresh.md", "- x"]);
+    assert_eq!(read(dir, "fresh.md"), "- x\n");
+    assert_eq!(actors(dir, "fresh.md"), ["cli"]);
+    // A rev for a note that does not exist: refused, and nothing is written.
+    let rev = json(dir, &["note", "show", "ideas"])["rev"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let r = refused(
+        dir,
+        &["note", "write", "gone.md", "--if-rev", &rev],
+        "# Gone\n",
+        1,
+    );
+    assert!(
+        r.err
+            .contains("`gone.md` no longer exists; leave out --if-rev to create it"),
+        "{}",
+        r.err
+    );
+    assert!(!dir.join("gone.md").exists());
+}
+
+#[test]
+fn r_3_3_83_a_presence_the_cli_cannot_write_is_one_warning() {
+    // R-3.3.83, R-3.3.84: presence is only "last used" on this device; a presence folder that
+    // cannot be written costs one warning, and the command still does its work. A file where
+    // the folder belongs stands in for one that cannot be written.
+    let tmp = init();
+    let dir = tmp.path();
+    let agents = dir.join(".allmend/local/agents");
+    let _ = std::fs::remove_dir_all(&agents);
+    std::fs::write(&agents, "not a folder").unwrap();
+    let o = Command::new(BIN)
+        .current_dir(dir)
+        .env("ALLMEND_LOG", "warn")
+        .args(["note", "append", "Inbox", "- from x", "--as", "agent:x"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    test_support::assert_one_warning(&err, "could not note the agent's presence: ");
+    assert!(read(dir, "Inbox.md").contains("- from x"));
+    assert_eq!(actors(dir, "Inbox.md").last().unwrap(), "agent:x");
+}
+
+#[test]
+fn r_3_3_84_note_edit_is_edit_note_as_an_agent() {
+    // R-3.3.84: `note edit` is MCP's `edit_note`, with its refusals.
+    let tmp = init();
+    let dir = tmp.path();
+    // Edit: a literal match that must occur exactly once, with MCP's refusals.
+    std::fs::write(dir.join("todo.md"), "# Todo\n\nfix a, fix b\n").unwrap();
+    let r = refused(
+        dir,
+        &["note", "edit", "todo", "--replace", "fix", "--with", "do"],
+        "",
+        1,
+    );
+    assert!(
+        r.err.contains("`fix` occurs 2 times; make it unique"),
+        "{}",
+        r.err
+    );
+    let r = refused(
+        dir,
+        &["note", "edit", "todo", "--replace", "fix c", "--with", "x"],
+        "",
+        1,
+    );
+    assert!(r.err.contains("does not occur in the note"), "{}", r.err);
+    assert_eq!(read(dir, "todo.md"), "# Todo\n\nfix a, fix b\n");
+    let todo_rev = json(dir, &["note", "show", "todo"])["rev"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let args = [
+        "note",
+        "edit",
+        "todo",
+        "--replace",
+        "fix a",
+        "--with",
+        "-done a",
+        "--replace",
+        "b",
+        "--with",
+        "B",
+        "--if-rev",
+        &todo_rev,
+        "--as",
+        "agent:claude",
+    ];
+    ok(dir, &args);
+    assert_eq!(read(dir, "todo.md"), "# Todo\n\n-done a, fix B\n");
+    assert_eq!(actors(dir, "todo.md").last().unwrap(), "agent:claude");
+    // Text starting with `-` is text, not an option.
+    ok(
+        dir,
+        &[
+            "note",
+            "edit",
+            "todo",
+            "--replace",
+            "-done a",
+            "--with",
+            "done a",
+        ],
+    );
+    ok(
+        dir,
+        &[
+            "note",
+            "edit",
+            "todo",
+            "--replace",
+            "done a",
+            "--with",
+            "-done a",
+        ],
+    );
+    // The rev is stale now.
+    let args = [
+        "note",
+        "edit",
+        "todo",
+        "--replace",
+        "B",
+        "--with",
+        "C",
+        "--if-rev",
+        &todo_rev,
+    ];
+    refused(dir, &args, "", 1);
+    assert_eq!(read(dir, "todo.md"), "# Todo\n\n-done a, fix B\n");
+    // Each --replace needs its --with.
+    refused(
+        dir,
+        &[
+            "note",
+            "edit",
+            "todo",
+            "--replace",
+            "a",
+            "--replace",
+            "B",
+            "--with",
+            "x",
+        ],
+        "",
+        2,
+    );
+}
+
+#[test]
+fn r_3_3_84_as_takes_only_an_agent_and_instance_needs_it() {
+    // R-3.3.84, R-3.3.82: `--as` is checked as `allmend mcp --as` is.
+    let tmp = init();
+    let dir = tmp.path();
+    // `--as` names an agent; `--instance` needs it.
+    let r = refused(dir, &["note", "show", "Inbox", "--as", "user:sam"], "", 1);
+    assert!(r.err.contains("--as takes an agent"), "{}", r.err);
+    refused(dir, &["note", "show", "Inbox", "--instance", "x"], "", 2);
+}
+
+#[test]
+fn r_3_3_85_note_rename_rewrites_the_links_to_it() {
+    // R-3.3.85: `rename` is the app's rename (R-3.6.42): the file name made portable, the
+    // heading left as written, every link to it rewritten, as the agent.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Venue.md"), "# Venue\n").unwrap();
+    std::fs::write(
+        dir.join("Plan.md"),
+        "# Plan\n\nSee [[Venue]] and [[Venue#Map]].\n",
+    )
+    .unwrap();
+    let out = ok(
+        dir,
+        &[
+            "note",
+            "rename",
+            "venue",
+            "Venue: final",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    assert_eq!(out, "Renamed Venue.md to Venue- final.md\n");
+    assert!(!dir.join("Venue.md").exists());
+    assert_eq!(read(dir, "Venue- final.md"), "# Venue\n");
+    assert_eq!(
+        read(dir, "Plan.md"),
+        "# Plan\n\nSee [[Venue- final]] and [[Venue- final#Map]].\n"
+    );
+    assert_eq!(actors(dir, "Plan.md").last().unwrap(), "agent:claude");
+    assert_eq!(
+        actors(dir, "Venue- final.md").last().unwrap(),
+        "agent:claude"
+    );
+    // A name another note has: a conflict, nothing renamed.
+    refused(dir, &["note", "rename", "Venue- final", "Plan"], "", 4);
+    assert_eq!(read(dir, "Venue- final.md"), "# Venue\n");
+    let v = json(dir, &["note", "rename", "Venue- final", "Venue"]);
+    assert_eq!(v["from"], "Venue- final.md");
+    assert_eq!(v["path"], "Venue.md");
+    assert!(!v["changes"].as_array().unwrap().is_empty(), "{v}");
+}
+
+#[test]
+fn r_3_3_85_note_move_rewrites_the_links_to_it() {
+    // R-3.3.85: `move` keeps the file name and rewrites the links to the note.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Venue.md"), "# Venue\n").unwrap();
+    std::fs::write(dir.join("Plan.md"), "# Plan\n\n[the venue](Venue.md)\n").unwrap();
+    let v = json(
+        dir,
+        &[
+            "note",
+            "move",
+            "Venue",
+            "Events/2027",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    assert_eq!(v["from"], "Venue.md");
+    assert_eq!(v["path"], "Events/2027/Venue.md");
+    assert_eq!(read(dir, "Events/2027/Venue.md"), "# Venue\n");
+    assert_eq!(
+        read(dir, "Plan.md"),
+        "# Plan\n\n[the venue](Events/2027/Venue.md)\n"
+    );
+    assert_eq!(
+        actors(dir, "Events/2027/Venue.md").last().unwrap(),
+        "agent:claude"
+    );
+    // Back to the vault's root.
+    assert_eq!(
+        ok(dir, &["note", "move", "Events/2027/Venue.md", ""]),
+        "Moved Events/2027/Venue.md to Venue.md\n"
+    );
+    assert_eq!(read(dir, "Plan.md"), "# Plan\n\n[the venue](Venue.md)\n");
+}
+
+#[test]
+fn r_3_3_85_note_delete_is_undone_by_undo() {
+    // R-3.3.85: a delete goes through history, and `allmend undo` brings the note back.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Old.md"), "# Old\n\nKeep me.\n").unwrap();
+    let v = json(dir, &["note", "delete", "Old", "--as", "agent:claude"]);
+    assert_eq!(v["path"], "Old.md");
+    let change = v["change"].as_str().unwrap().to_owned();
+    assert!(!dir.join("Old.md").exists());
+    assert_eq!(actors(dir, "Old.md").last().unwrap(), "agent:claude");
+    refused(dir, &["note", "delete", "Old"], "", 1);
+    ok(dir, &["undo", &change]);
+    assert_eq!(read(dir, "Old.md"), "# Old\n\nKeep me.\n");
+    let out = ok(dir, &["note", "delete", "Old.md"]);
+    assert!(out.starts_with("Deleted Old.md; `allmend undo c-"), "{out}");
+}
+
+#[test]
+fn r_3_3_86_file_add_rename_move_and_delete() {
+    // R-3.3.86: the notes tree's file ops (R-3.10.25, R-3.10.26) on files that are not notes.
+    let tmp = init();
+    let dir = tmp.path();
+    let outside = tempfile::tempdir().unwrap();
+    let pdf = outside.path().join("Receipt 1.pdf");
+    std::fs::write(&pdf, b"%PDF-1.7").unwrap();
+    let pdf = pdf.to_str().unwrap();
+    let v = json(
+        dir,
+        &[
+            "file",
+            "add",
+            pdf,
+            "--folder",
+            "Money",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    assert_eq!(v["path"], "Money/Receipt 1.pdf");
+    assert_eq!(v["link"], "![[Money/Receipt 1.pdf]]");
+    assert_eq!(
+        std::fs::read(dir.join("Money/Receipt 1.pdf")).unwrap(),
+        b"%PDF-1.7"
+    );
+    assert_eq!(actors(dir, "Money/Receipt 1.pdf"), ["agent:claude"]);
+    let png = outside.path().join("map.png");
+    std::fs::write(&png, b"png").unwrap();
+    assert_eq!(
+        ok(dir, &["file", "add", png.to_str().unwrap()]),
+        "Added map.png\n"
+    );
+    // A taken name is refused, never overwritten (R-3.10.26).
+    refused(dir, &["file", "add", pdf, "--folder", "Money"], "", 4);
+    // A note is no file here.
+    let r = refused(dir, &["file", "delete", "Inbox.md"], "", 1);
+    assert!(r.err.contains("is a note"), "{}", r.err);
+
+    std::fs::write(
+        dir.join("Taxes.md"),
+        "# Taxes\n\n![[Money/Receipt 1.pdf]]\n",
+    )
+    .unwrap();
+    let out = ok(
+        dir,
+        &["file", "rename", "Money/Receipt 1.pdf", "receipt.pdf"],
+    );
+    assert_eq!(out, "Renamed Money/Receipt 1.pdf to Money/receipt.pdf\n");
+    assert_eq!(read(dir, "Taxes.md"), "# Taxes\n\n![[Money/receipt.pdf]]\n");
+    let v = json(dir, &["file", "move", "Money/receipt.pdf", "Archive"]);
+    assert_eq!(v["path"], "Archive/receipt.pdf");
+    assert_eq!(
+        read(dir, "Taxes.md"),
+        "# Taxes\n\n![[Archive/receipt.pdf]]\n"
+    );
+    let v = json(
+        dir,
+        &[
+            "file",
+            "delete",
+            "Archive/receipt.pdf",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    assert!(!dir.join("Archive/receipt.pdf").exists());
+    ok(dir, &["undo", v["change"].as_str().unwrap()]);
+    assert_eq!(
+        std::fs::read(dir.join("Archive/receipt.pdf")).unwrap(),
+        b"%PDF-1.7"
+    );
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+    /// R-3.3.84: `note write` of any text, then `note show`, gives the text back byte for byte.
+    #[test]
+    fn r_3_3_84_note_write_then_show_round_trips(text in "(?s)(.|\r\n|\r|\n){0,200}") {
+        let tmp = init();
+        let dir = tmp.path();
+        ok_fed(dir, &["note", "write", "round.md"], &text);
+        proptest::prop_assert_eq!(&ok(dir, &["note", "show", "round.md"]), &text);
+        proptest::prop_assert_eq!(&read(dir, "round.md"), &text);
+        // Once more over the note it wrote, with its rev.
+        let rev = json(dir, &["note", "show", "round.md"])["rev"].as_str().unwrap().to_owned();
+        let again = format!("{text}\n# More\n");
+        ok_fed(dir, &["note", "write", "round.md", "--if-rev", &rev], &again);
+        proptest::prop_assert_eq!(&ok(dir, &["note", "show", "round.md"]), &again);
+    }
+}
+
+#[test]
+fn r_3_3_84_note_write_and_append_outside_a_vault_say_so_without_reading_stdin() {
+    // Review finding: they read stdin before looking for the vault, so outside one they waited
+    // for input instead of saying "no vault" (exit 3, R-3.3.53). Stdin stays open and empty here.
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [["note", "write", "Idea.md"], ["note", "append", "Idea.md"]] {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_allmend"))
+            .args(args)
+            .current_dir(tmp.path())
+            .env("TZ", "UTC")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _open_stdin = child.stdin.take();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break Some(s);
+            }
+            if start.elapsed() > std::time::Duration::from_secs(10) {
+                child.kill().unwrap();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let status = status.unwrap_or_else(|| panic!("{args:?} waited on stdin outside a vault"));
+        assert_eq!(status.code(), Some(3), "{args:?}");
+    }
 }

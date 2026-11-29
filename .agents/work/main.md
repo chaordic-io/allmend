@@ -42,15 +42,18 @@ STOP before app sync (owner).
 
 ## In progress
 
-- Agents in the app steps 0+1 VERIFIED 18:53 (review 173/173; gate 1112 app; e2e web 137, desktop
-  67; smoke; bundles: `allmend` in the deb, rpm and AppImage) and committed 2f94798. NOW: one search
-  field (agent, brief scratchpad/onesearch-brief.md; built: TreeFilter.tsx, sidebar, 12 catalogues;
-  BUILT, gate green, 1132 app; screenshots checked; 2 assumptions: `q` types into the tree filter,
-  Enter on a task opens its note line). Review done (4 fixed, 0 open). Gate OK; e2e web: the
-  tree-filter journey counted task-list rows too (task lists are trees since 4.1) → scoped to #sidebar.
-  NOW: e2e, smoke, bundles again; commit. Queue + ETAs given to the owner 19:18: stop point ~Wed evening.
-- Then, in order: ONE SEARCH FIELD (decision 2026-11-29-one-search-field-…; brief
-  scratchpad/onesearch-brief.md) → 1b CLI note commands with `--as` (show/write/append/edit/
+- Committed today: d0b86fd (rename), 2f94798 (agents 0+1), 1e1542a (one search field, 20:05).
+  Step 1b BUILT (gate green): R-3.3.84–86, note + file commands with --as (guide v13); assumed:
+  --as on note/file commands records presence (follow-up in step 2: claim/release/next too). Review: 7
+  fixed + 1 fixed by me (stdin before the vault), 0 open. NOW: checks; commit; then agents 2+3
+  (brief scratchpad/aia-23-brief.md).
+  Queue given 20:14: stop ~Fri 02:00
+  without the protocol, which waits until after the release (owner 2026-11-29: "can wait … research
+  if any existing efforts exist"); prior art done (proposal §Prior art): claims exist elsewhere
+  (Beads, TASKS.md, .tasks, Claude Code teams); the decision handoff + Outcome is new; recommended:
+  an Allmend profile + an MCP extension (app.allmend/tasks), states mapped to A2A/MCP, not a new
+  protocol. After the release.
+- Then, in order: 1b CLI note commands with `--as` (show/write/append/edit/
   rename/move/delete) → 2+3 Connect engine + dialog (incl. "Use in your sandbox") → 4 Agents page 1
   → 5 Give this to an agent → 7 mount spike (BYO sandbox: decision 2026-11-29-sandboxed-agents-mean-
   bring-your-own-…) → 6 activity core → 8 Agents page 2 → 9 e2e/screens → TEST BUILD 3c → commit.
@@ -59,11 +62,9 @@ STOP before app sync (owner).
   the vault (publishing pass), deb/rpm put `allmend` in /usr/bin (decision 2026-11-29-wayland-…);
   commits: d0b86fd (3b), 2f94798 (agents in the app 0+1). Open, not blocking: the 60 choices; launch plan's 3 Qs (private/); crate
   rename to allmend-* (decide in the publishing pass).
-- Proposals WRITTEN: context-packs.md (+5.5 h in agents step 5 → ~8 h; +4.5 h after steps 6/8;
-  recommendations taken), agent-scorecards.md (~12 h; after insights; recommendations taken),
-  agent-task-protocol.md (~15 h; name + licence are the owner's, with counsel). Recommended to the
-  owner: protocol after the first release (asked). Stop point: ~Thu night/Fri morning without the
-  protocol, ~Fri evening with it.
+- Proposals: context-packs.md (agents step 5 → ~8 h; +4.5 h after steps 6/8) and
+  agent-scorecards.md (~12 h, after insights), recommendations taken; agent-task-protocol.md
+  deferred until after the release.
 - Linking UX: docs/proposals/friendlier-linking.md WRITTEN (accepted, 8 steps ~7.5 h) → right after
   agents in the app, before LikeC4. Its step 1 first: check/fix today's `[[` suggestions (tasks
   without @id left out, session/mod.rs:823; picking a same-titled note may link the first one,

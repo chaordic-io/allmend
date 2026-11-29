@@ -14,6 +14,7 @@ mod claims;
 mod cli;
 mod commands;
 mod gui;
+mod notes;
 mod output;
 mod remote;
 

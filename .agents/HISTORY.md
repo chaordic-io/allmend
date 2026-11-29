@@ -99,3 +99,7 @@ end-to-end and smoke numbers). Example:
   `allmend add --gui`, the CLI shipped in every bundle and copied per user, static Linux builds;
   targets verified from each agent's docs. Fixed on the way: a search text-folding bug; an orphaned
   test process from a crashed session that had slowed gates for two days.
+
+- 2026-11-29 20:05: one search field (decision 2026-11-29-one-search-field-…) verified and committed:
+  review 0 open; gate (1132 app); e2e web 139 + desktop 68; smoke; AppImage 20:03. Proposals written:
+  friendlier-linking (accepted), context-packs, agent-scorecards, agent-task-protocol.

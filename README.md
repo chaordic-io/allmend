@@ -49,8 +49,9 @@ and anything can be undone.
   `allmend undo`.
 - **Twelve languages:** English (US and UK), German (Germany and Switzerland), French, Italian,
   Spanish, Dutch, Swedish, Danish, Norwegian Bokmål and Finnish, with light and dark themes.
-- **The `allmend` CLI:** add, list, show, complete, edit, claim and release tasks; notes, projects,
-  folders and attachments; search, lint, history and undo; sync with a server.
+- **The `allmend` CLI:** add, list, show, complete, edit, claim and release tasks; show, write,
+  append to, edit, rename, move and delete notes; projects, folders, files and attachments; search,
+  lint, history and undo; sync with a server.
 - **MCP for agents:** `allmend mcp` serves a vault over stdio to a local agent (Claude Code or any
   other MCP client), with tools to query, create, update, claim, release and complete tasks,
   and to read and edit notes. A read-only mode offers only the read tools.
@@ -130,7 +131,10 @@ make image smoke      # the server's container image and its self-hosting smoke 
   agent's client gives itself); `allmend mcp` also notes when each agent was last seen, in the
   vault's device-local `.allmend/local/agents/`, which never syncs.
 - **CLI or plain files:** agents can run `allmend` commands, or edit the markdown directly and check
-  it with `allmend lint`. `allmend watch --as agent:<name>` attributes outside edits to that agent.
+  it with `allmend lint`. An agent without MCP reads and writes notes with `allmend note show`,
+  `write --if-rev <rev>` (refused when the note changed since), `append`, `edit --replace … --with …`,
+  `rename`, `move` and `delete`, each with `--as agent:<name>` so history names it.
+  `allmend watch --as agent:<name>` attributes outside edits to that agent.
 
 ### The format in brief
 

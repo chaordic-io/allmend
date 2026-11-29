@@ -169,6 +169,12 @@ pub enum Command {
         #[command(subcommand)]
         command: NoteCommand,
     },
+    /// Files that are not notes.
+    File {
+        /// What to do with files.
+        #[command(subcommand)]
+        command: FileCommand,
+    },
     /// Folders.
     Folder {
         /// What to do with folders.
@@ -295,6 +301,146 @@ pub enum NoteCommand {
         #[arg(long, default_value = "")]
         folder: String,
     },
+    // R-3.3.84.
+    /// Print a note's text as it is; `--json` gives its path, its rev (for `write --if-rev`)
+    /// and its content.
+    Show {
+        /// The note: its path, file name or title, as a `[[link]]` names it.
+        note: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.84.
+    /// Replace a note's whole text with stdin (or `--file`). A note that exists needs
+    /// `--if-rev` with the rev `show --json` gave, and the write is refused when the note has
+    /// changed since; without it, only a new note is written.
+    Write {
+        /// The note: its path, file name or title; a new note: its path, ending in `.md`.
+        note: String,
+        /// Read the text from this file instead of stdin.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// The rev the text was made from (from `allmend note show <note> --json`).
+        #[arg(long = "if-rev")]
+        if_rev: Option<String>,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.84.
+    /// Append text to a note, optionally under a heading; a missing note is created when
+    /// `<note>` is a path ending in `.md`.
+    Append {
+        /// The note: its path, file name or title; a new note: its path, ending in `.md`.
+        note: String,
+        /// The text (default: stdin); it may start with `-`, as a list item does.
+        #[arg(allow_hyphen_values = true)]
+        text: Option<String>,
+        /// A heading to append under (added at the end if missing).
+        #[arg(long)]
+        heading: Option<String>,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.84.
+    /// Replace text in a note: each `--replace` must occur exactly once in it, as written,
+    /// and is replaced by the `--with` after it. Repeatable; the edits may not overlap.
+    Edit {
+        /// The note: its path, file name or title.
+        note: String,
+        /// The text to replace, as it is in the note.
+        #[arg(long, required = true, allow_hyphen_values = true)]
+        replace: Vec<String>,
+        /// What to put in its place.
+        #[arg(long, required = true, allow_hyphen_values = true)]
+        with: Vec<String>,
+        /// Only if the note still has this rev (from `allmend note show <note> --json`).
+        #[arg(long = "if-rev")]
+        if_rev: Option<String>,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.85.
+    /// Rename a note in its folder (the file name made portable); links to it are rewritten.
+    /// Its heading stays as written.
+    Rename {
+        /// The note: its path, file name or title.
+        note: String,
+        /// The new name, without `.md`.
+        name: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.85.
+    /// Move a note into a folder, keeping its file name; links to it are rewritten.
+    Move {
+        /// The note: its path, file name or title.
+        note: String,
+        /// The folder (`""`: the vault's root).
+        folder: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.85.
+    /// Delete a note; `allmend undo <change>` brings it back. Links to it are left as written.
+    Delete {
+        /// The note: its path, file name or title.
+        note: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+}
+
+/// File commands, for files that are not notes (R-3.3.86).
+#[derive(Debug, Subcommand)]
+pub enum FileCommand {
+    /// Copy a file (at most 32 MiB) into a folder of the vault under its own name; a name
+    /// that is taken is refused, never overwritten.
+    Add {
+        /// The file to copy in.
+        file: PathBuf,
+        /// The folder (default: the vault's root).
+        #[arg(long, default_value = "")]
+        folder: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    /// Rename a file in its folder (the name made portable); links to it are rewritten.
+    Rename {
+        /// The file's vault path.
+        path: String,
+        /// The new name, with its extension.
+        name: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    /// Move a file into a folder, keeping its name; links to it are rewritten.
+    Move {
+        /// The file's vault path.
+        path: String,
+        /// The folder (`""`: the vault's root).
+        folder: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    /// Delete a file; `allmend undo <change>` brings it back. Links to it are left as written.
+    Delete {
+        /// The file's vault path.
+        path: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+}
+
+/// Who a note or file command acts as (R-3.3.84).
+#[derive(Debug, clap::Args)]
+pub struct AsArgs {
+    /// The agent the write is recorded as, `agent:<name>` (default: the actor `cli`); its use
+    /// is noted as the agent's presence on this device.
+    #[arg(long = "as")]
+    pub as_: Option<String>,
+    /// The agent's copy, noted with its presence (needs `--as`).
+    #[arg(long)]
+    pub instance: Option<String>,
 }
 
 /// Folder commands.
@@ -520,6 +666,89 @@ mod tests {
         }
         for long in ["blocked-by", "unblock"] {
             assert!(longs.contains(long), "{long}");
+        }
+    }
+
+    #[test]
+    fn r_3_3_84_every_note_and_file_command_but_new_takes_as_and_instance() {
+        // R-3.3.84: a CLI-only agent's every note and file command is attributed to it, and
+        // the guide says so.
+        let args = Args::command();
+        let mut seen = 0;
+        for group in ["note", "file"] {
+            for c in args.find_subcommand(group).unwrap().get_subcommands() {
+                if c.get_name() == "new" {
+                    continue;
+                }
+                let longs: BTreeSet<&str> =
+                    c.get_arguments().filter_map(clap::Arg::get_long).collect();
+                assert!(
+                    longs.contains("as") && longs.contains("instance"),
+                    "{group} {}",
+                    c.get_name()
+                );
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 11);
+        // R-3.3.84: every note and file command but `note new` takes `--as` (review finding
+        // vault-mcp#1: the guide said all of them did).
+        let intro: String = vault_mcp::GUIDE_CLI
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            intro.contains(
+                "every `note` and `file` command but `note new` take `--as agent:<name>`"
+            )
+        );
+    }
+
+    #[test]
+    fn r_3_3_84_the_managed_block_s_note_commands_are_the_cli_s() {
+        // Claims match the code (review finding vault-core-vault-history#1): every `allmend
+        // note …` the AGENTS.md block names is a note command, with options it takes, and every
+        // command its list names is one `note` has.
+        let args = Args::command();
+        let note = args.find_subcommand("note").unwrap();
+        let body: String = vault_core::vault::GUIDE_BODY
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let spans: Vec<&str> = body.split('`').skip(1).step_by(2).collect();
+        let mut checked = 0;
+        for span in spans.iter().filter_map(|s| s.strip_prefix("allmend note ")) {
+            let mut words = span.split(' ');
+            let name = words.next().unwrap();
+            let sub = note
+                .find_subcommand(name)
+                .unwrap_or_else(|| panic!("no `note {name}`: {span}"));
+            let longs: BTreeSet<&str> = sub
+                .get_arguments()
+                .filter_map(clap::Arg::get_long)
+                .chain(args.get_arguments().filter_map(clap::Arg::get_long))
+                .collect();
+            for flag in words.filter_map(|w| w.strip_prefix("--")) {
+                assert!(
+                    longs.contains(flag),
+                    "`note {name}` has no --{flag}: {span}"
+                );
+            }
+            checked += 1;
+        }
+        assert!(checked >= 3, "{checked}");
+        // The list after `allmend note show`: `write`, `append`, … up to the sentence's end.
+        let list = body
+            .split_once("`allmend note show`, ")
+            .unwrap()
+            .1
+            .split_once(" each with")
+            .unwrap()
+            .0;
+        let named: Vec<&str> = list.split('`').skip(1).step_by(2).collect();
+        assert!(named.len() >= 6, "{named:?}");
+        for name in named {
+            assert!(note.find_subcommand(name).is_some(), "no `note {name}`");
         }
     }
 

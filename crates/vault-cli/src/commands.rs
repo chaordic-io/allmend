@@ -18,9 +18,7 @@ use vault_core::session::{ApiError, MAX_ATTACHMENT_BYTES, Session};
 use vault_core::vault::{NativeFs, UndoOutcome, Vault, VaultConfig, VaultEnv, VaultError};
 use vault_mcp::{McpServer, ToolError, VaultService};
 
-use crate::cli::{
-    Args, Command, EditArgs, FolderCommand, HistoryCommand, NoteCommand, ProjectCommand,
-};
+use crate::cli::{Args, Command, EditArgs, FolderCommand, HistoryCommand, ProjectCommand};
 use crate::output;
 use crate::remote;
 
@@ -267,15 +265,8 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
         } => mcp(given, read_only, instance, actor.as_deref()),
         Command::Help { topic } => help(&topic, out),
         Command::Project { command } => project(given, command, json, out),
-        Command::Note {
-            command: NoteCommand::New { title, folder },
-        } => {
-            let op = Op::CreateNote {
-                folder,
-                name: title,
-            };
-            create(given, &op, json, out)
-        }
+        Command::Note { command } => crate::notes::note(given, command, json, out),
+        Command::File { command } => crate::notes::file(given, command, json, out),
         Command::Folder {
             command: FolderCommand::New { path },
         } => create(given, &Op::CreateFolder { path }, json, out),
@@ -322,7 +313,7 @@ fn mcp(
 
 /// `allmend mcp --as`'s actor (R-3.3.82): `agent:<name>` as R-3.3.8 writes it; anything else
 /// is refused with exit code 1, since what speaks MCP to the server is an agent.
-fn mcp_actor(text: &str) -> Result<Actor, Failure> {
+pub(crate) fn mcp_actor(text: &str) -> Result<Actor, Failure> {
     match text.parse::<Actor>() {
         Ok(actor @ Actor::Agent(_)) => Ok(actor),
         Ok(other) => Err(fail(
@@ -537,6 +528,29 @@ fn note_arg(note: &str) -> Result<VaultPath, Failure> {
     VaultPath::new(note).map_err(|e| fail(1, format!("`{note}` is not a vault path: {e}")))
 }
 
+/// A file to copy into the vault (R-3.3.68, R-3.3.86): its name and bytes, a file over 32 MiB
+/// refused (exit code 1) before it is read, so a huge file is never loaded. `what` names it in
+/// that refusal (`an attachment`).
+pub(crate) fn read_upload(file: &Path, what: &str) -> Result<(String, Vec<u8>), Failure> {
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| fail(1, format!("`{}` names no file", file.display())))?;
+    let unreadable = |e: std::io::Error| fail(1, format!("cannot read `{}`: {e}", file.display()));
+    let len = std::fs::metadata(file).map_err(unreadable)?.len();
+    if len > MAX_ATTACHMENT_BYTES as u64 {
+        return Err(fail(
+            1,
+            format!(
+                "`{}` is {len} bytes; {what} can be at most 32 MiB ({MAX_ATTACHMENT_BYTES} bytes)",
+                file.display()
+            ),
+        ));
+    }
+    let bytes = std::fs::read(file).map_err(unreadable)?;
+    Ok((name, bytes))
+}
+
 /// `allmend attach <file> --note <note>` (R-3.3.68): copies the file into the attachments folder
 /// (or finds the same bytes there) and appends its link to the note, as the actor `cli`.
 fn attach(
@@ -548,23 +562,7 @@ fn attach(
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
     let note = note_arg(note)?;
-    let name = file
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .ok_or_else(|| fail(1, format!("`{}` names no file", file.display())))?;
-    let unreadable = |e: std::io::Error| fail(1, format!("cannot read `{}`: {e}", file.display()));
-    // Refused before reading, so a huge file is never loaded.
-    let len = std::fs::metadata(file).map_err(unreadable)?.len();
-    if len > MAX_ATTACHMENT_BYTES as u64 {
-        return Err(fail(
-            1,
-            format!(
-                "`{}` is {len} bytes; an attachment can be at most 32 MiB ({MAX_ATTACHMENT_BYTES} bytes)",
-                file.display()
-            ),
-        ));
-    }
-    let bytes = std::fs::read(file).map_err(unreadable)?;
+    let (name, bytes) = read_upload(file, "an attachment")?;
     let service = open(given)?;
     let mut session = service.session();
     let (added, _) = session
@@ -739,7 +737,12 @@ fn project_mark(
 
 /// `allmend note new` and `allmend folder new` (R-3.3.69, R-3.3.70): the session creates the note
 /// as the actor `cli`.
-fn create(given: Option<&Path>, op: &Op, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
+pub(crate) fn create(
+    given: Option<&Path>,
+    op: &Op,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
     let r = apply_one(given, op)?;
     let change = r.change.as_ref().map(ToString::to_string);
     let v = json!({ "path": r.created, "change": change });
