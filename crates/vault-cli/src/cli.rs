@@ -65,36 +65,35 @@ pub enum Command {
         /// The completion date (default: today).
         #[arg(long)]
         date: Option<String>,
+        // R-3.3.80.
+        /// The Outcome, one line, written under the task as `Outcome: <text>`: the answer the
+        /// tasks it blocks read in `show` and `get_task`.
+        #[arg(long)]
+        outcome: Option<String>,
     },
     /// Change a task's title or fields.
-    Edit {
-        /// The task id.
-        id: String,
-        /// A new title.
+    Edit(EditArgs),
+    // R-3.3.79.
+    /// Claim a task: set it In progress (the vault's claim status) and assign it, only if
+    /// nobody else holds it; refused (exit 7) with who holds it otherwise. With a sync server,
+    /// only once the server has committed it (offline: exit 6).
+    Claim(ClaimArgs),
+    // R-3.3.79.
+    /// Release a claim: remove the claim status, and the assignee the claim added.
+    Release(ClaimArgs),
+    // R-3.3.79.
+    /// The next task to do for an assignee: the first of its claimable open tasks in Today's
+    /// order (priority, then due date); `--claim` claims it.
+    Next {
+        /// Whose next task: `agent:claude`, or a person's handle.
+        #[arg(long = "for")]
+        for_: String,
+        /// Claim it as that assignee (the next one if someone takes it first).
         #[arg(long)]
-        title: Option<String>,
-        /// The due date.
+        claim: bool,
+        /// The agent's instance for the claim (default: one per run).
         #[arg(long)]
-        due: Option<String>,
-        /// The start date.
-        #[arg(long)]
-        start: Option<String>,
-        /// The priority: `high`, `medium` or `low`.
-        #[arg(long)]
-        p: Option<String>,
-        /// The status: one of the vault's statuses (`In progress`, `Blocked`, `Waiting` by
-        /// default); it reopens a done task. `--unset status` removes the status.
-        #[arg(long)]
-        status: Option<String>,
-        /// The project key.
-        #[arg(long)]
-        project: Option<String>,
-        /// Any field: `key=value`, or `key` for a flag. Repeatable.
-        #[arg(long = "set")]
-        set: Vec<String>,
-        /// Remove a field. Repeatable.
-        #[arg(long = "unset")]
-        unset: Vec<String>,
+        instance: Option<String>,
     },
     /// Ranked full-text search over notes and tasks, best first: words, `"phrases"`, and query
     /// terms (`#tag`, `due:`, `is:`, `project:`) that filter.
@@ -144,6 +143,9 @@ pub enum Command {
         /// Offer only the read tools.
         #[arg(long)]
         read_only: bool,
+        /// This server's instance for claims (default: one per run).
+        #[arg(long)]
+        instance: Option<String>,
     },
     /// Projects.
     Project {
@@ -348,6 +350,65 @@ pub enum ProjectCommand {
     },
 }
 
+/// `mimirbase claim` and `mimirbase release` (R-3.3.79).
+#[derive(Debug, clap::Args)]
+pub struct ClaimArgs {
+    /// The task id.
+    pub id: String,
+    /// Who claims (or releases): `agent:<name>` for an agent, whose claim mode the vault's
+    /// `[agents.<name>] claim` sets, or a person's handle. Default: a person with no handle
+    /// (a claim assigns nobody; a release frees anyone's claim).
+    #[arg(long = "as")]
+    pub as_: Option<String>,
+    /// The agent's instance (default: one per run): the same instance claiming again is a
+    /// no-op, another one is refused.
+    #[arg(long)]
+    pub instance: Option<String>,
+    /// Claim a done or cancelled task (it is reopened), a blocked one, or one with another
+    /// status.
+    #[arg(long)]
+    pub force: bool,
+}
+
+/// `mimirbase edit`'s arguments (R-3.3.57, R-3.3.78).
+#[derive(Debug, clap::Args)]
+pub struct EditArgs {
+    /// The task id.
+    pub id: String,
+    /// A new title.
+    #[arg(long)]
+    pub title: Option<String>,
+    /// The due date.
+    #[arg(long)]
+    pub due: Option<String>,
+    /// The start date.
+    #[arg(long)]
+    pub start: Option<String>,
+    /// The priority: `high`, `medium` or `low`.
+    #[arg(long)]
+    pub p: Option<String>,
+    /// The status: one of the vault's statuses (`In progress`, `Blocked`, `Waiting` by
+    /// default); it reopens a done task. `--unset status` removes the status.
+    #[arg(long)]
+    pub status: Option<String>,
+    /// The project key.
+    #[arg(long)]
+    pub project: Option<String>,
+    /// Any field: `key=value`, or `key` for a flag. Repeatable.
+    #[arg(long = "set")]
+    pub set: Vec<String>,
+    /// Remove a field. Repeatable.
+    #[arg(long = "unset")]
+    pub unset: Vec<String>,
+    /// A task this one waits on, by id (`@blocked-by`); the task counts as blocked while
+    /// it is open. Repeatable.
+    #[arg(long = "blocked-by")]
+    pub blocked_by: Vec<String>,
+    /// Remove a blocker, by id. Repeatable.
+    #[arg(long = "unblock")]
+    pub unblock: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)] // tests: a panic is the failure report
@@ -376,6 +437,28 @@ mod tests {
     }
 
     #[test]
+    fn help_texts_never_show_a_spec_reference() {
+        // Review vault-cli#1: spec references (`R-3.3.80`) are for the code's readers; no
+        // command's `--help` shows one.
+        fn check(cmd: &mut clap::Command, path: &str) {
+            let help = cmd.render_long_help().to_string();
+            assert!(
+                !help
+                    .match_indices("R-")
+                    .any(|(i, _)| help[i + 2..].starts_with(|c: char| c.is_ascii_digit())),
+                "`{path} --help` shows a spec reference:\n{help}"
+            );
+            for sub in cmd.get_subcommands_mut() {
+                let path = format!("{path} {}", sub.get_name());
+                check(sub, &path);
+            }
+        }
+        let mut args = Args::command();
+        args.build();
+        check(&mut args, "mimirbase");
+    }
+
+    #[test]
     fn r_3_3_73_the_guide_lists_every_command_and_no_other() {
         // Claims match the code: the guide's command table is the CLI's commands.
         let args = Args::command();
@@ -399,5 +482,25 @@ mod tests {
             listed.insert(path.join(" "));
         }
         assert_eq!(listed, command_paths());
+    }
+
+    #[test]
+    fn r_3_3_78_the_guide_s_edit_row_names_every_option() {
+        // Claims match the code (review findings vault-mcp#3, vault-core-vault-history#1):
+        // `mimirbase edit`'s row in the guide names each of its options, `--blocked-by` and
+        // `--unblock` (R-3.3.78) among them, and each is one `edit` takes.
+        let row = vault_mcp::GUIDE_CLI
+            .lines()
+            .find(|l| l.starts_with("| `mimirbase edit "))
+            .unwrap();
+        let args = Args::command();
+        let edit = args.find_subcommand("edit").unwrap();
+        let longs: BTreeSet<&str> = edit.get_arguments().filter_map(|a| a.get_long()).collect();
+        for long in &longs {
+            assert!(row.contains(&format!("`--{long}")), "--{long}: {row}");
+        }
+        for long in ["blocked-by", "unblock"] {
+            assert!(longs.contains(long), "{long}");
+        }
     }
 }

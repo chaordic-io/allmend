@@ -1,52 +1,28 @@
-// R-3.6.60 (the Projects filter, the notes tree, the pickers, closed projects still reachable) and
-// R-3.6.61 (a project's menus and their confirmation)
+// R-3.6.60 (the sidebar's Projects list, the Projects page's filter and status menu, the notes
+// tree's closed project folders, the pickers, closed projects still reachable) and R-3.6.61 (a
+// project's menus and their confirmation)
 // (docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md). The
-// sidebar's filter is a menu button, the Projects page's a segmented control
-// (docs/decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md).
+// sidebar has no Projects filter, the Notes menu shows or leaves out closed projects' folders, and
+// the Projects page's filter is its own, with a status menu on each row
+// (docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md,
+// which replaces the sidebar's menu button of
+// docs/decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md).
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { cssRule } from "../../test/css";
-import type { NotePath, ProjectStatus, ProjectSummary, RankedHit } from "../../core/types";
+import type { NotePath, ProjectSummary, RankedHit } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
-import { createDemoCore } from "../../test/demoData";
+import { createDemoCore, project, withClosed } from "../../test/demoData";
 import { emptyPreview, okResult, task, VAULT, type FakeCore } from "../../test/fakeCore";
 import { folder } from "../../test/fakeFolders";
-import { present, renderApp } from "../../test/render";
+import { present, ready, renderApp } from "../../test/render";
+import { settle } from "../../test/settle";
 
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 const at = (hash: string) => {
   window.location.hash = hash;
 };
-
-const project = (key: string, title: string, status: ProjectStatus, open = 0): ProjectSummary => ({
-  vault: VAULT.id,
-  key,
-  title,
-  path: `projects/${title}/index.md` as NotePath,
-  open_tasks: open,
-  status,
-  folder: `projects/${title}`,
-  index: `projects/${title}/index.md` as NotePath,
-});
-
-/** The demo vault with a paused, a done and an archived project beside Website relaunch and Garden. */
-function withClosed(core: FakeCore): void {
-  core.data.projects = [
-    ...core.data.projects,
-    project("kitchen", "Kitchen", "paused", 1),
-    project("trip", "Trip", "done", 0),
-    project("birthday", "Birthday", "archived", 3),
-  ];
-  core.data.folders = [
-    ...core.data.folders.filter((f) => f.path !== "projects"),
-    folder(VAULT.id, "projects", [], ["projects/Birthday", "projects/Garden", "projects/Kitchen", "projects/Trip", "projects/Website relaunch"]),
-    folder(VAULT.id, "projects/Birthday", [["index", "Birthday"], "Guests"]),
-    folder(VAULT.id, "projects/Garden", [["index", "Garden"]]),
-    folder(VAULT.id, "projects/Kitchen", [["index", "Kitchen"]]),
-    folder(VAULT.id, "projects/Trip", [["index", "Trip"]]),
-  ];
-}
 
 async function sidebarProjects(hash = "#/today", prepare: (core: FakeCore) => void = withClosed) {
   at(hash);
@@ -54,18 +30,44 @@ async function sidebarProjects(hash = "#/today", prepare: (core: FakeCore) => vo
   prepare(core);
   const view = renderApp({ core });
   const list = await screen.findByRole("list", { name: en["nav.projects"] });
+  // The loads the first render started (the main view's tasks, the sidebar's lists) finish
+  // inside act before the test goes on: a short test could otherwise end with one in flight,
+  // landing outside act (the flaky act warning of "the sidebar row's right-click opens its menu").
+  await settle();
   return { ...view, core, list };
 }
 
 const sidebar = () => present(document.getElementById("sidebar"));
 const filterIn = (root: HTMLElement) => within(root).getByRole("radiogroup", { name: en["projects.filter.label"] });
-/** The sidebar's Projects filter: a menu button named for the current choice. */
-const sidebarFilter = (choice: string) => within(sidebar()).getByRole("button", { name: say("projects.filter.menu", { filter: choice }) });
-/** Picks `choice` in the sidebar's filter, now showing `current`. */
-async function pickInSidebar(current: string, choice: string) {
-  await userEvent.click(sidebarFilter(current));
-  await userEvent.click(within(sidebar()).getByRole("menuitemradio", { name: choice }));
+/** The Projects page's row of the project titled `title`. */
+const pageRow = (title: string) => present(within(screen.getByRole("main")).getByRole("link", { name: title }).closest("li"));
+/** A row's status menu button on the Projects page, naming the shown status. */
+const statusButton = (title: string, status: string) => within(pageRow(title)).getByRole("button", { name: say("project.statusMenu", { title, status }) });
+/** The Projects page with the demo's projects and the closed ones, the page's filter at `filter`. */
+async function projectsPage(filter: "active" | "done" | "archived" | "all" = "all", prepare: (core: FakeCore) => void = withClosed) {
+  if (filter !== "active") window.localStorage.setItem("projectFilter", filter);
+  const view = await sidebarProjects("#/projects", prepare);
+  await within(screen.getByRole("main")).findByRole("link", { name: "Garden" });
+  return view;
 }
+/** The notes tree's folder names, in order. */
+const folderNames = (tree: HTMLElement) =>
+  within(tree)
+    .queryAllByRole("treeitem")
+    .filter((r) => r.hasAttribute("aria-expanded"))
+    .map((r) => r.querySelector(".tree__name")?.textContent);
+/** The sidebar's notes tree with the closed projects, "projects" open. */
+async function notesTree() {
+  window.localStorage.setItem("notes-tree-open:v-personal|", JSON.stringify(["projects"]));
+  at("#/notes");
+  const core = createDemoCore({ conflicts: false });
+  withClosed(core);
+  const view = renderApp({ core });
+  const tree = await screen.findByRole("tree", { name: en["nav.notes"] });
+  await within(tree).findByRole("treeitem", { name: /^Kitchen/ });
+  return { ...view, core, tree };
+}
+const optionsButton = () => within(sidebar()).getByRole("button", { name: say("notes.options", { name: en["nav.notes"] }) });
 const titles = (list: HTMLElement) => within(list).getAllByRole("link").map((l) => l.textContent);
 const lastOps = (core: FakeCore) => core.applied.at(-1)?.ops ?? [];
 
@@ -73,41 +75,60 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe("R-3.6.60: the Projects filter", () => {
-  it("R-3.6.60: shows the active and paused projects by default, the paused one named so", async () => {
+describe("R-3.6.60: the sidebar's Projects list", () => {
+  it("R-3.6.60: lists the active and paused projects only, the paused one named so, with no filter, whatever the Projects page's filter remembers", async () => {
+    // docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md:
+    // the sidebar's filter menu button ("Active ▾") is gone; nothing stored changes the list.
+    window.localStorage.setItem("projectFilter", "archived");
     const { list } = await sidebarProjects();
-    const button = sidebarFilter(en["projects.filter.active"]);
-    expect(button).toHaveTextContent(en["projects.filter.active"]);
-    await userEvent.click(button);
-    const menu = within(sidebar()).getByRole("menu");
-    expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["Active", "Done", "Archived", "All"]);
-    expect(within(menu).getByRole("menuitemradio", { name: en["projects.filter.active"] })).toHaveAttribute("aria-checked", "true");
-    await userEvent.keyboard("{Escape}");
     expect(titles(list)).toEqual(["Website relaunch", "Garden", "Kitchen Paused"]);
+    expect(within(sidebar()).queryByRole("radiogroup")).toBeNull();
+    expect(within(sidebar()).queryByRole("button", { name: /^Projects shown/ })).toBeNull();
+    expect(within(sidebar()).queryByRole("button", { name: en["projects.filter.active"] })).toBeNull();
+    expect(document.querySelector(".project-filter-menu")).toBeNull();
   });
 
-  it("R-3.6.60: Done, Archived and All bring the others back, each named, and the choice is one for the sidebar and the page, kept on the device", async () => {
+  it("R-3.6.60: with every project closed it lists none and says nothing of a filter", async () => {
+    // Replaces the sidebar's "No done projects" (a filter choice that left none), which went with
+    // the filter (docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md).
+    at("#/today");
+    const core = createDemoCore({ conflicts: false });
+    core.data.projects = [project("trip", "Trip", "done", 0), project("birthday", "Birthday", "archived", 3)];
+    renderApp({ core });
+    expect(await within(sidebar()).findByRole("link", { name: en["nav.projects"] })).toBeInTheDocument();
+    await ready();
+    expect(within(sidebar()).queryByRole("list", { name: en["nav.projects"] })).toBeNull();
+    expect(within(sidebar()).queryByText(en["projects.filterEmptyBody"])).toBeNull();
+  });
+});
+
+describe("R-3.6.60: the Projects page's filter", () => {
+  it("R-3.6.60: shows active and paused projects by default; Done, Archived and All bring the others back; the choice is the page's own, kept on the device", async () => {
     const { list } = await sidebarProjects("#/projects");
-    await pickInSidebar(en["projects.filter.active"], en["projects.filter.archived"]);
-    await waitFor(() => {
-      expect(titles(list)).toEqual(["Birthday Archived"]);
-    });
-    expect(window.localStorage.getItem("projectFilter")).toBe("archived");
-    // The Projects page follows the same choice.
     const main = screen.getByRole("main");
     await within(main).findByRole("radiogroup", { name: en["projects.filter.label"] });
-    expect(within(filterIn(main)).getByRole("radio", { name: en["projects.filter.archived"] })).toBeChecked();
-    expect(within(main).getByRole("link", { name: "Birthday" }).closest("li")?.textContent).toContain("Archived · 3 open tasks");
+    expect(within(filterIn(main)).getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["Active", "Done", "Archived", "All"]);
+    expect(within(filterIn(main)).getByRole("radio", { name: en["projects.filter.active"] })).toBeChecked();
+    expect(titles(within(main).getByRole("list"))).toEqual(["Website relaunch", "Garden", "Kitchen"]);
+    await userEvent.click(within(filterIn(main)).getByRole("radio", { name: en["projects.filter.archived"] }));
+    await waitFor(() => {
+      expect(titles(within(main).getByRole("list"))).toEqual(["Birthday"]);
+    });
+    // The row names the status with its status menu and the open tasks as its detail.
+    expect(statusButton("Birthday", "Archived")).toHaveTextContent("Archived");
+    expect(pageRow("Birthday").querySelector(".list__detail")?.textContent).toBe("3 open tasks");
+    expect(window.localStorage.getItem("projectFilter")).toBe("archived");
+    // The sidebar does not follow it.
+    expect(titles(list)).toEqual(["Website relaunch", "Garden", "Kitchen Paused"]);
     await userEvent.click(within(filterIn(main)).getByRole("radio", { name: en["projects.filter.done"] }));
     await waitFor(() => {
-      expect(titles(list)).toEqual(["Trip Done"]);
+      expect(titles(within(main).getByRole("list"))).toEqual(["Trip"]);
     });
-    // The sidebar's button follows the page's choice.
-    expect(sidebarFilter(en["projects.filter.done"])).toBeInTheDocument();
     await userEvent.click(within(filterIn(main)).getByRole("radio", { name: en["projects.filter.all"] }));
     await waitFor(() => {
-      expect(titles(list)).toEqual(["Website relaunch", "Garden", "Kitchen Paused", "Trip Done", "Birthday Archived"]);
+      expect(titles(within(main).getByRole("list"))).toEqual(["Website relaunch", "Garden", "Kitchen", "Trip", "Birthday"]);
     });
+    expect(titles(list)).toEqual(["Website relaunch", "Garden", "Kitchen Paused"]);
   });
 
   it("R-3.6.60: says so when the filter shows no project", async () => {
@@ -115,69 +136,187 @@ describe("R-3.6.60: the Projects filter", () => {
     at("#/projects");
     const core = createDemoCore({ conflicts: false });
     renderApp({ core });
-    // On the page itself (the sidebar says so too).
     const page = await screen.findByRole("main");
     expect(await within(page).findByText("No done projects")).toBeInTheDocument();
     expect(within(page).getByText(en["projects.filterEmptyBody"])).toBeInTheDocument();
   });
+});
 
-  it("R-3.6.60: the sidebar's Projects list says so too when the filter shows no project, and points to the filter", async () => {
-    // Regression: the sidebar's list just disappeared under the filter.
-    window.localStorage.setItem("projectFilter", "done");
-    at("#/today");
-    renderApp({ core: createDemoCore({ conflicts: false }) });
-    await within(sidebar()).findByRole("button", { name: say("projects.filter.menu", { filter: en["projects.filter.done"] }) });
-    expect(await within(sidebar()).findByText("No done projects")).toBeInTheDocument();
-    expect(within(sidebar()).getByText(en["projects.filterEmptyBody"])).toBeInTheDocument();
-    expect(within(sidebar()).queryByRole("list", { name: en["nav.projects"] })).toBeNull();
+describe("R-3.6.60: the Projects page's status menu", () => {
+  it("R-3.6.60: each row's button names its status; its menu offers Active, Paused, Done and Archived, its own checked, by keyboard as the app's other menus", async () => {
+    await projectsPage();
+    expect(statusButton("Website relaunch", "Active")).toHaveTextContent("Active");
+    expect(statusButton("Kitchen", "Paused")).toHaveTextContent("Paused");
+    expect(statusButton("Trip", "Done")).toHaveTextContent("Done");
+    const button = statusButton("Kitchen", "Paused");
+    expect(button).toHaveAttribute("aria-haspopup", "menu");
+    button.focus();
+    await userEvent.keyboard("{Enter}");
+    const menu = screen.getByRole("menu", { name: say("project.statusMenu", { title: "Kitchen", status: "Paused" }) });
+    const options = within(menu).getAllByRole("menuitemradio");
+    expect(options.map((o) => [o.textContent, o.getAttribute("aria-checked")])).toEqual([
+      ["Active", "false"],
+      ["Paused", "true"],
+      ["Done", "false"],
+      ["Archived", "false"],
+    ]);
+    expect(options[0]).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(options[1]).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    expect(options[3]).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(button).toHaveFocus();
   });
 
-  it("R-3.6.60: the sidebar's notes tree hides a project folder the filter leaves out, with everything in it", async () => {
-    window.localStorage.setItem("notes-tree-open:v-personal|", JSON.stringify(["projects"]));
+  it("R-3.6.60: Paused switches directly, with a toast whose Undo takes it back; its own status again changes nothing", async () => {
+    const { core } = await projectsPage();
+    core.result = () => okResult({ change: "c-9", changes: ["c-9"] });
+    await userEvent.click(statusButton("Website relaunch", "Active"));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Active" }));
+    expect(core.applied).toEqual([]);
+    await userEvent.click(statusButton("Website relaunch", "Active"));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Paused" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: "projects/Website relaunch", status: "paused", complete_open: false }]);
+    expect(await screen.findByText(say("project.paused", { title: "Website relaunch" }))).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: en["toast.undo"] }));
+    await waitFor(() => {
+      expect(core.undone).toEqual(["c-9"]);
+    });
+  });
+
+  it("R-3.6.60: Active switches a paused project back directly, and reopens a done one", async () => {
+    const { core } = await projectsPage();
+    await userEvent.click(statusButton("Kitchen", "Paused"));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Active" }));
+    expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: "projects/Kitchen", status: "active", complete_open: false }]);
+    expect(await screen.findByText(say("project.resumed", { title: "Kitchen" }))).toBeInTheDocument();
+    await userEvent.click(statusButton("Trip", "Done"));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Active" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: "projects/Trip", status: "active", complete_open: false }]);
+    expect(await screen.findByText(say("project.reopened", { title: "Trip" }))).toBeInTheDocument();
+  });
+
+  it("R-3.6.60, R-3.6.61: Archived goes through the confirmation, naming the open tasks; Keep them open archives, Cancel changes nothing", async () => {
+    const { core } = await projectsPage();
+    const ask = async () => {
+      await userEvent.click(statusButton("Kitchen", "Paused"));
+      await userEvent.click(screen.getByRole("menuitemradio", { name: "Archived" }));
+      return screen.getByRole("dialog", { name: say("project.confirmArchiveTitle", { title: "Kitchen" }) });
+    };
+    let dialog = await ask();
+    expect(core.applied).toEqual([]);
+    expect(within(dialog).getByText("1 open task will be hidden.")).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual([en["capture.cancel"], en["project.completeOpen"], en["project.keepOpen"]]);
+    await userEvent.click(within(dialog).getByRole("button", { name: en["capture.cancel"] }));
+    expect(core.applied).toEqual([]);
+    dialog = await ask();
+    await userEvent.click(within(dialog).getByRole("button", { name: en["project.keepOpen"] }));
+    expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: "projects/Kitchen", status: "archived", complete_open: false }]);
+    expect(await screen.findByText(say("project.archived", { title: "Kitchen" }))).toBeInTheDocument();
+  });
+
+  it("R-3.6.60, R-3.6.61: Done goes through the confirmation; Complete them completes the open tasks first", async () => {
+    const { core } = await projectsPage();
+    await userEvent.click(statusButton("Website relaunch", "Active"));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Done" }));
+    const dialog = screen.getByRole("dialog", { name: say("project.confirmDoneTitle", { title: "Website relaunch" }) });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["project.completeOpen"] }));
+    expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: "projects/Website relaunch", status: "done", complete_open: true }]);
+    expect(await screen.findByText(say("project.markedDone", { title: "Website relaunch" }))).toBeInTheDocument();
+  });
+
+  it("R-3.6.60, R-3.6.61: a project closed only through an outer one shows its shown status, no own-status actions, and names the outer project", async () => {
+    const cake: ProjectSummary = { ...project("cake", "Cake", "active", 2), folder: "projects/Birthday/Cake", path: "projects/Birthday/Cake/index.md" as NotePath, index: "projects/Birthday/Cake/index.md" as NotePath };
+    const { core } = await projectsPage("all", (c) => {
+      withClosed(c);
+      c.data.projects = [...c.data.projects, cake];
+    });
+    await within(screen.getByRole("main")).findByRole("link", { name: "Cake" });
+    await userEvent.click(statusButton("Cake", "Archived"));
+    const menu = screen.getByRole("menu", { name: say("project.statusMenu", { title: "Cake", status: "Archived" }) });
+    const lines = within(menu).getAllByRole("menuitem");
+    expect(lines.map((i) => [i.textContent, i.getAttribute("aria-disabled")])).toEqual([["Archived as part of “Birthday”", "true"]]);
+    expect(within(menu).queryAllByRole("menuitemradio")).toEqual([]);
+    await userEvent.click(present(lines[0]));
+    expect(core.applied).toEqual([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Birthday, archived by its own status, keeps its choices.
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(statusButton("Birthday", "Archived"));
+    expect(within(screen.getByRole("menu", { name: say("project.statusMenu", { title: "Birthday", status: "Archived" }) })).getAllByRole("menuitemradio")).toHaveLength(4);
+  });
+
+  it("R-3.6.60: the button keeps to its row and cuts a long word with an ellipsis", () => {
+    expect(cssRule(".project-status-menu__button")).toContain("max-width: 12rem;");
+    const label = cssRule(".project-status-menu__button > span:first-child");
+    expect(label).toContain("white-space: nowrap;");
+    expect(label).toContain("text-overflow: ellipsis;");
+    expect(label).toContain("overflow: hidden;");
+  });
+});
+
+describe("R-3.6.60: the Notes menu's Show done and archived projects", () => {
+  it("R-3.6.60: off by default: the tree leaves out the folders of done and archived projects with everything in them; plain folders and active and paused projects show", async () => {
+    // The Projects page's filter does not reach the tree.
+    window.localStorage.setItem("projectFilter", "all");
+    const { tree } = await notesTree();
+    expect(folderNames(tree)).toEqual(["daily", "projects", "Garden", "Kitchen", "Website relaunch", "Work"]);
+    expect(within(tree).queryByText("Guests")).toBeNull();
+    await userEvent.click(optionsButton());
+    const item = screen.getByRole("menuitemcheckbox", { name: en["notes.showClosedProjects"] });
+    expect(item).toHaveAttribute("aria-checked", "false");
+    await userEvent.keyboard("{Escape}");
+    expect(window.localStorage.getItem("notesShowClosedProjects")).toBeNull();
+  });
+
+  it("R-3.6.60: on: the folders show, dimmed, labelled Done or Archived, heard with the folder's name; their folder menu keeps the status actions; the choice is remembered", async () => {
+    const { tree, unmount } = await notesTree();
+    await userEvent.click(optionsButton());
+    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: en["notes.showClosedProjects"] }));
+    await within(tree).findByRole("treeitem", { name: /^Birthday/ });
+    expect(folderNames(tree)).toEqual(["daily", "projects", "Birthday", "Garden", "Kitchen", "Trip", "Website relaunch", "Work"]);
+    const birthday = within(tree).getByRole("treeitem", { name: /^Birthday Archived/ });
+    const trip = within(tree).getByRole("treeitem", { name: /^Trip Done/ });
+    expect(birthday).toHaveClass("tree__row--closed");
+    expect(trip).toHaveClass("tree__row--closed");
+    expect(within(tree).getByRole("treeitem", { name: /^Garden/ })).not.toHaveClass("tree__row--closed");
+    expect(within(tree).getByRole("treeitem", { name: /^projects/ })).not.toHaveClass("tree__row--closed");
+    expect(present(birthday.querySelector(".chip")).textContent).toBe("Archived");
+    await userEvent.click(within(birthday).getByRole("button", { name: say("notes.actions", { name: "Birthday" }) }));
+    const lines = within(screen.getByRole("menu", { name: say("notes.actions", { name: "Birthday" }) })).getAllByRole("menuitem").map((i) => i.textContent);
+    expect(lines).toContain(en["project.unarchive"]);
+    await userEvent.keyboard("{Escape}");
+    expect(window.localStorage.getItem("notesShowClosedProjects")).toBe("true");
+    expect(cssRule('.tree__row--closed:not([aria-current="page"])')).toContain("color: var(--muted);");
+    // Remembered: the app opened again shows them.
+    unmount();
+    const again = await notesTree();
+    expect(await within(again.tree).findByRole("treeitem", { name: /^Birthday Archived/ })).toBeInTheDocument();
+    await userEvent.click(optionsButton());
+    const item = screen.getByRole("menuitemcheckbox", { name: en["notes.showClosedProjects"] });
+    expect(item).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(item);
+    await waitFor(() => {
+      expect(folderNames(again.tree)).toEqual(["daily", "projects", "Garden", "Kitchen", "Website relaunch", "Work"]);
+    });
+    expect(window.localStorage.getItem("notesShowClosedProjects")).toBeNull();
+  });
+
+  it("R-3.6.60: what is in a closed project's folder is dimmed with it", async () => {
+    window.localStorage.setItem("notesShowClosedProjects", "true");
+    window.localStorage.setItem("notes-tree-open:v-personal|", JSON.stringify(["projects", "projects/Birthday"]));
     at("#/notes");
     const core = createDemoCore({ conflicts: false });
     withClosed(core);
     renderApp({ core });
     const tree = await screen.findByRole("tree", { name: en["nav.notes"] });
-    await within(tree).findByRole("treeitem", { name: "Kitchen" });
-    const names = () => within(tree).queryAllByRole("treeitem").map((r) => r.querySelector(".tree__name")?.textContent);
-    expect(names()).not.toContain("Birthday");
-    expect(names()).not.toContain("Trip");
-    expect(names()).toContain("Garden");
-    // The filter is in the Tasks tab; its choice reaches the tree.
-    window.localStorage.setItem("projectFilter", "all");
-    await userEvent.click(within(sidebar()).getByRole("tab", { name: en["sidebar.tasks"] }));
-    await pickInSidebar(en["projects.filter.all"], en["projects.filter.all"]);
-    await userEvent.click(within(sidebar()).getByRole("tab", { name: en["nav.notes"] }));
-    const again = await screen.findByRole("tree", { name: en["nav.notes"] });
-    expect(await within(again).findByRole("treeitem", { name: "Birthday" })).toBeInTheDocument();
-  });
-});
-
-describe("R-3.6.60: the sidebar's Projects filter fits the sidebar in every locale", () => {
-  // jsdom lays nothing out, so the fit is pinned two ways: the sidebar holds one button, never the
-  // four segments that overflowed it (product owner, test build 1), and the button's CSS can only
-  // shrink. Measured in Chromium in all 12 locales at the 220px and 260px sidebars, light and dark
-  // (docs/decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md). The layout itself
-  // is measured in every locale by src/test/e2e/shell.e2e.ts.
-
-  it("R-3.6.60: the sidebar has the menu button and no radio group; the Projects page keeps its segments", async () => {
-    await sidebarProjects("#/projects");
-    expect(within(sidebar()).queryByRole("radiogroup")).toBeNull();
-    expect(sidebarFilter(en["projects.filter.active"])).toBeInTheDocument();
-    // The page loads apart from the sidebar's list: wait for it (it was read before it rendered
-    // under the full gate's load, 2026-11-28).
-    expect(await within(screen.getByRole("main")).findByRole("radiogroup", { name: en["projects.filter.label"] })).toBeInTheDocument();
-  });
-
-  it("R-3.6.60: the button never grows past the sidebar and cuts a long word with an ellipsis", () => {
-    expect(cssRule(".project-filter-menu__button")).toContain("max-width: 100%;");
-    const label = cssRule(".project-filter-menu__button > span:first-child");
-    expect(label).toContain("white-space: nowrap;");
-    expect(label).toContain("text-overflow: ellipsis;");
-    expect(label).toContain("overflow: hidden;");
-    // Its menu opens from the button's start, inside the sidebar, not off its left edge.
-    expect(cssRule(".project-filter-menu .row-menu__list")).toContain("inset-inline-start: 0;");
+    const guests = await within(tree).findByRole("treeitem", { name: /^Guests/ });
+    expect(guests).toHaveClass("tree__row--closed");
+    expect(guests.querySelector(".chip")).toBeNull();
   });
 });
 
@@ -185,7 +324,7 @@ describe("R-3.6.60: the pickers offer only active and paused projects", () => {
   it("R-3.6.60: triage p and Move to project", async () => {
     const { list } = await sidebarProjects();
     expect(list).toBeInTheDocument();
-    const tasks = await screen.findByRole("listbox", { name: en["nav.today"] });
+    const tasks = await screen.findByRole("tree", { name: en["nav.today"] });
     tasks.focus();
     await userEvent.keyboard("p");
     const dialog = screen.getByRole("dialog", { name: en["task.triageTitle"] });
@@ -248,7 +387,7 @@ describe("R-3.6.60: a closed project stays reachable", () => {
       expect(within(notes).getAllByRole("listitem")[0]?.textContent).toContain("Archived");
     });
     expect(within(notes).getAllByRole("listitem")[1]?.textContent).not.toMatch(/Archived|Done/);
-    const tasks = screen.getByRole("listbox", { name: en["sidebar.tasks"] });
+    const tasks = screen.getByRole("tree", { name: en["sidebar.tasks"] });
     expect(present(tasks.querySelector(".search-hit__project")).textContent).toBe("Done");
   });
 
@@ -266,26 +405,35 @@ describe("R-3.6.60: a closed project stays reachable", () => {
 
 describe("R-3.6.61: a project's menus", () => {
   it("R-3.6.61: offers by status: Mark done and Archive, Reopen and Archive, Unarchive", async () => {
-    window.localStorage.setItem("projectFilter", "all");
-    await sidebarProjects();
-    const menuOf = async (title: string) => {
-      await userEvent.click(screen.getByRole("button", { name: say("project.menu", { title }) }));
+    // The sidebar lists active and paused projects (R-3.6.60); a closed one's menu is on its page.
+    const { unmount } = await sidebarProjects();
+    const menuOf = async (title: string, root: HTMLElement) => {
+      await userEvent.click(within(root).getByRole("button", { name: say("project.menu", { title }) }));
       const menu = screen.getByRole("menu", { name: say("project.menu", { title }) });
       const labels = within(menu).getAllByRole("menuitem").map((i) => i.textContent);
       await userEvent.keyboard("{Escape}");
       return labels;
     };
-    expect(await menuOf("Website relaunch")).toEqual([en["project.markDone"], en["project.archive"]]);
-    expect(await menuOf("Kitchen")).toEqual([en["project.markDone"], en["project.archive"]]);
-    expect(await menuOf("Trip")).toEqual([en["project.reopen"], en["project.archive"]]);
-    expect(await menuOf("Birthday")).toEqual([en["project.unarchive"]]);
+    expect(await menuOf("Website relaunch", sidebar())).toEqual([en["project.markDone"], en["project.archive"]]);
+    expect(await menuOf("Kitchen", sidebar())).toEqual([en["project.markDone"], en["project.archive"]]);
+    unmount();
+    for (const [key, title, want] of [
+      ["trip", "Trip", [en["project.reopen"], en["project.archive"]]],
+      ["birthday", "Birthday", [en["project.unarchive"]]],
+    ] as const) {
+      const view = await sidebarProjects(`#/projects/${key}`);
+      await screen.findByRole("heading", { level: 1, name: title });
+      expect(await menuOf(title, screen.getByRole("main"))).toEqual(want);
+      view.unmount();
+    }
   });
 
   // docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md:
   // the menus follow the shown status; one closed only through an outer project offers nothing
   // and names that project, while the outer one, closed by its own status, keeps its actions.
   it("R-3.6.61: an active project inside an archived one offers no actions in any of its menus and names the outer project", async () => {
-    window.localStorage.setItem("projectFilter", "all");
+    // Its folder shows in the notes tree when the Notes menu shows closed projects (R-3.6.60).
+    window.localStorage.setItem("notesShowClosedProjects", "true");
     window.localStorage.setItem("notes-tree-open:v-personal|", JSON.stringify(["projects", "projects/Birthday"]));
     const cake: ProjectSummary = { ...project("cake", "Cake", "active", 2), folder: "projects/Birthday/Cake", path: "projects/Birthday/Cake/index.md" as NotePath, index: "projects/Birthday/Cake/index.md" as NotePath };
     const { core, list } = await sidebarProjects("#/projects/cake", (c) => {
@@ -300,23 +448,16 @@ describe("R-3.6.61: a project's menus", () => {
     // en-US "project.closedThrough" with status archived.
     const note = "Archived as part of “Birthday”";
     const linesOf = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((i) => [i.textContent, i.getAttribute("aria-disabled")]);
-    // The sidebar row: labelled Archived, its menu one line that is not chosen.
-    expect(within(list).getByRole("link", { name: "Cake Archived" })).toBeInTheDocument();
-    await userEvent.click(within(list).getByRole("button", { name: say("project.menu", { title: "Cake" }) }));
-    const rowMenu = screen.getByRole("menu", { name: say("project.menu", { title: "Cake" }) });
-    expect(linesOf(rowMenu)).toEqual([[note, "true"]]);
-    await userEvent.click(within(rowMenu).getByRole("menuitem", { name: note }));
-    expect(core.applied).toEqual([]);
-    await userEvent.keyboard("{Escape}");
-    // Birthday, archived by its own status, keeps its action.
-    await userEvent.click(within(list).getByRole("button", { name: say("project.menu", { title: "Birthday" }) }));
-    expect(linesOf(screen.getByRole("menu", { name: say("project.menu", { title: "Birthday" }) }))).toEqual([[en["project.unarchive"], null]]);
-    await userEvent.keyboard("{Escape}");
-    // The project page's "…".
+    // Closed, it is not in the sidebar's list (R-3.6.60), nor is Birthday.
+    expect(titles(list)).toEqual(["Website relaunch", "Garden", "Kitchen Paused"]);
+    // The project page's "…": one line that is not chosen.
     const main = screen.getByRole("main");
     await screen.findByRole("heading", { level: 1, name: "Cake" });
     await userEvent.click(within(main).getByRole("button", { name: say("project.menu", { title: "Cake" }) }));
-    expect(linesOf(screen.getByRole("menu", { name: say("project.menu", { title: "Cake" }) }))).toEqual([[note, "true"]]);
+    const pageMenu = screen.getByRole("menu", { name: say("project.menu", { title: "Cake" }) });
+    expect(linesOf(pageMenu)).toEqual([[note, "true"]]);
+    await userEvent.click(within(pageMenu).getByRole("menuitem", { name: note }));
+    expect(core.applied).toEqual([]);
     await userEvent.keyboard("{Escape}");
     // The folder's menu in the notes tree: no status action, the line naming Birthday.
     await userEvent.click(within(sidebar()).getByRole("tab", { name: en["nav.notes"] }));
@@ -343,7 +484,7 @@ describe("R-3.6.61: a project's menus", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: en["project.keepOpen"] }));
     expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: "projects/Website relaunch", status: "done", complete_open: false }]);
     expect(await screen.findByText(say("project.markedDone", { title: "Website relaunch" }))).toBeInTheDocument();
-    // It leaves the list (the filter shows Active).
+    // It leaves the sidebar's list, which lists active and paused projects (R-3.6.60).
     await waitFor(() => {
       expect(titles(present(screen.getByRole("list", { name: en["nav.projects"] })))).toEqual(["Garden", "Kitchen Paused"]);
     });
@@ -385,17 +526,26 @@ describe("R-3.6.61: a project's menus", () => {
     expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: "projects/Garden", status: "archived", complete_open: false }]);
   });
 
-  it("R-3.6.61: reopening and unarchiving ask nothing; the row's right-click opens its menu", async () => {
-    window.localStorage.setItem("projectFilter", "all");
-    const { core, list } = await sidebarProjects();
-    fireEvent.contextMenu(present(within(list).getByRole("link", { name: "Trip Done" }).closest("li")));
-    await userEvent.click(screen.getByRole("menuitem", { name: en["project.reopen"] }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: "projects/Trip", status: "active", complete_open: false }]);
-    expect(await screen.findByText(say("project.reopened", { title: "Trip" }))).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: say("project.menu", { title: "Birthday" }) }));
-    await userEvent.click(screen.getByRole("menuitem", { name: en["project.unarchive"] }));
-    expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: "projects/Birthday", status: "active", complete_open: false }]);
+  it("R-3.6.61: the sidebar row's right-click opens its menu", async () => {
+    const { list } = await sidebarProjects();
+    fireEvent.contextMenu(present(within(list).getByRole("link", { name: "Garden" }).closest("li")));
+    expect(within(screen.getByRole("menu", { name: say("project.menu", { title: "Garden" }) })).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([en["project.markDone"], en["project.archive"]]);
+  });
+
+  it("R-3.6.61: reopening and unarchiving ask nothing", async () => {
+    for (const [key, title, action, toast] of [
+      ["trip", "Trip", "project.reopen", "project.reopened"],
+      ["birthday", "Birthday", "project.unarchive", "project.unarchived"],
+    ] as const) {
+      const { core, unmount } = await sidebarProjects(`#/projects/${key}`);
+      await screen.findByRole("heading", { level: 1, name: title });
+      await userEvent.click(within(screen.getByRole("main")).getByRole("button", { name: say("project.menu", { title }) }));
+      await userEvent.click(screen.getByRole("menuitem", { name: en[action] }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(lastOps(core)).toEqual([{ kind: "set_project_status", folder: `projects/${title}`, status: "active", complete_open: false }]);
+      expect(await screen.findByText(say(toast, { title }))).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it("R-3.6.61: the project page's … and its folder's menu in the notes tree offer the same, and the page stays open", async () => {

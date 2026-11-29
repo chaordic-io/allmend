@@ -99,32 +99,18 @@ impl Client {
 /// tokens) and a vault "Shared" the laptop created.
 fn owner_with_vault(server: &Mimirbased) -> (String, String, VaultId) {
     let url = &server.url;
-    api(
+    let (email, password) = ("owner@example.com", "correct horse battery");
+    let (token_a, vault_id) = test_support::owner_with_vault(url, email, password, "Shared");
+    let token_b = api(
         Method::POST,
-        &format!("{url}/auth/signup"),
+        &format!("{url}/auth/login"),
         None,
-        &json!({"email": "owner@example.com", "password": "correct horse battery"}),
-    );
-    let login = |device: &str| {
-        api(
-            Method::POST,
-            &format!("{url}/auth/login"),
-            None,
-            &json!({"email": "owner@example.com", "password": "correct horse battery", "device_name": device}),
-        )["token"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let (token_a, token_b) = (login("laptop"), login("phone"));
-    let created = api(
-        Method::POST,
-        &format!("{url}/vaults"),
-        Some(&token_a),
-        &json!({"name": "Shared"}),
-    );
-    let vault_id = created["vault"]["id"].as_str().unwrap().parse().unwrap();
-    (token_a, token_b, vault_id)
+        &json!({"email": email, "password": password, "device_name": "phone"}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (token_a, token_b, vault_id.parse().unwrap())
 }
 
 #[test]

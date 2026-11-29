@@ -1,6 +1,6 @@
 // Attachments through the real core (R-3.6.36 to R-3.6.38): a pasted image shows inline and is
 // still there after a reload; a dropped PDF shows its first page and opens in the viewer.
-import { MOD, openNoteAtEnd, showNotes } from "./app";
+import { MOD, openNoteAtEnd, pickOnNextDialog, showNotes } from "./app";
 import { expect, test } from "./fixtures";
 import { plainPdf } from "../fixtures/pdfs";
 
@@ -43,28 +43,6 @@ test("R-3.6.36, R-3.6.38: paste an image, see it inline, reload, still there", a
   await app.click({ role: "treeitem", name: "Landing page" });
   await app.waitFor({ role: "img", name: /^Pasted image .+\.png$/ });
 });
-
-/**
- * A script that stands in for the system's file dialog: when the app opens the picker (a click on
- * its file input), the input gets the file through a DataTransfer and fires `change`, as the
- * dialog does once a file is chosen. The native dialog itself can't be driven by WebDriver or
- * Playwright alike; everything from the button to the core is the app's own path.
- */
-function pickOnNextDialog(base64: string, name: string, type: string): string {
-  return `
-    const bytes = Uint8Array.from(atob(${JSON.stringify(base64)}), (c) => c.charCodeAt(0));
-    const original = HTMLInputElement.prototype.click;
-    HTMLInputElement.prototype.click = function () {
-      if (this.type !== "file") return original.call(this);
-      HTMLInputElement.prototype.click = original;
-      const transfer = new DataTransfer();
-      transfer.items.add(new File([bytes], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
-      this.files = transfer.files;
-      this.dispatchEvent(new Event("change", { bubbles: true }));
-    };
-    return true;
-  `;
-}
 
 test("R-3.6.36, R-3.6.38: Attach file… picks a PNG, the image shows inline", async ({ launch }) => {
   const { app, vault } = await launch();

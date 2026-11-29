@@ -325,6 +325,8 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
                 <TaskList
                   rows={taskRows}
                   label={t("sidebar.tasks")}
+                  // Ranked hits keep their order: a subtask is named by its parent, not nested (R-3.6.67).
+                  nest={false}
                   below={(row, i) => {
                     const hit = taskHits[i];
                     const closed = closedOf.task(row);

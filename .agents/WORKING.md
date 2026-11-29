@@ -29,3 +29,19 @@ project belongs in the plugin's way of working instead. -->
   through `.shadowRoot` (2026-11-28: a driver bug was first taken for a vanishing editor).
 - Don't build bundles or run the gate while an agent is editing source: a separate CARGO_TARGET_DIR
   keeps build caches apart, not the source files (2026-11-28: bundles failed on a half-edited file).
+- A file-picker stub in e2e must fire `change` on a later task (`setTimeout(…, 0)`), as a real dialog
+  does: fired inside `input.click()`, it runs the input's `onChange` from the render before the
+  handler's state change, and the app looks broken (2026-11-29, Add file… journey).
+- OPFS: a `File` snapshot taken just before another writer replaces the file can read with
+  NotFoundError (WebKit, sometimes Chromium) or NotReadableError (Chromium), though the file exists.
+  Readers retry both and look the file up again (`DirectoryStorage.read`, the e2e vault helper).
+- A desktop e2e probe that fails with "stale element reference" is a driver bug, not an app bug: the
+  element was re-rendered between find and use. The desktop driver finds it again and retries
+  (drivers.ts, drivers.test.ts; 2026-11-29). Likewise a journey reading state right after one poll
+  passes may catch an intermediate step the spec allows (R-3.10.25 rewrites links, then renames):
+  poll for each expected end state.
+- A journey launched below 768 px finds no sidebar navigation: it is in the closed drawer
+  (R-3.6.11), and the locator finds only visible elements. The fixture's `ready` waits for the
+  drawer's menu button there instead (fixtures.ts; 2026-11-29, the 390 px row-click journey). A
+  journey older than a step that adds a dialog to an action (the Outcome dialog on a blocker's tick,
+  R-3.6.71) waits forever on that action's write: answer the dialog, citing the spec.

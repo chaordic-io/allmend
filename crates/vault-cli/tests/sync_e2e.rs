@@ -119,26 +119,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_mimirbased() {
     let store = Seaweed::start(false);
     let server = Mimirbased::start(&store, &format!("cli-{}", std::process::id()));
     let url = server.url.clone();
-    api(
-        Method::POST,
-        &format!("{url}/auth/signup"),
-        None,
-        &json!({"email": EMAIL, "password": PASSWORD}),
-    );
-    let admin = api(
-        Method::POST,
-        &format!("{url}/auth/login"),
-        None,
-        &json!({"email": EMAIL, "password": PASSWORD, "device_name": "setup"}),
-    );
-    let admin_token = admin["token"].as_str().unwrap().to_owned();
-    let created = api(
-        Method::POST,
-        &format!("{url}/vaults"),
-        Some(&admin_token),
-        &json!({"name": "Shared"}),
-    );
-    let vault_id = created["vault"]["id"].as_str().unwrap().to_owned();
+    let (admin_token, vault_id) = test_support::owner_with_vault(&url, EMAIL, PASSWORD, "Shared");
 
     let home = tempfile::tempdir().unwrap();
     let home_dir = home.path();

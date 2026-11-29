@@ -112,7 +112,7 @@ impl ErrorKind {
             Self::MissingValue => ("query.missing_value", "the filter has no value"),
             Self::InvalidStatus => (
                 "query.invalid_status",
-                "the status must be open, done or cancelled",
+                "`is:` takes open, done, cancelled or blocked, and `status:` a status name",
             ),
             Self::InvalidDate => ("query.invalid_date", "not a date or date range"),
             Self::OverdueNotDue => ("query.overdue_not_due", "overdue only applies to due:"),

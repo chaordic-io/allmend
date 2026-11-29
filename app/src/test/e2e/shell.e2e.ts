@@ -84,6 +84,44 @@ test("R-3.6.5: Swiss Standard German names the key Ctrl", async ({ launch }) => 
   expect(await app.evaluate<string>("return document.documentElement.lang;")).toBe("de-CH");
 });
 
+// Regression (2026-11-29): below 768 px a click on the row below the selected one, or after the
+// due-date dialog closed, was lost, as the rows moved between mousedown and mouseup
+// (src/shell/tasks/pressHold.ts). Clicked with the mouse at a point, as a user does.
+test("R-3.6.47: at 390 px a click on the next row lands on the first try, also after the due-date dialog closes", async ({ launch }, testInfo) => {
+  // The desktop window's size is the driver's; the narrow rule is the same CSS in both.
+  test.skip(testInfo.project.name === "desktop", "web only: a browser viewport at a phone's width");
+  const { app } = await launch({ viewport: { width: 390, height: 844 } });
+  await app.evaluate<null>('location.hash = "#/inbox"; return null;');
+  await app.waitFor({ role: "tree", name: "Inbox" });
+  await expect.poll(() => app.evaluate<number>("return document.querySelectorAll('.task-list [role=treeitem]').length;")).toBeGreaterThanOrEqual(3);
+  /** The centre of row `i`'s title, and the row's title. */
+  const titleAt = (i: number) =>
+    app.evaluate<{ x: number; y: number; title: string }>(
+      `const el = document.querySelectorAll('.task-list [role=treeitem]')[${String(i)}].querySelector('.task__title-text'); const r = el.getBoundingClientRect(); return { x: r.left + Math.min(20, r.width / 2), y: r.top + r.height / 2, title: el.textContent.trim() };`,
+    );
+  const selected = () => app.evaluate<number>("return [...document.querySelectorAll('.task-list [role=treeitem]')].findIndex((r) => r.getAttribute('aria-selected') === 'true');");
+  // Row 0 selected, its actions on their own line.
+  await app.evaluate<null>("document.querySelector('.task-list').focus(); return null;");
+  expect(await selected()).toBe(0);
+  // One click on row 1's title selects it and edits its title.
+  const second = await titleAt(1);
+  await app.clickAt(second.x, second.y);
+  await app.waitFor({ role: "textbox", name: "Task title" });
+  expect(await selected()).toBe(1);
+  await app.press("Escape");
+  await expect.poll(() => app.exists({ role: "textbox", name: "Task title" })).toBe(false);
+  // Row 1's due-date dialog, opened from its button and closed: focus returns to the button.
+  await app.click({ role: "button", name: `Due date of “${second.title}”` });
+  await app.waitFor({ role: "dialog", name: /.+/ });
+  await app.press("Escape");
+  await expect.poll(() => app.exists({ role: "dialog", name: /.+/ })).toBe(false);
+  // One click on row 2's title selects it and edits its title.
+  const third = await titleAt(2);
+  await app.clickAt(third.x, third.y);
+  await app.waitFor({ role: "textbox", name: "Task title" });
+  expect(await selected()).toBe(2);
+});
+
 test("R-3.12.7: a private window that keeps no files says private browsing isn't supported", async ({ launch }, testInfo) => {
   // Only WebKit refuses its own storage in a private window; Chromium's keeps files until it
   // closes, and the desktop app has no private windows.
@@ -94,18 +132,17 @@ test("R-3.12.7: a private window that keeps no files says private browsing isn't
   expect(await app.exists({ role: "button", name: "Keep a vault in this browser" })).toBe(false);
 });
 
-// The fit the product owner's test build 1 broke (fi "Muistiinpanot" cut inside the word, the four
-// filter segments wrapping), measured as laid out: every locale at the narrowest sidebar, 220px
-// (docs/decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md). The CSS unit
-// tests pin the declarations; this pins what a user sees.
-type Filter = "active" | "done" | "archived" | "all";
+// The fit the product owner's test build 1 broke (fi "Muistiinpanot" cut inside the word),
+// measured as laid out: every locale at the narrowest sidebar, 220px. The sidebar's Projects
+// filter it also measured is gone
+// (docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md). The
+// CSS unit tests pin the declarations; this pins what a user sees.
 
 /**
- * In the page: what of the sidebar's tabs and (on the Tasks tab, `filter`) its Projects filter
- * doesn't fit, as descriptions; none when everything fits. A label fits when it is shown whole (no
- * ellipsis) on one line.
+ * In the page: what of the sidebar's tabs doesn't fit, as descriptions; none when everything
+ * fits. A label fits when it is shown whole (no ellipsis) on one line.
  */
-const overflows = (filter: boolean) => `
+const OVERFLOWS = `
   const problems = [];
   const sidebar = document.getElementById("sidebar");
   // An element's content box, inside its border and padding: where its children must stay.
@@ -139,35 +176,23 @@ const overflows = (filter: boolean) => `
   const tablist = sidebar.querySelector('[role="tablist"]');
   inside(tablist, content(sidebar), "the tabs", "the sidebar");
   for (const tab of tablist.querySelectorAll(".sidebar__tab")) label(tab, "tab " + tab.firstElementChild.textContent, content(tablist), "the tabs");
-  const filter = sidebar.querySelector(".project-filter-menu__button");
-  if (filter !== null) label(filter, "the filter " + filter.firstElementChild.textContent, content(sidebar), "the sidebar");
-  else if (${String(filter)}) problems.push("no Projects filter");
   return problems;
 `;
 
 for (const locale of LOCALES) {
-  test(`R-3.6.1, R-3.6.60: the tabs and the Projects filter fit the 220px sidebar in ${locale}`, async ({ launch }) => {
+  test(`R-3.6.1: the tabs fit the 220px sidebar in ${locale}`, async ({ launch }) => {
     const messages = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "i18n", "locales", `${locale}.json`), "utf8")) as Record<string, string>;
-    const word = (filter: Filter) => messages[`projects.filter.${filter}`] ?? "";
-    const menu = (filter: Filter) => (messages["projects.filter.menu"] ?? "").replace("{filter}", word(filter));
     const { app } = await launch({ locale });
-    await app.waitFor({ role: "button", name: menu("active") });
+    await app.waitFor({ role: "tab", name: messages["sidebar.tasks"] ?? "" });
     // The tablet's width (styles.css, below 1100px of window), whatever the window here is.
     const width = await app.evaluate<number>(
       'document.documentElement.style.setProperty("--sidebar-width", "220px"); return document.getElementById("sidebar").getBoundingClientRect().width;',
     );
     expect(width).toBe(220);
-    expect(await app.evaluate<string[]>(overflows(true))).toEqual([]);
-    // Each choice's word in the button, the longest included.
-    for (const [previous, next] of [["active", "done"], ["done", "archived"], ["archived", "all"]] as const) {
-      await app.click({ role: "button", name: menu(previous) });
-      await app.click({ role: "menuitemradio", name: word(next), within: { role: "menu", name: menu(previous) } });
-      await app.waitFor({ role: "button", name: menu(next) });
-      expect(await app.evaluate<string[]>(overflows(true)), next).toEqual([]);
-    }
+    expect(await app.evaluate<string[]>(OVERFLOWS)).toEqual([]);
     // The chosen tab's label is bold: Notes chosen, as Tasks was.
     await app.click({ role: "tab", name: messages["nav.notes"] ?? "" });
     await expect.poll(() => app.evaluate<string>('return document.querySelector(\'.sidebar__tab[aria-selected="true"]\').firstElementChild.textContent;')).toBe(messages["nav.notes"]);
-    expect(await app.evaluate<string[]>(overflows(false))).toEqual([]);
+    expect(await app.evaluate<string[]>(OVERFLOWS)).toEqual([]);
   });
 }

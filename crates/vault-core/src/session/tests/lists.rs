@@ -59,16 +59,19 @@ fn r_3_10_18_the_status_choice_replaces_the_status_term() {
     assert!(!list(&s, &today, Some(StatusChoice::Done)).status_fixed);
     // A view asking for another status keeps it, and says so.
     let fixed = TaskQuery::Query {
+        limit: None,
         text: "is:done".into(),
     };
     let r = list(&s, &fixed, Some(StatusChoice::Open));
     assert!(r.status_fixed);
     assert_eq!(titles(&r), ["Done today", "Done before"]);
     let nested = TaskQuery::Query {
+        limit: None,
         text: "is:open or p:high".into(),
     };
     assert!(list(&s, &nested, None).status_fixed);
     let open = TaskQuery::Query {
+        limit: None,
         text: "is:open has:due".into(),
     };
     let r = list(&s, &open, Some(StatusChoice::All));
@@ -129,7 +132,12 @@ fn r_3_10_19_lists_say_which_fields_a_new_task_takes() {
             .as_deref(),
         Some("web")
     );
-    let q = |text: &str| d(TaskQuery::Query { text: text.into() });
+    let q = |text: &str| {
+        d(TaskQuery::Query {
+            limit: None,
+            text: text.into(),
+        })
+    };
     assert_eq!(
         q("due:tomorrow #work p:medium project:Web status:blocked is:open"),
         Some(TaskDefaults {

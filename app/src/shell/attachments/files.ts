@@ -35,6 +35,11 @@ export function extensionOf(path: string): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
 
+/** Whether a vault path names a note (`.md`, any letter case), not another file (R-3.6.63). */
+export function isNotePath(path: string): boolean {
+  return path.toLowerCase().endsWith(".md");
+}
+
 /** The last segment of a vault path. */
 export function fileNameOf(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);

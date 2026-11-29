@@ -77,6 +77,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
             core::core_search,
             core::core_apply_ops,
             core::core_undo,
+            core::core_restore,
             core::core_capture_preview,
             core::core_capture_date_order,
             core::core_capture,
@@ -85,8 +86,10 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
             core::core_list_conflicts,
             core::core_sync_status,
             attach::core_add_attachment,
+            attach::core_add_file,
             attach::core_read_file,
             attach::core_list_attachments,
+            attach::core_file_info,
             attach::core_open_file,
         ])
 }

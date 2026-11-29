@@ -38,3 +38,6 @@ Thumbs.db
 test-results/
 playwright-report/
 *.profraw
+
+# Private planning (launch and marketing drafts): never committed.
+/private/

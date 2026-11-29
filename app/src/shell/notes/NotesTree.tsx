@@ -1,15 +1,16 @@
-// The notes tree (06 "Notes tree", docs/proposals/projects-tasks-notes-ux.md §3): the vault's
-// folders and notes from the core (`listFolders`), and every change to them as a core op through
-// `applyOps`, so the core writes the files and history (E12, R-3.3.11).
+// The notes tree (06 "Notes tree", docs/proposals/projects-tasks-notes-ux.md §3,
+// docs/proposals/files-in-the-tree.md): the vault's folders, notes and other files from the core
+// (`listFolders`), and every change to them as a core op through `applyOps` (or `addFile`), so
+// the core writes the files and history (E12, R-3.3.11).
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
-import type { ApplyResult, NotePath, Op, VaultSummary } from "../../core/types";
-import { useT } from "../../i18n/useT";
+import type { ApplyResult, FileKind, NotePath, Op, ProjectStatus, VaultSummary } from "../../core/types";
+import { useList, useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
 import { useAppState, useInVault } from "../AppState";
-import { ERROR_MESSAGES } from "../errors";
+import { ERROR_MESSAGES, errorReason } from "../errors";
 import { go } from "../go";
 import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
@@ -17,13 +18,17 @@ import { openEditorPaths, saveOpenEditor } from "../editor/openEditor";
 import { MenuList, type MenuItem } from "../Menu";
 import { AddButton } from "../AddButton";
 import { DeleteDialog, MoveDialog, NameDialog } from "./NotesDialogs";
+import { useOpenVaultFile } from "../attachments/Attachments";
+import { addEach, prepareFiles, refusalOf } from "../attachments/attach";
+import { formatSize, MAX_ATTACHMENT_BYTES } from "../attachments/files";
 import { canMove, fileStem, folderPaths, isWithin, joinPath, loadExpanded, parentOf, renameExpanded, saveExpanded, treeRows, withoutFolders, type TreeRow } from "./tree";
-import { hiddenProjectFolders, useProjectFilter } from "./projectFilter";
-import { useProjectMenu } from "./ProjectStatus";
+import { closedProjectFolders, useShowClosedProjects } from "./projectFilter";
+import { ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
+import { RowMenu } from "../tasks/RowMenu";
 
 /** What a row's menu, or a dialog, acts on: a row, or a folder to make something in. */
 interface Target {
-  readonly kind: "folder" | "note";
+  readonly kind: "folder" | "note" | "file";
   readonly path: string;
   readonly name: string;
 }
@@ -38,13 +43,17 @@ interface Menu {
   readonly y: number;
 }
 
-/** The MIME type a dragged note carries (06: drag a note onto a folder to move it). */
+/** The MIME type a dragged note or file carries (06: drag a note onto a folder to move it). */
 const NOTE_DRAG = "application/x-vault-note";
 
+/** Whether a drag carries files from the file manager (R-3.6.64), not a row of the tree. */
+const carriesFiles = (event: React.DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
 
-/** Whether `op` renames, moves or deletes the note at `path` (itself, or a folder it is in). */
+
+/** Whether `op` renames, moves or deletes the note or file at `path` (itself, or a folder it is in). */
 function touches(op: Op, path: string): boolean {
   if (op.kind === "rename_note" || op.kind === "rename_note_as" || op.kind === "move_note" || op.kind === "delete_note") return op.path === path;
+  if (op.kind === "rename_file" || op.kind === "move_file" || op.kind === "delete_file") return op.path === path;
   if (op.kind === "rename_folder" || op.kind === "rename_folder_as") return op.from !== "" && isWithin(path, op.from);
   if (op.kind === "delete_folder") return op.path !== "" && isWithin(path, op.path);
   return false;
@@ -54,8 +63,8 @@ function touches(op: Op, path: string): boolean {
 function pathAfter(op: Op, path: string, result: ApplyResult): string | null {
   const inFolder = (from: string, to: string) => `${to}${path.slice(from.length)}`;
   if (op.kind === "rename_note") return op.to;
-  if (op.kind === "rename_note_as") return result.created ?? path;
-  if (op.kind === "move_note") return joinPath(op.folder, path.slice(path.lastIndexOf("/") + 1));
+  if (op.kind === "rename_note_as" || op.kind === "rename_file") return result.created ?? path;
+  if (op.kind === "move_note" || op.kind === "move_file") return joinPath(op.folder, path.slice(path.lastIndexOf("/") + 1));
   if (op.kind === "rename_folder") return inFolder(op.from, op.to);
   if (op.kind === "rename_folder_as") return result.created === null ? path : inFolder(op.from, result.created);
   return null;
@@ -66,9 +75,9 @@ function pathAfter(op: Op, path: string, result: ApplyResult): string | null {
  * the folder since stays where it is when the move is undone, and so does the editor (E13). */
 function pathBefore(op: Op, path: string, result: ApplyResult): string | null {
   const inFolder = (from: string, to: string) => (isWithin(path, from) && result.files.some((f) => f.path === path) ? `${to}${path.slice(from.length)}` : null);
-  if (op.kind === "move_note") return path === joinPath(op.folder, op.path.slice(op.path.lastIndexOf("/") + 1)) ? op.path : null;
+  if (op.kind === "move_note" || op.kind === "move_file") return path === joinPath(op.folder, op.path.slice(op.path.lastIndexOf("/") + 1)) ? op.path : null;
   if (op.kind === "rename_note") return path === op.to ? op.path : null;
-  if (op.kind === "rename_note_as") return result.created !== null && path === result.created ? op.path : null;
+  if (op.kind === "rename_note_as" || op.kind === "rename_file") return result.created !== null && path === result.created ? op.path : null;
   if (op.kind === "rename_folder") return inFolder(op.to, op.from);
   if (op.kind === "rename_folder_as") return result.created === null ? null : inFolder(result.created, op.from);
   return null;
@@ -114,10 +123,19 @@ function ProjectMark({ name, href, onNavigate }: { readonly name: string; readon
   );
 }
 
-function RowIcon({ kind }: { readonly kind: "folder" | "note" }) {
+/** Each row's icon: a folder, a note, and a file by its kind (R-3.6.62). */
+const ICONS: Readonly<Record<"folder" | "note" | FileKind, string>> = {
+  folder: "M4 7h6l2 2h8v10H4z",
+  note: "M6 3h9l4 4v14H6z",
+  pdf: "M6 3h9l4 4v14H6zM9 13h6M9 16h4",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9h.01",
+  other: "M6 3h9l4 4v14H6zM15 3v4h4",
+};
+
+function RowIcon({ kind }: { readonly kind: "folder" | "note" | FileKind }) {
   return (
-    <svg className="tree__icon" viewBox="0 0 24 24" aria-hidden="true">
-      <path d={kind === "folder" ? "M4 7h6l2 2h8v10H4z" : "M6 3h9l4 4v14H6z"} />
+    <svg className={`tree__icon tree__icon--${kind}`} viewBox="0 0 24 24" aria-hidden="true">
+      <path d={ICONS[kind]} />
     </svg>
   );
 }
@@ -133,7 +151,8 @@ export function NotesTree({
   followFilter = false,
 }: {
   readonly vault: VaultSummary;
-  /** The sidebar's tree: a project folder the Projects filter leaves out is not shown (R-3.6.60). */
+  /** The sidebar's tree: the folder of a done or archived project is left out, or shown dimmed and
+   * labelled, as the Notes menu's "Show done and archived projects" says (R-3.6.60). */
   readonly followFilter?: boolean;
   /** The heading the "+" sits beside (the sidebar's Notes tab: "Notes", or the vault's name). */
   readonly heading?: string;
@@ -162,12 +181,17 @@ export function NotesTree({
   // Project folders carry a mark that opens the project (R-3.6.41), matched by folder.
   const projects = useLoad(() => core.listProjects({ kind: "vault", vault: vault.id }), [core, vault.id, revision]);
   const projectAt = useMemo(() => new Map((projects.status === "ready" ? projects.value : []).map((p) => [p.folder, p])), [projects]);
-  const [projectFilter] = useProjectFilter();
-  const hidden = useMemo(() => {
-    if (!followFilter || projects.status !== "ready") return new Set<string>();
+  // R-3.6.60: the closed projects' folders of this vault (by shown status), and whether the
+  // sidebar's tree shows them (off by default, remembered on the device).
+  const [showClosed, setShowClosed] = useShowClosedProjects();
+  const closed = useMemo(() => {
+    if (!followFilter || projects.status !== "ready") return new Map<string, ProjectStatus>();
     const prefix = `${vault.id}|`;
-    return new Set([...hiddenProjectFolders(projects.value, projectFilter)].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
-  }, [followFilter, projects, projectFilter, vault.id]);
+    return new Map([...closedProjectFolders(projects.value)].filter(([k]) => k.startsWith(prefix)).map(([k, status]) => [k.slice(prefix.length), status] as const));
+  }, [followFilter, projects, vault.id]);
+  const hidden = useMemo(() => (showClosed ? new Set<string>() : new Set(closed.keys())), [showClosed, closed]);
+  /** A row in a closed project's folder, shown dimmed (R-3.6.60). */
+  const dimmed = (path: string) => [...closed.keys()].some((folder) => isWithin(path, folder));
   // R-3.6.61: a project folder's menu offers its status actions.
   const projectMenu = useProjectMenu();
   const projectHref = (folder: string) => {
@@ -180,6 +204,11 @@ export function NotesTree({
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [dragged, setDragged] = useState<string | null>(null);
   const items = useRef(new Map<string, HTMLLIElement>());
+  // "Add file…" (R-3.6.64): the picker (found by its id when a menu line is chosen), and the
+  // folder it adds to.
+  const pickerId = `${id}-files`;
+  const [pickFolder, setPickFolder] = useState<string | null>(null);
+  const openFile = useOpenVaultFile();
 
   const entries = useMemo(() => (folders.status === "ready" ? folders.value : []), [folders]);
   const shownEntries = useMemo(() => withoutFolders(entries, hidden, root), [entries, hidden, root]);
@@ -208,15 +237,20 @@ export function NotesTree({
     onNavigate?.();
   };
 
-  /** A click or Enter: a note opens; a folder opens its `index.md`, or opens and closes without
-   * one (R-3.6.41, assumed 2026-11-27). */
+  /** A click or Enter: a note opens; a PDF or an image opens as a page, any other file in the
+   * system's app or as a download (R-3.6.62); a folder opens its `index.md`, or opens and closes
+   * without one (R-3.6.41, assumed 2026-11-27). */
   const activate = (row: TreeRow) => {
     if (row.kind === "note") open(row.path);
-    else if (row.index !== null) open(row.index);
+    else if (row.kind === "file") {
+      if (row.fileKind === "other") openFile(vault.id, row.path);
+      else open(row.path);
+    } else if (row.index !== null) open(row.index);
     else toggle(row.path);
   };
 
-  const reason = (error: unknown) => t(ERROR_MESSAGES[toCoreError(error).code]);
+  const list = useList();
+  const reason = (error: unknown) => errorReason(t, list, toCoreError(error));
 
   /** Sends one op; a refusal is said in words. An op on the note open in the editor (or on a
    * folder it is in) saves the editor's unsaved text first, and then the editor follows the note
@@ -279,7 +313,9 @@ export function NotesTree({
     const op: Op =
       target.kind === "note"
         ? { kind: "move_note", path: target.path as NotePath, folder }
-        : { kind: "rename_folder", from: target.path, to: joinPath(folder, fileStem(target.path)) };
+        : target.kind === "file"
+          ? { kind: "move_file", path: target.path as NotePath, folder }
+          : { kind: "rename_folder", from: target.path, to: joinPath(folder, fileStem(target.path)) };
     const result = await write(op, target.name);
     if (result === null) return;
     if (target.kind === "folder") changeExpanded(renameExpanded(expanded, target.path, joinPath(folder, fileStem(target.path))));
@@ -308,6 +344,9 @@ export function NotesTree({
         // The core makes the typed name portable (R-3.6.42): a `/` renames, never moves.
         if (target.kind === "note") {
           await write({ kind: "rename_note_as", path: target.path as NotePath, name }, target.name);
+        } else if (target.kind === "file") {
+          // The core makes the name portable and rewrites every link to the file (R-3.10.25).
+          await write({ kind: "rename_file", path: target.path as NotePath, name }, target.name);
         } else {
           const result = await write({ kind: "rename_folder_as", from: target.path, name }, target.name);
           if (result !== null) changeExpanded(renameExpanded(expanded, target.path, result.created ?? joinPath(parent, name)));
@@ -322,12 +361,57 @@ export function NotesTree({
 
   const remove = async (target: Target) => {
     setDialog(null);
-    const op: Op = target.kind === "note" ? { kind: "delete_note", path: target.path as NotePath } : { kind: "delete_folder", path: target.path };
+    const op: Op =
+      target.kind === "note"
+        ? { kind: "delete_note", path: target.path as NotePath }
+        : target.kind === "file"
+          ? { kind: "delete_file", path: target.path as NotePath }
+          : { kind: "delete_folder", path: target.path };
     const result = await write(op, target.name);
     if (result !== null) toast({ text: t("notes.deleted", { name: target.name }), undo: undoAll(op, result, target.name) });
   };
 
   const targetOf = (row: TreeRow): Target => ({ kind: row.kind, path: row.path, name: row.name });
+
+  /** Adds files to `folder`, each on its own (R-3.6.64): one over the limit is refused before the
+   * core is called, a refusal is said in words, and the folder opens. One toast says it all, the
+   * refusals first, since a toast replaces the one before it. */
+  const addFiles = async (folder: string, files: readonly File[]) => {
+    const limit = formatSize(intl, MAX_ATTACHMENT_BYTES);
+    const { accepted, tooLarge } = prepareFiles(files, false, () => "");
+    const said = tooLarge.map((file) => t("notes.addTooLarge", { name: file.name, limit }));
+    const { added, failed } = await addEach(accepted, (name, bytes) => core.addFile(vault.id, folder, name, bytes));
+    for (const { name, error } of failed) {
+      const refusal = refusalOf(error, name);
+      said.push(
+        refusal === "tooLarge"
+          ? t("notes.addTooLarge", { name, limit })
+          : refusal === "isNote"
+            ? t("notes.addIsNote", { name })
+            : t("notes.addFailed", { name, reason: reason(error) }),
+      );
+    }
+    if (added.length > 0) {
+      bump();
+      // From the folders open now, not when the add began: the user may have opened or closed
+      // folders while the files were read and written.
+      if (folder !== root)
+        setExpanded((now) => {
+          // Saving again is harmless should React call this twice.
+          const next = new Set(now).add(folder);
+          saveExpanded(storageId, next);
+          return next;
+        });
+      const [only] = added;
+      said.push(added.length === 1 && only !== undefined ? t("notes.addedOne", { name: only, folder: folderLabel(folder) }) : t("notes.addedMany", { count: added.length, folder: folderLabel(folder) }));
+    }
+    if (said.length > 0) toast({ text: said.join(" ") });
+  };
+
+  const pickFiles = (folder: string) => {
+    setPickFolder(folder);
+    document.getElementById(pickerId)?.click();
+  };
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (active === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -395,11 +479,16 @@ export function NotesTree({
     return { x: box.left, y: box.bottom };
   };
 
+  // A row dragged onto a folder moves there; files dragged from the file manager are added to it
+  // (R-3.6.42, R-3.6.62, R-3.6.64).
+  const draggedRow = rows.find((r) => r.path === dragged);
   const dropProps = (folder: string) => ({
     onDragOver: (event: React.DragEvent) => {
-      if (dragged === null || !canMove("note", dragged, folder)) return;
+      const fromOutside = draggedRow === undefined && carriesFiles(event);
+      if (!fromOutside && (draggedRow === undefined || !canMove(draggedRow.kind, draggedRow.path, folder))) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = fromOutside ? "copy" : "move";
       setDropTarget(folder);
     },
     onDragLeave: () => {
@@ -409,11 +498,33 @@ export function NotesTree({
       event.preventDefault();
       event.stopPropagation();
       setDropTarget(null);
-      const row = rows.find((r) => r.path === dragged);
       setDragged(null);
-      if (row !== undefined) void move(targetOf(row), folder);
+      if (draggedRow !== undefined) {
+        void move(targetOf(draggedRow), folder);
+        return;
+      }
+      const files = Array.from(event.dataTransfer.files);
+      if (files.length > 0) void addFiles(folder, files);
     },
   });
+
+  // A note or file row is no drop target (review question app-ui#8; assumed 2026-11-28, not
+  // confirmed): a row or files dropped there do nothing, and the drag says it can't drop there,
+  // rather than falling through to the top level the row is not shown in.
+  const noDropProps = {
+    onDragOver: (event: React.DragEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = "none";
+      setDropTarget(null);
+    },
+    onDrop: (event: React.DragEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setDropTarget(null);
+      setDragged(null);
+    },
+  };
 
   const moveTargets = (target: Target): (readonly [string, string])[] =>
     folderPaths(entries)
@@ -426,6 +537,7 @@ export function NotesTree({
     const make: (readonly [string, () => void])[] = [
       [t("notes.newNote"), () => { setDialog({ kind: "newNote", folder: m.folder }); }],
       [t("notes.newFolder"), () => { setDialog({ kind: "newFolder", folder: m.folder }); }],
+      [t("notes.addFile"), () => { pickFiles(m.folder); }],
     ];
     const target = m.target;
     if (target === null) return make;
@@ -463,14 +575,41 @@ export function NotesTree({
             }}
           />
         )}
-        <AddButton
-          label={t("notes.new")}
-          menu
-          onClick={(event) => {
-            event.stopPropagation();
-            openMenu(null, root, menuAt(event.currentTarget));
-          }}
-        />
+        <span className="section-head__actions">
+          {followFilter && heading !== undefined && (
+            // The Notes header's "…" (R-3.6.60): what the tree shows.
+            <RowMenu
+              label={t("notes.options", { name: heading })}
+              items={[
+                {
+                  key: "showClosed",
+                  label: t("notes.showClosedProjects"),
+                  toggle: true,
+                  checked: showClosed,
+                  onSelect: () => {
+                    setShowClosed(!showClosed);
+                  },
+                },
+              ]}
+              tabbable
+              className="section-head__menu"
+              buttonClassName="add-button"
+              title={t("notes.options", { name: heading })}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 12h.01M12 12h.01M18 12h.01" />
+              </svg>
+            </RowMenu>
+          )}
+          <AddButton
+            label={t("notes.new")}
+            menu
+            onClick={(event) => {
+              event.stopPropagation();
+              openMenu(null, root, menuAt(event.currentTarget));
+            }}
+          />
+        </span>
       </div>
       {folders.status === "error" ? (
         <p className="tree__status">{t(ERROR_MESSAGES[folders.error.code])}</p>
@@ -487,6 +626,8 @@ export function NotesTree({
           {rows.map((row, index) => {
             const isActive = row === active;
             const target = targetOf(row);
+            // A closed project's folder, shown when the Notes menu says so, is labelled (R-3.6.60).
+            const closedStatus = row.kind === "folder" ? closed.get(row.path) : undefined;
             return (
               <li
                 key={`${row.kind}:${row.path}`}
@@ -499,11 +640,11 @@ export function NotesTree({
                 aria-level={row.depth + 1}
                 aria-expanded={row.kind === "folder" ? row.expanded : undefined}
                 aria-selected={isActive}
-                aria-current={(row.kind === "note" ? row.path : row.index) === current ? "page" : undefined}
+                aria-current={(row.kind === "folder" ? row.index : row.path) === current ? "page" : undefined}
                 tabIndex={isActive ? 0 : -1}
-                className={`tree__row${dropTarget === row.path && row.kind === "folder" ? " tree__row--drop" : ""}`}
+                className={`tree__row${dropTarget === row.path && row.kind === "folder" ? " tree__row--drop" : ""}${dimmed(row.path) ? " tree__row--closed" : ""}`}
                 style={{ paddingInlineStart: `${String(4 + row.depth * 14)}px` }}
-                draggable={row.kind === "note"}
+                draggable={row.kind !== "folder"}
                 onFocus={() => {
                   setFocused(row.path);
                 }}
@@ -526,7 +667,7 @@ export function NotesTree({
                   setDragged(null);
                   setDropTarget(null);
                 }}
-                {...(row.kind === "folder" ? dropProps(row.path) : {})}
+                {...(row.kind === "folder" ? dropProps(row.path) : noDropProps)}
               >
                 {row.kind === "folder" ? (
                   <Chevron
@@ -539,8 +680,14 @@ export function NotesTree({
                 ) : (
                   <span className="tree__spacer" />
                 )}
-                <RowIcon kind={row.kind} />
+                <RowIcon kind={row.kind === "file" ? row.fileKind : row.kind} />
                 <span className="tree__name">{row.name}</span>
+                {closedStatus !== undefined && (
+                  <>
+                    {" "}
+                    <ProjectStatusLabel status={closedStatus} />
+                  </>
+                )}
                 {row.kind === "folder" && projectAt.has(row.path) && (
                   <ProjectMark name={projectAt.get(row.path)?.title ?? row.name} href={projectHref(row.path) ?? ""} onNavigate={onNavigate} />
                 )}
@@ -613,10 +760,24 @@ export function NotesTree({
           }}
         />
       )}
+      <input
+        id={pickerId}
+        type="file"
+        multiple
+        hidden
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          // The same file picked again is a new change.
+          event.target.value = "";
+          if (pickFolder !== null && files.length > 0) void addFiles(pickFolder, files);
+        }}
+      />
       {dialog?.kind === "delete" && (
         <DeleteDialog
           name={dialog.target.name}
-          folder={dialog.target.kind === "folder"}
+          kind={dialog.target.kind}
           onConfirm={() => void remove(dialog.target)}
           onClose={() => {
             setDialog(null);

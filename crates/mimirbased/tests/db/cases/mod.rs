@@ -122,6 +122,7 @@ fn core() -> Vec<(String, CaseFn)> {
         mcp::a_call_opens_only_the_vault_it_uses,
         oauth::cors_is_limited_to_configured_origins,
         mcp_http::every_tool_works_over_http,
+        mcp_http::mcp_sessions_are_claim_instances,
         mcp_http::viewer_tokens_get_read_only_tools,
         mcp_http::mcp_never_crosses_vaults,
         mcp_http::mcp_requires_a_bearer,

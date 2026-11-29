@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9b05b83c5739ed6329f8ab0089579345edd0fef64df7e5a18e00d275b29eb6b5 # shrinks to text = "- [ ] First\n  ```\n- [ ] Q\n  ```\n# Heading\n", outcome = "A", pick = 0
+cc 0550cb49e40302af4ab463e87f091bd9d9835b5bdb8e305615bfffa6b1ebac53 # shrinks to text = "- [ ] First\n  > quoted\n", outcome = "!", pick = 0
+cc 226954543ffae61cc000aa4d4b5b4a4e89bf8e64c8d71fe012c55a7455a7a780 # shrinks to text = "- [ ] First\nParagraph\n  > quoted\n- [ ] Q\n  Context line\n", outcome = "¡", pick = 2
+cc d9eed6573b4da50183f19b6b5b341a106fafff166c8315c2a0d5a5c45df21f45 # shrinks to text = "- [ ] First\n  | a | b |\n  | - | - |\nParagraph\n", outcome = "\u{e}", pick = 0
+cc ff020debab9f03d2cb5e6eaf65a7c2bf7215536469b5d68f83dda4be6c4cf8ce # shrinks to text = "- [ ] First\n\n  Outcome: earlier\n  | - | - |\n", outcome = "|!", pick = 0
+cc d4c87d7d7f06f2d89be5ec2d1ddd1b6d4988105f58fb562dd90680b6240e44fa # shrinks to text = "- [ ] First\nParagraph\n  ```\n  ```\n", outcome = "¡", pick = 0

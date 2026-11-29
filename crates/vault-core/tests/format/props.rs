@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use unicode_normalization::is_nfc;
 
 use vault_core::format::{
-    ParsedNote, TaskLine, add_token_in_line, parse_task_line, remove_token_in_line,
+    BlockKind, ParsedNote, TaskLine, add_token_in_line, parse_task_line, remove_token_in_line,
     render_task_line, set_status_in_line, set_token_in_line,
 };
 use vault_core::ids::{SeededIdGen, find_duplicate_ids, plan_id_repairs};
@@ -53,6 +53,9 @@ fn known_token() -> impl Strategy<Value = String> {
         Just("@project(web)".to_owned()),
         Just("@done(2026-11-25)".to_owned()),
         Just("@prev(t-3m9a)".to_owned()),
+        "@blocked-by\\(t-[a-d]{4}\\)",
+        Just("@blocked-by( t-3m9a )".to_owned()),
+        Just("@blocked-by(nope)".to_owned()),
         "@id\\(t-[a-d]{4}\\)",
     ]
 }
@@ -104,6 +107,37 @@ fn md_line() -> impl Strategy<Value = String> {
         1 => Just("---".to_owned()),
         1 => Just("id: n-abcd".to_owned()),
         2 => Just(String::new()),
+        3 => table_line(),
+    ]
+}
+
+/// A table cell's text: words, text that looks like a task, escaped pipes, code with a pipe.
+fn cell() -> impl Strategy<Value = String> {
+    prop_oneof![
+        3 => words(),
+        1 => Just("- [ ] looks like a task".to_owned()),
+        1 => Just("[x] done?".to_owned()),
+        1 => Just("a \\| b".to_owned()),
+        1 => Just("`c\\|d`".to_owned()),
+        1 => Just("`e|f`".to_owned()),
+        1 => Just("**g**".to_owned()),
+        1 => Just("\\\\|".to_owned()),
+        1 => Just(String::new()),
+    ]
+}
+
+/// A table row (with or without its outer pipes), a delimiter row, or a row in a quote.
+fn table_line() -> impl Strategy<Value = String> {
+    prop_oneof![
+        3 => (prop::collection::vec(cell(), 1..4), any::<bool>()).prop_map(|(cells, outer)| {
+            let row = cells.join(" | ");
+            if outer { format!("| {row} |") } else { row }
+        }),
+        2 => prop::collection::vec(prop::sample::select(vec!["---", ":--", "--:", ":-:", "-"]), 1..4)
+            .prop_map(|d| format!("|{}|", d.join("|"))),
+        1 => Just("-|-".to_owned()),
+        1 => Just("> | q | r |".to_owned()),
+        1 => Just("> |---|---|".to_owned()),
     ]
 }
 
@@ -190,6 +224,42 @@ fn check_invariants(note: &ParsedNote) {
     for c in &note.code_blocks {
         check_span(src, c.span, "code block");
         check_span(src, c.content_span, "code content");
+    }
+    // R-3.1.69: a table's rows are whole lines inside it, each with one cell per column, every
+    // cell inside its row's line; no task's line is in a table; escapes are backslashes in cells.
+    for b in &note.blocks {
+        check_span(src, b.span, "block");
+        assert_eq!(b.table.is_some(), b.kind == BlockKind::Table);
+        let Some(t) = &b.table else { continue };
+        assert_ne!(t.rows.len(), 0);
+        for r in &t.rows {
+            check_span(src, r.span, "table row");
+            assert!(b.span.contains(r.span), "{r:?} in {b:?}");
+            let l = note.lines()[r.line as usize - 1];
+            assert_eq!((l.start, l.content_end), (r.span.start, r.span.end));
+            assert_eq!(r.cells.len(), t.alignments.len());
+            for c in &r.cells {
+                check_span(src, *c, "table cell");
+                assert!(r.span.contains(*c), "{c:?} in {r:?}");
+                let text = &src[c.range()];
+                assert_eq!(text, text.trim_matches([' ', '\t']));
+            }
+        }
+        for e in &t.escapes {
+            assert!(matches!(&src[e.range()], "\\" | "\\\\"));
+            assert!(
+                t.rows
+                    .iter()
+                    .any(|r| r.cells.iter().any(|c| c.contains(*e)))
+            );
+        }
+        for task in &note.tasks {
+            let line = task.location.line_span;
+            assert!(
+                !(b.span.start <= line.start && line.start < b.span.end),
+                "task {line:?} in {b:?}"
+            );
+        }
     }
     if let Some(f) = &note.frontmatter {
         check_span(src, f.span, "frontmatter");
@@ -313,6 +383,44 @@ proptest! {
     }
 
 
+    /// R-3.1.70, R-3.1.25, R-3.1.26: a task line with any number of `@blocked-by` tokens among
+    /// others parses and writes back byte for byte, reads its blockers as the set of values
+    /// written (trimmed, each once, in order), and its canonical form keeps them in that order.
+    #[test]
+    fn r_3_1_70_blocked_by_round_trips(
+        line in task_line(),
+        ids in prop::collection::vec("t-[a-c]{4}", 0..5),
+    ) {
+        // At the top level: four spaces or a tab at a note's start is an indented code block.
+        let mut text = line.trim().to_owned();
+        for id in &ids {
+            text.push_str(" @blocked-by(");
+            text.push_str(id);
+            text.push(')');
+        }
+        let note = ParsedNote::parse(path(), format!("{text}\n"));
+        prop_assert_eq!(note.apply(&[]).unwrap(), format!("{text}\n"));
+        let task = &note.tasks[0];
+        let mut want: Vec<String> = Vec::new();
+        for v in task.tokens_with("blocked-by").filter_map(|t| t.value.as_deref().map(str::trim)) {
+            if !v.is_empty() && !want.iter().any(|w| w == v) {
+                want.push(v.to_owned());
+            }
+        }
+        for id in &ids {
+            prop_assert!(want.contains(id));
+        }
+        prop_assert_eq!(task.blocked_by(), want.iter().map(String::as_str).collect::<Vec<_>>());
+        let parsed = parse_task_line(&text).unwrap();
+        let rendered = render_task_line(&parsed);
+        let again = parse_task_line(&rendered).unwrap();
+        let blockers = |l: &TaskLine| -> Vec<Option<String>> {
+            l.tokens.iter().filter(|t| t.key == "blocked-by").map(|t| t.value.clone()).collect()
+        };
+        prop_assert_eq!(blockers(&again), blockers(&parsed));
+        prop_assert_eq!(render_task_line(&again), rendered);
+    }
+
     /// R-3.1.25, R-3.1.4: parsing then applying no edits gives back the same bytes, for
     /// generated markdown with LF and CRLF and unicode; all spans are valid.
     #[test]
@@ -321,6 +429,39 @@ proptest! {
         let note = ParsedNote::parse(path(), text.clone());
         prop_assert_eq!(note.apply(&[]).unwrap(), text);
         check_invariants(&note);
+    }
+
+    /// R-3.1.69, R-3.1.25: a generated pipe table (rows of any length, cells that look like
+    /// tasks, escaped pipes, CRLF, no line break at the end) parses as one table block that
+    /// writes back byte for byte, with one row per line and no task.
+    #[test]
+    fn r_3_1_69_tables_parse_whole_and_round_trip(
+        cols in 1usize..4,
+        header in prop::collection::vec("[a-z]{1,5}", 3),
+        body in prop::collection::vec(prop::collection::vec(cell(), 0..5), 0..5),
+        crlf in any::<bool>(),
+        last_nl in any::<bool>(),
+        before in prop::sample::select(vec!["", "# H\n\n", "para\n"]),
+    ) {
+        let eol = if crlf { "\r\n" } else { "\n" };
+        let mut lines = vec![format!("| {} |", header[..cols].join(" | ")), format!("|{}|", vec!["---"; cols].join("|"))];
+        // A body row always starts with a pipe here, so no row reads as a list item.
+        lines.extend(body.iter().map(|cells| format!("| {} |", cells.join(" | "))));
+        let mut text = before.replace('\n', eol);
+        text.push_str(&lines.join(eol));
+        if last_nl {
+            text.push_str(eol);
+        }
+        let note = ParsedNote::parse(path(), text.clone());
+        prop_assert_eq!(note.apply(&[]).unwrap(), text.clone());
+        check_invariants(&note);
+        let tables: Vec<_> = note.blocks.iter().filter_map(|b| b.table.as_ref().map(|t| (b, t))).collect();
+        prop_assert_eq!(tables.len(), 1, "{:?}", text);
+        let (block, table) = tables[0];
+        prop_assert_eq!(table.alignments.len(), cols);
+        prop_assert_eq!(table.rows.len(), 1 + body.len());
+        prop_assert_eq!(&text[block.span.range()], &text[before.replace('\n', eol).len()..]);
+        prop_assert!(note.tasks.is_empty());
     }
 
     /// R-3.1.25: the parser never panics, on any input, and its spans stay valid.

@@ -27,6 +27,8 @@ struct Task {
     closed: Vec<String>,
     links: Vec<String>,
     assignees: Vec<String>,
+    /// Whether an open blocker blocks it (R-3.2.34), as the index works it out.
+    blocked: bool,
     vault: String,
     fields: Vec<(String, String)>,
     title: String,
@@ -49,6 +51,7 @@ impl Default for Task {
             closed: vec![],
             links: vec![],
             assignees: vec![],
+            blocked: false,
             vault: "Personal".into(),
             fields: vec![],
             title: "Draft copy".into(),
@@ -97,6 +100,9 @@ impl TaskView for Task {
     }
     fn assignees(&self) -> impl Iterator<Item = &str> {
         self.assignees.iter().map(String::as_str)
+    }
+    fn blocked(&self) -> bool {
+        self.blocked
     }
     fn vault(&self) -> &str {
         &self.vault
@@ -707,6 +713,44 @@ fn r_3_2_30_status_terms() {
 }
 
 #[test]
+fn r_3_2_34_is_blocked_is_its_own_state_not_a_status() {
+    // R-3.2.34: `is:blocked` is an open task with an open blocker, whatever its `@status`;
+    // `status:` terms go by `@status` alone; R-3.2.4: `is:blocked` is no `is:` term, so
+    // `-is:blocked` still lists only open tasks.
+    let blocked = t(|t| t.blocked = true);
+    let free = Task::default();
+    let named = t(|t| t.status_name = Some("Blocked".into()));
+    let done_blocked = t(|t| {
+        t.status = TaskStatus::Done;
+        t.blocked = true;
+    });
+    table(&[
+        ("is:blocked", &blocked, true),
+        ("is:\"blocked\"", &blocked, true),
+        ("is:blocked", &free, false),
+        ("is:blocked", &named, false),
+        ("status:blocked", &blocked, false),
+        ("status:blocked", &named, true),
+        ("-is:blocked", &free, true),
+        ("-is:blocked", &blocked, false),
+        ("-is:blocked", &done_blocked, false),
+        ("is:blocked is:done", &done_blocked, false),
+        ("is:blocked or status:Blocked", &named, true),
+    ]);
+    assert!(!q("is:blocked").mentions_status());
+    assert!(!q("-is:blocked").mentions_status());
+    assert_eq!(q("is:blocked").to_string(), "is:blocked");
+    assert_eq!(q("is:\"blocked\"").to_string(), "is:blocked");
+    assert_eq!(err("is:blockd").kind, ErrorKind::InvalidStatus);
+    // The CLI's and MCP's text names every value `is:` takes, as the app's does.
+    assert!(
+        err("is:blockd").kind.english().contains("blocked"),
+        "{}",
+        err("is:blockd").kind.english()
+    );
+}
+
+#[test]
 fn r_3_2_31_open_tasks_of_closed_projects_are_listed_only_when_named() {
     // R-3.2.31: a list leaves out the open tasks of a done or archived project (any of its
     // chain), unless the filter names a project of that chain; matching itself is unchanged.
@@ -1208,6 +1252,7 @@ pub(crate) fn arb_term() -> impl Strategy<Value = Term> {
             Just(TaskStatus::Cancelled)
         ]
         .prop_map(Term::Status),
+        Just(Term::Blocked),
         arb_date_spec().prop_map(|(field, spec)| Term::Date { field, spec }),
         (arb_op(), prop::sample::select(Priority::ALL.to_vec()))
             .prop_map(|(op, value)| Term::Priority { op, value }),

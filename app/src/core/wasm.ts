@@ -45,7 +45,7 @@ export interface CoreMerge {
 export interface WebVaultLike {
   summary(): unknown;
   /** `status`: the list's status toggle (R-3.6.45), or null for the query's own. */
-  queryTasks(query: unknown, status: string | null): unknown;
+  queryTasks(query: unknown, status: string | null, assign: unknown): unknown;
   getTask(task: unknown): unknown;
   listProjects(): unknown;
   /** `limit`: the first that many, in path order. */
@@ -56,8 +56,10 @@ export interface WebVaultLike {
   backlinks(note: string): unknown;
   resolveLink(from: string, link: unknown): unknown;
   addAttachment(note: string, fileName: string, bytes: Uint8Array): unknown;
+  addFile(folder: string, fileName: string, bytes: Uint8Array): unknown;
   readFile(path: string): unknown;
   listAttachments(note: string | null): unknown;
+  fileInfo(path: string): unknown;
   suggest(text: string, kinds: unknown): unknown;
   search(request: unknown): unknown;
   history(filter: unknown): unknown;
@@ -65,6 +67,7 @@ export interface WebVaultLike {
   capturePreview(text: string, ignored: unknown, locale: string, dateOrder?: string | null): unknown;
   applyOps(ops: unknown): unknown;
   undo(change: string): unknown;
+  restore(change: string): unknown;
   capture(request: unknown): unknown;
   listFolders(root: string | null): unknown;
   flush(): Promise<unknown>;
@@ -264,10 +267,10 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     listUnavailableVaults: () => Promise.resolve([]),
     retryVault: (folder) => Promise.reject(new CoreError("notFound", `${folder} is not a remembered folder`)),
     forgetVault: (folder) => Promise.reject(new CoreError("notFound", `${folder} is not a remembered folder`)),
-    queryTasks: (scope, query, status) =>
+    queryTasks: (scope, query, status, assign) =>
       call(async () => {
         // With each vault's id, so a vault whose query fails is named beside the others' tasks (R-3.6.31).
-        const results = await Promise.all(scoped(scope).map(async (vault) => ({ vault: vault.summary.id, result: await read<unknown>(vault, (w) => w.queryTasks(query, status ?? null)) })));
+        const results = await Promise.all(scoped(scope).map(async (vault) => ({ vault: vault.summary.id, result: await read<unknown>(vault, (w) => w.queryTasks(query, status ?? null, assign ?? null)) })));
         return (await wasm()).merge.taskResults(results) as never;
       }),
     getTask: (task) => call(() => read(get(task.vault), (v) => v.getTask(task))),
@@ -284,14 +287,17 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     backlinks: (vault, path) => call(() => read(get(vault), (v) => v.backlinks(path))),
     resolveLink: (vault, from, link) => call(() => read(get(vault), (v) => v.resolveLink(from, link))),
     addAttachment: (vault, note, fileName, bytes) => call(() => write(get(vault), (v) => v.addAttachment(note, fileName, bytes))),
+    addFile: (vault, folder, fileName, bytes) => call(() => write(get(vault), (v) => v.addFile(folder, fileName, bytes))),
     readFile: (vault, path) => call(() => read<Uint8Array>(get(vault), (v) => v.readFile(path))),
     listAttachments: (vault, note) => call(() => read(get(vault), (v) => v.listAttachments(note ?? null))),
+    fileInfo: (vault, path) => call(() => read(get(vault), (v) => v.fileInfo(path))),
     suggest: (scope, text, kinds) => call(() => all(scope, (v) => v.suggest(text, kinds))),
     // Each vault's ranked hits, merged by score and cut to the limit by the core (merge::search_results).
     search: (scope, request) =>
       call(async () => (await wasm()).merge.searchResults(await each<unknown>(scope, (v) => v.search(request)), request.limit ?? null) as never),
     applyOps: (vault, ops) => call(() => write(get(vault), (v) => v.applyOps(ops))),
     undo: (vault, change) => call(() => write(get(vault), (v) => v.undo(change))),
+    restore: (vault, change) => call(() => write(get(vault), (v) => v.restore(change))),
     capturePreview: (text, ignored, locale, vault, dateOrder) =>
       call(() => {
         // The vault whose projects a `#Name` matches (R-3.7.15); else the first open one.

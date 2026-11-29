@@ -128,7 +128,8 @@ async fn launch(
     let store = vault_store::Store::connect(config.storage.vaults.s3())
         .await
         .expect("connect the store");
-    let clock = Clock::default();
+    // Frozen: time moves only when a case advances it, so boundary checks are exact.
+    let clock = Clock::frozen();
     let state = AppState::with_meter(config, db.clone(), store, clock.clone(), meter);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");

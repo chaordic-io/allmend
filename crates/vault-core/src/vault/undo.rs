@@ -145,7 +145,16 @@ impl Vault {
             if hash_of(current.as_deref()).as_ref() != expected {
                 return self.conflict(path, current.as_deref());
             }
-            self.swap_and_record(path, current.as_deref(), new, actor, Some(undoes), None)
+            self.swap_and_record(
+                path,
+                current.as_deref(),
+                new,
+                actor,
+                super::Notes {
+                    undoes: Some(undoes),
+                    ..super::Notes::default()
+                },
+            )
         })
     }
 

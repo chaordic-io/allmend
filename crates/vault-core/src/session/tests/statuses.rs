@@ -16,13 +16,16 @@ fn text(s: &Session, path: &str) -> String {
 }
 
 fn query(s: &Session, text: &str) -> Vec<String> {
-    s.query_tasks(&TaskQuery::Query { text: text.into() })
-        .unwrap()
-        .tasks
-        .unwrap()
-        .into_iter()
-        .map(|t| t.title)
-        .collect()
+    s.query_tasks(&TaskQuery::Query {
+        limit: None,
+        text: text.into(),
+    })
+    .unwrap()
+    .tasks
+    .unwrap()
+    .into_iter()
+    .map(|t| t.title)
+    .collect()
 }
 
 fn set_status(line: u32, status: Option<&str>) -> Op {
@@ -42,6 +45,7 @@ fn r_3_10_24_rows_carry_the_status_as_the_config_spells_it() {
     assert_eq!(s.summary().statuses, ["In progress", "Blocked", "Waiting"]);
     let rows = s
         .query_tasks(&TaskQuery::Query {
+            limit: None,
             text: "is:open or is:done".into(),
         })
         .unwrap()
@@ -75,6 +79,7 @@ fn r_3_2_25_group_status_orders_to_do_statuses_others_done_cancelled() {
     )]);
     let r = s
         .query_tasks(&TaskQuery::Query {
+            limit: None,
             text: "is:open or is:done or is:cancelled\ngroup: status".into(),
         })
         .unwrap();
@@ -90,6 +95,7 @@ fn r_3_2_25_group_status_orders_to_do_statuses_others_done_cancelled() {
     assert_eq!(r.statuses, ["In progress", "Blocked", "Waiting"]);
     let ungrouped = s
         .query_tasks(&TaskQuery::Query {
+            limit: None,
             text: "is:open".into(),
         })
         .unwrap();
@@ -124,6 +130,7 @@ fn r_3_1_66_the_status_op_checks_the_name_and_reopens() {
         &mut s,
         &[Op::Complete {
             task: at("Inbox.md", 5),
+            outcome: None,
         }],
     );
     let after = text(&s, "Inbox.md");

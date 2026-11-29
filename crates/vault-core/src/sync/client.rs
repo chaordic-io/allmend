@@ -28,7 +28,7 @@ use super::wire::{self, BlobHash, DeviceId, Manifest, Op, Rev};
 
 /// How many times one file is re-read and re-decided when it changes during a pull, and how
 /// many push attempts one round makes.
-const ATTEMPTS: usize = 5;
+pub(super) const ATTEMPTS: usize = 5;
 
 /// The most ops one push carries (the server's limit, R-3.9.3).
 pub const MAX_OPS_PER_PUSH: usize = 1000;
@@ -128,6 +128,12 @@ pub enum SyncError {
     /// A file kept changing, or pushes kept conflicting, for every attempt.
     #[error("`{0}` kept changing during sync; try again")]
     Busy(String),
+    /// A write the server had to confirm changed nothing in the file, so nothing reached the
+    /// server and it confirmed nothing (R-3.4.30).
+    #[error(
+        "the change to `{0}` changed nothing in the file, so the server had nothing to confirm"
+    )]
+    Unconfirmed(String),
 }
 
 impl SyncError {
@@ -143,7 +149,7 @@ impl SyncError {
             Self::Busy(_)
             | Self::Vault(VaultError::Fs(FsError::Io { .. }))
             | Self::State(StateError::Fs(FsError::Io { .. })) => true,
-            Self::Vault(_) | Self::State(_) => false,
+            Self::Vault(_) | Self::State(_) | Self::Unconfirmed(_) => false,
         }
     }
 }
@@ -269,6 +275,11 @@ impl SyncClient {
     #[must_use]
     pub fn status(&self) -> SyncStatus {
         lock(&self.status).clone()
+    }
+
+    /// Holds the round lock: rounds and confirmed writes of one client never overlap.
+    pub(super) fn lock_round(&self) -> MutexGuard<'_, ()> {
+        lock(&self.round)
     }
 
     fn set_status(&self, status: SyncStatus) {
@@ -445,7 +456,7 @@ impl SyncClient {
 
     /// The client change id to push `ops` with: the saved one if it was saved for exactly these
     /// ops (a push whose answer was lost), else a new one, saved first (R-3.4.25).
-    fn change_id_for(&self, state: &SyncState, ops: &[Op]) -> Result<String, SyncError> {
+    pub(super) fn change_id_for(&self, state: &SyncState, ops: &[Op]) -> Result<String, SyncError> {
         let ops_hash = BlobHash::of(&serde_json::to_vec(ops).unwrap_or_default());
         if let Some(p) = &state.pending_push
             && p.ops_hash == ops_hash
@@ -462,7 +473,7 @@ impl SyncClient {
         Ok(id)
     }
 
-    fn clear_change_id(&self) -> Result<(), SyncError> {
+    pub(super) fn clear_change_id(&self) -> Result<(), SyncError> {
         let mut state = self.state()?;
         if state.pending_push.take().is_some() {
             state.save(self.vault.fs().as_ref())?;
@@ -494,7 +505,7 @@ impl SyncClient {
 
     /// Uploads the blobs of the puts in `ops` the server does not have (R-3.4.25), from
     /// `contents`; the hashes the server refused as too large ([`SyncClient::put_blob`]).
-    fn upload(
+    pub(super) fn upload(
         &self,
         ops: &[Op],
         contents: &HashMap<BlobHash, Vec<u8>>,
@@ -523,7 +534,10 @@ impl SyncClient {
 
     /// The content of each put in `ops`, read again now that its batch is pushed; a put whose
     /// file no longer has the listed content (edited or removed since) is left out of `ops`.
-    fn read_contents(&self, ops: &mut Vec<Op>) -> Result<HashMap<BlobHash, Vec<u8>>, SyncError> {
+    pub(super) fn read_contents(
+        &self,
+        ops: &mut Vec<Op>,
+    ) -> Result<HashMap<BlobHash, Vec<u8>>, SyncError> {
         let fs = self.vault.fs();
         let mut contents = HashMap::new();
         let mut kept = Vec::with_capacity(ops.len());
@@ -549,7 +563,7 @@ impl SyncClient {
     /// Uploads one blob; `false` when the server refused it as too large (413, R-3.9.2): its
     /// content is then left out of every later push of this client and reported, so one file
     /// never stops the rest from syncing (R-3.4.22).
-    fn put_blob(&self, hash: &BlobHash, content: &[u8]) -> Result<bool, SyncError> {
+    pub(super) fn put_blob(&self, hash: &BlobHash, content: &[u8]) -> Result<bool, SyncError> {
         match self.transport.put_blob(hash, content) {
             Ok(()) => Ok(true),
             Err(TransportError::Server { status: 413, .. }) => {
@@ -572,7 +586,7 @@ impl SyncClient {
 
     /// [`SyncClient::local_changes`], with the puts' contents only when `keep_contents`: a
     /// round reads them batch by batch instead, so it never holds every changed file at once.
-    fn list_changes(
+    pub(super) fn list_changes(
         &self,
         bases: &Manifest,
         keep_contents: bool,
@@ -876,14 +890,14 @@ impl SyncClient {
     }
 
     /// Pulls up to the head and brings the local files to it (R-3.4.23, R-3.4.24).
-    fn pull(&self, report: &mut SyncReport) -> Result<(), SyncError> {
+    pub(super) fn pull(&self, report: &mut SyncReport) -> Result<(), SyncError> {
         let state = self.state()?;
         let remote = self.fetch_remote(&state)?;
         self.apply_remote(state, remote, report)
     }
 
     /// Takes the head's files as the remote side, whatever the log says (R-3.4.23).
-    fn pull_from_head(&self, report: &mut SyncReport) -> Result<(), SyncError> {
+    pub(super) fn pull_from_head(&self, report: &mut SyncReport) -> Result<(), SyncError> {
         let state = self.state()?;
         let remote = self.take_head(Remote {
             rev: state.rev,

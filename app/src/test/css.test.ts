@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cssRule, STYLES } from "./css";
+import { cssMedia, cssRule, STYLES } from "./css";
 
 describe("cssRule", () => {
   const css = ".a {\n  color: red;\n}\n\n.b,\n.c {\n  color: blue;\n}\n\n@media (x) {\n  .d {\n    color: green;\n  }\n}\n";
@@ -22,5 +22,21 @@ describe("cssRule", () => {
   it("reads the app's stylesheet by default", () => {
     expect(STYLES).toContain(":root {");
     expect(cssRule(":root")).toContain("--sidebar-width");
+  });
+});
+
+describe("cssMedia", () => {
+  const css = "@media (x) {\n  .a {\n    color: red;\n  }\n}\n\n.b {\n  color: blue;\n}\n\n@media (x) {\n  .c {\n    color: green;\n  }\n\n  .d,\n  .e {\n    color: grey;\n  }\n}\n";
+
+  it("returns the block of that query holding the selector's rule, dedented for cssRule", () => {
+    expect(cssRule(".a", cssMedia("(x)", ".a", css))).toBe(".a {\n  color: red;\n");
+    expect(cssRule(".c", cssMedia("(x)", ".c", css))).toContain("color: green;");
+    expect(cssRule(".d,\n.e", cssMedia("(x)", ".e", css))).toContain("color: grey;");
+  });
+
+  it("throws when no block of that query holds the selector, or a block is left open", () => {
+    expect(() => cssMedia("(x)", ".b", css)).toThrow('no "@media (x)" block holds a rule for ".b"');
+    expect(() => cssMedia("(y)", ".a", css)).toThrow(/no "@media \(y\)" block/);
+    expect(() => cssMedia("(x)", ".a", "@media (x) {\n  .a {\n")).toThrow("has no closing brace");
   });
 });

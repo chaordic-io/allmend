@@ -84,6 +84,22 @@ head, apply the edit, push with CAS, and retry on conflict.
 The UI shows conflict callouts with "keep mine", "keep theirs" and "keep both". `vault
 lint` lists them.
 
+## Claims
+
+A claim (SPEC R-3.3.79) is a conditional write: in one folder the core's compare-and-swap
+under the write lock makes exactly one of several claims win. Across devices it would not: two
+devices could each claim a task offline, and the merge would keep both (`@status` takes one
+side, `@assign` is a set, R-3.4.6, R-3.4.7). So with a sync server a claim succeeds only once
+the server has committed it (SPEC R-3.4.30): the client pulls, claims locally, pushes that one
+file at once; a push the server refuses as out of date puts the claim back, pulls and decides
+again on the server's version; offline, a claim is refused ("can't claim while offline").
+The server settles claims by the file, so with a server a claim that would change nothing in it (a vault without statuses, and the claimant already assigned or a person without a handle) is refused before it writes (`unconfirmable`), and a claim or other write with nothing to push never counts as committed; a release with nothing to push ends the claim locally (its release note kept), as the claim it ends never reached the server either (SPEC R-3.4.30; assumed 2026-11-29, not confirmed).
+Without
+a server there is nothing to merge: claims are reliable in the one folder. A folder that
+another tool syncs between devices (a file-sync service) is outside this, as every write is
+(R-3.3.7). The desktop app has no sync yet: its "Take this" is a local claim until app sync
+comes.
+
 ## Renames and deletes
 
 - Renames are explicit ops when the app or CLI does them. When an external `mv` is

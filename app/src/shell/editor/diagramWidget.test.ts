@@ -23,6 +23,7 @@ function editor(text: string, specs: ReturnType<typeof buildSpecs>, at: number) 
       return () => cleaned.push(code);
     },
     codeLabels: { language: "Code language", plain: "Plain text" },
+    onOpenLink: () => undefined,
   };
   const parent = document.createElement("div");
   document.body.append(parent);

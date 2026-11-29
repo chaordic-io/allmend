@@ -6,6 +6,7 @@
 use crate::format::ParsedNote;
 use crate::history::{Actor, ChangeId, ChangeOp};
 use crate::ids::TaskId;
+use crate::index::{Blocker, LinkedTask, Progress, RelatedTask};
 use crate::merge::ConflictInfo;
 use crate::model::{DateValue, Priority, Span, TaskStatus};
 use crate::ops::{FieldChange, NewTask, Target};
@@ -174,6 +175,28 @@ pub struct TaskRow {
     /// How the list this row is in is grouped (its query's `group:` line), so a client can head
     /// each group: by `due` date or by `project`; `None` when the list is not grouped (R-3.6.30).
     pub group: Option<Group>,
+    /// The task it is a subtask of, in the same note (R-3.2.32): a list nests it under that row,
+    /// or names it ("in: …") when the parent is not in the list (R-3.6.67).
+    pub parent: Option<RelatedTask>,
+    /// How many tasks it is nested under in its note: 0 for a top-level task.
+    pub depth: u32,
+    /// How many direct subtasks are done or cancelled, of how many; `None` without subtasks.
+    pub progress: Option<Progress>,
+    /// Whether an open blocker blocks it (R-3.2.34, R-3.10.29): worked out, never written.
+    #[serde(default)]
+    pub blocked: bool,
+    /// Its `@blocked-by` values, each once in written order, with the task each resolves to
+    /// (`None`: missing, R-3.1.70).
+    #[serde(default)]
+    pub blocked_by: Vec<Blocker>,
+    /// Who holds it, when it is claimed (R-3.3.79, R-3.10.30), with `stale` when it has been
+    /// unchanged for the vault's `claim_stale_minutes`: worked out, never written.
+    #[serde(default)]
+    pub hold: Option<crate::ops::Hold>,
+    /// Whether an open task waits on it (its `@blocked-by` resolves to this one, R-3.2.34):
+    /// completing it then asks for an Outcome (R-3.6.71, R-3.10.31). Worked out, never written.
+    #[serde(default)]
+    pub blocking: bool,
 }
 
 /// A task's `@every` rule as data (R-3.10.21): the canonical text, what it repeats on, and the
@@ -267,7 +290,7 @@ impl TaskDefaults {
     }
 }
 
-/// A folder of the notes tree (R-3.6.38): its direct subfolders and notes.
+/// A folder of the notes tree (R-3.10.14): its direct subfolders, notes and other files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FolderEntry {
     /// The vault id.
@@ -280,6 +303,34 @@ pub struct FolderEntry {
     pub folders: Vec<String>,
     /// Its direct notes, by file name (R-3.6.41).
     pub notes: Vec<NoteSummary>,
+    /// Its direct files that are not notes, by file name (R-3.10.14, R-3.1.68).
+    pub files: Vec<FileSummary>,
+}
+
+/// What kind of file a file that is not a note is, by its extension (R-3.10.14): what the notes
+/// tree's icon shows and what opening it does (R-3.6.62).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileKind {
+    /// `.pdf`.
+    Pdf,
+    /// One of R-3.6.36's image extensions.
+    Image,
+    /// Anything else.
+    Other,
+}
+
+/// A file that is not a note, as the notes tree lists it (R-3.10.14).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileSummary {
+    /// The path.
+    pub path: VaultPath,
+    /// The file name, with its extension.
+    pub name: String,
+    /// Its kind, by extension.
+    pub kind: FileKind,
+    /// Its size in bytes.
+    pub size: u64,
 }
 
 /// A built-in view.
@@ -312,6 +363,10 @@ pub enum TaskQuery {
     Query {
         /// Its text.
         text: String,
+        /// At most this many tasks, the first in the query's order (the blocker search's
+        /// matches, R-3.6.69); none is every match. Per vault when several are asked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
     },
 }
 
@@ -381,7 +436,47 @@ pub struct TaskDetail {
     pub attachments: Vec<VaultPath>,
     /// Its `@remind` values, as written.
     pub reminders: Vec<String>,
+    /// The tasks whose `@blocked-by` resolves to it, in path and line order (R-3.2.34).
+    #[serde(default)]
+    pub blocks: Vec<LinkedTask>,
+    /// Its own Outcome (R-3.1.71), the text after `Outcome:`; `None` without one.
+    #[serde(default)]
+    pub outcome: Option<String>,
+    /// What each of its blockers that resolves answered, in `blocked_by` order (R-3.10.31):
+    /// the decision handoff read in one call.
+    #[serde(default)]
+    pub answers: Vec<Answer>,
 }
+
+/// What a blocker's person answered (R-3.10.31, docs/proposals/agent-collaboration.md
+/// "Summary" 5): the blocker's Outcome, its ticked options (done direct subtasks) and the notes
+/// those link to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    /// The `@blocked-by` value, trimmed: the blocker's `@id`.
+    pub id: String,
+    /// The blocker's Outcome (R-3.1.71), `None` without one.
+    pub outcome: Option<String>,
+    /// Its direct subtasks that are done (`[x]`), in note order.
+    pub ticked: Vec<RelatedTask>,
+    /// The notes the Outcome and the ticked options link to, each once, in order of appearance.
+    pub notes: Vec<AnswerNote>,
+}
+
+/// A note an answer links to (R-3.10.31).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnswerNote {
+    /// The note.
+    pub path: VaultPath,
+    /// Its title.
+    pub title: String,
+    /// Its whole text when it is at most [`ANSWER_NOTE_TEXT_BYTES`] bytes, else `None`.
+    pub text: Option<String>,
+}
+
+/// The largest note an answer gives whole (R-3.10.31): 4 KiB (assumed 2026-11-29, not
+/// confirmed), so a decision note comes with the answer and a long one is read on its own.
+pub const ANSWER_NOTE_TEXT_BYTES: usize = 4096;
 
 /// A file added to the vault (R-3.10.10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,6 +497,20 @@ pub struct AttachmentInfo {
     pub size: u64,
     /// The notes with a link resolving to it, in path order.
     pub linked_from: Vec<VaultPath>,
+}
+
+/// One file that is not a note, for its page (R-3.6.63): its size and the notes linking to it
+/// with their titles, without listing every file in the vault.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileInfo {
+    /// The file.
+    pub path: VaultPath,
+    /// Its size in bytes.
+    pub size: u64,
+    /// The notes with a link resolving to it (as `linkedFrom` in [`AttachmentInfo`]), with
+    /// their titles, in path order.
+    pub linked_from: Vec<NoteSummary>,
 }
 
 /// The task a backlink is written in.
@@ -619,9 +728,20 @@ pub struct SearchIndexStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Op {
-    /// Mark done (a recurring task gets its next instance).
+    /// Mark done (a recurring task gets its next instance), with the Outcome the person wrote
+    /// when it blocked others (R-3.1.71, R-3.10.31): written in the same change; absent, null
+    /// or blank writes none and keeps one the task has.
     Complete {
         /// The task.
+        task: TaskAddress,
+        /// The Outcome, one line.
+        #[serde(default)]
+        outcome: Option<String>,
+    },
+    /// Complete every open subtask, at any depth, in one change, leaving the task itself as it
+    /// is ("Complete all subtasks", R-3.10.28).
+    CompleteSubtasks {
+        /// The parent task.
         task: TaskAddress,
     },
     /// Mark cancelled.
@@ -671,6 +791,36 @@ pub enum Op {
         task: TaskAddress,
         /// A status of the vault, or `None` for no status.
         status: Option<String>,
+    },
+    /// Make `blocker` a blocker of `task` (R-3.10.29): `@blocked-by(<its id>)` on the task's
+    /// line, the blocker given an `@id` when it has none.
+    AddBlocker {
+        /// The blocked task.
+        task: TaskAddress,
+        /// The task it waits on.
+        blocker: TaskAddress,
+    },
+    /// Remove every `@blocked-by(<id>)` from the task's line (R-3.10.29).
+    RemoveBlocker {
+        /// The blocked task.
+        task: TaskAddress,
+        /// The blocker's id as the task's `@blocked-by` has it.
+        id: String,
+    },
+    /// Take the task (R-3.10.30, "Take this"): the conditional claim, refused when someone else
+    /// holds it, it is closed or blocked or has another status (unless `force`).
+    ClaimTask {
+        /// The task.
+        task: TaskAddress,
+        /// Claim a closed (reopening it) or blocked task, or one with another status.
+        #[serde(default)]
+        force: bool,
+    },
+    /// Release the task's claim ("Release claim", R-3.10.30): its claim status removed and the
+    /// assignee the claim added taken off.
+    ReleaseClaim {
+        /// The task.
+        task: TaskAddress,
     },
     /// Set a project's `status:` (R-3.1.67), with `complete_open` completing its open tasks
     /// first.
@@ -849,6 +999,28 @@ pub enum Op {
         /// The folder.
         path: String,
     },
+    /// Rename a file that is not a note in its folder to a name as typed (R-3.10.25): made
+    /// portable, links to it rewritten; the new path is returned in `created`.
+    RenameFile {
+        /// The file.
+        path: VaultPath,
+        /// The new name, with its extension.
+        name: String,
+    },
+    /// Move a file that is not a note into a folder, keeping its name; links to it are
+    /// rewritten (R-3.10.25). The new path is returned in `created`.
+    MoveFile {
+        /// The file.
+        path: VaultPath,
+        /// The folder (`""`: the root).
+        folder: String,
+    },
+    /// Delete a file that is not a note through history (undoable); links to it are left as
+    /// written (R-3.10.25).
+    DeleteFile {
+        /// The file.
+        path: VaultPath,
+    },
     /// Replace a note's text. `expected` is the hash the text was edited from; when the note
     /// has changed since, the edit is merged onto the current text (R-3.10.6).
     WriteNote {
@@ -920,6 +1092,11 @@ pub struct ApplyResult {
     pub task: Option<TaskAddress>,
     /// Writes that were merged onto a newer version of their note.
     pub merges: Vec<NoteMerge>,
+    /// Who held the task the last op changed, in the version the write replaced, when someone
+    /// did (R-3.10.30): the app tells the person when that moved underneath them ("Sam took
+    /// this task a moment ago").
+    #[serde(default)]
+    pub held_before: Option<crate::ops::Hold>,
 }
 
 /// Quick capture parsed as typed: the capture module's own shape (SPEC 3.7).
@@ -982,6 +1159,32 @@ pub struct ChangeEntry {
     pub undoable: bool,
     /// Review mode does not exist yet: always `true`.
     pub reviewed: bool,
+    /// When this outside write removed text another author's change of the last few minutes
+    /// added (R-3.3.81, R-3.10.32): those changes, and whether their text is back; `None`
+    /// otherwise.
+    #[serde(default)]
+    pub overwrote: Option<Overwrite>,
+}
+
+/// What an outside write replaced (R-3.10.32): the Changes feed flags it with Restore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overwrite {
+    /// The changes whose added text it removed, oldest first.
+    pub changes: Vec<OverwrittenChange>,
+    /// Whether every line it removed of theirs is in the note again (restored, or put back by
+    /// hand): the feed then offers no Restore.
+    pub restored: bool,
+}
+
+/// One change an outside write replaced (R-3.10.32).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverwrittenChange {
+    /// The change.
+    pub id: ChangeId,
+    /// Who made it.
+    pub actor: Actor,
+    /// When, RFC 3339 in UTC.
+    pub at: String,
 }
 
 /// Which changes to list.

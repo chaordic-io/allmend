@@ -668,6 +668,7 @@ pub async fn a_call_opens_only_the_vault_it_uses(ctx: Ctx) {
     }
     let eager = vault_mcp::Caller {
         actor: caller.actor.clone(),
+        instance: None,
         vaults,
     };
     let again = blocking(move || vault_mcp::dispatch(&eager, "list_vaults", json!({}))).await;

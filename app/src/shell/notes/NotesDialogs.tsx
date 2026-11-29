@@ -127,14 +127,17 @@ export function MoveDialog({
 }
 
 /** Asks before deleting (06 "Notes tree"): what goes, and that it can be undone. */
+/** What each kind of row's Delete says goes with it (R-3.6.42, R-3.6.62). */
+const DELETE_BODY = { folder: "notes.deleteFolderBody", note: "notes.deleteNoteBody", file: "notes.deleteFileBody" } as const;
+
 export function DeleteDialog({
   name,
-  folder,
+  kind,
   onConfirm,
   onClose,
 }: {
   readonly name: string;
-  readonly folder: boolean;
+  readonly kind: "folder" | "note" | "file";
   readonly onConfirm: () => void;
   readonly onClose: () => void;
 }) {
@@ -143,7 +146,7 @@ export function DeleteDialog({
     <ChoiceDialog
       title={t("notes.deleteTitle", { name })}
       onClose={onClose}
-      body={() => <p>{t(folder ? "notes.deleteFolderBody" : "notes.deleteNoteBody")}</p>}
+      body={() => <p>{t(DELETE_BODY[kind])}</p>}
       action={
         <button type="button" className="button button--primary" onClick={onConfirm}>
           {t("notes.delete")}

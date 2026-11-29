@@ -21,7 +21,7 @@ use jiff::Span;
 use jiff::civil::{Date, DateTime, Time, Weekday};
 
 use crate::format::parse_task_line;
-use crate::model::{DateValue, Priority};
+use crate::model::{DateValue, KnownKey, Priority};
 use crate::ops::NewTask;
 use crate::recurrence::{Repeat, Rule, Unit};
 pub use grammar::{DateOrder, Grammar};
@@ -155,38 +155,17 @@ impl Capture {
         removed.extend(typed.iter().map(|t| t.span.clone()));
         removed.sort_by_key(|r| r.start);
         let words = title_words(input, &removed);
-        let (plain, starts) = join_words(&words, &[]);
-        // Where tokens start in `plain`, in order, so each word is looked up by binary search.
-        let token_starts: Vec<usize> = parse_task_line(&format!("{LINE_PREFIX}{plain}"))
-            .map_or_else(Vec::new, |line| {
-                line.tokens
-                    .iter()
-                    .map(|t| t.span.start - LINE_PREFIX.len())
-                    .collect()
-            });
-        let mut escape: Vec<bool> = starts
-            .iter()
-            .map(|at| token_starts.binary_search(at).is_ok())
-            .collect();
-        // Capture never makes a tag (R-3.7.15): a `#word` the saved line would read as a tag (a
-        // later `#word`, a `#Name` chip turned back into text) is escaped too, found as the
-        // format finds tags on that line. A tag starts a word (after whitespace), so it is
-        // found at a word's start.
-        let (text, starts) = join_words(&words, &escape);
-        let line = crate::format::ParsedNote::parse(
-            crate::paths::VaultPath::new("capture.md").unwrap_or_else(|_| unreachable!()),
-            format!("{LINE_PREFIX}{text}\n"),
-        );
-        let tag_starts: Vec<usize> = line
-            .tags
-            .iter()
-            .filter_map(|t| t.span.start.checked_sub(LINE_PREFIX.len()))
-            .collect();
-        for (k, at) in starts.iter().enumerate() {
-            if tag_starts.binary_search(at).is_ok() {
-                escape[k] = true;
-            }
-        }
+        // Every word the saved line would read as a token or a tag is escaped, found as the format
+        // finds them on that line. Escaping a token can change how the line's backticks pair (a
+        // refused token's value holding one, `@due(a ` b)`, no longer hides it), which can bring
+        // out a token from text typed as code, so the tokens are found in one scan that reads on
+        // through each as though it were escaped already; escaping a tag changes no token and no
+        // other tag, so the tags are found once, on the line with the tokens escaped. Two linear
+        // passes, where finding the escapes again until nothing changed was quadratic on a crafted
+        // line (`@due(`) ` ` repeated, which brought out one more token per pass).
+        let mut escape = vec![false; words.len()];
+        escape_tokens(&words, &mut escape);
+        escape_tags(&words, &mut escape);
         let (text, _) = join_words(&words, &escape);
         let (title, rest) = match parse_task_line(&format!("{LINE_PREFIX}{text}")) {
             Some(line) => (
@@ -224,6 +203,47 @@ impl Capture {
     }
 }
 
+/// Marks in `escape` each word that starts a token on the saved line, as the words join, with
+/// each token found read on as escaped ([`crate::format::token_starts_if_escaped`]): escaping
+/// exactly these leaves the line with no token, and each is needed, since the line read with
+/// the escapes before it has a token there. Called before any word is marked.
+fn escape_tokens(words: &[(usize, &str, bool)], escape: &mut [bool]) {
+    let (text, starts) = join_words(words, escape);
+    let token_starts: Vec<usize> =
+        crate::format::token_starts_if_escaped(&format!("{LINE_PREFIX}{text}"), LINE_PREFIX.len())
+            .into_iter()
+            .map(|at| at - LINE_PREFIX.len())
+            .collect();
+    mark_starts(&starts, &token_starts, escape);
+}
+
+/// Capture never makes a tag (R-3.7.15): marks in `escape` each word the saved line would read
+/// as a tag (a later `#word`, a `#Name` chip turned back into text), found as the format finds
+/// tags on that line. A tag starts a word (after whitespace), so it is
+/// found at a word's start.
+fn escape_tags(words: &[(usize, &str, bool)], escape: &mut [bool]) {
+    let (text, starts) = join_words(words, escape);
+    let line = crate::format::ParsedNote::parse(
+        crate::paths::VaultPath::new("capture.md").unwrap_or_else(|_| unreachable!()),
+        format!("{LINE_PREFIX}{text}\n"),
+    );
+    let tag_starts: Vec<usize> = line
+        .tags
+        .iter()
+        .filter_map(|t| t.span.start.checked_sub(LINE_PREFIX.len()))
+        .collect();
+    mark_starts(&starts, &tag_starts, escape);
+}
+
+/// Marks each word whose start is in `found` (sorted).
+fn mark_starts(starts: &[usize], found: &[usize], escape: &mut [bool]) {
+    for (k, at) in starts.iter().enumerate() {
+        if found.binary_search(at).is_ok() {
+            escape[k] = true;
+        }
+    }
+}
+
 /// What a capture is read as when it is a task line's text: tokens typed in the vault syntax are
 /// found the way the format finds them (R-3.1.13, R-3.1.14).
 const LINE_PREFIX: &str = "- [ ] ";
@@ -237,7 +257,9 @@ struct TypedToken {
 
 /// The tokens typed in the vault syntax, outside the ignored spans, found the way the format
 /// finds them in the input as typed: they stay tokens on the saved line, and a phrase for a
-/// single-valued field one of them sets stays text (R-3.7.14).
+/// single-valued field one of them sets stays text (R-3.7.14). A token whose value the writer
+/// refuses (a backtick or `]]`, R-3.1.27) is not one: it stays title text, escaped on save, so
+/// the capture saves with the text as typed (assumed 2026-11-29, not confirmed; R-3.7.14).
 struct Typed(Vec<TypedToken>);
 
 impl Typed {
@@ -254,6 +276,11 @@ impl Typed {
                 value: t.value,
             })
             .filter(|t| !overlaps(ignored, t.span.start, t.span.end))
+            .filter(|t| {
+                t.value
+                    .as_deref()
+                    .is_none_or(crate::format::token_value_writable)
+            })
             .collect();
         Self(tokens)
     }
@@ -294,22 +321,6 @@ pub fn parse_with_ignored(input: &str, ctx: &CaptureContext, ignored: &[Range<us
 
 /// Trailing punctuation that is not part of a word ("tomorrow," or "p1.").
 const TRAILING: &[char] = &[',', '.', ';', ':', '!', '?'];
-
-/// Token keys of the vault format; `@due` and friends are never read as an assignee (R-3.7.9).
-const RESERVED_KEYS: &[&str] = &[
-    "start",
-    "due",
-    "remind",
-    "every",
-    "p",
-    "est",
-    "assign",
-    "project",
-    "done",
-    "cancelled",
-    "prev",
-    "id",
-];
 
 /// A whitespace-separated word of the input.
 struct Tok {
@@ -409,7 +420,12 @@ fn literal_regions(input: &str) -> Vec<Range<usize>> {
                     .iter()
                     .take_while(|c| c.is_ascii_alphanumeric() || **c == b'-' || **c == b'_')
                     .count();
-                (key > 0 && b.get(i + 1 + key) == Some(&b'(')).then(|| find(i + 1 + key, b")"))
+                // The value is read as the format reads it (R-3.1.13), so a shortcut inside
+                // `@x(a (b) p1 )` stays text; an unclosed one runs to the end (R-3.7.2).
+                (key > 0 && b.get(i + 1 + key) == Some(&b'(')).then(|| {
+                    crate::format::token_value_end(b, i + 1 + key)
+                        .map_or(b.len(), |close| close + 1)
+                })
             }
             _ => None,
         };
@@ -1061,7 +1077,10 @@ impl Parser<'_> {
             && handle
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
-            && !RESERVED_KEYS.contains(&handle.to_ascii_lowercase().as_str());
+            // The format's own token keys (`@due`, `@status`, …) are never assignees (R-3.7.9).
+            && !KnownKey::ALL
+                .iter()
+                .any(|k| k.as_str().eq_ignore_ascii_case(handle));
         ok.then(|| self.hit(i, i + 1, Kind::Assign(handle.to_owned())))
     }
 

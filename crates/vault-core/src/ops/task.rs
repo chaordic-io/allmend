@@ -8,8 +8,8 @@ use super::series::next_instance_line;
 use super::set::{NoteSet, TaskRef};
 use super::{Changes, Ids, OpError, OpOutcome, OpWarning};
 use crate::format::{
-    Edit, add_token_in_line, parse_task_line, remove_token_in_line, set_status_in_line,
-    set_token_in_line,
+    Edit, add_token_in_line, parse_task_line, remove_token_in_line, remove_token_value_in_line,
+    set_status_in_line, set_token_in_line,
 };
 use crate::ids::{IdGen, TaskId};
 use crate::model::{DateValue, KnownKey, TaskStatus};
@@ -39,6 +39,14 @@ pub enum FieldChange {
         /// The key.
         key: String,
     },
+    /// Remove every token with this key whose value, trimmed, is `value`: one value of a set
+    /// such as `@blocked-by` (R-3.1.70, R-3.3.78).
+    RemoveValue {
+        /// The key.
+        key: String,
+        /// The value.
+        value: String,
+    },
     /// Replace the title; the tokens stay, in their order, after it. A struct variant, so the
     /// internally tagged JSON (`{"kind": "title", "title": "…"}`) can carry it: serde cannot
     /// tag a newtype holding a string.
@@ -49,13 +57,13 @@ pub enum FieldChange {
 }
 
 /// What [`id_of_line`] found.
-enum LineId {
+pub(crate) enum LineId {
     Valid(TaskId),
     Invalid(String),
     Missing,
 }
 
-fn id_of_line(line: &str) -> LineId {
+pub(crate) fn id_of_line(line: &str) -> LineId {
     let Some(p) = parse_task_line(line) else {
         return LineId::Missing;
     };
@@ -161,25 +169,47 @@ pub fn update_task(
     changes_to_make: &[FieldChange],
     id_gen: &mut dyn IdGen,
 ) -> Result<OpOutcome, OpError> {
-    let (note, t) = set.task(task)?;
-    let original = &note.source()[t.location.line_span.range()];
-    let mut line = original.to_owned();
     // Setting `@status` reopens a closed task (R-3.1.66).
     let sets_status = changes_to_make.iter().any(|c| {
         matches!(c, FieldChange::Set { key, value: Some(_) } if key == KnownKey::Status.as_str())
     });
-    if sets_status && t.status != TaskStatus::Open {
-        line = reopened_line(&line)?;
-    }
-    for c in changes_to_make {
+    edit_line(set, task, sets_status, changes_to_make, id_gen)
+}
+
+/// The task's line with `changes_to_make` applied, reopened first when `reopen` and the task is
+/// closed, with an `@id` when it has none.
+pub(super) fn edit_line(
+    set: &NoteSet<'_>,
+    task: &TaskRef,
+    reopen: bool,
+    changes_to_make: &[FieldChange],
+    id_gen: &mut dyn IdGen,
+) -> Result<OpOutcome, OpError> {
+    let (note, t) = set.task(task)?;
+    let original = &note.source()[t.location.line_span.range()];
+    let line = if reopen && t.status != TaskStatus::Open {
+        reopened_line(original)?
+    } else {
+        original.to_owned()
+    };
+    let line = with_changes(line, changes_to_make)?;
+    finish(set, task, t.location.line_span, original, &line, id_gen)
+}
+
+/// `line` with `changes` applied, in order, as [`update_task`] applies them.
+pub(super) fn with_changes(mut line: String, changes: &[FieldChange]) -> Result<String, OpError> {
+    for c in changes {
         line = match c {
             FieldChange::Set { key, value } => set_token_in_line(&line, key, value.as_deref())?,
             FieldChange::Add { key, value } => add_token_in_line(&line, key, value.as_deref())?,
             FieldChange::Remove { key } => remove_token_in_line(&line, key)?,
+            FieldChange::RemoveValue { key, value } => {
+                remove_token_value_in_line(&line, key, value)?
+            }
             FieldChange::Title { title } => set_title(&line, title)?,
         };
     }
-    finish(set, task, t.location.line_span, original, &line, id_gen)
+    Ok(line)
 }
 
 /// `line` reopened as R-3.1.46 reopens: `[ ]`, without `@done` or `@cancelled`.
@@ -360,14 +390,46 @@ pub fn set_status(
     zone: &TimeZone,
     id_gen: &mut dyn IdGen,
 ) -> Result<OpOutcome, OpError> {
-    let (note, t) = set.task(task)?;
-    let stamp = when.to_string();
+    let (_, t) = set.task(task)?;
     if t.status == status {
         return Ok(OpOutcome {
             task_id: t.id(),
             ..OpOutcome::default()
         });
     }
+    let mut ids = Ids::new(set, id_gen);
+    let mut changes = Changes::default();
+    let mut out = OpOutcome::default();
+    let id = status_edits(
+        set,
+        task,
+        status,
+        when,
+        zone,
+        &mut ids,
+        &mut changes,
+        &mut out,
+    )?;
+    out.task_id = id;
+    out.changes = changes.into_vec();
+    Ok(out)
+}
+
+/// The edits of [`set_status`] for one task whose status differs, added to `changes`; the
+/// task's id, and a next instance's in `out.created_id`.
+#[allow(clippy::too_many_arguments)] // one task's status change, shared by `set_status` and `complete_subtasks`
+fn status_edits(
+    set: &NoteSet<'_>,
+    task: &TaskRef,
+    status: TaskStatus,
+    when: &DateValue,
+    zone: &TimeZone,
+    ids: &mut Ids<'_>,
+    changes: &mut Changes,
+    out: &mut OpOutcome,
+) -> Result<Option<TaskId>, OpError> {
+    let (note, t) = set.task(task)?;
+    let stamp = when.to_string();
     let span = t.location.line_span;
     let original = &note.source()[span.range()];
     let done = KnownKey::Done.as_str();
@@ -389,14 +451,8 @@ pub fn set_status(
             line = set_token_in_line(&line, done, Some(&stamp))?;
         }
     }
-    let mut ids = Ids::new(set, id_gen);
-    let (line, id) = with_id(&line, &mut ids)?;
-    let mut changes = Changes::default();
+    let (line, id) = with_id(&line, ids)?;
     changes.edit(&task.path, Edit::replace(span, line.clone()));
-    let mut out = OpOutcome {
-        task_id: id.clone(),
-        ..OpOutcome::default()
-    };
     out.warnings.extend(invalid_id_warning(&line, task));
     if status == TaskStatus::Done
         && let Some(rule_text) = t.every()
@@ -417,6 +473,61 @@ pub fn set_status(
             (Ok(_), None) => {}
         }
     }
+    Ok(id)
+}
+
+/// Completes every open subtask of a task, at any depth, as [`complete`] completes one, in one
+/// change of its note (R-3.10.28, "Complete all subtasks"); the task itself is left as it is,
+/// and so are its done and cancelled subtasks. A task without open subtasks changes nothing.
+/// Each recurring subtask gets its next instance; `created_id` names only the last of them in
+/// note order, since there may be several (no caller reads it for this operation).
+///
+/// # Errors
+/// A missing task; id exhaustion.
+pub fn complete_subtasks(
+    set: &NoteSet<'_>,
+    task: &TaskRef,
+    when: &DateValue,
+    zone: &TimeZone,
+    id_gen: &mut dyn IdGen,
+) -> Result<OpOutcome, OpError> {
+    let (note, t) = set.task(task)?;
+    let mut out = OpOutcome {
+        task_id: t.id(),
+        ..OpOutcome::default()
+    };
+    // The subtree follows the task: every later task whose parent is in it, up to the first that
+    // is not (R-3.1.19).
+    let mut open = Vec::new();
+    for (i, sub) in note.tasks.iter().enumerate().skip(task.index + 1) {
+        if sub.parent.is_none_or(|p| p < task.index) {
+            break;
+        }
+        if sub.status == TaskStatus::Open {
+            open.push(i);
+        }
+    }
+    if open.is_empty() {
+        return Ok(out);
+    }
+    let mut ids = Ids::new(set, id_gen);
+    let mut changes = Changes::default();
+    for index in open {
+        let sub = TaskRef {
+            path: task.path.clone(),
+            index,
+        };
+        status_edits(
+            set,
+            &sub,
+            TaskStatus::Done,
+            when,
+            zone,
+            &mut ids,
+            &mut changes,
+            &mut out,
+        )?;
+    }
     out.changes = changes.into_vec();
     Ok(out)
 }
@@ -424,17 +535,46 @@ pub fn set_status(
 /// Completes a task (R-3.1.46, R-3.1.47): `[x]` and `@done(when)`; for a task with a valid
 /// `@every`, the next instance is inserted directly above it with a new id and `@prev`, counted
 /// from `when`'s date in `zone` and its times moved in `zone`, the completer's zone (R-3.1.62).
+/// With `outcome`, the task's Outcome is written in the same change (R-3.1.71): an existing one
+/// replaced, a blank one writing nothing; a task already done gets only the Outcome.
 ///
 /// # Errors
-/// As [`set_status`].
+/// As [`set_status`]; [`OpError::InvalidOutcome`] for an Outcome with a line break, or one
+/// that would not read back as the task's Outcome.
 pub fn complete(
     set: &NoteSet<'_>,
     task: &TaskRef,
     when: &DateValue,
     zone: &TimeZone,
+    outcome: Option<&str>,
     id_gen: &mut dyn IdGen,
 ) -> Result<OpOutcome, OpError> {
-    set_status(set, task, TaskStatus::Done, when, zone, id_gen)
+    let mut out = set_status(set, task, TaskStatus::Done, when, zone, id_gen)?;
+    let Some(text) = outcome else {
+        return Ok(out);
+    };
+    let (note, _) = set.task(task)?;
+    let Some(edit) = note
+        .outcome_edit(task.index, text)
+        .map_err(OpError::InvalidOutcome)?
+    else {
+        return Ok(out);
+    };
+    // The Outcome joins the status edits to the task's note; every other change is kept.
+    let existing = out.changes.iter_mut().find_map(|c| match c {
+        super::FileChange::Edit { path, edits } if *path == task.path => Some(edits),
+        _ => None,
+    });
+    if let Some(edits) = existing {
+        edits.push(edit);
+    } else {
+        out.changes.push(super::FileChange::Edit {
+            path: task.path.clone(),
+            edits: vec![edit],
+        });
+        out.changes.sort_by(|a, b| a.path().cmp(b.path()));
+    }
+    Ok(out)
 }
 
 /// Cancels a task: `[-]` and `@cancelled(when)` (R-3.1.46). No next instance is made.

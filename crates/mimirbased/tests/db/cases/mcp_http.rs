@@ -637,3 +637,79 @@ pub async fn mcp_session_database_failures_are_logged_once(ctx: Ctx) {
         "{errors:#?}"
     );
 }
+
+// R-3.13.8 R-3.3.79: each MCP session is its own claim instance: one token's second session is
+// refused a task the first claimed, a re-claim by the first is a no-op, and the server's copy
+// commits the claim itself (no sync client to confirm with). The vault's `[agents.claude]
+// claim` is not read on the server: the default `assigned` mode stands.
+pub async fn mcp_sessions_are_claim_instances(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (vault, editor, token) = synced(&app, "editor").await;
+    app.write(
+        &editor,
+        &vault,
+        "Tasks.md",
+        "# Tasks\n- [ ] Fix bug @assign(agent:claude) @id(t-bugs)\n- [ ] Free @id(t-free)\n",
+        None,
+    )
+    .await
+    .expect(201);
+    let one = connect(&app, &token).await;
+    let two = connect(&app, &token).await;
+    let v = ok(call(&one, "claim_task", json!({ "id": "t-bugs" })).await);
+    assert_eq!(v["claimed"], true, "{v}");
+    assert_eq!(v["already"], false, "{v}");
+    let v = ok(call(&one, "claim_task", json!({ "id": "t-bugs" })).await);
+    assert_eq!(v["already"], true, "{v}");
+    let (failed, e) = call(&two, "claim_task", json!({ "id": "t-bugs" })).await;
+    assert!(failed, "{e}");
+    let e = &e["error"];
+    assert_eq!(e["code"], "claim_refused", "{e}");
+    assert_eq!(e["data"]["hold"]["by"], json!(["agent:claude"]), "{e}");
+    let instance = e["data"]["hold"]["instance"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(instance.starts_with("mcp-"), "{e}");
+    // The instance is not the session id: ending "its" session as another session's caller
+    // does not end session one, which still holds the task (R-3.13.8).
+    let _ = app
+        .send_with(
+            "DELETE",
+            "/mcp",
+            Some(&token),
+            None,
+            &[
+                ("Host", "127.0.0.1"),
+                ("Mcp-Session-Id", &instance["mcp-".len()..]),
+            ],
+        )
+        .await;
+    let v = ok(call(&one, "claim_task", json!({ "id": "t-bugs" })).await);
+    assert_eq!(v["already"], true, "{v}");
+    let (_, e) = call(&two, "claim_task", json!({ "id": "t-bugs" })).await;
+    assert_eq!(
+        e["error"]["data"]["hold"]["instance"],
+        json!(instance),
+        "{e}"
+    );
+    let note = ok(call(&one, "read_note", json!({ "path": "Tasks.md" })).await);
+    assert!(
+        note["content"]
+            .as_str()
+            .unwrap()
+            .contains("- [ ] Fix bug @status(In progress) @assign(agent:claude) @id(t-bugs)"),
+        "{note}"
+    );
+    let (failed, e) = call(&two, "release_task", json!({ "id": "t-bugs" })).await;
+    assert!(failed && e["error"]["code"] == "claim_refused", "{e}");
+    let v = ok(call(&one, "release_task", json!({ "id": "t-bugs" })).await);
+    assert_eq!(v["released"], true, "{v}");
+    let (failed, e) = call(&one, "claim_task", json!({ "id": "t-free" })).await;
+    assert!(
+        failed && e["error"]["data"]["reason"] == "not_assigned",
+        "{e}"
+    );
+    let _ = one.cancel().await;
+    let _ = two.cancel().await;
+}

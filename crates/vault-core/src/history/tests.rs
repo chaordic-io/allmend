@@ -42,6 +42,7 @@ fn rec(
         undoes: None,
         merged: 0,
         merge: None,
+        claim: None,
         extra: std::collections::BTreeMap::new(),
     }
 }
@@ -164,10 +165,11 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
         0u32..5,
         proptest::option::of(arb_note()),
         arb_extra(),
+        proptest::option::of(arb_claim()),
     )
         .prop_filter_map(
             "portable path",
-            |(n, secs, actor, path, before, after, from, merged, merge, extra)| {
+            |(n, secs, actor, path, before, after, from, merged, merge, extra, claim)| {
                 let path = VaultPath::new(&path).ok()?;
                 let time = Timestamp::from_second(secs).ok()?;
                 let before = before.map(|b| h(&b));
@@ -184,7 +186,35 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
                     undoes: (n % 3 == 0).then(|| ChangeId::new(time, n / 3)),
                     merged,
                     merge: merge.map(Box::new),
+                    claim: claim.map(Box::new),
                     extra,
+                })
+            },
+        )
+}
+
+/// A claim note (R-3.3.79): a claim or a release, with or without whom and the instance.
+fn arb_claim() -> impl Strategy<Value = super::ClaimNote> {
+    (
+        "t-[a-z0-9]{1,6}",
+        any::<bool>(),
+        proptest::option::of(prop_oneof![Just("agent:claude".to_owned()), "[a-z]{1,5}"]),
+        proptest::option::of("[a-z0-9-]{1,8}"),
+        any::<bool>(),
+    )
+        .prop_filter_map(
+            "valid task id",
+            |(task, release, by, instance, assigned)| {
+                Some(super::ClaimNote {
+                    task: crate::ids::TaskId::parse(&task).ok()?,
+                    action: if release {
+                        super::ClaimAction::Release
+                    } else {
+                        super::ClaimAction::Claim
+                    },
+                    by,
+                    instance,
+                    assigned,
                 })
             },
         )
@@ -821,6 +851,21 @@ fn arb_log() -> impl Strategy<Value = Vec<ChangeRecord>> {
                 state.insert(path, None);
                 continue;
             }
+            // A claim that changes nothing in the file (`write_claim` without statuses): a
+            // record with the same before and after, carrying only its claim note.
+            if decor == 5 && kind != 2 && current.is_some() {
+                let mut record = rec(
+                    n,
+                    time,
+                    Actor::Cli,
+                    path,
+                    current.as_deref(),
+                    current.as_deref(),
+                );
+                record.claim = Some(Box::new(claim_at(out.len())));
+                out.push(record);
+                continue;
+            }
             // Values from a small set, so some runs end where they started.
             let next = (kind != 2).then(|| format!("{}", j + usize::from(kind)));
             if next == current {
@@ -835,7 +880,7 @@ fn arb_log() -> impl Strategy<Value = Vec<ChangeRecord>> {
                 next.as_deref(),
             );
             // Some content changes are a sync merge's, with a note only they carry (its task
-            // is the record's place); some carry fields of a newer version.
+            // is the record's place); some carry fields of a newer version; some are a claim's.
             match decor {
                 0 => record.merge = Some(Box::new(note_at(out.len()))),
                 1 => {
@@ -843,6 +888,7 @@ fn arb_log() -> impl Strategy<Value = Vec<ChangeRecord>> {
                         .extra
                         .insert("x-newer".into(), serde_json::json!(out.len()));
                 }
+                2 => record.claim = Some(Box::new(claim_at(out.len()))),
                 _ => {}
             }
             out.push(record);
@@ -850,6 +896,21 @@ fn arb_log() -> impl Strategy<Value = Vec<ChangeRecord>> {
         }
         out
     })
+}
+
+/// A claim note no other record of an [`arb_log`] carries: its instance is `<at>`.
+fn claim_at(at: usize) -> super::ClaimNote {
+    super::ClaimNote {
+        task: crate::ids::TaskId::parse("t-task").unwrap(),
+        action: if at.is_multiple_of(2) {
+            super::ClaimAction::Claim
+        } else {
+            super::ClaimAction::Release
+        },
+        by: Some("agent:claude".into()),
+        instance: Some(at.to_string()),
+        assigned: at.is_multiple_of(3),
+    }
 }
 
 /// A merge note no other record of an [`arb_log`] carries: its task is `t-<at>`.
@@ -907,8 +968,8 @@ proptest! {
         prop_assert_eq!(compact_records(&kept, now, &retention), kept);
     }
 
-    /// R-3.3.12, R-3.4.6, R-3.4.24: compaction keeps a record with fields it does not know as it
-    /// is, never duplicates a merge note, carries only notes it was given, and keeps every note:
+    /// R-3.3.12, R-3.4.6, R-3.4.24: compaction keeps a record with fields it does not know, and a
+    /// claim's record, as it is, never duplicates a merge note, carries only notes it was given, and keeps every note:
     /// a run that ends where it started is dropped only when it carries none.
     #[test]
     fn r_3_3_12_compaction_keeps_unknown_fields_and_merge_notes(records in arb_log()) {
@@ -919,6 +980,12 @@ proptest! {
             rs.iter().filter(|r| !r.extra.is_empty()).cloned().collect()
         };
         prop_assert_eq!(unknown(&kept), unknown(&records));
+        // A claim's record is never merged: each is kept as it is (R-3.3.79).
+        let claims = |rs: &[ChangeRecord]| -> Vec<ChangeRecord> {
+            rs.iter().filter(|r| r.claim.is_some()).cloned().collect()
+        };
+        prop_assert_eq!(claims(&kept), claims(&records));
+        prop_assert!(chain_holds(&kept), "{:#?}", kept);
         let (tasks, dropped) = notes_of(&kept);
         let (all_tasks, all_dropped) = notes_of(&records);
         let mut once = tasks.clone();
@@ -1184,4 +1251,223 @@ fn r_3_3_12_compaction_runs_at_most_once_a_day_and_only_when_due() {
     // Nor does an unreadable one.
     fs.write_atomic(&marker, b"yesterday").unwrap();
     assert!(history.compact_if_due(later, &retention).unwrap().is_some());
+}
+
+#[test]
+fn r_3_3_79_claims_are_read_after_where_a_reader_stopped() {
+    // R-3.3.79: a list's rows learn which tasks have a claim note from the records added since
+    // they last looked; a log rewritten under them (its record before that point changed) is
+    // read from the start again.
+    let claim = |n: u64, task: &str| {
+        let mut r = rec(
+            n,
+            "2026-11-25T10:00:00Z",
+            agent("claude"),
+            "a.md",
+            Some("a"),
+            Some("b"),
+        );
+        r.claim = Some(Box::new(super::ClaimNote {
+            task: crate::ids::TaskId::parse(task).unwrap(),
+            action: super::ClaimAction::Claim,
+            by: Some("agent:claude".into()),
+            instance: None,
+            assigned: false,
+        }));
+        r
+    };
+    let plain = rec(
+        2,
+        "2026-11-25T10:01:00Z",
+        Actor::Cli,
+        "a.md",
+        Some("b"),
+        Some("c"),
+    );
+    let (_, history) = history_with(&[claim(1, "t-aaaa"), plain.clone()]);
+    history.refresh().unwrap();
+    let first = history.claims_after(0, None).unwrap();
+    assert_eq!(first.tasks.len(), 1);
+    assert_eq!(first.seen, 2);
+    assert_eq!(first.last.as_ref(), Some(&plain.id));
+    history.append(&claim(3, "t-bbbb")).unwrap();
+    history.refresh().unwrap();
+    let next = history
+        .claims_after(first.seen, first.last.as_ref())
+        .unwrap();
+    assert_eq!(
+        next.tasks,
+        vec![crate::ids::TaskId::parse("t-bbbb").unwrap()]
+    );
+    assert_eq!(next.seen, 3);
+    // Not where the reader stopped: start again.
+    assert_eq!(history.claims_after(2, Some(&claim(9, "t-cccc").id)), None);
+    assert_eq!(history.claims_after(7, first.last.as_ref()), None);
+}
+
+#[test]
+fn r_3_10_32_a_note_is_followed_forward_to_where_it_is_now() {
+    // R-3.3.79, R-3.10.32 (assumed 2026-11-29, not confirmed): the reverse of the lineage. The
+    // note a record wrote is carried along its later renames and moves; a delete ends it
+    // unless a later write at the path writes it again; a file moved onto the path after the
+    // delete is another note's; a record that itself removed the note leaves it at its path
+    // while nothing took that path since.
+    let t = |m: u32| format!("2026-11-25T10:{m:02}:00Z");
+    let renamed = |n, m, from: &str, to: &str| renamed(n, &t(m), from, to, "x");
+    let records = [
+        rec(1, &t(1), Actor::Cli, "a.md", None, Some("o")),
+        rec(2, &t(2), Actor::Cli, "a.md", Some("o"), Some("p")),
+        renamed(3, 3, "a.md", "b.md"),
+        rec(4, &t(4), Actor::Cli, "a.md", None, Some("other")),
+        renamed(5, 5, "b.md", "Work/b.md"),
+        rec(6, &t(6), Actor::Cli, "d.md", None, Some("d")),
+        rec(7, &t(7), Actor::Cli, "d.md", Some("d"), None),
+        rec(8, &t(8), Actor::Cli, "e.md", None, Some("e")),
+        rec(9, &t(9), Actor::Cli, "e.md", Some("e"), None),
+        rec(10, &t(10), Actor::Cli, "e.md", None, Some("again")),
+        rec(11, &t(11), Actor::Cli, "f.md", None, Some("f")),
+        rec(12, &t(12), Actor::Cli, "f.md", Some("f"), None),
+        renamed(13, 13, "g.md", "f.md"),
+        rec(14, &t(14), Actor::Cli, "h.md", Some("h"), None),
+        rec(15, &t(15), Actor::Cli, "i.md", Some("i"), None),
+        renamed(16, 16, "j.md", "i.md"),
+    ];
+    let (_, history) = history_with(&records);
+    let id = |n: usize| records[n - 1].id.clone();
+    let now = |path: &str, n| history.note_now(&p(path), &id(n)).unwrap();
+    assert_eq!(now("a.md", 2), NoteNow::At(p("Work/b.md")));
+    assert_eq!(now("b.md", 3), NoteNow::At(p("Work/b.md")));
+    assert_eq!(now("a.md", 4), NoteNow::At(p("a.md")));
+    assert_eq!(now("d.md", 6), NoteNow::Deleted);
+    assert_eq!(now("e.md", 8), NoteNow::At(p("e.md")));
+    assert_eq!(now("f.md", 11), NoteNow::Deleted);
+    assert_eq!(now("h.md", 14), NoteNow::At(p("h.md")));
+    assert_eq!(now("i.md", 15), NoteNow::Deleted);
+    let missing = ChangeId::new(ts(&t(30)), 99);
+    assert_eq!(
+        history.note_now(&p("a.md"), &missing).unwrap(),
+        NoteNow::At(p("a.md"))
+    );
+    // Each note found forward has the record in its lineage, as of now.
+    for (path, n) in [("a.md", 2), ("b.md", 3), ("a.md", 4), ("e.md", 8)] {
+        let NoteNow::At(at) = now(path, n) else {
+            unreachable!()
+        };
+        assert!(
+            history
+                .note_lineage(&at, None)
+                .unwrap()
+                .iter()
+                .any(|r| r.id == id(n)),
+            "{path} {n}"
+        );
+    }
+}
+
+/// A log a vault could write: each step (`kind`, a path, another path) creates a file at a
+/// free path, modifies or deletes an existing one, or renames one to a free path.
+fn valid_log(steps: &[(u8, u8, u8)]) -> Vec<ChangeRecord> {
+    let names = ["a.md", "b.md", "W/a.md"];
+    let mut exists = [false; 3];
+    let mut records = Vec::new();
+    for (n, &(kind, x, y)) in steps.iter().enumerate() {
+        let (x, y) = (usize::from(x) % 3, usize::from(y) % 3);
+        let time = format!("2026-11-25T10:{:02}:{:02}Z", n / 60, n % 60);
+        let n = n as u64 + 1;
+        let record = match (kind % 4, exists[x]) {
+            (0, false) => {
+                exists[x] = true;
+                rec(n, &time, Actor::Cli, names[x], None, Some("c"))
+            }
+            (1, true) => rec(n, &time, Actor::Cli, names[x], Some("c"), Some("m")),
+            (2, true) => {
+                exists[x] = false;
+                rec(n, &time, Actor::Cli, names[x], Some("c"), None)
+            }
+            (3, true) if !exists[y] => {
+                exists[x] = false;
+                exists[y] = true;
+                renamed(n, &time, names[x], names[y], "c")
+            }
+            _ => continue,
+        };
+        records.push(record);
+    }
+    records
+}
+
+proptest! {
+    #[test]
+    fn r_3_10_32_following_a_note_forward_is_the_reverse_of_its_lineage(steps in prop::collection::vec((0u8..4, 0u8..3, 0u8..3), 0..24)) {
+        // R-3.3.79, R-3.10.32: the note a record is followed to has that record in its
+        // lineage; a note found deleted has it in no lineage of a file that exists now.
+        let records = valid_log(&steps);
+        let (_, history) = history_with(&records);
+        let existing = history.known_paths();
+        for r in &records {
+            match history.note_now(&r.path, &r.id).unwrap() {
+                NoteNow::At(at) => {
+                    let lineage = history.note_lineage(&at, None).unwrap();
+                    prop_assert!(lineage.iter().any(|l| l.id == r.id), "{:?} at {at:?}", r.id);
+                }
+                NoteNow::Deleted => {
+                    for path in &existing {
+                        let lineage = history.note_lineage(path, None).unwrap();
+                        prop_assert!(!lineage.iter().any(|l| l.id == r.id), "{:?} in {path:?}", r.id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn r_3_3_79_a_note_s_lineage_follows_its_renames_and_stops_at_another_file() {
+    // R-3.3.79 (assumed 2026-11-29, not confirmed): the records of the note now at a path,
+    // across its renames and moves; a file moved away from a path it later had ends the look
+    // back, a file created at an old path after the note left it is another note's, and
+    // `before` reads the lineage as of an earlier record.
+    let t = |m: u32| format!("2026-11-25T10:{m:02}:00Z");
+    let renamed = |n, m, from: &str, to: &str| renamed(n, &t(m), from, to, "x");
+    let records = [
+        rec(1, &t(1), Actor::Cli, "a.md", None, Some("o")),
+        renamed(2, 2, "a.md", "old.md"),
+        rec(3, &t(3), Actor::Cli, "b.md", None, Some("x")),
+        rec(4, &t(4), Actor::Cli, "b.md", Some("x"), Some("y")),
+        renamed(5, 5, "b.md", "c.md"),
+        rec(6, &t(6), Actor::Cli, "b.md", None, Some("other")),
+        rec(7, &t(7), Actor::Cli, "c.md", Some("y"), Some("z")),
+        renamed(8, 8, "c.md", "Work/c.md"),
+        rec(9, &t(9), Actor::Cli, "elsewhere.md", None, Some("e")),
+    ];
+    let (_, history) = history_with(&records);
+    let ids = |l: Vec<ChangeRecord>| l.into_iter().map(|r| r.id).collect::<Vec<_>>();
+    let id = |n: usize| records[n - 1].id.clone();
+    assert_eq!(
+        ids(history.note_lineage(&p("Work/c.md"), None).unwrap()),
+        vec![id(3), id(4), id(5), id(7), id(8)]
+    );
+    assert_eq!(
+        ids(history.note_lineage(&p("b.md"), None).unwrap()),
+        vec![id(6)]
+    );
+    assert_eq!(
+        ids(history.note_lineage(&p("c.md"), None).unwrap()),
+        Vec::<ChangeId>::new()
+    );
+    assert_eq!(
+        ids(history.note_lineage(&p("c.md"), Some(&id(8))).unwrap()),
+        vec![id(3), id(4), id(5), id(7)]
+    );
+    assert_eq!(
+        ids(history.note_lineage(&p("old.md"), None).unwrap()),
+        vec![id(1), id(2)]
+    );
+    let missing = ChangeId::new(ts(&t(30)), 99);
+    assert_eq!(
+        ids(history
+            .note_lineage(&p("Work/c.md"), Some(&missing))
+            .unwrap()),
+        Vec::<ChangeId>::new()
+    );
 }

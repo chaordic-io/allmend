@@ -11,8 +11,8 @@ use super::{ApiError, Session};
 use crate::capture::{self, CaptureContext, DateOrder, Grammar};
 use crate::format::{Edit, find_replace_edits};
 use crate::history::{Actor, ChangeId};
-use crate::model::Span;
-use crate::ops::{self, FieldChange, Target, TriageMode};
+use crate::model::{DateValue, Span};
+use crate::ops::{self, FieldChange, Target, TaskRef, TriageMode};
 use crate::paths::VaultPath;
 use crate::vault::{ContentHash, UndoOutcome};
 
@@ -53,7 +53,8 @@ impl Session {
             .transpose()?;
         let at = self.locate(task)?;
         let zone = self.zone();
-        self.run(
+        self.run_on(
+            &at,
             &|s, g| ops::set_due_time(s, &at, time, &zone, g),
             actor,
             result,
@@ -93,12 +94,42 @@ impl Session {
         actor: &Actor,
         result: &mut ApplyResult,
     ) -> Result<Applied, ApiError> {
+        self.run_at(None, op, actor, result)
+    }
+
+    /// [`Session::run`] for an op on the task `at`, which is how `held_before` finds a task
+    /// that had no `@id` in the version the write replaced (R-3.10.30).
+    pub(super) fn run_on(
+        &mut self,
+        at: &TaskRef,
+        op: &OpFn<'_>,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<Applied, ApiError> {
+        self.run_at(Some(at), op, actor, result)
+    }
+
+    fn run_at(
+        &mut self,
+        at: Option<&TaskRef>,
+        op: &OpFn<'_>,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<Applied, ApiError> {
         let applied = self.run_op(actor, None, op)?;
         for r in &applied.written {
             result.record(r);
         }
-        if let Some(id) = &applied.outcome.task_id {
+        let id = applied.outcome.task_id.as_ref();
+        if let Some(id) = id {
             result.task = self.task_by_id(id);
+        }
+        if id.is_some() || at.is_some() {
+            // Who held the task in the version this write replaced (R-3.10.30).
+            result.held_before = applied.written.iter().find_map(|r| {
+                let index = at.filter(|a| a.path == r.path).map(|a| a.index);
+                self.hold_in_version(r, id, index)
+            });
         }
         Ok(applied)
     }
@@ -136,69 +167,28 @@ impl Session {
         if self.apply_note_op(op, actor, result)?
             || self.apply_file_op(op, actor, result)?
             || self.apply_field_op(op, &zone, actor, result)?
+            || self.apply_completion_op(op, &stamp, &zone, actor, result)?
+            || self.apply_claim_op(op, actor, result)?
+            || self.apply_task_op(op, &zone, actor, result)?
         {
             return Ok(());
         }
         match op {
-            Op::SetDue { task, due } => {
-                let at = self.locate(task)?;
-                self.run(&|s, g| ops::set_due(s, &at, *due, &zone, g), actor, result)?;
-            }
-            Op::SetDueTime { task, time } => {
-                self.set_due_time(task, time.as_deref(), actor, result)?;
-            }
-            Op::Complete { task } => {
-                let at = self.locate(task)?;
-                let applied = self.run(
-                    &|s, g| ops::complete(s, &at, &stamp, &zone, g),
-                    actor,
-                    result,
-                )?;
-                result.next = applied
-                    .outcome
-                    .created_id
-                    .and_then(|id| self.index.task_by_id(&id).map(|t| self.row(&t)));
-            }
-            Op::Cancel { task } => {
-                let at = self.locate(task)?;
-                self.run(&|s, g| ops::cancel(s, &at, &stamp, g), actor, result)?;
-            }
-            Op::Reopen { task } => {
-                let at = self.locate(task)?;
-                self.run(&|s, g| ops::reopen(s, &at, g), actor, result)?;
-            }
-            Op::SetStatus { task, status } => {
-                self.set_task_status(task, status.as_deref(), actor, result)?;
-            }
-            Op::SetProject { task, project } => {
-                let at = self.locate(task)?;
-                self.run(
-                    &|s, g| ops::triage(s, &at, project, TriageMode::Auto, g),
-                    actor,
-                    result,
-                )?;
-            }
-            Op::Move { task, before, note } => {
-                let at = self.locate(task)?;
-                let target = self.move_target(before.as_ref(), note)?;
-                self.run(&|s, g| ops::move_task(s, &at, &target, g), actor, result)?;
-            }
-            Op::PromoteToNote { task } => {
-                let at = self.locate(task)?;
-                let applied =
-                    self.run(&|s, g| ops::promote_to_note(s, &at, None, g), actor, result)?;
-                result.created = super::files::created_path(&applied);
-            }
-            Op::DeleteTask { task } => {
-                let at = self.locate(task)?;
-                self.run(&|s, _| ops::delete_task(s, &at), actor, result)?;
-                result.task = None;
-            }
-            Op::SetDescription { task, lines } => {
-                let at = self.locate(task)?;
-                self.run(&|s, _| ops::set_description(s, &at, lines), actor, result)?;
-            }
-            Op::CreateProject { .. }
+            Op::SetDue { .. }
+            | Op::SetDueTime { .. }
+            | Op::SetStatus { .. }
+            | Op::AddBlocker { .. }
+            | Op::RemoveBlocker { .. }
+            | Op::SetProject { .. }
+            | Op::Move { .. }
+            | Op::PromoteToNote { .. }
+            | Op::DeleteTask { .. }
+            | Op::SetDescription { .. }
+            | Op::Complete { .. }
+            | Op::CompleteSubtasks { .. }
+            | Op::Cancel { .. }
+            | Op::Reopen { .. }
+            | Op::CreateProject { .. }
             | Op::SetProjectStatus { .. }
             | Op::MarkProject { .. }
             | Op::UnmarkProject { .. }
@@ -212,6 +202,9 @@ impl Session {
             | Op::RenameFolderAs { .. }
             | Op::DeleteNote { .. }
             | Op::DeleteFolder { .. }
+            | Op::RenameFile { .. }
+            | Op::MoveFile { .. }
+            | Op::DeleteFile { .. }
             | Op::CreateTask { .. }
             | Op::AppendToNote { .. }
             | Op::EditNote { .. }
@@ -219,9 +212,190 @@ impl Session {
             | Op::SetTitle { .. }
             | Op::SetPriority { .. }
             | Op::UpdateTask { .. }
+            | Op::ClaimTask { .. }
+            | Op::ReleaseClaim { .. }
             | Op::SetRepeat { .. } => {}
         }
         Ok(())
+    }
+
+    /// The other ops on one existing task; `false` for the others.
+    fn apply_task_op(
+        &mut self,
+        op: &Op,
+        zone: &jiff::tz::TimeZone,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<bool, ApiError> {
+        match op {
+            Op::SetDue { task, due } => {
+                let at = self.locate(task)?;
+                self.run_on(
+                    &at,
+                    &|s, g| ops::set_due(s, &at, *due, zone, g),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::SetDueTime { task, time } => {
+                self.set_due_time(task, time.as_deref(), actor, result)?;
+            }
+            Op::SetStatus { task, status } => {
+                self.set_task_status(task, status.as_deref(), actor, result)?;
+            }
+            Op::AddBlocker { task, blocker } => {
+                let at = self.locate(task)?;
+                let by = self.locate(blocker)?;
+                self.run_on(&at, &|s, g| ops::add_blocker(s, &at, &by, g), actor, result)?;
+            }
+            Op::RemoveBlocker { task, id } => {
+                let at = self.locate(task)?;
+                self.run_on(
+                    &at,
+                    &|s, g| ops::remove_blocker(s, &at, id, g),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::SetProject { task, project } => {
+                let at = self.locate(task)?;
+                self.run_on(
+                    &at,
+                    &|s, g| ops::triage(s, &at, project, TriageMode::Auto, g),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::Move { task, before, note } => {
+                let at = self.locate(task)?;
+                let target = self.move_target(before.as_ref(), note)?;
+                self.run_on(
+                    &at,
+                    &|s, g| ops::move_task(s, &at, &target, g),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::PromoteToNote { task } => {
+                let at = self.locate(task)?;
+                let applied = self.run_on(
+                    &at,
+                    &|s, g| ops::promote_to_note(s, &at, None, g),
+                    actor,
+                    result,
+                )?;
+                result.created = super::files::created_path(&applied);
+            }
+            Op::DeleteTask { task } => {
+                let at = self.locate(task)?;
+                self.run_on(&at, &|s, _| ops::delete_task(s, &at), actor, result)?;
+                result.task = None;
+            }
+            Op::SetDescription { task, lines } => {
+                let at = self.locate(task)?;
+                self.run_on(
+                    &at,
+                    &|s, _| ops::set_description(s, &at, lines),
+                    actor,
+                    result,
+                )?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// "Take this" and "Release claim" (R-3.10.30), as the person using the app: no mode applies
+    /// and, without a handle on the device, no one is added to `@assign`; `false` for the other
+    /// ops. A refusal is `conflict` with the refusal `claimRefused`, which the app words.
+    fn apply_claim_op(
+        &mut self,
+        op: &Op,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<bool, ApiError> {
+        let claimant = self.claimant(actor, None, None);
+        let refused = |reason: crate::ops::ClaimRefusal| {
+            ApiError::conflict(reason.to_string()).with_refusal(super::Refusal::ClaimRefused {
+                reason: Box::new(reason),
+            })
+        };
+        match op {
+            Op::ClaimTask { task, force } => {
+                let at = self.locate(task)?;
+                match self.claim(&at, &claimant, *force, actor)? {
+                    super::ClaimResult::Claimed { id, change } => {
+                        result.record(&change);
+                        result.task = self.task_by_id(&id);
+                    }
+                    super::ClaimResult::Already { id, .. } => {
+                        result.task = id.and_then(|id| self.task_by_id(&id));
+                    }
+                    super::ClaimResult::Refused(reason) => return Err(refused(reason)),
+                }
+            }
+            Op::ReleaseClaim { task } => {
+                let at = self.locate(task)?;
+                match self.release(&at, &claimant, actor)? {
+                    super::ReleaseResult::Released { change, .. } => {
+                        result.record(&change);
+                        result.task = change.claim.as_ref().and_then(|c| self.task_by_id(&c.task));
+                    }
+                    super::ReleaseResult::NotHeld => {}
+                    super::ReleaseResult::Refused(reason) => return Err(refused(reason)),
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Completing, cancelling and reopening tasks, stamped `stamp` in `zone`; `false` for the
+    /// other ops.
+    fn apply_completion_op(
+        &mut self,
+        op: &Op,
+        stamp: &DateValue,
+        zone: &jiff::tz::TimeZone,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<bool, ApiError> {
+        match op {
+            Op::Complete { task, outcome } => {
+                let at = self.locate(task)?;
+                let outcome = outcome.as_deref();
+                let applied = self.run_on(
+                    &at,
+                    &|s, g| ops::complete(s, &at, stamp, zone, outcome, g),
+                    actor,
+                    result,
+                )?;
+                result.next = applied
+                    .outcome
+                    .created_id
+                    .and_then(|id| self.index.task_by_id(&id).map(|t| self.row(&t)));
+            }
+            Op::CompleteSubtasks { task } => {
+                // "Complete all subtasks" (R-3.10.28): every open subtask in one change.
+                let at = self.locate(task)?;
+                self.run_on(
+                    &at,
+                    &|s, g| ops::complete_subtasks(s, &at, stamp, zone, g),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::Cancel { task } => {
+                let at = self.locate(task)?;
+                self.run_on(&at, &|s, g| ops::cancel(s, &at, stamp, g), actor, result)?;
+            }
+            Op::Reopen { task } => {
+                let at = self.locate(task)?;
+                self.run_on(&at, &|s, g| ops::reopen(s, &at, g), actor, result)?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     /// The ops that address notes rather than existing tasks; `false` for the others.
@@ -410,7 +584,8 @@ impl Session {
         let changes = self.checked_fields(changes)?;
         let at = self.locate(task)?;
         // Times given without a zone are the viewer's local ones, stored in UTC (R-3.1.62).
-        self.run(
+        self.run_on(
+            &at,
             &|set, g| {
                 let (_, t) = set.task(&at)?;
                 let changes = ops::stored_changes(&changes, Some(t), zone);
@@ -436,7 +611,8 @@ impl Session {
     ) -> Result<(), ApiError> {
         let at = self.locate(task)?;
         let status = status.map(|name| self.defined_status(name)).transpose()?;
-        self.run(
+        self.run_on(
+            &at,
             &|s, g| ops::set_task_status(s, &at, status.as_deref(), g),
             actor,
             result,

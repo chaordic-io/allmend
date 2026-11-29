@@ -27,7 +27,9 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     suggest: () => record("suggest", [{ label: "x" }]),
     search: () => record("search", { hits: [], total: 0, words: [], filter: null }),
     addAttachment: (note, name, bytes) => record("addAttachment", { path: `attachments/${name}`, link: `![[attachments/${name}]]`, note, size: bytes.length }),
+    addFile: (folder, name, bytes) => record("addFile", { path: `${folder}/${name}`, link: `![[${folder}/${name}]]`, size: bytes.length }),
     readFile: (path) => record("readFile", new TextEncoder().encode(path)),
+    fileInfo: (path) => record("fileInfo", { path, size: 3, linkedFrom: [] }),
     listAttachments: (note) => record("listAttachments", [{ path: "attachments/a.png", size: 3, linkedFrom: note === null ? [] : [note] }]),
     history: () => record("history", [{ at: "2026-11-25T10:00:00Z" }, { at: "2026-11-25T12:00:00Z" }]),
     capturePreview: (...args) => {
@@ -36,6 +38,8 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     },
     applyOps: () => record("applyOps", { files: [] }),
     undo: () => record("undo", { files: [] }),
+    // The change id goes into the call's name, so a test sees what the module was handed.
+    restore: (change) => record(`restore ${change}`, { files: [] }),
     capture: () => {
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- vault-wasm throws the core's ApiError as a plain {code, message} value
       throw { code: "invalid", message: "empty" };

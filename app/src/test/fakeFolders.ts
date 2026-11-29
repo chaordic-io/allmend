@@ -2,7 +2,8 @@
 // project ops do to it, as session::api describes them. It moves paths around; it never parses
 // markdown (E12). A name is used as given (the real core makes it portable).
 import { CoreError } from "../core/errors";
-import type { FolderEntry, NotePath, NoteSummary, Op, ProjectSummary, VaultId } from "../core/types";
+import type { FileKind, FileSummary, FolderEntry, NotePath, NoteSummary, Op, ProjectSummary, VaultId } from "../core/types";
+import { parentOf } from "../shell/notes/tree";
 
 export interface FolderState {
   /** What `listFolders` lists. */
@@ -12,9 +13,12 @@ export interface FolderState {
   hiddenFolders: string[];
   /** What `listViews` lists; `create_view` adds to it (R-3.10.23). */
   views: NoteSummary[];
+  /** Vault files that are not notes, by path: each folder's `files` (R-3.10.14) and the file ops' subject. */
+  files: Record<string, Uint8Array>;
+  /** Which notes link to each file, by its path; a file op carries the entry along. */
+  linkedFrom: Record<string, NotePath[]>;
 }
 
-const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 /** A folder's name; the root is named after its vault (R-3.10.14), here the vault's id. */
 const folderName = (vault: VaultId, path: string) => (path === "" ? vault : nameOf(path));
@@ -33,21 +37,85 @@ export function folder(vault: VaultId, path: string, notes: readonly (string | r
       const [file, title] = typeof n === "string" ? [n, n] : n;
       return { vault, path: join(path, `${file}.md`) as NotePath, title };
     }),
+    files: [],
   };
 }
 
+const IMAGES = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico", "heic", "heif"];
+
+/** A file's kind by extension, as session `file_kind` gives it (R-3.10.14). */
+function kindOf(path: string): FileKind {
+  const name = nameOf(path);
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  return ext === "pdf" ? "pdf" : IMAGES.includes(ext) ? "image" : "other";
+}
+
+/** The folders as the core lists them: each with its files (`state.files`), and every folder
+ * holding a file in the tree, hidden ones (a segment starting with `.`) left out (R-3.10.14). */
 export function listFolders(state: FolderState, vault: VaultId, root: string | undefined): FolderEntry[] {
-  return state.folders
-    .filter((f) => f.vault === vault)
-    .filter((f) => (root === undefined ? !state.hiddenFolders.some((h) => under(f.path, h)) : under(f.path, root)))
+  const shown = (path: string) => (root === undefined ? !state.hiddenFolders.some((h) => under(path, h)) : under(path, root));
+  const byFolder = new Map<string, FolderEntry>();
+  for (const f of state.folders) if (f.vault === vault) byFolder.set(f.path, { ...f, files: [] });
+  const ensure = (path: string): FolderEntry => {
+    const found = byFolder.get(path);
+    if (found !== undefined) return found;
+    const made: FolderEntry = { vault, path, name: folderName(vault, path), folders: [], notes: [], files: [] };
+    byFolder.set(path, made);
+    if (path !== "") {
+      const parent = ensure(parentOf(path));
+      byFolder.set(parent.path, { ...parent, folders: [...parent.folders, path].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())) });
+    }
+    return made;
+  };
+  for (const [path, bytes] of Object.entries(state.files)) {
+    if (path.split("/").some((s) => s.startsWith("."))) continue;
+    const at = ensure(parentOf(path));
+    const file: FileSummary = { path: path as NotePath, name: nameOf(path), kind: kindOf(path), size: bytes.length };
+    byFolder.set(at.path, { ...at, files: [...at.files, file].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())) });
+  }
+  return [...byFolder.values()]
+    .filter((f) => shown(f.path))
     .map((f) => (root === undefined ? { ...f, folders: f.folders.filter((c) => !state.hiddenFolders.includes(c)) } : f))
     .sort(byPath);
+}
+
+/** `record` without the entry for `key`. */
+const without = <T>(record: Record<string, T>, key: string): Record<string, T> => Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
+
+/** Whether `path` is taken by a note or a file, letter case ignored. */
+function taken(state: FolderState, vault: VaultId, path: string): boolean {
+  const key = path.toLowerCase();
+  return Object.keys(state.files).some((p) => p.toLowerCase() === key) || state.folders.some((f) => f.vault === vault && f.notes.some((n) => n.path.toLowerCase() === key));
+}
+
+/** Moves the file `from` to `to`, as session `rename_file`/`move_file` do (R-3.10.25): a taken
+ * target is `conflict`; the links the core would rewrite follow it (`linkedFrom`). */
+function moveFile(state: FolderState, vault: VaultId, from: string, to: string): void {
+  const bytes = state.files[from];
+  if (bytes === undefined) throw new CoreError("notFound", `no file ${from}`);
+  if (to.toLowerCase().endsWith(".md")) throw new CoreError("invalid", "a file never becomes a note", "name");
+  if (to !== from && to.toLowerCase() !== from.toLowerCase() && taken(state, vault, to)) throw new CoreError("conflict", `${to} already exists`);
+  state.files = { ...without(state.files, from), [to]: bytes };
+  const links = state.linkedFrom[from];
+  if (links !== undefined) state.linkedFrom = { ...without(state.linkedFrom, from), [to]: links };
+}
+
+/** Adds a file to a folder as session `add_file` does (R-3.10.26): a taken name is `conflict`. */
+export function addFile(state: FolderState, vault: VaultId, folder: string, name: string, bytes: Uint8Array): NotePath {
+  if (name.toLowerCase().endsWith(".md")) throw new CoreError("invalid", "notes are made as notes", "file_name");
+  // As session/file_ops.rs: a hidden name is refused with the same field.
+  if (name.startsWith(".")) throw new CoreError("invalid", "starts with a dot, which would hide the file", "file_name");
+  const path = join(folder, name);
+  if (taken(state, vault, path)) throw new CoreError("conflict", `${path} already exists`);
+  state.files = { ...state.files, [path]: bytes.slice() };
+  return path as NotePath;
 }
 
 function entry(state: FolderState, vault: VaultId, path: string): FolderEntry {
   const found = state.folders.find((f) => f.vault === vault && f.path === path);
   if (found !== undefined) return found;
-  const made: FolderEntry = { vault, path, name: folderName(vault, path), folders: [], notes: [] };
+  const made: FolderEntry = { vault, path, name: folderName(vault, path), folders: [], notes: [], files: [] };
   state.folders.push(made);
   if (path !== "") {
     const parent = entry(state, vault, parentOf(path));
@@ -164,6 +232,17 @@ export function applyFolderOp(state: FolderState, vault: VaultId, op: Op, change
       const files = gone.flatMap((f) => f.notes.map((n) => moved(n.path, op.from, to) as NotePath));
       return { created: op.kind === "rename_folder" ? null : (to as NotePath), changes: files.map(() => change()), files };
     }
+  if (op.kind === "rename_file" || op.kind === "move_file") {
+    const to = op.kind === "rename_file" ? join(parentOf(op.path), op.name) : join(op.folder, nameOf(op.path));
+    if (to === op.path) return { created: to as NotePath, changes: [], files: [] };
+    moveFile(state, vault, op.path, to);
+    return { created: to as NotePath, changes: [change()], files: [to as NotePath] };
+  }
+  if (op.kind === "delete_file") {
+    if (state.files[op.path] === undefined) throw new CoreError("notFound", `no file ${op.path}`);
+    state.files = without(state.files, op.path);
+    return { created: null, changes: [change()], files: [op.path] };
+  }
   if (op.kind === "delete_note") {
     removeNote(state, vault, op.path);
     return { created: null, changes: [change()], files: [op.path] };

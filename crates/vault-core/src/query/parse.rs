@@ -431,6 +431,7 @@ fn term(src: &str, segments: &[Segment], span: Range<usize>) -> Result<Term, Par
     let plain = |s: &str| !value.literal && value.text == s;
     let verr = |kind| ParseError::new(kind, value.span.clone());
     Ok(match key {
+        "is" if value.text == "blocked" => Term::Blocked,
         "is" => Term::Status(
             STATUS_NAMES
                 .iter()

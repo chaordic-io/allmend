@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::api::{ApplyResult, FolderEntry, NoteSummary, Op};
+use super::api::{ApplyResult, FileKind, FileSummary, FolderEntry, NoteSummary, Op};
 use super::{ApiError, Session};
 use crate::history::Actor;
 use crate::ops::{self, FileChange, UNTITLED, free_path, portable_stem};
@@ -29,8 +29,37 @@ pub(crate) fn folder_arg(folder: &str) -> Result<Option<VaultPath>, ApiError> {
     Ok(Some(path))
 }
 
+/// What [`Session::list_folders`] gathers for one folder.
+#[derive(Default)]
+struct Listed {
+    folders: BTreeSet<String>,
+    notes: Vec<NoteSummary>,
+    files: Vec<FileSummary>,
+}
+
+/// The image extensions R-3.6.36 shows inline, lower case.
+const IMAGE_EXTENSIONS: [&str; 11] = [
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico", "heic", "heif",
+];
+
+/// A file's kind by its extension, ASCII case ignored (R-3.10.14).
+pub(crate) fn file_kind(path: &VaultPath) -> FileKind {
+    let name = path.file_name();
+    let ext = match name.rfind('.') {
+        Some(i) if i > 0 => name[i + 1..].to_ascii_lowercase(),
+        _ => return FileKind::Other,
+    };
+    if ext == "pdf" {
+        FileKind::Pdf
+    } else if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+        FileKind::Image
+    } else {
+        FileKind::Other
+    }
+}
+
 /// `name` in `folder`.
-fn in_folder(folder: Option<&VaultPath>, name: &str) -> Result<VaultPath, ApiError> {
+pub(super) fn in_folder(folder: Option<&VaultPath>, name: &str) -> Result<VaultPath, ApiError> {
     match folder {
         Some(f) => f.join(name),
         None => VaultPath::new(name),
@@ -68,7 +97,7 @@ pub(crate) fn note_stem(title: &str) -> String {
 }
 
 impl Session {
-    /// The notes tree's ops (R-3.10.15 to R-3.10.17), and its projects (R-3.3.58, R-3.10.22);
+    /// The notes tree's ops (R-3.10.15 to R-3.10.17, R-3.10.25), and its projects (R-3.3.58, R-3.10.22);
     /// `false` for the others.
     pub(super) fn apply_file_op(
         &mut self,
@@ -89,6 +118,9 @@ impl Session {
             }
             Op::DeleteNote { path } => self.delete_note(path, actor, result)?,
             Op::DeleteFolder { path } => self.delete_folder(path, actor, result)?,
+            Op::RenameFile { path, name } => self.rename_other_file(path, name, actor, result)?,
+            Op::MoveFile { path, folder } => self.move_other_file(path, folder, actor, result)?,
+            Op::DeleteFile { path } => self.delete_other_file(path, actor, result)?,
             Op::CreateProject { name, folder } => {
                 self.create_project_named(name, folder, actor, result)?;
             }
@@ -104,18 +136,20 @@ impl Session {
         Ok(true)
     }
 
-    /// The notes tree (R-3.10.14): every folder holding a note at any depth and every empty
-    /// folder (one holding no file at any depth, R-3.10.15), parents before children in path
-    /// order, the root (`""`) first, each with its direct subfolders (alphabetical) and its
-    /// direct notes (by file name, as the tree shows them, R-3.6.41). Without `root`, the views folder and the attachments folder are
-    /// left out (they have their own places); project folders are shown like any folder, with
-    /// their notes (product owner, 2026-11-27: "Project folders should be first class notes
-    /// in our new notes navigation tab."). With `root`, only that folder and what is under it.
-    /// Hidden folders (`.mimirbase/`, any segment starting with `.`) are never listed.
+    /// The notes tree (R-3.10.14): every folder holding a note or another file at any depth and
+    /// every empty folder (one holding no file at any depth, R-3.10.15), parents before children
+    /// in path order, the root (`""`) first, each with its direct subfolders (alphabetical), its
+    /// direct notes (by file name, as the tree shows them, R-3.6.41) and its direct files that are
+    /// not notes (by file name, with kind and size, R-3.1.68). Without `root`, the views folder
+    /// and the attachments folder are left out (they have their own places); project folders are
+    /// shown like any folder, with their notes (product owner, 2026-11-27: "Project folders
+    /// should be first class notes in our new notes navigation tab."). With `root`, only that
+    /// folder and what is under it. Hidden folders and files (`.mimirbase/`, any segment
+    /// starting with `.`) are never listed.
     ///
     /// # Errors
     /// `invalid` for a root that is not a folder path; `io` when the storage cannot list its
-    /// folders.
+    /// folders or give a file's size.
     pub fn list_folders(&self, root: Option<&str>) -> Result<Vec<FolderEntry>, ApiError> {
         let root = match root {
             Some(r) => folder_arg(r)?,
@@ -138,18 +172,17 @@ impl Session {
                 && !p.segments().any(|s| s.starts_with('.'))
         };
         let key = |f: Option<&VaultPath>| f.map_or_else(String::new, |f| f.as_str().to_owned());
-        let mut folders: BTreeMap<String, (BTreeSet<String>, Vec<NoteSummary>)> = BTreeMap::new();
-        folders.insert(key(root.as_ref()), Default::default());
+        let mut folders: BTreeMap<String, Listed> = BTreeMap::new();
+        folders.insert(key(root.as_ref()), Listed::default());
         // Every folder from `child` up to the root (or `root`) is in the tree, in its parent.
-        let add_folders = |folders: &mut BTreeMap<_, (BTreeSet<String>, _)>,
-                           mut child: Option<VaultPath>| {
+        let add_folders = |folders: &mut BTreeMap<String, Listed>, mut child: Option<VaultPath>| {
             while let Some(c) = child {
                 if root.as_ref() == Some(&c) {
                     break;
                 }
                 let up = c.parent();
                 let entry = folders.entry(key(up.as_ref())).or_default();
-                entry.0.insert(c.as_str().to_owned());
+                entry.folders.insert(c.as_str().to_owned());
                 folders.entry(c.as_str().to_owned()).or_default();
                 child = up;
             }
@@ -162,11 +195,32 @@ impl Session {
             folders
                 .entry(key(parent.as_ref()))
                 .or_default()
-                .1
+                .notes
                 .push(NoteSummary {
                     vault: self.id.clone(),
                     path: n.path.clone(),
                     title: n.title.clone(),
+                });
+            add_folders(&mut folders, parent);
+        }
+        for path in self.files.paths() {
+            if !shown(path) {
+                continue;
+            }
+            // Gone since it was listed: left out, as `list_attachments` leaves it out.
+            let Some(size) = self.vault.fs().len(path)? else {
+                continue;
+            };
+            let parent = path.parent();
+            folders
+                .entry(key(parent.as_ref()))
+                .or_default()
+                .files
+                .push(FileSummary {
+                    path: path.clone(),
+                    name: path.file_name().to_owned(),
+                    kind: file_kind(path),
+                    size,
                 });
             add_folders(&mut folders, parent);
         }
@@ -175,33 +229,47 @@ impl Session {
                 add_folders(&mut folders, Some(empty));
             }
         }
-        let fold = crate::model::fold::fold;
         Ok(folders
             .into_iter()
-            .map(|(path, (subs, mut notes))| {
-                // By file name without `.md`, as the tree shows them (R-3.6.41), so a name
-                // comes before its longer variants ("Plan" before "Plan 2").
-                notes.sort_by(|a, b| {
-                    fold(a.path.file_stem())
-                        .cmp(&fold(b.path.file_stem()))
-                        .then_with(|| a.path.cmp(&b.path))
-                });
-                let mut subs: Vec<String> = subs.into_iter().collect();
-                subs.sort_by(|a, b| fold(a).cmp(&fold(b)).then_with(|| a.cmp(b)));
-                let name = match path.rsplit_once('/') {
-                    Some((_, last)) => last.to_owned(),
-                    None if path.is_empty() => self.vault.config().name.clone(),
-                    None => path.clone(),
-                };
-                FolderEntry {
-                    vault: self.id.clone(),
-                    path,
-                    name,
-                    folders: subs,
-                    notes,
-                }
-            })
+            .map(|(path, listed)| self.folder_entry(path, listed))
             .collect())
+    }
+
+    /// One folder of [`Session::list_folders`], its contents sorted as the tree shows them.
+    fn folder_entry(&self, path: String, listed: Listed) -> FolderEntry {
+        let fold = crate::model::fold::fold;
+        let Listed {
+            folders: subs,
+            mut notes,
+            mut files,
+        } = listed;
+        // By file name without `.md`, as the tree shows them (R-3.6.41), so a name comes before
+        // its longer variants ("Plan" before "Plan 2").
+        notes.sort_by(|a, b| {
+            fold(a.path.file_stem())
+                .cmp(&fold(b.path.file_stem()))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        files.sort_by(|a, b| {
+            fold(&a.name)
+                .cmp(&fold(&b.name))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        let mut subs: Vec<String> = subs.into_iter().collect();
+        subs.sort_by(|a, b| fold(a).cmp(&fold(b)).then_with(|| a.cmp(b)));
+        let name = match path.rsplit_once('/') {
+            Some((_, last)) => last.to_owned(),
+            None if path.is_empty() => self.vault.config().name.clone(),
+            None => path.clone(),
+        };
+        FolderEntry {
+            vault: self.id.clone(),
+            path,
+            name,
+            folders: subs,
+            notes,
+            files,
+        }
     }
 
     /// Creates a note titled `name` in `folder` as `actor` (R-3.10.15): `<folder>/<stem>.md`
@@ -429,7 +497,7 @@ impl Session {
                     result,
                 )
             })
-            .and_then(|_| self.rename_file(from, to, actor, result));
+            .and_then(|_| self.rename_path(from, to, actor, result));
         self.undo_on_error(done, start, actor, result)
     }
 
@@ -473,7 +541,7 @@ impl Session {
 
     /// On an error, undoes the changes recorded in `result` from `start` on, newest first, so a
     /// rename or move that fails part-way leaves the vault as it was; then returns the error.
-    fn undo_on_error(
+    pub(super) fn undo_on_error(
         &mut self,
         done: Result<(), ApiError>,
         start: usize,
@@ -505,7 +573,7 @@ impl Session {
     }
 
     /// A file's current hash, which a whole-file write through history is checked against.
-    fn file_hash(&self, path: &VaultPath) -> Result<ContentHash, ApiError> {
+    pub(super) fn file_hash(&self, path: &VaultPath) -> Result<ContentHash, ApiError> {
         self.vault
             .fs()
             .hash(path)?
@@ -534,7 +602,7 @@ impl Session {
     }
 
     /// Moves the file `from` to `to` through history.
-    fn rename_file(
+    pub(super) fn rename_path(
         &mut self,
         from: &VaultPath,
         to: &VaultPath,
@@ -719,7 +787,7 @@ impl Session {
         result: &mut ApplyResult,
     ) -> Result<(), ApiError> {
         for (file, new) in moves {
-            self.rename_file(file, new, actor, result)?;
+            self.rename_path(file, new, actor, result)?;
         }
         if empties.is_empty() {
             return Ok(());
@@ -826,7 +894,7 @@ impl Session {
     }
 
     /// Deletes a file through history as `actor`, so undo restores it (R-3.10.17).
-    fn delete_file(
+    pub(super) fn delete_path(
         &mut self,
         path: &VaultPath,
         actor: &Actor,
@@ -851,7 +919,7 @@ impl Session {
         if !self.notes.contains_key(path) {
             return Err(ApiError::not_found(format!("no note `{path}`")));
         }
-        self.delete_file(path, actor, result)
+        self.delete_path(path, actor, result)
     }
 
     /// Deletes a folder with every file in it through history, one change per file
@@ -876,7 +944,7 @@ impl Session {
             return Err(ApiError::not_found(format!("no folder `{folder}`")));
         }
         for file in &files {
-            self.delete_file(file, actor, result)?;
+            self.delete_path(file, actor, result)?;
         }
         self.remove_emptied(&empties, &folder, false)?;
         // Deleting a folder never takes the folder that held it away (R-3.10.17): the storage

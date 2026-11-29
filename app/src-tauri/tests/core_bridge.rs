@@ -165,12 +165,46 @@ impl Fixture {
         file_name: &str,
         bytes: Vec<u8>,
     ) -> Result<Value, Value> {
-        let mut headers = HeaderMap::new();
-        for (name, value) in [
-            ("x-vault", vault),
-            ("x-note", note),
-            ("x-file-name", file_name),
-        ] {
+        self.call_bytes(
+            "core_add_attachment",
+            &[
+                ("x-vault", vault),
+                ("x-note", note),
+                ("x-file-name", file_name),
+            ],
+            bytes,
+        )
+    }
+
+    /// `core_add_file` as `app/src/core/tauri.ts` calls it (R-3.10.27).
+    fn add_file(
+        &self,
+        vault: &str,
+        folder: &str,
+        file_name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Value, Value> {
+        self.call_bytes(
+            "core_add_file",
+            &[
+                ("x-vault", vault),
+                ("x-folder", folder),
+                ("x-file-name", file_name),
+            ],
+            bytes,
+        )
+    }
+
+    /// A command that takes the bytes as the raw body and `headers` percent-encoded as
+    /// `encodeURIComponent` encodes them.
+    fn call_bytes(
+        &self,
+        cmd: &str,
+        headers: &[(&'static str, &str)],
+        bytes: Vec<u8>,
+    ) -> Result<Value, Value> {
+        let mut map = HeaderMap::new();
+        for (name, value) in headers {
             let encoded: String = value
                 .bytes()
                 .map(|b| {
@@ -181,9 +215,9 @@ impl Fixture {
                     }
                 })
                 .collect();
-            headers.insert(name, encoded.parse().map_err(|_| json!("header"))?);
+            map.insert(*name, encoded.parse().map_err(|_| json!("header"))?);
         }
-        self.call_raw("core_add_attachment", InvokeBody::Raw(bytes), headers)
+        self.call_raw(cmd, InvokeBody::Raw(bytes), map)
             .map(|body| body.deserialize::<Value>().unwrap_or(Value::Null))
     }
 
@@ -318,6 +352,62 @@ fn quick_open_lists_the_first_notes_only() -> TestResult {
     assert_eq!(
         first.as_array().map(Vec::as_slice),
         every.as_array().map(|n| &n[..2])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_table_comes_across_with_its_rows_cells_and_alignments() -> TestResult {
+    // R-3.1.69: the parse of unsaved text carries a table's block as the core makes it.
+    let f = Fixture::new()?;
+    let parsed = f.invoke(
+        "core_parse_note",
+        json!({ "path": "a.md", "text": "| a | b |\n|:-:|--:|\n| c | d |\n" }),
+    )?;
+    assert_eq!(parsed["blocks"][0]["kind"], "table");
+    assert_eq!(
+        parsed["blocks"][0]["table"]["alignments"],
+        json!(["center", "right"])
+    );
+    assert_eq!(
+        parsed["blocks"][0]["table"]["rows"][1]["cells"][1],
+        json!({ "start": 26, "end": 27 })
+    );
+    Ok(())
+}
+
+#[test]
+fn r_3_10_28_the_assigned_to_choice_and_the_task_tree_come_across() -> TestResult {
+    // R-3.10.28: `assign` narrows the list in the core; rows carry parent, depth and progress
+    // (R-3.2.32).
+    let f = Fixture::new()?;
+    f.open()?;
+    let all = json!({ "kind": "all" });
+    let every = json!({ "kind": "query", "text": "" });
+    let sams = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": all, "query": every, "assign": { "handle": "sam" } }),
+    )?;
+    let rows = sams["tasks"].as_array().cloned().unwrap_or_default();
+    assert!(!rows.is_empty(), "{sams}");
+    assert!(
+        rows.iter().all(|r| r["assignees"] == json!(["sam"])),
+        "{sams}"
+    );
+    assert!(
+        rows.iter().all(|r| r.get("depth").is_some()
+            && r.get("progress").is_some()
+            && r.get("parent").is_some()),
+        "{sams}"
+    );
+    let nobody = f.invoke(
+        "core_query_tasks",
+        json!({ "scope": all, "query": every, "assign": "none" }),
+    )?;
+    let rows = nobody["tasks"].as_array().cloned().unwrap_or_default();
+    assert!(
+        !rows.is_empty() && rows.iter().all(|r| r["assignees"] == json!([])),
+        "{nobody}"
     );
     Ok(())
 }
@@ -724,6 +814,85 @@ fn r_3_6_20_an_outside_edit_reaches_the_session_and_the_ui() -> TestResult {
     )?;
     assert!(titles(&tasks).contains(&"Added by an agent".to_owned()));
     vaults.close(&id)?;
+    Ok(())
+}
+
+#[test]
+fn r_3_10_32_an_outside_write_over_a_recent_edit_is_flagged_and_restored() -> TestResult {
+    // R-3.3.81, R-3.10.32: the app adds a line; another program writes the file from its copy
+    // before that; the watcher records it, the feed flags it, `core_restore` merges both.
+    let f = Fixture::new()?;
+    let (tx, rx) = mpsc::channel();
+    f.app.listen_any(vault_app::core::CORE_EVENT, move |event| {
+        let _ = tx.send(event.payload().to_owned());
+    });
+    let vaults = f.app.state::<Vaults>();
+    let id = vaults
+        .open(&f.root, Some(f.app.handle().clone()))?
+        .id
+        .clone();
+    let inbox = f.root.join("Inbox.md");
+    let before = std::fs::read_to_string(&inbox)?;
+    let note = f.invoke("core_read_note", json!({ "vault": id, "path": "Inbox.md" }))?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "write_note", "vault": id, "path": "Inbox.md", "expected": note["hash"], "text": format!("{before}- [ ] Mine\n") }] }),
+    )?;
+    std::fs::write(&inbox, format!("{before}- [ ] Theirs\n"))?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let flagged = loop {
+        let _ = rx.recv_timeout(Duration::from_millis(200));
+        // Opening a fresh folder can report other files as outside changes too: the Inbox's.
+        let history = f.invoke(
+            "core_history",
+            json!({ "scope": { "kind": "all" }, "filter": { "limit": 1, "path": "Inbox.md" } }),
+        )?;
+        if history[0]["actor"] == "external" {
+            break history[0].clone();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no outside change recorded"
+        );
+    };
+    assert_eq!(flagged["overwrote"]["changes"][0]["actor"], "app");
+    assert_eq!(flagged["overwrote"]["restored"], false);
+    f.invoke(
+        "core_restore",
+        json!({ "vault": id, "change": flagged["id"] }),
+    )?;
+    let text = std::fs::read_to_string(&inbox)?;
+    assert!(
+        text.contains("- [ ] Mine\n") && text.contains("- [ ] Theirs\n"),
+        "{text}"
+    );
+    vaults.close(&id)?;
+    Ok(())
+}
+
+#[test]
+fn r_3_10_31_complete_takes_an_outcome() -> TestResult {
+    // R-3.10.31, R-3.1.71: the op's `outcome` goes through the bridge as JavaScript sends it.
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let inbox = f.root.join("Inbox.md");
+    let note = f.invoke("core_read_note", json!({ "vault": id, "path": "Inbox.md" }))?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "write_note", "vault": id, "path": "Inbox.md", "expected": note["hash"], "text": "# Inbox\n- [ ] Which? @id(t-ask1)\n- [ ] Wait @blocked-by(t-ask1)\n" }] }),
+    )?;
+    let task = json!({ "vault": id, "path": "Inbox.md", "line": 2, "id": "t-ask1" });
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "complete", "task": task, "outcome": "Yes, see [[Inbox]]" }] }),
+    )?;
+    let text = std::fs::read_to_string(&inbox)?;
+    assert!(text.contains("\n  Outcome: Yes, see [[Inbox]]\n"), "{text}");
+    let waiting = f.invoke(
+        "core_get_task",
+        json!({ "task": { "vault": id, "path": "Inbox.md", "line": 4, "id": null } }),
+    )?;
+    assert_eq!(waiting["answers"][0]["outcome"], "Yes, see [[Inbox]]");
     Ok(())
 }
 
@@ -1616,6 +1785,77 @@ fn r_3_6_31_a_failing_vault_is_listed_beside_the_others_tasks() -> TestResult {
     Ok(())
 }
 
+// R-3.10.25 to R-3.10.27, R-3.10.14: a file added to a folder as raw bytes lands there and is
+// listed in the tree; renamed through the ops with its link rewritten; a taken name is refused.
+#[test]
+fn r_3_10_26_files_in_folders_cross_the_bridge() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(5_000).collect();
+    let added = f
+        .add_file(&id, "Work/Clients", "Offer é.pdf", bytes.clone())
+        .map_err(|e| e.to_string())?;
+    assert_eq!(added["path"], "Work/Clients/Offer é.pdf", "{added}");
+    assert_eq!(
+        std::fs::read(f.root.join("Work/Clients/Offer é.pdf"))?,
+        bytes
+    );
+    let tree = f.invoke("core_list_folders", json!({ "vault": id, "root": "Work" }))?;
+    let clients = tree
+        .as_array()
+        .and_then(|a| a.iter().find(|e| e["path"] == "Work/Clients"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    assert_eq!(
+        clients["files"],
+        json!([{ "path": "Work/Clients/Offer é.pdf", "name": "Offer é.pdf", "kind": "pdf", "size": 5_000 }]),
+        "{tree}"
+    );
+    let taken = f
+        .add_file(&id, "Work/Clients", "offer É.PDF", vec![1])
+        .err()
+        .unwrap_or(Value::Null);
+    assert_eq!(taken["code"], "conflict", "{taken}");
+    assert_eq!(
+        std::fs::read(f.root.join("Work/Clients/Offer é.pdf"))?,
+        bytes
+    );
+    // A link to it follows a rename.
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "write_note", "vault": id, "path": "Work/Plan.md",
+            "expected": null, "text": "# Plan\n\n![[Work/Clients/Offer é.pdf]]\n" }] }),
+    )?;
+    let renamed = f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "rename_file", "path": "Work/Clients/Offer é.pdf", "name": "Offer 2026.pdf" }] }),
+    )?;
+    assert_eq!(
+        renamed["created"], "Work/Clients/Offer 2026.pdf",
+        "{renamed}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("Work/Plan.md"))?,
+        "# Plan\n\n![[Work/Clients/Offer 2026.pdf]]\n"
+    );
+    let deleted = f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "delete_file", "path": "Work/Clients/Offer 2026.pdf" }] }),
+    )?;
+    assert_eq!(
+        deleted["changes"].as_array().map(Vec::len),
+        Some(1),
+        "{deleted}"
+    );
+    assert!(!f.root.join("Work/Clients/Offer 2026.pdf").exists());
+    // A JSON body is not the file.
+    assert_eq!(
+        f.error_code("core_add_file", json!({ "vault": id })),
+        Some(json!("invalid"))
+    );
+    Ok(())
+}
+
 // R-3.10.10 to R-3.10.13: an attachment added as raw bytes is written into the attachments
 // folder, read back byte for byte as an ArrayBuffer, listed with the note that links to it
 // once the UI inserted the link, and opened only through the checked path.
@@ -1662,6 +1902,23 @@ fn r_3_10_10_attachments_cross_the_bridge_as_raw_bytes() -> TestResult {
     );
     let all = f.invoke("core_list_attachments", json!({ "vault": id }))?;
     assert_eq!(all, listed);
+    // One file's page (R-3.6.63): its size and the notes linking to it, by title.
+    let info = f.invoke(
+        "core_file_info",
+        json!({ "vault": id, "path": "attachments/Scan é -1.pdf" }),
+    )?;
+    assert_eq!(
+        info,
+        json!({ "path": "attachments/Scan é -1.pdf", "size": 70_000,
+                "linkedFrom": [{ "vault": id, "path": "Inbox.md", "title": "Inbox" }] })
+    );
+    assert_eq!(
+        f.error_code(
+            "core_file_info",
+            json!({ "vault": id, "path": "attachments/none.pdf" })
+        ),
+        Some(json!("notFound"))
+    );
     let target = f.invoke(
         "core_resolve_link",
         json!({ "vault": id, "from": "Inbox.md", "link": { "kind": "embed", "syntax": "wiki", "target": "attachments/Scan é -1.pdf" } }),

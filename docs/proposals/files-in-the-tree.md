@@ -1,6 +1,6 @@
 ---
 title: Files in the notes tree — PDFs and images open like notes, every file listed, attachments folder-scoped
-status: accepted             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-11-28
 area: [ux, format]
 decisions: [2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t]
@@ -50,3 +50,9 @@ and attachments are folder-scoped inside it; 3 (a) PDFs and images open as a pag
 4 (b) after statuses + priority (product owner, 2026-11-28, quoted above).
 
 ## Built
+
+Built 2026-11-28 (step 3a): SPEC R-3.1.59 (folder-scoped attachments), R-3.1.68, R-3.10.14,
+R-3.10.25 to R-3.10.27, R-3.6.62 to R-3.6.64; decisions
+2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t and
+2026-11-28-file-ops-are-applyops-ops-add-file-carries-raw-bytes-and-the. The CLI and MCP have no
+file ops yet (docs/spec/03-agents-mcp-cli.md, a follow-up).

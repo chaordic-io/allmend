@@ -371,6 +371,35 @@ export function PdfCard({ vault, path, onOpen }: { readonly vault: VaultId; read
   );
 }
 
+/**
+ * Every page of a PDF, scrolled inside its own `.pdf-viewer` box, each drawn when it scrolls
+ * near the view and let go when it is far (R-3.6.37): what the viewer dialog and a PDF's page in
+ * the main area (R-3.6.63) show.
+ */
+export function PdfPages({ vault, path, className = "pdf-viewer" }: { readonly vault: VaultId; readonly path: NotePath; readonly className?: string }) {
+  const t = useT();
+  const { pdf, start } = usePdf(vault, path);
+  const [width, setWidth] = useState(0);
+  useEffect(start, [start]);
+  return (
+    <div
+      className={className}
+      ref={(element) => {
+        // jsdom and a hidden dialog report no width: the pages are drawn at a readable default.
+        if (element !== null && width === 0) setWidth(element.clientWidth > 0 ? element.clientWidth : 800);
+      }}
+    >
+      {pdf.status === "loading" && <p className="section__status">{t("list.loading")}</p>}
+      {pdf.status === "error" && <p className="section__status section__status--error">{t("attach.unreadable")}</p>}
+      {pdf.status === "ready" &&
+        width > 0 &&
+        Array.from({ length: pdf.value.pages }, (_, i) => (
+          <PdfPage key={i} doc={pdf.value} page={i + 1} width={width} offscreen="release" label={t("attach.page", { page: i + 1, count: pdf.value.pages })} />
+        ))}
+    </div>
+  );
+}
+
 /** The in-app PDF viewer: every page, scrolled; the system viewer on desktop, a download on the web. */
 export function PdfViewer({ vault, path, onClose }: { readonly vault: VaultId; readonly path: NotePath; readonly onClose: () => void }) {
   const t = useT();
@@ -378,29 +407,12 @@ export function PdfViewer({ vault, path, onClose }: { readonly vault: VaultId; r
   const openAttachment = useOpenAttachment(vault);
   const titleId = useId();
   const name = fileNameOf(path);
-  const { pdf, start } = usePdf(vault, path);
-  const [width, setWidth] = useState(0);
-  useEffect(start, [start]);
   return (
     <Dialog labelledBy={titleId} onClose={onClose} className="dialog--viewer">
       <h2 id={titleId} className="dialog__title">
         {name}
       </h2>
-      <div
-        className="pdf-viewer"
-        ref={(element) => {
-          // jsdom and a hidden dialog report no width: the pages are drawn at a readable default.
-          if (element !== null && width === 0) setWidth(element.clientWidth > 0 ? element.clientWidth : 800);
-        }}
-      >
-        {pdf.status === "loading" && <p className="section__status">{t("list.loading")}</p>}
-        {pdf.status === "error" && <p className="section__status section__status--error">{t("attach.unreadable")}</p>}
-        {pdf.status === "ready" &&
-          width > 0 &&
-          Array.from({ length: pdf.value.pages }, (_, i) => (
-            <PdfPage key={i} doc={pdf.value} page={i + 1} width={width} offscreen="release" label={t("attach.page", { page: i + 1, count: pdf.value.pages })} />
-          ))}
-      </div>
+      <PdfPages vault={vault} path={path} />
       <div className="dialog__actions">
         <button
           type="button"

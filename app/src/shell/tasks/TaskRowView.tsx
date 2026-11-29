@@ -6,15 +6,46 @@ import { formatDue, formatPlainDate, formatTime, GLYPHS } from "../format";
 import { addDays, dueState, localDate } from "./dates";
 import { describeRule } from "./recurrence";
 import { RowMenu } from "./RowMenu";
+import type { RowHold } from "./pressHold";
 import { PRIORITIES, priorityClass } from "./priority";
 import type { StatusPick } from "./statusMenu";
 import { StatusChip, TaskStatusMenu } from "./StatusMenu";
 import { TitleText } from "./TitleText";
+import { BlockedChip } from "./Blockers";
+import { HoldChip } from "./Hold";
+import { canRelease, canTake } from "./claims";
 import { useDateFormat } from "../../i18n/I18nProvider";
+import { isAgent, shownName } from "./assignees";
 
 function initials(handle: string): string {
   return handle.slice(0, 2).toLocaleUpperCase();
 }
+
+/**
+ * R-3.6.13, R-3.2.33: an assignee's avatar: a person's initials, an agent marked as one (the
+ * `agent:` prefix) with its name in the tooltip.
+ */
+export function Avatar({ handle }: { readonly handle: string }) {
+  const t = useT();
+  if (!isAgent(handle))
+    return (
+      <span className="avatar" title={handle} aria-label={t("task.assignedTo", { name: handle })} role="img">
+        {initials(handle)}
+      </span>
+    );
+  const name = shownName(handle);
+  return (
+    <span className="avatar avatar--agent" title={t("tasks.assign.agent", { name })} aria-label={t("task.assignedToAgent", { name })} role="img">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="8" width="14" height="11" rx="3" />
+        <path d="M12 4v4M9 13h.01M15 13h.01M9.5 16h5" />
+      </svg>
+    </span>
+  );
+}
+
+/** How a row sits in a list that shows nesting (R-3.6.67): a parent's chevron, or the space it takes. */
+export type RowFold = { readonly kind: "leaf" } | { readonly kind: "parent"; readonly expanded: boolean; readonly onToggle: () => void };
 
 /** What a row's hover and focus actions do (06 "Task views": date, status, priority, project, "…"; R-3.6.47). */
 export interface RowActions {
@@ -26,6 +57,12 @@ export interface RowActions {
   readonly onOpenNote: () => void;
   readonly onPromote: () => void;
   readonly onDelete: () => void;
+  /** "Take this" (R-3.6.70): offered on an open task nobody holds. */
+  readonly onTake: () => void;
+  /** "Release claim" (R-3.6.70): offered on a held task, whoever holds it. */
+  readonly onRelease: () => void;
+  /** "Complete all subtasks" (R-3.6.67): offered on a parent with open subtasks. */
+  readonly onCompleteSubtasks?: (() => void) | undefined;
 }
 
 /** R-3.6.13: a recurring task's chip: "↻ every Monday", the next instance's date in its tooltip. */
@@ -56,13 +93,16 @@ export function RecurrenceChip({ row }: { readonly row: TaskRow }) {
 
 /**
  * One task row (06 "Task views"): checkbox, title (a click edits it in place, a click on one of
- * its links opens the link), due chip, repeat chip, status chip (R-3.6.57), priority colour
+ * its links opens the link), due chip, repeat chip, status chip (R-3.6.57), a blocked task's
+ * "Blocked by …" chip beside it (R-3.6.69), a held task's "Taken by …" or "Stale" chip
+ * (R-3.6.70), priority colour
  * (R-3.6.59), place, assignees, and actions on hover or focus. A cancelled task is greyed and
  * struck through, and screen readers hear "Cancelled" with its title (R-3.6.58).
  */
 export function TaskRowView({
   row,
   selected,
+  hold,
   editing,
   onToggle,
   onOpen,
@@ -74,10 +114,14 @@ export function TaskRowView({
   actions,
   statusOpen,
   onStatusOpenChange,
+  fold,
+  breadcrumb = null,
   children,
 }: {
   readonly row: TaskRow;
   readonly selected: boolean;
+  /** While the pointer is down in the list, how the row's actions lay when it went down (R-3.6.47, ./pressHold.ts). */
+  readonly hold?: RowHold | undefined;
   readonly editing: boolean;
   readonly onToggle: () => void;
   /** Opens the detail panel. */
@@ -93,6 +137,10 @@ export function TaskRowView({
   /** The row's status menu is open as the list says (`s`, R-3.6.57); it opens on its own otherwise. */
   readonly statusOpen?: boolean;
   readonly onStatusOpenChange?: (open: boolean) => void;
+  /** In a list that shows nesting (R-3.6.67): the row's chevron, or its place; none elsewhere. */
+  readonly fold?: RowFold | undefined;
+  /** A subtask shown without its parent: the parent's title, shown as "in: <title>" (R-3.6.67). */
+  readonly breadcrumb?: string | null;
   /** More below the meta line: a search hit's snippet (R-3.6.55). */
   readonly children?: ReactNode;
 }) {
@@ -104,7 +152,22 @@ export function TaskRowView({
   const today = localDate(new Date());
   const title = row.title;
   return (
-    <div className={`task${selected ? " task--selected" : ""}${done ? " task--done" : ""}${cancelled ? " task--cancelled" : ""}`} onMouseDown={onSelect}>
+    <div className={`task${selected ? " task--selected" : ""}${hold === undefined ? "" : ` task--hold-${hold}`}${done ? " task--done" : ""}${cancelled ? " task--cancelled" : ""}`} onMouseDown={onSelect}>
+      {fold?.kind === "parent" && (
+        <button
+          type="button"
+          tabIndex={-1}
+          className={`task__fold${fold.expanded ? " task__fold--open" : ""}`}
+          aria-label={t(fold.expanded ? "task.collapse" : "task.expand", { title })}
+          title={t(fold.expanded ? "task.collapseShort" : "task.expandShort")}
+          onClick={fold.onToggle}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M6 4l4 4-4 4" />
+          </svg>
+        </button>
+      )}
+      {fold?.kind === "leaf" && <span className="task__fold task__fold--leaf" aria-hidden="true" />}
       <button
         type="button"
         role="checkbox"
@@ -152,14 +215,16 @@ export function TaskRowView({
         <div className="task__meta" onClick={onOpen}>
           {row.due !== null && <span className={`chip chip--due chip--${done ? "future" : dueState(row.due, today)}`}>{formatDue(intl, row.due, row.due_time, dateFormat)}</span>}
           <RecurrenceChip row={row} />
+          <ProgressChip row={row} />
           <StatusChip row={row} />
+          <BlockedChip row={row} />
+          <HoldChip row={row} />
           <ClosedChip row={row} today={today} />
           {row.priority !== null && <span className="visually-hidden">{t("task.priority", { p: row.priority })}</span>}
+          {breadcrumb !== null && <span className="task__parent">{t("task.inParent", { title: breadcrumb })}</span>}
           <span className="task__place">{row.project === null ? t("task.from", { note: row.note_title }) : row.project.title}</span>
           {row.assignees.map((handle) => (
-            <span key={handle} className="avatar" title={handle} aria-label={t("task.assignedTo", { name: handle })} role="img">
-              {initials(handle)}
-            </span>
+            <Avatar key={handle} handle={handle} />
           ))}
         </div>
         {children}
@@ -213,7 +278,12 @@ export function TaskRowView({
         <RowMenu
           label={t("task.action.more", { title })}
           items={[
+            ...(canTake(row) ? [{ key: "take", label: t("task.take"), onSelect: actions.onTake }] : []),
+            ...(canRelease(row) ? [{ key: "release", label: t("task.releaseClaim"), onSelect: actions.onRelease }] : []),
             { key: "note", label: t("detail.openNote"), onSelect: actions.onOpenNote },
+            ...(actions.onCompleteSubtasks !== undefined && row.progress !== null && row.progress.done < row.progress.total
+              ? [{ key: "subtasks", label: t("task.completeSubtasks"), onSelect: actions.onCompleteSubtasks }]
+              : []),
             { key: "promote", label: t("detail.promote"), onSelect: actions.onPromote },
             { key: "delete", label: t("task.delete"), danger: true, onSelect: actions.onDelete },
           ]}
@@ -222,6 +292,21 @@ export function TaskRowView({
         </RowMenu>
       </div>
     </div>
+  );
+}
+
+/** R-3.6.67: a parent's progress, "2/3": its done and cancelled direct subtasks of how many (R-3.2.32). */
+export function ProgressChip({ row }: { readonly row: TaskRow }) {
+  const t = useT();
+  const intl = useIntl();
+  if (row.progress === null) return null;
+  const { done, total } = row.progress;
+  const said = t("task.progress", { done, total });
+  return (
+    <span className={`chip chip--progress${done === total ? " chip--progress-done" : ""}`} title={said}>
+      <span aria-hidden="true">{[intl.formatNumber(done), intl.formatNumber(total)].join("/")}</span>
+      <span className="visually-hidden">{said}</span>
+    </span>
   );
 }
 

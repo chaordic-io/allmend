@@ -2,8 +2,8 @@
 // place or as a toast. One place to change how errors are worded or announced.
 import { useCallback } from "react";
 import { toCoreError, type CoreError, type CoreErrorCode } from "../core/errors";
-import { useT } from "../i18n/useT";
-import { ERROR_MESSAGES } from "./errors";
+import { useList, useT } from "../i18n/useT";
+import { ERROR_MESSAGES, errorReason } from "./errors";
 import { useToast } from "./Toast";
 
 /** A core error in words, as an alert where it happened. */
@@ -17,14 +17,15 @@ export function CoreErrorMessage({ error }: { readonly error: CoreError | CoreEr
   );
 }
 
-/** Reports a failed action's error (anything thrown) as a toast, in words. */
+/** Reports a failed action's error (anything thrown) as a toast, in words (a refusal the app words itself by its kind). */
 export function useReportError(): (raw: unknown) => void {
   const t = useT();
+  const list = useList();
   const toast = useToast();
   return useCallback(
     (raw: unknown) => {
-      toast({ text: t(ERROR_MESSAGES[toCoreError(raw).code]) });
+      toast({ text: errorReason(t, list, toCoreError(raw)) });
     },
-    [t, toast],
+    [t, list, toast],
   );
 }

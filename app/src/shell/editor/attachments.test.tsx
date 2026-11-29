@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 import type { NotePath } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
+import { coreParse } from "../../test/coreParse";
 import { createDemoCore } from "../../test/demoData";
 import { VAULT } from "../../test/fakeCore";
 import { NoteBuilder } from "../../test/noteBuilder";
@@ -627,5 +628,82 @@ describe("R-3.6.36: Ctrl/Cmd-click on a plain link to a file", () => {
       expect(opened).toEqual(["attachments/d.csv"]);
     });
     expect(window.location.hash).toBe("#/notes/Files.md");
+  });
+});
+
+describe("R-3.6.65: embeds and links in a drawn table cell", () => {
+  // An embed's own controls keep their click (R-3.6.36), and Ctrl/Cmd-click on a cell's link
+  // opens it (R-3.6.19), as they do elsewhere in the live view; a plain click still puts the
+  // cursor in the cell's text (docs/decisions/2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts.md).
+  const TABLE_NOTE = "Table.md" as NotePath;
+  async function openTable() {
+    const core = createDemoCore({ conflicts: false });
+    const text = "# Table\n\n| Brief | Remote | Link |\n|--|--|--|\n| ![[attachments/brief.pdf]] | ![Remote](https://example.com/a.png) | [[attachments/r.pdf]] |\n\nEnd.\n";
+    core.data.notes[TABLE_NOTE] = { text, parsed: coreParse(TABLE_NOTE, text), hash: "h-table" };
+    for (const file of ["attachments/brief.pdf", "attachments/r.pdf"]) {
+      core.data.files[file] = new Uint8Array([0x25, 0x50]);
+      core.data.links[`${VAULT.id}|${TABLE_NOTE}|${file}`] = { file: file as NotePath };
+    }
+    const loaded: string[] = [];
+    const platform = createFakePlatform("desktop");
+    platform.loadRemoteImage = (url) => {
+      loaded.push(url);
+      return new Promise<Blob>(() => undefined);
+    };
+    window.location.hash = `#/notes/${encodeURIComponent(TABLE_NOTE)}`;
+    renderApp({ core, platform });
+    const root = await editorRoot();
+    const editor = present(EditorView.findFromDOM(present(root.querySelector<HTMLElement>(".cm-editor"))));
+    await waitFor(() => {
+      present(root.querySelector(".cm-table .cm-embed .attachment-card--pdf"));
+    });
+    return { root, editor, loaded, text };
+  }
+
+  /** A mousedown as the browser sends it, then the click once its mouseup comes. */
+  async function press(el: Element, init: MouseEventInit = {}) {
+    const kept = fireEvent.mouseDown(el, init);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(el, init);
+    return kept;
+  }
+
+  it("opens a PDF from its card and loads a remote image from its button, the grid staying drawn", async () => {
+    const { root, editor, loaded } = await openTable();
+    const before = editor.state.selection.main.head;
+    const card = present(root.querySelector(".cm-table .cm-embed .attachment-card--pdf"));
+    expect(await press(card)).toBe(true);
+    expect(card.isConnected).toBe(true);
+    expect(await screen.findByRole("dialog", { name: "brief.pdf" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: en["attach.close"] }));
+    const load = present(root.querySelector(".cm-table .cm-embed .attachment-card__load"));
+    expect(await press(load)).toBe(true);
+    expect(loaded).toEqual(["https://example.com/a.png"]);
+    expect(root.querySelector(".cm-table")).not.toBeNull();
+    expect(editor.state.selection.main.head).toBe(before);
+  });
+
+  it("opens a cell's link on Ctrl/Cmd-click, and a plain click puts the cursor in the cell", async () => {
+    const { root, editor, text } = await openTable();
+    const before = editor.state.selection.main.head;
+    const link = () => present([...root.querySelectorAll(".cm-table .cm-link")].find((l) => l.textContent === "[[attachments/r.pdf]]"));
+    expect(fireEvent.mouseDown(link(), { ctrlKey: true })).toBe(false);
+    expect(await screen.findByRole("dialog", { name: "r.pdf" })).toBeInTheDocument();
+    expect(editor.state.selection.main.head).toBe(before);
+    expect(root.querySelector(".cm-table")).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: en["attach.close"] }));
+    fireEvent.mouseDown(link(), { metaKey: true });
+    expect(await screen.findByRole("dialog", { name: "r.pdf" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: en["attach.close"] }));
+    // The grid goes, and its embeds' roots unmount after CodeMirror's update.
+    await act(async () => {
+      fireEvent.mouseDown(link());
+      await Promise.resolve();
+    });
+    const cell = "[[attachments/r.pdf]]";
+    expect(editor.state.selection.main.head).toBe(text.indexOf(cell) + cell.length);
+    expect(root.querySelector(".cm-table")).toBeNull();
   });
 });

@@ -9,4 +9,5 @@ export const NO_HOOKS: LivePreviewHooks = {
   renderEmbed: () => () => undefined,
   renderDiagram: () => () => undefined,
   codeLabels: { language: "Code language", plain: "Plain text" },
+  onOpenLink: () => undefined,
 };

@@ -17,6 +17,8 @@ use crate::project::{ProjectIssue, Projects};
 use crate::recurrence::Rule;
 use crate::vault::{GuideBlock, guide_block};
 
+mod blockers;
+
 /// How much a diagnostic matters. A vault is lint-clean when it has no errors or warnings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,11 +92,16 @@ pub enum Code {
     /// `invalid-project-status`: a project's `status:` is none of `active`, `paused`, `done`,
     /// `archived`; it counts as active (R-3.1.67).
     InvalidProjectStatus,
+    /// `unknown-blocker`: a `@blocked-by` id no task of the vault has; it blocks nothing
+    /// (R-3.1.70).
+    UnknownBlocker,
+    /// `blocker-cycle`: the task's blockers lead back to it (R-3.1.70).
+    BlockerCycle,
 }
 
 impl Code {
     /// Every code.
-    pub const ALL: [Code; 25] = [
+    pub const ALL: [Code; 27] = [
         Self::InvalidFrontmatter,
         Self::MalformedToken,
         Self::InvalidDate,
@@ -120,6 +127,8 @@ impl Code {
         Self::UnknownStatus,
         Self::StatusOnClosedTask,
         Self::InvalidProjectStatus,
+        Self::UnknownBlocker,
+        Self::BlockerCycle,
     ];
 
     /// The stable code string.
@@ -151,6 +160,8 @@ impl Code {
             Self::UnknownStatus => "unknown-status",
             Self::StatusOnClosedTask => "status-on-closed-task",
             Self::InvalidProjectStatus => "invalid-project-status",
+            Self::UnknownBlocker => "unknown-blocker",
+            Self::BlockerCycle => "blocker-cycle",
         }
     }
 
@@ -688,6 +699,7 @@ fn lint_inner(set: &NoteSet<'_>, files: &[String], statuses: &[String]) -> Vec<D
             }
         }
     }
+    blockers::lint_blockers(set, &mut out);
     lint_paths(set, files, &mut out);
     out
 }

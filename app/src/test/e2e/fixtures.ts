@@ -12,6 +12,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
+import { resolveLocale } from "../../i18n/locales";
 import type { AppDriver } from "./app";
 import { desktopApp, startTauriDriver, webApp } from "./drivers";
 
@@ -47,6 +48,8 @@ export interface LaunchOptions {
    * fixture vault isn't put in its storage (R-3.12.7).
    */
   readonly privateWindow?: boolean;
+  /** Web only: the browser's viewport, for a journey at a phone's width (R-3.6.47). */
+  readonly viewport?: { readonly width: number; readonly height: number };
 }
 
 const tauriDriverBinary = process.env["TAURI_DRIVER"] ?? join(appRoot, "..", "target", "tools", "bin", "tauri-driver");
@@ -120,11 +123,13 @@ async function browserVault(page: Page): Promise<VaultFiles> {
   /**
    * Reads the file's text. A `File` from `getFile()` is a snapshot: when the app replaces the file
    * (createWritable's swap on close) before its text is read, reading it fails with
-   * NotReadableError, so the file is taken again, as a reader in another tab would.
+   * NotReadableError, or NotFoundError (WebKit, and Chromium at times) though the file is still
+   * there, so the file is looked up and taken again, as a reader in another tab would (as the
+   * app's own DirectoryStorage.read does). A file that is not there fails at getFileHandle.
    */
   const text = (path: string) =>
     `${handle(path)} for (let tries = 0; ; tries++) { const file = await (await folder.getFileHandle(name)).getFile();` +
-    ` try { return await file.text(); } catch (e) { if (e.name !== "NotReadableError" || tries >= 50) throw e; await new Promise((r) => setTimeout(r, 20)); } }`;
+    ` try { return await file.text(); } catch (e) { if ((e.name !== "NotReadableError" && e.name !== "NotFoundError") || tries >= 50) throw e; await new Promise((r) => setTimeout(r, 20)); } }`;
   return {
     read: (path) => page.evaluate(`(async () => { ${text(path)} })()`),
     readIfThere: (path) => page.evaluate(`(async () => { try { ${text(path)} } catch (e) { if (e.name === "NotFoundError") return null; throw e; } })()`),
@@ -184,13 +189,26 @@ function localeEnv(tag: string): NodeJS.ProcessEnv {
   return { LOCPATH: localeRoot, LANG: name, LANGUAGE: tag.replace("-", "_"), LC_ALL: name };
 }
 
+/** Below this width the sidebar is a drawer behind the menu button (SPEC R-3.6.11, styles.css). */
+const DRAWER_BELOW = 768;
+
+/** The app's name for the menu button that opens the drawer, in the language `locale` resolves to. */
+function openMenuName(locale: string): string {
+  const catalogue = JSON.parse(readFileSync(join(appRoot, "src", "i18n", "locales", `${resolveLocale([locale])}.json`), "utf8")) as Record<string, string>;
+  const name = catalogue["nav.openMenu"];
+  if (name === undefined) throw new Error(`the ${locale} catalogue has no nav.openMenu`);
+  return name;
+}
+
 /**
  * Waits for the shell and, unless `vaultless` (a private window keeps none), for the fixture
  * vault to be mounted: the sidebar names it. Both targets have a real core, so a vault that
  * doesn't mount (R-3.6.28's command-line folder, the web build's OPFS vault) is a failure.
+ * At a phone's width the sidebar's navigation is in the closed drawer, not shown (R-3.6.11), so
+ * the shell is there when the menu button that opens it is.
  */
-async function ready(app: AppDriver, vaultless: boolean): Promise<void> {
-  await app.waitFor({ role: "navigation", name: /.+/ }, 30_000);
+async function ready(app: AppDriver, vaultless: boolean, drawerMenu: string | null): Promise<void> {
+  await app.waitFor(drawerMenu === null ? { role: "navigation", name: /.+/ } : { role: "button", name: drawerMenu }, 30_000);
   await app.waitFor({ role: "heading", name: /.+/ }, 30_000);
   if (vaultless) return;
   await expect
@@ -227,7 +245,11 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
         app = await desktopApp(driver, appBinary, [folder.root]);
       } else {
         // Launched only for the web projects, so a desktop run needs no browser installed.
-        const contextOptions = { locale: options.locale ?? "en-US", ...(baseURL === undefined ? {} : { baseURL }) };
+        const contextOptions = {
+          locale: options.locale ?? "en-US",
+          ...(baseURL === undefined ? {} : { baseURL }),
+          ...(options.viewport === undefined ? {} : { viewport: { ...options.viewport } }),
+        };
         let context: BrowserContext;
         if (options.privateWindow === true) {
           const browser = await playwright[browserName].launch();
@@ -260,7 +282,8 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
         app = webApp(page);
       }
       cleanups.push(() => app.close().catch(() => undefined));
-      await ready(app, options.privateWindow === true);
+      const narrow = options.viewport !== undefined && options.viewport.width < DRAWER_BELOW;
+      await ready(app, options.privateWindow === true, narrow ? openMenuName(options.locale ?? "en-US") : null);
       return { app, vault, consoleErrors };
     });
     for (const cleanup of cleanups.reverse()) await cleanup();

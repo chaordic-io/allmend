@@ -1,0 +1,643 @@
+---
+source: crates/vault-core/tests/format/golden.rs
+expression: json
+---
+{
+  "path": "tables.md",
+  "title": "Tables",
+  "frontmatter": null,
+  "headings": [
+    {
+      "level": 1,
+      "text": "Tables",
+      "line": 1,
+      "span": {
+        "start": 0,
+        "end": 9
+      },
+      "marker_span": {
+        "start": 0,
+        "end": 1
+      }
+    }
+  ],
+  "code_blocks": [],
+  "query_blocks": [],
+  "list_items": [
+    {
+      "line": 45,
+      "last_line": 45,
+      "line_span": {
+        "start": 511,
+        "end": 539
+      },
+      "span": {
+        "start": 511,
+        "end": 540
+      },
+      "parent": null,
+      "task": 0,
+      "marker_span": {
+        "start": 511,
+        "end": 512
+      },
+      "checkbox_span": {
+        "start": 513,
+        "end": 516
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "status": "open",
+      "title": "a task after the table",
+      "tags": [],
+      "links": [],
+      "tokens": [],
+      "parent": null,
+      "subtasks": [],
+      "description": [],
+      "location": {
+        "path": "tables.md",
+        "line": 45,
+        "last_line": 45,
+        "line_span": {
+          "start": 511,
+          "end": 539
+        },
+        "span": {
+          "start": 511,
+          "end": 540
+        },
+        "heading_path": [
+          "Tables"
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "kind": "note",
+      "syntax": "wiki",
+      "target": "Note",
+      "heading": null,
+      "text": null,
+      "span": {
+        "start": 495,
+        "end": 503
+      }
+    }
+  ],
+  "tags": [
+    {
+      "tag": "tag",
+      "span": {
+        "start": 504,
+        "end": 508
+      }
+    }
+  ],
+  "quote_markers": [
+    {
+      "start": 271,
+      "end": 272
+    }
+  ],
+  "blocks": [
+    {
+      "kind": "table",
+      "line": 5,
+      "last_line": 7,
+      "span": {
+        "start": 86,
+        "end": 128
+      },
+      "table": {
+        "alignments": [
+          "none",
+          "none"
+        ],
+        "rows": [
+          {
+            "line": 5,
+            "span": {
+              "start": 86,
+              "end": 99
+            },
+            "cells": [
+              {
+                "start": 88,
+                "end": 91
+              },
+              {
+                "start": 94,
+                "end": 97
+              }
+            ]
+          },
+          {
+            "line": 7,
+            "span": {
+              "start": 114,
+              "end": 127
+            },
+            "cells": [
+              {
+                "start": 116,
+                "end": 119
+              },
+              {
+                "start": 122,
+                "end": 125
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "table",
+      "line": 9,
+      "last_line": 11,
+      "span": {
+        "start": 129,
+        "end": 175
+      },
+      "table": {
+        "alignments": [
+          "center",
+          "right"
+        ],
+        "rows": [
+          {
+            "line": 9,
+            "span": {
+              "start": 129,
+              "end": 145
+            },
+            "cells": [
+              {
+                "start": 131,
+                "end": 134
+              },
+              {
+                "start": 137,
+                "end": 143
+              }
+            ]
+          },
+          {
+            "line": 11,
+            "span": {
+              "start": 165,
+              "end": 174
+            },
+            "cells": [
+              {
+                "start": 165,
+                "end": 168
+              },
+              {
+                "start": 171,
+                "end": 174
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "table",
+      "line": 13,
+      "last_line": 16,
+      "span": {
+        "start": 176,
+        "end": 228
+      },
+      "table": {
+        "alignments": [
+          "none"
+        ],
+        "rows": [
+          {
+            "line": 13,
+            "span": {
+              "start": 176,
+              "end": 186
+            },
+            "cells": [
+              {
+                "start": 178,
+                "end": 183
+              }
+            ]
+          },
+          {
+            "line": 15,
+            "span": {
+              "start": 198,
+              "end": 211
+            },
+            "cells": [
+              {
+                "start": 200,
+                "end": 209
+              }
+            ]
+          },
+          {
+            "line": 16,
+            "span": {
+              "start": 212,
+              "end": 227
+            },
+            "cells": [
+              {
+                "start": 214,
+                "end": 225
+              }
+            ]
+          }
+        ],
+        "escapes": [
+          {
+            "start": 179,
+            "end": 180
+          },
+          {
+            "start": 203,
+            "end": 204
+          },
+          {
+            "start": 218,
+            "end": 219
+          }
+        ]
+      }
+    },
+    {
+      "kind": "table",
+      "line": 18,
+      "last_line": 20,
+      "span": {
+        "start": 229,
+        "end": 271
+      },
+      "table": {
+        "alignments": [
+          "none",
+          "none"
+        ],
+        "rows": [
+          {
+            "line": 18,
+            "span": {
+              "start": 229,
+              "end": 242
+            },
+            "cells": [
+              {
+                "start": 231,
+                "end": 234
+              },
+              {
+                "start": 237,
+                "end": 240
+              }
+            ]
+          },
+          {
+            "line": 20,
+            "span": {
+              "start": 257,
+              "end": 270
+            },
+            "cells": [
+              {
+                "start": 259,
+                "end": 262
+              },
+              {
+                "start": 265,
+                "end": 268
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "quote",
+      "line": 21,
+      "last_line": 21,
+      "span": {
+        "start": 271,
+        "end": 277
+      }
+    },
+    {
+      "kind": "table",
+      "line": 23,
+      "last_line": 26,
+      "span": {
+        "start": 278,
+        "end": 324
+      },
+      "table": {
+        "alignments": [
+          "none",
+          "none"
+        ],
+        "rows": [
+          {
+            "line": 23,
+            "span": {
+              "start": 278,
+              "end": 291
+            },
+            "cells": [
+              {
+                "start": 280,
+                "end": 283
+              },
+              {
+                "start": 286,
+                "end": 289
+              }
+            ]
+          },
+          {
+            "line": 25,
+            "span": {
+              "start": 306,
+              "end": 319
+            },
+            "cells": [
+              {
+                "start": 308,
+                "end": 311
+              },
+              {
+                "start": 314,
+                "end": 317
+              }
+            ]
+          },
+          {
+            "line": 26,
+            "span": {
+              "start": 320,
+              "end": 323
+            },
+            "cells": [
+              {
+                "start": 320,
+                "end": 323
+              },
+              {
+                "start": 323,
+                "end": 323
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "table",
+      "line": 34,
+      "last_line": 37,
+      "span": {
+        "start": 361,
+        "end": 417
+      },
+      "table": {
+        "alignments": [
+          "none",
+          "none"
+        ],
+        "rows": [
+          {
+            "line": 34,
+            "span": {
+              "start": 361,
+              "end": 374
+            },
+            "cells": [
+              {
+                "start": 363,
+                "end": 366
+              },
+              {
+                "start": 369,
+                "end": 372
+              }
+            ]
+          },
+          {
+            "line": 36,
+            "span": {
+              "start": 389,
+              "end": 396
+            },
+            "cells": [
+              {
+                "start": 391,
+                "end": 394
+              },
+              {
+                "start": 396,
+                "end": 396
+              }
+            ]
+          },
+          {
+            "line": 37,
+            "span": {
+              "start": 397,
+              "end": 416
+            },
+            "cells": [
+              {
+                "start": 399,
+                "end": 402
+              },
+              {
+                "start": 405,
+                "end": 408
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "table",
+      "line": 39,
+      "last_line": 40,
+      "span": {
+        "start": 418,
+        "end": 446
+      },
+      "table": {
+        "alignments": [
+          "none",
+          "none"
+        ],
+        "rows": [
+          {
+            "line": 39,
+            "span": {
+              "start": 418,
+              "end": 431
+            },
+            "cells": [
+              {
+                "start": 420,
+                "end": 423
+              },
+              {
+                "start": 426,
+                "end": 429
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "table",
+      "line": 42,
+      "last_line": 44,
+      "span": {
+        "start": 447,
+        "end": 511
+      },
+      "table": {
+        "alignments": [
+          "left",
+          "right"
+        ],
+        "rows": [
+          {
+            "line": 42,
+            "span": {
+              "start": 447,
+              "end": 463
+            },
+            "cells": [
+              {
+                "start": 449,
+                "end": 454
+              },
+              {
+                "start": 457,
+                "end": 461
+              }
+            ]
+          },
+          {
+            "line": 44,
+            "span": {
+              "start": 474,
+              "end": 510
+            },
+            "cells": [
+              {
+                "start": 476,
+                "end": 492
+              },
+              {
+                "start": 495,
+                "end": 508
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "table",
+      "line": 47,
+      "last_line": 49,
+      "span": {
+        "start": 541,
+        "end": 578
+      },
+      "table": {
+        "alignments": [
+          "none",
+          "none"
+        ],
+        "rows": [
+          {
+            "line": 47,
+            "span": {
+              "start": 541,
+              "end": 555
+            },
+            "cells": [
+              {
+                "start": 543,
+                "end": 547
+              },
+              {
+                "start": 550,
+                "end": 553
+              }
+            ]
+          },
+          {
+            "line": 49,
+            "span": {
+              "start": 562,
+              "end": 578
+            },
+            "cells": [
+              {
+                "start": 564,
+                "end": 566
+              },
+              {
+                "start": 569,
+                "end": 576
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "inline_styles": [
+    {
+      "kind": "code",
+      "span": {
+        "start": 202,
+        "end": 206
+      },
+      "open_span": {
+        "start": 202,
+        "end": 203
+      },
+      "close_span": {
+        "start": 205,
+        "end": 206
+      }
+    },
+    {
+      "kind": "strong",
+      "span": {
+        "start": 216,
+        "end": 222
+      },
+      "open_span": {
+        "start": 216,
+        "end": 218
+      },
+      "close_span": {
+        "start": 220,
+        "end": 222
+      }
+    }
+  ]
+}

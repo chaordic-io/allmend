@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
-import type { QueryParseError, StatusChoice, TaskQuery, VaultScope } from "../../core/types";
+import type { AssignChoice, QueryParseError, StatusChoice, TaskQuery, VaultScope } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";
@@ -10,7 +10,8 @@ import { CoreErrorMessage } from "../CoreErrorMessage";
 
 import { queryErrorMessage } from "../queryErrors";
 import { AddTaskRow } from "../tasks/AddTaskRow";
-import { rememberedStatus, rememberStatus } from "../tasks/statusMemory";
+import { rememberedAssign, rememberAssign, rememberedStatus, rememberStatus } from "../tasks/statusMemory";
+import { AssignFilter } from "../tasks/AssignFilter";
 import { STATUS_LABELS, StatusToggle } from "../tasks/StatusToggle";
 import { TaskList } from "../tasks/TaskList";
 import { useLoad } from "../useLoad";
@@ -22,7 +23,8 @@ import { RowMenu } from "../tasks/RowMenu";
 
 /**
  * A task list for a query, with its "Add task" row (06 "Add task"), its status toggle
- * (R-3.6.45), its empty state and errors (a view's own query may not parse).
+ * (R-3.6.45), its "Assigned to" choice (R-3.6.68), its empty state and errors (a view's own
+ * query may not parse).
  */
 export function TaskQueryView({
   query,
@@ -64,7 +66,24 @@ export function TaskQueryView({
     setChosen({ listKey, status: next });
     rememberStatus(listKey, next);
   };
-  const result = useLoad(() => core.queryTasks(scope, query, status), [core, scopeKey, key, revision, status]);
+  // R-3.6.68: the "Assigned to" choice, remembered per list as the status choice is.
+  const [assigned, setAssigned] = useState<{ listKey: string; assign: AssignChoice | null }>(() => ({ listKey, assign: rememberedAssign(listKey) }));
+  if (assigned.listKey !== listKey) setAssigned({ listKey, assign: rememberedAssign(listKey) });
+  const assign = assigned.listKey === listKey ? assigned.assign : rememberedAssign(listKey);
+  const setAssign = (next: AssignChoice | null) => {
+    setAssigned({ listKey, assign: next });
+    rememberAssign(listKey, next);
+  };
+  const assignKey = JSON.stringify(assign);
+  const handles = useLoad(() => core.listAssignees(scope), [core, scopeKey, revision]);
+  // The whole request the rows were asked for with (its scope, the query, the status and
+  // "Assigned to" choices), carried with them: the previous rows stay shown while the next ones
+  // load, also after moving to another list this view shows, so the list starts anew only once the
+  // new request's rows are in (R-3.6.67). A reload of the same request (`revision`) is no new start.
+  // The list itself is left out: it is no dependency of the load, so a list that changes alone
+  // would leave the rows' start behind; TaskList starts anew on a new `listKey` by itself.
+  const start = JSON.stringify([scopeKey, key, status, assignKey]);
+  const result = useLoad(() => core.queryTasks(scope, query, status, assign ?? undefined).then((value) => ({ ...value, start })), [core, scopeKey, key, revision, status, assignKey]);
   const intl = useIntl();
   const printItems = usePrintItems();
   // What printing the list prints (R-3.6.52): its tasks as shown, under its name, vault and status.
@@ -113,10 +132,15 @@ export function TaskQueryView({
   const shown: StatusChoice = fixed ? "all" : status;
   // A new task is open: it is added where open tasks show, not in "Done".
   const addable = shown !== "done";
+  const known = handles.status === "ready" ? handles.value : [];
+  // Shown once anyone is assigned in the vault, or while a choice narrows the list (assumed
+  // 2026-11-29, not confirmed): a vault where nobody is assigned has nothing to choose.
+  const assignable = known.length > 0 || assign !== null;
   const bar = (
     <div className="tasks__bar">
       {addable ? <AddTaskRow vault={vault} defaults={defaults} /> : <span />}
       <div className="tasks__bar-end">
+        {assignable && <AssignFilter value={assign} onChange={setAssign} handles={known} />}
         {!fixed && <StatusToggle value={status} onChange={setStatus} />}
         {printable && (
           <RowMenu label={t("print.listMenu")} items={printItems} className="tasks__more" tabbable>
@@ -144,6 +168,8 @@ export function TaskQueryView({
       <TaskList
         rows={tasks}
         label={label}
+        listKey={listKey}
+        startKey={result.value.start}
         reorderable={fileOrder}
         reschedule={reschedule && shown === "open"}
         {...(addable ? { addTo: { vault, defaults } } : {})}

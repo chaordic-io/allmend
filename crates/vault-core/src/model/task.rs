@@ -182,6 +182,23 @@ impl Task {
             .collect()
     }
 
+    /// Every `@blocked-by` value as written, trimmed, each once in written order, empty values
+    /// left out (R-3.1.70): a set, so a repeat carries no meaning. Values that are no valid task
+    /// id are kept: they are missing blockers, which lint reports.
+    #[must_use]
+    pub fn blocked_by(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for v in self
+            .tokens_with(KnownKey::BlockedBy.as_str())
+            .filter_map(|t| t.value.as_deref().map(str::trim))
+        {
+            if !v.is_empty() && !out.contains(&v) {
+                out.push(v);
+            }
+        }
+        out
+    }
+
     /// The `@project` key: the first `@project` token with a non-empty value, trimmed
     /// (R-3.1.39).
     #[must_use]
@@ -274,6 +291,8 @@ fn value_is_valid(key: KnownKey, v: &str) -> bool {
         KnownKey::P => v.parse::<Priority>().is_ok(),
         KnownKey::Est => v.parse::<Estimate>().is_ok(),
         KnownKey::Prev | KnownKey::Id => TaskId::parse(v).is_ok(),
+        // Read trimmed, as [`Task::blocked_by`] reads it (R-3.1.70).
+        KnownKey::BlockedBy => TaskId::parse(v.trim()).is_ok(),
         KnownKey::Every | KnownKey::Assign | KnownKey::Project | KnownKey::Status => {
             !v.trim().is_empty()
         }
@@ -329,6 +348,23 @@ mod tests {
             serde_json::to_string(&TaskStatus::Cancelled).unwrap(),
             "\"cancelled\""
         );
+    }
+
+    #[test]
+    fn r_3_1_70_blocked_by_is_a_set_of_trimmed_values() {
+        // R-3.1.70, R-3.1.18
+        let t = task(vec![
+            tok("blocked-by", Some("t-2b2b")),
+            tok("blocked-by", Some(" t-1a1a ")),
+            tok("blocked-by", Some("t-2b2b")),
+            tok("blocked-by", Some("")),
+            tok("blocked-by", None),
+            tok("blocked-by", Some("nope")),
+        ]);
+        assert_eq!(t.blocked_by(), ["t-2b2b", "t-1a1a", "nope"]);
+        let invalid: Vec<_> = t.invalid_tokens().into_iter().map(|e| e.value).collect();
+        assert_eq!(invalid, ["", "", "nope"]);
+        assert_eq!(task(vec![]).blocked_by(), [""; 0]);
     }
 
     #[test]

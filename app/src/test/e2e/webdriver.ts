@@ -9,11 +9,20 @@ export interface ElementRef {
 
 export class WebDriverError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
+  /** The W3C error code (`stale element reference`, `no such element`, …). */
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(`${code}: ${message}`);
     this.status = status;
+    this.code = code;
   }
 }
+
+/**
+ * The element found was replaced or removed before the driver used it (a re-render between
+ * finding and using it, or between the script returning it and the driver making its handle).
+ */
+export const isStale = (error: unknown): boolean => error instanceof WebDriverError && error.code === "stale element reference";
 
 /** W3C key codes for the keys the journeys press. */
 const KEYS: Readonly<Record<string, string>> = {
@@ -127,6 +136,6 @@ async function request<T>(url: string, method: string, body?: unknown): Promise<
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const json = (await response.json()) as { value: T & { error?: string; message?: string } };
-  if (!response.ok) throw new WebDriverError(response.status, `${json.value.error ?? "error"}: ${json.value.message ?? ""}`);
+  if (!response.ok) throw new WebDriverError(response.status, json.value.error ?? "error", json.value.message ?? "");
   return json.value;
 }

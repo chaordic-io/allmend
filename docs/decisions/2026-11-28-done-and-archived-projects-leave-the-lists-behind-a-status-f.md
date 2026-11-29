@@ -43,3 +43,9 @@ warns); a project inside a closed one counts as closed; "Archive project" is off
 project; CLI `mimirbase project status` asks no confirmation; the notes tree hides only the project
 folders the filter leaves out; "Complete them" on a project with a recurring task completes it, and
 its next instance stays open, hidden with the project, until the project is active again.
+
+## Later
+
+- 2026-11-29: the notes tree no longer follows the Projects filter; it leaves closed projects'
+  folders out unless the Notes menu's "Show done and archived projects" is on, and the sidebar has
+  no filter (docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md).

@@ -35,6 +35,19 @@ pub struct TaskById {
     pub id: String,
 }
 
+/// `claim_task` (R-3.3.79).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimTask {
+    /// The task's id, e.g. `t-8f2k`.
+    pub id: String,
+    /// Claim it although it is done or cancelled (it is reopened), blocked by an open task, or
+    /// has another status. Never takes a task someone else holds, and never one your claim
+    /// mode does not allow.
+    #[serde(default)]
+    pub force: bool,
+}
+
 /// `create_task`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -82,9 +95,18 @@ pub struct UpdateTask {
     /// stored in UTC (`Z`); with `Z` or an offset they are that instant. `p` is `high`, `medium`
     /// or `low`; `status` is one of the vault's statuses (`In progress`, `Blocked`, `Waiting` by
     /// default), and setting it reopens a done or cancelled task. Any other value of either is
-    /// `invalid_input`.
+    /// `invalid_input`. `blocked-by` is `invalid_input` here: blockers change only through
+    /// `add_blocked_by` and `remove_blocked_by`.
     #[serde(default)]
     pub fields: BTreeMap<String, serde_json::Value>,
+    /// Task ids this task waits on, each added as `@blocked-by(<id>)` unless already there. The
+    /// task counts as blocked while any of them is open (`is:blocked`); it is never written as
+    /// a status. An id no task has is `not_found`.
+    #[serde(default)]
+    pub add_blocked_by: Vec<String>,
+    /// Blocker ids to remove (`@blocked-by(<id>)`), whether or not a task still has them.
+    #[serde(default)]
+    pub remove_blocked_by: Vec<String>,
     /// The rev of the task's note from `get_task` or `read_note`; if the note changed since, the
     /// call fails with the current rev and content.
     pub expected_rev: Option<String>,
@@ -99,6 +121,10 @@ pub struct CompleteTask {
     /// The completion date, `YYYY-MM-DD`, written as given. Default: the moment of the call,
     /// written in UTC (`@done(2026-11-27T16:52Z)`).
     pub date: Option<String>,
+    /// The Outcome, one line, written under the task as `Outcome: <text>` in the same change
+    /// (replacing one it has); `[[Note]]` links a note. Give it when the task answers a question
+    /// a blocked task waits on.
+    pub outcome: Option<String>,
 }
 
 /// `move_task`.

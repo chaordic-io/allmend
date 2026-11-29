@@ -17,6 +17,7 @@ function listing(folders: readonly string[], notes: Readonly<Record<string, read
     name: path.slice(path.lastIndexOf("/") + 1),
     folders: sorted.filter((c) => c !== "" && c !== path && parentOf(c) === path),
     notes: (notes[path] ?? []).map((title) => ({ vault, path: joinPath(path, `${title}.md`) as NotePath, title })),
+    files: [],
   }));
 }
 
@@ -47,7 +48,7 @@ describe("R-3.6.41: the notes tree's rows", () => {
   it("filters by every word, ignoring case and accents, and opens the folders above a match", () => {
     const rows = treeRows(demo, "", new Set(), "acmé", "en-US");
     expect(rows.map((r) => r.name)).toEqual(["Work", "Clients", "Acme"]);
-    expect(rows.every((r) => r.kind === "note" || r.expanded)).toBe(true);
+    expect(rows.every((r) => r.kind !== "folder" || r.expanded)).toBe(true);
     // A folder whose name matches shows what is in it.
     expect(treeRows(demo, "", new Set(), "clients", "en-US").map((r) => r.name)).toEqual(["Work", "Clients", "Acme"]);
     expect(treeRows(demo, "", new Set(), "nothing like it", "en-US")).toEqual([]);
@@ -111,8 +112,51 @@ describe("R-3.6.41: the notes tree's rows", () => {
   });
 
   it("draws a folder the listing has below itself only once", () => {
-    const looped: FolderEntry[] = [{ vault, path: "", name: "", folders: ["a"], notes: [] }, { vault, path: "a", name: "a", folders: ["a", ""], notes: [] }];
+    const looped: FolderEntry[] = [{ vault, path: "", name: "", folders: ["a"], notes: [], files: [] }, { vault, path: "a", name: "a", folders: ["a", ""], notes: [], files: [] }];
     expect(treeRows(looped, "", new Set(["a", ""]), "", "en-US").map((r) => r.path)).toEqual(["a"]);
+  });
+});
+
+describe("R-3.6.62: files in the notes tree", () => {
+  const withFiles = (entries: FolderEntry[], files: Readonly<Record<string, readonly string[]>>): FolderEntry[] =>
+    entries.map((e) => ({
+      ...e,
+      files: (files[e.path] ?? []).map((name) => ({ path: joinPath(e.path, name) as NotePath, name, kind: name.endsWith(".pdf") ? ("pdf" as const) : ("other" as const), size: name.length })),
+    }));
+
+  it("draws a folder's files among its notes by shown name, with their extension, kind and size", () => {
+    const entries = withFiles(listing(["Work"], { "": ["Inbox", "Plan"], Work: ["Plan"] }), { "": ["agenda.pdf", "Plan.pdf", "zeta.csv"], Work: ["a.txt"] });
+    const rows = treeRows(entries, "", new Set(["Work"]), "", "en-US");
+    expect(rows.map((r) => `${r.kind}:${r.name}`)).toEqual(["folder:Work", "file:a.txt", "note:Plan", "file:agenda.pdf", "note:Inbox", "note:Plan", "file:Plan.pdf", "file:zeta.csv"]);
+    const pdf = rows.find((r) => r.name === "agenda.pdf");
+    expect(pdf).toMatchObject({ kind: "file", path: "agenda.pdf", fileKind: "pdf", size: 10, depth: 0, parent: null });
+  });
+
+  it("filters files by shown name, extension included, and opens the folders above a match", () => {
+    const entries = withFiles(listing(["Work/Clients"], { Work: ["Plan"] }), { "Work/Clients": ["offer.pdf"] });
+    const rows = treeRows(entries, "", new Set(), "OFFER pdf", "en-US");
+    expect(rows.map((r) => r.path)).toEqual(["Work", "Work/Clients", "Work/Clients/offer.pdf"]);
+  });
+
+  it("moves a file like a note: anywhere but where it is", () => {
+    expect(canMove("file", "Work/a.pdf", "Work")).toBe(false);
+    expect(canMove("file", "Work/a.pdf", "")).toBe(true);
+    expect(canMove("file", "Work/a.pdf", "Work/a.pdf")).toBe(true);
+  });
+
+  it("draws every note and file of an all-open tree exactly once, in order by shown name (property)", () => {
+    const name = fc.stringMatching(/^[A-Za-z0-9 ]{1,6}$/);
+    fc.assert(
+      fc.property(fc.uniqueArray(name, { maxLength: 5 }), fc.uniqueArray(name, { maxLength: 5 }), (noteNames, fileNames) => {
+        const sorted = (xs: readonly string[]) => [...xs].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0));
+        const entries = withFiles(listing([], { "": sorted(noteNames) }), { "": sorted(fileNames.map((f) => `${f}.pdf`)) });
+        const rows = treeRows(entries, "", new Set(), "", "en-US");
+        expect(rows.filter((r) => r.kind === "note").map((r) => r.name)).toEqual(sorted(noteNames));
+        expect(rows.filter((r) => r.kind === "file").map((r) => r.name)).toEqual(sorted(fileNames.map((f) => `${f}.pdf`)));
+        const shown = rows.map((r) => r.name.toLowerCase());
+        expect(shown).toEqual([...shown].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+      }),
+    );
   });
 });
 
@@ -157,7 +201,7 @@ describe("paths, moves and the open folders", () => {
   });
 });
 
-describe("R-3.6.60: the notes tree leaves out the project folders the Projects filter hides", () => {
+describe("R-3.6.60: the notes tree leaves out the closed project folders the Notes menu hides", () => {
   const projects = listing(["projects/Birthday", "projects/Birthday/Ideas", "projects/Trip", "Work"], { "projects/Birthday": ["index", "Guests"], "projects/Birthday/Ideas": ["Cake"], "projects/Trip": ["index"] });
   const paths = (entries: readonly FolderEntry[]) => entries.map((e) => e.path);
 

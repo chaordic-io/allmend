@@ -111,6 +111,35 @@ impl Vault {
             .is_some())
     }
 
+    /// `folder` as the storage spells it: where the storage folds case (macOS, Windows) and
+    /// one of the `known` files is in another spelling of it or of a folder above it
+    /// (`attachments/Work/a.png` for `attachments/WORK`), that spelling, which is where a file
+    /// written into `folder` lands there (R-3.10.16); else `folder` as given.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn folder_as_spelt(
+        &self,
+        folder: &VaultPath,
+        known: &[&VaultPath],
+    ) -> Result<VaultPath, VaultError> {
+        let depths = folder.segments().count();
+        let mut spelt = folder.clone();
+        for depth in 1..=depths {
+            let segments: Vec<String> = spelt.segments().map(str::to_owned).collect();
+            let path = |s: &[String]| {
+                VaultPath::new(&s.join("/")).map_err(|e| io_error("write", folder, e))
+            };
+            let at = path(&segments[..depth])?;
+            if let Some(theirs) = self.folder_spelt_otherwise(&at, known.iter().copied(), None)? {
+                let mut respelt: Vec<String> = theirs.segments().map(str::to_owned).collect();
+                respelt.extend_from_slice(&segments[depth..]);
+                spelt = path(&respelt)?;
+            }
+        }
+        Ok(spelt)
+    }
+
     /// The other spelling of `folder` the storage keeps, when [`Vault::folds_folder_case`].
     fn folder_spelt_otherwise<'a>(
         &self,

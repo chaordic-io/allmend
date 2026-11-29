@@ -38,6 +38,9 @@ const LINES = [
   "is:open",
   "    indented code",
   "~~~",
+  "| a | **b** |",
+  "|:--|--:|",
+  "| [[Other]] | c \\| d |",
 ];
 
 const note = fc
@@ -75,7 +78,7 @@ describe("R-3.6.52: the print layout's properties", () => {
       fc.property(note, (text) => {
         const specs = buildSpecs(coreParse("a.md", text), text);
         const items = printLayout(text, specs);
-        const blocks = specs.filter((s): s is Extract<DecoSpec, { type: "diagram" | "codeblock" | "query" }> => s.type === "diagram" || s.type === "codeblock" || s.type === "query");
+        const blocks = specs.filter((s): s is Extract<DecoSpec, { type: "diagram" | "codeblock" | "query" | "table" }> => s.type === "diagram" || s.type === "codeblock" || s.type === "query" || s.type === "table");
         const replacing = specs.filter((s): s is Replacing => REPLACING.has(s.type));
         const lines = sourceLines(text);
         const inBlock = (line: { from: number; to: number }) => blocks.some((b) => b.from <= line.from && line.from <= b.to);

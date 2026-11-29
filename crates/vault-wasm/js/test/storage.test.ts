@@ -9,6 +9,7 @@ import {
   folderIdOf,
   pageLocker,
   webLocker,
+  READ_TRIES,
   type VaultStorage,
 } from "../src/storage";
 import { FakeDir, FakeFile } from "./fakefs";
@@ -137,6 +138,59 @@ describe("directory storage specifics", () => {
     await expect(storage.append("a.md", text("more"))).rejects.toThrow(/disk full/);
     file.failWrites = false;
     expect(str(await storage.read("a.md"))).toBe("old");
+  });
+
+  // The e2e helper hit NotReadableError on 2026-11-28 (.agents/STATUS.md): getFile() took a
+  // snapshot, the app's write replaced the file, and arrayBuffer() then failed. WebKit (and
+  // Chromium at times) fails such a read with NotFoundError instead: a probe of 150 000 swaps
+  // under a reader saw the name present every time and three snapshot reads fail so (2026-11-29).
+  it.each(["NotReadableError", "NotFoundError"] as const)("reads a file again when another program replaces it while it is read (%s)", async (staleError) => {
+    const { storage, root } = directory();
+    await storage.write("a.md", text("old"));
+    const file = root.at("a.md");
+    if (!file) throw new Error("no file");
+    file.staleError = staleError;
+    let replaced = 0;
+    file.beforeRead = () => {
+      if (replaced === 0) file.replace(text("new"));
+      replaced += 1;
+    };
+    expect(str(await storage.read("a.md"))).toBe("new");
+    expect(replaced).toBe(2);
+  });
+
+  it("reads a file removed while it was read as missing", async () => {
+    const { storage, root } = directory();
+    await storage.write("a.md", text("old"));
+    const file = root.at("a.md");
+    if (!file) throw new Error("no file");
+    file.staleError = "NotFoundError";
+    file.beforeRead = () => {
+      file.replace(text(""));
+      root.children.delete("a.md");
+    };
+    expect(await storage.read("a.md")).toBeNull();
+  });
+
+  it("gives up after a bounded number of tries, and never retries another error", async () => {
+    const { storage, root } = directory();
+    await storage.write("a.md", text("old"));
+    const file = root.at("a.md");
+    if (!file) throw new Error("no file");
+    let reads = 0;
+    file.beforeRead = () => {
+      reads += 1;
+      file.replace(text(`v${String(reads)}`));
+    };
+    await expect(storage.read("a.md")).rejects.toMatchObject({ name: "NotReadableError" });
+    expect(reads).toBe(READ_TRIES);
+    reads = 0;
+    file.beforeRead = () => {
+      reads += 1;
+      throw new DOMException("no", "NotAllowedError");
+    };
+    await expect(storage.read("a.md")).rejects.toMatchObject({ name: "NotAllowedError" });
+    expect(reads).toBe(1);
   });
 
   it("reports a file where a folder is expected as missing", async () => {

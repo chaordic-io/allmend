@@ -7,12 +7,14 @@
 //! contents and stores [`Index::to_cache`] wherever it likes. Every answer is derived from the
 //! files alone (E11), so dropping the index and rebuilding it gives the same answers.
 
+mod blockers;
 mod cache;
 pub(crate) mod derived;
 mod links;
 pub(crate) mod order;
 mod project;
 mod record;
+mod tree;
 mod view;
 
 #[cfg(test)]
@@ -27,8 +29,10 @@ use crate::paths::VaultPath;
 use crate::project::Projects;
 use crate::vault::ContentHash;
 
+pub use blockers::{Blocker, LinkedTask};
 pub use cache::{CACHE_VERSION, CacheError};
 pub use links::{Backlink, BacklinkTarget, LinkRef, LinkTarget, OutgoingLink};
+pub use tree::{Progress, RelatedTask};
 pub use view::{
     GroupKey, HeadingHit, NoteInfo, ProjectInfo, SearchHit, SearchKind, TaskHit, TaskRef, ViewInfo,
     ViewQuery,

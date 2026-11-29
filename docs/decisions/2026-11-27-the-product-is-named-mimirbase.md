@@ -11,7 +11,7 @@ tests:
   - "crates/vault-mcp/tests/mcp.rs (MCP server name `mimirbase`, title `Mimirbase`)"
   - "crates/vault-core/src/vault/tests.rs (AGENTS.md names `mimirbase lint` and `.mimirbase/local`)"
   - "crates/mimirbased/tests/db/cases/process.rs (the `mimirbased` binary)"
-superseded-by:               # set later: the file of the decision that replaced it
+superseded-by: 2026-11-29-the-product-is-renamed-to-allmend.md
 ---
 
 ## Trigger
@@ -55,6 +55,48 @@ rename to mimirbase when convenient."
   companies exist in Switzerland, a core market (de-CH), and a Swiss word is muddied by places named
   Allmend. Kept Mimirbase. cde.app: held; too ambiguous to brand (CDE is also the Common Desktop
   Environment).
+
+### Alloy and AlloyPad (2026-11-29)
+
+The product owner considered "Alloy" (onalloy.com registered) and then "AlloyPad" (alloypad.com
+registered; their trademark search for AlloyPad came up empty). Found: Ringier AG holds the Swiss
+word mark ALLOY (no. 818929, filed 13.05.2024, registered 20.08.2024, protected to 13.05.2034,
+classes 9, 35, 38, 42), used for Ringier Advertising's in-house advertising data platform. Its class
+42 list covers SaaS, PaaS, software development and hosting and online ML text generation without an
+ad-tech limit (only "not related to alloys"); class 9 ends with "alle vorgenannten Waren im
+Zusammenhang mit … Datenverwaltungsplattform", whose reach (all of class 9 or only the items before
+it) is a legal question; class 38 covers online forums and user messaging. Advice given (not legal
+advice): "Pad" is descriptive for a notes app, so AlloyPad's dominant element is identical to the
+mark in the same classes — high risk in Switzerland; options: keep Mimirbase, a name without
+"Alloy", or a Swiss trademark lawyer's opinion and a coexistence agreement with Ringier. Undecided
+by the product owner on 2026-11-29; Mimirbase stands until they decide; the first release waits for
+the decision (suggested).
+
+The product owner also found a registered MIMIR mark (classes 7, 40, 42): embossing machines and
+rollers, engraving and embossing work, and class 42 limited to designing embossing tools and
+reading or designing embossed and laser security markings. No class 9 and no software services:
+low risk for Mimirbase (first read, not legal advice). Still to do before the first release: a
+clearance search for "Mimirbase" (and "Mimir") in classes 9 and 42 in CH, EU and US; note
+*Grafana Mimir* (a metrics database) as a findability point for "Mimir" alone *(verify)*.
+
+"Mimir" alone (with mimirbase.com) was considered on 2026-11-29 and advised against: Raintank, Inc.
+dba Grafana Labs filed MIMIR in the US (serial 97338417, classes 9 and 42, time-series database
+software; reported registered May 2026 by aggregators *(verify at USPTO TSDR)*) and lists Mimir™ in
+its trademark policy; Grafana Mimir is an AGPL developer tool whose binary is `mimir`, the same
+audience as ours. "Mimirbase" (coined, one word; CLI `mimirbase`/`mimirbased`) stays; the clearance
+search before the first release covers Grafana's MIMIR explicitly.
+
+"Oxide" (withoxide.com, onoxide.com, tryoxide.com free; the product owner's Swiss search found only
+"Vital Oxide", class 5) was considered on 2026-11-29 and advised against: Oxide Computer Company's US
+OXIDE registration in class 9 (serial 90471375, reg. 7255541 *(verify)*), well known to developers;
+OXIDE Corporation's international registration (serial 79364324, classes 7, 9, 10, 11, Dec 2024;
+check WIPO Madrid Monitor for CH/EU designations); a note app "Oxid Note"; OXID eSales (DACH
+e-commerce software) *(verify)*; and the rust/corrosion meaning for a product promising never to
+lose an edit. Mimirbase remains the strongest candidate.
+
+Outcome on 2026-11-29: the product owner, after Alloy, AlloyPad, Mimir, Oxide and a shortlist of
+material names: "mimirbase stays for now." The first release goes ahead as Mimirbase; the clearance
+search for "Mimirbase" (classes 9 and 42; CH, EU, US) remains a step of the publishing pass.
 
 ## Conventions taken during the build
 

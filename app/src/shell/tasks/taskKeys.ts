@@ -7,6 +7,9 @@ export const TASK_KEYS = {
   ArrowDown: "next",
   k: "previous",
   ArrowUp: "previous",
+  // R-3.6.67: fold and unfold a parent's subtasks, or go to the parent or the first subtask.
+  ArrowLeft: "collapse",
+  ArrowRight: "expand",
   x: "toggle",
   e: "edit",
   t: "today",

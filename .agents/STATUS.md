@@ -17,8 +17,8 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
 3. **Mobile:** iOS and Android shells, capture, widgets, notifications. iOS needs macOS.
 4. **Sharing:** members, roles, `@assign`, Today across vaults, SaaS deployment (server side mostly built).
 5. **Later:** direct client-to-store sync, live co-editing, comments, ICS feed, E2EE, web clipper,
-   calendar view and sync. Accepted and queued: version history (docs/proposals/version-history.md),
-   LikeC4 diagrams. Before app sync: insights (link graph, note health, stats; proposals/insights.md).
+   calendar view and sync. Accepted and queued, in this order (2026-11-29): LikeC4 diagrams, version
+   history (docs/proposals/version-history.md), procedures (docs/proposals/procedures.md). Before app sync: insights (link graph, note health, stats; proposals/insights.md).
    After app sync: notifications (desktop, web, mobile; no email; proposals/notifications.md).
    Last, after app sync and the sync server work: approvals (human-in-the-loop gates for agents,
    server-enforced, verifiable by other systems; proposals/approvals.md). Backlog proposals: calendar.md, web-clipper.md, business-model.md.
@@ -41,6 +41,8 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
 
 ## Follow-ups and known issues
 
+- mimirbased's per-vault history GC inside `gc_once` (server.rs ~165) reads `jiff::Timestamp::now()`
+  instead of the server's `Clock`, so tests can't freeze it (found 2026-11-29; no test depends on it yet).
 - Mobile file access (phase 3):
   - Android: a user-picked folder is a content URI, not a filesystem path, so it needs an `Fs` adapter over Tauri's Android storage plugin.
   - Phones need change detection by rescan (on foreground and on a timer), since `notify` is desktop-only.
@@ -63,14 +65,10 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
   dependencies only, trademark notice, CLA or DCO, and a lawyer's review of the CLA and the
   open/proprietary line (decision 2026-11-28-client-and-sync-server-are-agpl-…).
 - With sharing: a "Recently deleted" list of vaults (endpoint + UI) for restoring within 30 days.
-- Flaky, root cause not yet found: app/src/shell/notes/NotesTree.test.tsx "moves a note dropped
-  onto a folder" failed 1 in 30 isolated runs on 2026-11-28 after the settle() change, then 0 in
-  260 isolated and 0 in 6 full runs; the failing output wasn't kept. Reproduce with a loop of
-  `npx vitest run src/shell/notes/NotesTree.test.tsx` that keeps the first failing log.
-- The web build's DirectoryStorage.read (crates/vault-wasm/js/src/storage.ts) does getFile() then
-  arrayBuffer(): a file replaced at that moment by another program throws NotReadableError (seen in
-  the e2e helper 2026-11-28, fixed there with a retry). Same retry + a test against the fake file
-  system; queued with step 3a.
+- Files in the tree (step 3a): the CLI and MCP have no rename/move/delete/add-file commands or
+  tools yet (docs/spec/03-agents-mcp-cli.md); a follow-up when agents need them.
+- Desktop file drops: the window now has Tauri's `dragDropEnabled` off (R-3.6.64), so drops reach
+  the page; to be confirmed on Windows and macOS builds (no e2e drives an OS drag).
 - Tauri mobile maturity is the main stack risk. Capacitor is the fallback (stack decision).
 
 ## How to resume

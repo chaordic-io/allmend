@@ -39,7 +39,7 @@ export function rangeIn(offsets: Float64Array, top: number, bottom: number, over
 
 /**
  * The runs to render: `range` plus each pinned index (the selected row stays in the DOM, so the
- * listbox's active descendant always exists), as sorted, disjoint runs within `[0, count)`.
+ * list's active descendant always exists), as sorted, disjoint runs within `[0, count)`.
  */
 export function runsOf(range: Range, pinned: readonly number[], count: number): readonly Range[] {
   const all = [range, ...pinned.filter((i) => Number.isInteger(i) && i >= 0 && i < count).map((i) => ({ start: i, end: i + 1 }))]

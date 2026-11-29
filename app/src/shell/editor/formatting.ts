@@ -444,6 +444,27 @@ export function toggleCodeBlock(state: EditorState, model: ParseModel): Transact
   };
 }
 
+/** The table "Insert table" writes (R-3.6.66): two columns, a header row and one body row, empty. */
+export const TABLE_SKELETON = "|  |  |\n| --- | --- |\n|  |  |";
+
+/**
+ * Insert table (R-3.6.66): the skeleton on lines of its own, on the cursor's line when it is empty,
+ * else after it, a blank line kept on either side where text would touch it (so the line before
+ * stays out of it and the line after is no row of it); the cursor in its first header cell.
+ */
+export function insertTable(state: EditorState): TransactionSpec {
+  const line = state.doc.lineAt(state.selection.main.head);
+  const blank = (n: number) => n < 1 || n > state.doc.lines || state.doc.line(n).text.trim() === "";
+  const empty = line.text.trim() === "";
+  const before = empty ? (blank(line.number - 1) ? "" : "\n") : "\n\n";
+  const after = blank(line.number + 1) ? "" : "\n";
+  const from = empty ? line.from : line.to;
+  return {
+    changes: { from, to: line.to, insert: `${before}${TABLE_SKELETON}${after}` },
+    selection: EditorSelection.cursor(from + before.length + 2),
+  };
+}
+
 /** The innermost list item whose own line is `line` and whose text the fence at `openFrom` starts. */
 function itemOpening(model: ParseModel, line: number, openFrom: number): ItemInfo | undefined {
   let found: ItemInfo | undefined;

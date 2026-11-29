@@ -15,6 +15,7 @@ const entry = (op: ChangeEntry["op"]): ChangeEntry => ({
   paths: ["a.md" as NotePath],
   undoable: true,
   reviewed: true,
+  overwrote: null,
 });
 
 describe("R-3.6.23: changes worded per locale from the core's structure", () => {

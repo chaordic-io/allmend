@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::record::{FileEntry, LinkRecord};
+use super::tree::FileTree;
 use crate::ids::{NoteId, TaskId};
 use crate::model::LinkKind;
 use crate::ops::resolve::{Table, keys};
@@ -26,10 +27,15 @@ pub(crate) struct Derived {
     /// Folded titles.
     pub by_title: Multi<String, VaultPath>,
     pub task_ids: Multi<TaskId, (VaultPath, usize)>,
+    /// Each id a `@blocked-by` names (a valid task id), to the tasks naming it: the reverse
+    /// edges of the blocker graph (R-3.2.34).
+    pub blocked_by: Multi<TaskId, (VaultPath, usize)>,
     /// Link lookup keys (see [`link_key`]) to (source note, link index).
     pub link_keys: Multi<String, (VaultPath, usize)>,
     /// Full-text terms.
     pub terms: Multi<String, Doc>,
+    /// Each note's task tree (R-3.2.32).
+    pub trees: BTreeMap<VaultPath, FileTree>,
 }
 
 fn put<K: Ord, V: Ord>(map: &mut Multi<K, V>, key: K, value: V, insert: bool) {
@@ -54,6 +60,11 @@ impl Derived {
 
     fn apply(&mut self, e: &FileEntry, insert: bool) {
         let p = &e.path;
+        if insert {
+            self.trees.insert(p.clone(), FileTree::of(&e.tasks));
+        } else {
+            self.trees.remove(p);
+        }
         if let Some(id) = &e.id {
             put(&mut self.by_id, id.clone(), p.clone(), insert);
         }
@@ -70,6 +81,9 @@ impl Derived {
         for (i, t) in e.tasks.iter().enumerate() {
             if let Some(id) = &t.id {
                 put(&mut self.task_ids, id.clone(), (p.clone(), i), insert);
+            }
+            for blocker in t.blocked_by.iter().filter_map(|v| TaskId::parse(v).ok()) {
+                put(&mut self.blocked_by, blocker, (p.clone(), i), insert);
             }
             let text = format!("{}\n{}", t.title, t.description);
             for term in words(&text) {

@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use serde_json::Value;
-use vault_core::query::{StatusSpec, Term};
+use vault_core::query::{Assignee, StatusSpec, Term};
 
 fn s(v: &Value) -> &str {
     v.as_str().unwrap_or("")
@@ -71,6 +71,24 @@ pub fn tasks(v: &Value) -> String {
             let term = Term::StatusName(StatusSpec::Named(status.to_owned()));
             let _ = write!(out, "  {term}");
         }
+        for handle in t["assignees"].as_array().into_iter().flatten() {
+            let term = Term::Assign(Assignee::Handle(s(handle).to_owned()));
+            let _ = write!(out, "  {term}");
+        }
+        // Waiting on an open blocker (R-3.2.34, R-3.3.78), as the term that finds it.
+        if t["blocked"].as_bool() == Some(true) {
+            let _ = write!(out, "  {}", Term::Blocked);
+        }
+        // The task tree (R-3.2.32): a parent's closed subtasks of how many, a subtask's parent.
+        if let (Some(done), Some(total)) = (
+            t["progress"]["done"].as_u64(),
+            t["progress"]["total"].as_u64(),
+        ) {
+            let _ = write!(out, "  subtasks {done}/{total}");
+        }
+        if let Some(parent) = t["parent"]["title"].as_str() {
+            let _ = write!(out, "  in: {parent}");
+        }
         let _ = writeln!(out, "  ({}:{})", s(&t["path"]), t["line"]);
     }
     let shown = v["tasks"].as_array().map_or(0, Vec::len);
@@ -132,6 +150,46 @@ pub fn task(v: &Value) -> String {
     }
     for sub in v["subtasks"].as_array().into_iter().flatten() {
         let _ = writeln!(out, "  {} {}", checkbox(&sub["status"]), s(&sub["title"]));
+    }
+    // What it waits on and what waits on it (R-3.3.78).
+    for b in v["blocked_by"].as_array().into_iter().flatten() {
+        match b["state"].as_str() {
+            Some("missing") | None => {
+                let _ = writeln!(out, "  blocked by: (missing) {}", s(&b["id"]));
+            }
+            Some(_) => {
+                let _ = writeln!(
+                    out,
+                    "  blocked by: {} {} ({})",
+                    checkbox(&b["state"]),
+                    s(&b["title"]),
+                    s(&b["id"])
+                );
+                // Its answer (R-3.3.80): the Outcome, the ticked options, the linked notes.
+                if let Some(text) = b["outcome"].as_str() {
+                    let _ = writeln!(out, "    outcome: {text}");
+                }
+                for o in b["ticked"].as_array().into_iter().flatten() {
+                    let _ = writeln!(out, "    ticked: {}", s(&o["title"]));
+                }
+                for n in b["notes"].as_array().into_iter().flatten() {
+                    let _ = writeln!(out, "    note: {} ({})", s(&n["title"]), s(&n["path"]));
+                }
+            }
+        }
+    }
+    for b in v["blocks"].as_array().into_iter().flatten() {
+        let _ = writeln!(
+            out,
+            "  blocks: {} {} ({})",
+            checkbox(&b["status"]),
+            s(&b["title"]),
+            if b["id"].is_null() {
+                format!("{}:{}", s(&b["path"]), b["line"])
+            } else {
+                s(&b["id"]).to_owned()
+            }
+        );
     }
     for b in v["backlinks"].as_array().into_iter().flatten() {
         let _ = writeln!(out, "  linked from {}", s(&b["source"]));

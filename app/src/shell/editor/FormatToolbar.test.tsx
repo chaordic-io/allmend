@@ -149,6 +149,30 @@ describe("R-3.6.50: the formatting toolbar", () => {
     expect(text()).toBe("# T\n\ntitle\n");
   });
 
+  it("inserts a table from the keyboard and the mouse, as text the normal save writes (R-3.6.66)", async () => {
+    const { toolbar, button, select, text, editor, core } = await openText("Notes\n");
+    // The last button; it inserts, so it is never shown pressed.
+    expect(within(toolbar()).getAllByRole("button").at(-1)).toBe(button("format.table"));
+    expect(button("format.table")).not.toHaveAttribute("aria-pressed");
+    expect(button("format.table")).toHaveAttribute("title", "Insert table");
+    select(2);
+    act(() => {
+      present(within(toolbar()).getAllByRole("button")[0]).focus();
+    });
+    await userEvent.keyboard("{End}{Enter}");
+    expect(text()).toBe("Notes\n\n|  |  |\n| --- | --- |\n|  |  |\n");
+    expect(editor.state.selection.main.head).toBe(9);
+    await waitFor(
+      () => {
+        expect(core.applied.at(-1)?.ops[0]).toMatchObject({ kind: "write_note", path: PATH, text: "Notes\n\n|  |  |\n| --- | --- |\n|  |  |\n" });
+      },
+      { timeout: SAVE_DELAY_MS + 2000 },
+    );
+    select(0);
+    await userEvent.click(button("format.table"));
+    expect(text()).toBe("Notes\n\n|  |  |\n| --- | --- |\n|  |  |\n\n|  |  |\n| --- | --- |\n|  |  |\n");
+  });
+
   it("is one tab stop, moved through with the arrow keys, Home and End", async () => {
     const { toolbar } = await openText("x\n");
     const buttons = within(toolbar()).getAllByRole("button");

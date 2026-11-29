@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Load } from "../useLoad";
 import { useT } from "../../i18n/useT";
 import { EmptyState } from "../EmptyState";
@@ -8,6 +9,8 @@ export interface LinkItem {
   readonly href: string;
   readonly title: string;
   readonly detail?: string;
+  /** A control at the row's end (a project's status menu on the Projects page, R-3.6.60). */
+  readonly action?: ReactNode;
   /** The heading the item is listed under (its vault's name when several are open, 06). */
   readonly group?: { readonly key: string; readonly name: string };
 }
@@ -16,11 +19,12 @@ function Rows({ items }: { readonly items: readonly LinkItem[] }) {
   return (
     <ul className="list">
       {items.map((item) => (
-        <li key={item.key} className="list__row">
+        <li key={item.key} className={item.action === undefined ? "list__row" : "list__row list__row--actions"}>
           <a className="list__title" href={item.href}>
             {item.title}
           </a>
           {item.detail !== undefined && <span className="list__detail">{item.detail}</span>}
+          {item.action}
         </li>
       ))}
     </ul>

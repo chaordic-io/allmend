@@ -7,8 +7,10 @@
 //!
 //! Exit codes (R-3.3.53): 0 success; 1 the command failed (not found, invalid input, the file
 //! changed since the given rev); 2 invalid usage; 3 no vault, or the vault cannot be read; 4 a
-//! write kept conflicting or an undo found the file moved on; 5 `lint` found errors or warnings.
+//! write kept conflicting or an undo found the file moved on; 5 `lint` found errors or warnings;
+//! 6 the server cannot be reached or refused; 7 a claim was refused (R-3.3.79).
 
+mod claims;
 mod cli;
 mod commands;
 mod output;

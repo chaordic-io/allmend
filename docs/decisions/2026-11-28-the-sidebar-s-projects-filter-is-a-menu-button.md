@@ -7,7 +7,7 @@ people: []                   # who decided (names or roles); empty when an agent
 area: [ux]                   # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.6.60]             # the docs/SPEC.md section(s)
 tests: [app/src/shell/notes/ProjectStatus.test.tsx]
-superseded-by:               # set later: the file of the decision that replaced it
+superseded-by: docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md
 ---
 
 ## Trigger
@@ -26,8 +26,7 @@ ragged rows (measured in Chromium in all 12 locales).
   current choice ("Active ▾"), named "Projects shown: Active" for screen readers. It opens the
   app's one popup menu (the status menu's) with the four choices as radio items (`menuitemradio`,
   the current one checked), moved through with the arrow keys and chosen with Enter; Escape closes
-  it. *(assumed 2026-11-28, not confirmed: the form is the agent's; the product owner asked only
-  that it fit.)*
+  it. (confirmed by the product owner, 2026-11-28)
 - The Projects page keeps the segmented control "Active · Done · Archived · All": the main area has
   room for it. Both are one remembered choice, as before.
 - The button never grows past the sidebar; a label too long for it ends in an ellipsis (none does
@@ -42,3 +41,10 @@ ragged rows (measured in Chromium in all 12 locales).
   filter.
 - A native `<select>`: it fits, but looks unlike every other control in the sidebar, and its popup
   is the platform's, not the app's.
+
+## Superseded
+
+The sidebar's filter menu button was removed on 2026-11-29 (product owner: "The toggle is quite
+ugly"); the sidebar lists active and paused projects with no filter, and the Projects page keeps
+its segmented control as its own choice
+(docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md).

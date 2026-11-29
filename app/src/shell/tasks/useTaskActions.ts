@@ -2,17 +2,30 @@ import { useCallback } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import type { ApplyResult, Op, TaskId, TaskRef, TaskRow, VaultId } from "../../core/types";
-import { useT } from "../../i18n/useT";
+import { useList, useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";
 import { formatPlainDate } from "../format";
 import { useReportError } from "../CoreErrorMessage";
 import { useToast } from "../Toast";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { currentPick, statusOp, type StatusPick } from "./statusMenu";
+import { holderNames, movedUnderneath } from "./claims";
+import { useCompleteOp } from "./Outcome";
 
 export const refOf = (row: TaskRow): TaskRef => ({ vault: row.vault, path: row.path, line: row.line, id: row.id });
 
-/** Applies ops for a task view: reports failures, refreshes, and offers undo where it applies. */
+/**
+ * The writes the "moved underneath" notice was shown for (R-3.6.70): the toast a caller would show
+ * for one ("Task deleted.") gives way to it, as one toast is shown at a time and both undo the
+ * same write.
+ */
+const NOTICED = new WeakSet<object>();
+
+/**
+ * Applies ops for a task view: reports failures, refreshes, and offers undo where it applies. A
+ * write that went over a claim the row did not show says so, with Undo (R-3.6.70): the person's
+ * write stands (last write wins), the notice only tells them.
+ */
 export function useTaskActions(): {
   apply: (row: TaskRow, ops: readonly Op[]) => Promise<ApplyResult | null>;
   toggle: (row: TaskRow) => Promise<void>;
@@ -20,30 +33,51 @@ export function useTaskActions(): {
   const core = useCore();
   const report = useReportError();
   const { bump } = useAppState();
+  const t = useT();
+  const list = useList();
+  const undoToast = useUndoToast();
 
   const apply = useCallback(
     async (row: TaskRow, ops: readonly Op[]) => {
       try {
         const result = await core.applyOps(row.vault, ops);
         bump();
+        const holder = movedUnderneath(row, ops, result);
+        if (holder !== null) {
+          const text = holder.by.length === 0 ? t("task.heldMovedSomeone") : t("task.heldMoved", { names: holderNames(t, list, holder.by, false), count: holder.by.length });
+          undoToast(row.vault, result, text);
+          NOTICED.add(result);
+        }
         return result;
       } catch (raw: unknown) {
         report(raw);
         return null;
       }
     },
-    [core, bump, report],
+    [core, bump, report, t, list, undoToast],
   );
 
   const completed = useCompletionToast();
+  const completeOp = useCompleteOp();
   const toggle = useCallback(
     async (row: TaskRow) => {
       const completing = row.status === "open";
-      const result = await apply(row, [{ kind: completing ? "complete" : "reopen", task: refOf(row) }]);
+      let op: Op | null = { kind: "reopen", task: refOf(row) };
+      if (completing) {
+        // A task others wait on asks for an Outcome first (R-3.6.71); Cancel completes nothing.
+        try {
+          op = await completeOp(refOf(row), row.blocking);
+        } catch (raw: unknown) {
+          report(raw);
+          return;
+        }
+      }
+      if (op === null) return;
+      const result = await apply(row, [op]);
       if (result === null || !completing) return;
       completed(row.vault, result);
     },
-    [apply, completed],
+    [apply, completed, completeOp, report],
   );
 
   return { apply, toggle };
@@ -55,7 +89,10 @@ export function changesOf(result: Pick<ApplyResult, "change" | "changes">): read
   return result.change === null ? [] : [result.change];
 }
 
-/** A toast with Undo for a write: Undo takes back every change it made, newest first (one undo). */
+/**
+ * A toast with Undo for a write: Undo takes back every change it made, newest first (one undo).
+ * None for a write the "moved underneath" notice was shown for: that notice has the same Undo.
+ */
 export function useUndoToast(): (vault: VaultId, result: Pick<ApplyResult, "change" | "changes">, text: string) => void {
   const core = useCore();
   const toast = useToast();
@@ -63,6 +100,7 @@ export function useUndoToast(): (vault: VaultId, result: Pick<ApplyResult, "chan
   const { bump } = useAppState();
   return useCallback(
     (vault, result, text) => {
+      if (NOTICED.has(result)) return;
       const changes = changesOf(result);
       if (changes.length === 0) {
         toast({ text });

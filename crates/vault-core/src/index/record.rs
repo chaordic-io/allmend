@@ -56,6 +56,8 @@ pub(crate) struct TaskRecord {
     /// `@status` as written, trimmed (R-3.1.65), whatever the checkbox says.
     pub status_token: Option<String>,
     pub assignees: Vec<String>,
+    /// Every `@blocked-by` value, trimmed, each once in written order (R-3.1.70).
+    pub blocked_by: Vec<String>,
     pub project_token: Option<String>,
     pub heading_path: Vec<String>,
 }
@@ -153,6 +155,7 @@ impl TaskRecord {
             priority: task.priority(),
             status_token: task.status_token().map(str::to_owned),
             assignees: task.assignees().into_iter().map(str::to_owned).collect(),
+            blocked_by: task.blocked_by().into_iter().map(str::to_owned).collect(),
             project_token: task.project().map(str::to_owned),
             heading_path: task.location.heading_path.clone(),
         }

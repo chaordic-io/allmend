@@ -4,6 +4,7 @@ import { useT } from "../i18n/useT";
 import { usePlatform } from "../platform/PlatformProvider";
 import { SECTIONS } from "../routing/routes";
 import { requestAttach } from "./attachments/attach";
+import { isNotePath } from "./attachments/files";
 import { useRoute } from "../routing/useRoute";
 import { ariaChord, formatChord, SHORTCUTS, type Chord, type Platform } from "../shortcuts/keymap";
 import { useShortcuts } from "../shortcuts/useShortcuts";
@@ -24,6 +25,7 @@ import { rememberNote } from "./notes/recent";
 import { initialTab, SIDEBAR_LABELS, SIDEBAR_TAB_KEY, tabOfRoute, type SidebarTab } from "./sidebar";
 import { Sidebar } from "./Sidebar";
 import { ToastProvider, useToast } from "./Toast";
+import { OutcomeProvider } from "./tasks/Outcome";
 import { useLoad } from "./useLoad";
 import { useVaultState } from "./useVaultState";
 import { Main, SectionHeading } from "./views/Main";
@@ -40,7 +42,9 @@ export function Shell({ platform: keyboardPlatform }: { readonly platform: Platf
   return (
     <KeyboardPlatform.Provider value={keyboardPlatform}>
       <ToastProvider>
-        <ShellBody platform={keyboardPlatform} />
+        <OutcomeProvider>
+          <ShellBody platform={keyboardPlatform} />
+        </OutcomeProvider>
       </ToastProvider>
     </KeyboardPlatform.Provider>
   );
@@ -78,8 +82,9 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const showNotes = useCallback(() => {
     setTab("notes");
   }, []);
-  // The Notes tab's "Recent": every note opened, in the vault the route names (or the first).
-  const openNote = route.section === "notes" && route.path !== undefined ? { vault: route.vault ?? vault?.id, path: route.path } : null;
+  // The Notes tab's "Recent": every note opened, in the vault the route names (or the first); a
+  // file's page is not a note and is not remembered (R-3.6.63, assumed 2026-11-28).
+  const openNote = route.section === "notes" && route.path !== undefined && isNotePath(route.path) ? { vault: route.vault ?? vault?.id, path: route.path } : null;
   const recentVault = openNote?.vault;
   const recentPath = openNote?.path;
   useEffect(() => {
@@ -156,7 +161,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
 
   // A boolean, not the route: the route is a new object on every render, and would rebuild the
   // commands each time.
-  const noteOpen = route.section === "notes" && route.path !== undefined;
+  const noteOpen = route.section === "notes" && route.path !== undefined && isNotePath(route.path);
   const modLabel = t("shortcut.mod");
   const shiftLabel = t("shortcut.shift");
   const hasVault = vault !== null;

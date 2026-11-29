@@ -5,18 +5,19 @@ import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { NotePath, VaultId } from "../../core/types";
+import type { NotePath, TaskId, VaultId } from "../../core/types";
 import { App } from "../../App";
 import de from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, demoConflict, PROJECT_PATH, websiteNote } from "../../test/demoData";
-import { okResult, task } from "../../test/fakeCore";
+import { detailOf, keyOf, okResult, refOf, task } from "../../test/fakeCore";
 import { coreParse } from "../../test/coreParse";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
 import { ERROR_MESSAGES } from "../errors";
 import { freshModel } from "./editorFormat";
-import { linkContext, SAVE_DELAY_MS } from "./NoteEditor";
+import { linkContext } from "../linkContext";
+import { SAVE_DELAY_MS } from "./NoteEditor";
 
 // The demo project is a folder whose note is its index.md (R-3.1.36,
 // docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
@@ -34,9 +35,10 @@ async function missingLink(editor: EditorView, root: ShadowRoot): Promise<HTMLEl
   });
 }
 
-async function openNote(hash = NOTE_HASH, conflicts = false, platform: FakePlatform = createFakePlatform()) {
+async function openNote(hash = NOTE_HASH, conflicts = false, platform: FakePlatform = createFakePlatform(), prepare: (core: ReturnType<typeof createDemoCore>) => void = () => undefined) {
   window.location.hash = hash;
   const core = createDemoCore({ conflicts });
+  prepare(core);
   const view = renderApp({ core, platform });
   const host = await waitFor(
     () => {
@@ -168,6 +170,59 @@ describe("R-3.6.19: the editor's live preview", () => {
     expect(core.applied[1]?.ops).toEqual([{ kind: "complete", task: { vault: "v-personal", path: PROJECT_PATH, line: draftLine, id: "t-3c4d" } }]);
   });
 
+  it("R-3.6.71: a checkbox of a task others wait on asks for an Outcome first, and Cancel completes nothing", async () => {
+    const { root, core } = await openNote();
+    const original = websiteNote();
+    const line = original.text.split("\n").findIndex((l) => l.includes("Draft copy")) + 1;
+    const ref = { vault: "v-personal" as VaultId, path: PROJECT_PATH, line, id: "t-3c4d" as TaskId };
+    core.data.details[keyOf(ref)] = detailOf(task("Draft copy", { ...ref, blocking: true }), { blocks: [{ id: null, path: PROJECT_PATH, line: 1, title: "Launch", status: "open" }] });
+    const draft = root.querySelectorAll<HTMLElement>(".cm-checkbox")[1];
+    if (draft === undefined) throw new Error("no checkbox");
+    fireEvent.mouseDown(draft);
+    const dialog = await screen.findByRole("dialog", { name: en["outcome.title"] });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["outcome.cancel"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(core.applied.filter((a) => a.ops.some((op) => op.kind === "complete"))).toEqual([]);
+    fireEvent.mouseDown(draft);
+    await userEvent.type(within(await screen.findByRole("dialog", { name: en["outcome.title"] })).getByRole("combobox"), "Shipped");
+    await userEvent.click(screen.getByRole("button", { name: en["outcome.complete"] }));
+    await waitFor(() => {
+      expect(core.applied.at(-1)?.ops).toEqual([{ kind: "complete", task: ref, outcome: "Shipped" }]);
+    });
+  });
+
+  it("R-3.6.71: completing a task others wait on inside a query block asks for an Outcome too", async () => {
+    // The query widget renders in a React root of its own: the app's dialog reaches it only
+    // through the editor's widget context (OutcomeBridge).
+    const blocking = (core: ReturnType<typeof createDemoCore>) => {
+      for (const key of Object.keys(core.data.tasks)) {
+        core.data.tasks[key] = (core.data.tasks[key] ?? []).map((r) => {
+          if (!r.title.startsWith("Draft copy")) return r;
+          const row = { ...r, blocking: true };
+          core.data.details[keyOf(refOf(row))] = detailOf(row, { blocks: [{ id: null, path: PROJECT_PATH, line: 1, title: "Launch", status: "open" }] });
+          return row;
+        });
+      }
+    };
+    const { root, core } = await openNote(NOTE_HASH, false, createFakePlatform(), blocking);
+    const widget = await waitFor(() => {
+      const el = root.querySelector<HTMLElement>(".cm-query");
+      if (el?.textContent.includes("Draft copy") !== true) throw new Error("query widget not ready");
+      return el;
+    });
+    const before = core.applied.length;
+    await userEvent.click(present(within(widget).getAllByRole("checkbox").find((c) => c.getAttribute("aria-label")?.includes("Draft copy") === true)));
+    const dialog = await screen.findByRole("dialog", { name: en["outcome.title"] });
+    await userEvent.type(within(dialog).getByRole("combobox"), "Shipped");
+    await userEvent.click(within(dialog).getByRole("button", { name: en["outcome.complete"] }));
+    await waitFor(() => {
+      expect(core.applied.length).toBeGreaterThan(before);
+    });
+    expect(core.applied.at(-1)?.ops).toEqual([expect.objectContaining({ kind: "complete", outcome: "Shipped" })]);
+  });
+
   it("renders a query block as a live task list", async () => {
     const { root } = await openNote();
     const widget = await waitFor(() => {
@@ -175,7 +230,7 @@ describe("R-3.6.19: the editor's live preview", () => {
       if (el?.textContent.includes("Draft copy") !== true) throw new Error("query widget not ready");
       return el;
     });
-    expect(within(widget).getByRole("listbox", { name: en["editor.queryLabel"] })).toBeInTheDocument();
+    expect(within(widget).getByRole("tree", { name: en["editor.queryLabel"] })).toBeInTheDocument();
   });
 
   it("remembers a query block's status choice for that block in that note and vault (R-3.6.45)", async () => {

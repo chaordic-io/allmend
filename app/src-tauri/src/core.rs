@@ -17,6 +17,7 @@ use vault_core::history::Actor;
 use vault_core::index::{LinkRef, LinkTarget};
 use vault_core::model::Span;
 use vault_core::paths::VaultPath;
+use vault_core::query::Assignee;
 use vault_core::session::api::{
     ApplyResult, Backlink, CapturePreview, CaptureRequest, CaptureResult, ChangeEntry, FolderEntry,
     HistoryFilter, NoteDocument, NoteSummary, Op, ProjectSummary, SearchHit, SearchKind,
@@ -878,7 +879,8 @@ pub fn core_close_vault(vaults: State<'_, Vaults>, vault: String) -> Result<(), 
 
 /// Tasks for a query, across the scope's vaults, merged by the first vault's view; a vault
 /// whose query fails is listed beside the others' tasks (R-3.6.30, R-3.6.31). `status` is the
-/// list's "To do · Done · All" choice (R-3.10.18); none lists what the query asks for.
+/// list's "To do · Done · All" choice (R-3.10.18); none lists what the query asks for. `assign`
+/// is its "Assigned to" choice (R-3.10.28); none is everyone.
 ///
 /// # Errors
 /// An unknown vault.
@@ -889,12 +891,14 @@ pub fn core_query_tasks(
     scope: Scope,
     query: TaskQuery,
     status: Option<StatusChoice>,
+    assign: Option<Assignee>,
 ) -> Result<TaskQueryResult, ApiError> {
     let scoped = vaults.scoped(&scope)?;
     merge::task_results(scoped.iter().map(|open| {
         (
             open.id.clone(),
-            open.session().query_tasks_with(&query, status),
+            open.session()
+                .query_tasks_for(&query, status, assign.as_ref()),
         )
     }))
 }
@@ -1129,6 +1133,21 @@ pub fn core_undo(
     change: String,
 ) -> Result<ApplyResult, ApiError> {
     vaults.get(&vault)?.session().undo(&change, &ACTOR)
+}
+
+/// Restores what an outside write overwrote, as the app (R-3.10.32): merged back with the 3-way
+/// merge, keeping both.
+///
+/// # Errors
+/// As the session's `restore`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_restore(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    change: String,
+) -> Result<ApplyResult, ApiError> {
+    vaults.get(&vault)?.session().restore(&change, &ACTOR)
 }
 
 /// Parses capture text with the first vault's settings (its week start, today); `date_order`

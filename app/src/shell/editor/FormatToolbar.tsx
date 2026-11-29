@@ -1,5 +1,5 @@
 // The formatting toolbar above a note's text (R-3.6.50): headings, bold, italic,
-// strikethrough, inline code, code block, link, bullets, numbers, task and quote. A toolbar with roving focus
+// strikethrough, inline code, code block, link, bullets, numbers, task, quote and insert table. A toolbar with roving focus
 // (arrow keys, Home, End); the buttons keep the editor's selection and show pressed when the
 // core's parse says the format is there.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -40,6 +40,7 @@ const ICONS: Readonly<Record<string, ReactNode>> = {
   task: <path d="M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8.5 12l2.5 2.5 4.5-5" />,
   quote: <path d="M5 6v12M10 7h10M10 12h10M10 17h7" />,
   codeBlock: <path d="M4 4h16v16H4zM9.5 9l-2.5 3 2.5 3M14.5 9l2.5 3-2.5 3" />,
+  table: <path d="M4 5h16v14H4zM4 10h16M4 14.5h16M12 5v14" />,
 };
 
 function Icon({ name }: { readonly name: string }) {
@@ -54,7 +55,8 @@ interface ButtonSpec {
   readonly id: string;
   readonly label: MessageKey;
   readonly action: FormatAction;
-  readonly pressed: (state: FormatState) => boolean;
+  /** Whether the format is on at the selection; none for an action that only inserts. */
+  readonly pressed?: (state: FormatState) => boolean;
   readonly keys?: Keys;
 }
 
@@ -69,6 +71,7 @@ const BUTTONS: readonly ButtonSpec[] = [
   { id: "ordered", label: "format.numbers", action: { kind: "list", list: "ordered" }, pressed: (s) => s.ordered, keys: { key: "7", shift: true } },
   { id: "task", label: "format.task", action: { kind: "list", list: "task" }, pressed: (s) => s.task, keys: { key: "9", shift: true } },
   { id: "quote", label: "format.quote", action: { kind: "quote" }, pressed: (s) => s.quote },
+  { id: "table", label: "format.table", action: { kind: "table" } },
 ];
 
 const LEVELS: readonly { readonly level: number; readonly label: MessageKey; readonly keys?: Keys }[] = [
@@ -226,7 +229,7 @@ export function FormatToolbar({ state, platform, onAction }: { readonly state: F
           type="button"
           className="format-toolbar__button"
           tabIndex={active === index + 1 ? 0 : -1}
-          aria-pressed={button.pressed(state)}
+          {...(button.pressed === undefined ? {} : { "aria-pressed": button.pressed(state) })}
           aria-label={t(button.label)}
           title={tip(t(button.label), button.keys)}
           {...(button.keys === undefined ? {} : { "aria-keyshortcuts": ariaShortcut(button.keys, platform) })}

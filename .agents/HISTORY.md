@@ -60,3 +60,33 @@ end-to-end and smoke numbers). Example:
   menu offered To do and Done against their 2026-11-27 words (decision 2026-11-28-the-status-menu-
   offers-only-…), and the sidebar's Projects filter overflowed (now a menu button). Also: Tasks/Notes
   tabs fit every locale; a ProjectStatus test race; desktop e2e builds its locales (LOCPATH).
+
+- 2026-11-29 00:48: step 3a verified (files in the notes tree, R-3.1.68, R-3.6.62–64, R-3.10.25–27;
+  proposal files-in-the-tree.md built). Product owner confirmed all open assumptions (decision
+  2026-11-28-the-statuses-and-files-in-the-tree-assumptions-…). NotesTree flake root-caused (act
+  scope after the move toast). Web storage read retry; a capture save failure (proptest) fixed.
+
+- 2026-11-29 03:40: test build 2 (no hold, product owner): step 3b tables verified (R-3.1.69,
+  R-3.6.65–66; proposal tables.md built). Also: capture escaping made linear (review finding),
+  table links/embeds clickable, desktop e2e driver retries stale elements, a flaky mimirbased
+  process test fixed.
+
+- 2026-11-29 05:42: step 4.1 verified (people + agents: nested subtasks in lists, Assigned to
+  filter, assignee identities; R-3.2.32–33, R-3.3.77, R-3.6.67–68, R-3.10.28; guide v8). Also:
+  narrow task rows no longer reserve hidden actions' width (R-3.6.47, assumed).
+
+- 2026-11-29 07:49: step 4.2 verified (blockers: `@blocked-by`, blocked as its own derived state
+  `is:blocked`, Blocked by / Blocks UI, get_task with blockers; R-3.1.70, R-3.2.34, R-3.3.78,
+  R-3.6.69, R-3.10.29; decision 2026-11-29-blocked-is-a-state-…). Duplicate blocker ids refused;
+  MCP fields / CLI --set can't write blocked-by (assumed, review questions open).
+
+- 2026-11-29 11:08: step 4.3 verified (claims: conditional claim as one compare-and-swap re-checked
+  under the lock, modes, instances, release, stale, `next`; server-confirmed through the sync
+  client; R-3.3.79, R-3.4.30, R-3.6.70, R-3.10.30, R-3.13.8; decision 2026-11-29-a-claim-is-one-
+  compare-and-swap-…). mimirbased tests run on a frozen clock (the purge test's flake).
+
+- 2026-11-29 16:07: TEST BUILD 3 (as Mimirbase), HOLD for the product owner's commit. Since f96482b:
+  files in the tree (3a), tables (3b), people + agents (4.1 subtasks + Assigned to, 4.2 blockers,
+  4.3 claims, 4.4 Outcome, 4.5 overwrite detection), the projects change, narrow rows. Verified:
+  review all units, 0 open; gate; e2e web 137, desktop 67; smoke; AppImage 16:06. Decided today:
+  rename to Allmend (next), agents in the app in the first release, AGPL-3.0-or-later.

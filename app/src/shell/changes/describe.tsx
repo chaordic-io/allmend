@@ -7,26 +7,31 @@ export function parseActor(actor: Actor): { kind: string; name: string } {
   return colon === -1 ? { kind: actor, name: "" } : { kind: actor.slice(0, colon), name: actor.slice(colon + 1) };
 }
 
-/** Who made a change, in words (an agent and a device are named as such). */
-export function ActorName({ actor }: { readonly actor: Actor }) {
-  const t = useT();
+/** Who made a change, as text (an agent and a device are named as such). */
+export function actorText(t: ReturnType<typeof useT>, actor: Actor): string {
   const { kind, name } = parseActor(actor);
   switch (kind) {
     case "user":
-      return <>{name}</>;
+      return name;
     case "device":
-      return <>{t("actor.device", { name })}</>;
+      return t("actor.device", { name });
     case "agent":
-      return <>{t("actor.agent", { name })}</>;
+      return t("actor.agent", { name });
     case "app":
-      return <>{t("actor.app")}</>;
+      return t("actor.app");
     case "cli":
-      return <>{t("actor.cli")}</>;
+      return t("actor.cli");
     case "system":
-      return <>{t("actor.system")}</>;
+      return t("actor.system");
     default:
-      return <>{t("actor.external")}</>;
+      return t("actor.external");
   }
+}
+
+/** Who made a change, in words (an agent and a device are named as such). */
+export function ActorName({ actor }: { readonly actor: Actor }) {
+  const t = useT();
+  return <>{actorText(t, actor)}</>;
 }
 
 const OP_MESSAGES = {

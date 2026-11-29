@@ -89,6 +89,20 @@ function isNotFound(e: unknown): boolean {
   return e instanceof DOMException && (e.name === "NotFoundError" || e.name === "TypeMismatchError");
 }
 
+/**
+ * A read of a file replaced while it was read (a `File` snapshot gone stale): NotReadableError,
+ * or NotFoundError in WebKit and sometimes in Chromium, whose snapshot names the bytes the
+ * replace took away while the file itself is still there.
+ */
+function isStale(e: unknown): boolean {
+  return e instanceof DOMException && (e.name === "NotReadableError" || e.name === "NotFoundError");
+}
+
+/** How many times a read is tried when the file is replaced under it, and the wait before the
+ * next try (times the tries so far), in milliseconds. */
+export const READ_TRIES = 5;
+const READ_RETRY_MS = 10;
+
 /** A lock shared by every tab of this origin when the Web Locks API exists, else per page. */
 export type Locker = (name: string) => Promise<() => Promise<void>>;
 
@@ -235,9 +249,20 @@ export class DirectoryStorage implements VaultStorage {
   }
 
   async read(path: string): Promise<Uint8Array | null> {
-    const handle = await this.file(path, false);
-    if (!handle) return null;
-    return new Uint8Array(await (await handle.getFile()).arrayBuffer());
+    // A `File` from getFile() is a snapshot: when another program (or tab) replaces the file
+    // before its bytes are read, the read fails (isStale). The file is looked up and taken again,
+    // a few times, as for any reader, so one removed meanwhile reads as missing; other errors
+    // are not retried.
+    for (let tries = 1; ; tries += 1) {
+      const handle = await this.file(path, false);
+      if (!handle) return null;
+      try {
+        return new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      } catch (e) {
+        if (!isStale(e) || tries >= READ_TRIES) throw e;
+        await new Promise((resolve) => setTimeout(resolve, READ_RETRY_MS * tries));
+      }
+    }
   }
 
   async write(path: string, data: Uint8Array): Promise<void> {

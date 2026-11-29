@@ -158,8 +158,9 @@ impl Session {
             // before it keep their places.
             open.sort_by(|a, b| (&b.path, b.index).cmp(&(&a.path, a.index)));
             for at in open {
-                self.run(
-                    &|s, g| ops::complete(s, &at, &stamp, &zone, g),
+                self.run_on(
+                    &at,
+                    &|s, g| ops::complete(s, &at, &stamp, &zone, None, g),
                     actor,
                     result,
                 )?;

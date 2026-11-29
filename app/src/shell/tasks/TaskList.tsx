@@ -8,7 +8,7 @@ import { formatHash } from "../../routing/routes";
 import { formatDayHeading, GLYPHS } from "../format";
 import { addDays, localDate } from "./dates";
 import { AddTaskRow } from "./AddTaskRow";
-import { groupHeading, headingsFor, type GroupHeading } from "./groups";
+import { groupHeading, groupKey, headingsFor, type GroupHeading } from "./groups";
 import { useHeadingText } from "./headingText";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { DueDialog, ProjectDialog } from "./TaskDialogs";
@@ -16,8 +16,11 @@ import { matchShortcut } from "../../shortcuts/keymap";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { matchTaskKey, nextPriority } from "./taskKeys";
 import { firstLink, useOpenTitleLink } from "./titleLinks";
-import { TaskRowView } from "./TaskRowView";
+import { TaskRowView, type RowFold } from "./TaskRowView";
+import { rememberedFolds, rememberFolds } from "./statusMemory";
+import { rowKey, subtreeKeys, taskTree, type TreeRow } from "./tree";
 import { useVirtualList } from "./useVirtualList";
+import { usePressHold } from "./pressHold";
 import { isOpened, openedOf, refOf, useChooseStatus, useTaskActions, useUndoToast, type OpenedTask } from "./useTaskActions";
 
 type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage"; readonly row: TaskRow };
@@ -107,7 +110,23 @@ function follow(opened: OpenedTask, rows: readonly TaskRow[]): TaskRef {
   const here = same.find((row) => row.line === opened.ref.line) ?? (same.length === 1 ? same[0] : undefined);
   return here === undefined ? opened.ref : refOf(here);
 }
-const rowKey = (row: TaskRow) => `${row.vault}:${row.path}:${String(row.line)}`;
+/**
+ * A list this long starts with its parents folded (R-3.6.67): the length past which only rows in
+ * view are rendered (R-3.6.14), 200 rows (assumed 2026-11-29, not confirmed).
+ */
+export const LONG_LIST = 200;
+
+/** A list's folded parents (R-3.6.67): the user's choices, and whether the list started long. */
+interface Folds {
+  readonly list: string | undefined;
+  /** The query inputs the list was shown with (`startKey`): a change of them is a new start. */
+  readonly start: string | undefined;
+  readonly map: ReadonlyMap<string, boolean>;
+  readonly long: boolean;
+}
+
+/** What a parent's fold is remembered by: its `@id`, else its note and line. */
+const foldKey = (row: TaskRow) => (row.id === null ? rowKey(row) : `${row.vault}:${row.id}`);
 
 /** What the list shows, in order: each group's heading (R-3.6.30), then its rows. */
 type Item =
@@ -132,9 +151,22 @@ export function TaskList({
   reschedule = false,
   addTo,
   below,
+  listKey,
+  startKey,
+  nest = true,
 }: {
   readonly rows: readonly TaskRow[];
   readonly label: string;
+  /** What the list's folded parents are remembered by on this device (R-3.6.67); none: not remembered. */
+  readonly listKey?: string | undefined;
+  /**
+   * The request the rows were asked for with (the list, its scope, query, status and "Assigned to"
+   * choices), carried with the rows: a change of it shows the list anew, so whether it is long is
+   * decided again from the rows that request answered (R-3.6.67).
+   */
+  readonly startKey?: string | undefined;
+  /** Subtasks shown under their parents (R-3.6.67); false keeps the core's order (a ranked list), each subtask with its breadcrumb. */
+  readonly nest?: boolean;
   readonly reorderable?: boolean;
   /** Upcoming: a row dropped on another day's section is rescheduled to that day (R-3.6.46). */
   readonly reschedule?: boolean;
@@ -148,20 +180,45 @@ export function TaskList({
   const t = useT();
   const intl = useIntl();
   const today = localDate(new Date());
+  // R-3.6.67: the parents folded in this list, as the user chose them on this device; the others
+  // are open, or folded in a long list. Whether the list is long is decided when it is shown, not
+  // on every change: a task completed or added near the limit must not fold or unfold them all.
+  // Another request (list, scope, query, status or "Assigned to" choice) shows the list anew, so it
+  // is decided again once that request's rows are in.
+  const startFolds = (): Folds => ({ list: listKey, start: startKey, map: listKey === undefined ? new Map() : rememberedFolds(listKey), long: rows.length > LONG_LIST });
+  const [folds, setFolds] = useState<Folds>(startFolds);
+  if (folds.list !== listKey || folds.start !== startKey) setFolds(startFolds());
+  const long = folds.long;
+  const tree = useMemo(
+    () => taskTree(rows, { nest, groupOf: (row) => groupKey(groupHeading(row, today)), collapsed: (row) => folds.map.get(foldKey(row)) ?? long }),
+    [rows, nest, today, folds, long],
+  );
+  /** The rows as shown, in order: the list's keys, selection and drops go by these. */
+  const shown = useMemo(() => tree.map((t) => t.row), [tree]);
+  /** Whether any row has subtasks in the list: then every row keeps a chevron's place, so the checkboxes line up. */
+  const anyParent = tree.some((t) => t.children > 0);
+  const setFolded = (row: TaskRow, folded: boolean) => {
+    const map = new Map(folds.map);
+    // The latest choice last, so the oldest go first when the memory is full.
+    map.delete(foldKey(row));
+    map.set(foldKey(row), folded);
+    setFolds({ list: listKey, start: startKey, map, long });
+    if (listKey !== undefined) rememberFolds(listKey, map);
+  };
   const items = useMemo(() => {
-    const headings = headingsFor(rows, today);
+    const headings = headingsFor(shown, today);
     const out: Item[] = [];
     const rowItem: number[] = [];
-    rows.forEach((row, index) => {
+    shown.forEach((row, index) => {
       const heading = headings[index] ?? null;
       if (heading !== null) out.push({ kind: "heading", heading, key: `g:${rowKey(row)}`, row: index });
       rowItem.push(out.length);
       out.push({ kind: "row", index, key: rowKey(row) });
     });
     // Each row's group, for a drop on it (R-3.6.46).
-    const groupOf = rows.map((row) => groupHeading(row, today));
+    const groupOf = shown.map((row) => groupHeading(row, today));
     return { list: out, keys: out.map((item) => item.key), rowItem, groupOf };
-  }, [rows, today]);
+  }, [shown, today]);
   const estimate = useCallback((i: number) => (items.list[i]?.kind === "heading" ? ESTIMATE.heading : ESTIMATE.row), [items]);
   const headingText = useHeadingText(today);
   const { apply, toggle } = useTaskActions();
@@ -171,7 +228,9 @@ export function TaskList({
   const undoToast = useUndoToast();
   /** The heading whose own "Add task" row is open, by its item key. */
   const [adding, setAdding] = useState<string | null>(null);
-  const [selected, setSelected] = useState(0);
+  // The selection follows its row when rows above it fold or move; a row that left the list leaves
+  // the selection where it was.
+  const [selection, setSelection] = useState<{ readonly key: string | null; readonly index: number }>({ key: null, index: 0 });
   const [editing, setEditing] = useState<TaskRef | null>(null);
   const [overlay, setOverlay] = useState<Overlay>({ kind: "none" });
   const [detail, setDetail] = useState<OpenedTask | null>(null);
@@ -184,12 +243,21 @@ export function TaskList({
   const openLink = useOpenTitleLink(setDetail, openPdf);
   const [dragging, setDragging] = useState<TaskRow | null>(null);
   const list = useRef<HTMLUListElement>(null);
-  const index = Math.min(selected, rows.length - 1);
-  const current = rows[index];
+  // R-3.6.47: narrow rows keep their layout while the pointer is down, so no click is lost.
+  const hold = usePressHold();
+  const found = selection.key === null ? -1 : tree.findIndex((t) => t.key === selection.key);
+  const index = found >= 0 ? found : Math.min(selection.index, shown.length - 1);
+  const current = shown[index];
+  const currentTree: TreeRow | undefined = tree[index];
+  const setSelected = (i: number) => {
+    setSelection({ key: tree[i]?.key ?? null, index: i });
+  };
   const selectedItem = items.rowItem[index];
   // The dragged row stays rendered too: a row the window drops would unmount, and its `dragend`
   // would never reach React, leaving the drag set (R-3.6.16).
-  const draggedIndex = dragging === null ? -1 : rows.findIndex((r) => rowKey(r) === rowKey(dragging));
+  const draggedIndex = dragging === null ? -1 : shown.findIndex((r) => rowKey(r) === rowKey(dragging));
+  // A parent dragged onto a row of its own subtree moves nowhere (R-3.1.44): those rows are no target.
+  const draggedTree = useMemo(() => (dragging === null ? new Set<string>() : subtreeKeys(tree, rowKey(dragging))), [dragging, tree]);
   const draggedItem = draggedIndex < 0 ? undefined : items.rowItem[draggedIndex];
   const pinned = [selectedItem, draggedItem].filter((i): i is number => i !== undefined);
   const virtual = useVirtualList(list, items.keys, estimate, pinned);
@@ -225,10 +293,31 @@ export function TaskList({
     switch (action) {
       case "next":
       case "previous": {
-        const next = action === "next" ? Math.min(index + 1, rows.length - 1) : Math.max(index - 1, 0);
+        const next = action === "next" ? Math.min(index + 1, shown.length - 1) : Math.max(index - 1, 0);
         // A move past either end moves nothing, so it scrolls nothing later either.
         reveal.current = next !== index;
         setSelected(next);
+        return;
+      }
+      // R-3.6.67, as a tree's keys: Left folds an open parent, else goes to the row's parent;
+      // Right unfolds a folded parent, else goes to its first subtask.
+      case "collapse": {
+        if (currentTree === undefined) return;
+        if (currentTree.expanded) setFolded(current, true);
+        else if (currentTree.parentKey !== null) {
+          const parent = tree.findIndex((t) => t.key === currentTree.parentKey);
+          reveal.current = parent >= 0;
+          if (parent >= 0) setSelected(parent);
+        }
+        return;
+      }
+      case "expand": {
+        if (currentTree === undefined || currentTree.children === 0) return;
+        if (!currentTree.expanded) setFolded(current, false);
+        else {
+          reveal.current = true;
+          setSelected(index + 1);
+        }
         return;
       }
       case "toggle":
@@ -268,7 +357,7 @@ export function TaskList({
 
   // A task moves only within its own vault (R-3.6.16: into the note of the task it is dropped on),
   // so a row of another vault is never offered as a drop target.
-  const canMove = (row: TaskRow): boolean => reorderable && dragging !== null && dragging !== row && dragging.vault === row.vault;
+  const canMove = (row: TaskRow): boolean => reorderable && dragging !== null && dragging !== row && dragging.vault === row.vault && !draggedTree.has(rowKey(row));
   // R-3.6.46: in Upcoming a drop on another day's section (its heading or a row in it) sets that
   // day; Overdue is no target, and a drop on the task's own day changes nothing.
   const rescheduleTo = (group: GroupHeading | null | undefined): PlainDate | null | undefined => {
@@ -301,14 +390,27 @@ export function TaskList({
 
   return (
     <div className={`tasks${detail === null ? "" : " tasks--detail"}`}>
+      {/* A tree for assistive technology (R-3.6.67): each row's level, place among its siblings
+          and, for a parent, whether its subtasks are shown. */}
       <ul
         ref={list}
         className="task-list"
-        role="listbox"
+        role="tree"
         aria-label={label}
         aria-activedescendant={activeId}
         tabIndex={0}
         onKeyDown={onKeyDown}
+        onMouseDownCapture={(event) => {
+          if (event.button !== 0) return;
+          // The rows whose actions are on their own line now: the selected one, and the one
+          // focus is in (a row's button, as a click or a closed dialog leaves it).
+          const lines: string[] = [];
+          const chosen = shown[index];
+          if (chosen !== undefined) lines.push(`task-${rowKey(chosen)}`);
+          const focusedRow = document.activeElement?.closest('[role="treeitem"]');
+          if (focusedRow !== null && focusedRow !== undefined && list.current?.contains(focusedRow) === true) lines.push(focusedRow.id);
+          hold.press(lines);
+        }}
       >
         {virtual.runs.flatMap((run) => [
           ...(run.before > 0 ? [<li key={`before:${String(run.start)}`} role="presentation" aria-hidden="true" className="task-spacer" style={{ height: run.before }} />] : []),
@@ -316,13 +418,13 @@ export function TaskList({
             if (item.kind === "heading") {
               const heading = item.heading;
               const text = headingText(heading);
-              const first = rows[item.row];
+              const first = shown[item.row];
               const defaults = addTo === undefined ? undefined : headingDefaults(heading, addTo.defaults, today);
               // A project heading's tasks go to that project's vault (an "All vaults" list).
               const vault = heading.kind === "project" && first !== undefined ? (vaults?.find((v) => v.id === first.vault) ?? addTo?.vault ?? null) : (addTo?.vault ?? null);
               const target = rescheduleTo(heading) !== undefined;
               return (
-                // A heading between options: presentation, so the listbox's options stay its only items.
+                // A heading between rows: presentation, so the tree's rows stay its only items.
                 <li
                   key={item.key}
                   ref={virtual.enabled ? virtual.measure : undefined}
@@ -370,20 +472,37 @@ export function TaskList({
               );
             }
             const i = item.index;
-            const row = rows[i];
-            if (row === undefined) return null;
+            const row = shown[i];
+            const place = tree[i];
+            if (row === undefined || place === undefined) return null;
+            const fold: RowFold | undefined = !anyParent
+              ? undefined
+              : place.children === 0
+                ? { kind: "leaf" }
+                : {
+                    kind: "parent",
+                    expanded: place.expanded,
+                    onToggle: () => {
+                      setSelected(i);
+                      setFolded(row, place.expanded);
+                    },
+                  };
+            const dropClass = canMove(row) ? "task-drop" : canDrop(row, i) ? "task-drop-day" : "";
             return (
               <li
                 key={item.key}
                 id={`task-${rowKey(row)}`}
                 ref={virtual.enabled ? virtual.measure : undefined}
                 data-vkey={item.key}
-                role="option"
+                role="treeitem"
                 aria-selected={i === index}
-                aria-setsize={rows.length}
-                aria-posinset={i + 1}
+                aria-level={place.level}
+                aria-setsize={place.setsize}
+                aria-posinset={place.posinset}
+                aria-expanded={place.children === 0 ? undefined : place.expanded}
                 draggable={reorderable || reschedule}
-                className={canMove(row) ? "task-drop" : canDrop(row, i) ? "task-drop-day" : undefined}
+                className={[dropClass, place.level > 1 ? "task-row--sub" : ""].filter((c) => c !== "").join(" ") || undefined}
+                style={place.level > 1 ? ({ "--task-level": String(place.level - 1) } as React.CSSProperties) : undefined}
                 onDragStart={(event) => {
                   event.dataTransfer.effectAllowed = "move";
                   event.dataTransfer.setData(TASK_DRAG_TYPE, rowKey(row));
@@ -407,7 +526,10 @@ export function TaskList({
               >
                 <TaskRowView
                   row={row}
+                  fold={fold}
+                  breadcrumb={place.breadcrumb}
                   selected={i === index}
+                  hold={hold.holdOf(`task-${rowKey(row)}`)}
                   editing={editing !== null && sameRef(editing, refOf(row))}
                   onSelect={() => {
                     setSelected(i);
@@ -468,6 +590,14 @@ export function TaskList({
                         const created = result?.created ?? null;
                         if (created !== null) navigate(formatHash({ section: "notes", path: created, ...inVault(row.vault) }));
                       }),
+                    // R-3.6.70: the conditional claim; a refusal says why in the app's words.
+                    onTake: () => void apply(row, [{ kind: "claim_task", task: refOf(row) }]),
+                    onRelease: () => void apply(row, [{ kind: "release_claim", task: refOf(row) }]),
+                    // R-3.6.67: one change, undone by the toast's Undo.
+                    onCompleteSubtasks: () =>
+                      void apply(row, [{ kind: "complete_subtasks", task: refOf(row) }]).then((result) => {
+                        if (result !== null) undoToast(row.vault, result, t("task.subtasksCompleted"));
+                      }),
                     // Undoable through history: the toast's Undo restores the line (06 "Task views").
                     onDelete: () =>
                       void apply(row, [{ kind: "delete_task", task: refOf(row) }]).then((result) => {
@@ -477,7 +607,7 @@ export function TaskList({
                       }),
                   }}
                 >
-                  {below?.(row, i)}
+                  {below?.(row, place.index)}
                 </TaskRowView>
               </li>
             );
@@ -496,6 +626,7 @@ export function TaskList({
             list.current?.focus();
           }}
           onNavigate={navigate}
+          onOpenTask={setDetail}
         />
       )}
       {viewing !== null && (

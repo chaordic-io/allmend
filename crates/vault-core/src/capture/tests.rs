@@ -303,6 +303,126 @@ fn tok(key: &str, value: Option<&str>) -> (String, Option<String>) {
     (key.to_owned(), value.map(str::to_owned))
 }
 
+/// The task line `input` saves as, read back: its title and tokens.
+fn saved_line(input: &str) -> (String, Vec<(String, Option<String>)>) {
+    let task = saved(input, &[]);
+    let line = crate::ops::new_task_line("", &task).expect("the capture saves");
+    let back = crate::format::parse_task_line(line.trim_end()).expect("a task line");
+    assert_eq!(back.title, task.title, "{input:?} saved as {line:?}");
+    (
+        back.title,
+        back.tokens
+            .into_iter()
+            .map(|t| (t.key, t.value))
+            .filter(|(k, _)| k != "id")
+            .collect(),
+    )
+}
+
+// R-3.7.14 R-3.1.27 R-3.10.8
+#[test]
+fn a_typed_token_the_writer_refuses_is_saved_as_title_text() {
+    // Regression (saved proptest case): `@due(next `p1 week)` reads as a token whose value holds
+    // a backtick, which the writer refuses (R-3.1.27), so the save failed with
+    // `InvalidValue("next `p1 week")`. It is kept as typed, escaped, as title text.
+    assert_eq!(
+        saved_line("@due(next `p1 week) "),
+        ("\\@due(next `p1 week)".to_owned(), vec![])
+    );
+    // Each value kind R-3.1.27 refuses. A backtick or `]]`: the format reads a token, the writer
+    // refuses its value, so it is title text and does not set the field.
+    assert_eq!(
+        saved_line("Call @due(a ` b) tomorrow"),
+        (
+            "Call \\@due(a ` b)".to_owned(),
+            vec![tok("due", Some("2026-11-26"))]
+        )
+    );
+    assert_eq!(
+        saved_line("Read @x(see]] it) p2"),
+        (
+            "Read \\@x(see]] it)".to_owned(),
+            vec![tok("p", Some("medium"))]
+        )
+    );
+    // Unbalanced parentheses: a parsed value is always balanced (R-3.1.13 reads up to the
+    // matching `)`), so an unclosed token is no token and stays text as typed (R-3.1.14).
+    assert_eq!(
+        saved_line("Plan @x(a (b) "),
+        ("Plan @x(a (b)".to_owned(), vec![])
+    );
+    // A line break cannot be typed in capture (the field is one line, and the save of such a
+    // title is refused by R-3.1.43), so it has no case here.
+    // Writable values are still tokens.
+    assert_eq!(
+        saved_line("Plan @due(next week)"),
+        ("Plan".to_owned(), vec![tok("due", Some("next week"))])
+    );
+}
+
+// R-3.7.14 R-3.1.14
+#[test]
+fn escaping_a_refused_token_brings_out_no_token_from_text_typed_as_code() {
+    // Regression (review finding vault-core-capture#1): the backtick in a refused token's value
+    // is hidden in the input, but once the token is escaped it pairs with the next one, which
+    // left `@p(high)`, typed inside a code span, outside it on the saved line, saved as a token.
+    let (title, tokens) = saved_line("Call @due(a ` b) then `code @p(high) x`");
+    assert_eq!(tokens, vec![]);
+    assert_eq!(title, "Call \\@due(a ` b) then `code \\@p(high) x`");
+    // A recognised priority is still the only one.
+    let (_, tokens) = saved_line("Call @due(a ` b) then `code @p(high) x` p3");
+    assert_eq!(tokens, vec![tok("p", Some("low"))]);
+}
+
+// R-3.7.14 R-3.1.14
+#[test]
+fn refused_tokens_each_hiding_the_next_are_all_escaped() {
+    // Regression (review finding vault-core-capture, performance): as typed, each lone backtick
+    // pairs with the one in the next refused token's value, so only the first is a token; once it
+    // is escaped, its own backtick pairs with the lone one and the next token comes out, and so
+    // on. Finding the escapes again until nothing changed took one pass per token, quadratic on a
+    // long line; one scan now finds them all, and every one is escaped.
+    assert_eq!(
+        saved_line("Call @due(`) ` @due(`) ` @due(`) ` "),
+        (
+            "Call \\@due(`) ` \\@due(`) ` \\@due(`) `".to_owned(),
+            vec![]
+        )
+    );
+    // Only what the saved line reads as a token is escaped. Once the first is escaped, its
+    // backtick pairs with the last one's, so the clicked `@sam` and the last refused token are
+    // code on the saved line and are saved as typed: a `\` there would show.
+    let t = saved("Call @due(`) @sam @due(`)", &[0]);
+    assert_eq!(t.title, "Call \\@due(`) @sam @due(`)");
+    assert_eq!(t.tokens, vec![]);
+    let line = crate::ops::new_task_line("", &t).expect("the capture saves");
+    let back = crate::format::parse_task_line(line.trim_end()).expect("a task line");
+    assert_eq!(back.title, t.title);
+    assert!(back.tokens.iter().all(|b| b.key == "id"), "{line:?}");
+}
+
+// R-3.7.2 R-3.7.6 R-3.7.14
+#[test]
+fn a_shortcut_inside_a_typed_token_value_is_not_a_shortcut() {
+    // The token's value runs to the matching `)` (R-3.1.13), nested parentheses included.
+    for input in [
+        "Plan @x(a (b) p1) ",
+        "Plan @x(a (b) p1 ) ",
+        "Plan @x(a (b) tomorrow 3pm ) ",
+        "Plan @x((p1)) ",
+        "Plan @x(next `p1 week) ",
+    ] {
+        let c = gb(input);
+        assert!(c.chips.is_empty(), "{input:?}: {:?}", c.chips);
+        assert_eq!(c.p, None, "{input:?}");
+        assert_eq!(c.due, None, "{input:?}");
+    }
+    assert_eq!(
+        saved_line("Plan @x(a (b) p1 ) "),
+        ("Plan".to_owned(), vec![tok("x", Some("a (b) p1 "))])
+    );
+}
+
 // R-3.7.14 R-3.10.8
 #[test]
 fn typed_tokens_are_saved_as_tokens_and_clicked_text_is_escaped() {
@@ -545,6 +665,17 @@ fn the_default_remind_time_comes_from_the_context() {
         parse("remind me friday", &c).remind,
         vec!["2026-11-27T07:30".to_owned()]
     );
+}
+
+// R-3.7.9: every token key of the format, in any letter case, stays text and is no assignee.
+#[test]
+fn format_token_keys_are_never_assignees() {
+    for key in crate::model::KnownKey::ALL {
+        for written in [key.as_str().to_owned(), key.as_str().to_ascii_uppercase()] {
+            let input = format!("Review PR @{written}");
+            table(&[(input.as_str(), input.as_str(), &[])]);
+        }
+    }
 }
 
 // R-3.7.9
@@ -927,6 +1058,8 @@ const VOCAB: &[&str] = &[
     "]",
     "`p1",
     "`",
+    "@due(a ` b)",
+    "`code @p(high) x`",
     "#tag",
     "#Website",
     "#\"Big",
@@ -963,6 +1096,39 @@ fn soup() -> impl Strategy<Value = String> {
 
 fn input() -> impl Strategy<Value = String> {
     prop_oneof![soup(), any::<String>(), "[ -~]{0,40}"]
+}
+
+/// Words whose escapes depend on one another: refused tokens holding a backtick (each can hide
+/// or bring out the next), refused tokens nested in a refused token's value, tags inside token
+/// values and code spans, wiki links, and words that are no token or tag on their own.
+fn escape_soup() -> impl Strategy<Value = String> {
+    let word = prop::sample::select(
+        &[
+            "@due(`)", "`", "``", "@a(", "@b(", ")", "@x(a", "#b", "#work", "c)", "[[", "]]", "\\",
+            "@sam", "x",
+        ][..],
+    );
+    prop::collection::vec(word, 1..12).prop_map(|words| words.join(" "))
+}
+
+/// Refused tokens holding a backtick, code spans with tokens in them and tokens: escaping a
+/// refused token changes how the saved line's backticks pair (R-3.1.14).
+fn backtick_soup() -> impl Strategy<Value = String> {
+    let word = prop::sample::select(
+        &[
+            "@due(a ` b)",
+            "@x(`)",
+            "`code @p(high) x`",
+            "`",
+            "`@due(x)",
+            "then",
+            "@p(high)",
+            "@sam",
+            "p1",
+            "tomorrow",
+        ][..],
+    );
+    prop::collection::vec(word, 1..7).prop_map(|words| words.join(" "))
 }
 
 fn any_ctx() -> impl Strategy<Value = CaptureContext> {
@@ -1082,9 +1248,46 @@ proptest! {
         prop_assert_eq!(c.due, None);
     }
 
+    // R-3.7.14 R-3.7.15
+    #[test]
+    fn the_saved_line_escapes_exactly_the_words_it_must(input in prop_oneof![backtick_soup(), escape_soup(), input()]) {
+        prop_assume!(!input.contains(['\n', '\r']));
+        let words = title_words(&input, &[]);
+        let mut escape = vec![false; words.len()];
+        escape_tokens(&words, &mut escape);
+        escape_tags(&words, &mut escape);
+        // The words the line, with `escape`, reads as starting a token or a tag.
+        let found = |escape: &[bool]| -> Vec<usize> {
+            let (text, starts) = join_words(&words, escape);
+            let line = format!("{LINE_PREFIX}{text}");
+            let mut at: Vec<usize> = crate::format::parse_task_line(&line)
+                .map_or_else(Vec::new, |l| l.tokens.iter().map(|t| t.span.start).collect());
+            let note = crate::format::ParsedNote::parse(
+                crate::paths::VaultPath::new("capture.md").unwrap(),
+                format!("{line}\n"),
+            );
+            at.extend(note.tags.iter().map(|t| t.span.start));
+            starts
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| at.contains(&(*s + LINE_PREFIX.len())))
+                .map(|(k, _)| k)
+                .collect()
+        };
+        // With the escapes, no word is a token or a tag: escaping again would change nothing,
+        // so this is what finding them until nothing changed gave.
+        prop_assert_eq!(found(&escape), Vec::<usize>::new(), "{:?} with {:?}", input, escape);
+        // And each escape is needed: without it, its word is a token or a tag.
+        for k in (0..words.len()).filter(|k| escape[*k]) {
+            let mut fewer = escape.clone();
+            fewer[k] = false;
+            prop_assert!(found(&fewer).contains(&k), "{:?}: word {} escaped for nothing", input, k);
+        }
+    }
+
     // R-3.7.14 R-3.10.8
     #[test]
-    fn a_saved_capture_reads_back_as_saved(input in input(), ctx in any_ctx(), clicks in 0usize..4) {
+    fn a_saved_capture_reads_back_as_saved(input in prop_oneof![input(), backtick_soup()], ctx in any_ctx(), clicks in 0usize..4) {
         prop_assume!(!input.contains(['\n', '\r']));
         let mut c = parse(&input, &ctx);
         for _ in 0..clicks {
@@ -1119,6 +1322,27 @@ proptest! {
             prop_assert!(
                 back.tokens.iter().any(|b| b.key == t.key && b.value == t.value),
                 "{input:?}: typed @{}({:?}) lost in {line:?}", t.key, t.value
+            );
+        }
+        // Nothing else is a token on the saved line: each is typed outside the chips or a
+        // recognised field, so no title text turns into one (review finding vault-core-capture#2).
+        let typed: Vec<(String, Option<String>)> = super::Typed::of(&input, &ignored)
+            .0
+            .iter()
+            .filter(|t| !super::overlaps(&chips, t.span.start, t.span.end))
+            .map(|t| (t.key.clone(), t.value.clone()))
+            .collect();
+        let mut fields: Vec<(String, Option<String>)> = [("start", &c.start), ("due", &c.due), ("every", &c.every), ("p", &c.p)]
+            .into_iter()
+            .filter_map(|(k, v)| v.as_ref().map(|v| (k.to_owned(), Some(v.clone()))))
+            .collect();
+        fields.extend(c.remind.iter().map(|r| ("remind".to_owned(), Some(r.clone()))));
+        fields.extend(c.assign.iter().map(|h| ("assign".to_owned(), Some(h.clone()))));
+        for b in back.tokens.iter().filter(|b| b.key != "id") {
+            let pair = (b.key.clone(), b.value.clone());
+            prop_assert!(
+                typed.contains(&pair) || fields.contains(&pair),
+                "{input:?}: @{}({:?}) on {line:?} was neither typed nor recognised", b.key, b.value
             );
         }
         prop_assert_eq!(&back.title, &task.title, "{:?} saved as {:?}", input, line);
@@ -1185,6 +1409,42 @@ proptest! {
             prop_assert!(v[..10] >= *today, "{input:?} gave {v} before {today}");
         }
     }
+}
+
+// R-3.7.14
+#[test]
+fn refused_tokens_each_hiding_the_next_save_in_linear_time() {
+    // Review finding vault-core-capture (performance): each escape brought out one more refused
+    // token, so finding the escapes again until nothing changed parsed this line once per token.
+    let input = format!("Call {}", "@due(`) ` ".repeat(50_000));
+    let task = to_new_task_within_5s(&input);
+    assert_eq!(task.title.matches("\\@due").count(), 50_000);
+    assert_eq!(task.tokens, vec![]);
+}
+
+/// Captures `input` as a new task with the en-GB grammar, failing if that takes 5 seconds.
+fn to_new_task_within_5s(input: &str) -> NewTask {
+    let ctx = ctx(Grammar::en_gb());
+    let started = std::time::Instant::now();
+    let task = parse(input, &ctx).to_new_task(input);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "took {:?}",
+        started.elapsed()
+    );
+    task
+}
+
+// R-3.7.14
+#[test]
+fn nested_refused_tokens_save_in_linear_time() {
+    // Review finding vault-core-capture (performance): each refused token found was read on
+    // through its value, and each nested one scanned on to its own `)`.
+    let n = 50_000;
+    let input = format!("Call {}{}", "@a(]] ".repeat(n), ") ".repeat(n));
+    let task = to_new_task_within_5s(&input);
+    assert_eq!(task.title.matches("\\@a(").count(), n);
+    assert_eq!(task.tokens, vec![]);
 }
 
 #[test]

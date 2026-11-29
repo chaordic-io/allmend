@@ -37,10 +37,13 @@ fn capture(s: &mut Session, text: &str) {
 }
 
 fn rows(s: &Session, query: &str) -> Vec<TaskRow> {
-    s.query_tasks(&TaskQuery::Query { text: query.into() })
-        .unwrap()
-        .tasks
-        .unwrap()
+    s.query_tasks(&TaskQuery::Query {
+        limit: None,
+        text: query.into(),
+    })
+    .unwrap()
+    .tasks
+    .unwrap()
 }
 
 #[test]
@@ -206,6 +209,7 @@ fn r_3_1_47_a_weekly_time_completed_across_dst_keeps_its_local_time() {
         .apply_ops(
             &[Op::Complete {
                 task: at("Inbox.md", 3),
+                outcome: None,
             }],
             &APP,
         )
@@ -278,6 +282,7 @@ fn r_3_1_46_completing_and_cancelling_stamp_the_instant_in_utc_shown_in_local_ti
     s.apply_ops(
         &[Op::Complete {
             task: at("Inbox.md", 3),
+            outcome: None,
         }],
         &APP,
     )

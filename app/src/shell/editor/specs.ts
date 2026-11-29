@@ -2,10 +2,21 @@
 // E12): headings, tasks' checkboxes, tokens as chips (`@id` hidden), links, tags, code and
 // `query` blocks. Positions are converted from the core's UTF-8 bytes to the editor's UTF-16.
 import { OffsetMap } from "../../core/spans";
-import type { InlineKind, LinkRef, ParsedNote, Token } from "../../core/types";
+import type { Alignment, InlineKind, LinkRef, ParsedNote, Token } from "../../core/types";
 import { fileNameOf, isFileTarget } from "../attachments/files";
 import { languageOf } from "./codeHighlight";
 import { diagramSpecs, isMermaid } from "./diagramSpecs";
+import { lineParts, type InlinePart, type Mark, type Replacing } from "./inlineParts";
+
+/**
+ * A table cell (R-3.6.65): its text's range and its parts as the live view shows them (text parts
+ * positioned), every offset counted from the table's start, so the spec maps with its table.
+ */
+export interface TableCellSpec {
+  readonly from: number;
+  readonly to: number;
+  readonly parts: readonly InlinePart[];
+}
 
 export type DecoSpec =
   | { readonly type: "line"; readonly from: number; readonly cls: string }
@@ -31,7 +42,9 @@ export type DecoSpec =
    * where its info string starts, counted from `from` (the language picker rewrites from there to
    * the end of the opening fence's line).
    */
-  | { readonly type: "codeblock"; readonly from: number; readonly to: number; readonly code: string; readonly language: string | null; readonly infoFrom: number | null };
+  | { readonly type: "codeblock"; readonly from: number; readonly to: number; readonly code: string; readonly language: string | null; readonly infoFrom: number | null }
+  /** A pipe table (R-3.1.69): drawn off the cursor's lines as a grid (R-3.6.65); `rows[0]` is the header. */
+  | { readonly type: "table"; readonly from: number; readonly to: number; readonly alignments: readonly Alignment[]; readonly rows: readonly (readonly TableCellSpec[])[] };
 
 /** Where each line in `[from, to)` starts (UTF-16 offsets). Reads line breaks only. */
 function lineStarts(text: string, from: number, to: number): number[] {
@@ -90,6 +103,11 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
   const depth = new Map<number, number>();
   for (const block of parsed.blocks ?? []) {
     const { from, to } = map.range(block.span);
+    if (block.kind === "table") {
+      // A cell's `\|` shows as `|` (R-3.1.69): its backslash goes, as other syntax does.
+      for (const escape of block.table?.escapes ?? []) specs.push({ type: "delim", ...map.range(escape) });
+      continue;
+    }
     if (block.kind === "rule") {
       const end = text[to - 1] === "\n" ? to - 1 : to;
       specs.push({ type: "line", from, cls: "cm-rule" }, { type: "delim", from, to: text[end - 1] === "\r" ? end - 1 : end });
@@ -170,7 +188,30 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     const { from, to } = map.range(tag.span);
     specs.push({ type: "mark", from, to, cls: "cm-tag", target: tag.tag });
   }
+  specs.push(...tableSpecs(parsed, text, map, specs));
   return specs;
+}
+
+/** Each table (R-3.1.69) as a grid spec, its cells' parts from the marks and hidden syntax in them. */
+function tableSpecs(parsed: ParsedNote, text: string, map: OffsetMap, specs: readonly DecoSpec[]): DecoSpec[] {
+  const out: DecoSpec[] = [];
+  for (const block of parsed.blocks ?? []) {
+    if (block.table === undefined) continue;
+    const { from, to } = map.range(block.span);
+    const inside = (s: DecoSpec) => s.type !== "line" && s.from < to && s.to > from;
+    const replacing = specs.filter((s): s is Replacing => inside(s) && (s.type === "delim" || s.type === "hide" || s.type === "embed"));
+    const marks = specs.filter((s): s is Mark => inside(s) && s.type === "mark");
+    const rows = block.table.rows.map((row) =>
+      row.cells.map((cell) => {
+        const range = map.range(cell);
+        const parts = lineParts(text, range.from, range.to, replacing, marks, true).map((part) => (part.kind === "text" && part.from !== undefined ? { ...part, from: part.from - from } : part));
+        return { from: range.from - from, to: range.to - from, parts };
+      }),
+    );
+    // The block's last line break stays outside, so the widget replaces whole lines.
+    out.push({ type: "table", from, to: text[to - 1] === "\n" ? to - 1 : to, alignments: block.table.alignments, rows });
+  }
+  return out;
 }
 
 /** The task's `@id`, so an op can address it even after lines moved. */

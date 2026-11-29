@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
-import type { ChangeEntry, HistoryFilter } from "../../core/types";
+import type { ChangeEntry, HistoryFilter, Overwrite } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";
 import { EmptyState } from "../EmptyState";
@@ -9,7 +9,7 @@ import { CoreErrorMessage, useReportError } from "../CoreErrorMessage";
 import { formatInstant } from "../format";
 import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
-import { ActorName, ChangeText, changeText } from "./describe";
+import { ActorName, ChangeText, changeText, parseActor } from "./describe";
 import { groupChanges, type ChangeGroup } from "./group";
 import { useDateFormat } from "../../i18n/I18nProvider";
 
@@ -41,6 +41,7 @@ function Entry({ entry }: { readonly entry: ChangeEntry }) {
       <p className="change__items">
         <ChangeText entry={entry} />
       </p>
+      {entry.overwrote !== null && <OverwriteFlag entry={entry} overwrote={entry.overwrote} />}
       <div className="change__actions">
         {!entry.reviewed && (
           <button type="button" className="button" onClick={() => void core.acknowledge(entry.vault, [entry.id]).then(bump, fail)}>
@@ -64,6 +65,53 @@ function Entry({ entry }: { readonly entry: ChangeEntry }) {
         </button>
       </div>
     </li>
+  );
+}
+
+/**
+ * R-3.6.72: an outside write that removed text another author added in the last few minutes
+ * (R-3.3.81): "Claude (agent)’s write replaced a change by you from 14:02", with Restore, which
+ * merges that text back beside what is there now (R-3.10.32); once it is back, "Restored".
+ */
+function OverwriteFlag({ entry, overwrote }: { readonly entry: ChangeEntry; readonly overwrote: Overwrite }) {
+  const t = useT();
+  const intl = useIntl();
+  const core = useCore();
+  const toast = useToast();
+  const { bump } = useAppState();
+  const fail = useReportError();
+  const [first] = overwrote.changes;
+  if (first === undefined) return null;
+  // The actors are worded for their place in the sentence (each locale's case, article and
+  // preposition), not with the standalone labels.
+  const authors = [...new Set(overwrote.changes.map((c) => c.actor))].map((a) => t("changes.overwrote.author", parseActor(a)));
+  const text = t("changes.overwrote", {
+    writer: t("changes.overwrote.writer", parseActor(entry.actor)),
+    count: overwrote.changes.length,
+    authors: intl.formatList(authors, { type: "conjunction" }),
+    time: intl.formatTime(new Date(first.at), { timeStyle: "short" }),
+  });
+  return (
+    <div className={`change__flag${overwrote.restored ? " change__flag--restored" : ""}`}>
+      <p className="change__flag-text">{text}</p>
+      {overwrote.restored ? (
+        <span className="badge">{t("changes.restored")}</span>
+      ) : (
+        <button
+          type="button"
+          className="button button--primary"
+          aria-label={t("changes.restoreThis", { text })}
+          onClick={() =>
+            void core.restore(entry.vault, entry.id).then((result) => {
+              bump();
+              toast({ text: t(result.merges.length > 0 ? "changes.restoredBoth" : "changes.restoredToast") });
+            }, fail)
+          }
+        >
+          {t("changes.restore")}
+        </button>
+      )}
+    </div>
   );
 }
 

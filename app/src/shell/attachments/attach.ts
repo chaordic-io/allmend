@@ -4,7 +4,7 @@
 import type { Text } from "@codemirror/state";
 import type { CoreApi } from "../../core/api";
 import { toCoreError, type CoreError } from "../../core/errors";
-import type { NotePath, VaultId } from "../../core/types";
+import type { AddedAttachment, NotePath, VaultId } from "../../core/types";
 import { extensionForType, fileNameOf, MAX_ATTACHMENT_BYTES, needsPastedName } from "./files";
 
 /** The command palette's "Attach file…" asks the open note's editor through this event. */
@@ -49,27 +49,30 @@ export function prepareFiles(
   return { accepted, tooLarge };
 }
 
-/**
- * Adds each file through the core, in order: the links to insert, the names the added files got
- * in the vault, and what failed and why.
- */
-export async function addFiles(
-  core: CoreApi,
-  vault: VaultId,
-  note: NotePath,
-  files: readonly NamedFile[],
-): Promise<{
+/** What the files given to the core came to: the links, names and failures {@link addEach} reports. */
+export interface AddedFiles {
   readonly links: readonly string[];
+  /** The names the added files got in the vault (made portable by the core). */
   readonly added: readonly string[];
   readonly failed: readonly { readonly name: string; readonly error: CoreError }[];
-}> {
+}
+
+/**
+ * Adds each file through `add` (the core's `addAttachment` for a note, R-3.6.38, or `addFile` for
+ * a folder, R-3.6.64), in order: the links to insert, the names the added files got in the vault,
+ * and what failed and why.
+ */
+export async function addEach(
+  files: readonly NamedFile[],
+  add: (name: string, bytes: Uint8Array) => Promise<AddedAttachment>,
+): Promise<AddedFiles> {
   const links: string[] = [];
   const added: string[] = [];
   const failed: { name: string; error: CoreError }[] = [];
   for (const { file, name } of files) {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const result = await core.addAttachment(vault, note, name, bytes);
+      const result = await add(name, bytes);
       links.push(result.link);
       added.push(fileNameOf(result.path));
     } catch (raw: unknown) {
@@ -77,6 +80,27 @@ export async function addFiles(
     }
   }
   return { links, added, failed };
+}
+
+/** Adds each file to `note`'s attachments through the core ({@link addEach}). */
+export function addFiles(core: CoreApi, vault: VaultId, note: NotePath, files: readonly NamedFile[]): Promise<AddedFiles> {
+  return addEach(files, (name, bytes) => core.addAttachment(vault, note, name, bytes));
+}
+
+/** Why the core refused a file, as the editor and the tree say it (R-3.6.38, R-3.6.64). */
+export type Refusal = "tooLarge" | "isNote" | "failed";
+
+/**
+ * The refusal `error` is for the file `name`: `invalid` with field `bytes` is too large; with
+ * field `file_name` it is a note's name, unless the name starts with a dot (R-3.10.26 refuses a
+ * hidden name with the same field), which is said as any other failure.
+ */
+export function refusalOf(error: CoreError, name: string): Refusal {
+  if (error.code !== "invalid") return "failed";
+  if (error.field === "bytes") return "tooLarge";
+  if (error.field !== "file_name") return "failed";
+  const trimmed = name.trim();
+  return trimmed.startsWith(".") && !/\.md$/i.test(trimmed) ? "failed" : "isNote";
 }
 
 /** Where added files' links go in the note's text, and where the cursor goes after them. */

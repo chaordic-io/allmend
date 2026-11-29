@@ -19,8 +19,9 @@ mod watch;
 
 pub use case_rename::{CASE_RENAME_RECORD, FolderCaseRename};
 pub use config::{
-    CONFIG_PATH, ConfigError, DEFAULT_DAILY_NOTE, DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_STATUSES,
-    DEFAULT_TIMEZONE, KNOWN_KEYS, VaultConfig, checked_statuses, default_statuses, weekday_name,
+    CONFIG_PATH, ClaimMode, ConfigError, DEFAULT_CLAIM_STALE_MINUTES, DEFAULT_DAILY_NOTE,
+    DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_STATUSES, DEFAULT_TIMEZONE, KNOWN_KEYS, VaultConfig,
+    checked_statuses, default_statuses, weekday_name,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use env::SystemClock;
@@ -50,7 +51,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::format::{Edit, EditError, apply_edits};
 use crate::history::{
-    Actor, ChangeId, ChangeOp, ChangeRecord, CompactReport, History, MergeNote, Retention,
+    Actor, ChangeId, ChangeOp, ChangeRecord, ClaimNote, CompactReport, History, MergeNote,
+    Retention,
 };
 use crate::ids::IdGen;
 use crate::paths::{PathError, VaultPath};
@@ -575,7 +577,13 @@ impl Vault {
                 }
                 NewContent::Delete => None,
             };
-            self.swap_and_record(path, current.as_deref(), new.as_deref(), actor, None, None)
+            self.swap_and_record(
+                path,
+                current.as_deref(),
+                new.as_deref(),
+                actor,
+                Notes::default(),
+            )
         })
     }
 
@@ -622,8 +630,10 @@ impl Vault {
                 current.as_deref(),
                 Some(text.as_bytes()),
                 actor,
-                None,
-                merge,
+                Notes {
+                    merge,
+                    ..Notes::default()
+                },
             )
         })
     }
@@ -643,41 +653,101 @@ impl Vault {
         max_retries: usize,
         op: impl Fn(Option<&str>) -> Result<Option<String>, E>,
     ) -> Result<WriteOutcome, RetryError<E>> {
+        self.retrying(path, max_retries, || {
+            let current = self.inner.fs.read(path)?;
+            let text = to_text(path, current.clone())?;
+            Ok(match op(text.as_deref()) {
+                Ok(new) => Ok(self.swap_and_record(
+                    path,
+                    current.as_deref(),
+                    new.as_deref().map(str::as_bytes),
+                    actor,
+                    Notes::default(),
+                )?),
+                Err(e) => Err(e),
+            })
+        })
+    }
+
+    /// A claim's or a release's write (R-3.3.79, R-3.10.30): under the write lock, `op` gets
+    /// the note's current text and decides, its condition checked on exactly that text, what to
+    /// write: `None` writes nothing; `Some((text, note))` writes `text` with `note` in its
+    /// history record, and when `text` is the current text, appends a record whose before and
+    /// after are the same so the note is still kept (as [`Vault::write_merge`] keeps a merge's
+    /// decisions). A file another program changes between the read and the swap is read again
+    /// and `op` runs again, so its condition is checked again, up to `max_retries` times
+    /// (R-3.3.6): a retry never re-applies an earlier decision.
+    ///
+    /// # Errors
+    /// As [`Vault::write_with_retry`]; a missing file is [`VaultError::EditMissing`].
+    pub fn write_claim<E>(
+        &self,
+        path: &VaultPath,
+        actor: &Actor,
+        max_retries: usize,
+        op: impl Fn(&str) -> Result<Option<(String, ClaimNote)>, E>,
+    ) -> Result<WriteOutcome, RetryError<E>> {
+        self.retrying(path, max_retries, || {
+            let current = self.inner.fs.read(path)?;
+            let Some(text) = to_text(path, current.clone())? else {
+                return Err(VaultError::EditMissing(path.clone()));
+            };
+            let (new, note) = match op(&text) {
+                Ok(Some(decided)) => decided,
+                Ok(None) => {
+                    return Ok(Ok(WriteOutcome::Unchanged {
+                        hash: hash_of(current.as_deref()),
+                    }));
+                }
+                Err(e) => return Ok(Err(e)),
+            };
+            if new != text {
+                let notes = Notes {
+                    claim: Some(&note),
+                    ..Notes::default()
+                };
+                let bytes = Some(new.as_bytes());
+                return Ok(Ok(self.swap_and_record(
+                    path,
+                    current.as_deref(),
+                    bytes,
+                    actor,
+                    notes,
+                )?));
+            }
+            // Nothing in the file changes (the task was already as the claim leaves it): the
+            // record keeps the note alone.
+            let bytes = current.as_deref().unwrap_or_default();
+            self.record_version(path, Some(bytes), &Actor::External)?;
+            let hash = Some(ContentHash::of(bytes));
+            let mut record = self.new_record(ChangeOp::Modify, path, None, hash, hash, actor, None);
+            record.claim = Some(Box::new(note));
+            self.inner.history.append(&record)?;
+            Ok(Ok(WriteOutcome::Written(record)))
+        })
+    }
+
+    /// Runs `attempt` under the write lock until it does not meet a file changed underneath,
+    /// at most `max_retries` more times (R-3.3.6). `attempt` answers `Err` for its operation's
+    /// own failure, which ends the retries.
+    fn retrying<E>(
+        &self,
+        path: &VaultPath,
+        max_retries: usize,
+        attempt: impl Fn() -> Result<Result<WriteOutcome, E>, VaultError>,
+    ) -> Result<WriteOutcome, RetryError<E>> {
         if is_local(path.as_str()) {
             return Err(RetryError::Vault(VaultError::LocalPath(path.clone())));
         }
         let mut last = (None, None);
         for _ in 0..=max_retries {
-            let mut op_error = None;
-            let outcome = self
-                .locked(|| {
-                    let current = self.inner.fs.read(path)?;
-                    let text = to_text(path, current.clone())?;
-                    match op(text.as_deref()) {
-                        Ok(new) => self.swap_and_record(
-                            path,
-                            current.as_deref(),
-                            new.as_deref().map(str::as_bytes),
-                            actor,
-                            None,
-                            None,
-                        ),
-                        Err(e) => {
-                            op_error = Some(e);
-                            Ok(WriteOutcome::Unchanged { hash: None })
-                        }
-                    }
-                })
-                .map_err(RetryError::Vault)?;
-            if let Some(e) = op_error {
-                return Err(RetryError::Op(e));
-            }
-            match outcome {
-                WriteOutcome::Conflict {
+            match self.locked(&attempt).map_err(RetryError::Vault)? {
+                Err(e) => return Err(RetryError::Op(e)),
+                Ok(WriteOutcome::Conflict {
                     current_hash,
                     current_content,
-                } => last = (current_hash, current_content),
-                done => return Ok(done),
+                }) => last = (current_hash, current_content),
+                Ok(done) => return Ok(done),
             }
         }
         Err(RetryError::Conflict {
@@ -774,8 +844,7 @@ impl Vault {
         current: Option<&[u8]>,
         new: Option<&[u8]>,
         actor: &Actor,
-        undoes: Option<&ChangeId>,
-        merge: Option<&MergeNote>,
+        notes: Notes<'_>,
     ) -> Result<WriteOutcome, VaultError> {
         if new == current {
             return Ok(WriteOutcome::Unchanged {
@@ -788,14 +857,7 @@ impl Vault {
         let expected = hash_of(current);
         match self.inner.fs.swap(path, expected.as_ref(), new)? {
             SwapOutcome::Swapped { replaced } => {
-                let record = self.commit(
-                    path,
-                    replaced.as_deref(),
-                    new,
-                    actor,
-                    undoes.cloned(),
-                    merge,
-                )?;
+                let record = self.commit(path, replaced.as_deref(), new, actor, notes)?;
                 Ok(WriteOutcome::Written(record))
             }
             SwapOutcome::Mismatch {
@@ -831,15 +893,16 @@ impl Vault {
         before: Option<&[u8]>,
         after: Option<&[u8]>,
         actor: &Actor,
-        undoes: Option<ChangeId>,
-        merge: Option<&MergeNote>,
+        notes: Notes<'_>,
     ) -> Result<ChangeRecord, VaultError> {
         let history = &self.inner.history;
         let before = before.map(|b| history.store_blob(b)).transpose()?;
         let after = after.map(|a| history.store_blob(a)).transpose()?;
         let op = ChangeOp::between(before.as_ref(), after.as_ref());
-        let mut record = self.new_record(op, path, None, before, after, actor, undoes);
-        record.merge = merge.cloned().map(Box::new);
+        let mut record =
+            self.new_record(op, path, None, before, after, actor, notes.undoes.cloned());
+        record.merge = notes.merge.cloned().map(Box::new);
+        record.claim = notes.claim.cloned().map(Box::new);
         history.append(&record)?;
         Ok(record)
     }
@@ -869,6 +932,7 @@ impl Vault {
             undoes,
             merged: 0,
             merge: None,
+            claim: None,
             extra: std::collections::BTreeMap::new(),
         }
     }
@@ -947,6 +1011,17 @@ impl Vault {
         }
         Ok(out)
     }
+}
+
+/// What a change's history record carries besides the change itself.
+#[derive(Debug, Clone, Copy, Default)]
+struct Notes<'a> {
+    /// The change it undoes.
+    undoes: Option<&'a ChangeId>,
+    /// A sync merge's decisions (R-3.4.24).
+    merge: Option<&'a MergeNote>,
+    /// A claim's or a release's note (R-3.3.79).
+    claim: Option<&'a ClaimNote>,
 }
 
 /// Whether the watcher and [`Vault::reconcile`] leave a path out of history (R-3.3.13):

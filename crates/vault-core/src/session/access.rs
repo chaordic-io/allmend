@@ -103,7 +103,7 @@ fn removes(change: &FileChange) -> bool {
     }
 }
 
-fn outcome_of(
+pub(super) fn outcome_of(
     result: Result<WriteOutcome, RetryError<SessionError>>,
 ) -> Result<Option<ChangeRecord>, SessionError> {
     match result {
@@ -456,6 +456,9 @@ impl Session {
         })?;
         if let UndoOutcome::Undone(r) | UndoOutcome::Merged(r) = &outcome {
             let paths: Vec<VaultPath> = r.from.iter().cloned().chain([r.path.clone()]).collect();
+            // A file that is not a note comes back (or goes) too: the links to it resolve again
+            // at once (R-3.10.25), not only after the next reload.
+            self.reread_files(&paths);
             self.reread_written(&paths);
         }
         Ok(outcome)
@@ -463,7 +466,12 @@ impl Session {
 
     /// The merge's sides: `actor`'s edit, and the note's last recorded writer. For a write the
     /// actor's edit is the local side; for an undo it is the remote side ([`undo3`]).
-    fn merge_context(&self, path: &VaultPath, actor: &Actor, actor_is_local: bool) -> MergeContext {
+    pub(super) fn merge_context(
+        &self,
+        path: &VaultPath,
+        actor: &Actor,
+        actor_is_local: bool,
+    ) -> MergeContext {
         let now = self.vault.clock().now();
         let last = self
             .vault

@@ -21,8 +21,8 @@ import { createProject } from "./projects";
 import { useRecentNotes } from "./recent";
 import { GLYPHS } from "../format";
 import { RowMenu } from "../tasks/RowMenu";
-import { filterProjects, shownStatus, useProjectFilter } from "./projectFilter";
-import { ProjectFilterMenu, ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
+import { pickableProjects, shownStatus } from "./projectFilter";
+import { ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
 
 /** "New project": asks for a name and a folder (the vault's root selected, R-3.6.43), has the
  * core make the project's folder in it, and opens the project. In the
@@ -132,11 +132,11 @@ export function SidebarProjects({ route, onNavigate, icon }: { readonly route: R
   const core = useCore();
   const { scope, revision, vault } = useAppState();
   const projects = useLoad(() => core.listProjects(scope), [core, scope, revision]);
-  // R-3.6.60: one remembered choice for the sidebar and the Projects page.
-  const [filter, setFilter] = useProjectFilter();
   const menu = useProjectMenu();
   const all = projects.status === "ready" ? projects.value : [];
-  const shown = filterProjects(all, filter);
+  // R-3.6.60: active and paused projects only, with no filter; the Projects page has one
+  // (docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md).
+  const shown = pickableProjects(all);
   const current = route.section === "projects" ? route.key : undefined;
   // The open project is the route's vault's: another vault's project of that key is not it.
   const currentVault = route.section === "projects" ? (route.vault ?? vault?.id) : undefined;
@@ -149,14 +149,6 @@ export function SidebarProjects({ route, onNavigate, icon }: { readonly route: R
         </a>
         <NewProjectButton onNavigate={onNavigate} add />
       </div>
-      {all.length > 0 && <ProjectFilterMenu value={filter} onChange={setFilter} />}
-      {all.length > 0 && shown.length === 0 && (
-        // A choice that leaves no project says so and points to the filter (R-3.6.60).
-        <div className="nav__sub nav__empty">
-          <p>{t("projects.filterEmpty", { filter })}</p>
-          <p>{t("projects.filterEmptyBody")}</p>
-        </div>
-      )}
       {shown.length > 0 && (
         <ul className="nav__subitems nav__sub" aria-label={t("nav.projects")}>
           {shown.map((p) => (

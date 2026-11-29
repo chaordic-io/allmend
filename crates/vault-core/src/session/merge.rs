@@ -216,6 +216,7 @@ mod tests {
             paths: Vec::new(),
             undoable: true,
             reviewed: true,
+            overwrote: None,
         }
     }
 
@@ -285,6 +286,13 @@ mod tests {
             recurrence: None,
             recurring: false,
             group: None,
+            parent: None,
+            depth: 0,
+            progress: None,
+            blocked: false,
+            blocked_by: Vec::new(),
+            hold: None,
+            blocking: false,
         }
     }
 

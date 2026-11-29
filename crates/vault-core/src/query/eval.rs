@@ -65,6 +65,8 @@ pub trait TaskView {
     fn links(&self) -> impl Iterator<Item = &str>;
     /// The `@assign` handles.
     fn assignees(&self) -> impl Iterator<Item = &str>;
+    /// Whether the task is open with at least one open blocker (R-3.2.34).
+    fn blocked(&self) -> bool;
     /// The name of the vault the task is in.
     fn vault(&self) -> &str;
     /// The values of every `@<name>(…)` token on the task whose key equals `name` ASCII
@@ -148,6 +150,7 @@ impl Term<ResolvedDate> {
                     || task.description().to_lowercase().contains(&needle)
             }
             Term::Status(s) => task.status() == *s,
+            Term::Blocked => task.status() == TaskStatus::Open && task.blocked(),
             Term::Date { field, spec } => spec.contains(match field {
                 DateField::Due => task.due(),
                 DateField::Start => task.start(),

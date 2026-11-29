@@ -15,7 +15,10 @@ pub use server::{
     Caller, CallerVault, McpServer, PROMPTS, Resolver, SharedSession, actor_for, dispatch,
     serve_stdio, tools_for, uri,
 };
-pub use service::{TOOLS, ToolSpec, VaultService};
+pub use service::{
+    Confirm, TOOLS, ToolSpec, VaultService, claim, claim_at, claim_json, refused, release,
+    release_json,
+};
 
 use serde::Serialize;
 use serde_json::{Value, json};

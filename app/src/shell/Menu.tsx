@@ -8,14 +8,17 @@ export interface MenuItem {
   readonly key: string;
   readonly label: string;
   readonly onSelect: () => void;
-  /** Shown as chosen (a priority picker's current value). */
+  /** Shown as chosen (a priority picker's current value), or, with `toggle`, as on. */
   readonly checked?: boolean;
+  /** A setting turned on and off (`menuitemcheckbox`; the Notes menu's "Show done and archived
+   * projects", R-3.6.60), not one of a set of choices (`menuitemradio`). */
+  readonly toggle?: boolean;
   readonly danger?: boolean;
   /** A line that says why nothing can be done here (R-3.6.61): it can be read and reached, not chosen. */
   readonly disabled?: boolean;
 }
 
-const ITEMS = '[role="menuitem"], [role="menuitemradio"]';
+const ITEMS = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]';
 
 export function MenuList({
   id,
@@ -71,15 +74,15 @@ export function MenuList({
     const at = options.findIndex((o) => o.matches(":focus"));
     options[(at + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length]?.focus();
   };
-  const hasChecks = items.some((item) => item.checked !== undefined);
+  const hasChecks = items.some((item) => item.toggle !== true && item.checked !== undefined);
   return (
     <ul ref={list} id={id} role="menu" aria-label={label} className={className} style={style} onKeyDown={onKeyDown}>
       {items.map((item) => (
         <li key={item.key} role="none">
           <button
             type="button"
-            role={hasChecks ? "menuitemradio" : "menuitem"}
-            {...(hasChecks ? { "aria-checked": item.checked === true } : {})}
+            role={item.toggle === true ? "menuitemcheckbox" : hasChecks ? "menuitemradio" : "menuitem"}
+            {...(hasChecks || item.toggle === true ? { "aria-checked": item.checked === true } : {})}
             {...(item.disabled === true ? { "aria-disabled": true } : {})}
             className={`${itemClassName}${item.danger === true ? ` ${itemClassName}--danger` : ""}`}
             onClick={(event) => {
@@ -89,6 +92,12 @@ export function MenuList({
               item.onSelect();
             }}
           >
+            {item.toggle === true && (
+              <svg className="menu__check" viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="13" height="13" rx="3" />
+                {item.checked === true && <path d="M4.5 8.5l2.5 2.5L11.5 5.5" />}
+              </svg>
+            )}
             {item.label}
           </button>
         </li>

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { App } from "../App";
 import type { NotePath, VaultId, VaultScope, VaultSummary } from "../core/types";
 import type { PlatformApi } from "../platform/api";
@@ -6,6 +6,7 @@ import type { Platform } from "../shortcuts/keymap";
 import { createFakeCore, type FakeCore } from "./fakeCore";
 import { settle } from "./settle";
 import type { AppState } from "../shell/AppState";
+import en from "../i18n/locales/en-US.json";
 
 export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemoteImage"> {
   picked: string | null;
@@ -59,6 +60,18 @@ export function renderApp({
   const view = render(<App core={core} platform={platform} keyboard={keyboard} languages={languages} />);
   return { ...view, core, platform };
 }
+
+/** Shows the Inbox of `core` and waits for the row titled `first`: the Inbox's task list. */
+export async function showInbox(core: FakeCore, first: string): Promise<HTMLElement> {
+  window.location.hash = "#/inbox";
+  renderApp({ core });
+  const list = await screen.findByRole("tree", { name: en["nav.inbox"] });
+  await within(list).findByText(first);
+  return list;
+}
+
+/** A task list's row (its tree item) holding the text `title`. */
+export const rowOf = (list: HTMLElement, title: string): HTMLElement => present(within(list).getByText(title).closest<HTMLElement>("[role=treeitem]"));
 
 /** Waits until the app has asked the core for its vaults and rendered the main area, then lets
  * the loads that rendering started (the sidebar's lists, the notes tree) finish inside act, so

@@ -75,6 +75,9 @@ pub enum Term<D = DateSpec> {
     Text(String),
     /// `is:open`, `is:done`, `is:cancelled`.
     Status(TaskStatus),
+    /// `is:blocked`: an open task with an open blocker (R-3.2.34). Not a status term: the
+    /// default `is:open` rule (R-3.2.4) still applies beside it.
+    Blocked,
     /// `due:…`, `start:…`, `done:…`.
     Date {
         /// Which date of the task.

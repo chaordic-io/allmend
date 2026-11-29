@@ -990,14 +990,17 @@ async fn r_3_3_49_attachments_are_added_and_listed_without_bytes() {
         read(dir, "Inbox.md"),
         "# Inbox\n![[attachments/chart.png]]\n"
     );
-    // Under a heading, to a new note.
+    // Under a heading, to a new note; the file goes to the note's folder path inside the
+    // attachments folder (R-3.1.59 as changed by
+    // docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md;
+    // it was `attachments/ticket.pdf` before).
     ok(
         &client,
         "add_attachment",
         json!({"note": "Notes/Trip.md", "file_name": "ticket.pdf", "content_base64": b64(b"%PDF"), "heading": "Files"}),
     )
     .await;
-    assert!(read(dir, "Notes/Trip.md").contains("## Files\n![[attachments/ticket.pdf]]\n"));
+    assert!(read(dir, "Notes/Trip.md").contains("## Files\n![[attachments/Notes/ticket.pdf]]\n"));
     let history = ok(
         &client,
         "recent_changes",
@@ -1009,8 +1012,8 @@ async fn r_3_3_49_attachments_are_added_and_listed_without_bytes() {
     assert_eq!(
         all,
         json!({"attachments": [
+            {"path": "attachments/Notes/ticket.pdf", "size": 4, "linked_from": ["Notes/Trip.md"]},
             {"path": "attachments/chart.png", "size": 256, "linked_from": ["Inbox.md"]},
-            {"path": "attachments/ticket.pdf", "size": 4, "linked_from": ["Notes/Trip.md"]},
         ]})
     );
     let one = ok(
@@ -1300,4 +1303,791 @@ async fn r_3_3_45_statuses_and_priorities_through_mcp() {
         }
     }
     client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_77_query_tasks_hits_carry_the_task_tree_and_assignees() {
+    // R-3.3.77, R-3.2.32, R-3.2.33: each hit names its parent, subtasks, depth and progress,
+    // and its assignees, people and agents alike, so an agent sees the tree in one call.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Launch @assign(sam) @id(t-1a1a)\n  - [x] Venue @done(2026-11-20) @id(t-2b2b)\n  - [ ] Copy @assign(agent:claude) @id(t-3c3c)\n",
+    )
+    .unwrap();
+    let client = connect(dir, false).await;
+    let v = ok(&client, "query_tasks", json!({"query": "in:Inbox.md"})).await;
+    assert_eq!(v["total"], 2, "{v}");
+    let launch = &v["tasks"][0];
+    assert_eq!(launch["depth"], 0);
+    assert_eq!(launch["parent"], Value::Null);
+    assert_eq!(launch["progress"], json!({ "done": 1, "total": 2 }));
+    assert_eq!(
+        launch["subtasks"],
+        json!([
+            { "line": 3, "id": "t-2b2b", "title": "Venue", "status": "done" },
+            { "line": 4, "id": "t-3c3c", "title": "Copy", "status": "open" }
+        ])
+    );
+    assert_eq!(launch["assignees"], json!(["sam"]));
+    let copy = &v["tasks"][1];
+    assert_eq!(copy["depth"], 1);
+    assert_eq!(
+        copy["parent"],
+        json!({ "line": 2, "id": "t-1a1a", "title": "Launch", "status": "open" })
+    );
+    let v = ok(
+        &client,
+        "query_tasks",
+        json!({"query": "assign:agent:claude -status:blocked"}),
+    )
+    .await;
+    assert_eq!(v["total"], 1, "{v}");
+    assert_eq!(v["tasks"][0]["title"], "Copy");
+    client.cancel().await.unwrap();
+}
+
+/// A service on the vault at `dir`, called in-process.
+fn service_in(dir: &Path) -> VaultService {
+    VaultService::from_session(vault_core::session::Session::from_vault(
+        "Test vault",
+        vault_open(dir),
+    ))
+}
+
+#[test]
+fn r_3_3_80_complete_task_writes_an_outcome_get_task_reads_the_answer() {
+    // R-3.3.80, R-3.1.71, R-3.10.31: the person completes the question with an Outcome in one
+    // change; the agent's `get_task` gives the blocker's Outcome, ticked options and the short
+    // note they link to, in one call.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Pick a store @blocked-by(t-6a1b) @id(t-6a1a)\n- [ ] Which store? @id(t-6a1b)\n  For the sync log.\n  - [x] Postgres\n  - [ ] SQLite\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("Stores.md"), "# Stores\nPostgres it is.\n").unwrap();
+    let service = service_in(dir);
+    let call = |name: &str, args: Value| service.call(name, args, &Actor::Cli, false);
+    let done = call(
+        "complete_task",
+        json!({"id": "t-6a1b", "outcome": "Postgres, see [[Stores]]"}),
+    )
+    .unwrap();
+    assert_eq!(done["changes"].as_array().unwrap().len(), 1);
+    let text = read(dir, "Inbox.md");
+    assert!(
+        text.contains(
+            "  For the sync log.\n  Outcome: Postgres, see [[Stores]]\n  - [x] Postgres\n"
+        ),
+        "{text}"
+    );
+    let v = call("get_task", json!({"id": "t-6a1a"})).unwrap();
+    let b = &v["blocked_by"][0];
+    assert_eq!(b["state"], "done");
+    assert_eq!(b["outcome"], "Postgres, see [[Stores]]");
+    assert_eq!(b["ticked"][0]["title"], "Postgres");
+    assert_eq!(b["notes"][0]["path"], "Stores.md");
+    assert_eq!(b["notes"][0]["title"], "Stores");
+    assert_eq!(b["notes"][0]["text"], "# Stores\nPostgres it is.\n");
+    let q = call("get_task", json!({"id": "t-6a1b"})).unwrap();
+    assert_eq!(q["outcome"], "Postgres, see [[Stores]]");
+    // One line only: refused, nothing written (R-3.1.71).
+    let before = read(dir, "Inbox.md");
+    let e = call("complete_task", json!({"id": "t-6a1a", "outcome": "a\nb"})).unwrap_err();
+    assert_eq!(e.code, "invalid_input");
+    assert_eq!(read(dir, "Inbox.md"), before);
+}
+
+#[test]
+fn r_3_3_80_complete_task_with_an_outcome_on_a_done_task_writes_only_the_outcome() {
+    // R-3.3.80, R-3.1.71: a task already done gets only the Outcome: its line, `@done` stamp
+    // included, stays byte for byte, and a recurring one gets no next instance.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    let line = "- [x] Which store? @every(week) @done(2026-11-20) @id(t-6a1b)\n";
+    std::fs::write(
+        dir.join("Inbox.md"),
+        format!("# Inbox\n{line}- [ ] Next @id(t-6a1c)\n"),
+    )
+    .unwrap();
+    let service = service_in(dir);
+    let args = json!({"id": "t-6a1b", "outcome": "Postgres"});
+    let done = service
+        .call("complete_task", args, &Actor::Cli, false)
+        .unwrap();
+    assert_eq!(done["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        read(dir, "Inbox.md"),
+        format!("# Inbox\n{line}  Outcome: Postgres\n- [ ] Next @id(t-6a1c)\n")
+    );
+    let q = service
+        .call("get_task", json!({"id": "t-6a1b"}), &Actor::Cli, false)
+        .unwrap();
+    assert_eq!(q["outcome"], "Postgres");
+}
+
+#[test]
+fn r_3_3_78_blockers_through_update_task_get_task_and_query_tasks() {
+    // R-3.3.78, R-3.2.34: blockers added and removed by id in the task's line only; `get_task`
+    // names what a task waits on (with its state) and what waits on it; `is:blocked` finds it,
+    // and it is never a status.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Ship @id(t-5a1a)\n- [ ] Decide @id(t-5a1b)\n- [x] Old @id(t-5a1c)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.md"),
+        "- [ ] Waits @blocked-by(t-9999) @id(t-5a1d)\n",
+    )
+    .unwrap();
+    let service = service_in(dir);
+    let call = |name: &str, args: Value| service.call(name, args, &Actor::Cli, false);
+    call(
+        "update_task",
+        json!({"id": "t-5a1a", "add_blocked_by": ["t-5a1b", "t-5a1c", "t-5a1b"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        read(dir, "Inbox.md"),
+        "# Inbox\n- [ ] Ship @blocked-by(t-5a1b) @blocked-by(t-5a1c) @id(t-5a1a)\n- [ ] Decide @id(t-5a1b)\n- [x] Old @id(t-5a1c)\n"
+    );
+    let v = call("get_task", json!({"id": "t-5a1a"})).unwrap();
+    assert_eq!(v["blocked"], true);
+    assert_eq!(v["blocked_by"][0]["state"], "open");
+    assert_eq!(v["blocked_by"][0]["title"], "Decide");
+    assert_eq!(v["blocked_by"][1]["state"], "done");
+    assert_eq!(v["task"]["status"], "open");
+    let v = call("get_task", json!({"id": "t-5a1b"})).unwrap();
+    assert_eq!(v["blocks"][0]["title"], "Ship");
+    assert_eq!(v["blocks"][0]["id"], "t-5a1a");
+    let v = call("query_tasks", json!({"query": "is:blocked"})).unwrap();
+    assert_eq!(v["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(v["tasks"][0]["blocked"], true);
+    assert_eq!(v["tasks"][0]["status_name"], Value::Null);
+    assert_eq!(v["tasks"][0]["blocked_by"][0]["id"], "t-5a1b");
+    // Unknown and own ids are refused, and nothing is written.
+    let before = read(dir, "Inbox.md");
+    let e = call(
+        "update_task",
+        json!({"id": "t-5a1a", "add_blocked_by": ["t-zzzz"]}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "not_found");
+    let e = call(
+        "update_task",
+        json!({"id": "t-5a1a", "add_blocked_by": ["t-5a1a"]}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "invalid_input");
+    assert_eq!(read(dir, "Inbox.md"), before);
+    // Completing the blocker unblocks without touching the blocked line; removing goes by id.
+    call("complete_task", json!({"id": "t-5a1b"})).unwrap();
+    assert_eq!(
+        call("get_task", json!({"id": "t-5a1a"})).unwrap()["blocked"],
+        false
+    );
+    call(
+        "update_task",
+        json!({"id": "t-5a1a", "remove_blocked_by": ["t-5a1c", "t-gone"]}),
+    )
+    .unwrap();
+    assert!(
+        read(dir, "Inbox.md").starts_with("# Inbox\n- [ ] Ship @blocked-by(t-5a1b) @id(t-5a1a)\n")
+    );
+    let v = call("get_task", json!({"id": "t-5a1a"})).unwrap();
+    assert_eq!(v["blocked_by"].as_array().unwrap().len(), 1);
+    // A missing blocker reads as missing (R-3.1.70).
+    let v = call("get_task", json!({"id": "t-5a1d"})).unwrap();
+    assert_eq!(
+        v["blocked_by"][0],
+        json!({"id": "t-9999", "state": "missing"})
+    );
+    assert_eq!(v["blocked"], false);
+}
+
+#[test]
+fn r_3_3_78_blockers_by_id_follow_fields_and_read_ids_as_given() {
+    // R-3.3.78: `add_blocked_by` and `remove_blocked_by` are applied after `fields`, and
+    // `remove_blocked_by` reads `@t-…` as `add_blocked_by` and `id` do (vault-mcp#2). The
+    // first call here once removed every blocker through `fields: {"blocked-by": null}` and
+    // added one back (review finding vault-mcp#1); since R-3.3.78 refuses `fields` naming
+    // `blocked-by` (review question vault-mcp#5; assumed 2026-11-29, not confirmed), that call
+    // is refused and nothing is written (the next test), so the same end goes by id.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Ship @blocked-by(t-5a1b) @blocked-by(t-5a1c) @id(t-5a1a)\n- [ ] Decide @id(t-5a1b)\n- [ ] Pick @id(t-5a1c)\n",
+    )
+    .unwrap();
+    let service = service_in(dir);
+    let call = |name: &str, args: Value| service.call(name, args, &Actor::Cli, false);
+    call(
+        "update_task",
+        json!({"id": "t-5a1a", "fields": {"p": "high"}, "remove_blocked_by": ["t-5a1c"], "add_blocked_by": ["t-5a1b"]}),
+    )
+    .unwrap();
+    assert!(
+        read(dir, "Inbox.md")
+            .starts_with("# Inbox\n- [ ] Ship @p(high) @blocked-by(t-5a1b) @id(t-5a1a)\n"),
+        "{}",
+        read(dir, "Inbox.md")
+    );
+    call(
+        "update_task",
+        json!({"id": "t-5a1a", "remove_blocked_by": ["@t-5a1b"]}),
+    )
+    .unwrap();
+    assert!(read(dir, "Inbox.md").starts_with("# Inbox\n- [ ] Ship @p(high) @id(t-5a1a)\n"));
+}
+
+#[test]
+fn r_3_3_78_update_task_fields_cannot_write_blocked_by() {
+    // R-3.3.78 (review question vault-mcp#5; assumed 2026-11-29, not confirmed): `fields`
+    // naming `blocked-by` would set or remove blockers past the id checks (an unknown id, the
+    // task's own); it is `invalid_input` naming `add_blocked_by` and `remove_blocked_by`, and
+    // nothing is written, with or without other changes in the call. Keys are case-sensitive
+    // (R-3.1.13): `Blocked-By` is an unknown token, no blocker, and is written as one.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    let inbox = "# Inbox\n- [ ] Ship @blocked-by(t-5a1b) @id(t-5a1a)\n- [ ] Decide @id(t-5a1b)\n";
+    std::fs::write(dir.join("Inbox.md"), inbox).unwrap();
+    let service = service_in(dir);
+    let call = |name: &str, args: Value| service.call(name, args, &Actor::Cli, false);
+    for fields in [
+        json!({"blocked-by": "t-zzzz"}),
+        json!({"blocked-by": "t-5a1a"}),
+        json!({"blocked-by": true}),
+        json!({"blocked-by": null}),
+        json!({"p": "high", "blocked-by": null}),
+    ] {
+        let e = call(
+            "update_task",
+            json!({"id": "t-5a1a", "title": "Ship it", "fields": fields, "add_blocked_by": ["t-5a1b"]}),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "invalid_input", "{fields}");
+        assert!(
+            e.message.contains("`blocked-by`")
+                && e.message.contains("add_blocked_by")
+                && e.message.contains("remove_blocked_by"),
+            "{fields}: {}",
+            e.message
+        );
+        assert_eq!(read(dir, "Inbox.md"), inbox, "{fields}");
+    }
+    // Other fields still set, flag and remove.
+    call(
+        "update_task",
+        json!({"id": "t-5a1a", "fields": {"client": "acme", "urgent": true, "Blocked-By": "x"}}),
+    )
+    .unwrap();
+    call(
+        "update_task",
+        json!({"id": "t-5a1a", "fields": {"urgent": null}}),
+    )
+    .unwrap();
+    assert_eq!(
+        read(dir, "Inbox.md"),
+        "# Inbox\n- [ ] Ship @blocked-by(t-5a1b) @id(t-5a1a) @client(acme) @Blocked-By(x)\n- [ ] Decide @id(t-5a1b)\n"
+    );
+    let v = call("get_task", json!({"id": "t-5a1a"})).unwrap();
+    assert_eq!(v["blocked_by"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn r_3_3_78_a_blocker_id_more_than_one_task_has_is_refused() {
+    // R-3.3.78, R-3.10.29 (review question vault-core-session#1; assumed 2026-11-29, not
+    // confirmed): `t-dupe` is on two tasks (a copied line), so which one was meant cannot be
+    // told and the link would resolve to the first; refused, naming the id and the fix, nothing
+    // written. A task given its own id as a blocker stays refused, and a unique id still links.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    let inbox =
+        "# Inbox\n- [ ] Ship @id(t-5a1a)\n- [ ] Decide @id(t-dupe)\n- [ ] Pick @id(t-5a1b)\n";
+    let copy = "- [ ] Decide (copy) @id(t-dupe)\n";
+    std::fs::write(dir.join("Inbox.md"), inbox).unwrap();
+    std::fs::write(dir.join("b.md"), copy).unwrap();
+    let service = service_in(dir);
+    let call = |name: &str, args: Value| service.call(name, args, &Actor::Cli, false);
+    let e = call(
+        "update_task",
+        json!({"id": "t-5a1a", "add_blocked_by": ["t-5a1b", "t-dupe"]}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "invalid_input");
+    assert!(
+        e.message.contains("`t-dupe`") && e.message.contains("mimirbase lint --fix"),
+        "{}",
+        e.message
+    );
+    assert_eq!(read(dir, "Inbox.md"), inbox);
+    assert_eq!(read(dir, "b.md"), copy);
+    call(
+        "update_task",
+        json!({"id": "t-5a1a", "add_blocked_by": ["t-5a1b"]}),
+    )
+    .unwrap();
+    assert!(read(dir, "Inbox.md").contains("- [ ] Ship @blocked-by(t-5a1b) @id(t-5a1a)\n"));
+}
+
+/// A server over `dir` claiming as `instance`, through an rmcp client named `name`.
+async fn connect_as(dir: &Path, name: &str, instance: &str) -> Client {
+    common::connect_to(
+        McpServer::new(
+            VaultService::new(vault_open(dir)).with_instance(instance),
+            false,
+        ),
+        name,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_79_claim_task_and_release_task_through_mcp() {
+    // R-3.3.79: the claim is conditional and atomic; this session claiming again is a no-op;
+    // another session (instance) is refused with `claim_refused`, the holder in its data; only
+    // the holder releases; the vault's `[agents.<name>] claim` widens the mode on stdio.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Mine @assign(agent:test-agent) @id(t-mine)\n- [ ] Free @id(t-free)\n",
+    )
+    .unwrap();
+    let one = connect_as(dir, "test agent", "one").await;
+    let two = connect_as(dir, "test agent", "two").await;
+    let v = ok(&one, "claim_task", json!({ "id": "t-mine" })).await;
+    assert_eq!(v["claimed"], true);
+    assert_eq!(v["already"], false);
+    assert_eq!(v["title"], "Mine");
+    // The result's place and rev are the task's now; the change is in history.
+    assert_eq!(v["id"], "t-mine");
+    assert_eq!(v["path"], "Inbox.md");
+    assert_eq!(v["line"], 2);
+    let note = ok(&one, "read_note", json!({ "path": "Inbox.md" })).await;
+    assert_eq!(v["rev"], note["rev"]);
+    let change = v["change"].as_str().unwrap().to_owned();
+    let changes = ok(&one, "recent_changes", json!({ "path": "Inbox.md" })).await;
+    assert!(
+        changes["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == change.as_str()),
+        "{changes}"
+    );
+    assert!(
+        read(dir, "Inbox.md")
+            .contains("- [ ] Mine @status(In progress) @assign(agent:test-agent) @id(t-mine)")
+    );
+    let v = ok(&one, "claim_task", json!({ "id": "t-mine" })).await;
+    assert_eq!(v["already"], true);
+    assert_eq!(v["change"], Value::Null);
+    let e = err(&two, "claim_task", json!({ "id": "t-mine" })).await;
+    assert_eq!(e["code"], "claim_refused");
+    assert_eq!(e["data"]["reason"], "held");
+    assert_eq!(e["data"]["hold"]["by"], json!(["agent:test-agent"]));
+    assert_eq!(e["data"]["hold"]["instance"], "one");
+    let e = err(&two, "release_task", json!({ "id": "t-mine" })).await;
+    assert_eq!(e["code"], "claim_refused");
+    let v = ok(&one, "release_task", json!({ "id": "t-mine" })).await;
+    assert_eq!(v["released"], true);
+    assert_eq!(v["held_by"], json!(["agent:test-agent"]));
+    assert!(v["change"].is_string(), "{v}");
+    let v = ok(&one, "release_task", json!({ "id": "t-mine" })).await;
+    assert_eq!(v["released"], false);
+    // `assigned` (the default) refuses a task nobody assigned to the agent, even forced.
+    let e = err(&one, "claim_task", json!({ "id": "t-free", "force": true })).await;
+    assert_eq!(e["data"]["reason"], "not_assigned");
+    let config = dir.join(".mimirbase/config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("\n[agents.test-agent]\nclaim = \"unassigned\"\n");
+    std::fs::write(&config, text).unwrap();
+    let wide = connect_as(dir, "test agent", "three").await;
+    let v = ok(&wide, "claim_task", json!({ "id": "t-free" })).await;
+    assert_eq!(v["claimed"], true);
+    assert!(
+        read(dir, "Inbox.md")
+            .contains("- [ ] Free @status(In progress) @assign(agent:test-agent) @id(t-free)")
+    );
+    // A server-side vault takes no mode from its file (any editor could widen it): the
+    // default `assigned` stands (R-3.13.8).
+    let remote = VaultService::shared(service_in(dir).handle());
+    let actor = Actor::Agent("test-agent".into());
+    remote
+        .call_as(
+            "release_task",
+            json!({ "id": "t-free" }),
+            &Actor::Cli,
+            None,
+            false,
+        )
+        .unwrap();
+    let e = remote
+        .call_as(
+            "claim_task",
+            json!({ "id": "t-free" }),
+            &actor,
+            Some("mcp-x"),
+            false,
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "claim_refused");
+    assert_eq!(e.data.unwrap()["reason"], "not_assigned");
+}
+
+/// Calls each of `tools` on `service` for `t-mine` and asserts each fails with `sync_error`
+/// naming `why` and leaves Inbox.md as it was.
+fn assert_claims_refused_as_sync_error(
+    dir: &Path,
+    service: &VaultService,
+    tools: &[&str],
+    why: &str,
+) {
+    let before = read(dir, "Inbox.md");
+    let actor = Actor::Agent("test-agent".into());
+    for tool in tools {
+        let e = service
+            .call_as(tool, json!({ "id": "t-mine" }), &actor, Some("one"), false)
+            .unwrap_err();
+        assert_eq!(e.code, "sync_error", "{tool}: {e:?}");
+        assert!(e.message.contains(why), "{tool}: {}", e.message);
+        assert!(
+            e.message.contains("nothing was claimed or released"),
+            "{tool}: {}",
+            e.message
+        );
+        assert_eq!(read(dir, "Inbox.md"), before, "{tool}");
+    }
+}
+
+#[test]
+fn r_3_4_30_a_server_without_a_usable_login_refuses_claims() {
+    // R-3.4.30: a vault that syncs with a server whose client cannot be made (no login) never
+    // claims locally: `sync_error`, and the file is unchanged.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Mine @status(In progress) @assign(agent:test-agent) @id(t-mine)\n",
+    )
+    .unwrap();
+    let service = service_in(dir).with_confirm(vault_mcp::Confirm::Unavailable("no login".into()));
+    assert_claims_refused_as_sync_error(dir, &service, &["claim_task", "release_task"], "no login");
+}
+
+#[test]
+fn r_3_4_30_a_server_that_cannot_commit_the_claim_is_a_sync_error() {
+    // R-3.4.30: the server is reachable but cannot commit the file (too large for it): not
+    // `offline`, `sync_error`, and the claim is put back.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Mine @assign(agent:test-agent) @id(t-mine)\n",
+    )
+    .unwrap();
+    let server = vault_core::sync::MemoryServer::new();
+    server.set_max_blob_bytes(Some(8));
+    let transport = server.connect("agent:test-agent".parse().unwrap(), None);
+    let client = vault_core::sync::SyncClient::new(
+        vault_open(dir),
+        Arc::new(transport),
+        vault_core::sync::SyncOptions::new("laptop".parse().unwrap(), "laptop"),
+    );
+    let service = service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client)));
+    assert_claims_refused_as_sync_error(dir, &service, &["claim_task"], "did not confirm");
+}
+
+/// A client of `server` on the vault `vault`, as device `name`.
+fn synced(
+    server: &vault_core::sync::MemoryServer,
+    vault: Vault,
+    name: &str,
+) -> vault_core::sync::SyncClient {
+    let transport = server.connect("agent:test-agent".parse().unwrap(), None);
+    vault_core::sync::SyncClient::new(
+        vault,
+        Arc::new(transport),
+        vault_core::sync::SyncOptions::new(name.parse().unwrap(), name),
+    )
+}
+
+/// A new in-process server with clients on the vault in `a_dir` (device `laptop`, synced
+/// first) and on a clone of it in a new folder (device `desktop`, its config copied, then
+/// synced).
+fn two_synced(
+    a_dir: &Path,
+) -> (
+    vault_core::sync::MemoryServer,
+    tempfile::TempDir,
+    vault_core::sync::SyncClient,
+    vault_core::sync::SyncClient,
+) {
+    let server = vault_core::sync::MemoryServer::new();
+    let tmp_b = tempfile::tempdir().unwrap();
+    let b_dir = tmp_b.path();
+    let a_client = synced(&server, vault_open(a_dir), "laptop");
+    a_client.sync().unwrap();
+    std::fs::create_dir_all(b_dir.join(".mimirbase")).unwrap();
+    std::fs::copy(
+        a_dir.join(vault_core::vault::CONFIG_PATH),
+        b_dir.join(vault_core::vault::CONFIG_PATH),
+    )
+    .unwrap();
+    let b_client = synced(&server, vault_open(b_dir), "desktop");
+    b_client.sync().unwrap();
+    (server, tmp_b, a_client, b_client)
+}
+
+#[test]
+fn r_3_4_30_a_task_without_an_id_moved_by_the_pull_is_not_claimed_in_its_place() {
+    // R-3.3.79, R-3.4.30 (review finding delta1#1): `next --claim` picks a task without an
+    // `@id` by its place; another device then inserts a task above it, so the claim's pull
+    // moves it. The claim must not take the task now at that place, and once decided again
+    // on the pulled note it claims the task it chose.
+    use vault_core::ops::{Claimant, TaskRef};
+    use vault_core::session::ClaimResult;
+    let tmp_a = tempfile::tempdir().unwrap();
+    let a_dir = tmp_a.path();
+    vault(a_dir);
+    std::fs::write(
+        a_dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Mine @assign(agent:test-agent)\n",
+    )
+    .unwrap();
+    let (_server, tmp_b, a_client, b_client) = two_synced(a_dir);
+    let b_dir = tmp_b.path();
+    assert_eq!(read(b_dir, "Inbox.md"), read(a_dir, "Inbox.md"));
+
+    let service = service_in(a_dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(a_client)));
+    let mut s = service.session();
+    s.refresh().unwrap();
+    let claimant = Claimant {
+        by: Some("agent:test-agent".into()),
+        instance: Some("one".into()),
+        mode: Some(vault_core::vault::ClaimMode::Assigned),
+    };
+    let at = s.next_task("agent:test-agent", &claimant).unwrap();
+    assert_eq!(s.note(&at.path).unwrap().tasks[at.index].title, "Mine");
+
+    // B puts another task of the agent's above it and syncs, before A's claim pulls.
+    std::fs::write(
+        b_dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Other @assign(agent:test-agent)\n- [ ] Mine @assign(agent:test-agent)\n",
+    )
+    .unwrap();
+    b_client.sync().unwrap();
+
+    let actor = Actor::Agent("test-agent".into());
+    let confirm = service.confirm().clone();
+    let r = vault_mcp::claim_at(&mut s, &at, &claimant, false, &actor, &confirm).unwrap();
+    assert!(r.is_none(), "{r:?}");
+    let pulled = read(a_dir, "Inbox.md");
+    assert_eq!(
+        pulled,
+        "# Inbox\n- [ ] Other @assign(agent:test-agent)\n- [ ] Mine @assign(agent:test-agent)\n",
+        "nothing claimed"
+    );
+
+    // Decided again on the pulled note, the task it chose is claimed, and only that one.
+    let mine = TaskRef {
+        path: at.path.clone(),
+        index: 1,
+    };
+    let r = vault_mcp::claim_at(&mut s, &mine, &claimant, false, &actor, &confirm).unwrap();
+    assert!(matches!(r, Some(ClaimResult::Claimed { .. })), "{r:?}");
+    let claimed = read(a_dir, "Inbox.md");
+    let lines: Vec<&str> = claimed.lines().collect();
+    assert_eq!(lines[1], "- [ ] Other @assign(agent:test-agent)");
+    assert!(
+        lines[2].starts_with("- [ ] Mine") && lines[2].contains("@id("),
+        "{claimed}"
+    );
+
+    // No task at that place at all: `not_found`, nothing written.
+    let gone = TaskRef {
+        path: at.path.clone(),
+        index: 9,
+    };
+    let e = vault_mcp::claim_at(&mut s, &gone, &claimant, false, &actor, &confirm).unwrap_err();
+    assert_eq!(e.code, "not_found");
+    assert_eq!(read(a_dir, "Inbox.md"), claimed);
+}
+
+/// The claim notes in `dir`'s history, in order.
+fn claim_notes(dir: &Path) -> Vec<vault_core::history::ClaimAction> {
+    vault_open(dir)
+        .history()
+        .list(&vault_core::history::ChangeFilter::default())
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.claim.as_ref().map(|c| c.action))
+        .collect()
+}
+
+#[test]
+fn r_3_4_30_with_a_server_a_claim_that_changes_nothing_in_the_file_is_refused() {
+    // R-3.4.30 (assumed 2026-11-29, not confirmed; review question vault-core-sync#4): in a
+    // vault without statuses, a claim of a task already assigned to the claimant changes
+    // nothing in the file, so the server, which settles claims between devices by the file,
+    // cannot confirm it. Two devices claiming the same task are both refused with the reason
+    // (`claim_refused`, `unconfirmable`; CLI exit 7), nothing is written and no claim note is
+    // kept. Without a server the same claim still works.
+    const MINE: &str = "# Inbox\n- [ ] Mine @assign(agent:test-agent) @id(t-mine)\n";
+    let tmp_a = tempfile::tempdir().unwrap();
+    let a_dir = tmp_a.path();
+    let mut config = VaultConfig::new("Test vault", "Europe/London");
+    config.statuses = Some(Vec::new());
+    Vault::init(
+        Arc::new(NativeFs::new(a_dir)),
+        config,
+        &Actor::System,
+        env(7),
+    )
+    .unwrap();
+    std::fs::write(a_dir.join("Inbox.md"), MINE).unwrap();
+    let (_server, tmp_b, a_client, b_client) = two_synced(a_dir);
+    let b_dir = tmp_b.path();
+    assert_eq!(read(b_dir, "Inbox.md"), MINE);
+    let (a_notes, b_notes) = (claim_notes(a_dir), claim_notes(b_dir));
+
+    let actor = Actor::Agent("test-agent".into());
+    for (dir, client, instance) in [(a_dir, a_client, "one"), (b_dir, b_client, "two")] {
+        let service = service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client)));
+        let e = service
+            .call_as(
+                "claim_task",
+                json!({ "id": "t-mine" }),
+                &actor,
+                Some(instance),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(e.code, "claim_refused", "{instance}: {e:?}");
+        assert_eq!(
+            e.data.as_ref().and_then(|d| d["reason"].as_str()),
+            Some("unconfirmable"),
+            "{instance}: {e:?}"
+        );
+        assert!(
+            e.message.contains("no statuses")
+                && e.message.contains("already assigned to you")
+                && e.message.contains("can't confirm"),
+            "{instance}: {}",
+            e.message
+        );
+        assert_eq!(read(dir, "Inbox.md"), MINE, "{instance}");
+    }
+    assert_eq!(claim_notes(a_dir), a_notes);
+    assert_eq!(claim_notes(b_dir), b_notes);
+
+    // Without a server, the claim works in the one folder as before (R-3.3.79).
+    let local = service_in(a_dir);
+    let v = local
+        .call_as(
+            "claim_task",
+            json!({ "id": "t-mine" }),
+            &actor,
+            Some("one"),
+            false,
+        )
+        .unwrap();
+    assert_eq!(v["claimed"], json!(true), "{v}");
+    assert_eq!(v["already"], json!(false), "{v}");
+    assert_eq!(read(a_dir, "Inbox.md"), MINE);
+    assert_eq!(
+        claim_notes(a_dir).last(),
+        Some(&vault_core::history::ClaimAction::Claim)
+    );
+}
+
+#[test]
+fn r_3_4_30_with_a_server_releasing_a_claim_that_never_reached_it_succeeds() {
+    // R-3.4.30 (assumed 2026-11-29, not confirmed; review question vault-core-sync#1):
+    // regression, `release_task` of a claim that changed nothing in the file failed with
+    // `sync_error` on every try once a server was set, so the task stayed held until stale.
+    // The claim is made as before a server was set (no statuses, the agent already assigned,
+    // so it assigned no one); then the server is set and the release counts locally.
+    const MINE: &str = "# Inbox\n- [ ] Mine @assign(agent:test-agent) @id(t-mine)\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut config = VaultConfig::new("Test vault", "Europe/London");
+    config.statuses = Some(Vec::new());
+    Vault::init(Arc::new(NativeFs::new(dir)), config, &Actor::System, env(7)).unwrap();
+    std::fs::write(dir.join("Inbox.md"), MINE).unwrap();
+    let actor = Actor::Agent("test-agent".into());
+    let v = service_in(dir)
+        .call_as(
+            "claim_task",
+            json!({ "id": "t-mine" }),
+            &actor,
+            Some("one"),
+            false,
+        )
+        .unwrap();
+    assert_eq!(v["claimed"], json!(true), "{v}");
+    assert_eq!(read(dir, "Inbox.md"), MINE);
+
+    let server = vault_core::sync::MemoryServer::new();
+    let client = synced(&server, vault_open(dir), "laptop");
+    client.sync().unwrap();
+    let service = service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client)));
+    // Still held: another instance is refused.
+    let e = service
+        .call_as(
+            "claim_task",
+            json!({ "id": "t-mine" }),
+            &actor,
+            Some("two"),
+            false,
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "claim_refused", "{e:?}");
+    let v = service
+        .call_as(
+            "release_task",
+            json!({ "id": "t-mine" }),
+            &actor,
+            Some("one"),
+            false,
+        )
+        .unwrap();
+    assert_eq!(v["released"], json!(true), "{v}");
+    assert_eq!(read(dir, "Inbox.md"), MINE);
+    assert_eq!(
+        claim_notes(dir),
+        vec![
+            vault_core::history::ClaimAction::Claim,
+            vault_core::history::ClaimAction::Release
+        ]
+    );
+    // The hold has ended: releasing again finds nothing held.
+    let v = service
+        .call_as(
+            "release_task",
+            json!({ "id": "t-mine" }),
+            &actor,
+            Some("one"),
+            false,
+        )
+        .unwrap();
+    assert_eq!(v["released"], json!(false), "{v}");
 }

@@ -25,18 +25,18 @@ async function openList(hash: string, prepare: (core: FakeCore) => void = () => 
   const core = createDemoCore({ conflicts: false });
   prepare(core);
   const view = renderApp({ core });
-  const list = await screen.findByRole("listbox", { name });
+  const list = await screen.findByRole("tree", { name });
   return { ...view, core, list };
 }
 
-const rowOf = (list: HTMLElement, title: string) => present(within(list).getAllByRole("option").find((o) => o.textContent.includes(title)));
+const rowOf = (list: HTMLElement, title: string) => present(within(list).getAllByRole("treeitem").find((o) => o.textContent.includes(title)));
 
 /** Upcoming with "All", once its cancelled task (Order business cards) is listed. */
 async function openUpcomingAll() {
   const view = await openList("#/upcoming", () => undefined, en["nav.upcoming"]);
   await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
   await waitFor(() => {
-    expect(within(view.list).getAllByRole("option").some((o) => o.textContent.includes("Order business cards"))).toBe(true);
+    expect(within(view.list).getAllByRole("treeitem").some((o) => o.textContent.includes("Order business cards"))).toBe(true);
   });
   return view;
 }
@@ -322,7 +322,7 @@ describe("R-3.6.59: priority", () => {
     const core = createDemoCore({ conflicts: false });
     core.data.defaults["today"] = { priority: "high" };
     renderApp({ core });
-    await screen.findByRole("listbox", { name: en["nav.today"] });
+    await screen.findByRole("tree", { name: en["nav.today"] });
     await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
     expect(screen.getByText(en["addTask.gets"].replace("{fields}", "high priority"))).toBeInTheDocument();
   });

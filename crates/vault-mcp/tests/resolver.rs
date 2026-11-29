@@ -51,6 +51,7 @@ impl Resolver for Fake {
         }
         Ok(Caller {
             actor: Actor::User("alice".into()),
+            instance: None,
             vaults: self.vaults.clone(),
         })
     }
@@ -263,6 +264,7 @@ fn r_3_3_48_a_call_opens_only_the_vault_it_uses() {
     let ((a_opens, a_reads), (b_opens, b_reads)) = (counters(), counters());
     let caller = Caller {
         actor: Actor::User("alice".into()),
+        instance: None,
         vaults: vec![
             counted("a", Arc::clone(&a_session), &a_opens, &a_reads),
             counted("b", Arc::clone(&b_session), &b_opens, &b_reads),
@@ -271,6 +273,7 @@ fn r_3_3_48_a_call_opens_only_the_vault_it_uses() {
     let listed = vault_mcp::dispatch(&caller, "list_vaults", json!({})).unwrap();
     let eager = Caller {
         actor: caller.actor.clone(),
+        instance: None,
         vaults: vec![vault("a", false, a_session), vault("b", false, b_session)],
     };
     assert_eq!(
@@ -315,6 +318,7 @@ fn r_3_3_48_a_call_opens_only_the_vault_it_uses() {
     };
     let caller = Caller {
         actor: Actor::User("alice".into()),
+        instance: None,
         vaults: vec![failing],
     };
     for _ in 0..2 {
@@ -343,6 +347,7 @@ impl Resolver for Counting {
     fn caller(&self, _ctx: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
         Ok(Caller {
             actor: Actor::User("alice".into()),
+            instance: None,
             vaults: ["a", "b"]
                 .iter()
                 .zip(self.sessions.iter().zip(&self.opens))
@@ -393,6 +398,7 @@ impl Resolver for ListingOnly {
         self.listing
             .map(|()| Caller {
                 actor: Actor::User("alice".into()),
+                instance: None,
                 vaults: Vec::new(),
             })
             .map_err(|code| ToolError::new(code, "no access"))

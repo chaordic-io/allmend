@@ -1,6 +1,7 @@
-// R-3.6.60, R-3.6.61, R-3.1.67: which projects the Projects filter shows, which the pickers
-// offer, and what a project's menu offers
-// (docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md).
+// R-3.6.60, R-3.6.61, R-3.1.67: which projects the Projects page's filter shows, which the
+// sidebar and the pickers offer, which folders the notes tree leaves out, and what a project's menu
+// offers (docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md,
+// docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md).
 import { act, renderHook } from "@testing-library/react";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,22 +9,34 @@ import type { ProjectStatus, VaultId } from "../../core/types";
 import {
   actionStatus,
   filterProjects,
-  hiddenProjectFolders,
+  closedProjectFolders,
   inFilter,
   isClosed,
   pickableProjects,
   projectActions,
   rememberedProjectFilter,
   rememberProjectFilter,
+  rememberedShowClosedProjects,
+  rememberShowClosedProjects,
   shownStatus,
   closedThrough,
   useProjectFilter,
+  useShowClosedProjects,
   type ProjectFilter,
 } from "./projectFilter";
 
 const v = "v" as VaultId;
 const project = (folder: string, status: ProjectStatus, vault: VaultId = v) => ({ vault, folder, status, title: folder });
 const STATUSES: readonly ProjectStatus[] = ["active", "paused", "done", "archived"];
+
+/** Browser storage that refuses every read and write (a private window, blocked site data). */
+function refuseStorage(): void {
+  for (const method of ["getItem", "setItem", "removeItem"] as const) {
+    vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+      throw new Error("denied");
+    });
+  }
+}
 
 afterEach(() => {
   window.localStorage.clear();
@@ -63,11 +76,14 @@ describe("R-3.6.60: the Projects filter", () => {
     expect(pickableProjects(all).map((p) => p.status)).toEqual(["active", "paused"]);
   });
 
-  it("R-3.6.60: the notes tree hides the folders of the projects the filter leaves out, by vault", () => {
-    const all = [project("A", "active"), project("B", "done"), project("C", "archived", "w" as VaultId)];
-    expect([...hiddenProjectFolders(all, "active")]).toEqual(["v|B", "w|C"]);
-    expect([...hiddenProjectFolders(all, "done")]).toEqual(["v|A", "w|C"]);
-    expect([...hiddenProjectFolders(all, "all")]).toEqual([]);
+  it("R-3.6.60: the closed project folders the notes tree leaves out are the done and archived ones by vault, a project closed through an outer one included, whatever the page's filter", () => {
+    const all = [project("A", "active"), project("B", "done"), project("B/Inner", "paused"), project("C", "archived", "w" as VaultId), project("D", "paused")];
+    rememberProjectFilter("all");
+    expect([...closedProjectFolders(all)]).toEqual([
+      ["v|B", "done"],
+      ["v|B/Inner", "done"],
+      ["w|C", "archived"],
+    ]);
   });
 
   it("R-3.6.60: every project is in exactly one of Active, Done and Archived, and in All (property)", () => {
@@ -93,15 +109,7 @@ describe("R-3.6.60: the filter's choice is remembered on the device", () => {
   });
 
   it("R-3.6.60: storage that refuses means Active, and the filters on screen still follow a choice", () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("denied");
-    });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("denied");
-    });
-    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
-      throw new Error("denied");
-    });
+    refuseStorage();
     expect(rememberedProjectFilter()).toBe("active");
     const first = renderHook(() => useProjectFilter());
     const second = renderHook(() => useProjectFilter());
@@ -119,6 +127,39 @@ describe("R-3.6.60: the filter's choice is remembered on the device", () => {
     vi.restoreAllMocks();
     rememberProjectFilter("done");
     expect(renderHook(() => useProjectFilter()).result.current[0]).toBe("done");
+  });
+});
+
+describe("R-3.6.60: the Notes menu's Show done and archived projects is remembered on the device", () => {
+  it("R-3.6.60: is off by default, and keeps a choice apart from the page's filter", () => {
+    expect(rememberedShowClosedProjects()).toBe(false);
+    rememberShowClosedProjects(true);
+    expect(rememberedShowClosedProjects()).toBe(true);
+    expect(window.localStorage.getItem("notesShowClosedProjects")).toBe("true");
+    expect(rememberedProjectFilter()).toBe("active");
+    rememberShowClosedProjects(false);
+    expect(window.localStorage.getItem("notesShowClosedProjects")).toBeNull();
+    window.localStorage.setItem("notesShowClosedProjects", "bogus");
+    expect(rememberedShowClosedProjects()).toBe(false);
+  });
+
+  it("R-3.6.60: storage that refuses means off, and every tree on screen still follows a choice", () => {
+    refuseStorage();
+    expect(rememberedShowClosedProjects()).toBe(false);
+    const first = renderHook(() => useShowClosedProjects());
+    const second = renderHook(() => useShowClosedProjects());
+    act(() => {
+      first.result.current[1](true);
+    });
+    expect(second.result.current[0]).toBe(true);
+    act(() => {
+      second.result.current[1](false);
+    });
+    expect(first.result.current[0]).toBe(false);
+    // Storage that works again takes the choice back from memory.
+    vi.restoreAllMocks();
+    rememberShowClosedProjects(true);
+    expect(renderHook(() => useShowClosedProjects()).result.current[0]).toBe(true);
   });
 });
 

@@ -7,7 +7,7 @@ import { ChangeSet, type EditorState, Prec, StateEffect, StateField, type Text, 
 import { type EditorView, keymap } from "@codemirror/view";
 import type { InlineKind, ParsedNote } from "../../core/types";
 import { minimalChange } from "./merge";
-import { closeFence, continueList, indentItem, ParseModel, setHeading, toggleCodeBlock, toggleInline, toggleLink, toggleList, toggleQuote, type ListKind } from "./formatting";
+import { closeFence, continueList, indentItem, insertTable, ParseModel, setHeading, toggleCodeBlock, toggleInline, toggleLink, toggleList, toggleQuote, type ListKind } from "./formatting";
 
 /** What Enter makes of the line (R-3.6.51, R-3.6.53): a code fence closed, a list continued; null when it does what it always does. */
 function enterEdit(state: EditorState, model: ParseModel): TransactionSpec | null {
@@ -197,10 +197,15 @@ export type FormatAction =
   | { readonly kind: "link" }
   | { readonly kind: "list"; readonly list: ListKind }
   | { readonly kind: "quote" }
-  | { readonly kind: "codeBlock" };
+  | { readonly kind: "codeBlock" }
+  | { readonly kind: "table" };
 
 /** Runs a toolbar action (or its shortcut) on the editor: a plain text edit, saved as typing is. */
 export function runFormat(view: EditorView, parser: Parser, action: FormatAction): boolean {
+  if (action.kind === "table") {
+    view.dispatch({ ...insertTable(view.state), userEvent: "input.format", scrollIntoView: true });
+    return true;
+  }
   return withModel(view, parser, (state, model) => {
     switch (action.kind) {
       case "heading":

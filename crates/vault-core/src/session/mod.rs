@@ -7,13 +7,17 @@
 //! Pure apart from the storage: the clock, randomness and the viewer's local time come in.
 
 mod access;
+mod answers;
 pub mod api;
 mod attach;
 mod capture_save;
+mod claims;
 mod error;
+mod file_ops;
 mod files;
 mod lists;
 pub mod merge;
+mod overwrites;
 mod projects;
 mod search;
 mod views;
@@ -30,6 +34,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 
 use crate::format::ParsedNote;
+use crate::history::overwrite::OverwriteScan;
 use crate::history::{Actor, ActorKind, ChangeFilter, ChangeRecord};
 use crate::ids::TaskId;
 use crate::index::{BacklinkTarget, Index, IndexConfig, LinkRef, LinkTarget, TaskRef as IndexTask};
@@ -45,9 +50,10 @@ use api::{
     ProjectSummary, SearchHit, SearchKind, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
     TaskRow, TitleMark, TitleMarkKind, VaultLocation, VaultSummary,
 };
-pub use attach::{MAX_ATTACHMENT_BYTES, attachment_name, embed_link};
+pub use attach::{MAX_ATTACHMENT_BYTES, attachment_folder, attachment_name, embed_link};
 pub use capture_save::PreparedCapture;
-pub use error::ApiError;
+pub use claims::{ClaimResult, ReleaseResult};
+pub use error::{ApiError, Refusal};
 pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
 
 /// The core's parse of text the editor holds, not yet saved (R-3.6.49): what `read_note` gives
@@ -72,6 +78,14 @@ pub fn capture_date_order(locale: &str) -> Result<crate::capture::DateOrder, Api
     crate::capture::Grammar::for_locale(locale)
         .map(|g| g.date_order())
         .ok_or_else(|| ApiError::invalid(format!("no capture grammar for `{locale}` yet")))
+}
+
+/// The tasks history's claim notes name, read up to its record `last` (`seen` records).
+#[derive(Debug, Default)]
+struct Claimed {
+    seen: usize,
+    last: Option<crate::history::ChangeId>,
+    tasks: std::collections::HashSet<TaskId>,
 }
 
 /// The current moment in the viewer's time zone (R-3.2.5, R-3.6.32); the platform supplies it,
@@ -104,6 +118,12 @@ pub struct Session {
     /// The ranked search index (R-3.2.29), opened on the first search and then kept up to
     /// date with every note the session re-reads.
     search: std::sync::Mutex<search::SearchState>,
+    /// The tasks history has a claim note of, as of how many records it had (R-3.3.79): a
+    /// list's rows look a task's claim up only when it has one.
+    claimed: std::sync::Mutex<Claimed>,
+    /// Per note and task, how far history's records were read for its standing claim
+    /// (R-3.3.79): a later look reads only the records added since.
+    claim_scans: std::sync::Mutex<claims::ClaimScans>,
 }
 
 impl std::fmt::Debug for Session {
@@ -155,6 +175,8 @@ impl Session {
             now: None,
             zone: None,
             search: std::sync::Mutex::default(),
+            claimed: std::sync::Mutex::default(),
+            claim_scans: std::sync::Mutex::default(),
         };
         // A note that cannot be read now is read on the next `file_changed` or `reload`, which
         // report the error; opening a vault does not fail on one unreadable note.
@@ -482,16 +504,25 @@ impl Session {
                 zone,
             ),
             group: None,
+            parent: t.parent_task(),
+            depth: t.depth(),
+            progress: t.progress(),
+            blocked: t.is_blocked(),
+            blocked_by: t.blockers(),
+            hold: self.hold(t.note_path(), t.position()),
+            blocking: t.is_blocking(),
         }
     }
 
-    fn rows(&self, query: &ResolvedQuery) -> Vec<TaskRow> {
+    /// The query's tasks as rows, at most `limit` of them (the first in its order).
+    fn rows(&self, query: &ResolvedQuery, limit: Option<usize>) -> Vec<TaskRow> {
         let group = query.group.filter(|g| *g != Group::None);
         let now = self.now_zoned();
         self.index
             .query(query, "", now.time_zone())
             .iter()
             .filter_map(|h| self.index.task(&h.path, h.task))
+            .take(limit.unwrap_or(usize::MAX))
             .map(|t| TaskRow {
                 group,
                 ..self.row_at(&t, &now)
@@ -618,6 +649,9 @@ impl Session {
             history,
             attachments: self.files_linked_in(note, task.location.span),
             reminders: t.field_values("remind").map(str::to_owned).collect(),
+            blocks: t.blocks(),
+            outcome: note.outcome(at.index).map(|o| o.text),
+            answers: self.answers(&t),
         })
     }
 
@@ -830,17 +864,19 @@ impl Session {
             actor: None,
             path: filter.path.clone(),
         })?;
+        // One scan for the whole page: the log indexed once, each version read once.
+        let mut scan = history.overwrite_scan(self.vault.config().overwrite_window());
         Ok(records
             .into_iter()
             .rev()
             .filter(|r| kind.is_none_or(|k| k(&r.actor)))
-            .map(|r| self.entry(&r))
+            .map(|r| self.entry(&r, &mut scan))
             .filter(|e| !filter.unreviewed || !e.reviewed)
             .take(filter.limit.unwrap_or(usize::MAX))
             .collect())
     }
 
-    fn entry(&self, r: &ChangeRecord) -> ChangeEntry {
+    fn entry(&self, r: &ChangeRecord, scan: &mut OverwriteScan<'_>) -> ChangeEntry {
         let latest = self.vault.history().latest(&r.path);
         ChangeEntry {
             id: r.id.clone(),
@@ -856,6 +892,7 @@ impl Session {
                 .collect(),
             undoable: latest == Some(r.after),
             reviewed: true,
+            overwrote: self.overwrite_of(r, scan),
         }
     }
 }

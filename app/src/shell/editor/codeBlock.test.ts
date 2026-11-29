@@ -1,13 +1,10 @@
 // R-3.6.53: a code block in the live preview, drawn from the core's parse, highlighted for its
 // language, with the language picker that rewrites only the opening fence's info string.
-import { EditorSelection, EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import type { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
-import { coreParse } from "../../test/coreParse";
+import { liveEditor } from "../../test/liveEditor";
 import { CODE_LANGUAGES, highlighted, highlightRuns, languageOf, pickerChoice } from "./codeHighlight";
 import { NO_HOOKS } from "../../test/previewHooks";
-import { livePreview, setSpecs } from "./livePreview";
-import { buildSpecs } from "./specs";
 
 const hooks = NO_HOOKS;
 
@@ -17,23 +14,7 @@ afterEach(() => {
 });
 
 /** An editor with the cursor at the end, off the block's lines, re-parsed by the core on every change. */
-function editor(text: string): EditorView {
-  const parent = document.createElement("div");
-  document.body.append(parent);
-  const view = new EditorView({
-    parent,
-    state: EditorState.create({ doc: text, selection: EditorSelection.cursor(text.length), extensions: livePreview(hooks, buildSpecs(coreParse("a.md", text), text)) }),
-    dispatchTransactions: (trs, v) => {
-      v.update(trs);
-      if (trs.some((tr) => tr.docChanged)) {
-        const next = v.state.doc.toString();
-        v.dispatch({ effects: setSpecs.of(buildSpecs(coreParse("a.md", next), next)) });
-      }
-    },
-  });
-  views.push(view);
-  return view;
-}
+const editor = (text: string) => liveEditor(views, text, text.length, hooks);
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 

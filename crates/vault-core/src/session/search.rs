@@ -66,6 +66,7 @@ impl NoteCtx<'_> {
             Term::Links(target) => index.note_link_names(path).iter().any(|l| eq_ci(l, target)),
             Term::Vault(v) => eq_ci(&self.session.vault.config().name, v),
             Term::Status(_)
+            | Term::Blocked
             | Term::StatusName(_)
             | Term::Date { .. }
             | Term::Priority { .. }

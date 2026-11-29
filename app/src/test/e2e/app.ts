@@ -60,3 +60,31 @@ export async function openNoteAtEnd(app: AppDriver, title: string): Promise<void
   await app.click({ role: "textbox", name: `Text of ${title}` });
   await app.press(`${MOD}+End`);
 }
+
+/**
+ * A script that stands in for the system's file dialog: when the app opens the picker (a click on
+ * its file input), the input gets the file through a DataTransfer and fires `change` on a later
+ * task, as the dialog does once a file is chosen (never inside `click()`, which a real dialog
+ * returns from first). The native dialog itself can't be driven by WebDriver or
+ * Playwright alike; everything from the button to the core is the app's own path.
+ */
+export function pickOnNextDialog(base64: string, name: string, type: string): string {
+  return `
+    const bytes = Uint8Array.from(atob(${JSON.stringify(base64)}), (c) => c.charCodeAt(0));
+    const original = HTMLInputElement.prototype.click;
+    HTMLInputElement.prototype.click = function () {
+      if (this.type !== "file") return original.call(this);
+      HTMLInputElement.prototype.click = original;
+      // On a later task, as from the real dialog: click() returns before the choice arrives, so
+      // the handler that opened the picker has finished (and React has rendered what it set)
+      // when change fires.
+      setTimeout(() => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([bytes], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
+        this.files = transfer.files;
+        this.dispatchEvent(new Event("change", { bubbles: true }));
+      }, 0);
+    };
+    return true;
+  `;
+}

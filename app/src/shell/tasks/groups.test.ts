@@ -4,7 +4,7 @@ import type { PlainDate, VaultId } from "../../core/types";
 import { task } from "../../test/fakeCore";
 import { present } from "../../test/render";
 import { addDays } from "./dates";
-import { groupHeading, headingsFor, sameGroup } from "./groups";
+import { groupHeading, groupKey, headingsFor, sameGroup, type GroupHeading } from "./groups";
 
 const today = "2026-11-25" as PlainDate;
 
@@ -90,5 +90,23 @@ describe("R-3.6.57: a list grouped by status (R-3.2.25)", () => {
       { kind: "cancelled" },
     ]);
     expect(sameGroup({ kind: "status", name: "Waiting" }, { kind: "status", name: "Blocked" })).toBe(false);
+  });
+});
+
+describe("R-3.6.67: a row's group by name, so a subtask nests only under a parent in its group", () => {
+  it("names two headings alike exactly when they are the same group", () => {
+    const heading: fc.Arbitrary<GroupHeading> = fc.oneof(
+      fc.constantFrom<GroupHeading>({ kind: "overdue" }, { kind: "today" }, { kind: "tomorrow" }, { kind: "noDate" }, { kind: "noProject" }, { kind: "noStatus" }, { kind: "done" }, { kind: "cancelled" }),
+      fc.constantFrom("2026-11-27", "2026-11-28").map((date): GroupHeading => ({ kind: "day", date: date as PlainDate })),
+      fc.constantFrom("2026-11-27", null).map((date): GroupHeading => ({ kind: "completed", date: date as PlainDate | null })),
+      fc.constantFrom("web", "garden").map((key): GroupHeading => ({ kind: "project", key, title: key })),
+      fc.constantFrom("Blocked", "blocked", "Waiting").map((name): GroupHeading => ({ kind: "status", name })),
+    );
+    fc.assert(
+      fc.property(heading, heading, (a, b) => {
+        expect(groupKey(a) === groupKey(b)).toBe(sameGroup(a, b));
+      }),
+    );
+    expect(groupKey(null)).toBe("");
   });
 });

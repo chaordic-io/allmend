@@ -592,7 +592,7 @@ mod marker_props {
     use super::*;
     use proptest::prelude::*;
 
-    const LINES: [&str; 34] = [
+    const LINES: [&str; 38] = [
         "\u{feff}> é quote",
         "Zürich — café",
         "> 東京 > x",
@@ -627,6 +627,10 @@ mod marker_props {
         "~~gone~~ ~one~ `code` ``two `ticks``",
         "***both*** **open",
         "- [ ] **task** ~~struck~~ [[~~x~~]] #t",
+        "| a | **b** |",
+        "|:--|--:|",
+        "| - [ ] x | `c\\|d` |",
+        "e | f",
     ];
 
     fn note() -> impl Strategy<Value = String> {
@@ -911,4 +915,248 @@ fn blocks_report_quotes_with_lazy_lines_and_thematic_breaks() {
     assert!(v.get("blocks").is_none());
     let v = serde_json::to_value(parse("***\n")).unwrap();
     assert_eq!(v["blocks"][0]["kind"], "rule");
+}
+
+/// A table block's lines, alignments and cell texts, for comparing.
+type TableView = (u32, u32, Vec<Alignment>, Vec<Vec<String>>);
+
+fn tables(src: &str) -> Vec<TableView> {
+    parse(src)
+        .blocks
+        .iter()
+        .filter_map(|b| {
+            let t = b.table.as_ref()?;
+            assert_eq!(b.kind, BlockKind::Table);
+            let rows = t
+                .rows
+                .iter()
+                .map(|r| r.cells.iter().map(|c| src[c.range()].to_owned()).collect())
+                .collect();
+            Some((b.line, b.last_line, t.alignments.clone(), rows))
+        })
+        .collect()
+}
+
+fn cells(rows: &[&[&str]]) -> Vec<Vec<String>> {
+    rows.iter()
+        .map(|r| r.iter().map(|c| (*c).to_owned()).collect())
+        .collect()
+}
+
+#[test]
+fn r_3_1_69_the_gfm_spec_table_examples() {
+    use Alignment::{Center, None as N, Right};
+    // R-3.1.69: GFM spec 0.29-gfm section 4.10, examples 198 to 205.
+    assert_eq!(
+        tables("| foo | bar |\n| --- | --- |\n| baz | bim |\n"),
+        [(1, 3, vec![N, N], cells(&[&["foo", "bar"], &["baz", "bim"]]))]
+    );
+    assert_eq!(
+        tables("| abc | defghi |\n:-: | -----------:\nbar | baz\n"),
+        [(
+            1,
+            3,
+            vec![Center, Right],
+            cells(&[&["abc", "defghi"], &["bar", "baz"]])
+        )]
+    );
+    let src = "| f\\|oo  |\n| ------ |\n| b `\\|` az |\n| b **\\|** im |\n";
+    assert_eq!(
+        tables(src),
+        [(
+            1,
+            4,
+            vec![N],
+            cells(&[&["f\\|oo"], &["b `\\|` az"], &["b **\\|** im"]])
+        )]
+    );
+    let n = parse(src);
+    let escapes = &n.blocks[0].table.as_ref().unwrap().escapes;
+    assert_eq!(escapes.len(), 3);
+    assert!(escapes.iter().all(|e| &src[e.range()] == "\\"));
+    assert!(
+        n.inline_styles
+            .iter()
+            .any(|s| s.kind == InlineKind::Code && &src[s.span.range()] == "`\\|`")
+    );
+    assert!(
+        n.inline_styles
+            .iter()
+            .any(|s| s.kind == InlineKind::Strong && &src[s.span.range()] == "**\\|**")
+    );
+    // Broken by another block (a quote), and by a blank line; a line without pipes is a row.
+    let src = "| abc | def |\n| --- | --- |\n| bar | baz |\n> bar\n";
+    assert_eq!(
+        tables(src),
+        [(1, 3, vec![N, N], cells(&[&["abc", "def"], &["bar", "baz"]]))]
+    );
+    assert!(
+        parse(src)
+            .blocks
+            .iter()
+            .any(|b| b.kind == BlockKind::Quote && b.line == 4)
+    );
+    assert_eq!(
+        tables("| abc | def |\n| --- | --- |\n| bar | baz |\nbar\n\nbar\n"),
+        [(
+            1,
+            4,
+            vec![N, N],
+            cells(&[&["abc", "def"], &["bar", "baz"], &["bar", ""]])
+        )]
+    );
+    // The header and delimiter rows must have as many cells.
+    assert_eq!(tables("| abc | def |\n| --- |\n| bar |\n"), []);
+    // Ragged rows: a missing cell is empty, at the end of its row's line; extra cells are not read.
+    let src = "| abc | def |\n| --- | --- |\n| bar |\n| bar | baz | boo |\n";
+    assert_eq!(
+        tables(src),
+        [(
+            1,
+            4,
+            vec![N, N],
+            cells(&[&["abc", "def"], &["bar", ""], &["bar", "baz"]])
+        )]
+    );
+    let n = parse(src);
+    let row = &n.blocks[0].table.as_ref().unwrap().rows[1];
+    assert_eq!(&src[row.span.range()], "| bar |");
+    assert_eq!(row.cells[1], Span::new(row.span.end, row.span.end));
+    // R-3.1.69: nor are the links and tags in a row's extra cells read; those within its columns are.
+    let src = "| a | b |\n| --- | --- |\n| [[In]] #in | b | [[Extra]] #extra |\n";
+    let n = parse(src);
+    assert_eq!(
+        n.links
+            .iter()
+            .map(|l| l.target.as_str())
+            .collect::<Vec<_>>(),
+        ["In"]
+    );
+    assert_eq!(
+        n.tags.iter().map(|t| t.tag.as_str()).collect::<Vec<_>>(),
+        ["in"]
+    );
+    // A header only.
+    assert_eq!(
+        tables("| abc | def |\n| --- | --- |\n"),
+        [(1, 2, vec![N, N], cells(&[&["abc", "def"]]))]
+    );
+}
+
+#[test]
+fn r_3_1_69_rows_that_look_like_tasks_are_never_tasks() {
+    // R-3.1.69: a table holds no task; a line starting with a list marker is no row.
+    // After a table any list item starts a list, as any other block after a leaf block (GFM),
+    // where after a paragraph `2.` would have been its lazy text.
+    let src = "| a | b |\n|---|---|\n| - [ ] x | y |\n- [ ] real\n\n| - [ ] h | i |\n| --- | --- |\n| [ ] j | - [x] k |\n2. [ ] next\n";
+    let n = parse(src);
+    assert_eq!(titles(&n), ["real", "next"]);
+    assert_eq!(tables(src).len(), 2);
+    assert_eq!(
+        tables(src)[1].3,
+        cells(&[&["- [ ] h", "i"], &["[ ] j", "- [x] k"]])
+    );
+    // A table on a list item's marker line is not a block: the task stays as it was.
+    let src = "- [ ] w | v\n  -|-\n\n> - [ ] q | r\n>   -|-\n";
+    let n = parse(src);
+    // (A quoted item is no task anyway, R-3.1.11; its table is not a block either.)
+    assert_eq!(titles(&n), ["w | v"]);
+    assert!(
+        n.blocks.iter().all(|b| b.kind != BlockKind::Table),
+        "{:?}",
+        n.blocks
+    );
+    // A table in a task's description is one, and holds no task.
+    let src = "- [ ] task\n  | - [ ] a | b |\n  |---|---|\n  | - [ ] c | d |\n";
+    let n = parse(src);
+    assert_eq!(titles(&n), ["task"]);
+    assert_eq!(
+        tables(src),
+        [(
+            2,
+            4,
+            vec![Alignment::None; 2],
+            cells(&[&["- [ ] a", "b"], &["- [ ] c", "d"]])
+        )]
+    );
+}
+
+#[test]
+fn r_3_1_69_pipes_code_crlf_quotes_and_the_end_of_the_file() {
+    use Alignment::{Left, None as N};
+    // R-3.1.69: an unescaped pipe in a code span still splits the cell, as in GFM.
+    assert_eq!(
+        tables("| `a|b` | c |\n|-|-|-|\n"),
+        [(1, 2, vec![N, N, N], cells(&[&["`a", "b`", "c"]]))]
+    );
+    // CRLF: cells and rows stop before the terminator.
+    let src = "| a | b |\r\n|:--|---|\r\n| c | d |\r\n";
+    let n = parse(src);
+    assert_eq!(
+        tables(src),
+        [(1, 3, vec![Left, N], cells(&[&["a", "b"], &["c", "d"]]))]
+    );
+    assert_eq!(&src[n.blocks[0].span.range()], src);
+    assert_eq!(
+        &src[n.blocks[0].table.as_ref().unwrap().rows[1].span.range()],
+        "| c | d |"
+    );
+    // In a quote: rows are whole lines, their `>` markers included.
+    let src = "> | q | r |\n> |---|---|\n> | s | t |\n";
+    let n = parse(src);
+    assert_eq!(
+        tables(src),
+        [(1, 3, vec![N, N], cells(&[&["q", "r"], &["s", "t"]]))]
+    );
+    assert_eq!(
+        &src[n.blocks[1].table.as_ref().unwrap().rows[0].span.range()],
+        "> | q | r |"
+    );
+    // At the end of a file without a line break, after a paragraph a leading pipe interrupts.
+    let src = "para\n| h | i |\n|-|-|\nj";
+    let n = parse(src);
+    assert_eq!(
+        tables(src),
+        [(2, 4, vec![N, N], cells(&[&["h", "i"], &["j", ""]]))]
+    );
+    assert_eq!(n.blocks[0].span.end, src.len());
+    // Escapes: `\\|` drops both backslashes; other escapes stay.
+    let src = "| a\\\\|b \\* | c |\n|-|-|\n";
+    let n = parse(src);
+    assert_eq!(tables(src)[0].3[0], ["a\\\\|b \\*", "c"]);
+    let escapes = &n.blocks[0].table.as_ref().unwrap().escapes;
+    assert_eq!(
+        escapes.iter().map(|e| &src[e.range()]).collect::<Vec<_>>(),
+        ["\\\\"]
+    );
+    // Not tables: a setext heading, a rule, a delimiter row with nothing but dashes, a lone row.
+    assert_eq!(tables("Title\n---\n\n***\n\na | b\n\n- | -\n"), []);
+    // Links and tags in cells are read as anywhere else.
+    let n = parse("| [[Note]] | #tag |\n|-|-|\n");
+    assert_eq!(n.links.len(), 1);
+    assert_eq!(n.tags.len(), 1);
+}
+
+#[test]
+fn r_3_1_69_table_json() {
+    // R-3.1.69
+    let v = serde_json::to_value(parse("| a | b |\n|:-:|--:|\n| \\| | d |\n")).unwrap();
+    let block = &v["blocks"][0];
+    assert_eq!(block["kind"], "table");
+    assert_eq!(
+        block["table"]["alignments"],
+        serde_json::json!(["center", "right"])
+    );
+    assert_eq!(block["table"]["rows"][1]["line"], 3);
+    assert_eq!(
+        block["table"]["rows"][1]["cells"][0],
+        serde_json::json!({"start": 22, "end": 24})
+    );
+    assert_eq!(
+        block["table"]["escapes"],
+        serde_json::json!([{"start": 22, "end": 23}])
+    );
+    let v = serde_json::to_value(parse("> q\n\n| a |\n|-|\n")).unwrap();
+    assert!(v["blocks"][0].get("table").is_none());
+    assert!(v["blocks"][1]["table"].get("escapes").is_none());
 }

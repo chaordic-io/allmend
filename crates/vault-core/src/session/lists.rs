@@ -10,8 +10,8 @@ use super::api::{
 use super::{ApiError, Session, project_query};
 use crate::model::{DateValue, TaskStatus};
 use crate::query::{
-    Comparison, DateAnchor, DateField, DateSpec, Expr, FieldValue, Group, ProjectSpec, Query,
-    SortKey, StatusSpec, Term, parse as parse_query,
+    Assignee, Comparison, DateAnchor, DateField, DateSpec, Expr, FieldValue, Group, ProjectSpec,
+    Query, SortKey, StatusSpec, Term, parse as parse_query,
 };
 use crate::recurrence::{Repeat, Rule, Unit};
 use crate::vault::{TODAY_MD, UPCOMING_MD};
@@ -313,6 +313,21 @@ impl Session {
         list: &TaskQuery,
         choice: Option<StatusChoice>,
     ) -> Result<TaskQueryResult, ApiError> {
+        self.query_tasks_for(list, choice, None)
+    }
+
+    /// [`Session::query_tasks_with`] with the list's "Assigned to" choice (R-3.10.28): `assign`
+    /// is the `assign:` term (`assign:<handle>`, `assign:me`, `assign:none`, R-3.2.13) the
+    /// list's filter is narrowed by, joined with the whole of it by `and`; `None` is everyone.
+    ///
+    /// # Errors
+    /// Never for now; the result carries a query's parse error.
+    pub fn query_tasks_for(
+        &self,
+        list: &TaskQuery,
+        choice: Option<StatusChoice>,
+        assign: Option<&Assignee>,
+    ) -> Result<TaskQueryResult, ApiError> {
         let today = self.today();
         let parsed = match list {
             TaskQuery::Builtin {
@@ -325,7 +340,7 @@ impl Session {
                 view: BuiltinView::Upcoming,
             } => parse_query(&self.builtin_text("Upcoming", UPCOMING_MD)),
             TaskQuery::Project { key } => Ok(project_query(key)),
-            TaskQuery::Query { text } => parse_query(text),
+            TaskQuery::Query { text, .. } => parse_query(text),
         };
         let query = match parsed {
             Ok(q) => q,
@@ -358,12 +373,21 @@ impl Session {
                 view: BuiltinView::Today
             }
         );
-        let query = match choice {
+        let mut query = match choice {
             Some(c) if !fixed => with_status(query, c, today_view, today),
             _ => query,
         };
+        if let Some(who) = assign {
+            let mut items = conjuncts(query.filter.take());
+            items.push(Expr::Term(Term::Assign(who.clone())));
+            query.filter = conjoin(items);
+        }
         let resolved = self.resolve(&query);
-        let mut tasks = self.rows(&resolved);
+        let limit = match list {
+            TaskQuery::Query { limit, .. } => *limit,
+            _ => None,
+        };
+        let mut tasks = self.rows(&resolved, limit);
         if let TaskQuery::Project { key } = list
             && query.sort.is_empty()
             && let Some(p) = self.index.projects_resolved().by_key(key)

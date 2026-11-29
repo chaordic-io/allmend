@@ -1,7 +1,8 @@
 // Done and archived projects in the UI (R-3.6.60, R-3.6.61;
-// docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md): the
-// Projects filter, a project's status label, and its menu's actions with their confirmation. The
-// core writes the status (`set_project_status`, R-3.1.67).
+// docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md,
+// docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md): the
+// Projects page's filter, a project's status label, its menu's actions and the page's status menu,
+// with their confirmation. The core writes the status (`set_project_status`, R-3.1.67).
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { useCore } from "../../core/CoreProvider";
 import type { ProjectStatus, ProjectSummary } from "../../core/types";
@@ -14,7 +15,7 @@ import { GLYPHS } from "../format";
 import type { MenuItem } from "../Menu";
 import { RowMenu } from "../tasks/RowMenu";
 import { useUndoToast } from "../tasks/useTaskActions";
-import { actionStatus, closedThrough, PROJECT_FILTERS, projectActions, type ProjectAction, type ProjectFilter } from "./projectFilter";
+import { actionStatus, closedThrough, PROJECT_FILTERS, projectActions, shownStatus, type ProjectAction, type ProjectFilter } from "./projectFilter";
 
 const FILTER_LABELS: Readonly<Record<ProjectFilter, MessageKey>> = {
   active: "projects.filter.active",
@@ -47,29 +48,6 @@ export function ProjectFilterToggle({ value, onChange }: { readonly value: Proje
   );
 }
 
-/**
- * The sidebar's Projects filter (R-3.6.60): the same four choices as a compact menu button reading
- * the current one ("Active ▾"), as four segments never fit the sidebar on one line in every locale.
- * The menu's choices are radio items, moved through with the arrow keys (../Menu.tsx).
- */
-export function ProjectFilterMenu({ value, onChange }: { readonly value: ProjectFilter; readonly onChange: (filter: ProjectFilter) => void }) {
-  const t = useT();
-  const items = PROJECT_FILTERS.map((filter) => ({
-    key: filter,
-    label: t(FILTER_LABELS[filter]),
-    checked: value === filter,
-    onSelect: () => {
-      onChange(filter);
-    },
-  }));
-  return (
-    <RowMenu label={t("projects.filter.menu", { filter: t(FILTER_LABELS[value]) })} items={items} tabbable className="project-filter-menu" buttonClassName="project-filter-menu__button">
-      <span>{t(FILTER_LABELS[value])}</span>
-      <span aria-hidden="true">{GLYPHS.menu}</span>
-    </RowMenu>
-  );
-}
-
 /** A project's status in words: "Paused", "Done", "Archived" (none for an active one). */
 export function useProjectStatusWord(): (status: ProjectStatus) => string | null {
   const t = useT();
@@ -95,6 +73,17 @@ const DONE_TOASTS: Readonly<Record<ProjectAction, MessageKey>> = {
   reopen: "project.reopened",
   unarchive: "project.unarchived",
 };
+
+/** The statuses the Projects page's status menu offers, in its order (R-3.6.60). */
+const STATUSES: readonly ProjectStatus[] = ["active", "paused", "done", "archived"];
+
+/** The toast after the status menu sets `to` on a project that was `from`. */
+function statusToast(from: ProjectStatus, to: ProjectStatus): MessageKey {
+  if (to === "paused") return "project.paused";
+  if (to === "done") return "project.markedDone";
+  if (to === "archived") return "project.archived";
+  return from === "done" ? "project.reopened" : from === "archived" ? "project.unarchived" : "project.resumed";
+}
 
 /** The confirmation before marking a project done or archiving it (R-3.6.61). */
 export function ProjectStatusDialog({
@@ -150,27 +139,38 @@ export function ProjectStatusDialog({
   );
 }
 
+/** What `useProjectMenu` gives a project's menus. */
+export interface ProjectMenu {
+  /** The "…" menu's lines (R-3.6.61): `all`, the projects `project` may roll up into. */
+  readonly items: (project: ProjectSummary, all: readonly ProjectSummary[]) => MenuItem[];
+  /** The Projects page's status menu (R-3.6.60): Active, Paused, Done and Archived, its own checked. */
+  readonly statusItems: (project: ProjectSummary, all: readonly ProjectSummary[]) => MenuItem[];
+  /** The confirmation to render. */
+  readonly dialog: ReactNode;
+}
+
 /**
  * A project's menu actions (R-3.6.61), for its row in the sidebar, its page and its folder in the
- * notes tree: `items(project, all)` to put in a menu (`all`, the projects it may roll up into),
- * and `dialog`, the confirmation to render. Each change shows a toast whose Undo takes back every
- * change it made, newest first. A project closed only through an outer one offers none: one line,
- * not chosen, names the project that closes it (docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md).
+ * notes tree, and the Projects page's status menu (R-3.6.60): `items` and `statusItems` to put in
+ * a menu, and `dialog`, the confirmation to render. Marking done and archiving are confirmed
+ * first; the rest switch at once. Each change shows a toast whose Undo takes back every change it
+ * made, newest first. A project closed only through an outer one offers none: one line, not
+ * chosen, names the project that closes it (docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md).
  */
-export function useProjectMenu(): { readonly items: (project: ProjectSummary, all: readonly ProjectSummary[]) => MenuItem[]; readonly dialog: ReactNode } {
+export function useProjectMenu(): ProjectMenu {
   const t = useT();
   const core = useCore();
   const { bump } = useAppState();
   const report = useReportError();
   const undoToast = useUndoToast();
-  const [asking, setAsking] = useState<{ readonly project: ProjectSummary; readonly action: "markDone" | "archive" } | null>(null);
+  const [asking, setAsking] = useState<{ readonly project: ProjectSummary; readonly action: "markDone" | "archive"; readonly toast: MessageKey } | null>(null);
 
   const run = useCallback(
-    (project: ProjectSummary, action: ProjectAction, completeOpen: boolean) => {
-      core.applyOps(project.vault, [{ kind: "set_project_status", folder: project.folder, status: actionStatus(action), complete_open: completeOpen }]).then(
+    (project: ProjectSummary, status: ProjectStatus, completeOpen: boolean, toast: MessageKey) => {
+      core.applyOps(project.vault, [{ kind: "set_project_status", folder: project.folder, status, complete_open: completeOpen }]).then(
         (result) => {
           bump();
-          undoToast(project.vault, result, t(DONE_TOASTS[action], { title: project.title }));
+          undoToast(project.vault, result, t(toast, { title: project.title }));
         },
         (raw: unknown) => {
           report(raw);
@@ -180,21 +180,39 @@ export function useProjectMenu(): { readonly items: (project: ProjectSummary, al
     [core, bump, undoToast, report, t],
   );
 
-  const items = (project: ProjectSummary, all: readonly ProjectSummary[]): MenuItem[] => {
+  /** The one line of a project closed only through an outer one, or null. */
+  const closedLine = (project: ProjectSummary, all: readonly ProjectSummary[]): MenuItem[] | null => {
     const outer = closedThrough(project, all);
-    if (outer !== null) {
-      return [{ key: "closedThrough", label: t("project.closedThrough", { status: outer.status, outer: outer.title }), onSelect: () => undefined, disabled: true }];
-    }
-    return projectActions(project.status).map((action) => ({
+    return outer === null ? null : [{ key: "closedThrough", label: t("project.closedThrough", { status: outer.status, outer: outer.title }), onSelect: () => undefined, disabled: true }];
+  };
+
+  /** Sets `status`: marking done and archiving are confirmed first, the rest ask nothing. */
+  const choose = (project: ProjectSummary, status: ProjectStatus, toast: MessageKey) => {
+    if (status === "done" || status === "archived") setAsking({ project, action: status === "done" ? "markDone" : "archive", toast });
+    else run(project, status, false, toast);
+  };
+
+  const items = (project: ProjectSummary, all: readonly ProjectSummary[]): MenuItem[] =>
+    closedLine(project, all) ??
+    projectActions(project.status).map((action) => ({
       key: action,
       label: t(ACTION_LABELS[action]),
       onSelect: () => {
-        // Marking done and archiving are confirmed first; reopening and unarchiving ask nothing.
-        if (action === "markDone" || action === "archive") setAsking({ project, action });
-        else run(project, action, false);
+        choose(project, actionStatus(action), DONE_TOASTS[action]);
       },
     }));
-  };
+
+  const statusItems = (project: ProjectSummary, all: readonly ProjectSummary[]): MenuItem[] =>
+    closedLine(project, all) ??
+    STATUSES.map((status) => ({
+      key: status,
+      label: t("project.status", { status }),
+      checked: project.status === status,
+      onSelect: () => {
+        // Its own status again changes nothing.
+        if (status !== project.status) choose(project, status, statusToast(project.status, status));
+      },
+    }));
 
   const dialog =
     asking === null ? null : (
@@ -206,9 +224,30 @@ export function useProjectMenu(): { readonly items: (project: ProjectSummary, al
         }}
         onConfirm={(completeOpen) => {
           setAsking(null);
-          run(asking.project, asking.action, completeOpen);
+          run(asking.project, actionStatus(asking.action), completeOpen, asking.toast);
         }}
       />
     );
-  return { items, dialog };
+  return { items, statusItems, dialog };
+}
+
+/**
+ * A project's status menu on the Projects page (R-3.6.60): a small button naming its shown status
+ * (Active, Paused, Done, Archived) whose menu sets it, as `menu.statusItems` says.
+ */
+export function ProjectStatusMenu({ project, all, menu }: { readonly project: ProjectSummary; readonly all: readonly ProjectSummary[]; readonly menu: ProjectMenu }) {
+  const t = useT();
+  const word = t("project.status", { status: shownStatus(project, all) });
+  return (
+    <RowMenu
+      label={t("project.statusMenu", { title: project.title, status: word })}
+      items={menu.statusItems(project, all)}
+      tabbable
+      className="project-status-menu list__row-action"
+      buttonClassName="project-status-menu__button"
+    >
+      <span>{word}</span>
+      <span aria-hidden="true">{GLYPHS.menu}</span>
+    </RowMenu>
+  );
 }

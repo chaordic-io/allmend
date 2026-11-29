@@ -192,11 +192,17 @@ impl<'a> NoteSet<'a> {
     /// The first task (in path order) whose `@id` is `id`.
     #[must_use]
     pub fn find_task(&self, id: &TaskId) -> Option<TaskRef> {
-        let &(n, index) = self.lookups().tasks.get(id.as_str())?;
+        let (n, index) = self.find_task_at(id)?;
         Some(TaskRef {
             path: self.notes[n].path.clone(),
             index,
         })
+    }
+
+    /// The task with `id`, if any, as its note's position in [`Self::notes`] and its position
+    /// in that note: [`Self::find_task`] without the path.
+    pub(crate) fn find_task_at(&self, id: &TaskId) -> Option<(usize, usize)> {
+        self.lookups().tasks.get(id.as_str()).copied()
     }
 
     fn lookups(&self) -> &Lookups {

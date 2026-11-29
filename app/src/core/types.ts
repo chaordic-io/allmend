@@ -169,21 +169,42 @@ export interface ParsedNote {
   readonly tags: readonly TagOccurrence[];
   /** Every blockquote `>` marker; left out when empty (R-3.1.58). */
   readonly quote_markers?: readonly Span[];
-  /** Every block quote and thematic break, in order of their start; left out when empty (R-3.1.64). */
+  /** Every block quote, thematic break and table, in order of their start; left out when empty (R-3.1.64). */
   readonly blocks?: readonly Block[];
   /** Every inline style, in order of their start; left out when empty (R-3.1.63). */
   readonly inline_styles?: readonly InlineStyle[];
 }
 
-/** format `BlockKind` (R-3.1.64). CONFIRMED */
-export type BlockKind = "quote" | "rule";
+/** format `BlockKind` (R-3.1.64, R-3.1.69). CONFIRMED */
+export type BlockKind = "quote" | "rule" | "table";
 
-/** format `Block`: a block quote (lazy lines included; a nested one is its own) or a thematic break, line-aligned. CONFIRMED */
+/** format `Block`: a block quote (lazy lines included; a nested one is its own), a thematic break or a pipe table, line-aligned. CONFIRMED */
 export interface Block {
   readonly kind: BlockKind;
   readonly line: number;
   readonly last_line: number;
   readonly span: Span;
+  /** A table's columns and rows; left out for other blocks (R-3.1.69). */
+  readonly table?: Table;
+}
+
+/** format `Alignment`: a table column's, from its delimiter row (R-3.1.69). CONFIRMED */
+export type Alignment = "none" | "left" | "center" | "right";
+
+/** format `Table`: a GitHub Flavored Markdown pipe table (R-3.1.69). CONFIRMED */
+export interface Table {
+  readonly alignments: readonly Alignment[];
+  /** The header row first, then the body rows (the delimiter row is none). */
+  readonly rows: readonly TableRow[];
+  /** The backslashes a cell's `\|` drops; left out when empty. */
+  readonly escapes?: readonly Span[];
+}
+
+/** format `TableRow`: its line and one cell per column, each cell's text trimmed (R-3.1.69). CONFIRMED */
+export interface TableRow {
+  readonly line: number;
+  readonly span: Span;
+  readonly cells: readonly Span[];
 }
 
 /** session::api `NoteDocument`: what `readNote` returns: the text, its hash and the core's parse of it. */
@@ -287,6 +308,61 @@ export interface TaskRow {
    * `done` is a due-grouped list shown with the "Done" toggle: grouped by completion day (R-3.6.45).
    */
   readonly group: TaskGroup | null;
+  /** The task it is a subtask of, in the same note (R-3.2.32): a list nests it under that row, or names it ("in: …") when the parent is not in the list (R-3.6.67). */
+  readonly parent: RelatedTask | null;
+  /** How many tasks it is nested under in its note: 0 for a top-level task. */
+  readonly depth: number;
+  /** How many direct subtasks are done or cancelled, of how many; null without subtasks (R-3.2.32). */
+  readonly progress: Progress | null;
+  /** Whether an open blocker blocks it (R-3.2.34, R-3.10.29): worked out by the core, never written, never a status. */
+  readonly blocked: boolean;
+  /** Its `@blocked-by` values, each once in written order, with the task each resolves to (`task: null`: a missing blocker, R-3.1.70). */
+  readonly blocked_by: readonly Blocker[];
+  /** Who holds it, when it is claimed (R-3.3.79, R-3.10.30), `stale` once it has been unchanged for the vault's `claim_stale_minutes` (2 hours by default); worked out by the core, never written. */
+  readonly hold: Hold | null;
+  /** Whether an open task waits on it (R-3.2.34): completing it asks for an Outcome (R-3.6.71, R-3.10.31); worked out, never written. */
+  readonly blocking: boolean;
+}
+
+/** ops::Hold: who holds a claimed task (R-3.3.79, R-3.10.30). */
+export interface Hold {
+  /** The holders: whom the standing claim was for, else the task's assignees (`agent:claude` for an agent); empty when nobody is named. */
+  readonly by: readonly string[];
+  /** The agent instance holding it, when history names one. */
+  readonly instance: string | null;
+  /** When it was claimed (RFC 3339, UTC), when history says. */
+  readonly since: string | null;
+  /** Unchanged for the vault's `claim_stale_minutes`: shown as stale, so a person can release or reassign it. */
+  readonly stale: boolean;
+}
+
+/** index::LinkedTask: a task another one waits on, or that waits on it (R-3.2.34). */
+export interface LinkedTask {
+  readonly id: TaskId | null;
+  readonly path: NotePath;
+  readonly line: number;
+  readonly title: string;
+  readonly status: TaskStatus;
+}
+
+/** index::Blocker: one `@blocked-by` of a task, its id as written and the task it names (`null`: missing, R-3.1.70). */
+export interface Blocker {
+  readonly id: string;
+  readonly task: LinkedTask | null;
+}
+
+/** index::RelatedTask: a task's parent or one of its subtasks, in the same note (R-3.2.32). */
+export interface RelatedTask {
+  readonly line: number;
+  readonly id: TaskId | null;
+  readonly title: string;
+  readonly status: TaskStatus;
+}
+
+/** index::Progress: closed (done or cancelled) direct subtasks, of how many (R-3.2.32). */
+export interface Progress {
+  readonly done: number;
+  readonly total: number;
 }
 
 /** A weekday in a recurrence rule. */
@@ -321,12 +397,20 @@ export interface Recurrence {
 /** session::api: the status toggle's choice on a task list (06 "Status toggle", R-3.6.45). */
 export type StatusChoice = "open" | "done" | "all";
 
+/**
+ * query::Assignee: a list's "Assigned to" choice (R-3.6.68, R-3.10.28), the `assign:` term the
+ * core ANDs with the list's query: `"me"` (`assign:me`), `"none"` (`assign:none`) or a handle
+ * (`assign:<handle>`, a person as `sam`, an agent as `agent:claude`, R-3.2.33).
+ */
+export type AssignChoice = "me" | "none" | { readonly handle: string };
+
 /** What to list. Built-in views are named, so their definitions stay in the core (02). */
 export type TaskQuery =
   | { readonly kind: "builtin"; readonly view: "inbox" | "today" | "upcoming" }
   | { readonly kind: "project"; readonly key: string }
   /** A query in the 02-queries.md language (a view note or a `query` block). */
-  | { readonly kind: "query"; readonly text: string };
+  /** `limit`: at most this many tasks, the first in the query's order, per vault (the blocker search, R-3.6.69). */
+  | { readonly kind: "query"; readonly text: string; readonly limit?: number };
 
 /** CONFIRMED (query/error.rs `ParseError`): a query that doesn't parse; key `query.<kind>`. */
 export interface QueryParseError {
@@ -375,6 +459,30 @@ export interface TaskDetail {
   readonly attachments: readonly NotePath[];
   /** The task's `@remind` values, in order. */
   readonly reminders: readonly DateValueText[];
+  /** The tasks whose `@blocked-by` resolves to this one, in path and line order (R-3.2.34). */
+  readonly blocks: readonly LinkedTask[];
+  /** Its own Outcome (R-3.1.71), the text after `Outcome:`; null without one. */
+  readonly outcome: string | null;
+  /** What each of its blockers that resolves answered, in `blocked_by` order (R-3.10.31). */
+  readonly answers: readonly Answer[];
+}
+
+/** session::api `Answer`: a blocker's Outcome, ticked options and linked notes (R-3.10.31). */
+export interface Answer {
+  /** The `@blocked-by` value: the blocker's `@id`. */
+  readonly id: string;
+  readonly outcome: string | null;
+  /** Its done direct subtasks, in note order. */
+  readonly ticked: readonly RelatedTask[];
+  /** The notes the Outcome and the ticked options link to, each once. */
+  readonly notes: readonly AnswerNote[];
+}
+
+/** session::api `AnswerNote`: a note an answer links to, with its text when at most 4 KiB. */
+export interface AnswerNote {
+  readonly path: NotePath;
+  readonly title: string;
+  readonly text: string | null;
 }
 
 /** session::api `Backlink`. */
@@ -413,6 +521,15 @@ export interface AttachmentInfo {
   readonly linkedFrom: readonly NotePath[];
 }
 
+/** session `FileInfo`: one vault file that is not a note, for its page (R-3.6.63): its size and
+ * the notes linking to it, with their titles. */
+export interface FileInfo {
+  readonly path: NotePath;
+  /** Bytes. */
+  readonly size: number;
+  readonly linkedFrom: readonly NoteSummary[];
+}
+
 /** A project's status (`status:` in its `index.md`, R-3.1.67); `paused` counts as active. */
 export type ProjectStatus = "active" | "paused" | "done" | "archived";
 
@@ -440,7 +557,8 @@ export interface NoteSummary {
 
 /**
  * session::api `FolderEntry`: one folder of the notes tree (06 "Notes tree"), from `listFolders`:
- * every folder holding a note at any depth, parents before children, in path order.
+ * every folder holding a note or another file at any depth, and every empty folder, parents
+ * before children, in path order (R-3.10.14).
  */
 export interface FolderEntry {
   readonly vault: VaultId;
@@ -452,6 +570,21 @@ export interface FolderEntry {
   readonly folders: readonly string[];
   /** The notes directly in it, by file name (R-3.6.41). */
   readonly notes: readonly NoteSummary[];
+  /** The files directly in it that are not notes, by file name (R-3.10.14, R-3.1.68). */
+  readonly files: readonly FileSummary[];
+}
+
+/** session::api `FileKind`: what a file that is not a note is, by its extension (R-3.10.14). */
+export type FileKind = "pdf" | "image" | "other";
+
+/** session::api `FileSummary`: a file that is not a note, as the notes tree lists it (R-3.10.14). */
+export interface FileSummary {
+  readonly path: NotePath;
+  /** The file name, with its extension. */
+  readonly name: string;
+  readonly kind: FileKind;
+  /** Its size in bytes. */
+  readonly size: number;
 }
 
 /** session::api `SearchKind`, `SearchHit`: `[[` autocomplete and the capture pickers (R-3.2.24). */
@@ -526,11 +659,22 @@ export interface SearchResult {
  * before `before` (which must be in `note`, R-3.6.16), or at the end of `note` when it is null. `resolve_conflict` is TODO(core-api).
  */
 export type Op =
-  | { readonly kind: "complete"; readonly task: TaskRef }
+  /** With `outcome`, the Outcome the person wrote is written under the task in the same change (R-3.1.71); null or blank writes none. */
+  | { readonly kind: "complete"; readonly task: TaskRef; readonly outcome?: string | null }
+  /** Completes every open subtask, at any depth, in one change; the task itself stays as it is (R-3.10.28). */
+  | { readonly kind: "complete_subtasks"; readonly task: TaskRef }
   | { readonly kind: "reopen"; readonly task: TaskRef }
   | { readonly kind: "cancel"; readonly task: TaskRef }
   /** R-3.1.66: a status the vault defines, or null (no status); either reopens a closed task first. */
   | { readonly kind: "set_status"; readonly task: TaskRef; readonly status: string | null }
+  /** R-3.10.29: `@blocked-by(<the blocker's id>)` on the task's line; the blocker gets an `@id` when it has none. */
+  | { readonly kind: "add_blocker"; readonly task: TaskRef; readonly blocker: TaskRef }
+  /** R-3.10.29: removes every `@blocked-by(<id>)` from the task's line. */
+  | { readonly kind: "remove_blocker"; readonly task: TaskRef; readonly id: string }
+  /** R-3.10.30 "Take this": the conditional claim, refused (`conflict`, refusal `claimRefused`) when someone else holds the task, or it is closed, blocked or has another status unless `force`. */
+  | { readonly kind: "claim_task"; readonly task: TaskRef; readonly force?: boolean }
+  /** R-3.10.30 "Release claim": the claim status removed, the assignee the claim added taken off. */
+  | { readonly kind: "release_claim"; readonly task: TaskRef }
   | { readonly kind: "set_title"; readonly task: TaskRef; readonly title: string }
   | { readonly kind: "set_due"; readonly task: TaskRef; readonly due: PlainDate | null }
   /** The time of the task's `@due` (`HH:MM` on the device's clock, stored in UTC; or null for the date alone); the date stays (R-3.1.62). */
@@ -583,14 +727,22 @@ export type Op =
   /** Renames a folder in its parent to a name as typed, made portable by the core; `created` is its new path (R-3.6.42). */
   | { readonly kind: "rename_folder_as"; readonly from: string; readonly name: string }
   | { readonly kind: "delete_note"; readonly path: NotePath }
-  | { readonly kind: "delete_folder"; readonly path: string };
+  | { readonly kind: "delete_folder"; readonly path: string }
+  /** Renames a file that is not a note in its folder to a name as typed (made portable by the core), links rewritten; `created` is its new path (R-3.10.25). */
+  | { readonly kind: "rename_file"; readonly path: NotePath; readonly name: string }
+  /** Moves a file that is not a note into a folder ("" the root), keeping its name, links rewritten; `created` is its new path (R-3.10.25). */
+  | { readonly kind: "move_file"; readonly path: NotePath; readonly folder: string }
+  /** Deletes a file that is not a note through history; links to it stay as written (R-3.10.25). */
+  | { readonly kind: "delete_file"; readonly path: NotePath };
 
 /** ops::FieldChange. */
 export type FieldChange =
   | { readonly kind: "title"; readonly title: string }
   | { readonly kind: "set"; readonly key: string; readonly value: string | null }
   | { readonly kind: "add"; readonly key: string; readonly value: string | null }
-  | { readonly kind: "remove"; readonly key: string };
+  | { readonly kind: "remove"; readonly key: string }
+  /** Removes every token with this key whose value, trimmed, is `value` (R-3.1.70, R-3.3.78). */
+  | { readonly kind: "remove_value"; readonly key: string; readonly value: string };
 
 /** session::api `ApplyResult`. */
 /** merge/mod.rs `ConflictInfo`: a conflict callout a merge wrote (R-3.4.13). */
@@ -623,6 +775,8 @@ export interface ApplyResult {
   readonly task?: TaskRef | null;
   /** Writes merged onto a newer version of their note, with the callouts each merge wrote. */
   readonly merges: readonly NoteMerge[];
+  /** Who held the task the last op changed in the version the write replaced (R-3.10.30), for the "moved underneath" notice; null when nobody did. */
+  readonly held_before?: Hold | null;
 }
 
 /** capture/mod.rs `Capture`, `Chip`, `Field` (session::api `CapturePreview`). */
@@ -725,6 +879,24 @@ export interface ChangeEntry {
   readonly undoable: boolean;
   /** Review mode isn't in the core yet: always true. */
   readonly reviewed: boolean;
+  /** When this outside write removed text another author's change of the last few minutes added (R-3.3.81, R-3.10.32): the feed flags it with Restore. */
+  readonly overwrote: Overwrite | null;
+}
+
+/** session::api `Overwrite`: what an outside write replaced (R-3.10.32). */
+export interface Overwrite {
+  /** The changes whose added text it removed, oldest first. */
+  readonly changes: readonly OverwrittenChange[];
+  /** Their text is in the note again: no Restore. */
+  readonly restored: boolean;
+}
+
+/** session::api `OverwrittenChange`. */
+export interface OverwrittenChange {
+  readonly id: string;
+  readonly actor: Actor;
+  /** RFC 3339 in UTC. */
+  readonly at: string;
 }
 
 export interface HistoryFilter {

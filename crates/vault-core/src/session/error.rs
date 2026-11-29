@@ -1,5 +1,6 @@
 //! Errors a session returns: a language-neutral code from the app's set
-//! (`app/src/core/errors.ts`) and a message for logs (R-3.10.3).
+//! (`app/src/core/errors.ts`), a message for logs and, for a refusal the app says in its own
+//! words, what it is about (R-3.10.3).
 
 use crate::ops::OpError;
 use crate::vault::{FsError, VaultError};
@@ -17,6 +18,39 @@ pub struct ApiError {
     /// over the size limit, R-3.10.9); left out of the JSON otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<&'static str>,
+    /// What a refusal is about, when the app says it in its own words (R-3.10.3); left out of
+    /// the JSON otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<Refusal>,
+}
+
+/// A refusal the app words itself (R-3.10.3): a language-neutral `kind` and the names its
+/// message needs, as `{ kind, ... }` in the JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Refusal {
+    /// A file op's new path is what a link that points nowhere already names, so the link would
+    /// start pointing at the file (R-3.10.25): `note` holds the link, `link` is its target as
+    /// written.
+    DanglingLink {
+        /// The note's path.
+        note: String,
+        /// The link's target as written in the note.
+        link: String,
+    },
+    /// A blocker's `@id` is one more than one task has, so the `@blocked-by` would not name it
+    /// alone (R-3.10.29): `id` is that id.
+    DuplicateBlockerId {
+        /// The duplicate id.
+        id: String,
+    },
+    /// A claim or a release was refused (R-3.10.30): `reason` says why, with the `hold` for a
+    /// task someone else holds.
+    ClaimRefused {
+        /// Why.
+        #[serde(flatten)]
+        reason: Box<crate::ops::ClaimRefusal>,
+    },
 }
 
 impl ApiError {
@@ -26,6 +60,7 @@ impl ApiError {
             code: "notFound",
             message: message.into(),
             field: None,
+            refusal: None,
         }
     }
 
@@ -35,6 +70,7 @@ impl ApiError {
             code: "invalid",
             message: message.into(),
             field: None,
+            refusal: None,
         }
     }
 
@@ -44,6 +80,7 @@ impl ApiError {
             code: "conflict",
             message: message.into(),
             field: None,
+            refusal: None,
         }
     }
 
@@ -53,6 +90,7 @@ impl ApiError {
             code: "io",
             message: message.into(),
             field: None,
+            refusal: None,
         }
     }
 
@@ -62,6 +100,7 @@ impl ApiError {
             code: "unavailable",
             message: message.into(),
             field: None,
+            refusal: None,
         }
     }
 
@@ -71,6 +110,7 @@ impl ApiError {
             code: "internal",
             message: message.into(),
             field: None,
+            refusal: None,
         }
     }
 }
@@ -80,6 +120,13 @@ impl ApiError {
     #[must_use]
     pub fn with_field(mut self, field: &'static str) -> Self {
         self.field = Some(field);
+        self
+    }
+
+    /// The same error, with what the refusal is about.
+    #[must_use]
+    pub fn with_refusal(mut self, refusal: Refusal) -> Self {
+        self.refusal = Some(refusal);
         self
     }
 }
@@ -141,6 +188,10 @@ impl From<OpError> for ApiError {
             | OpError::NoTaskWithId(_)
             | OpError::UnknownProject(_) => Self::not_found(e.to_string()),
             OpError::Exists(_) => Self::conflict(e.to_string()),
+            OpError::DuplicateBlockerId(ref id) => {
+                let refusal = Refusal::DuplicateBlockerId { id: id.clone() };
+                Self::invalid(e.to_string()).with_refusal(refusal)
+            }
             _ => Self::invalid(e.to_string()),
         }
     }
@@ -149,7 +200,7 @@ impl From<OpError> for ApiError {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // tests: a panic is the failure report
 mod tests {
-    use super::ApiError;
+    use super::{ApiError, Refusal};
     use crate::paths::VaultPath;
     use crate::vault::{ContentHash, FsError, VaultError};
 
@@ -181,5 +232,33 @@ mod tests {
         let e: ApiError = FsError::NoEmptyFolders(VaultPath::new("a").unwrap()).into();
         assert_eq!(e.code, "invalid");
         assert!(e.message.contains("not empty folders"), "{}", e.message);
+    }
+
+    #[test]
+    fn r_3_10_3_a_refusal_the_app_words_is_in_the_json_and_left_out_otherwise() {
+        let plain = serde_json::to_value(ApiError::invalid("no")).unwrap();
+        assert_eq!(
+            plain,
+            serde_json::json!({ "code": "invalid", "message": "no" })
+        );
+        let e = ApiError::invalid("no").with_refusal(Refusal::DanglingLink {
+            note: "Plan.md".into(),
+            link: "logo.png".into(),
+        });
+        assert_eq!(
+            serde_json::to_value(e).unwrap(),
+            serde_json::json!({
+                "code": "invalid",
+                "message": "no",
+                "refusal": { "kind": "danglingLink", "note": "Plan.md", "link": "logo.png" },
+            })
+        );
+        // R-3.10.29: a duplicate blocker id is an `invalid` the app words, naming the id.
+        let e: ApiError = crate::ops::OpError::DuplicateBlockerId("t-dupe".into()).into();
+        assert_eq!(e.code, "invalid");
+        assert_eq!(
+            serde_json::to_value(e).unwrap()["refusal"],
+            serde_json::json!({ "kind": "duplicateBlockerId", "id": "t-dupe" })
+        );
     }
 }

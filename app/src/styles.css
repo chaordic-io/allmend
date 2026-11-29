@@ -593,6 +593,103 @@ svg {
   border-radius: 6px;
 }
 
+/* R-3.6.67: a subtask under its parent: indented per level, a guide line down the indent, its
+   text a little smaller. */
+.task-row--sub {
+  position: relative;
+  padding-inline-start: calc(var(--task-level, 1) * 22px);
+  font-size: 0.9375rem;
+}
+
+.task-row--sub::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--task-level, 1) * 22px - 11px);
+  border-inline-start: 1px solid var(--border);
+}
+
+.task-row--sub .task {
+  padding-block: 7px;
+}
+
+/* Phones: a smaller step per level, so deep subtasks keep room for their titles. */
+@media (max-width: 767px) {
+  .task-row--sub {
+    padding-inline-start: calc(var(--task-level, 1) * 14px);
+  }
+
+  .task-row--sub::before {
+    inset-inline-start: calc(var(--task-level, 1) * 14px - 7px);
+  }
+}
+
+.task-row--sub .task__check {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+
+/* A parent's chevron, or the space it takes on other rows, so the checkboxes line up. */
+.task__fold {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  margin-inline-end: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.task__fold svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  transition: transform 0.12s ease;
+}
+
+.task__fold--open svg {
+  transform: rotate(90deg);
+}
+
+[dir="rtl"] .task__fold:not(.task__fold--open) svg {
+  transform: scaleX(-1);
+}
+
+.task__fold:hover,
+.task__fold:focus-visible {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+
+.task__fold--leaf {
+  cursor: default;
+}
+
+/* R-3.6.67: a parent's progress, and a subtask's parent when it is shown alone. */
+.chip--progress {
+  font-variant-numeric: tabular-nums;
+}
+
+.chip--progress-done {
+  background: color-mix(in srgb, var(--ok) 20%, transparent);
+}
+
+.task__parent {
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .task-list:focus-within .task--selected {
   background: var(--accent-soft);
 }
@@ -766,6 +863,21 @@ svg {
   font-weight: 700;
 }
 
+/* R-3.2.33: an agent assigned to a task is marked as one. */
+.avatar--agent {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.avatar--agent svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
 .badge {
   display: inline-block;
   padding: 0 8px;
@@ -834,6 +946,14 @@ svg {
   margin: 0 0 4px;
 }
 
+.detail__held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
 .detail__empty {
   margin: 0;
   color: var(--muted);
@@ -883,7 +1003,10 @@ svg {
   box-shadow: var(--shadow);
 }
 
+/* Undo keeps its width: a long toast text (R-3.6.70's notice) at phone width wraps, never the word "Undo". */
 .toast__undo {
+  flex: none;
+  white-space: nowrap;
   padding: 2px 6px;
   border: 0;
   background: none;
@@ -1041,6 +1164,32 @@ svg {
   color: var(--muted);
 }
 
+/* R-3.6.72: an outside write that replaced someone's recent change, with Restore. */
+.change__flag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--warn);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.change__flag--restored {
+  border-inline-start-color: var(--border);
+  background: var(--bg);
+}
+
+.change__flag-text {
+  flex: 1 1 16em;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
 .change__diff summary {
   margin-top: 6px;
   color: var(--muted);
@@ -1144,7 +1293,8 @@ svg {
   gap: 2px 12px;
 }
 
-.list__row--actions .button {
+.list__row--actions .button,
+.list__row-action {
   grid-row: 1 / span 2;
   grid-column: 2;
 }
@@ -1343,6 +1493,38 @@ svg {
 .cm-codeblock__language:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
+}
+
+/* A pipe table off the cursor's lines (R-3.6.65): a grid with ruled cells, the header row on the
+   code background; a wide one scrolls sideways inside it and never widens the note's text. */
+.cm-table {
+  contain: inline-size;
+  overflow-x: auto;
+  margin: 4px 0;
+  cursor: text;
+}
+
+.cm-table__grid {
+  border-collapse: collapse;
+  color: var(--text);
+}
+
+.cm-table__grid th,
+.cm-table__grid td {
+  min-width: 4em;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  white-space: pre-wrap;
+  /* Words stay whole (the editor's line wrapping breaks anywhere): a table too wide scrolls. */
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.cm-table__grid th {
+  background: var(--code-bg);
+  font-weight: 600;
 }
 
 /* Highlighting (@lezer/highlight's classHighlighter). */
@@ -1741,6 +1923,49 @@ svg {
   overflow: auto;
 }
 
+/* A PDF or an image opened from the notes tree as a page (R-3.6.63). */
+.file-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+}
+
+.file-page__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+  margin-bottom: 0;
+}
+
+.file-page__detail {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The pages scroll in their own box, so each is drawn as it comes near (R-3.6.37). */
+.file-page__pages {
+  max-height: 75vh;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.file-page__image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+}
+
+.file-page__list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
 .link-button {
   padding: 0;
   border: none;
@@ -1755,15 +1980,6 @@ svg {
 .nav__sub {
   margin: 2px 0 6px;
   padding-inline-start: 18px;
-}
-
-.nav__empty {
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.nav__empty p {
-  margin: 0 0 2px;
 }
 
 .nav__subitems {
@@ -1879,6 +2095,18 @@ svg {
 
 .tree__row--drop {
   outline: 2px dashed var(--accent);
+}
+
+/* R-3.6.60: a done or archived project's folder, and what is in it, when the Notes menu shows
+   them: dimmed (the muted text colour, which keeps its contrast), the folder labelled. */
+.tree__row--closed:not([aria-current="page"]) {
+  color: var(--muted);
+}
+
+.tree__row .chip {
+  flex: none;
+  padding: 0 5px;
+  font-size: 0.6875rem;
 }
 
 .tree__spacer {
@@ -2110,6 +2338,79 @@ svg {
   stroke-width: 1.75;
 }
 
+/* Phones and narrow windows (R-3.6.47): hidden actions take no width, so the title has the row's
+   full width. Shown on the selected row, on focus and always on touch screens, they take a line of
+   their own below the meta line; shown by hover alone, they lie over the row's end on a fade of
+   its background, so the list doesn't move under the pointer. Names and order are unchanged. */
+@media (max-width: 767px) {
+  .task {
+    position: relative;
+    flex-wrap: wrap;
+  }
+
+  .task__actions {
+    position: absolute;
+    top: 4px;
+    inset-inline-end: 8px;
+  }
+
+  .task--selected .task__actions,
+  .task:focus-within .task__actions {
+    position: static;
+    flex-basis: 100%;
+    justify-content: flex-end;
+    margin-block: -6px -8px;
+  }
+
+  .task:hover:not(.task--selected, :focus-within) .task__actions {
+    padding-inline-start: 28px;
+    background: linear-gradient(to left, var(--bg) calc(100% - 28px), transparent);
+  }
+
+  [dir="rtl"] .task:hover:not(.task--selected, :focus-within) .task__actions {
+    background: linear-gradient(to right, var(--bg) calc(100% - 28px), transparent);
+  }
+}
+
+@media (max-width: 767px) and (hover: none) {
+  .task__actions {
+    position: static;
+    flex-basis: 100%;
+    justify-content: flex-end;
+    margin-block: -6px -8px;
+  }
+}
+
+/* R-3.6.47: while the pointer is down in a list, each row keeps the layout it had when it went
+   down (./shell/tasks/pressHold.ts): selection and focus move on mousedown, and a line of actions
+   that appeared or went before mouseup moved the rows under the pointer, so the click was lost.
+   The layout follows them once the click has landed. Touch screens show every row's line
+   always, so nothing moves there. */
+@media (max-width: 767px) and (hover: hover) {
+  .task-list .task.task--hold-line .task__actions {
+    position: static;
+    flex-basis: 100%;
+    justify-content: flex-end;
+    margin-block: -6px -8px;
+    visibility: visible;
+  }
+
+  .task-list .task.task--hold-off .task__actions {
+    position: absolute;
+    flex-basis: auto;
+    margin-block: 0;
+  }
+
+  .task-list .task.task--hold-off:hover .task__actions {
+    padding-inline-start: 28px;
+    background: linear-gradient(to left, var(--bg) calc(100% - 28px), transparent);
+  }
+
+  [dir="rtl"] .task-list .task.task--hold-off:hover .task__actions {
+    background: linear-gradient(to right, var(--bg) calc(100% - 28px), transparent);
+  }
+}
+
 .task__meta {
   cursor: pointer;
 }
@@ -2148,19 +2449,17 @@ svg {
   flex-wrap: wrap;
 }
 
-/* The sidebar's Projects filter: a compact menu button in line with the project names, as four
-   segments never fit the sidebar on one line in every locale (Finnish "Aktiiviset · Valmiit ·
-   Arkistoidut · Kaikki" at the 220px sidebar). Its menu opens below it, from its start. */
-.project-filter-menu {
-  margin: 0 0 2px;
-  padding-inline-start: 8px;
+/* R-3.6.60: a project's status menu on the Projects page: a small button naming the status, at
+   the row's end; its menu opens below it, toward the row. A long word ends in an ellipsis. */
+.project-status-menu {
+  justify-self: end;
 }
 
-.project-filter-menu__button {
+.project-status-menu__button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
+  max-width: 12rem;
   min-height: 28px;
   padding: 2px 8px;
   border: 1px solid var(--border);
@@ -2171,21 +2470,15 @@ svg {
   cursor: pointer;
 }
 
-.project-filter-menu__button:hover,
-.project-filter-menu__button[aria-expanded="true"] {
+.project-status-menu__button:hover,
+.project-status-menu__button[aria-expanded="true"] {
   color: var(--text);
 }
 
-.project-filter-menu__button > span:first-child {
+.project-status-menu__button > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.project-filter-menu .row-menu__list {
-  inset-inline-end: auto;
-  inset-inline-start: 0;
-  min-width: 100%;
 }
 
 .chip--project-paused,
@@ -2258,8 +2551,33 @@ svg {
 
 .row-menu__item:hover,
 .row-menu__item:focus-visible,
-.row-menu__item[aria-checked="true"] {
+.row-menu__item[role="menuitemradio"][aria-checked="true"] {
   background: var(--accent-soft);
+}
+
+/* A setting turned on and off in a menu (R-3.6.60): a box, checked when on. */
+.row-menu__item[role="menuitemcheckbox"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu__check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.menu__check path {
+  stroke-width: 2;
+}
+
+/* The Notes header's "…" (R-3.6.60): dots as heavy as the "+" beside it. */
+.section-head__menu .add-button svg {
+  stroke-width: 3.5;
 }
 
 .row-menu__item--danger {
@@ -2280,6 +2598,198 @@ svg {
 
 .chip--repeat {
   background: var(--mark-date);
+}
+
+/* R-3.6.69: a blocked task's "Blocked by …" chip, beside the status chip (after .chip, which it
+   overrides); a long title ends in an ellipsis so the chip fits a narrow row (the tooltip names
+   each blocker). */
+.chip--blocked {
+  max-width: min(24rem, 100%);
+  min-width: 0;
+  /* The text colour, not --warn: --warn on its own tint is under 4.5:1 in the light theme. */
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+  color: var(--text);
+}
+
+.chip--blocked .chip__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* R-3.6.70: a held task's "Taken by …" chip, beside the status chip; a long list of holders ends
+   in an ellipsis (the tooltip names each). A stale claim's chip is outlined in --warn with a clock,
+   set apart from the tinted chips around it, and never red: nothing is wrong, it only waits. */
+.chip--held {
+  max-width: min(20rem, 100%);
+  min-width: 0;
+  /* A tint, not --accent-soft: that is a selected row's background, where the chip would vanish. */
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+}
+
+.chip--held .chip__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip--stale {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--warn);
+}
+
+.chip--stale .chip__icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+/* R-3.6.71: what a blocker answered, under it in "Blocked by"; and the Outcome dialog. */
+.blocker__answer {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--accent-soft);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.blocker__answer p {
+  margin: 0;
+}
+
+.blocker__ticked,
+.blocker__notes {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.blocker__notes-label {
+  margin-inline-end: 6px;
+}
+
+.outcome__intro {
+  margin: 0 0 12px;
+}
+
+.outcome__label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.outcome__input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.outcome__list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.outcome__option {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.outcome__option:hover,
+.outcome__option[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.outcome__option[aria-selected="true"] .outcome__option-title {
+  color: var(--accent);
+}
+
+.outcome__option-path {
+  font-size: 0.75rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* R-3.6.69: the detail panel's "Blocked by" and "Blocks" lists, and the blocker search (after
+   .link-button, whose colour and underline a closed blocker's title overrides). */
+.blocker__title {
+  max-width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.blocker__title--closed {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.blocker__state {
+  font-size: 0.75rem;
+}
+
+.blocker__state--done,
+.blocker__state--cancelled {
+  color: var(--muted);
+}
+
+.blocker__missing {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.blocker__add {
+  margin-top: 8px;
+}
+
+.blocker-search {
+  margin-top: 8px;
+}
+
+.blocker-search__input {
+  width: 100%;
+}
+
+.blocker-search__list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.blocker-search__option {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.blocker-search__option:hover,
+.blocker-search__option[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.blocker-search__option[aria-selected="true"] .blocker-search__title {
+  color: var(--accent);
+}
+
+.blocker-search__path {
+  font-size: 0.75rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .chip--cancelled {
@@ -2306,7 +2816,8 @@ svg {
 
 .fields--edit input,
 .fields--edit select,
-.detail__description-edit {
+.detail__description-edit,
+.blocker-search__input {
   max-width: 100%;
   padding: 4px 8px;
   border: 1px solid var(--border);
@@ -2480,6 +2991,14 @@ svg {
 .nav__row .nav__item {
   flex: 1;
   min-width: 0;
+}
+
+/* The Notes header's "…" and "+" (R-3.6.60), side by side. */
+.section-head__actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
 }
 
 .section-head {
@@ -2910,6 +3429,32 @@ svg {
   margin-inline-start: auto;
 }
 
+/* R-3.6.68: "Assigned to" beside "To do · Done · All". */
+.assign-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.assign-filter__select {
+  max-width: 12rem;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* Narrow screens: the bar's controls wrap rather than push the page sideways (R-3.6.11). */
+@media (max-width: 480px) {
+  .tasks__bar-end {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+
 /* The print view (R-3.6.52): never on screen; in print, the only thing on the page. */
 .print-root {
   display: none;
@@ -2962,6 +3507,29 @@ svg {
   background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat;
 }
 
+/* In print a table's cells wrap to the page, its rows stay whole, and its header row repeats atop
+   each page it runs onto (R-3.6.65). Print can't scroll, so its cells drop the screen grid's
+   minimum width, which would put a floor under a wide table's width past the page's. */
+.print-table {
+  margin: 4px 0;
+  max-width: 100%;
+}
+
+.print-table th,
+.print-table td {
+  min-width: 0;
+  padding: 2px 6px;
+  overflow-wrap: anywhere;
+}
+
+.print-table thead {
+  display: table-header-group;
+}
+
+.print-table tr {
+  break-inside: avoid;
+}
+
 .print-link-target {
   color: var(--muted);
   font-size: 0.9em;
@@ -2990,6 +3558,12 @@ svg {
   padding: 4px 0;
   border-bottom: 1px solid var(--border);
   break-inside: avoid;
+}
+
+/* R-3.6.67: a subtask indented under its parent on paper too. */
+.print-task--sub {
+  padding-inline-start: calc(var(--task-level, 1) * 18pt);
+  font-size: 0.95em;
 }
 
 .print-task__title {

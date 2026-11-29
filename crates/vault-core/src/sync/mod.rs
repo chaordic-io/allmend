@@ -7,6 +7,7 @@
 //! debounce and retries with backoff while offline.
 
 mod client;
+mod confirm;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod http;
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,6 +20,7 @@ pub use client::{
     LocalChanges, MAX_OPS_PER_PUSH, MergedFile, SyncClient, SyncError, SyncOptions, SyncReport,
     SyncStatus, is_synced,
 };
+pub use confirm::{ConfirmError, is_offline};
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub use http::HttpTransport;
 #[cfg(not(target_arch = "wasm32"))]

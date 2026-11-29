@@ -28,12 +28,12 @@ we should NOT have those, as they are implicit in ticked or not ticked."
   checkbox (unticked, ticked). This corrects the earlier decision's "lists To do, the vault's
   statuses, Done and Cancelled".
 - Choosing the checked option again clears it, as the priority keys do: a status goes back to none;
-  a cancelled task reopens *(assumed 2026-11-28, not confirmed)*.
+  a cancelled task reopens (confirmed by the product owner, 2026-11-28).
 - Capture's and "Add task" rows' status button: the vault's statuses only, none chosen by default,
   the button reading "Status".
 - `group: status` heads open tasks without a status "No status"; in lists that show closed tasks,
   done and cancelled ones keep the headings "Done" and "Cancelled" for the checkbox's ends
-  *(assumed 2026-11-28, not confirmed)*.
+  (confirmed by the product owner, 2026-11-28).
 - The list filter "To do · Done · All" (R-3.6.45) is not a status and stays.
 - The file format is unchanged: only `@status(<name>)` is ever written.
 

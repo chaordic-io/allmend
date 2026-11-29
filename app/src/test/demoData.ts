@@ -1,6 +1,6 @@
 // A demo vault for component tests and the screenshot page (test-only). Everything here is the
 // structured data the core would return; the note text and its spans come from NoteBuilder.
-import type { ChangeEntry, Conflict, NotePath, Span, TaskRow, VaultId } from "../core/types";
+import type { ChangeEntry, Conflict, NotePath, ProjectStatus, ProjectSummary, Span, TaskId, TaskRow, VaultId } from "../core/types";
 import { addDays, localDate } from "../shell/tasks/dates";
 import { createFakeCore, detailOf, emptyPreview, keyOf, okResult, refOf, task, VAULT, type FakeCore } from "./fakeCore";
 import { folder } from "./fakeFolders";
@@ -104,6 +104,21 @@ export function demoTasks() {
   return { today: todayRows, inbox: inboxRows, upcoming: upcomingRows };
 }
 
+/**
+ * A parent with nested subtasks for the Inbox (R-3.6.67), a person and an agent assigned
+ * (R-3.2.33): "Plan the team offsite" with 1 of 3 subtasks done, one of them with its own.
+ */
+export function demoSubtasks(): TaskRow[] {
+  const inbox = { path: "Inbox.md" as NotePath, note_title: "Inbox" };
+  const parentOf = (r: TaskRow) => ({ line: r.line, id: r.id, title: r.title, status: r.status });
+  const offsite = row("Plan the team offsite", { ...inbox, line: 10, assignees: ["sam"], progress: { done: 1, total: 3 } });
+  const venue = row("Book the venue", { ...inbox, line: 11, depth: 1, parent: parentOf(offsite), status: "done", done: localDate(new Date()) });
+  const agenda = row("Draft the agenda", { ...inbox, line: 12, depth: 1, parent: parentOf(offsite), assignees: ["agent:claude"], progress: { done: 0, total: 1 } });
+  const topics = row("Collect topics from the team", { ...inbox, line: 13, depth: 2, parent: parentOf(agenda), assignees: ["agent:claude"] });
+  const invites = row("Send the invites", { ...inbox, line: 14, depth: 1, parent: parentOf(offsite) });
+  return [offsite, venue, agenda, topics, invites];
+}
+
 export function demoHistory(): ChangeEntry[] {
   const now = Date.now();
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -116,6 +131,7 @@ export function demoHistory(): ChangeEntry[] {
     paths: [path],
     undoable,
     reviewed: true,
+    overwrote: null,
   });
   return [
     entry("c-3", "agent:Claude", 4, "modify", PROJECT_PATH),
@@ -137,9 +153,78 @@ export function demoConflict(): Conflict {
   };
 }
 
+/**
+ * R-3.6.70: claims in the Inbox: "Draft the agenda" (with the subtasks) taken by agent:claude a few
+ * minutes ago, and "Renew passport" taken by sam a day ago and stale.
+ */
+export function withClaims(rows: readonly TaskRow[]): TaskRow[] {
+  const since = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  return rows.map((r) => {
+    if (r.title === "Draft the agenda") return { ...r, status_name: "In progress", hold: { by: ["agent:claude"], instance: "one", since: since(5), stale: false } };
+    if (r.title === "Renew passport") return { ...r, assignees: ["sam"], status_name: "In progress", hold: { by: ["sam"], instance: null, since: since(26 * 60), stale: true } };
+    return r;
+  });
+}
+
+/**
+ * The decision handoff (R-3.6.71) and an overwrite (R-3.6.72) in the demo vault, for the
+ * screenshot page's `?handoff`: Claude asked "Which CMS should we use?" (options as subtasks,
+ * Sanity ticked), its own task waiting on it; the waiting task's details show the answer as it
+ * reads once the question is done; and the Changes feed shows Claude's write over the person's
+ * edit of a few minutes before.
+ */
+export function withHandoff(core: FakeCore): void {
+  const inbox = { path: "Inbox.md" as NotePath, note_title: "Inbox" };
+  const question = row("Which CMS should we use?", { ...inbox, line: 40, id: "t-cms0" as TaskId, assignees: ["sam"], blocking: true, progress: { done: 1, total: 3 } });
+  const parent = { line: question.line, id: question.id, title: question.title, status: question.status };
+  const options = [
+    row("Contentful", { ...inbox, line: 41, depth: 1, parent }),
+    row("Sanity", { ...inbox, line: 42, depth: 1, parent, status: "done", done: localDate(new Date()) }),
+    row("Other: …", { ...inbox, line: 43, depth: 1, parent }),
+  ];
+  const linked = { id: question.id, path: question.path, line: question.line, title: question.title, status: question.status };
+  const waiting = row("Set up the CMS", { ...inbox, line: 44, assignees: ["agent:claude"], blocked: true, blocked_by: [{ id: "t-cms0", task: linked }] });
+  core.data.tasks["inbox"] = [...(core.data.tasks["inbox"] ?? []), question, ...options, waiting];
+  core.data.details[keyOf(refOf(question))] = detailOf(question, {
+    description: ["We need one before the agency starts; see [[Website relaunch]]."],
+    subtasks: options,
+    blocks: [{ id: waiting.id, path: waiting.path, line: waiting.line, title: waiting.title, status: waiting.status }],
+  });
+  for (const option of options) core.data.details[keyOf(refOf(option))] = detailOf(option);
+  core.data.details[keyOf(refOf(waiting))] = detailOf(
+    { ...waiting, blocked: false, blocked_by: [{ id: "t-cms0", task: { ...linked, status: "done" } }] },
+    {
+      answers: [
+        {
+          id: "t-cms0",
+          outcome: "Sanity: the agency knows it; notes in [[CMS comparison]]",
+          ticked: [{ line: 42, id: null, title: "Sanity", status: "done" }],
+          notes: [{ path: "CMS comparison.md" as NotePath, title: "CMS comparison", text: null }],
+        },
+      ],
+    },
+  );
+  core.data.search = [...core.data.search, { kind: "notes", vault: VAULT.id, path: "CMS comparison.md" as NotePath, label: "CMS comparison", insert: "CMS comparison" }];
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const base = { vault: VAULT.id, op: "modify" as const, paths: ["Inbox.md" as NotePath], reviewed: true };
+  const edited: ChangeEntry = { ...base, id: "c-5", actor: "app", at: at(6), undoable: false, overwrote: null };
+  const overwriting: ChangeEntry = { ...base, id: "c-6", actor: "agent:Claude", at: at(2), undoable: true, overwrote: { changes: [{ id: edited.id, actor: edited.actor, at: edited.at }], restored: false } };
+  core.data.history = [overwriting, edited, ...core.data.history];
+}
+
 /** The whole demo vault in a fake core. */
-export function createDemoCore(options: { readonly conflicts?: boolean } = {}): FakeCore {
-  const tasks = demoTasks();
+export function createDemoCore(
+  options: {
+    readonly conflicts?: boolean;
+    /** The Inbox holds a parent with nested subtasks (R-3.6.67). */
+    readonly subtasks?: boolean;
+    /** Two Inbox tasks are held, one of them stale (R-3.6.70, `withClaims`). */
+    readonly claims?: boolean;
+  } = {},
+): FakeCore {
+  const base = demoTasks();
+  const nested = options.subtasks === true ? { ...base, inbox: [...base.inbox, ...demoSubtasks()] } : base;
+  const tasks = options.claims === true ? { ...nested, inbox: withClaims(nested.inbox) } : nested;
   const note = websiteNote();
   // The note's own query block (`project:website due:next7d`) has no `group:` line.
   const queryRows = tasks.upcoming.filter((r) => r.project?.key === "website").map((r) => ({ ...r, group: null }));
@@ -179,7 +264,7 @@ export function createDemoCore(options: { readonly conflicts?: boolean } = {}): 
       { vault: VAULT.id, path: "daily/2026-11-25.md" as NotePath, title: "Daily 25 Nov" },
     ],
     views: [{ vault: VAULT.id, path: "views/Writing.md" as NotePath, title: "Writing" }],
-    assignees: ["sam", "mia"],
+    assignees: options.subtasks === true ? ["agent:claude", "mia", "sam"] : ["sam", "mia"],
     backlinks: {
       [PROJECT_PATH]: [
         { vault: VAULT.id, path: "daily/2026-11-25.md" as NotePath, title: "Daily 25 Nov", line: 4, excerpt: "Talked about the Website relaunch with Sam.", task: null },
@@ -234,3 +319,32 @@ export function createDemoCore(options: { readonly conflicts?: boolean } = {}): 
 }
 
 export const DEMO_VAULT_ID: VaultId = VAULT.id;
+
+/** A project in the demo vault, in its own folder under `projects/` (R-3.1.36). */
+export const project = (key: string, title: string, status: ProjectStatus, open = 0): ProjectSummary => ({
+  vault: VAULT.id,
+  key,
+  title,
+  path: `projects/${title}/index.md` as NotePath,
+  open_tasks: open,
+  status,
+  folder: `projects/${title}`,
+  index: `projects/${title}/index.md` as NotePath,
+});
+
+/**
+ * The demo vault with a paused, a done and an archived project beside Website relaunch and
+ * Garden (R-3.6.60), each with its folder in the notes tree; `titles` names them.
+ */
+export function withClosed(core: FakeCore, titles: { readonly kitchen: string; readonly trip: string; readonly birthday: string } = { kitchen: "Kitchen", trip: "Trip", birthday: "Birthday" }): void {
+  core.data.projects = [...core.data.projects, project("kitchen", titles.kitchen, "paused", 1), project("trip", titles.trip, "done", 0), project("birthday", titles.birthday, "archived", 3)];
+  const closed = [titles.birthday, "Garden", titles.kitchen, titles.trip].map((t) => `projects/${t}`);
+  core.data.folders = [
+    ...core.data.folders.filter((f) => f.path !== "projects"),
+    folder(VAULT.id, "projects", [], [...closed, "projects/Website relaunch"].sort()),
+    folder(VAULT.id, `projects/${titles.birthday}`, [["index", titles.birthday], "Guests"]),
+    folder(VAULT.id, "projects/Garden", [["index", "Garden"]]),
+    folder(VAULT.id, `projects/${titles.kitchen}`, [["index", titles.kitchen]]),
+    folder(VAULT.id, `projects/${titles.trip}`, [["index", titles.trip]]),
+  ];
+}

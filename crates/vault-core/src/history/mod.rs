@@ -9,10 +9,12 @@
 pub mod actor;
 pub mod compact;
 pub mod feed;
+pub mod overwrite;
 
 pub use actor::{Actor, ActorError, ActorKind};
 pub use compact::{CompactReport, Retention, compact_records};
 pub use feed::{FeedGroup, group_feed};
+pub use overwrite::Overwritten;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -164,10 +166,45 @@ pub struct ChangeRecord {
     /// duplicates (R-3.4.6, R-3.4.12; docs/decisions/2026-11-27-the-sync-merge-records-its-losing-values-in-history.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<Box<MergeNote>>,
+    /// For a claim or a release (R-3.10.30): the task, who claimed it for whom, and the
+    /// instance, which only history keeps, never the task line (R-3.3.79).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<Box<ClaimNote>>,
     /// Fields this version does not know (written by a newer one), kept as they are so a
     /// rewrite of the log never drops them (R-3.3.12).
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// Whether a [`ClaimNote`] records a claim or its release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClaimAction {
+    /// The task was claimed.
+    Claim,
+    /// The claim was released.
+    Release,
+}
+
+/// What a claim or a release wrote into history (R-3.3.79, R-3.10.30): the instance of an
+/// agent exists only here, so a re-claim by the same instance is told from one by another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaimNote {
+    /// The task's `@id`.
+    pub task: crate::ids::TaskId,
+    /// Claim or release.
+    pub action: ClaimAction,
+    /// For a claim, whom it was for (`agent:claude`, `sam`); `None` for a person without a
+    /// handle (the local app). For a release, who released it, the same way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// The agent's instance (from `--instance`, else one per session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+    /// For a claim: whether it added `by` to the task's `@assign` (the `unassigned` mode, a
+    /// person taking a task), so a release takes off only what the claim put on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assigned: bool,
 }
 
 /// What a sync merge decided that the merged file no longer shows (R-3.4.6, R-3.4.12, E13): the
@@ -280,6 +317,53 @@ fn hashes_named(line: &[u8]) -> Vec<ContentHash> {
         .into_iter()
         .filter_map(|k| fields.get(k)?.as_str()?.parse().ok())
         .collect()
+}
+
+/// What [`History::claims_after`] read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimsRead {
+    /// The tasks the claim notes read name.
+    pub tasks: Vec<crate::ids::TaskId>,
+    /// How many records there are.
+    pub seen: usize,
+    /// The newest record's id.
+    pub last: Option<ChangeId>,
+}
+
+/// Where the note a record wrote is now ([`History::note_now`], R-3.3.79, R-3.10.32).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteNow {
+    /// At this path: the record's own, or the one the note was renamed or moved to since.
+    At(VaultPath),
+    /// A later record removed it, and nothing wrote the note again since.
+    Deleted,
+}
+
+/// Where the note at `path` as of `records[at]` is now ([`History::note_now`]): one forward
+/// pass over the records after it. Shared with [`overwrite::OverwriteScan::note_now`], which
+/// reads a log it indexed once.
+fn note_now_from(records: &[ChangeRecord], at: usize, path: &VaultPath) -> NoteNow {
+    let mut name = path;
+    let mut deleted = records[at].after.is_none();
+    let mut since = false;
+    for record in &records[at + 1..] {
+        if !deleted && record.from.as_ref() == Some(name) {
+            name = &record.path;
+        } else if record.path == *name {
+            since = true;
+            if record.from.is_some() {
+                // Another file moved onto the path the removed note had.
+                deleted = true;
+                break;
+            }
+            deleted = record.after.is_none();
+        }
+    }
+    if deleted && since {
+        NoteNow::Deleted
+    } else {
+        NoteNow::At(name.clone())
+    }
 }
 
 /// Which records [`History::list`] returns.
@@ -432,6 +516,90 @@ impl History {
             .filter(|r| filter.matches(r))
             .cloned()
             .collect())
+    }
+
+    /// The records of the note now at `path`, oldest first (R-3.3.79): those of `path` and,
+    /// across each rename or move of the note as a whole, those of the path it had before. A
+    /// record that moved the file at that path elsewhere ends the look back: what came before
+    /// it is another note's. With `before`, only the records before the one with that id, of
+    /// the note at `path` then (none when no record has it).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn note_lineage(
+        &self,
+        path: &VaultPath,
+        before: Option<&ChangeId>,
+    ) -> Result<Vec<ChangeRecord>, FsError> {
+        self.refresh()?;
+        let state = self.state();
+        let records = match before {
+            Some(id) => match state.records.iter().position(|r| &r.id == id) {
+                Some(at) => &state.records[..at],
+                None => &[],
+            },
+            None => &state.records[..],
+        };
+        let mut name = path;
+        let mut lineage = Vec::new();
+        for record in records.iter().rev() {
+            if record.path == *name {
+                lineage.push(record.clone());
+                if let Some(from) = &record.from {
+                    name = from;
+                }
+            } else if record.from.as_ref() == Some(name) {
+                break;
+            }
+        }
+        lineage.reverse();
+        Ok(lineage)
+    }
+
+    /// Where the note at `path` as of the record `after` is now (R-3.3.79, R-3.10.32): the
+    /// reverse of [`History::note_lineage`], so the note now at the path this returns has
+    /// `after` in its lineage. Each later rename or move of the note as a whole carries it on
+    /// to the new path; a later delete of it ends it ([`NoteNow::Deleted`]) unless a later
+    /// write at that path writes it again, and so does another file moved onto its path (that
+    /// is another note's). A note `after` itself removed is [`NoteNow::At`] its path while
+    /// nothing took it since. With no record `after`, the note is at `path`.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn note_now(&self, path: &VaultPath, after: &ChangeId) -> Result<NoteNow, FsError> {
+        self.refresh()?;
+        let state = self.state();
+        let Some(at) = state.records.iter().position(|r| &r.id == after) else {
+            return Ok(NoteNow::At(path.clone()));
+        };
+        Ok(note_now_from(&state.records, at, path))
+    }
+
+    /// The tasks named by the claim notes (R-3.3.79) of the records after the first `from`,
+    /// when the record before them is still `last` (the log was not rewritten since a caller
+    /// read that far), with the id of the newest record; `None` when it is not, and the caller
+    /// starts again from 0. Call [`History::refresh`] first.
+    #[must_use]
+    pub fn claims_after(&self, from: usize, last: Option<&ChangeId>) -> Option<ClaimsRead> {
+        let state = self.state();
+        let records = &state.records;
+        let before = from
+            .checked_sub(1)
+            .and_then(|i| records.get(i))
+            .map(|r| &r.id);
+        if before != last {
+            return None;
+        }
+        let tasks = records
+            .get(from..)?
+            .iter()
+            .filter_map(|r| r.claim.as_ref().map(|c| c.task.clone()))
+            .collect();
+        Some(ClaimsRead {
+            tasks,
+            seen: records.len(),
+            last: records.last().map(|r| r.id.clone()),
+        })
     }
 
     /// The record with this id.

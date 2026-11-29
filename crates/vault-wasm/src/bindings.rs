@@ -19,6 +19,7 @@ use wasm_bindgen_futures::future_to_promise;
 use vault_core::capture::DateOrder;
 use vault_core::model::Span;
 use vault_core::paths::VaultPath;
+use vault_core::query::Assignee;
 use vault_core::vault::{Clock, Fs, OsIdGen, VaultConfig, VaultEnv};
 
 use vault_core::history::Actor;
@@ -370,17 +371,29 @@ impl WebVault {
         read_session!(self, |s| to_js(&s.summary()))
     }
 
-    /// `queryTasks`: a `TaskQuery` and the status choice (`"open"`, `"done"`, `"all"`, or
-    /// `null`/`undefined` for what the query asks for, R-3.10.18) to a `TaskQueryResult`.
+    /// `queryTasks`: a `TaskQuery`, the status choice (`"open"`, `"done"`, `"all"`, or
+    /// `null`/`undefined` for what the query asks for, R-3.10.18) and the "Assigned to" choice
+    /// (`"me"`, `"none"`, `{ handle }`, or `null`/`undefined` for everyone, R-3.10.28) to a
+    /// `TaskQueryResult`.
     #[wasm_bindgen(js_name = queryTasks)]
-    pub fn query_tasks(&self, query: JsValue, status: Option<JsValue>) -> Result<JsValue, JsValue> {
+    pub fn query_tasks(
+        &self,
+        query: JsValue,
+        status: Option<JsValue>,
+        assign: Option<JsValue>,
+    ) -> Result<JsValue, JsValue> {
         let q: TaskQuery = from_js(query)?;
         let status: Option<StatusChoice> = match status {
             Some(v) if !v.is_null() && !v.is_undefined() => Some(from_js(v)?),
             _ => None,
         };
+        let assign: Option<Assignee> = match assign {
+            Some(v) if !v.is_null() && !v.is_undefined() => Some(from_js(v)?),
+            _ => None,
+        };
         read_session!(self, |s| to_js(
-            &s.query_tasks_with(&q, status).map_err(|e| err(&e))?
+            &s.query_tasks_for(&q, status, assign.as_ref())
+                .map_err(|e| err(&e))?
         ))
     }
 
@@ -465,6 +478,22 @@ impl WebVault {
         ))
     }
 
+    /// `addFile`: writes a file into a folder (`""`: the root) as the app (R-3.10.26) and returns
+    /// `{path, link}`; a taken name is refused, never overwritten. Writes to memory; call
+    /// `flush` afterwards.
+    #[wasm_bindgen(js_name = addFile)]
+    pub fn add_file(
+        &self,
+        folder: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<JsValue, JsValue> {
+        write_session!(self, |s| to_js(
+            &s.add_file(folder, file_name, bytes, &APP)
+                .map_err(|e| err(&e))?
+        ))
+    }
+
     /// `readFile`: the bytes of a vault file that is not a note (R-3.10.11), as a `Uint8Array`.
     #[wasm_bindgen(js_name = readFile)]
     pub fn read_file(&self, file: &str) -> Result<Vec<u8>, JsValue> {
@@ -481,6 +510,14 @@ impl WebVault {
         read_session!(self, |s| to_js(
             &s.list_attachments(p.as_ref()).map_err(|e| err(&e))?
         ))
+    }
+
+    /// `fileInfo`: one file that is not a note, for its page (R-3.6.63), as `{path, size,
+    /// linkedFrom: [{vault, path, title}]}`; `notFound` when the vault has no such file.
+    #[wasm_bindgen(js_name = fileInfo)]
+    pub fn file_info(&self, file: &str) -> Result<JsValue, JsValue> {
+        let p = path(file)?;
+        read_session!(self, |s| to_js(&s.file_info(&p).map_err(|e| err(&e))?))
     }
 
     /// `suggest`: the suggestion search (R-3.2.24); `kinds` is a list of `notes`, `headings`,
@@ -539,6 +576,13 @@ impl WebVault {
     /// `undo` of one change; call `flush` afterwards.
     pub fn undo(&self, change: &str) -> Result<JsValue, JsValue> {
         write_session!(self, |s| to_js(&s.undo(change, &APP).map_err(|e| err(&e))?))
+    }
+
+    /// `restore` of what an outside write overwrote (R-3.10.32); call `flush` afterwards.
+    pub fn restore(&self, change: &str) -> Result<JsValue, JsValue> {
+        write_session!(self, |s| to_js(
+            &s.restore(change, &APP).map_err(|e| err(&e))?
+        ))
     }
 
     /// `capture`; call `flush` afterwards.

@@ -1,6 +1,7 @@
 //! Operation tests. Each test names the `docs/SPEC.md` 3.1 rules it pins.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use jiff::civil::{Date, date};
 use proptest::prelude::*;
@@ -103,6 +104,8 @@ fn r_3_1_41_changes_are_per_file_in_path_order() {
         OpError::InvalidId("x".into()),
         OpError::InvalidTitle("x".into()),
         OpError::IntoOwnSubtree,
+        OpError::OwnBlocker,
+        OpError::DuplicateBlockerId("t-x".into()),
         OpError::Exists(p("a.md")),
     ] {
         assert_ne!(e.to_string(), "");
@@ -451,6 +454,19 @@ fn r_3_1_44_move_with_subtree() {
         applied(&notes, &out)["b.md"],
         "# B\r\n- [ ] Target @id(t-7777)\r\n- [ ] sub @id(t-100000)\n"
     );
+    // Regression (R-3.6.67: a dragged parent moves its subtree): before one of its own subtasks
+    // is refused too, and writes nothing.
+    assert_eq!(
+        move_task(
+            &set,
+            &tref("a.md", 0),
+            &Target::Before {
+                task: tref("a.md", 1)
+            },
+            &mut Seq(0)
+        ),
+        Err(OpError::IntoOwnSubtree)
+    );
     // Regression: under itself or one of its own subtasks is refused.
     for into in [0, 1] {
         assert_eq!(
@@ -667,6 +683,7 @@ fn complete_today(set: &NoteSet<'_>, r: &TaskRef) -> OpOutcome {
         r,
         &DateValue::Date(today()),
         &TimeZone::UTC,
+        None,
         &mut Seq(0),
     )
     .unwrap()
@@ -674,6 +691,16 @@ fn complete_today(set: &NoteSet<'_>, r: &TaskRef) -> OpOutcome {
 
 /// Completes task `index` of `a.md` (holding `text`) on `on`: the file's new text and the outcome.
 fn complete_in_a(text: &str, index: usize, on: Date) -> (String, OpOutcome) {
+    complete_in_a_with(text, index, on, None)
+}
+
+/// [`complete_in_a`] with an Outcome.
+fn complete_in_a_with(
+    text: &str,
+    index: usize,
+    on: Date,
+    outcome: Option<&str>,
+) -> (String, OpOutcome) {
     let notes = parse_all(&[("a.md", text)]);
     let set = NoteSet::new(&notes, p("Inbox.md"));
     let out = complete(
@@ -681,6 +708,7 @@ fn complete_in_a(text: &str, index: usize, on: Date) -> (String, OpOutcome) {
         &tref("a.md", index),
         &DateValue::Date(on),
         &TimeZone::UTC,
+        outcome,
         &mut Seq(0),
     )
     .unwrap();
@@ -732,6 +760,85 @@ fn r_3_1_47_completing_a_recurring_task_inserts_the_next_instance_above() {
         ),
         None
     );
+}
+
+/// Completes task `index` of `a.md` (holding `text`) on [`today`] with the Outcome `outcome`:
+/// one change to the note.
+fn complete_with_outcome(text: &str, index: usize, outcome: &str) -> (String, OpOutcome) {
+    let (written, out) = complete_in_a_with(text, index, today(), Some(outcome));
+    assert_eq!(out.changes.len(), 1, "one change to the note");
+    (written, out)
+}
+
+#[test]
+fn r_3_1_71_completing_with_an_outcome_on_a_done_task_writes_only_the_outcome() {
+    // R-3.1.71, R-3.3.80: a task already done gets only the Outcome; its `@done` stays.
+    let text = "- [x] Which store? @done(2026-11-20) @id(t-aaaa)\n- [ ] B\n";
+    let (written, out) = complete_with_outcome(text, 0, "Postgres");
+    assert_eq!(
+        written,
+        "- [x] Which store? @done(2026-11-20) @id(t-aaaa)\n  Outcome: Postgres\n- [ ] B\n"
+    );
+    assert_eq!(out.task_id.unwrap().as_str(), "t-aaaa");
+    assert!(out.created_id.is_none());
+    // A recurring task already done: no next instance either.
+    let text = "- [x] Water @every(day) @done(2026-11-20) @id(t-aaaa)\n";
+    let (written, out) = complete_with_outcome(text, 0, "done");
+    assert_eq!(
+        written,
+        "- [x] Water @every(day) @done(2026-11-20) @id(t-aaaa)\n  Outcome: done\n"
+    );
+    assert!(out.created_id.is_none());
+}
+
+#[test]
+fn r_3_1_71_completing_a_recurring_task_with_an_outcome() {
+    // R-3.1.47, R-3.1.71: the next instance goes above, the Outcome under the completed one.
+    let text = "- [ ] Water @every(day) @id(t-aaaa)\n- [ ] B\n";
+    let (written, out) = complete_with_outcome(text, 0, "watered");
+    assert_eq!(
+        written,
+        "- [ ] Water @due(2026-11-26) @every(day) @prev(t-aaaa) @id(t-100000)\n- [x] Water @every(day) @done(2026-11-25) @id(t-aaaa)\n  Outcome: watered\n- [ ] B\n"
+    );
+    assert_eq!(out.created_id.unwrap().as_str(), "t-100000");
+}
+
+#[test]
+fn r_3_1_71_completing_the_last_line_with_an_outcome() {
+    // R-3.1.71: a task on the note's last line, with no line ending: the Outcome goes after
+    // the whole completed line, never inside it.
+    let (written, out) = complete_with_outcome("- [ ] Q", 0, "x");
+    assert_eq!(
+        written,
+        "- [x] Q @done(2026-11-25) @id(t-100000)\n  Outcome: x\n"
+    );
+    assert_eq!(out.task_id.unwrap().as_str(), "t-100000");
+}
+
+#[test]
+fn r_3_1_71_completing_with_an_outcome_above_a_line_outside_the_item() {
+    // R-3.1.71 (assumed 2026-11-29, not confirmed; open review question "A line outside the
+    // item right below the description makes the whole completion fail, instead of the Outcome
+    // being separated by a trailing blank line"): after a table, a rule or a closing fence
+    // with a paragraph right below, outside the item, the task is completed and the Outcome
+    // written, with a blank line after it so the paragraph stays out of the item.
+    for (text, written) in [
+        (
+            "- [ ] Q @id(t-aaaa)\n  | a |\n  | - |\nParagraph\n",
+            "- [x] Q @done(2026-11-25) @id(t-aaaa)\n  | a |\n  | - |\n\n  Outcome: A\n\nParagraph\n",
+        ),
+        (
+            "- [ ] Q @id(t-aaaa)\n  ---\nParagraph\n",
+            "- [x] Q @done(2026-11-25) @id(t-aaaa)\n  ---\n  Outcome: A\n\nParagraph\n",
+        ),
+        (
+            "- [ ] Q @id(t-aaaa)\n  ```\n  code\n  ```\nParagraph\n",
+            "- [x] Q @done(2026-11-25) @id(t-aaaa)\n  ```\n  code\n  ```\n  Outcome: A\n\nParagraph\n",
+        ),
+    ] {
+        let (out, _) = complete_with_outcome(text, 0, "A");
+        assert_eq!(out, written, "{text}");
+    }
 }
 
 #[test]
@@ -1294,7 +1401,7 @@ proptest! {
         let r = tref("n.md", i);
         let mut g = crate::ids::SeededIdGen::new(seed);
         let out = match op {
-            0 => complete(&set, &r, &DateValue::Date(today()), &TimeZone::UTC, &mut g),
+            0 => complete(&set, &r, &DateValue::Date(today()), &TimeZone::UTC, None, &mut g),
             1 => cancel(&set, &r, &DateValue::Date(today()), &mut g),
             2 => reopen(&set, &r, &mut g),
             3 => ensure_id(&set, &r, &mut g),
@@ -1581,7 +1688,7 @@ fn r_3_1_46_completing_writes_the_instant_in_utc_and_the_next_instance_counts_fr
         "- [ ] Water @every(day) @id(t-aaaa)\n- [ ] B @id(t-bbbb)\n",
     )]);
     let set = NoteSet::new(&notes, p("Inbox.md"));
-    let out = complete(&set, &tref("a.md", 0), &when, &berlin, &mut Seq(0)).unwrap();
+    let out = complete(&set, &tref("a.md", 0), &when, &berlin, None, &mut Seq(0)).unwrap();
     assert_eq!(
         one(&notes, &out, "a.md"),
         "- [ ] Water @due(2026-11-25) @every(day) @prev(t-aaaa) @id(t-100000)\n- [x] Water @every(day) @done(2026-11-23T23:30Z) @id(t-aaaa)\n- [ ] B @id(t-bbbb)\n"
@@ -1651,4 +1758,257 @@ fn r_3_1_62_a_completion_past_the_last_instant_reads_as_written() {
     assert_eq!(complete_today(&set, &tref("a.md", 0)).changes, []);
     let out = reopen(&set, &tref("a.md", 0), &mut Seq(0)).unwrap();
     assert_eq!(one(&notes, &out, "a.md"), "- [ ] Ship @id(t-edge1)\n");
+}
+
+#[test]
+fn r_3_10_28_complete_subtasks_completes_every_open_subtask_in_one_change() {
+    // R-3.10.28: every open subtask at any depth is completed, the parent and the closed ones
+    // are left as they are, the task after the subtree too; one edit list for one note.
+    let notes = parse_all(&[(
+        "a.md",
+        "# A\n- [ ] Parent @id(t-1111)\n  - [ ] One\n    - [ ] Deep\n  - [x] Two @done(2026-11-01)\n  - [-] Three\n- [ ] After\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let when: DateValue = "2026-11-29T09:30Z".parse().unwrap();
+    let out =
+        complete_subtasks(&set, &tref("a.md", 0), &when, &TimeZone::UTC, &mut Seq(0)).unwrap();
+    assert_eq!(out.changes.len(), 1, "one note, one change");
+    assert_eq!(
+        one(&notes, &out, "a.md"),
+        "# A\n- [ ] Parent @id(t-1111)\n  - [x] One @done(2026-11-29T09:30Z) @id(t-100000)\n    - [x] Deep @done(2026-11-29T09:30Z) @id(t-200000)\n  - [x] Two @done(2026-11-01)\n  - [-] Three\n- [ ] After\n"
+    );
+    // Nothing open below: nothing to write.
+    let out =
+        complete_subtasks(&set, &tref("a.md", 4), &when, &TimeZone::UTC, &mut Seq(0)).unwrap();
+    assert_eq!(out.changes, []);
+    // A recurring subtask gets its next instance, as completing it alone does (R-3.1.47).
+    let notes = parse_all(&[(
+        "b.md",
+        "- [ ] P\n  - [ ] Water @every(day) @due(2026-11-29) @id(t-2222)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let out =
+        complete_subtasks(&set, &tref("b.md", 0), &when, &TimeZone::UTC, &mut Seq(0)).unwrap();
+    let after = one(&notes, &out, "b.md");
+    assert!(
+        after.contains(
+            "- [x] Water @every(day) @due(2026-11-29) @done(2026-11-29T09:30Z) @id(t-2222)"
+        ),
+        "{after}"
+    );
+    assert!(
+        after.contains("- [ ] Water @due(2026-11-30) @every(day) @prev(t-2222)"),
+        "{after}"
+    );
+    assert!(out.created_id.is_some());
+    // Two recurring subtasks: both get their next instance, with distinct fresh ids, and
+    // `created_id` names the last one in note order.
+    let notes = parse_all(&[(
+        "c.md",
+        "- [ ] P\n  - [ ] Water @every(day) @due(2026-11-29) @id(t-2222)\n  - [ ] Feed @every(day) @due(2026-11-29) @id(t-3333)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let out =
+        complete_subtasks(&set, &tref("c.md", 0), &when, &TimeZone::UTC, &mut Seq(0)).unwrap();
+    let after = ParsedNote::parse(p("c.md"), one(&notes, &out, "c.md"));
+    let next = |prev: &str| {
+        after
+            .tasks
+            .iter()
+            .find(|t| t.token("prev").and_then(|v| v.value.as_deref()) == Some(prev))
+            .and_then(crate::model::Task::id)
+    };
+    let (water, feed) = (next("t-2222"), next("t-3333"));
+    assert!(
+        water.is_some() && feed.is_some() && water != feed,
+        "{after:?}"
+    );
+    assert_eq!(out.created_id, feed);
+}
+
+proptest! {
+    /// R-3.10.28: whatever the nesting and statuses, completing all subtasks completes every open
+    /// task in the subtree but the task itself, leaves its done and cancelled ones byte for byte
+    /// as they were, changes no line outside the subtree, and adds one next instance per
+    /// recurring open subtask, every id in the note distinct.
+    #[test]
+    fn r_3_10_28_complete_subtasks_closes_exactly_the_subtree(
+        shape in proptest::collection::vec((0usize..4, 0u8..3, proptest::bool::ANY), 1..12),
+        pick in 0usize..12,
+    ) {
+        let mut text = String::from("# N\n");
+        let mut depth = 0usize;
+        for (i, (d, status, recurring)) in shape.iter().enumerate() {
+            // A level at most one deeper than the line before, so every line is a task.
+            depth = if i == 0 { 0 } else { (*d).min(depth + 1) };
+            let mark = [" ", "x", "-"][usize::from(*status)];
+            let every = if *recurring { " @every(day) @due(2026-11-28)" } else { "" };
+            let _ = writeln!(text, "{}- [{mark}] T{i}{every}", "  ".repeat(depth));
+        }
+        let notes = parse_all(&[("n.md", text.as_str())]);
+        let note = &notes[0];
+        let index = pick % note.tasks.len();
+        let set = NoteSet::new(&notes, p("Inbox.md"));
+        let when = DateValue::Date(date(2026, 11, 29));
+        let out = complete_subtasks(&set, &tref("n.md", index), &when, &TimeZone::UTC, &mut Seq(0)).unwrap();
+        let text_after = if out.changes.is_empty() { text.clone() } else { one(&notes, &out, "n.md") };
+        let after = ParsedNote::parse(p("n.md"), text_after);
+        let in_subtree = |tasks: &[crate::model::Task], i: usize| {
+            let mut at = tasks[i].parent;
+            while let Some(q) = at {
+                if q == index { return true; }
+                at = tasks[q].parent;
+            }
+            false
+        };
+        let line = |n: &ParsedNote, t: &crate::model::Task| n.source()[t.location.line_span.range()].to_owned();
+        // The next instances name the task they follow with `@prev`; the generated ones never do.
+        let (instances, kept): (Vec<_>, Vec<_>) = after.tasks.iter().partition(|t| t.token("prev").is_some());
+        let recurring_open = (0..note.tasks.len())
+            .filter(|&i| in_subtree(&note.tasks, i) && note.tasks[i].status == TaskStatus::Open && note.tasks[i].every().is_some())
+            .count();
+        prop_assert_eq!(instances.len(), recurring_open);
+        prop_assert_eq!(kept.len(), note.tasks.len());
+        for (i, (b, a)) in note.tasks.iter().zip(&kept).enumerate() {
+            if in_subtree(&note.tasks, i) && b.status == TaskStatus::Open {
+                prop_assert_eq!(a.status, TaskStatus::Done);
+            } else {
+                prop_assert_eq!(line(note, b), line(&after, a));
+            }
+        }
+        let ids: Vec<TaskId> = after.tasks.iter().filter_map(crate::model::Task::id).collect();
+        let distinct: std::collections::HashSet<&TaskId> = ids.iter().collect();
+        prop_assert_eq!(distinct.len(), ids.len());
+    }
+}
+
+#[test]
+fn r_3_10_29_blocker_ops_go_ahead_on_a_task_with_an_invalid_id_and_warn() {
+    // R-3.1.42: every operation other than pointing at the task goes ahead and reports its
+    // invalid `@id`; add_blocker puts the new `@blocked-by` after the last one (R-3.10.29), and
+    // remove_blocker removes every repeat of the id, trimmed.
+    let notes = parse_all(&[(
+        "a.md",
+        "- [ ] A @blocked-by(t-bbbb) #tag @id(BAD)\n- [ ] B @id(t-bbbb)\n- [ ] C @id(t-cccc)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let out = add_blocker(&set, &tref("a.md", 0), &tref("a.md", 2), &mut Seq(0)).unwrap();
+    assert_eq!(
+        one(&notes, &out, "a.md"),
+        "- [ ] A @blocked-by(t-bbbb) @blocked-by(t-cccc) #tag @id(BAD)\n- [ ] B @id(t-bbbb)\n- [ ] C @id(t-cccc)\n"
+    );
+    assert_eq!(
+        out.warnings,
+        [OpWarning::InvalidId {
+            task: tref("a.md", 0),
+            value: "BAD".into()
+        }]
+    );
+    let notes = parse_all(&[(
+        "a.md",
+        "- [ ] A @blocked-by(t-x) #tag @blocked-by( t-x ) @id(BAD)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let out = remove_blocker(&set, &tref("a.md", 0), "t-x", &mut Seq(0)).unwrap();
+    assert_eq!(one(&notes, &out, "a.md"), "- [ ] A #tag @id(BAD)\n");
+    assert_eq!(
+        out.warnings,
+        [OpWarning::InvalidId {
+            task: tref("a.md", 0),
+            value: "BAD".into()
+        }]
+    );
+}
+
+#[test]
+fn r_3_3_78_a_blocker_id_more_than_one_task_has_is_refused() {
+    // R-3.3.78 (assumed 2026-11-29, not confirmed): by id, which of two tasks with the same id
+    // was meant cannot be told; an id one task has, or none, passes (none is `not_found`
+    // elsewhere).
+    let notes = parse_all(&[
+        ("a.md", "- [ ] A @id(t-dupe)\n- [ ] B @id(t-only)\n"),
+        ("b.md", "- [ ] C @id(t-dupe)\n"),
+    ]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let id = |s: &str| crate::ids::TaskId::parse(s).unwrap();
+    assert!(matches!(
+        check_blocker_id(&set, &id("t-dupe")),
+        Err(OpError::DuplicateBlockerId(d)) if d == "t-dupe"
+    ));
+    assert!(check_blocker_id(&set, &id("t-only")).is_ok());
+    assert!(check_blocker_id(&set, &id("t-none")).is_ok());
+}
+
+#[test]
+fn r_3_3_78_blocker_changes_follow_title_and_fields() {
+    // R-3.3.78: blockers by id are applied after `fields`, so a blocker `fields` removes and
+    // `add` names again ends on the line (review finding vault-mcp#1); a removed id is read as
+    // an added one is, without a leading `@` (vault-mcp#2); an added id twice is added once.
+    let notes = parse_all(&[(
+        "a.md",
+        "- [ ] A @blocked-by(t-bbbb) @blocked-by(t-cccc) @id(t-aaaa)\n- [ ] B @id(t-bbbb)\n- [ ] C @id(t-cccc)\n",
+    )]);
+    let set = NoteSet::new(&notes, p("Inbox.md"));
+    let id = |s: &str| crate::ids::TaskId::parse(s).unwrap();
+    let task = tref("a.md", 0);
+    let unset = vec![FieldChange::Remove {
+        key: "blocked-by".into(),
+    }];
+    let changes = blocker_changes(&set, &task, unset, &[id("t-bbbb"), id("t-bbbb")], &[]).unwrap();
+    let out = update_task(&set, &task, &changes, &mut Seq(0)).unwrap();
+    assert!(one(&notes, &out, "a.md").starts_with("- [ ] A @blocked-by(t-bbbb) @id(t-aaaa)\n"));
+    let changes = blocker_changes(&set, &task, vec![], &[], &[" @t-cccc ".into()]).unwrap();
+    let out = update_task(&set, &task, &changes, &mut Seq(0)).unwrap();
+    assert!(one(&notes, &out, "a.md").starts_with("- [ ] A @blocked-by(t-bbbb) @id(t-aaaa)\n"));
+    // One already there, with nothing removing it, writes no second token.
+    let changes = blocker_changes(&set, &task, vec![], &[id("t-cccc")], &[]).unwrap();
+    assert_eq!(changes, []);
+    assert!(matches!(
+        blocker_changes(&set, &task, vec![], &[id("t-aaaa")], &[]),
+        Err(OpError::OwnBlocker)
+    ));
+    assert!(matches!(
+        blocker_changes(&set, &task, vec![], &[id("t-zzzz")], &[]),
+        Err(OpError::NoTaskWithId(z)) if z == "t-zzzz"
+    ));
+}
+
+proptest! {
+    /// R-3.10.29, R-3.1.70: whatever ids the tasks carry (duplicates included), add_blocker
+    /// either refuses, writing nothing, or writes a `@blocked-by` that resolves to the blocker
+    /// it was given, never to the task itself or a third task.
+    #[test]
+    fn r_3_10_29_an_added_blocker_resolves_to_the_blocker(
+        ids in proptest::collection::vec(proptest::option::of(0u8..3), 2..6),
+        task in 0usize..6,
+        blocker in 0usize..6,
+    ) {
+        let n = ids.len();
+        let (task, blocker) = (task % n, blocker % n);
+        let text = ids.iter().enumerate().fold(String::new(), |mut text, (i, id)| {
+            let _ = match id {
+                Some(k) => writeln!(text, "- [ ] T{i} @id(t-dup{k})"),
+                None => writeln!(text, "- [ ] T{i}"),
+            };
+            text
+        });
+        let notes = parse_all(&[("a.md", text.as_str())]);
+        let set = NoteSet::new(&notes, p("Inbox.md"));
+        match add_blocker(&set, &tref("a.md", task), &tref("a.md", blocker), &mut Seq(0)) {
+            Err(e) => prop_assert!(
+                matches!(e, OpError::OwnBlocker | OpError::DuplicateBlockerId(_)),
+                "{e}"
+            ),
+            Ok(out) if out.changes.is_empty() => {}
+            Ok(out) => {
+                let after = parse_all(&[("a.md", one(&notes, &out, "a.md").as_str())]);
+                let set = NoteSet::new(&after, p("Inbox.md"));
+                let t = &after[0].tasks[task];
+                for b in t.blocked_by() {
+                    let id = crate::ids::TaskId::parse(b).unwrap();
+                    prop_assert_eq!(set.find_task(&id), Some(tref("a.md", blocker)));
+                }
+            }
+        }
+    }
 }

@@ -50,6 +50,11 @@ async fn connect(dir: &Path, extra: &[&str], name: &str) -> Client {
         .arg("mcp")
         .args(extra)
         .env("MIMIRBASE_LOG", "error");
+    serve(cmd, name).await
+}
+
+/// An MCP client named `name` over `cmd`, a `mimirbase mcp` process.
+async fn serve(cmd: Command, name: &str) -> Client {
     let transport = TokioChildProcess::new(cmd).unwrap();
     ClientConfig::new(
         ClientCapabilities::default(),
@@ -60,14 +65,19 @@ async fn connect(dir: &Path, extra: &[&str], name: &str) -> Client {
     .unwrap()
 }
 
-async fn call(client: &Client, name: &str, args: Value) -> Value {
+/// Calls a tool; its whole result, failed or not.
+async fn call_tool(client: &Client, name: &str, args: Value) -> rmcp::model::CallToolResult {
     let Value::Object(map) = args else {
         panic!("object")
     };
-    let r = client
+    client
         .call_tool(CallToolRequestParams::new(name.to_owned()).with_arguments(map))
         .await
-        .unwrap();
+        .unwrap()
+}
+
+async fn call(client: &Client, name: &str, args: Value) -> Value {
+    let r = call_tool(client, name, args).await;
     let v = r.structured_content.unwrap();
     assert_ne!(r.is_error, Some(true), "{name}: {v}");
     v
@@ -269,4 +279,71 @@ async fn concurrent() {
         );
     }
     assert_eq!(inbox.lines().count(), 1 + 2 * N);
+}
+
+/// `mimirbase mcp` on `dir` with `extra` arguments, no keyring and `home` as the user's
+/// config folder (so no login is found but the vault's own).
+async fn connect_in(dir: &Path, home: &Path, extra: &[&str]) -> Client {
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--vault")
+        .arg(dir)
+        .arg("mcp")
+        .args(extra)
+        .env("MIMIRBASE_LOG", "error")
+        .env("MIMIRBASE_KEYRING", "off")
+        .env("XDG_CONFIG_HOME", home);
+    serve(cmd, "claimer").await
+}
+
+/// Calls a tool that must fail; its error.
+async fn call_err(client: &Client, name: &str, args: Value) -> Value {
+    let r = call_tool(client, name, args).await;
+    assert_eq!(r.is_error, Some(true), "{name} should fail");
+    r.structured_content.unwrap()["error"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_79_claims_over_stdio_are_the_run_s_instance_and_confirmed_by_the_remote() {
+    // R-3.3.79, R-3.4.30: `mcp --instance one` claims as instance `one`, so claiming again is a
+    // no-op; with a remote set but no login, a claim is refused (`sync_error`), never local.
+    within(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        init(dir);
+        let tasks = "# Inbox\n- [ ] Fix bug @assign(agent:claimer) @id(t-bugs)\n";
+        std::fs::write(dir.join("Inbox.md"), tasks).unwrap();
+        let client = connect_in(dir, home.path(), &["--instance", "one"]).await;
+        let v = call(&client, "claim_task", json!({ "id": "t-bugs" })).await;
+        assert_eq!(v["claimed"], true);
+        assert_eq!(v["already"], false);
+        let v = call(&client, "claim_task", json!({ "id": "t-bugs" })).await;
+        assert_eq!(v["already"], true);
+        client.cancel().await.unwrap();
+        let log = std::fs::read_to_string(dir.join(".mimirbase/local/history/log.jsonl")).unwrap();
+        assert!(log.contains("\"instance\":\"one\""), "{log}");
+        // A remote without a login: refused, the file as it was.
+        let other = tempfile::tempdir().unwrap();
+        let dir = other.path();
+        init(dir);
+        std::fs::write(dir.join("Inbox.md"), tasks).unwrap();
+        std::fs::write(
+            dir.join(".mimirbase/local/remote.json"),
+            json!({ "server": "http://127.0.0.1:9", "vault_id": "v-none" }).to_string(),
+        )
+        .unwrap();
+        let client = connect_in(dir, home.path(), &["--instance", "one"]).await;
+        let e = call_err(&client, "claim_task", json!({ "id": "t-bugs" })).await;
+        assert_eq!(e["code"], "sync_error", "{e}");
+        assert!(
+            e["message"].as_str().unwrap().contains("not logged in"),
+            "{e}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Inbox.md")).unwrap(),
+            tasks
+        );
+        client.cancel().await.unwrap();
+    })
+    .await;
 }

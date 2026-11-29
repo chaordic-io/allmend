@@ -2,9 +2,10 @@
 // already-structured data (what the real core would return); it never parses markdown (E12).
 // Production code never imports it (app/src/architecture.test.ts).
 import type { CoreApi } from "../core/api";
-import { CoreError } from "../core/errors";
-import { applyFolderOp, listFolders } from "./fakeFolders";
+import { CoreError, type CoreRefusal } from "../core/errors";
+import { addFile, applyFolderOp, listFolders } from "./fakeFolders";
 import type {
+  AssignChoice,
   ApplyResult,
   Backlink,
   LinkTarget,
@@ -17,6 +18,7 @@ import type {
   ContentHash,
   CoreEvent,
   FolderEntry,
+  Hold,
   NewVault,
   NotePath,
   NoteSummary,
@@ -132,6 +134,13 @@ export function task(title: string, extra: Partial<TaskRow> = {}): TaskRow {
     cancelled: null,
     cancelled_time: null,
     group: null,
+    parent: null,
+    depth: 0,
+    progress: null,
+    blocked: false,
+    blocked_by: [],
+    hold: null,
+    blocking: false,
     ...extra,
   };
 }
@@ -140,7 +149,7 @@ export const refOf = (row: TaskRow): TaskRef => ({ vault: row.vault, path: row.p
 export const keyOf = (ref: TaskRef): string => `${ref.path}:${String(ref.line)}`;
 
 export function detailOf(row: TaskRow, extra: Partial<TaskDetail> = {}): TaskDetail {
-  return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], reminders: [], ...extra };
+  return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], reminders: [], blocks: [], outcome: null, answers: [], ...extra };
 }
 
 export interface FakeCore extends CoreApi {
@@ -148,18 +157,22 @@ export interface FakeCore extends CoreApi {
   readonly captured: CaptureRequest[];
   readonly applied: { vault: VaultId; ops: readonly Op[] }[];
   readonly undone: string[];
+  /** The changes `restore` was asked for (R-3.10.32). */
+  readonly restored: string[];
   readonly acknowledged: string[];
   readonly previews: { text: string; ignored: readonly Span[]; locale: string; vault?: VaultId; dateOrder?: DateOrder | null }[];
   /** Every ranked search, in order (R-3.6.54, R-3.6.55). */
   readonly searched: { scope: VaultScope; request: SearchRequest }[];
   /** Every queryTasks call's query and status choice, in order. */
-  readonly queried: { query: TaskQuery; status: StatusChoice | undefined }[];
+  readonly queried: { query: TaskQuery; status: StatusChoice | undefined; assign?: AssignChoice | undefined }[];
   /** Unavailable folders a retry still can't reach (R-3.6.33). */
   readonly unreachable: Set<string>;
   /** Every openVault call's folder and what a vault it creates gets (R-3.1.65), in order. */
   readonly opened: { folder: string; created: NewVault | undefined }[];
   /** Every addAttachment call, in order. */
   readonly attached: { vault: VaultId; note: NotePath; fileName: string; size: number }[];
+  /** Every addFile call, in order (R-3.10.26). */
+  readonly added: { vault: VaultId; folder: string; fileName: string; size: number }[];
   /** What capturePreview answers; the default has the text as title and no chips. */
   preview: (text: string, ignored: readonly Span[]) => CapturePreview;
   /** What applyOps answers. */
@@ -228,6 +241,15 @@ function byStatus(rows: readonly TaskRow[], status: StatusChoice | undefined): T
     .filter((r) => r.status !== "open")
     .sort((a, b) => (closed(a) < closed(b) ? 1 : closed(a) > closed(b) ? -1 : 0))
     .map((r) => (r.group === "due" ? { ...r, group: "done" as const } : r));
+}
+
+/** The core's `assign:` term (R-3.2.13, R-3.10.28): handles compare ignoring case; `me` is nobody without a handle. */
+function byAssignee(rows: readonly TaskRow[], assign: AssignChoice | undefined): TaskRow[] {
+  if (assign === undefined) return [...rows];
+  if (assign === "none") return rows.filter((r) => r.assignees.length === 0);
+  if (assign === "me") return [];
+  const wanted = assign.handle.toLowerCase();
+  return rows.filter((r) => r.assignees.some((a) => a.toLowerCase() === wanted));
 }
 
 function queryKey(query: TaskQuery): string {
@@ -299,6 +321,47 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     return vault;
   }
 
+  /** The task a ref names, as the lists and details hold it (the first found), or undefined. */
+  function rowAt(vault: VaultId, ref: TaskRef): TaskRow | undefined {
+    const same = (row: TaskRow) => row.vault === vault && keyOf(row) === keyOf(ref);
+    return Object.values(data.tasks).flat().find(same) ?? [data.details[keyOf(ref)]?.task].find((row) => row !== undefined && same(row));
+  }
+
+  /** Changes a task wherever the lists and details hold it. */
+  function updateRow(vault: VaultId, ref: TaskRef, change: Partial<TaskRow>): void {
+    const update = (row: TaskRow) => (row.vault === vault && keyOf(row) === keyOf(ref) ? { ...row, ...change } : row);
+    for (const key of Object.keys(data.tasks)) data.tasks[key] = (data.tasks[key] ?? []).map(update);
+    const detail = data.details[keyOf(ref)];
+    if (detail !== undefined) data.details[keyOf(ref)] = { ...detail, task: update(detail.task) };
+  }
+
+  /**
+   * As session::write `apply_claim_op` for a person (R-3.10.30): "Take this" is refused with the
+   * core's reason when someone holds the task, or it is closed, blocked or has another status
+   * (unless `force`); it sets the claim status (the vault's first). "Release claim" clears it.
+   */
+  function claimOp(vault: VaultId, op: Extract<Op, { kind: "claim_task" | "release_claim" }>): void {
+    const row = rowAt(vault, op.task);
+    if (row === undefined) throw new CoreError("notFound");
+    if (op.kind === "release_claim") {
+      if (row.hold !== null) updateRow(vault, op.task, { hold: null, status_name: null });
+      return;
+    }
+    const claimStatus = data.vaults.find((v) => v.id === vault)?.statuses[0] ?? VAULT.statuses[0] ?? null;
+    const refuse = (reason: Extract<CoreRefusal, { kind: "claimRefused" }>["reason"]) => new CoreError("conflict", reason.reason, undefined, { kind: "claimRefused", reason });
+    if (row.hold !== null) {
+      if (row.hold.by.length === 0) return; // The person holds it already: nothing is written.
+      throw refuse({ reason: "held", hold: row.hold });
+    }
+    if (op.force !== true) {
+      if (row.status === "done" || row.status === "cancelled") throw refuse({ reason: row.status });
+      if (row.blocked) throw refuse({ reason: "blocked" });
+      if (row.status_name !== null && row.status_name !== claimStatus) throw refuse({ reason: "has_status", status: row.status_name });
+    }
+    const hold: Hold = { by: [], instance: null, since: new Date().toISOString(), stale: false };
+    updateRow(vault, op.task, { status: "open", status_name: claimStatus, hold });
+  }
+
   const core: FakeCore = {
     data,
     unreachable: new Set(),
@@ -306,11 +369,13 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     captured: [],
     applied: [],
     undone: [],
+    restored: [],
     acknowledged: [],
     previews: [],
     queried: [],
     searched: [],
     attached: [],
+    added: [],
     preview: (text, ignored) => emptyPreview(text, ignored),
     result: () => okResult(),
     failNext: (method, error) => failures.set(method, error),
@@ -349,15 +414,18 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         if (!data.unavailable.includes(folder)) throw new CoreError("notFound");
         data.unavailable = data.unavailable.filter((f) => f !== folder);
       }),
-    queryTasks: (scope, query, status) =>
+    queryTasks: (scope, query, status, assign) =>
       answer("queryTasks", () => {
-        core.queried.push({ query, status });
+        core.queried.push({ query, status, ...(assign === undefined ? {} : { assign }) });
         const key = queryKey(query);
         const error = data.badQueries[key];
         // As the core answers a query that doesn't parse: no tasks, no status choice, no defaults.
         if (error !== undefined) return { ok: false, error, status_fixed: false, defaults: null };
         const fixed = data.statusFixed.includes(key);
-        const tasks = fixed ? (data.tasks[key] ?? []) : byStatus(data.tasks[key] ?? [], status);
+        const all = byAssignee(fixed ? (data.tasks[key] ?? []) : byStatus(data.tasks[key] ?? [], status), assign);
+        const inScope = scope.kind === "all" ? all : all.filter((t) => t.vault === scope.vault);
+        // As the core: at most `limit` per vault, the first in order (R-3.6.69).
+        const tasks = query.kind === "query" && query.limit !== undefined ? inScope.slice(0, query.limit) : inScope;
         const sort = data.sorts[key];
         const failed = data.failedIn[key];
         const defaults = data.defaults[key];
@@ -365,7 +433,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           ok: true,
           status_fixed: fixed,
           defaults: defaults ?? null,
-          tasks: scope.kind === "all" ? tasks : tasks.filter((t) => t.vault === scope.vault),
+          tasks,
           ...(sort === undefined ? {} : { sort }),
           ...(failed === undefined ? {} : { failed }),
         };
@@ -414,6 +482,13 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         data.files[path] = bytes.slice();
         return { path: path as NotePath, link: `![[${path}]]` };
       }),
+    addFile: (vault, folder, fileName, bytes) =>
+      answer("addFile", () => {
+        core.added.push({ vault, folder, fileName, size: bytes.length });
+        if (bytes.length > MAX_ATTACHMENT_BYTES) throw new CoreError("invalid", "larger than 32 MiB", "bytes");
+        const path = addFile(data, vault, folder, fileName, bytes);
+        return { path, link: `![[${path}]]` };
+      }),
     readFile: (_vault, path) =>
       answer("readFile", () => {
         if (path.endsWith(".md")) throw new CoreError("invalid");
@@ -428,6 +503,19 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           .filter((a) => note === undefined || a.linkedFrom.includes(note))
           .sort((a, b) => (a.path < b.path ? -1 : 1)),
       ),
+    // As the core's file_info: the file's size and the notes linking to it, titled as listNotes
+    // titles them (its file name for a note it doesn't list).
+    fileInfo: (vault, path) =>
+      answer("fileInfo", () => {
+        const bytes = data.files[path];
+        if (bytes === undefined || path.endsWith(".md")) throw new CoreError("notFound");
+        const linkedFrom = [...(data.linkedFrom[path] ?? [])].sort().map((note) => ({
+          vault,
+          path: note,
+          title: data.noteList.find((n) => n.path === note)?.title ?? note.replace(/^.*\//, ""),
+        }));
+        return { path, size: bytes.length, linkedFrom };
+      }),
     // As the core searches (index/view.rs): every word of the query is a prefix of a word of the
     // hit's title or of its note's text, in the scope's vaults, in path order.
     suggest: (scope, text, kinds) =>
@@ -459,7 +547,12 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     applyOps: (vault, ops) =>
       answer("applyOps", () => {
         core.applied.push({ vault, ops });
+        // Who held the task the last task op names, in the version the write replaces (R-3.10.30).
+        // Only when someone did: the fake's other answers stay as they were.
+        const lastTask = ops.findLast((op): op is Extract<Op, { task: TaskRef }> => "task" in op);
+        const heldBefore = lastTask === undefined ? null : (rowAt(vault, lastTask.task)?.hold ?? null);
         for (const op of ops) {
+          if (op.kind === "claim_task" || op.kind === "release_claim") claimOp(vault, op);
           // As the core refuses parts no rule has (R-3.10.21); the core writes the `@every` text.
           if (op.kind === "set_repeat" && op.repeat !== null && !isRule(op.repeat)) throw new CoreError("invalid", "not a repeat rule", "repeat");
           // As the core writes a project's `status:` (R-3.1.67): a folder that is no project is refused.
@@ -486,7 +579,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         }
         // The notes, folder and project ops change the fake's tree, each with its own changes.
         const made = ops.map((op) => applyFolderOp(data, vault, op, () => `c-${String((revision += 1))}`)).filter((m) => m !== null);
-        const result = core.result(ops);
+        const answered = core.result(ops);
+        const result = answered.held_before === undefined && heldBefore !== null ? { ...answered, held_before: heldBefore } : answered;
         if (made.length === 0) return result;
         const files = made.flatMap((m) => m.files.map((path) => ({ path, hash: (data.notes[path]?.hash ?? null) as ContentHash | null })));
         const changes = made.flatMap((m) => m.changes);
@@ -505,6 +599,15 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           throw new CoreError("conflict", "the file has changed in the same place since; undo it by hand");
         core.undone.push(change);
         return okResult({ change: null });
+      }),
+    restore: (_vault, change) =>
+      answer("restore", () => {
+        // R-3.10.32: the flag stays, marked restored.
+        const entry = data.history.find((e) => e.id === change);
+        if (entry === undefined || entry.overwrote === null) throw new CoreError("invalid", `the change \`${change}\` replaced no other author's recent text`);
+        data.history = data.history.map((e) => (e.id === change && e.overwrote !== null ? { ...e, overwrote: { ...e.overwrote, restored: true } } : e));
+        core.restored.push(change);
+        return okResult({ change: `c-restore-${change}` });
       }),
     capturePreview: (text, ignored, locale, vault, dateOrder) =>
       answer("capturePreview", () => {

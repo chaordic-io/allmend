@@ -99,7 +99,7 @@ test("R-3.6.30: Upcoming starts with the overdue tasks under Overdue; By project
   // The 2020 task is overdue whatever the date the journey runs on.
   await expect.poll(async () => (await groupHeadings(app))[0]).toBe("Overdue");
   expect(await app.evaluate<boolean>("return document.querySelector('.task-group')?.classList.contains('task-group--overdue') === true;")).toBe(true);
-  expect(await app.evaluate<string>("return document.querySelector('[role=option]')?.textContent ?? '';")).toContain("Renew the domain");
+  expect(await app.evaluate<string>("return document.querySelector('[role=treeitem]')?.textContent ?? '';")).toContain("Renew the domain");
   await app.click({ role: "link", name: "Views" });
   await app.click({ role: "link", name: "By project" });
   await app.waitFor({ role: "heading", name: "By project" });
@@ -350,8 +350,10 @@ test("R-3.6.59: 1 sets High priority and 1 again clears it; the file follows", a
   expect(await vault.read("Inbox.md")).not.toContain("@p(");
 });
 
-test("R-3.6.60, R-3.6.61: archive a project, keeping its tasks open; it leaves the list, and the filter brings it back", async ({ launch }) => {
-  // docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md
+test("R-3.6.60, R-3.6.61: archive a project, keeping its tasks open; it leaves the list, the Projects page's filter brings it back, and its status menu makes it active again", async ({ launch }) => {
+  // docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md;
+  // the sidebar has no filter, the Projects page has one and a status menu on each row
+  // (docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md).
   const { app, vault } = await launch();
   await showTasks(app);
   await app.waitFor({ role: "link", name: "Website relaunch" });
@@ -366,8 +368,14 @@ test("R-3.6.60, R-3.6.61: archive a project, keeping its tasks open; it leaves t
   expect(await vault.read("projects/Website relaunch/index.md")).toMatch(/^- \[ \] Pick a CMS/m);
   await app.waitForText("“Website relaunch” archived.");
   await expect.poll(() => app.exists({ role: "link", name: "Website relaunch" })).toBe(false);
-  // The sidebar's filter is a menu button (docs/decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md).
-  await app.click({ role: "button", name: "Projects shown: Active" });
-  await app.click({ role: "menuitemradio", name: "Archived" });
-  await app.waitFor({ role: "link", name: "Website relaunch Archived" });
+  // The Projects page's filter brings it back, its status menu naming it Archived.
+  await app.click({ role: "link", name: "Projects" });
+  await app.waitFor({ role: "heading", name: "Projects" });
+  await app.click({ role: "radio", name: "Archived", within: { role: "radiogroup", name: "Show projects" } });
+  await app.click({ role: "button", name: "Status of “Website relaunch”: Archived" });
+  await app.click({ role: "menuitemradio", name: "Active" });
+  await expect.poll(() => vault.read("projects/Website relaunch/index.md")).not.toMatch(/^status: archived$/m);
+  await app.waitForText("“Website relaunch” unarchived.");
+  // Back in the sidebar's list.
+  await app.waitFor({ role: "link", name: "Website relaunch" });
 });

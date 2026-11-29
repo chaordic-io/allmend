@@ -11,6 +11,7 @@
 
 - Agents don't commit, branch or push; the product owner commits (chosen 2026-11-25).
 - Suggested commit messages carry no `Co-Authored-By:` or other attribution line (product owner, 2026-11-28: "I do the committing here. No Co-Authored-By commits!").
+- Runs coding agents sandboxed, always ("I don't want accidental actions outside the scope of what I am working on", 2026-11-29): design agent features so a sandboxed agent with only the vault and the binary is a first-class, recommended setup.
 - "I prefer correctness over swiftness" (2026-11-28): verify each build step on its own (review
   loop, gate, e2e, AppImage); don't propose speed-ups that weaken the checks on format, merge or
   concurrency work.

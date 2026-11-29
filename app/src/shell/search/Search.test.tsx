@@ -283,6 +283,22 @@ describe("R-3.6.55: the search page", () => {
     });
   });
 
+  it("R-3.6.67: keeps the task hits in rank order, never nested, each subtask naming its parent", async () => {
+    const trip = { path: "Trip.md" as NotePath };
+    const plan = task("Plan the offsite", { ...trip, line: 3, progress: { done: 0, total: 1 } });
+    const agenda = task("Draft the offsite agenda", { ...trip, line: 4, depth: 1, parent: { line: plan.line, id: plan.id, title: plan.title, status: "open" } });
+    const flights = task("Book offsite flights", { path: "Travel.md" as NotePath, line: 2 });
+    const hits = [agenda, flights, plan].map((row) => taskHit(row, row.title, ["offsite"]));
+    const { field } = await openSearch({ ranked: { offsite: hits } });
+    await userEvent.type(field, "offsite");
+    const tasks = await screen.findByRole("region", { name: en["sidebar.tasks"] });
+    await within(tasks).findByText("Plan the offsite");
+    const rows = within(tasks).getAllByRole("treeitem");
+    expect(rows.map((r) => r.querySelector(".task__title-text")?.textContent)).toEqual(["Draft the offsite agenda", "Book offsite flights", "Plan the offsite"]);
+    for (const row of rows) expect(row).toHaveAttribute("aria-level", "1");
+    expect(within(present(rows[0])).getByText(en["task.inParent"].replace("{title}", "Plan the offsite"))).toBeInTheDocument();
+  });
+
   it("opens a note hit at its line and a task hit's details", async () => {
     const detail = detailOf(pickCms);
     const { field } = await openSearch({ details: { [keyOf(refOf(pickCms))]: detail } });

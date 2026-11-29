@@ -10,7 +10,7 @@ use crate::vault::ContentHash;
 
 /// The cache layout version. Bump it whenever the per-file records or what they are extracted from
 /// changes.
-pub const CACHE_VERSION: u32 = 6;
+pub const CACHE_VERSION: u32 = 7;
 
 /// Why a cache was not loaded. Every case means: rebuild from the files.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

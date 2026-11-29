@@ -85,6 +85,9 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
             "unknown-status",
             "status-on-closed-task",
             "invalid-project-status",
+            // Added by R-3.1.70 (docs/proposals/agent-collaboration.md step 2).
+            "unknown-blocker",
+            "blocker-cycle",
         ]
     );
     for c in Code::ALL {
@@ -100,6 +103,42 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
     assert_eq!(Code::UnknownStatus.severity(), Severity::Warning);
     assert_eq!(Code::StatusOnClosedTask.severity(), Severity::Info);
     assert_eq!(Code::InvalidProjectStatus.severity(), Severity::Warning);
+    assert_eq!(Code::UnknownBlocker.severity(), Severity::Warning);
+    assert_eq!(Code::BlockerCycle.severity(), Severity::Warning);
+}
+
+#[test]
+fn r_3_1_70_blockers_are_linted() {
+    // R-3.1.70, R-3.1.55: an id no task has warns `unknown-blocker` (once per value, a set), an
+    // invalid one `invalid-token-value`; every task of a cycle, a task blocked by itself
+    // included, warns `blocker-cycle`; a chain into a cycle and a done blocker are fine.
+    let n = notes(&[
+        (
+            "a.md",
+            "- [ ] A @blocked-by(t-bbbb) @id(t-aaaa)\n\
+             - [ ] B @blocked-by(t-aaaa) @id(t-bbbb)\n\
+             - [ ] C @blocked-by(t-aaaa) @blocked-by(t-zzzz) @blocked-by(t-zzzz) @id(t-cccc)\n\
+             - [ ] D @blocked-by(t-dddd) @id(t-dddd)\n\
+             - [ ] E @blocked-by(nope) @blocked-by(t-ffff)\n",
+        ),
+        ("b.md", "- [x] F @id(t-ffff)\n"),
+    ]);
+    let d = lint(&NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap()), &[]);
+    assert_eq!(
+        codes(&d),
+        [
+            ("a.md", Some(1), "blocker-cycle"),
+            ("a.md", Some(2), "blocker-cycle"),
+            ("a.md", Some(3), "unknown-blocker"),
+            ("a.md", Some(4), "blocker-cycle"),
+            ("a.md", Some(5), "invalid-token-value"),
+        ]
+    );
+    let unknown = d.iter().find(|x| x.code == Code::UnknownBlocker).unwrap();
+    assert_eq!(
+        &n[0].source()[unknown.span.unwrap().range()],
+        "@blocked-by(t-zzzz)"
+    );
 }
 
 #[test]

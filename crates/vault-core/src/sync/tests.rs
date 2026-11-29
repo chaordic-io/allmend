@@ -14,6 +14,8 @@ use crate::vault::{
     ContentHash, Fs, ManualClock, MemoryFs, NewContent, Vault, VaultConfig, VaultEnv, WriteOutcome,
 };
 
+mod confirm;
+
 fn p(s: &str) -> VaultPath {
     VaultPath::new(s).unwrap()
 }
@@ -37,22 +39,21 @@ fn env(seed: u64) -> VaultEnv {
 /// A device: `init` makes a fresh vault (the first device), otherwise an empty folder that
 /// clones from the server.
 fn device(server: &MemoryServer, name: &str, init: bool) -> Device {
+    device_with(server, name, init, crate::vault::default_statuses())
+}
+
+/// [`device`] for a vault whose `statuses` are `statuses`.
+fn device_with(server: &MemoryServer, name: &str, init: bool, statuses: Vec<String>) -> Device {
     let fs = Arc::new(MemoryFs::new());
     let seed = name.bytes().map(u64::from).sum();
+    let mut config = VaultConfig::new("Shared", "UTC");
+    config.statuses = Some(statuses);
     let vault = if init {
-        Vault::init(
-            fs.clone(),
-            VaultConfig::new("Shared", "UTC"),
-            &Actor::System,
-            env(seed),
-        )
-        .unwrap()
+        Vault::init(fs.clone(), config, &Actor::System, env(seed)).unwrap()
     } else {
         // A clone starts with only the config, which then also arrives from the server: the
         // same text `init` wrote, `statuses` included (R-3.1.65, decision
         // 2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr).
-        let mut config = VaultConfig::new("Shared", "UTC");
-        config.statuses = Some(crate::vault::default_statuses());
         let config = config.to_toml();
         fs.write_atomic(&p(crate::vault::CONFIG_PATH), config.as_bytes())
             .unwrap();
@@ -942,6 +943,10 @@ struct Hooked {
     blob_puts: std::sync::atomic::AtomicUsize,
     /// How many pushes the server answered with `blobs_missing`.
     blobs_missing: std::sync::atomic::AtomicUsize,
+    /// Runs once, just after the next push reached the server.
+    after_push: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// The next push reaches the server, and its answer is lost (fails as offline).
+    lose_answer_once: std::sync::atomic::AtomicBool,
 }
 
 impl Hooked {
@@ -961,6 +966,8 @@ impl Hooked {
             after_put_blob: std::sync::Mutex::new(None),
             blob_puts: 0.into(),
             blobs_missing: 0.into(),
+            after_push: std::sync::Mutex::new(None),
+            lose_answer_once: false.into(),
         })
     }
     fn pushes(&self) -> usize {
@@ -1033,6 +1040,15 @@ impl SyncTransport for Hooked {
         if matches!(outcome, Ok(PushOutcome::BlobsMissing(_))) {
             self.blobs_missing
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        if let Some(hook) = self.after_push.lock().unwrap().take() {
+            hook();
+        }
+        if self
+            .lose_answer_once
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(TransportError::Offline("answer lost".into()));
         }
         outcome
     }

@@ -8,11 +8,23 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-11-29 | [The task query takes a limit, used by the blocker search](decisions/2026-11-29-the-task-query-takes-a-limit-used-by-the-blocker-search.md) | technical | agent | ux, queries |  |
+| 2026-11-29 | [The sidebar lists active projects; the Notes menu shows closed ones; the Projects page sets status](decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md) | product | people (product owner) | ux |  |
+| 2026-11-29 | [The product is renamed to Allmend](decisions/2026-11-29-the-product-is-renamed-to-allmend.md) | product | people (product owner) | brand |  |
+| 2026-11-29 | [Task lists are an ARIA tree and the index keeps each note's task tree](decisions/2026-11-29-task-lists-are-an-aria-tree-and-the-index-keeps-each-note-s-.md) | technical | agent | ux, query |  |
+| 2026-11-29 | [Procedures move below version history; one test build with a hold after version history](decisions/2026-11-29-procedures-move-below-version-history-one-test-build-with-a-.md) | product | together (product owner) | roadmap |  |
+| 2026-11-29 | [Overwrite detection compares line multisets of versions history keeps](decisions/2026-11-29-overwrite-detection-compares-line-multisets-of-versions-hist.md) | technical | agent | history, ux |  |
+| 2026-11-29 | [Narrow task rows keep their layout while the pointer is down](decisions/2026-11-29-narrow-task-rows-keep-their-layout-while-the-pointer-is-down.md) | technical | agent | ux |  |
+| 2026-11-29 | [Blocked is a state worked out from @blocked-by, never a status](decisions/2026-11-29-blocked-is-a-state-worked-out-from-blocked-by-never-a-status.md) | technical | agent | format, query |  |
+| 2026-11-29 | [Agents in the app ship in the first release, local agents first](decisions/2026-11-29-agents-in-the-app-ship-in-the-first-release-local-agents-fir.md) | product | together (product owner) | ux, agents |  |
+| 2026-11-29 | [A click in a drawn table cell maps through its text parts](decisions/2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts.md) | technical | agent | format, ux |  |
+| 2026-11-29 | [A claim is one compare-and-swap re-checked under the lock, and server-confirmed when a server is set](decisions/2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an.md) | technical | agent | mcp, sync |  |
 | 2026-11-28 | [Web links in task titles open through a shell command; the member's role is cached in the local sync state](decisions/2026-11-28-web-links-in-task-titles-open-through-a-shell-command-the-me.md) | technical | agent | ux, sync |  |
 | 2026-11-28 | [Third-party actions come through an MCP and OpenAPI gateway, a paid tier](decisions/2026-11-28-third-party-actions-come-through-an-mcp-and-openapi-gateway.md) | product | together (product owner) | server, mcp |  |
 | 2026-11-28 | [The vault purge runs with GC and claims the vault before it deletes](decisions/2026-11-28-the-vault-purge-runs-with-gc-and-claims-the-vault-before-it-.md) | technical | agent | server |  |
+| 2026-11-28 | [The statuses and files-in-the-tree assumptions are confirmed as built](decisions/2026-11-28-the-statuses-and-files-in-the-tree-assumptions-are-confirmed.md) | product | people (product owner) | ux, format |  |
 | 2026-11-28 | [The status menu offers only the in-between statuses and Cancelled](decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md) | product | people (product owner) | ux |  |
-| 2026-11-28 | [The sidebar's Projects filter is a menu button](decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md) | product | agent | ux |  |
+| 2026-11-28 | [The sidebar's Projects filter is a menu button](decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md) | product | agent | ux | superseded |
 | 2026-11-28 | [The search assumptions of step 1 are confirmed as built](decisions/2026-11-28-the-search-assumptions-of-step-1-are-confirmed-as-built.md) | product | people (product owner) | queries, ux |  |
 | 2026-11-28 | [Tasks get in-between statuses and a three-level priority](decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md) | product | together (product owner) | format, ux |  |
 | 2026-11-28 | [Second answers: attachments, capture, history, vault purge, title links, tables, first release](decisions/2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables.md) | product | people (product owner) | ux, server |  |
@@ -26,7 +38,9 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-28 | [Find in note uses @codemirror/search with a bar of our own](decisions/2026-11-28-find-in-note-uses-codemirror-search-with-a-bar-of-our-own.md) | technical | agent | ux |  |
 | 2026-11-28 | [Find and replace in a note is literal](decisions/2026-11-28-find-and-replace-in-a-note-is-literal.md) | product | people (product owner) | ux |  |
 | 2026-11-28 | [Files are first-class in the notes tree; attachments mirror their note's folder](decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md) | product | together (product owner) | ux, format |  |
+| 2026-11-28 | [File ops are applyOps ops, add_file carries raw bytes, and the desktop window hands file drops to the page](decisions/2026-11-28-file-ops-are-applyops-ops-add-file-carries-raw-bytes-and-the.md) | technical | agent | ux, format |  |
 | 2026-11-28 | [Done and archived projects leave the lists behind a status filter](decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md) | product | together (product owner) | ux, format |  |
+| 2026-11-28 | [Core refusals the app words itself carry a refusal kind beside the error code](decisions/2026-11-28-core-refusals-the-app-words-itself-carry-a-refusal-kind-besi.md) | technical | agent | core, ux |  |
 | 2026-11-28 | [Client and sync server are AGPL-3.0 open source; the gateway and other server parts stay proprietary](decisions/2026-11-28-client-and-sync-server-are-agpl-3-0-open-source-the-gateway-.md) | product | together (product owner) | server |  |
 | 2026-11-28 | [Approvals gate agents, and grow into an approval and privilege proxy](decisions/2026-11-28-approvals-gate-agents-and-grow-into-an-approval-and-privilege-proxy.md) | product | together (product owner) | server, mcp |  |
 | 2026-11-28 | [Agents claim in one of two modes, and only one instance can hold a claim](decisions/2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h.md) | product | together (product owner) | mcp, ux |  |
@@ -36,7 +50,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-27 | [Untitled project file names](decisions/2026-11-27-untitled-project-file-names.md) | product | together (product-owner) | format |  |
 | 2026-11-27 | [The sync runner retries busy and local IO failures](decisions/2026-11-27-the-sync-runner-retries-busy-and-local-io-failures.md) | product | together (product owner) | sync |  |
 | 2026-11-27 | [The sync merge records its losing values in history](decisions/2026-11-27-the-sync-merge-records-its-losing-values-in-history.md) | product | together (product owner) | sync, history |  |
-| 2026-11-27 | [The product is named Mimirbase](decisions/2026-11-27-the-product-is-named-mimirbase.md) | product | people (product owner) | product |  |
+| 2026-11-27 | [The product is named Mimirbase](decisions/2026-11-27-the-product-is-named-mimirbase.md) | product | people (product owner) | product | superseded |
 | 2026-11-27 | [The parse reports a code block's code, not only its span](decisions/2026-11-27-the-parse-reports-a-code-block-s-code-not-only-its-span.md) | technical | agent | format |  |
 | 2026-11-27 | [The notes tree: folders and notes in the sidebar, changed in place](decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md) | product | together (product owner) | ux |  |
 | 2026-11-27 | [The live view renders quotes, rules and code blocks](decisions/2026-11-27-the-live-view-renders-quotes-rules-and-code-blocks.md) | product | together (product owner) | ux, format |  |

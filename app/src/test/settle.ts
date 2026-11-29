@@ -10,7 +10,7 @@ import { vi } from "vitest";
 export async function settle(): Promise<void> {
   if (vi.isFakeTimers()) return;
   // A load can start another when it lands (the notes tree reloads its folders, then the
-  // Projects filter's projects, R-3.6.60), each a macrotask later: a few rounds let a chain
+  // projects whose closed folders it leaves out, R-3.6.60), each a macrotask later: a few rounds let a chain
   // finish, not only its first link.
   for (let round = 0; round < 4; round += 1) {
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));

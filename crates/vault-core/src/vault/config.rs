@@ -11,7 +11,7 @@ use crate::paths::VaultPath;
 pub const CONFIG_PATH: &str = ".mimirbase/config.toml";
 
 /// The keys 01 defines; every other key is kept as it is (R-3.3.4).
-pub const KNOWN_KEYS: [&str; 7] = [
+pub const KNOWN_KEYS: [&str; 11] = [
     "name",
     "timezone",
     "inbox",
@@ -19,7 +19,42 @@ pub const KNOWN_KEYS: [&str; 7] = [
     "week_start",
     "attachments",
     "statuses",
+    "claim_status",
+    "claim_stale_minutes",
+    "overwrite_minutes",
+    "agents",
 ];
+
+/// How long a claimed task may stay unchanged before it is shown stale (R-3.3.79): 2 hours.
+pub const DEFAULT_CLAIM_STALE_MINUTES: u32 = 120;
+
+/// How recent a change must be for an outside write that removes its text to be flagged in the
+/// Changes feed (R-3.3.81): 10 minutes (assumed 2026-11-29, not confirmed).
+pub const DEFAULT_OVERWRITE_MINUTES: u32 = 10;
+
+/// Which tasks an agent may claim (R-3.3.79; docs/decisions/2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h.md).
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ClaimMode {
+    /// Only tasks a person assigned to the agent (the default).
+    #[default]
+    Assigned,
+    /// Those, and any open task nobody is assigned to.
+    Unassigned,
+}
+
+impl ClaimMode {
+    /// The mode as `config.toml` writes it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Assigned => "assigned",
+            Self::Unassigned => "unassigned",
+        }
+    }
+}
 
 /// The in-between statuses of a vault whose config has no `statuses` (R-3.1.65).
 pub const DEFAULT_STATUSES: [&str; 3] = ["In progress", "Blocked", "Waiting"];
@@ -67,6 +102,20 @@ pub struct VaultConfig {
     /// `statuses`, the in-between task statuses in order (R-3.1.65), when the file has the key;
     /// `None` means [`DEFAULT_STATUSES`] and is not written back. [`VaultConfig::statuses`] reads it.
     pub statuses: Option<Vec<String>>,
+    /// `claim_status`: the status a claim sets (R-3.3.79), as written; `None` means the first of
+    /// [`VaultConfig::statuses`]. [`VaultConfig::claim_status`] reads it.
+    pub claim_status: Option<String>,
+    /// `claim_stale_minutes`: how long a claimed task may stay unchanged before it is shown
+    /// stale (R-3.3.79); `None` is [`DEFAULT_CLAIM_STALE_MINUTES`] and is not written back.
+    pub claim_stale_minutes: Option<u32>,
+    /// `overwrite_minutes`: how recent a change must be for an outside write that removes its
+    /// text to be flagged (R-3.3.81); `None` is [`DEFAULT_OVERWRITE_MINUTES`] and is not written
+    /// back; 0 flags nothing.
+    pub overwrite_minutes: Option<u32>,
+    /// `[agents.<name>]`: each local agent's `claim` mode (R-3.3.79), by agent name.
+    pub agent_modes: std::collections::BTreeMap<String, ClaimMode>,
+    /// The `agents` table as read (other keys in it kept), written back unchanged.
+    pub agents: Option<Table>,
     /// Every key this build does not know, as read.
     pub extra: Table,
 }
@@ -110,6 +159,42 @@ impl VaultConfig {
     #[must_use]
     pub fn statuses(&self) -> Vec<String> {
         self.statuses.clone().unwrap_or_else(default_statuses)
+    }
+
+    /// The status a claim sets and a held task shows (R-3.3.79), as the vault's statuses spell
+    /// it: `claim_status` when set, else the first status; `None` when the vault has no statuses
+    /// (`statuses = []`), where a claim only assigns.
+    #[must_use]
+    pub fn claim_status(&self) -> Option<String> {
+        let statuses = self.statuses();
+        match &self.claim_status {
+            Some(name) => crate::model::defined_status(&statuses, name).map(str::to_owned),
+            None => statuses.first().cloned(),
+        }
+    }
+
+    /// How long a claimed task may stay unchanged before it is shown stale (R-3.3.79).
+    #[must_use]
+    pub fn claim_stale(&self) -> jiff::SignedDuration {
+        let minutes = self
+            .claim_stale_minutes
+            .unwrap_or(DEFAULT_CLAIM_STALE_MINUTES);
+        jiff::SignedDuration::from_mins(i64::from(minutes))
+    }
+
+    /// How recent a change must be for an outside write removing its text to be flagged
+    /// (R-3.3.81).
+    #[must_use]
+    pub fn overwrite_window(&self) -> jiff::SignedDuration {
+        let minutes = self.overwrite_minutes.unwrap_or(DEFAULT_OVERWRITE_MINUTES);
+        jiff::SignedDuration::from_mins(i64::from(minutes))
+    }
+
+    /// The claim mode of the local agent `name` (`claude` for `agent:claude`): its
+    /// `[agents.<name>] claim`, else [`ClaimMode::Assigned`] (R-3.3.79).
+    #[must_use]
+    pub fn claim_mode(&self, name: &str) -> ClaimMode {
+        self.agent_modes.get(name).copied().unwrap_or_default()
     }
 
     /// A config with the given name and timezone and 01's defaults for the rest.
@@ -162,6 +247,30 @@ impl VaultConfig {
         if let Some(v) = table.remove("statuses") {
             config.statuses = Some(statuses_key(v)?);
         }
+        if let Some(v) = take_string(&mut table, "claim_status")? {
+            let statuses = config.statuses();
+            if crate::model::defined_status(&statuses, &v).is_none() {
+                return Err(ConfigError::Value {
+                    key: "claim_status",
+                    problem: format!(
+                        "must name one of the vault's statuses ({}), not `{v}`",
+                        statuses.join(", ")
+                    ),
+                });
+            }
+            config.claim_status = Some(v);
+        }
+        if let Some(v) = table.remove("claim_stale_minutes") {
+            config.claim_stale_minutes = Some(stale_key(&v)?);
+        }
+        if let Some(v) = table.remove("overwrite_minutes") {
+            config.overwrite_minutes = Some(overwrite_key(&v)?);
+        }
+        if let Some(v) = table.remove("agents") {
+            let (modes, raw) = agents_key(v)?;
+            config.agent_modes = modes;
+            config.agents = Some(raw);
+        }
         config.extra = table;
         Ok(config)
     }
@@ -188,15 +297,30 @@ impl VaultConfig {
                 Value::Array(statuses.iter().cloned().map(Value::String).collect()),
             );
         }
+        if let Some(name) = &self.claim_status {
+            known.insert("claim_status".into(), Value::String(name.clone()));
+        }
+        if let Some(minutes) = self.claim_stale_minutes {
+            known.insert("claim_stale_minutes".into(), Value::Integer(minutes.into()));
+        }
+        if let Some(minutes) = self.overwrite_minutes {
+            known.insert("overwrite_minutes".into(), Value::Integer(minutes.into()));
+        }
         let mut out = String::new();
         for key in KNOWN_KEYS {
             if let Some(value) = known.get(key) {
                 let _ = writeln!(out, "{key} = {value}"); // writing to a String cannot fail
             }
         }
-        if !self.extra.is_empty() {
+        // The unknown keys and `[agents.<name>]` as one table, which writes every plain key
+        // before any table: a plain key after a table header would be read as that table's.
+        let mut tail = self.extra.clone();
+        if let Some(agents) = &self.agents {
+            tail.insert("agents".into(), Value::Table(agents.clone()));
+        }
+        if !tail.is_empty() {
             out.push('\n');
-            out.push_str(&self.extra.to_string());
+            out.push_str(&tail.to_string());
         }
         out
     }
@@ -212,6 +336,11 @@ impl Default for VaultConfig {
             week_start: Weekday::Monday,
             attachments: VaultPath::new(DEFAULT_ATTACHMENTS).unwrap_or_else(|_| unreachable!()),
             statuses: None,
+            claim_status: None,
+            claim_stale_minutes: None,
+            overwrite_minutes: None,
+            agent_modes: std::collections::BTreeMap::new(),
+            agents: None,
             extra: Table::new(),
         }
     }
@@ -262,6 +391,81 @@ fn statuses_key(v: Value) -> Result<Vec<String>, ConfigError> {
         out.push(name);
     }
     Ok(out)
+}
+
+/// `claim_stale_minutes` (R-3.3.79): a whole number of minutes, 1 or more.
+fn stale_key(v: &Value) -> Result<u32, ConfigError> {
+    match v {
+        Value::Integer(n) if *n >= 1 => u32::try_from(*n).map_err(|_| ConfigError::Value {
+            key: "claim_stale_minutes",
+            problem: format!("is too large: {n}"),
+        }),
+        other => Err(ConfigError::Value {
+            key: "claim_stale_minutes",
+            problem: format!("must be a whole number of minutes, 1 or more, not {other}"),
+        }),
+    }
+}
+
+/// `overwrite_minutes` (R-3.3.81): a whole number of minutes, 0 (flag nothing) or more, at
+/// most a day.
+fn overwrite_key(v: &Value) -> Result<u32, ConfigError> {
+    match v {
+        Value::Integer(n) if (0..=1440).contains(n) => {
+            u32::try_from(*n).map_err(|_| ConfigError::Value {
+                key: "overwrite_minutes",
+                problem: format!("is too large: {n}"),
+            })
+        }
+        other => Err(ConfigError::Value {
+            key: "overwrite_minutes",
+            problem: format!("must be a whole number of minutes from 0 to 1440, not {other}"),
+        }),
+    }
+}
+
+/// `agents` (R-3.3.79): a table of agent names, each a table whose `claim` is `assigned` or
+/// `unassigned`; other keys in them are kept. Returns the modes and the table as read.
+fn agents_key(
+    v: Value,
+) -> Result<(std::collections::BTreeMap<String, ClaimMode>, Table), ConfigError> {
+    let problem = |problem: String| ConfigError::Value {
+        key: "agents",
+        problem,
+    };
+    let Value::Table(table) = v else {
+        return Err(problem(format!(
+            "must be a table (`[agents.claude]`), not {}",
+            v.type_str()
+        )));
+    };
+    let mut modes = std::collections::BTreeMap::new();
+    for (name, entry) in &table {
+        if crate::history::Actor::agent(name).is_err() {
+            return Err(problem(format!("`{name}` is not an agent name")));
+        }
+        let Value::Table(entry) = entry else {
+            return Err(problem(format!(
+                "`{name}` must be a table (`[agents.{name}]`), not {}",
+                entry.type_str()
+            )));
+        };
+        match entry.get("claim") {
+            None => {}
+            Some(Value::String(m)) if m == "assigned" => {
+                modes.insert(name.clone(), ClaimMode::Assigned);
+            }
+            Some(Value::String(m)) if m == "unassigned" => {
+                modes.insert(name.clone(), ClaimMode::Unassigned);
+            }
+            Some(other) => {
+                return Err(problem(format!(
+                    "`{name}`'s `claim` must be `assigned` or `unassigned`, not {other}"
+                )));
+            }
+        }
+    }
+    Ok((modes, table))
 }
 
 /// A folder setting, `attachments` (R-3.1.59): a portable vault path
@@ -459,7 +663,154 @@ mod tests {
 
     use proptest::prelude::*;
 
+    #[test]
+    fn r_3_3_79_claim_keys_are_read_checked_and_written_back() {
+        // R-3.3.79: `claim_status` names a status (as the config spells it, case aside),
+        // `claim_stale_minutes` is minutes, `[agents.<name>] claim` a mode; other keys in an
+        // agent's table are kept, and the file round-trips.
+        let text = "statuses = [\"Next\", \"Doing\"]\nclaim_status = \"doing\"\nclaim_stale_minutes = 30\n\n[agents.claude]\nclaim = \"unassigned\"\nnote = \"kept\"\n\n[agents.bot]\n";
+        let config = VaultConfig::parse(text).unwrap();
+        assert_eq!(config.claim_status().as_deref(), Some("Doing"));
+        assert_eq!(config.claim_stale(), jiff::SignedDuration::from_mins(30));
+        assert_eq!(config.claim_mode("claude"), ClaimMode::Unassigned);
+        assert_eq!(config.claim_mode("bot"), ClaimMode::Assigned);
+        assert_eq!(config.claim_mode("other"), ClaimMode::Assigned);
+        let written = config.to_toml();
+        assert!(written.contains("note = \"kept\""), "{written}");
+        assert_eq!(VaultConfig::parse(&written).unwrap(), config);
+        // The defaults: the first status, 2 hours, `assigned`; nothing written back.
+        let plain = VaultConfig::default();
+        assert_eq!(plain.claim_status().as_deref(), Some("In progress"));
+        assert_eq!(plain.claim_stale(), jiff::SignedDuration::from_hours(2));
+        assert!(!plain.to_toml().contains("claim"));
+        // No statuses: a claim only assigns.
+        let none = VaultConfig::parse("statuses = []\n").unwrap();
+        assert_eq!(none.claim_status(), None);
+    }
+
+    #[test]
+    fn r_3_3_79_bad_claim_keys_make_the_config_invalid() {
+        // R-3.3.79, R-3.3.4: each is an error, never silently replaced.
+        for (text, key) in [
+            ("claim_status = \"Someday\"\n", "claim_status"),
+            (
+                "statuses = []\nclaim_status = \"In progress\"\n",
+                "claim_status",
+            ),
+            ("claim_status = 3\n", "claim_status"),
+            ("claim_stale_minutes = 0\n", "claim_stale_minutes"),
+            ("claim_stale_minutes = \"2h\"\n", "claim_stale_minutes"),
+            ("agents = 1\n", "agents"),
+            ("[agents]\nclaude = \"unassigned\"\n", "agents"),
+            ("[agents.claude]\nclaim = \"any\"\n", "agents"),
+            ("[agents.\"two words\"]\nclaim = \"assigned\"\n", "agents"),
+        ] {
+            match VaultConfig::parse(text) {
+                Err(ConfigError::Value { key: k, .. }) => assert_eq!(k, key, "{text}"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn r_3_3_81_overwrite_minutes_parses_its_range_and_round_trips() {
+        // R-3.3.81, R-3.3.4: 0 to 1440 minutes, written back as read; 10 when missing, and a
+        // missing key is never written back.
+        for minutes in [0u32, 30, 1440] {
+            let text = format!("overwrite_minutes = {minutes}\n");
+            let config = VaultConfig::parse(&text).unwrap();
+            assert_eq!(config.overwrite_minutes, Some(minutes), "{text}");
+            assert_eq!(
+                config.overwrite_window(),
+                jiff::SignedDuration::from_mins(i64::from(minutes))
+            );
+            let written = config.to_toml();
+            assert!(written.contains(&text), "{written}");
+            assert_eq!(VaultConfig::parse(&written).unwrap(), config);
+        }
+        let default = VaultConfig::default();
+        assert_eq!(
+            default.overwrite_window(),
+            jiff::SignedDuration::from_mins(10)
+        );
+        assert!(!default.to_toml().contains("overwrite_minutes"));
+        // Anything else is an error naming the key, never silently replaced.
+        for text in [
+            "overwrite_minutes = -1\n",
+            "overwrite_minutes = 1441\n",
+            "overwrite_minutes = \"10m\"\n",
+        ] {
+            match VaultConfig::parse(text) {
+                Err(ConfigError::Value { key, .. }) => assert_eq!(key, "overwrite_minutes"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn r_3_3_4_unknown_plain_keys_next_to_agents_are_written_back_unchanged() {
+        // R-3.3.4, R-3.3.79: regression, `[agents.<name>]` was written before the unknown plain
+        // keys, so reading the text back moved them into the last agent's table.
+        let text =
+            "future_key = 1\n\n[agents.claude]\nclaim = \"unassigned\"\n\n[plugins]\nx = true\n";
+        let config = VaultConfig::parse(text).unwrap();
+        let written = config.to_toml();
+        let again = VaultConfig::parse(&written).unwrap();
+        assert_eq!(again, config, "{written}");
+        assert_eq!(again.extra.get("future_key"), Some(&Value::Integer(1)));
+    }
+
+    /// Unknown top-level keys: plain values and tables, never a known key's name.
+    fn arb_extra() -> impl Strategy<Value = Table> {
+        proptest::collection::btree_map(
+            "x_[a-z]{1,6}",
+            prop_oneof![
+                any::<i32>().prop_map(|n| Value::Integer(n.into())),
+                "[a-z ]{0,8}".prop_map(Value::String),
+                any::<bool>().prop_map(Value::Boolean),
+                ("[a-z]{1,4}", any::<bool>()).prop_map(|(k, b)| {
+                    let mut t = Table::new();
+                    t.insert(k, Value::Boolean(b));
+                    Value::Table(t)
+                }),
+            ],
+            0..4,
+        )
+        .prop_map(|m| m.into_iter().collect())
+    }
+
+    /// `[agents.<name>]` tables: a mode, and sometimes a key of their own.
+    fn arb_agents() -> impl Strategy<Value = String> {
+        proptest::collection::btree_map(
+            "[a-z]{1,6}",
+            (any::<bool>(), proptest::option::of("[a-z]{1,5}")),
+            0..3,
+        )
+        .prop_map(|agents| {
+            let mut text = String::new();
+            for (name, (unassigned, note)) in agents {
+                let mode = if unassigned { "unassigned" } else { "assigned" };
+                let _ = writeln!(text, "[agents.{name}]\nclaim = \"{mode}\"");
+                if let Some(note) = note {
+                    let _ = writeln!(text, "note = \"{note}\"");
+                }
+            }
+            text
+        })
+    }
+
     proptest! {
+        /// R-3.3.4, R-3.3.79: a config with unknown keys (plain and tables) and agents' tables
+        /// writes back to the same config.
+        #[test]
+        fn r_3_3_4_unknown_keys_and_agents_round_trip(extra in arb_extra(), agents in arb_agents()) {
+            let text = format!("{extra}\n{agents}");
+            let config = VaultConfig::parse(&text).unwrap();
+            prop_assert_eq!(&config.extra, &extra);
+            let written = config.to_toml();
+            prop_assert_eq!(VaultConfig::parse(&written).unwrap(), config, "{}", written);
+        }
+
         /// R-3.1.65: names are trimmed and kept in order when they differ ignoring case (NFC,
         /// Unicode lower case), rejected as `statuses` when two do not, and what is accepted
         /// writes back to the same config.

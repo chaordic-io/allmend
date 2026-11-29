@@ -13,15 +13,19 @@ mod frontmatter;
 pub(crate) mod inline;
 mod line_endings;
 mod lines;
+mod outcome;
 mod task_line;
+pub(crate) use task_line::{token_starts_if_escaped, token_value_end};
 
 pub use edit::{Edit, EditError, FindReplaceError, apply_edits, find_replace_edits};
 pub use frontmatter::yaml_scalar;
 pub use line_endings::{dominant_ending, keep_line_endings, with_ending};
 pub use lines::Line;
+pub use outcome::{OUTCOME_MARKER, Outcome, OutcomeError};
 pub use task_line::{
     TaskLine, add_token_in_line, is_valid_key, parse_task_line, remove_token_in_line,
-    render_task_line, set_status_in_line, set_token_in_line, token_value_writable,
+    remove_token_value_in_line, render_task_line, set_status_in_line, set_token_in_line,
+    token_value_writable,
 };
 
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag as MdTag, TagEnd};
@@ -124,9 +128,11 @@ pub enum BlockKind {
     Quote,
     /// A thematic break (`---`, `***`, `___`).
     Rule,
+    /// A GitHub Flavored Markdown pipe table (R-3.1.69).
+    Table,
 }
 
-/// A block quote or a thematic break, for editors (R-3.1.64).
+/// A block quote, a thematic break or a table, for editors (R-3.1.64).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Block {
     /// What the block is.
@@ -137,6 +143,49 @@ pub struct Block {
     pub last_line: u32,
     /// The whole block, line-aligned, last terminator included.
     pub span: Span,
+    /// A table's rows and columns (R-3.1.69); left out of the JSON for other blocks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<Table>,
+}
+
+/// How a table's column is aligned, as its delimiter row says (`:--`, `--:`, `:-:`, R-3.1.69).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Alignment {
+    /// `---`: no alignment given.
+    None,
+    /// `:---`.
+    Left,
+    /// `:---:`.
+    Center,
+    /// `---:`.
+    Right,
+}
+
+/// A pipe table's columns and rows as GitHub Flavored Markdown reads them (R-3.1.69).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Table {
+    /// One per column, from the delimiter row.
+    pub alignments: Vec<Alignment>,
+    /// The header row first, then the body rows; the delimiter row is not one.
+    pub rows: Vec<TableRow>,
+    /// The backslashes a cell's `\|` (or `\\|`) drops, its pipe being text, not a cell's edge, in
+    /// order; left out of the JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub escapes: Vec<Span>,
+}
+
+/// A table row (R-3.1.69).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TableRow {
+    /// 1-based line.
+    pub line: u32,
+    /// The row's line, without its terminator.
+    pub span: Span,
+    /// One per column: each cell's text, white space at both ends left out (a blank cell's empty
+    /// text one space in). A cell the row lacks is empty, at the end of the row's line; cells
+    /// past the last column are not read.
+    pub cells: Vec<Span>,
 }
 
 /// A list item, task or not (R-3.1.19).
@@ -274,8 +323,142 @@ impl Walk {
             line: line_no(first),
             last_line: line_no(last),
             span,
+            table: None,
         });
     }
+}
+
+/// A table while walking (R-3.1.69).
+struct OpenTable {
+    range: Span,
+    alignments: Vec<Alignment>,
+    rows: Vec<TableRow>,
+    /// Whether the table starts on a list item's marker line (`- a | b`), so it is not reported.
+    on_marker_line: bool,
+}
+
+impl OpenTable {
+    fn new(
+        source: &str,
+        lines: &Lines,
+        range: Span,
+        alignments: &[pulldown_cmark::Alignment],
+    ) -> Self {
+        use pulldown_cmark::Alignment as A;
+        let line_start = lines
+            .get(lines.index_of(range.start))
+            .map_or(range.start, |l| l.start);
+        let on_marker_line = !source.as_bytes()[line_start..range.start]
+            .iter()
+            .all(|b| matches!(b, b' ' | b'\t' | b'>'));
+        Self {
+            range,
+            alignments: alignments
+                .iter()
+                .map(|a| match a {
+                    A::None => Alignment::None,
+                    A::Left => Alignment::Left,
+                    A::Center => Alignment::Center,
+                    A::Right => Alignment::Right,
+                })
+                .collect(),
+            rows: Vec::new(),
+            on_marker_line,
+        }
+    }
+
+    /// Starts a row (the header or a body row) at `r`.
+    fn start_row(&mut self, lines: &Lines, r: Span) {
+        let n = lines.index_of(r.start);
+        let l = lines.get(n).unwrap_or(Line {
+            start: r.start,
+            content_end: r.start,
+            end: r.start,
+        });
+        self.rows.push(TableRow {
+            line: line_no(n),
+            span: Span::new(l.start, l.content_end),
+            cells: Vec::new(),
+        });
+    }
+
+    /// Adds a cell over `r` to the current row: its text, trimmed, kept inside the row's line (a
+    /// cell the row lacks starts after it).
+    fn add_cell(&mut self, source: &str, r: Span) {
+        let Some(row) = self.rows.last_mut() else {
+            return;
+        };
+        let end = r.end.clamp(row.span.start, row.span.end);
+        let start = r.start.clamp(row.span.start, end);
+        let text = &source.as_bytes()[start..end];
+        let lead = text
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        let trail = text[lead..]
+            .iter()
+            .rev()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        // A blank cell's empty text is one space in, where typing reads as `| x |`.
+        row.cells.push(if lead == text.len() {
+            let at = start + lead.min(1);
+            Span::new(at, at)
+        } else {
+            Span::new(start + lead, end - trail)
+        });
+    }
+
+    /// The table as a block, or none for one on a list item's marker line.
+    fn finish(self, source: &str, lines: &Lines) -> Option<Block> {
+        if self.on_marker_line {
+            return None;
+        }
+        let (first, last, span) = line_aligned(lines, self.range);
+        let escapes = self
+            .rows
+            .iter()
+            .flat_map(|row| row.cells.iter())
+            .flat_map(|cell| pipe_escapes(source, *cell))
+            .collect();
+        Some(Block {
+            kind: BlockKind::Table,
+            line: line_no(first),
+            last_line: line_no(last),
+            span,
+            table: Some(Table {
+                alignments: self.alignments,
+                rows: self.rows,
+                escapes,
+            }),
+        })
+    }
+}
+
+/// The backslashes a table cell drops (R-3.1.69): the one in `\|` and both in `\\|`, which make
+/// the pipe text, as pulldown-cmark's first pass does it (also inside a code span). Other
+/// escapes stay as typed.
+fn pipe_escapes(source: &str, cell: Span) -> Vec<Span> {
+    let b = &source.as_bytes()[cell.range()];
+    let at = |i: usize| b.get(i).copied();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], at(i + 1), at(i + 2)) {
+            (b'\\', Some(b'|'), _) => {
+                out.push(Span::new(cell.start + i, cell.start + i + 1));
+                i += 2;
+            }
+            (b'\\', Some(b'\\'), Some(b'|')) => {
+                out.push(Span::new(cell.start + i, cell.start + i + 2));
+                i += 3;
+            }
+            // Any other escaped character is skipped, its backslash kept.
+            (b'\\', Some(c), _) if c.is_ascii_punctuation() => i += 2,
+            _ => i += 1,
+        }
+    }
+    out
 }
 
 impl Walk {
@@ -544,6 +727,7 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
     let mut heading: Option<(u8, Span, String)> = None;
     let mut code: Option<OpenCode> = None;
+    let mut table: Option<OpenTable> = None;
     let mut open_links: Vec<OpenLink> = Vec::new();
     // Open strikethroughs: their range and tilde count.
     let mut strikes: Vec<(Span, usize)> = Vec::new();
@@ -563,7 +747,9 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
         w.add_region(d);
     };
     let body = &source[body_start..];
-    for (event, r) in Parser::new_ext(body, Options::ENABLE_STRIKETHROUGH).into_offset_iter() {
+    for (event, r) in Parser::new_ext(body, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES)
+        .into_offset_iter()
+    {
         let r = Span::new(r.start + body_start, r.end + body_start);
         match event {
             Event::Start(MdTag::Heading { level, .. }) => {
@@ -714,6 +900,24 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
                 w.add_block(lines, BlockKind::Quote, r);
             }
             Event::Rule => w.add_block(lines, BlockKind::Rule, r),
+            Event::Start(MdTag::Table(alignments)) => {
+                table = Some(OpenTable::new(source, lines, r, &alignments));
+            }
+            Event::Start(MdTag::TableHead | MdTag::TableRow) => {
+                if let Some(t) = &mut table {
+                    t.start_row(lines, r);
+                }
+            }
+            Event::Start(MdTag::TableCell) => {
+                if let Some(t) = &mut table {
+                    t.add_cell(source, r);
+                }
+            }
+            Event::End(TagEnd::Table) => {
+                if let Some(block) = table.take().and_then(|t| t.finish(source, lines)) {
+                    w.blocks.push(block);
+                }
+            }
             Event::Start(MdTag::Link {
                 link_type,
                 dest_url,

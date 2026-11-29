@@ -14,7 +14,7 @@ import { CoreError, toCoreError } from "../../core/errors";
 import type { ContentHash, LinkRef, NoteDocument, NotePath, TaskId, VaultId, VaultSummary } from "../../core/types";
 import type { PlatformApi } from "../../platform/api";
 import { PlatformProvider, usePlatform } from "../../platform/PlatformProvider";
-import { addFiles, linkInsertion, onAttachRequest, prepareFiles } from "../attachments/attach";
+import { addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf } from "../attachments/attach";
 import { OffsetMap } from "../../core/spans";
 import { AttachmentEmbed, PdfViewer, type RemoteLoads } from "../attachments/Attachments";
 import { useOpenNote, useOpenResolvedLink } from "../openLink";
@@ -49,6 +49,8 @@ import { useRegisterPrintable, type Printable } from "../print/printing";
 import { NotePrint } from "../print/PrintViews";
 import { usePrintItems } from "../print/usePrint";
 import { RowMenu } from "../tasks/RowMenu";
+import { linkContext } from "../linkContext";
+import { OutcomeBridge, useAskOutcome, useCompleteOp } from "../tasks/Outcome";
 
 /** Marks changes that came from the core, so they aren't saved back. */
 const fromCore = Annotation.define<boolean>();
@@ -65,15 +67,6 @@ export function asEditorText(text: string): string {
 /** How long the editor waits after typing before it saves. */
 export const SAVE_DELAY_MS = 800;
 
-/** The `[[` being typed before the cursor: what to search, and where the target starts. */
-export function linkContext(before: string): { query: string; tasks: boolean; offset: number } | null {
-  const open = before.lastIndexOf("[[");
-  if (open === -1) return null;
-  const typed = before.slice(open + 2);
-  if (/[\]\n]/.test(typed)) return null;
-  const tasks = typed.startsWith("@");
-  return { query: tasks ? typed.slice(1) : typed, tasks, offset: open + 2 };
-}
 
 interface QueryWidgetRoot {
   readonly root: Root;
@@ -86,6 +79,8 @@ interface WidgetContext {
   readonly state: AppState;
   readonly intl: ReturnType<typeof useIntl>;
   readonly toast: (message: ToastMessage) => void;
+  /** The app's Outcome dialog (R-3.6.71), for a task completed in a query block's list. */
+  readonly askOutcome: ReturnType<typeof useAskOutcome>;
 }
 
 interface EmbedWidgetRoot {
@@ -124,7 +119,9 @@ function renderQueryWidget(widget: QueryWidgetRoot, context: WidgetContext, labe
         <PlatformProvider platform={context.platform}>
           <AppStateProvider value={context.state}>
             <ToastBridge show={context.toast}>
-              <TaskQueryView query={{ kind: "query", text: widget.query }} label={labels.label} emptyTitle="editor.queryEmpty" emptyBody="editor.queryEmptyBody" listKey={listKey} />
+              <OutcomeBridge ask={context.askOutcome}>
+                <TaskQueryView query={{ kind: "query", text: widget.query }} label={labels.label} emptyTitle="editor.queryEmpty" emptyBody="editor.queryEmptyBody" listKey={listKey} />
+              </OutcomeBridge>
             </ToastBridge>
           </AppStateProvider>
         </PlatformProvider>
@@ -144,6 +141,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const { revision, bump } = appState;
   const toast = useToast();
   const completed = useCompletionToast();
+  const completeOp = useCompleteOp();
+  const askOutcome = useAskOutcome();
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const doc = useRef<NoteDocument | null>(null);
@@ -183,7 +182,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const labelCompartment = useRef(new Compartment());
   const widgets = useRef(new Map<number, QueryWidgetRoot>());
   const embeds = useRef(new Map<number, EmbedWidgetRoot>());
-  const widgetContext = useRef<WidgetContext>({ core, platform, state: appState, intl, toast });
+  const widgetContext = useRef<WidgetContext>({ core, platform, state: appState, intl, toast, askOutcome });
   /** The PDF open in the viewer (R-3.6.37). */
   const [viewing, setViewing] = useState<NotePath | null>(null);
   /** The remote images loaded while this note is open (R-3.6.36): forgotten when it closes. */
@@ -306,7 +305,13 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         const { task, at } = found;
         const ref = { vault: vault.id, path, line: task.location.line, id: taskId(current.parsed, at) as TaskId | null };
         const completing = task.status === "open";
-        const result = await core.applyOps(vault.id, [{ kind: completing ? "complete" : "reopen", task: ref }]);
+        // A task others wait on asks for an Outcome first (R-3.6.71); Cancel completes nothing.
+        const op = completing ? await completeOp(ref, null) : { kind: "reopen" as const, task: ref };
+        if (op === null) {
+          applyIfUntouched(current, editsBefore);
+          return;
+        }
+        const result = await core.applyOps(vault.id, [op]);
         bump();
         if (completing) completed(vault.id, result);
         // Typed on while the toggle ran: the editor keeps those keystrokes (E13).
@@ -370,15 +375,17 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           );
         }
         const first = failed[0];
-        if (first !== undefined)
+        if (first !== undefined) {
+          const refusal = refusalOf(first.error, first.name);
           toast({
             text:
-              first.error.code === "invalid" && first.error.field === "bytes"
+              refusal === "tooLarge"
                 ? t("attach.tooLarge", { name: first.name, limit })
-                : first.error.code === "invalid" && first.error.field === "file_name"
+                : refusal === "isNote"
                   ? t("attach.isNote", { name: first.name })
                   : t("attach.failed", { name: first.name, reason: t(ERROR_MESSAGES[first.error.code]) }),
           });
+        }
       });
     };
   });
@@ -402,6 +409,26 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         setTitle(note.parsed.title);
         let widgetId = 0;
         const shadow = editorShadow(host.current);
+        // Ctrl/Cmd-click on a link, in the text or in a drawn table cell, opens it.
+        const openInEditor = (link: LinkRef) => {
+          // The core resolves the link (R-3.2.22) in this note's vault; the UI never does.
+          // A task link opens the note the task is written in at the task's line, as
+          // "where it is written" does in the detail panel (R-3.6.19); a note that can't
+          // be read opens at its top, where the editor says why.
+          openLinkRef.current(vault.id, path, link, {
+            pdf: (_vault, file) => {
+              setViewing(file);
+            },
+            task: (noteVault, note, task) => {
+              openNoteRef.current(noteVault, note, task?.location.line);
+            },
+            // A link the core can't resolve says so, as a task title's link does (R-3.6.19;
+            // review question app-ui#1, product owner 2026-11-28).
+            missing: () => {
+              toastRef.current({ text: tRef.current("task.linkMissing", { target: link.target }) });
+            },
+          });
+        };
         // Every edit is parsed by the core at once, apart from the save's pause (R-3.6.49).
         const reparse: Parser = {
           parse: (text) => core.parseNote(path, text),
@@ -454,6 +481,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                       return tRef.current("editor.codePlain");
                     },
                   },
+                  onOpenLink: openInEditor,
                   renderDiagram: (container, code) => mountDiagram(container, code, { image: tRef.current("diagram.image"), failed: tRef.current("diagram.failed"), elkUnavailable: tRef.current("diagram.elkUnavailable") }),
                   renderQuery: (container, query) => {
                     widgetId += 1;
@@ -534,24 +562,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".cm-link") : null;
                   if (target === null || !(event.ctrlKey || event.metaKey)) return false;
                   const link = linkOf(target);
-                  if (link === null) return true;
-                  // The core resolves the link (R-3.2.22) in this note's vault; the UI never does.
-                  // A task link opens the note the task is written in at the task's line, as
-                  // "where it is written" does in the detail panel (R-3.6.19); a note that can't
-                  // be read opens at its top, where the editor says why.
-                  openLinkRef.current(vault.id, path, link, {
-                    pdf: (_vault, file) => {
-                      setViewing(file);
-                    },
-                    task: (noteVault, note, task) => {
-                      openNoteRef.current(noteVault, note, task?.location.line);
-                    },
-                    // A link the core can't resolve says so, as a task title's link does (R-3.6.19;
-                    // review question app-ui#1, product owner 2026-11-28).
-                    missing: () => {
-                      toastRef.current({ text: tRef.current("task.linkMissing", { target: link.target }) });
-                    },
-                  });
+                  if (link !== null) openInEditor(link);
                   return true;
                 },
               }),
@@ -648,10 +659,10 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
 
   // Query widgets follow the app: new revision, locale or theme of answers.
   useEffect(() => {
-    widgetContext.current = { core, platform, state: appState, intl, toast };
+    widgetContext.current = { core, platform, state: appState, intl, toast, askOutcome };
     for (const widget of widgets.current.values()) renderQueryWidget(widget, widgetContext.current, { label: t("editor.queryLabel") }, embedNote.current);
     for (const widget of embeds.current.values()) renderEmbedWidget(widget, widgetContext.current, embedNote.current);
-  }, [core, platform, appState, intl, toast, t]);
+  }, [core, platform, appState, intl, toast, askOutcome, t]);
 
   // What printing the note prints (R-3.6.52): its text as it is now, unsaved edits included, as
   // the core parses it.

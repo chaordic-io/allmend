@@ -108,8 +108,9 @@ fn occurrences(notes: &[&ParsedNote]) -> Vec<(String, IdOccurrence)> {
 }
 
 /// Every id a new id must avoid (R-3.1.29, R-3.1.30, R-3.1.42): every `@id` and `@prev` token
-/// value (a task's second `@id` too), the frontmatter `id` as written, and every `[[@...]]`
-/// target. The one definition behind both id generation and duplicate repair.
+/// value (a task's second `@id` too), every `@blocked-by` value, trimmed (R-3.1.70: a new task
+/// must never become a missing blocker's task), the frontmatter `id` as written, and every
+/// `[[@...]]` target. The one definition behind both id generation and duplicate repair.
 pub fn taken_ids<'a>(notes: impl IntoIterator<Item = &'a ParsedNote>) -> HashSet<String> {
     let mut taken = HashSet::new();
     for n in notes {
@@ -125,6 +126,8 @@ pub fn taken_ids<'a>(notes: impl IntoIterator<Item = &'a ParsedNote>) -> HashSet
             for k in &t.tokens {
                 if k.key == KnownKey::Id.as_str() || k.key == KnownKey::Prev.as_str() {
                     taken.extend(k.value.clone());
+                } else if k.key == KnownKey::BlockedBy.as_str() {
+                    taken.extend(k.value.as_deref().map(|v| v.trim().to_owned()));
                 }
             }
         }
@@ -314,6 +317,15 @@ mod tests {
         let notes = [note(
             "a.md",
             "- [ ] A @id(t-aaaa)\n- [ ] B @id(t-aaaa)\n- [ ] C @id(t-bbbb) @id(t-000000)\n",
+        )];
+        let mut g = Fixed(vec![0, 1]);
+        let r = plan_id_repairs(&notes, &mut g).unwrap();
+        assert_eq!(r[0].changes[0].new, "t-100000");
+        // A missing blocker's id is avoided too, so no new id turns some task into its blocker
+        // (R-3.1.70, R-3.1.42).
+        let notes = [note(
+            "a.md",
+            "- [ ] A @id(t-aaaa)\n- [ ] B @id(t-aaaa) @blocked-by( t-000000 )\n",
         )];
         let mut g = Fixed(vec![0, 1]);
         let r = plan_id_repairs(&notes, &mut g).unwrap();

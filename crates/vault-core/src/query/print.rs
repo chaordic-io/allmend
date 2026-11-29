@@ -66,6 +66,7 @@ impl Display for Term {
             Term::Text(s) if bare_word_ok(s) => f.write_str(s),
             Term::Text(s) => quoted(f, s),
             Term::Status(s) => write!(f, "is:{}", status_name(*s)),
+            Term::Blocked => f.write_str("is:blocked"),
             Term::Date { field, spec } => {
                 write!(f, "{}:", field.as_str())?;
                 date_spec(f, *spec)

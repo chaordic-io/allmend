@@ -49,6 +49,14 @@ describe("R-3.6.40, R-3.6.48: content security policies", () => {
     expect(conf.app.security.csp).toEqual(DESKTOP);
   });
 
+  it("the desktop window hands files dropped from the file manager to the page (R-3.6.64)", () => {
+    // With Tauri's own drag-drop handling on, a dropped file never reaches the page's drop events
+    // (the notes tree's drop onto a folder, the editor's drop), and on Windows HTML5 drag and
+    // drop does not work at all (docs/decisions/2026-11-28-file-ops-are-applyops-ops-add-file-carries-raw-bytes-and-the.md).
+    const conf = JSON.parse(readFileSync(join(app, "src-tauri", "tauri.conf.json"), "utf8")) as { app: { windows: { dragDropEnabled?: boolean }[] } };
+    expect(conf.app.windows.map((w) => w.dragDropEnabled)).toEqual([false]);
+  });
+
   it("neither allows eval, inline script or a third-party source", () => {
     for (const value of [...WEB, ...Object.values(DESKTOP)]) {
       expect(value).not.toMatch(/'unsafe-eval'|'unsafe-inline'|https?:\/\/(?!ipc\.localhost)|\*/);

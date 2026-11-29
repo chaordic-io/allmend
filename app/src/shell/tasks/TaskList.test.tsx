@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { NotePath, Op, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
+import { cssMedia, cssRule } from "../../test/css";
 import { createDemoCore } from "../../test/demoData";
 import { okResult } from "../../test/fakeCore";
 import { scrolledIntoView } from "../../test/setup";
@@ -22,7 +23,7 @@ vi.mock("../attachments/pdf", () => ({
 async function openToday() {
   const core = createDemoCore({ conflicts: false });
   const view = renderApp({ core });
-  const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+  const list = await screen.findByRole("tree", { name: en["nav.today"] });
   return { ...view, core, list };
 }
 
@@ -34,6 +35,9 @@ async function openToday() {
 const details = (title: string) => en["task.openDetails"].replace("{title}", title);
 /** A group heading's own text, without its "Add task" button. */
 const headingOf = (el: Element) => el.querySelector(".task-group__title")?.textContent;
+
+/** A catalogue text with its placeholders filled. */
+const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 
 const lastOps = (core: { applied: { ops: readonly Op[] }[] }) => core.applied.at(-1)?.ops ?? [];
 
@@ -52,7 +56,7 @@ describe("R-3.6.30: grouped lists", () => {
   it("head Upcoming's overdue tasks as overdue, above the days to come", async () => {
     window.location.hash = "#/upcoming";
     renderApp({ core: createDemoCore({ conflicts: false }) });
-    const list = await screen.findByRole("listbox", { name: en["nav.upcoming"] });
+    const list = await screen.findByRole("tree", { name: en["nav.upcoming"] });
     const items = within(list).getAllByRole("presentation", { hidden: false });
     const headings = items.filter((el) => el.classList.contains("task-group")).map(headingOf);
     expect(headings[0]).toBe(en["tasks.group.overdue"]);
@@ -64,7 +68,7 @@ describe("R-3.6.30: grouped lists", () => {
     const overdue = present(items.find((el) => el.classList.contains("task-group") && headingOf(el) === en["tasks.group.overdue"]));
     expect(overdue).toHaveClass("task-group--overdue");
     // The overdue task comes first and is still an option the keys act on.
-    expect(within(list).getAllByRole("option")[0]).toHaveTextContent("Renew the domain");
+    expect(within(list).getAllByRole("treeitem")[0]).toHaveTextContent("Renew the domain");
   });
 
   it("head Today's tasks by project title, then the ones with no project", async () => {
@@ -74,7 +78,7 @@ describe("R-3.6.30: grouped lists", () => {
     expect(groups[0]).toHaveClass("task-group--project");
     expect(groups[1]).toHaveClass("task-group--noProject");
     // Headings are not options: the four tasks stay the listbox's only options.
-    expect(within(list).getAllByRole("option")).toHaveLength(4);
+    expect(within(list).getAllByRole("treeitem")).toHaveLength(4);
     expect(groups.every((el) => el.getAttribute("role") === "presentation")).toBe(true);
   });
 
@@ -90,7 +94,7 @@ describe("R-3.6.30: grouped lists", () => {
 describe("R-3.6.13: task rows", () => {
   it("show the checkbox with priority colour, title with marks, due chip, place and assignee", async () => {
     const { list } = await openToday();
-    const rows = within(list).getAllByRole("option");
+    const rows = within(list).getAllByRole("treeitem");
     expect(rows).toHaveLength(4);
     const first = present(rows[0]);
     expect(within(first).getByRole("checkbox", { name: "Complete “Pick a CMS #web”" })).toHaveClass("task__check--high");
@@ -111,6 +115,123 @@ describe("R-3.6.13: task rows", () => {
     expect(third.querySelector(".chip--due")?.textContent).toMatch(/4:00/);
   });
 
+  it("R-3.6.47: keep their actions in the accessibility tree, named and ordered as on wide screens; focus moves into them", async () => {
+    const { list } = await openToday();
+    const row = present(within(list).getAllByRole("treeitem")[0]);
+    const title = "Pick a CMS #web";
+    const actions = within(present(row.querySelector<HTMLElement>(".task__actions"))).getAllByRole("button");
+    expect(actions.map((button) => button.getAttribute("aria-label"))).toEqual([
+      say("task.action.date", { title }),
+      say("status.menu", { title }),
+      say("task.action.priority", { title }),
+      say("task.action.project", { title }),
+      say("task.openDetails", { title }),
+      say("task.action.more", { title }),
+    ]);
+    // The list stays one stop for Tab (R-3.6.14: its keys reach every action); focus moves into
+    // an action, as a click or a menu's return does, and the action's keys work from there.
+    for (const button of actions) expect(button).toHaveAttribute("tabindex", "-1");
+    const priority = present(actions[2]);
+    act(() => {
+      priority.focus();
+    });
+    expect(priority).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("menu", { name: say("task.action.priority", { title }) })).toBeInTheDocument();
+  });
+
+  it("R-3.6.47: on narrow screens, hidden actions take no width; shown, a line of their own or over the row's end", () => {
+    // jsdom lays nothing out: the rules are pinned (the layout is measured with Playwright at 390 px).
+    const narrow = cssMedia("(max-width: 767px)", ".task__actions");
+    expect(cssRule(".task", narrow)).toContain("flex-wrap: wrap;");
+    // Hidden (no hover, focus or selection), the actions are out of the flow: the title gets the row.
+    expect(cssRule(".task__actions", narrow)).toContain("position: absolute;");
+    expect(cssRule(".task__actions")).toContain("visibility: hidden;");
+    // Selected or focused, they take a line of their own below the meta line.
+    const shown = cssRule(".task--selected .task__actions,\n.task:focus-within .task__actions", narrow);
+    expect(shown).toContain("position: static;");
+    expect(shown).toContain("flex-basis: 100%;");
+    // Hovered alone, they stay over the row's end, on a fade of the row's background.
+    expect(cssRule(".task:hover:not(.task--selected, :focus-within) .task__actions", narrow)).toContain("background: linear-gradient(to left, var(--bg)");
+    // Touch screens show them always (R-3.6.47), each row's on a line of its own.
+    const touch = cssRule(".task__actions", cssMedia("(max-width: 767px) and (hover: none)", ".task__actions"));
+    expect(touch).toContain("position: static;");
+    expect(touch).toContain("flex-basis: 100%;");
+  });
+
+  // Regression (2026-11-29): below 768 px a click on the row below the selected one, or on a row
+  // after a dialog had closed, was lost: selection and focus moved on mousedown, the old row's line
+  // of actions went (or the pressed row's appeared) and the rows shifted under the pointer before
+  // mouseup. Now each row keeps its layout while the pointer is down (./pressHold.ts).
+  it("R-3.6.47: while the pointer is down, each row keeps the layout it had; it changes only after the click", async () => {
+    const { list } = await openToday();
+    const rows = () => within(list).getAllByRole("treeitem");
+    const taskOf = (i: number) => present(rows()[i]?.querySelector(".task"));
+    const titleOf = (i: number) => present(rows()[i]?.querySelector(".task__title-text"));
+    act(() => {
+      list.focus();
+    });
+    expect(taskOf(0)).toHaveClass("task--selected");
+    // Down on the next row's title: it is selected, but row 0 keeps its line and row 1 its place.
+    fireEvent.mouseDown(titleOf(1));
+    expect(taskOf(1)).toHaveClass("task--selected");
+    expect(taskOf(0)).not.toHaveClass("task--selected");
+    expect(taskOf(0)).toHaveClass("task--hold-line");
+    expect(taskOf(1)).toHaveClass("task--hold-off");
+    expect(taskOf(2)).toHaveClass("task--hold-off");
+    // Up and the click: the layout still holds when the click arrives, and the click edits row 1.
+    fireEvent.mouseUp(titleOf(1));
+    expect(taskOf(0)).toHaveClass("task--hold-line");
+    fireEvent.click(titleOf(1));
+    expect(await within(list).findByRole("textbox", { name: en["task.editTitle"] })).toBeInTheDocument();
+    // Then the rows follow selection and focus.
+    await waitFor(() => {
+      expect(list.querySelector(".task--hold-line, .task--hold-off")).toBeNull();
+    });
+  });
+
+  it("R-3.6.47: after a dialog returns focus to a row's button, that row keeps its line while the pointer is down on another", async () => {
+    const { list } = await openToday();
+    const rows = () => within(list).getAllByRole("treeitem");
+    const taskOf = (i: number) => present(rows()[i]?.querySelector(".task"));
+    const row1 = present(rows()[1]);
+    const title = present(row1.querySelector(".task__title-text")).textContent;
+    await userEvent.click(within(row1).getByRole("button", { name: say("task.action.date", { title }) }));
+    await userEvent.keyboard("{Escape}");
+    // The dialog closed; focus is back in row 1 (its line shown by focus as well as selection).
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(row1.contains(document.activeElement)).toBe(true);
+    // Down on row 2: row 1 holds its line, row 2 its place, until the click has landed.
+    fireEvent.mouseDown(present(rows()[2]?.querySelector(".task__title-text")));
+    // The mousedown's default action moves focus from the row's button to the list (fireEvent
+    // does not, so the test does). Regression: that button's blur ended the hold before mouseup.
+    act(() => {
+      list.focus();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(taskOf(1)).toHaveClass("task--hold-line");
+    expect(taskOf(2)).toHaveClass("task--hold-off");
+    fireEvent.mouseUp(present(rows()[2]));
+    fireEvent.click(present(rows()[2]?.querySelector(".task__title-text")));
+    expect(await within(list).findByRole("textbox", { name: en["task.editTitle"] })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(list.querySelector(".task--hold-line, .task--hold-off")).toBeNull();
+    });
+  });
+
+  it("R-3.6.47: the held layout is the narrow one, and only where a pointer hovers (touch screens show every line always)", () => {
+    const held = cssMedia("(max-width: 767px) and (hover: hover)", ".task-list .task.task--hold-line .task__actions");
+    const line = cssRule(".task-list .task.task--hold-line .task__actions", held);
+    expect(line).toContain("position: static;");
+    expect(line).toContain("flex-basis: 100%;");
+    expect(line).toContain("visibility: visible;");
+    expect(cssRule(".task-list .task.task--hold-off .task__actions", held)).toContain("position: absolute;");
+  });
+
   it("show a link in the title by its target, without brackets", async () => {
     window.location.hash = "#/inbox";
     renderApp({ core: createDemoCore({ conflicts: false }) });
@@ -124,7 +245,7 @@ describe("R-3.6.14: keyboard", () => {
     const { core, list } = await openToday();
     list.focus();
     const today = localDate(new Date());
-    const selected = () => within(list).getAllByRole("option").findIndex((o) => o.getAttribute("aria-selected") === "true");
+    const selected = () => within(list).getAllByRole("treeitem").findIndex((o) => o.getAttribute("aria-selected") === "true");
     expect(selected()).toBe(0);
     await userEvent.keyboard("jj");
     expect(selected()).toBe(2);
@@ -254,7 +375,7 @@ describe("R-3.6.14: keyboard", () => {
       const core = createDemoCore({ conflicts: false });
       core.data.vaults = core.data.vaults.map((v) => ({ ...v, week_start: "sunday" }));
       renderApp({ core });
-      const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+      const list = await screen.findByRole("tree", { name: en["nav.today"] });
       list.focus();
       await userEvent.keyboard("d");
       expect(within(dueDialog()).getAllByRole("columnheader")[0]).toHaveAttribute("abbr", "Sunday");
@@ -278,7 +399,7 @@ describe("R-3.6.14: keyboard", () => {
     await saveUnchanged();
     expect(core.applied).toHaveLength(0);
     window.location.hash = "#/inbox";
-    const inbox = await screen.findByRole("listbox", { name: en["nav.inbox"] });
+    const inbox = await screen.findByRole("tree", { name: en["nav.inbox"] });
     inbox.focus();
     await userEvent.keyboard("d");
     const dialog = screen.getByRole("dialog", { name: en["task.dueTitle"] });
@@ -401,13 +522,13 @@ describe("R-3.6.16: drag to reorder", () => {
     window.location.hash = "#/projects/website?vault=v-personal";
     renderApp({ core });
     await screen.findByText("Pick a CMS");
-    const list = screen.getAllByRole("listbox").find((l) => within(l).queryByText("Pick a CMS") !== null);
+    const list = screen.getAllByRole("tree").find((l) => within(l).queryByText("Pick a CMS") !== null);
     return { core, list: present(list) };
   }
 
   it("moves the dragged task before the one it is dropped on, in that task's note", async () => {
     const { core, list } = await openProject();
-    const rows = within(list).getAllByRole("option");
+    const rows = within(list).getAllByRole("treeitem");
     const first = present(rows[0]);
     const last = present(rows.at(-1));
     const listed = core.data.tasks["project:website"] ?? [];
@@ -436,9 +557,9 @@ describe("R-3.6.16: drag to reorder", () => {
     core.data.tasks["project:website"] = [...mine, { ...first, vault: "v-team" as VaultId, title: "Team task", line: 40, id: null }];
     window.location.hash = "#/projects/website";
     renderApp({ core });
-    const team = (await screen.findByText("Team task")).closest<HTMLElement>("[role=option]");
-    const list = present(team?.closest<HTMLElement>("[role=listbox]") ?? undefined);
-    const rows = within(list).getAllByRole("option");
+    const team = (await screen.findByText("Team task")).closest<HTMLElement>("[role=treeitem]");
+    const list = present(team?.closest<HTMLElement>("[role=tree]") ?? undefined);
+    const rows = within(list).getAllByRole("treeitem");
     const own = present(rows[1]);
     const data = dragData();
     fireEvent.dragStart(own, { dataTransfer: data });
@@ -457,7 +578,7 @@ describe("R-3.6.16: drag to reorder", () => {
     // A file or a text selection dragged in from outside, while the list still remembers a drag
     // whose end it never heard (R-3.6.16).
     const { core, list } = await openProject();
-    const rows = within(list).getAllByRole("option");
+    const rows = within(list).getAllByRole("treeitem");
     fireEvent.dragStart(present(rows.at(-1)), { dataTransfer: dragData() });
     const outside = dragData(["Files"]);
     const over = fireEvent.dragOver(present(rows[0]), { dataTransfer: outside });
@@ -477,8 +598,8 @@ describe("R-3.6.16: drag to reorder", () => {
     core.data.tasks["project:website"] = Array.from({ length: 1000 }, (_, i) => ({ ...first, title: `Step ${String(i)}`, title_marks: [], line: i + 3, id: null }));
     window.location.hash = "#/projects/website?vault=v-personal";
     renderApp({ core });
-    const list = present((await screen.findByText("Step 0")).closest<HTMLElement>("[role=listbox]") ?? undefined);
-    const source = present(within(list).getByText("Step 1").closest<HTMLElement>("[role=option]") ?? undefined);
+    const list = present((await screen.findByText("Step 0")).closest<HTMLElement>("[role=tree]") ?? undefined);
+    const source = present(within(list).getByText("Step 1").closest<HTMLElement>("[role=treeitem]") ?? undefined);
     const data = dragData();
     fireEvent.dragStart(source, { dataTransfer: data });
     vi.spyOn(list, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: -(500 * 58), width: 600, height: 60_000 }));
@@ -489,7 +610,7 @@ describe("R-3.6.16: drag to reorder", () => {
     expect(source).toBeInTheDocument();
     // So its end reaches the list, and a later outside drop finds no drag to apply.
     fireEvent.dragEnd(source);
-    const target = present(within(list).getByText("Step 500").closest<HTMLElement>("[role=option]") ?? undefined);
+    const target = present(within(list).getByText("Step 500").closest<HTMLElement>("[role=treeitem]") ?? undefined);
     expect(target).not.toHaveClass("task-drop");
     await act(async () => {
       fireEvent.drop(target, { dataTransfer: data });
@@ -502,7 +623,7 @@ describe("R-3.6.16: drag to reorder", () => {
     // Regression: in Upcoming (sort: due, p; group: due) a drop moved the line in the file, and the
     // list put the task back in date order.
     const { core, list } = await openToday();
-    const rows = within(list).getAllByRole("option");
+    const rows = within(list).getAllByRole("treeitem");
     const [first, , third] = rows as [HTMLElement, HTMLElement, HTMLElement];
     for (const row of rows) expect(row).toHaveAttribute("draggable", "false");
     const data = dragData();
@@ -519,7 +640,7 @@ describe("R-3.6.16: drag to reorder", () => {
     const core = createDemoCore({ conflicts: false });
     core.data.sorts["project:website"] = ["title"];
     const { list } = await openProject(core);
-    for (const row of within(list).getAllByRole("option")) expect(row).toHaveAttribute("draggable", "false");
+    for (const row of within(list).getAllByRole("treeitem")) expect(row).toHaveAttribute("draggable", "false");
   });
 });
 
@@ -636,7 +757,7 @@ describe("R-3.6.17: a panel open while lines shift", () => {
 /** Opens the task's panel, then renames the task from the list (e, type, Enter). */
 async function renameFromItsPanel(core: ReturnType<typeof createDemoCore>, title: string, renamed: string) {
   renderApp({ core });
-  const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+  const list = await screen.findByRole("tree", { name: en["nav.today"] });
   await userEvent.click(await screen.findByRole("button", { name: details(title) }));
   expect(await screen.findByRole("complementary", { name: title })).toBeInTheDocument();
   list.focus();
@@ -721,7 +842,7 @@ describe("06-ux All vaults: a task of the second open vault", () => {
     core.data.tasks["today"] = today.map((row, i) => (i === 0 ? { ...row, vault: team.id } : row));
     const readNote = vi.spyOn(core, "readNote");
     renderApp({ core });
-    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+    const list = await screen.findByRole("tree", { name: en["nav.today"] });
     list.focus();
     await userEvent.keyboard("o");
     expect(window.location.hash).toBe("#/notes/projects/Website%20relaunch/index.md?line=5&vault=v-team");
@@ -736,7 +857,7 @@ describe("06-ux All vaults: a task of the second open vault", () => {
     core.data.vaults.push({ id: "v-team" as VaultId, name: "Team", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] });
     core.data.projects.push({ vault: "v-team" as VaultId, key: "hiring", title: "Hiring", path: "projects/Hiring/index.md" as NotePath, open_tasks: 0, status: "active", folder: "projects/Hiring", index: "projects/Hiring/index.md" as NotePath });
     renderApp({ core });
-    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+    const list = await screen.findByRole("tree", { name: en["nav.today"] });
     list.focus();
     await userEvent.keyboard("p");
     expect(await screen.findByRole("button", { name: "Website relaunch" })).toBeInTheDocument();
@@ -765,8 +886,8 @@ describe("R-3.6.14: a long list renders only the rows in view", () => {
 
   it("keeps the DOM small, says how long the list is, and heads the groups in view", async () => {
     renderApp({ core: longCore() });
-    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
-    const options = within(list).getAllByRole("option");
+    const list = await screen.findByRole("tree", { name: en["nav.today"] });
+    const options = within(list).getAllByRole("treeitem");
     expect(options.length).toBeLessThan(100);
     expect(options[0]).toHaveAttribute("aria-setsize", "1000");
     expect(options[0]).toHaveAttribute("aria-posinset", "1");
@@ -779,7 +900,7 @@ describe("R-3.6.14: a long list renders only the rows in view", () => {
   it("moves the keys over the whole list, keeping the selected row in the DOM and in view", async () => {
     const core = longCore();
     renderApp({ core });
-    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+    const list = await screen.findByRole("tree", { name: en["nav.today"] });
     // Showing the list scrolls nothing (a query block deep in a note leaves the page where it is).
     expect(scrolledIntoView).toEqual([]);
     list.focus();
@@ -799,7 +920,7 @@ describe("R-3.6.14: a long list renders only the rows in view", () => {
 
   it("renders the rows a scroll brings into view, with their group's heading", async () => {
     renderApp({ core: longCore() });
-    const list = await screen.findByRole("listbox", { name: en["nav.today"] });
+    const list = await screen.findByRole("tree", { name: en["nav.today"] });
     expect(within(list).queryByText("Task 500")).toBeNull();
     // jsdom has no layout: the list says it has scrolled 500 estimated rows (and 25 headings) up.
     vi.spyOn(list, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: -(500 * 58 + 25 * 36), width: 600, height: 60_000 }));

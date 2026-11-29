@@ -404,11 +404,13 @@ pub async fn the_binary_refuses_an_unusable_store(ctx: Ctx) {
     let (db, accounts, _keep) = ctx.fresh_db().await;
     db.close().await;
     let dir = tempfile::tempdir().unwrap();
-    // A port nothing listens on.
-    let dead = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", l.local_addr().unwrap())
-    };
+    // A port nothing listens on, held for the whole test: bound but never listening, so a
+    // connection is refused and no other process (a parallel test's SeaweedFS) can take it.
+    // Regression: the port was freed right away, a parallel test's store took it, the probe
+    // passed, and the binary served until the test timed out (2026-11-29, `make check`).
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let dead = format!("http://{}", held.local_addr().unwrap());
     let vaults = test_support::Seaweed::mimirbased_storage_at(&dead, "unused");
     let config = dir.path().join("mimirbased.toml");
     std::fs::write(
@@ -433,4 +435,5 @@ pub async fn the_binary_refuses_an_unusable_store(ctx: Ctx) {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    drop(held);
 }

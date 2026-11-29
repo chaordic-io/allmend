@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::api::{AddedAttachment, AttachmentInfo};
+use super::api::{AddedAttachment, AttachmentInfo, FileInfo, NoteSummary};
 use super::{ApiError, Session};
 use crate::format::ParsedNote;
 use crate::history::Actor;
@@ -29,7 +29,7 @@ pub fn embed_link(path: &VaultPath) -> String {
 
 /// Whether a file named `name` would be a note (R-3.10.10): its name ends in `.md`, in any
 /// letter case.
-fn is_note_name(name: &str) -> bool {
+pub(super) fn is_note_name(name: &str) -> bool {
     name.len() >= 3
         && name
             .get(name.len() - 3..)
@@ -50,7 +50,14 @@ fn link_names(path: &VaultPath) -> bool {
 /// even that fail, [`crate::paths::FALLBACK_NAME`] with the name's extension.
 #[must_use]
 pub fn attachment_name(folder: &VaultPath, file_name: &str) -> String {
-    let names = |p: &str| folder.join(p).is_ok_and(|p| link_names(&p));
+    file_name_in(Some(folder), file_name)
+}
+
+/// [`attachment_name`] for any folder, `None` being the vault's root: the name a file added to
+/// a folder (R-3.10.26) or renamed (R-3.10.25) gets.
+#[must_use]
+pub(crate) fn file_name_in(folder: Option<&VaultPath>, file_name: &str) -> String {
+    let names = |p: &str| super::files::in_folder(folder, p).is_ok_and(|p| link_names(&p));
     let name = portable_file_name(file_name);
     if names(&name) {
         return name;
@@ -64,6 +71,30 @@ pub fn attachment_name(folder: &VaultPath, file_name: &str) -> String {
         .filter(|(stem, _)| !stem.is_empty())
         .map_or(String::new(), |(_, e)| format!(".{e}"));
     format!("{}{ext}", crate::paths::FALLBACK_NAME)
+}
+
+/// The folder a file attached to `note` goes into (R-3.1.59): the note's own folder path inside
+/// the attachments folder `attachments` (`Work/Clients/Acme.md` into
+/// `attachments/Work/Clients`), the attachments folder itself for a note at the root, and the
+/// note's own folder for a note already inside the attachments folder.
+#[must_use]
+pub fn attachment_folder(attachments: &VaultPath, note: &VaultPath) -> VaultPath {
+    let Some(folder) = note.parent() else {
+        return attachments.clone();
+    };
+    let inside = folder.case_key() == attachments.case_key()
+        || folder
+            .case_key()
+            .strip_prefix(&attachments.case_key())
+            .is_some_and(|rest| rest.starts_with('/'));
+    if inside {
+        return folder;
+    }
+    // Both are portable paths, so joining them is one too; the attachments folder is kept should
+    // that ever fail.
+    attachments
+        .join(folder.as_str())
+        .unwrap_or_else(|_| attachments.clone())
 }
 
 impl Session {
@@ -113,15 +144,18 @@ impl Session {
             .map(LinkTarget::File)
     }
 
-    /// Adds a file to the vault's attachments folder as `actor` (R-3.10.10, R-3.1.59): under
-    /// its own name made portable, with ` 2`, ` 3`, … before the extension when that name is
-    /// taken (letter case ignored); a file in the folder with the same bytes is reused instead.
-    /// The note is not changed: the caller inserts the returned link through its own write.
+    /// Adds a file to the vault's attachments folder as `actor` (R-3.10.10, R-3.1.59), at the
+    /// note's folder path inside it ([`attachment_folder`]): under its own name made portable,
+    /// with ` 2`, ` 3`, … before the extension when that name is taken (letter case ignored); a
+    /// file under that folder with the same bytes is reused instead. The note is not changed:
+    /// the caller inserts the returned link through its own write.
     ///
     /// # Errors
     /// `invalid` when `note` is not a note path, (field `file_name`) when the file's name ends
     /// in `.md` in any letter case, since an attachment is never a note, or (field `bytes`) when
-    /// the file is larger than [`MAX_ATTACHMENT_BYTES`]; storage errors. Nothing is written then.
+    /// the file is larger than [`MAX_ATTACHMENT_BYTES`]; storage errors. Nothing is written
+    /// then. Where storage folds case and the attachments folder is another spelling of one
+    /// holding files, the file goes into that folder as it is spelt (R-3.10.16).
     pub fn add_attachment(
         &mut self,
         note: &VaultPath,
@@ -132,8 +166,8 @@ impl Session {
         if !note.is_markdown() {
             return Err(ApiError::invalid(format!("`{note}` is not a note")));
         }
-        let folder = self.vault.config().attachments.clone();
-        let name = attachment_name(&folder, file_name);
+        let derived = attachment_folder(&self.vault.config().attachments, note);
+        let name = attachment_name(&derived, file_name);
         if is_note_name(file_name) || is_note_name(&name) {
             return Err(ApiError::invalid(format!(
                 "`{file_name}` is a note: notes are added as notes, not as attachments"
@@ -147,6 +181,12 @@ impl Session {
             ))
             .with_field("bytes"));
         }
+        // The core derives this folder, so it is never refused for its spelling: where storage
+        // folds case and a known file is in another spelling of it (the note's folder renamed
+        // only in case leaves its attachments where they are, R-3.1.59), the file goes into
+        // that folder as the disk spells it, and the session tracks that path (R-3.10.16).
+        let known: Vec<&VaultPath> = self.notes.keys().chain(self.files.paths()).collect();
+        let folder = self.vault.folder_as_spelt(&derived, &known)?;
         if let Some(path) = self.same_bytes_in(&folder, bytes)? {
             return Ok(AddedAttachment {
                 link: embed_link(&path),
@@ -292,6 +332,40 @@ impl Session {
             });
         }
         Ok(out)
+    }
+
+    /// One file that is not a note (R-3.6.63): its size and the notes with a link resolving to
+    /// it, by title, as [`Session::list_attachments`] gives them for every file, from one
+    /// storage call for this file alone.
+    ///
+    /// # Errors
+    /// `notFound` for a path the vault has no such file at (a note, a hidden file, gone);
+    /// storage errors.
+    pub fn file_info(&self, path: &VaultPath) -> Result<FileInfo, ApiError> {
+        let missing = || ApiError::not_found(format!("no file `{path}`"));
+        if !self.files.contains(path) {
+            return Err(missing());
+        }
+        let size = self.vault.fs().len(path)?.ok_or_else(missing)?;
+        let linked_from = self
+            .notes
+            .values()
+            .filter(|n| {
+                n.links
+                    .iter()
+                    .any(|l| self.file_of(&n.path, l).as_ref() == Some(path))
+            })
+            .map(|n| NoteSummary {
+                vault: self.id.clone(),
+                path: n.path.clone(),
+                title: n.title.clone(),
+            })
+            .collect();
+        Ok(FileInfo {
+            path: path.clone(),
+            size,
+            linked_from,
+        })
     }
 
     /// The files linked from the bytes `span` of the note `note`, resolved, in order of

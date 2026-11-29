@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { NotePath, VaultId } from "../../core/types";
 import { createFakeCore } from "../../test/fakeCore";
-import { addFiles, linkInsertion, onAttachRequest, prepareFiles, requestAttach } from "./attach";
+import { addEach, addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf, requestAttach } from "./attach";
 import { MAX_ATTACHMENT_BYTES } from "./files";
 
 const vault = "v-personal" as VaultId;
@@ -44,6 +44,30 @@ describe("R-3.6.38: adding files", () => {
     // The failed call rejected before the fake recorded it.
     expect(core.attached.map((a) => [a.fileName, a.size])).toEqual([["b.txt", 1]]);
     expect([...(core.data.files["attachments/b.txt"] ?? [])]).toEqual([98]);
+  });
+
+  it("adds each file through the call given, a folder's addFile too, reporting the names the core gave (R-3.6.64)", async () => {
+    const core = createFakeCore();
+    const files = [{ file: new File(["a"], "a: b.txt"), name: "a: b.txt" }];
+    const { links, added, failed } = await addEach(files, (name, bytes) => core.addFile(vault, "Work", name.replace(":", "-"), bytes));
+    expect(links).toEqual(["![[Work/a- b.txt]]"]);
+    expect(added).toEqual(["a- b.txt"]);
+    expect(failed).toEqual([]);
+  });
+
+  it("tells a note's name from a hidden one, both refused with field file_name (R-3.10.26)", () => {
+    const invalid = (field?: string) => new CoreError("invalid", "refused", field);
+    expect(refusalOf(invalid("bytes"), "big.bin")).toBe("tooLarge");
+    expect(refusalOf(invalid("file_name"), "Plan.md")).toBe("isNote");
+    expect(refusalOf(invalid("file_name"), ".notes.MD")).toBe("isNote");
+    expect(refusalOf(invalid("file_name"), ".env")).toBe("failed");
+    expect(refusalOf(invalid("file_name"), " .gitignore")).toBe("failed");
+    expect(refusalOf(invalid(), "a.txt")).toBe("failed");
+    expect(refusalOf(new CoreError("conflict", "taken"), "a.txt")).toBe("failed");
+    // Whatever the name, a refusal with field `bytes` is too large and one without a field never a note.
+    fc.assert(
+      fc.property(fc.string(), (name) => refusalOf(invalid("bytes"), name) === "tooLarge" && refusalOf(invalid(), name) === "failed"),
+    );
   });
 
   it("hands the command palette's request to whoever listens, until they stop", () => {

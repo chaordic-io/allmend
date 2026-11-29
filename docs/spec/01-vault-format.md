@@ -29,7 +29,19 @@ daily_note = "daily/{yyyy}-{MM}-{dd}.md"
 week_start = "monday"
 attachments = "attachments"        # the folder added files go into
 statuses = ["In progress", "Blocked", "Waiting"]   # the in-between task statuses, in menu order (this is the default when the key is missing)
+claim_status = "In progress"       # optional: the status a claim sets (default: the first of statuses; SPEC R-3.3.79)
+claim_stale_minutes = 120          # optional: a claimed task unchanged this long is shown stale (default 120)
+overwrite_minutes = 10             # optional: how recent a change must be for an outside write over it to be flagged (default 10; 0: never; SPEC R-3.3.81)
+
+[agents.claude]                    # optional, per local agent name (agent:claude)
+claim = "unassigned"               # which tasks it may claim: "assigned" (the default) or "unassigned" (also tasks nobody is assigned to)
 ```
+
+`claim_status` must name one of `statuses` (case aside) and `claim_stale_minutes` be a whole
+number of 1 or more (SPEC R-3.3.79); `overwrite_minutes` a whole number from 0 to 1440
+(SPEC R-3.3.81; the default of 10 assumed 2026-11-29, not confirmed).
+The claim status is the first of `statuses` unless `claim_status` names another, and with `statuses = []` a claim only assigns (SPEC R-3.3.79; assumed 2026-11-29, not confirmed). In a shared vault the server reads no mode from this file: an agent
+token claims in the default `assigned` mode until tokens carry a mode (SPEC R-3.13.8).
 
 **Portable paths.** Vaults sync between Linux, macOS, Windows and mobile, so paths must
 work everywhere:
@@ -65,6 +77,21 @@ tags: [work]
 
 - The `id` lets us follow renames: if a file moves outside the app (an agent running
   `mv`), the indexer matches it by `id` and rewrites links to it.
+- **Tables** are GitHub Flavored Markdown pipe tables, nothing of our own (SPEC R-3.1.69): a
+  header row, a delimiter row (`---`, `:---` left, `---:` right, `:---:` centre) and body rows;
+  outer pipes optional; `\|` puts a pipe in a cell (in a code span too); inline markup, links and
+  tags work in cells. The app draws them as grids and never rewrites them.
+
+```markdown
+| Option | Cost | Notes            |
+|:-------|-----:|------------------|
+| A      |  3 € | see [[Offsite]]  |
+| B      | 5 \| 6 € | `a\|b` in code |
+```
+
+- **A table never holds a task:** a row is not a list item, so `| - [ ] x |` is text in a cell.
+  A task goes on a list line of its own, above or below the table (a list line right after the
+  table ends it).
 
 ## Tasks
 
@@ -105,7 +132,8 @@ is the line text with tokens removed. Tags (`#tag`) and links (`[[...]]`) stay i
 | `@every(rule)` | recurrence (see below) | `@every(monday)`, `@every(2w)`, `@every(month on 1)` |
 | `@p(high\|medium\|low)` | priority; no token means none | `@p(high)` |
 | `@est(duration)` | estimate | `@est(30m)`, `@est(2h)` |
-| `@assign(handle)` | assignee in shared vaults, repeatable | `@assign(sam)` |
+| `@assign(handle)` | assignee, a person or an agent (`agent:<name>`), repeatable | `@assign(sam)`, `@assign(agent:claude)` |
+| `@blocked-by(id)` | waits on the task with that `@id`, repeatable; while one of them is open the task counts as blocked, which is never written as a status (SPEC R-3.1.70, R-3.2.34) | `@blocked-by(t-8f2k)` |
 | `@project(key)` | explicit project membership (see Projects) | `@project(website)` |
 | `@done(date)` | when it was completed: the app, CLI and MCP write the instant in UTC; a date alone (by hand, by an agent) reads as that day | `@done(2026-11-25T16:52Z)`, `@done(2026-11-25)` |
 | `@cancelled(date)` | when it was cancelled, as `@done` | `@cancelled(2026-11-25T16:52Z)` |
@@ -149,6 +177,28 @@ Unknown `@key(value)` tokens are preserved and indexed as custom fields, so they
 
 - Indented checkbox items are subtasks. Indented plain lines and paragraphs are the
   task's description.
+- **Outcome:** a description line that starts with `Outcome:` is the task's answer, written
+  when a task others wait on is completed (the decision handoff, SPEC R-3.1.71):
+
+  ```markdown
+  - [x] Which CMS should we use? @assign(sam) @done(2026-11-29T10:40Z) @id(t-cms0)
+    We need one before the agency starts.
+    Outcome: Sanity, the agency knows it; see [[CMS comparison]]
+    - [ ] Contentful
+    - [x] Sanity
+    - [ ] Other: …
+  ```
+
+  The marker is always the English word `Outcome:`, case-sensitive, after the task's content
+  indentation and at most three more spaces; the first such line outside a code block counts,
+  and the Outcome is the rest of that line, trimmed. It is ordinary description text, so any
+  editor shows it and every parse writes it back unchanged. Mimirbase writes it as one line,
+  after the description lines above the first subtask (directly under the task line when there
+  are none), at the description's indentation, after a blank line when the line above is a
+  table row or a quote so that it never joins them, and with a blank line after it when a
+  line outside the item follows directly, so that it never takes that line in (SPEC R-3.1.71);
+  an existing Outcome line is replaced from its marker on. Links in it (`[[Note]]`) are the task's links, so the note's backlinks name the
+  task it answered.
 - **Location vs. project:** every task is a line in some note (its *location*).
   Which project it belongs to is a separate question, answered by the rules under
   [Projects](#projects).
@@ -202,8 +252,9 @@ status: active        # active | paused | done | archived (done and archived lea
   is missing; "Unmark as project" removes it (SPEC R-3.10.22).
 - **Status:** `status:` is `active` (also when missing), `paused` (counts as active), `done` or
   `archived`. A done or archived project, and every sub-project inside it, leaves the app's project
-  lists, pickers and notes tree, and its open tasks leave Today, Upcoming and saved views, until a
-  status filter brings it back; a query naming it (`project:birthday`), its page and search still
+  lists, pickers and notes tree, and its open tasks leave Today, Upcoming and saved views; the
+  Projects page's status filter and the Notes menu's "Show done and archived projects" bring it
+  back into view (SPEC R-3.6.60); a query naming it (`project:birthday`), its page and search still
   find it. Nothing moves: archiving is that one line (SPEC R-3.1.67, R-3.2.31; docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md).
   `mimirbase project status <project> done` sets it from the CLI.
 - **Sub-projects:** a folder inside a project whose `index.md` has `type: project`. A task
@@ -279,16 +330,25 @@ It stays a plain file in the vault, synced whole, and the note links to it:
 - A link names a file only when no note matches it. Files are found by path, or (for a target
   without `/`) by their full file name, extension included, never by the name without its
   extension: `[[receipt]]` is a note, `[[receipt.pdf]]` can be the file.
-- Files added through the app, the CLI or MCP go into one folder, `attachments/` (the
-  `attachments` key in `config.toml`), under their own name made portable; a taken name gets
-  ` 2`, ` 3`, … before the extension, and a file with exactly the same bytes as one already there
-  is reused. The inserted link is always the full path.
-- Deleting a note never deletes its files. Renaming a file rewrites the links to it, as renaming
-  a note does. `mimirbase lint` lists files in the folder that nothing links to, as information only.
+- A file can sit in any folder beside its notes, as their equal: the notes tree lists it, and
+  PDFs and images open in the app like a note (SPEC R-3.1.68).
+- Files attached to a note through the app, the CLI or MCP go into the attachments folder
+  (`attachments/`, the `attachments` key in `config.toml`), at the note's own folder path inside
+  it: `Work/Clients/Acme.md` attaches into `attachments/Work/Clients/`, a note at the root into
+  `attachments/`. They keep their own name made portable; a taken name gets ` 2`, ` 3`, … before
+  the extension, and a file with exactly the same bytes as one already in that folder is reused.
+  The inserted link is always the full path. A note that is moved or renamed leaves its
+  attachments where they are; its links keep finding them.
+- Files added to a folder from the notes tree ("Add file…", or dropped on a folder) go into that
+  folder under their own name made portable; a name already taken there is refused, never
+  overwritten.
+- Deleting a note never deletes its files. Renaming or moving a file rewrites the links to it, as
+  renaming a note does; deleting a file leaves the links to it, which then point nowhere. `mimirbase lint` lists files in the folder that nothing links to, as information only.
 - A task has no attachment syntax of its own: files linked from its line or the lines under it
   are its attachments.
 
-The rules are R-3.1.59 in docs/SPEC.md (docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md).
+The rules are R-3.1.59 and R-3.1.68 in docs/SPEC.md (docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md,
+docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md).
 
 ## Daily notes
 

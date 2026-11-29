@@ -65,6 +65,7 @@ impl<D> Term<D> {
             },
             Term::Text(s) => Term::Text(s.clone()),
             Term::Status(s) => Term::Status(*s),
+            Term::Blocked => Term::Blocked,
             Term::Priority { op, value } => Term::Priority {
                 op: *op,
                 value: *value,

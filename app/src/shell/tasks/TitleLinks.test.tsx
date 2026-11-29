@@ -72,7 +72,7 @@ async function openInbox(keyboard: Platform = "other", { extra = [], platform = 
   core.data.links[`${VAULT.id}|${from}|notes.txt`] = { file: "attachments/notes.txt" as NotePath };
   core.data.files["attachments/spec.pdf"] = new Uint8Array([0x25, 0x50]);
   const view = renderApp({ core, platform, keyboard });
-  const list = await screen.findByRole("listbox", { name: en["nav.inbox"] });
+  const list = await screen.findByRole("tree", { name: en["nav.inbox"] });
   await within(list).findAllByRole("link", { name: "Landing page", description: say("task.openLink", { target: "Landing page" }) });
   return { ...view, core, platform, list };
 }
@@ -86,7 +86,7 @@ const detailPanel = (): HTMLElement => {
 const editField = () => screen.queryByRole("textbox", { name: en["task.editTitle"] });
 const rowOf = (list: HTMLElement, title: string) => {
   const row = within(list)
-    .getAllByRole("option")
+    .getAllByRole("treeitem")
     .find((option) => option.querySelector(".task__title")?.textContent === title);
   if (row === undefined) throw new Error(`no row ${title}`);
   return row;

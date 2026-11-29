@@ -12,6 +12,56 @@ describe("toCoreError", () => {
     }
   });
 
+  it("keeps a refusal the app words itself, and drops one it doesn't know (R-3.10.3)", () => {
+    const refusal = { kind: "danglingLink", note: "Plan.md", link: "logo.png" };
+    const error = toCoreError({ code: "invalid", message: "detail", refusal });
+    expect(error.refusal).toEqual(refusal);
+    expect(toCoreError({ code: "invalid", message: "detail" }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: { kind: "other", note: "a" } }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: { kind: "danglingLink", note: 1, link: "x" } }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: null }).refusal).toBeUndefined();
+    const duplicate = { kind: "duplicateBlockerId", id: "t-dupe" };
+    expect(toCoreError({ code: "invalid", refusal: duplicate }).refusal).toEqual(duplicate);
+    expect(toCoreError({ code: "invalid", refusal: { kind: "duplicateBlockerId", id: 7 } }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: { kind: "duplicateBlockerId" } }).refusal).toBeUndefined();
+  });
+
+  it("R-3.10.30: keeps a claimRefused refusal with each reason's names, and drops a malformed one", () => {
+    const hold = { by: ["agent:claude"], instance: "one", since: "2026-11-29T08:00:00Z", stale: false };
+    const kept = [
+      { reason: "held", hold },
+      { reason: "done" },
+      { reason: "cancelled" },
+      { reason: "blocked" },
+      { reason: "not_assigned" },
+      { reason: "has_status", status: "Waiting" },
+      { reason: "assigned_to_others", assignees: ["sam", "mia"] },
+    ];
+    for (const reason of kept) {
+      expect(toCoreError({ code: "conflict", refusal: { kind: "claimRefused", ...reason } }).refusal).toEqual({ kind: "claimRefused", reason });
+    }
+    // A hold without `instance`, `since` or `stale` (serde's defaults) reads as none, none, fresh.
+    expect(toCoreError({ code: "conflict", refusal: { kind: "claimRefused", reason: "held", hold: { by: [] } } }).refusal).toEqual({
+      kind: "claimRefused",
+      reason: { reason: "held", hold: { by: [], instance: null, since: null, stale: false } },
+    });
+    const dropped = [
+      { reason: "held" },
+      { reason: "held", hold: { by: "agent:claude" } },
+      { reason: "held", hold: { by: [1] } },
+      { reason: "held", hold: { ...hold, stale: "yes" } },
+      { reason: "held", hold: { ...hold, since: 7 } },
+      { reason: "has_status" },
+      { reason: "has_status", status: 3 },
+      { reason: "assigned_to_others", assignees: "sam" },
+      { reason: "expired" },
+      {},
+    ];
+    for (const reason of dropped) expect(toCoreError({ code: "conflict", refusal: { kind: "claimRefused", ...reason } }).refusal, JSON.stringify(reason)).toBeUndefined();
+    // Dropped, the error is still the conflict it was.
+    expect(toCoreError({ code: "conflict", refusal: { kind: "claimRefused" } }).code).toBe("conflict");
+  });
+
   it("passes a CoreError through unchanged", () => {
     const error = new CoreError("conflict");
     expect(toCoreError(error)).toBe(error);

@@ -7,6 +7,8 @@
 //! files and recording the actor is the IO layer's job (`vault`); the indexer's own writes
 //! ([`generate_missing_instances`], [`dedup_recurrence`]) are attributed to the actor `system`.
 
+mod blockers;
+mod claim;
 mod create;
 mod links;
 mod project;
@@ -19,6 +21,11 @@ mod series;
 mod set;
 mod task;
 
+pub use blockers::{add_blocker, blocker_changes, check_blocker_id, remove_blocker};
+pub use claim::{
+    ClaimPlan, ClaimRefusal, ClaimRules, Claimant, Hold, ReleasePlan, StandingClaim, claim_task,
+    decide_claim, decide_release, hold_of, release_task, still_stands,
+};
 #[cfg(test)]
 pub(crate) use create::new_task_line;
 pub(crate) use create::require_note_path;
@@ -39,8 +46,8 @@ pub use series::{dedup_recurrence, generate_missing_instances, next_instance_lin
 pub(crate) use series::{needs_next_instance, next_instance_step};
 pub use set::{NoteSet, TaskRef};
 pub use task::{
-    FieldChange, cancel, complete, ensure_id, reopen, set_due, set_due_time, set_status,
-    set_task_status, stored_changes, stored_value, update_task,
+    FieldChange, cancel, complete, complete_subtasks, ensure_id, reopen, set_due, set_due_time,
+    set_status, set_task_status, stored_changes, stored_value, update_task,
 };
 
 use std::collections::{BTreeMap, HashSet};
@@ -159,6 +166,10 @@ pub enum OpError {
     /// The lines cannot be written as a task's description (R-3.1.61).
     #[error("`{0}` cannot be written as a task description")]
     InvalidDescription(String),
+    /// The text cannot be written as a task's Outcome (R-3.1.71): it has a line break, or the
+    /// line would not read back as the Outcome.
+    #[error(transparent)]
+    InvalidOutcome(crate::format::OutcomeError),
     /// The title cannot be written on a task line.
     #[error("`{0}` cannot be written as a task title")]
     InvalidTitle(String),
@@ -174,6 +185,17 @@ pub enum OpError {
     /// A task cannot be moved into its own subtree.
     #[error("a task cannot be moved into its own subtree")]
     IntoOwnSubtree,
+    /// A task cannot be its own blocker (R-3.10.29).
+    #[error("a task cannot block itself")]
+    OwnBlocker,
+    /// The blocker's `@id` is one more than one task has (lint's `duplicate-id`, R-3.1.30), so a
+    /// `@blocked-by` with it would not name the blocker alone (R-3.10.29, R-3.3.78).
+    #[error(
+        "`{0}` is the id of more than one task (lint's `duplicate-id`), so `@blocked-by({0})` \
+         would not point at this blocker alone; run `mimirbase lint --fix` to give each task its \
+         own id, then add the blocker again"
+    )]
+    DuplicateBlockerId(String),
     /// A file already exists at the path.
     #[error("`{0}` already exists")]
     Exists(VaultPath),

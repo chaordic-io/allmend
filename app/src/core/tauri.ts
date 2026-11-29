@@ -27,12 +27,15 @@ export const CORE_COMMANDS = {
   backlinks: "core_backlinks",
   resolveLink: "core_resolve_link",
   addAttachment: "core_add_attachment",
+  addFile: "core_add_file",
   readFile: "core_read_file",
   listAttachments: "core_list_attachments",
+  fileInfo: "core_file_info",
   suggest: "core_suggest",
   search: "core_search",
   applyOps: "core_apply_ops",
   undo: "core_undo",
+  restore: "core_restore",
   capturePreview: "core_capture_preview",
   captureDateOrder: "core_capture_date_order",
   capture: "core_capture",
@@ -64,7 +67,7 @@ export function createTauriCore(): CoreApi {
     retryVault: (folder) => call(c.retryVault, { folder }),
     forgetVault: (folder) => call(c.forgetVault, { folder }),
     // The status toggle's choice only when the list has one (R-3.6.45): the command's `status` is optional.
-    queryTasks: (scope, query, status) => call(c.queryTasks, { scope, query, ...(status === undefined ? {} : { status }) }),
+    queryTasks: (scope, query, status, assign) => call(c.queryTasks, { scope, query, ...(status === undefined ? {} : { status }), ...(assign === undefined ? {} : { assign }) }),
     getTask: (task) => call(c.getTask, { task }),
     listProjects: (scope) => call(c.listProjects, { scope }),
     listNotes: (scope, limit) => call(c.listNotes, { scope, limit: limit ?? null }),
@@ -80,13 +83,19 @@ export function createTauriCore(): CoreApi {
       call(c.addAttachment, bytes, {
         headers: { "x-vault": encodeURIComponent(vault), "x-note": encodeURIComponent(note), "x-file-name": encodeURIComponent(fileName) },
       }),
+    addFile: (vault, folder, fileName, bytes) =>
+      call(c.addFile, bytes, {
+        headers: { "x-vault": encodeURIComponent(vault), "x-folder": encodeURIComponent(folder), "x-file-name": encodeURIComponent(fileName) },
+      }),
     // The shell answers with raw bytes (tauri::ipc::Response), which arrive as an ArrayBuffer.
     readFile: async (vault, path) => new Uint8Array(await call<ArrayBuffer>(c.readFile, { vault, path })),
     listAttachments: (vault, note) => call(c.listAttachments, { vault, note: note ?? null }),
+    fileInfo: (vault, path) => call(c.fileInfo, { vault, path }),
     suggest: (scope, text, kinds) => call(c.suggest, { scope, text, kinds }),
     search: (scope, request) => call(c.search, { scope, request }),
     applyOps: (vault, ops) => call(c.applyOps, { vault, ops }),
     undo: (vault, change) => call(c.undo, { vault, change }),
+    restore: (vault, change) => call(c.restore, { vault, change }),
     // `vault`: whose projects a `#Name` matches (R-3.7.15); null for the first open vault's.
     // `dateOrder`: the command's `date_order` (R-3.7.12).
     capturePreview: (text, ignored, locale, vault, dateOrder) => call(c.capturePreview, { text, ignored, locale, vault: vault ?? null, dateOrder: dateOrder ?? null }),

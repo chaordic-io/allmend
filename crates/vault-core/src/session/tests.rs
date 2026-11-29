@@ -227,6 +227,7 @@ fn lists_follow_the_built_in_views() {
     let text = q(
         &s,
         TaskQuery::Query {
+            limit: None,
             text: "p:medium".into(),
         },
     );
@@ -234,6 +235,7 @@ fn lists_follow_the_built_in_views() {
     let bad = q(
         &s,
         TaskQuery::Query {
+            limit: None,
             text: "bogus:1".into(),
         },
     );
@@ -329,7 +331,10 @@ fn upcoming_lists_every_dated_task_overdue_first_and_by_project_lists_every_task
         .and_then(|rest| rest.split("```").next())
         .unwrap();
     let by_project = s
-        .query_tasks(&TaskQuery::Query { text: body.into() })
+        .query_tasks(&TaskQuery::Query {
+            limit: None,
+            text: body.into(),
+        })
         .unwrap();
     let mut listed = titles(&by_project);
     listed.sort_unstable();
@@ -345,7 +350,10 @@ fn upcoming_lists_every_dated_task_overdue_first_and_by_project_lists_every_task
     // A list without a `group:` line (or with `group: none`) has no groups.
     for text in ["is:open", "is:open\ngroup: none"] {
         let plain = s
-            .query_tasks(&TaskQuery::Query { text: text.into() })
+            .query_tasks(&TaskQuery::Query {
+                limit: None,
+                text: text.into(),
+            })
             .unwrap();
         assert!(
             plain.tasks.unwrap().iter().all(|r| r.group.is_none()),
@@ -411,7 +419,10 @@ fn lists_of_several_vaults_merge_into_one_order() {
         .nth(1)
         .and_then(|rest| rest.split("```").next())
         .unwrap();
-    let by_project = both(&TaskQuery::Query { text: body.into() });
+    let by_project = both(&TaskQuery::Query {
+        limit: None,
+        text: body.into(),
+    });
     let projects: Vec<Option<&str>> = by_project
         .tasks
         .as_ref()
@@ -629,6 +640,7 @@ fn ops_write_through_compare_and_swap_as_the_app() {
         .apply_ops(
             &[Op::Complete {
                 task: at("Inbox.md", 5),
+                outcome: None,
             }],
             &APP,
         )
@@ -1857,7 +1869,13 @@ fn a_stale_task_address_never_acts_on_another_task() {
     let mut stale = at("Inbox.md", 3);
     stale.id = Some(crate::ids::TaskId::parse("t-aaaa").unwrap());
     let e = s
-        .apply_ops(&[Op::Complete { task: stale }], &APP)
+        .apply_ops(
+            &[Op::Complete {
+                task: stale,
+                outcome: None,
+            }],
+            &APP,
+        )
         .unwrap_err();
     assert_eq!(e.code, "notFound");
     assert_eq!(
@@ -1876,6 +1894,7 @@ fn ops_for_another_vault_are_not_found_here() {
         .apply_ops(
             &[Op::Complete {
                 task: other.clone(),
+                outcome: None,
             }],
             &APP,
         )
@@ -1905,6 +1924,7 @@ fn r_3_2_28_completing_a_task_in_a_ten_thousand_note_vault_copies_no_notes() {
     s.apply_ops(
         &[Op::Complete {
             task: at("n/5.md", 3),
+            outcome: None,
         }],
         &APP,
     )
@@ -1987,6 +2007,66 @@ fn app_type_fields(name: &str) -> Vec<String> {
         .collect();
     fields.sort();
     fields
+}
+
+/// The `kind`s of a tagged union type in app/src/core/types.ts, sorted.
+fn app_union_kinds(name: &str) -> Vec<String> {
+    let ts = include_str!("../../../../app/src/core/types.ts");
+    let start = ts
+        .find(&format!("export type {name} ="))
+        .unwrap_or_else(|| panic!("no type {name} in types.ts"));
+    let body = &ts[start..];
+    let body = &body[..body.find(";\n").unwrap()];
+    let mut kinds: Vec<String> = body
+        .split("readonly kind: \"")
+        .skip(1)
+        .filter_map(|rest| Some(rest.split('"').next()?.to_owned()))
+        .collect();
+    kinds.sort();
+    kinds
+}
+
+#[test]
+fn r_3_10_2_field_changes_are_the_app_s() {
+    // R-3.10.2: every `ops::FieldChange` the bridge accepts is in types.ts's union, and no more.
+    // The match makes a new variant fail to compile until it is listed here.
+    use crate::ops::FieldChange;
+    let all = [
+        FieldChange::Title { title: "t".into() },
+        FieldChange::Set {
+            key: "due".into(),
+            value: None,
+        },
+        FieldChange::Add {
+            key: "remind".into(),
+            value: None,
+        },
+        FieldChange::Remove { key: "due".into() },
+        FieldChange::RemoveValue {
+            key: "blocked-by".into(),
+            value: "t-aaaa".into(),
+        },
+    ];
+    for c in &all {
+        match c {
+            FieldChange::Title { .. }
+            | FieldChange::Set { .. }
+            | FieldChange::Add { .. }
+            | FieldChange::Remove { .. }
+            | FieldChange::RemoveValue { .. } => {}
+        }
+    }
+    let mut kinds: Vec<String> = all
+        .iter()
+        .map(|c| {
+            serde_json::to_value(c).unwrap()["kind"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, app_union_kinds("FieldChange"));
 }
 
 #[test]
@@ -2177,13 +2257,18 @@ fn only_refresh_trusts_an_unchanged_stamp() {
 
 /// Writes `path` as `actor`, as a whole-note write.
 fn write_as(s: &mut Session, path: &str, actor: &Actor) {
+    write_text_as(s, path, &format!("# {path}\n"), actor);
+}
+
+/// Writes `text` to the note `path` as `actor`, whatever it held, as a whole-note write.
+fn write_text_as(s: &mut Session, path: &str, text: &str, actor: &Actor) {
     let expected = s.read_note(&vp(path)).ok().map(|d| d.hash);
     s.apply_ops(
         &[Op::WriteNote {
             vault: "v1".into(),
             path: vp(path),
             expected,
-            text: format!("# {path}\n"),
+            text: text.to_owned(),
         }],
         actor,
     )
@@ -2419,9 +2504,15 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
     );
 }
 
+mod blockers;
+mod claims;
+mod file_ops;
 mod files;
+mod handoff;
 mod line_endings;
 mod lists;
+mod overwrites;
+mod people;
 mod projects;
 mod statuses;
 mod times;

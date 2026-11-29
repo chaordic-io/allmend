@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { CoreError } from "../../core/errors";
-import type { NotePath, TaskRef } from "../../core/types";
+import type { NotePath, TaskDetail, TaskRef, TaskRow } from "../../core/types";
 import { AttachmentList, PdfViewer } from "../attachments/Attachments";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
@@ -11,27 +11,34 @@ import { ActorName, ChangeText } from "../changes/describe";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 
 import { formatInstant, GLYPHS } from "../format";
-import { useLoad } from "../useLoad";
+import { useLoad, type Load } from "../useLoad";
 import { TaskFields, TitleField } from "./TaskFields";
 import { TitleText } from "./TitleText";
+import { BlockerSections } from "./Blockers";
 import { isOpened, refOf, useTaskActions, type OpenedTask } from "./useTaskActions";
+import { canRelease, canTake, holdShown } from "./claims";
+import { HoldChip } from "./Hold";
 import { useDateFormat } from "../../i18n/I18nProvider";
 
 /**
  * 06 "Task detail panel": the editable fields (each saves as it changes, §Q9), description,
- * subtasks, backlinks, history; promote to note.
+ * subtasks, "Blocked by" and "Blocks" (R-3.6.69), backlinks, history; who holds it and since when
+ * (the row's chip, R-3.6.70), "Take this" or "Release claim", promote to note.
  */
 export function TaskDetailPanel({
   task,
   opened,
   onClose,
   onNavigate,
+  onOpenTask,
 }: {
   readonly task: TaskRef;
   /** The task the panel was opened on: if what loads at `task` is another, it says so. */
   readonly opened: OpenedTask;
   readonly onClose: () => void;
   readonly onNavigate: (hash: string) => void;
+  /** Opens another task's details in the panel: a blocker, or a task it blocks (R-3.6.69). */
+  readonly onOpenTask: (task: OpenedTask) => void;
 }) {
   const t = useT();
   const intl = useIntl();
@@ -42,12 +49,19 @@ export function TaskDetailPanel({
   const { apply, toggle } = useTaskActions();
   const titleId = useId();
   const [viewing, setViewing] = useState<NotePath | null>(null);
-  const loaded = useLoad(() => core.getTask(task), [core, task.vault, task.path, task.line, task.id, revision]);
+  // The address each answer is for: opening another task (a blocker, R-3.6.69) shows it loading,
+  // never the last task's details judged against the new one as "not found".
+  const at = `${task.vault}\n${task.path}\n${String(task.line)}\n${task.id ?? ""}`;
+  const loaded = useLoad(() => core.getTask(task).then((value) => ({ at, value })), [core, at, revision]);
   // Never show (or act on) another task that now sits at the old address.
-  const detail: typeof loaded =
-    loaded.status === "ready" && !isOpened(opened, loaded.value.task)
-      ? { status: "error", error: new CoreError("notFound") }
-      : loaded;
+  const detail: Load<TaskDetail> =
+    loaded.status !== "ready"
+      ? loaded
+      : loaded.value.at !== at
+        ? { status: "loading" }
+        : isOpened(opened, loaded.value.value.task)
+          ? { status: "ready", value: loaded.value.value }
+          : { status: "error", error: new CoreError("notFound") };
 
   return (
     <aside className="detail" aria-labelledby={titleId}>
@@ -100,6 +114,7 @@ export function TaskDetailPanel({
               </ul>
             </section>
           )}
+          <BlockerSections detail={detail.value} apply={apply} onOpenTask={onOpenTask} />
           {detail.value.attachments.length > 0 && (
             <section className="detail__section">
               <h3>{t("detail.attachments")}</h3>
@@ -151,7 +166,18 @@ export function TaskDetailPanel({
               </ul>
             )}
           </section>
+          <HeldLine row={detail.value.task} />
           <div className="dialog__actions">
+            {canTake(detail.value.task) && (
+              <button type="button" className="button" onClick={() => void apply(detail.value.task, [{ kind: "claim_task", task: refOf(detail.value.task) }])}>
+                {t("task.take")}
+              </button>
+            )}
+            {canRelease(detail.value.task) && (
+              <button type="button" className="button" onClick={() => void apply(detail.value.task, [{ kind: "release_claim", task: refOf(detail.value.task) }])}>
+                {t("task.releaseClaim")}
+              </button>
+            )}
             <a className="button" href={formatHash({ section: "notes", path: detail.value.task.path, line: detail.value.task.line, ...inVault(detail.value.task.vault) })}>
               {t("detail.openNote")}
             </a>
@@ -171,5 +197,23 @@ export function TaskDetailPanel({
         </>
       )}
     </aside>
+  );
+}
+
+/**
+ * R-3.6.70: who holds the task, as its row's chip says (the same chip, shown when the row shows
+ * one), and since when the claim was made when history knows it.
+ */
+function HeldLine({ row }: { readonly row: TaskRow }) {
+  const t = useT();
+  const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
+  const hold = row.hold;
+  if (!holdShown(hold)) return null;
+  return (
+    <p className="detail__held">
+      <HoldChip row={row} />
+      {hold.since !== null && <span className="list__detail">{t("task.heldSince", { time: formatInstant(intl, hold.since, dateFormat) })}</span>}
+    </p>
   );
 }

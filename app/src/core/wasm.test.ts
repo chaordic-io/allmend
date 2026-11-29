@@ -123,13 +123,19 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     const seen: unknown[] = [];
     const vault = fake.vaults[0];
     if (vault === undefined) throw new Error("no vault opened");
-    vault.queryTasks = (_query, status) => {
-      seen.push(status);
+    vault.queryTasks = (_query, status, assign) => {
+      seen.push([status, assign]);
       return { ok: true, tasks: [] };
     };
     await core.queryTasks(all, { kind: "builtin", view: "today" }, "all");
     await core.queryTasks(all, { kind: "builtin", view: "today" });
-    expect(seen).toEqual(["all", null]);
+    // R-3.6.68: the "Assigned to" choice goes along; none is null.
+    await core.queryTasks(all, { kind: "builtin", view: "today" }, "open", "none");
+    expect(seen).toEqual([
+      ["all", null],
+      [null, null],
+      ["open", "none"],
+    ]);
   });
 
   it("maps every read to the vault, across the scope", async () => {
@@ -159,6 +165,7 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.readFile(v, "attachments/a.png" as NotePath)).toEqual(new TextEncoder().encode("attachments/a.png"));
     expect(await core.listAttachments(v)).toEqual([{ path: "attachments/a.png", size: 3, linkedFrom: [] }]);
     expect(await core.listAttachments(v, "a.md" as NotePath)).toEqual([{ path: "attachments/a.png", size: 3, linkedFrom: ["a.md"] }]);
+    expect(await core.fileInfo(v, "Work/a.pdf" as NotePath)).toEqual({ path: "Work/a.pdf", size: 3, linkedFrom: [] });
     expect(await core.getTask({ vault: v, path: "a.md" as NotePath, line: 1, id: null })).toEqual({ task: { title: "t" } });
     expect((await core.history(all, { limit: 1 })).map((e) => e.at)).toEqual(["2026-11-25T12:00:00Z"]);
     expect(await core.capturePreview("Call", [], "en-US")).toEqual({ title: "Call" });
@@ -174,9 +181,16 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(events).toEqual([{ kind: "vaultChanged", vault: v, paths: ["b.md"] }]);
     expect(await core.applyOps(v, [])).toEqual({ files: [] });
     expect(await core.undo(v, "c")).toEqual({ files: [] });
+    // Restore (R-3.10.32) is a write: it goes through the client, with the change as given.
+    const before = events.length;
+    expect(await core.restore(v, "c-9")).toEqual({ files: [] });
+    expect(fake.vaults[0]?.calls).toContain("restore c-9");
+    expect(events.slice(before)).toEqual([{ kind: "vaultChanged", vault: v, paths: ["a.md"] }]);
     // Adding an attachment is a write: it goes through the client, with the file's bytes as given.
     expect(await core.addAttachment(v, "a.md" as NotePath, "x.png", new Uint8Array([1, 2]))).toEqual({ path: "attachments/x.png", link: "![[attachments/x.png]]", note: "a.md", size: 2 });
     expect(events.at(-1)).toEqual({ kind: "vaultChanged", vault: v, paths: ["a.md"] });
+    // Adding a file to a folder (R-3.10.26) is a write too, with the bytes as given.
+    expect(await core.addFile(v, "Work", "r.pdf", new Uint8Array([1, 2, 3]))).toEqual({ path: "Work/r.pdf", link: "![[Work/r.pdf]]", size: 3 });
     await expect(core.capture({ vault: v, text: "", ignored: [], locale: "en-US" })).rejects.toMatchObject({ code: "invalid", message: "empty" });
     await expect(core.acknowledge(v, [])).rejects.toMatchObject({ code: "unavailable" });
     expect(await core.listConflicts(all)).toEqual([]);

@@ -12,17 +12,35 @@ export class FakeFile {
   modified = 0;
   /** Writes that throw, to test abort. */
   failWrites = false;
+  /** Bumped each time the file is replaced: a snapshot taken before reads as `staleError`. */
+  generation = 0;
+  /** What a stale snapshot's read fails with: NotReadableError, or NotFoundError as in WebKit. */
+  staleError: "NotReadableError" | "NotFoundError" = "NotReadableError";
+  /** Runs between a snapshot and the read of its bytes: another program replacing the file then. */
+  beforeRead: (() => void) | null = null;
 
   constructor(name: string) {
     this.name = name;
   }
 
+  /** Replaces the file's bytes, as another program writing it does. */
+  replace(data: Uint8Array): void {
+    this.data = data.slice();
+    this.modified = ++tick;
+    this.generation += 1;
+  }
+
   getFile(): Promise<{ size: number; lastModified: number; arrayBuffer(): Promise<ArrayBuffer> }> {
     const copy = this.data.slice();
+    const taken = this.generation;
     return Promise.resolve({
       size: copy.length,
       lastModified: this.modified,
-      arrayBuffer: () => Promise.resolve(copy.buffer),
+      // As the browsers' File: a snapshot of a file replaced since fails to read.
+      arrayBuffer: () => {
+        this.beforeRead?.();
+        return this.generation === taken ? Promise.resolve(copy.buffer) : Promise.reject(new DOMException("the file changed", this.staleError));
+      },
     });
   }
 
@@ -43,6 +61,7 @@ export class FakeFile {
         if (!aborted) {
           this.data = swap;
           this.modified = ++tick;
+          this.generation += 1;
         }
         return Promise.resolve();
       },

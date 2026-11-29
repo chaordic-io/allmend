@@ -1166,3 +1166,178 @@ fn r_3_2_29_the_cli_stems_in_the_system_language() {
         "english"
     );
 }
+
+#[test]
+fn r_3_3_57_ls_names_assignees_and_the_task_tree() {
+    // R-3.3.57, R-3.2.32, R-3.2.33: `ls` names each task's assignees as the `assign:` terms that
+    // find them, a parent's closed subtasks of how many, and a subtask's parent.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Launch @assign(sam) @id(t-1a1a)\n  - [x] Venue @done(2026-11-20)\n  - [ ] Copy @assign(agent:claude)\n",
+    )
+    .unwrap();
+    let ls = ok(dir, &["ls", "in:Inbox.md"]);
+    assert!(
+        ls.contains("Launch  assign:sam  subtasks 1/2  (Inbox.md:2)"),
+        "{ls}"
+    );
+    assert!(
+        ls.contains("Copy  assign:agent:claude  in: Launch  (Inbox.md:4)"),
+        "{ls}"
+    );
+    let mine = ok(dir, &["ls", "assign:agent:claude"]);
+    assert_eq!(mine.lines().count(), 1, "{mine}");
+    assert!(mine.contains(" Copy  "), "{mine}");
+}
+
+#[test]
+fn r_3_3_78_edit_adds_and_removes_blockers_and_show_and_ls_name_them() {
+    // R-3.3.78, R-3.3.57: `edit --blocked-by` and `--unblock` change `@blocked-by` on the
+    // task's line; `show` prints what it waits on and what waits on it; `ls` marks it
+    // `is:blocked`, the term that finds it.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Ship @id(t-1a1a)\n- [ ] Decide @id(t-2b2b)\n",
+    )
+    .unwrap();
+    ok(dir, &["edit", "t-1a1a", "--blocked-by", "t-2b2b"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Inbox.md")).unwrap(),
+        "# Inbox\n- [ ] Ship @blocked-by(t-2b2b) @id(t-1a1a)\n- [ ] Decide @id(t-2b2b)\n"
+    );
+    let show = ok(dir, &["show", "t-1a1a"]);
+    assert!(
+        show.contains("  blocked by: [ ] Decide (t-2b2b)\n"),
+        "{show}"
+    );
+    let show = ok(dir, &["show", "t-2b2b"]);
+    assert!(show.contains("  blocks: [ ] Ship (t-1a1a)\n"), "{show}");
+    let ls = ok(dir, &["ls", "is:blocked"]);
+    assert_eq!(ls.lines().count(), 1, "{ls}");
+    assert!(ls.contains(" Ship  is:blocked  (Inbox.md:2)"), "{ls}");
+    ok(dir, &["edit", "t-1a1a", "--unblock", "t-2b2b"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Inbox.md")).unwrap(),
+        "# Inbox\n- [ ] Ship @id(t-1a1a)\n- [ ] Decide @id(t-2b2b)\n"
+    );
+    assert_eq!(ok(dir, &["ls", "is:blocked"]), "");
+}
+
+#[test]
+fn r_3_3_80_done_takes_an_outcome_and_show_prints_the_answer() {
+    // R-3.3.80: `done --outcome` writes the Outcome with the completion; `show` of the task
+    // waiting on it prints the blocker's Outcome, ticked options and linked notes.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Ship @blocked-by(t-2b2b) @id(t-1a1a)\n- [ ] Which day? @id(t-2b2b)\n  - [ ] Monday\n  - [x] Friday\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("Plan.md"), "# Plan\n").unwrap();
+    ok(
+        dir,
+        &["done", "t-2b2b", "--outcome", "Friday, see [[Plan]]"],
+    );
+    let text = std::fs::read_to_string(dir.join("Inbox.md")).unwrap();
+    assert!(
+        text.contains("\n  Outcome: Friday, see [[Plan]]\n  - [ ] Monday\n"),
+        "{text}"
+    );
+    let show = ok(dir, &["show", "t-1a1a"]);
+    assert!(show.contains("  blocked by: [x] Which day? (t-2b2b)\n    outcome: Friday, see [[Plan]]\n    ticked: Friday\n    note: Plan (Plan.md)\n"), "{show}");
+}
+
+#[test]
+fn r_3_3_78_show_names_a_missing_blocker_and_a_blocked_task_without_an_id() {
+    // R-3.3.78 (review finding vault-cli#1): a blocker no task has prints as `(missing) <id>`;
+    // a blocked task without an `@id` is named by its place. `edit --help` lists the blocker
+    // options the guide gives.
+    let tmp = init();
+    let dir = tmp.path();
+    let inbox = "# Inbox\n- [ ] Ship @blocked-by(t-9z9z) @id(t-1a1a)\n- [ ] Decide @id(t-2b2b)\n- [ ] Wait @blocked-by(t-2b2b)\n";
+    std::fs::write(dir.join("Inbox.md"), inbox).unwrap();
+    let show = ok(dir, &["show", "t-1a1a"]);
+    assert!(show.contains("  blocked by: (missing) t-9z9z\n"), "{show}");
+    let show = ok(dir, &["show", "t-2b2b"]);
+    assert!(show.contains("  blocks: [ ] Wait (Inbox.md:4)\n"), "{show}");
+    assert_eq!(read(dir, "Inbox.md"), inbox);
+    let help = ok(dir, &["edit", "--help"]);
+    assert!(
+        help.contains("--blocked-by <BLOCKED_BY>") && help.contains("--unblock <UNBLOCK>"),
+        "{help}"
+    );
+}
+
+#[test]
+fn r_3_3_78_edit_refuses_a_blocker_id_more_than_one_task_has() {
+    // R-3.3.78, R-3.3.53 (review question vault-core-session#1; assumed 2026-11-29, not
+    // confirmed): `t-2b2b` is on two tasks, so `--blocked-by t-2b2b` names no one blocker:
+    // exit 1 with the message naming the id and `lint --fix`, nothing written; once `lint --fix`
+    // has given the copy its own id, the same command links the first.
+    let tmp = init();
+    let dir = tmp.path();
+    let inbox = "# Inbox\n- [ ] Ship @id(t-1a1a)\n- [ ] Decide @id(t-2b2b)\n- [ ] Decide again @id(t-2b2b)\n";
+    std::fs::write(dir.join("Inbox.md"), inbox).unwrap();
+    let r = vault(dir, &["edit", "t-1a1a", "--blocked-by", "t-2b2b"]);
+    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
+    assert!(
+        r.err
+            .starts_with("error: `t-2b2b` is the id of more than one task")
+            && r.err.contains("mimirbase lint --fix"),
+        "{}",
+        r.err
+    );
+    assert_eq!(read(dir, "Inbox.md"), inbox);
+    ok(dir, &["lint", "--fix"]);
+    ok(dir, &["edit", "t-1a1a", "--blocked-by", "t-2b2b"]);
+    let after = read(dir, "Inbox.md");
+    assert!(
+        after.starts_with(
+            "# Inbox\n- [ ] Ship @blocked-by(t-2b2b) @id(t-1a1a)\n- [ ] Decide @id(t-2b2b)\n"
+        ),
+        "{after}"
+    );
+}
+
+#[test]
+fn r_3_3_78_edit_refuses_set_and_unset_of_blocked_by() {
+    // R-3.3.78 (review question vault-mcp#5; assumed 2026-11-29, not confirmed): `--set` and
+    // `--unset` cannot write `@blocked-by` past the id checks; exit 1 naming `--blocked-by` and
+    // `--unblock`, nothing written. Other `--set`/`--unset` keys still work.
+    let tmp = init();
+    let dir = tmp.path();
+    let inbox = "# Inbox\n- [ ] Ship @blocked-by(t-2b2b) @id(t-1a1a)\n- [ ] Decide @id(t-2b2b)\n";
+    std::fs::write(dir.join("Inbox.md"), inbox).unwrap();
+    for args in [
+        &["--set", "blocked-by=t-zzzz"][..],
+        &["--set", "blocked-by=t-1a1a"],
+        &["--set", " blocked-by "],
+        &["--unset", "blocked-by"],
+        &["--set", "client=acme", "--unset", "blocked-by"],
+    ] {
+        let mut all = vec!["edit", "t-1a1a"];
+        all.extend_from_slice(args);
+        let r = vault(dir, &all);
+        assert_eq!(r.code, 1, "{args:?}: {}{}", r.out, r.err);
+        assert!(
+            r.err.contains("--blocked-by <id>") && r.err.contains("--unblock <id>"),
+            "{args:?}: {}",
+            r.err
+        );
+        assert_eq!(read(dir, "Inbox.md"), inbox, "{args:?}");
+    }
+    ok(
+        dir,
+        &["edit", "t-1a1a", "--set", "client=acme", "--set", "urgent"],
+    );
+    ok(dir, &["edit", "t-1a1a", "--unset", "urgent"]);
+    assert_eq!(
+        read(dir, "Inbox.md"),
+        "# Inbox\n- [ ] Ship @blocked-by(t-2b2b) @id(t-1a1a) @client(acme)\n- [ ] Decide @id(t-2b2b)\n"
+    );
+}

@@ -12,6 +12,17 @@ afterEach(() => {
 const vault = "v-1" as VaultId;
 const all = { kind: "all" } as const;
 
+/** Records what `command` is invoked with, headers included: mockIPC hands its handler no
+ * options, so the headers are seen where invoke passes them on. */
+function recordHeaders(command: string, seen: { payload: unknown; headers: unknown }[]): void {
+  const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown, options?: { headers?: unknown }) => Promise<unknown> } }).__TAURI_INTERNALS__;
+  const mocked = internals.invoke;
+  internals.invoke = (cmd, args, options) => {
+    if (cmd === command) seen.push({ payload: args, headers: options?.headers });
+    return mocked(cmd, args, options);
+  };
+}
+
 describe("the Tauri core adapter", () => {
   it("sends each CoreApi call to its command with named arguments", async () => {
     const calls: [string, unknown][] = [];
@@ -39,12 +50,15 @@ describe("the Tauri core adapter", () => {
     await core.backlinks(vault, "Inbox.md" as NotePath);
     await core.resolveLink(vault, "Inbox.md" as NotePath, { kind: "note", syntax: "wiki", target: "Plan" });
     await core.addAttachment(vault, "Inbox.md" as NotePath, "a.png", new Uint8Array([1]));
+    await core.addFile(vault, "Work", "a.pdf", new Uint8Array([1]));
     await core.readFile(vault, "attachments/a.png" as NotePath);
     await core.listAttachments(vault);
+    await core.fileInfo(vault, "Work/a.pdf" as NotePath);
     await core.suggest(all, "Land", ["notes"]);
     await core.search(all, { text: "land", limit: 5, locale: "de-CH" });
     await core.applyOps(vault, ops);
     await core.undo(vault, "c-1");
+    await core.restore(vault, "c-1");
     await core.capturePreview("Call Bob", [{ start: 0, end: 4 }], "en-US");
     await core.captureDateOrder("en-GB");
     await core.capture({ vault, text: "Call Bob", ignored: [], locale: "en-US" });
@@ -57,10 +71,13 @@ describe("the Tauri core adapter", () => {
     const args = Object.fromEntries(calls);
     expect(args["core_open_vault"]).toEqual({ folder: "/home/me/Vault" });
     expect(args["core_retry_vault"]).toEqual({ folder: "/media/usb/Notes" });
+    // Tauri maps arguments by name to `core_restore(vault, change)` (R-3.10.32).
+    expect(args["core_restore"]).toEqual({ vault, change: "c-1" });
     // R-3.1.65: what a vault the open creates gets goes along as `statuses`.
     calls.length = 0;
     await core.openVault("/home/me/Neu", { statuses: ["In Arbeit", "Blockiert", "Wartet"] });
     expect(calls).toEqual([["core_open_vault", { folder: "/home/me/Neu", statuses: ["In Arbeit", "Blockiert", "Wartet"] }]]);
+    expect(args["core_file_info"]).toEqual({ vault, path: "Work/a.pdf" });
     expect(args["core_forget_vault"]).toEqual({ folder: "/media/usb/Notes" });
     expect(args["core_query_tasks"]).toEqual({ scope: all, query: { kind: "builtin", view: "today" } });
     expect(args["core_apply_ops"]).toEqual({ vault, ops });
@@ -86,18 +103,21 @@ describe("the Tauri core adapter", () => {
       if (cmd === CORE_COMMANDS.addAttachment) return { path: "attachments/ä b.png", link: "![[attachments/ä b.png]]" };
       return [];
     });
-    // mockIPC hands its handler no options: the headers are seen where invoke passes them on.
-    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown, options?: { headers?: unknown }) => Promise<unknown> } }).__TAURI_INTERNALS__;
-    const mocked = internals.invoke;
-    internals.invoke = (cmd, args, options) => {
-      if (cmd === CORE_COMMANDS.addAttachment) seen.push({ payload: args, headers: options?.headers });
-      return mocked(cmd, args, options);
-    };
+    recordHeaders(CORE_COMMANDS.addAttachment, seen);
     const core = createTauriCore();
     const bytes = new Uint8Array([0, 255, 10]);
     expect(await core.addAttachment(vault, "Notes/ä.md" as NotePath, "ä b.png", bytes)).toEqual({ path: "attachments/ä b.png", link: "![[attachments/ä b.png]]" });
     expect(seen).toEqual([{ payload: bytes, headers: { "x-vault": "v-1", "x-note": "Notes%2F%C3%A4.md", "x-file-name": "%C3%A4%20b.png" } }]);
     expect(await core.readFile(vault, "attachments/a.png" as NotePath)).toEqual(new Uint8Array([7, 8]));
+  });
+
+  it("sends a file added to a folder as the raw body, its folder and name as encoded headers (R-3.10.27)", async () => {
+    const seen: { payload: unknown; headers: unknown }[] = [];
+    mockIPC((cmd) => (cmd === CORE_COMMANDS.addFile ? { path: "Work/ä b.pdf", link: "![[Work/ä b.pdf]]" } : []));
+    recordHeaders(CORE_COMMANDS.addFile, seen);
+    const bytes = new Uint8Array([1, 0, 254]);
+    expect(await createTauriCore().addFile(vault, "Work/Clients", "ä b.pdf", bytes)).toEqual({ path: "Work/ä b.pdf", link: "![[Work/ä b.pdf]]" });
+    expect(seen).toEqual([{ payload: bytes, headers: { "x-vault": "v-1", "x-folder": "Work%2FClients", "x-file-name": "%C3%A4%20b.pdf" } }]);
   });
 
   it("sends a list's status choice and the capture preview's vault only as given (R-3.6.45, R-3.7.15)", async () => {
@@ -108,9 +128,12 @@ describe("the Tauri core adapter", () => {
     });
     const core = createTauriCore();
     await core.queryTasks(all, { kind: "builtin", view: "today" }, "done");
+    // R-3.6.68: the "Assigned to" choice goes along as `assign`.
+    await core.queryTasks(all, { kind: "builtin", view: "inbox" }, "open", { handle: "agent:claude" });
     await core.capturePreview("Buy #Website", [], "en-US", vault);
     expect(calls).toEqual([
       [CORE_COMMANDS.queryTasks, { scope: all, query: { kind: "builtin", view: "today" }, status: "done" }],
+      [CORE_COMMANDS.queryTasks, { scope: all, query: { kind: "builtin", view: "inbox" }, status: "open", assign: { handle: "agent:claude" } }],
       // The date format's order joins the preview (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
       [CORE_COMMANDS.capturePreview, { text: "Buy #Website", ignored: [], locale: "en-US", vault, dateOrder: null }],
     ]);

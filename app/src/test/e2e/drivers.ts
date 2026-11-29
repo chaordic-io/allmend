@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ElementHandle, Page } from "@playwright/test";
 import type { AppDriver, Target } from "./app";
 import { LOCATE_SOURCE, locateArgs, targetArgs, TEXT_SOURCE } from "./locate";
-import { WebDriverSession, type ElementRef } from "./webdriver";
+import { isStale, WebDriverSession, type ElementRef } from "./webdriver";
 
 const DEFAULT_TIMEOUT = 10_000;
 
@@ -101,35 +101,63 @@ export async function startTauriDriver(binary: string, port: number, env: NodeJS
 
 export async function desktopApp(driver: DriverProcess, application: string, args: readonly string[]): Promise<AppDriver> {
   const session = await WebDriverSession.create(driver.url, { browserName: "wry", "tauri:options": { application, args } });
-  const find = (target: Target) => session.execute<ElementRef | null>(`return (${LOCATE_SOURCE}).apply(null, arguments);`, targetArgs(target));
-  const waitFor = (target: Target, timeoutMs = DEFAULT_TIMEOUT) => poll(() => find(target), timeoutMs, describe(target));
+  // A stale element reference is "look again", never a failure, as Playwright's locators do: the
+  // element the script found was re-rendered before the driver made its handle, or before a
+  // click, a key or a read reached it. The driver checks for that before it acts, so nothing
+  // happened and trying again with the element there now is safe.
+  const locate = (target: Target) =>
+    session.execute<ElementRef | null>(`return (${LOCATE_SOURCE}).apply(null, arguments);`, targetArgs(target));
+  /** The element, or null when it isn't there or went stale on the way: either way, look again. */
+  const find = async (target: Target): Promise<ElementRef | null> => {
+    try {
+      return await locate(target);
+    } catch (error) {
+      if (isStale(error)) return null;
+      throw error;
+    }
+  };
+  /** Finds `target` and runs `action` on it, finding it again while the element goes stale. */
+  const withElement = async <T>(target: Target, action: (element: ElementRef) => Promise<T>, timeoutMs = DEFAULT_TIMEOUT): Promise<T> => {
+    const done = await poll(
+      async () => {
+        const element = await find(target);
+        if (element === null) return null;
+        try {
+          return { value: await action(element) };
+        } catch (error) {
+          if (isStale(error)) return null;
+          throw error;
+        }
+      },
+      timeoutMs,
+      describe(target),
+    );
+    return done.value;
+  };
   const app: AppDriver = {
     kind: "desktop",
     click: async (target) => {
-      await session.click(await waitFor(target));
+      await withElement(target, (element) => session.click(element));
     },
     clickAt: (x, y) => session.clickAt(x, y),
-    hover: async (target) => {
-      await session.moveTo(await waitFor(target));
-    },
+    hover: (target) => withElement(target, (element) => session.moveTo(element)),
     type: async (target, text) => {
-      await session.sendKeys(await waitFor(target), text);
+      await withElement(target, (element) => session.sendKeys(element, text));
     },
     select: async (target, option) => {
       // WebDriver picks an option by clicking the `<option>` element itself.
-      const element = await waitFor(target);
-      const choice = await session.execute<ElementRef | null>(
-        "for (var o of arguments[0].options) if (o.text.trim() === arguments[1]) return o; return null;",
-        [element, option],
-      );
-      if (choice === null) throw new Error(`no option ${option} in ${describe(target)}`);
-      await session.click(choice);
+      await withElement(target, async (element) => {
+        const choice = await session.execute<ElementRef | null>(
+          "for (var o of arguments[0].options) if (o.text.trim() === arguments[1]) return o; return null;",
+          [element, option],
+        );
+        if (choice === null) throw new Error(`no option ${option} in ${describe(target)}`);
+        await session.click(choice);
+      });
     },
     press: (chord) => session.press(chord),
-    waitFor: async (target, timeoutMs) => {
-      const element = await waitFor(target, timeoutMs);
-      return session.execute<string>("return (arguments[0].innerText || arguments[0].value || '').trim();", [element]);
-    },
+    waitFor: (target, timeoutMs) =>
+      withElement(target, (element) => session.execute<string>("return (arguments[0].innerText || arguments[0].value || '').trim();", [element]), timeoutMs),
     waitForText: async (text, timeoutMs = DEFAULT_TIMEOUT) => {
       const [source, isRegex, flags] = locateArgs(text);
       await poll(
@@ -141,7 +169,20 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
         `text ${String(text)}`,
       );
     },
-    exists: async (target) => (await find(target)) !== null,
+    // A stale element says neither "there" nor "gone": it looks again until it gets an answer.
+    exists: (target) =>
+      poll(
+        async () => {
+          try {
+            return { found: (await locate(target)) !== null };
+          } catch (error) {
+            if (isStale(error)) return null;
+            throw error;
+          }
+        },
+        DEFAULT_TIMEOUT,
+        describe(target),
+      ).then(({ found }) => found),
     reload: () => session.refresh(),
     hash: () => session.execute<string>("return location.hash;"),
     evaluate: (script) => session.execute(script),
@@ -166,15 +207,16 @@ export function webApp(page: Page): AppDriver {
     }
   };
   const waitFor = (target: Target, timeoutMs = DEFAULT_TIMEOUT) => poll(() => find(target), timeoutMs, describe(target));
-  // Clicks the element, finding it again when the one found was replaced before the click landed
-  // (a reload or a re-render between finding and clicking): the click goes to what is there now.
-  const clickTarget = (target: Target) =>
+  // Acts on the element, finding it again when the one found was replaced before the action
+  // landed (a reload or a re-render between finding and acting): it goes to what is there now.
+  // A detached handle still reads (its text), so only actions that need it on the page retry.
+  const withElement = (target: Target, action: (element: ElementHandle) => Promise<void>) =>
     poll(
       async () => {
         const element = await find(target);
         if (element === null) return null;
         try {
-          await element.click({ timeout: 2_000 });
+          await action(element);
           return true;
         } catch (error) {
           if (error instanceof Error && /not attached to the DOM|Execution context was destroyed/i.test(error.message)) return null;
@@ -184,6 +226,7 @@ export function webApp(page: Page): AppDriver {
       DEFAULT_TIMEOUT,
       describe(target),
     );
+  const clickTarget = (target: Target) => withElement(target, (element) => element.click({ timeout: 2_000 }));
   return {
     kind: "web",
     click: async (target) => {
@@ -191,7 +234,7 @@ export function webApp(page: Page): AppDriver {
     },
     clickAt: (x, y) => page.mouse.click(x, y),
     hover: async (target) => {
-      await (await waitFor(target)).hover();
+      await withElement(target, (element) => element.hover({ timeout: 2_000 }));
     },
     type: async (target, text) => {
       // As WebDriver's Element Send Keys does: a field that already has the focus keeps its caret
@@ -208,7 +251,9 @@ export function webApp(page: Page): AppDriver {
       await page.keyboard.type(text);
     },
     select: async (target, option) => {
-      await (await waitFor(target)).selectOption({ label: option });
+      await withElement(target, async (element) => {
+        await element.selectOption({ label: option }, { timeout: 2_000 });
+      });
     },
     press: (chord) => page.keyboard.press(chord),
     waitFor: async (target, timeoutMs) => {

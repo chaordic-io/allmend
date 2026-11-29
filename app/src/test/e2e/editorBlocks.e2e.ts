@@ -79,3 +79,26 @@ test("R-3.6.53: the Code block button puts a whole block in; picking Mermaid mak
   await expect.poll(() => vault.read("Landing page.md"), { timeout: 10_000 }).toContain("\n```mermaid\ngraph TD\nA --> B\n```");
   await app.waitFor({ role: "img", name: "Diagram" }, 30_000);
 });
+
+test("R-3.6.65, R-3.6.66: Insert table writes the skeleton; off the cursor it draws a grid, on it the source", async ({ launch }) => {
+  const { app, vault } = await launch();
+  await openNoteAtEnd(app, "Landing page");
+  await app.press("Enter");
+  await app.press("Enter");
+  await app.click({ role: "button", name: "Insert table" });
+  // The cursor is in the first header cell.
+  await app.type(editor, "Name");
+  await expect.poll(() => vault.read("Landing page.md"), { timeout: 10_000 }).toMatch(/\n\| Name \| {2}\|\n\| --- \| --- \|\n\| {2}\| {2}\|\n?$/);
+  await app.press(`${MOD}+Home`);
+  await expect.poll(() => app.evaluate<string[]>(textsOf(".cm-table thead th")), { timeout: 10_000 }).toEqual(["Name", ""]);
+  await expect.poll(() => app.evaluate<string[]>(textsOf(".cm-table tbody td")), { timeout: 10_000 }).toEqual(["", ""]);
+  // A press in a cell shows the table's source, the cursor in that cell's text.
+  await app.evaluate<null>(`
+    const root = document.querySelector(".note__editor").shadowRoot;
+    root.querySelector(".cm-table thead th").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    return null;
+  `);
+  await expect.poll(() => app.evaluate<string[]>(textsOf(".cm-table")), { timeout: 10_000 }).toEqual([]);
+  await app.type(editor, "s");
+  await expect.poll(() => vault.read("Landing page.md"), { timeout: 10_000 }).toContain("\n| Names |  |\n| --- | --- |\n");
+});

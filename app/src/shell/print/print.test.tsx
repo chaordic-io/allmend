@@ -8,12 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CoreError } from "../../core/errors";
-import type { VaultId, VaultSummary } from "../../core/types";
+import type { NotePath, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { task, type FakeCore } from "../../test/fakeCore";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { coreParse } from "../../test/coreParse";
+import { cssRule } from "../../test/css";
 import { present, ready, renderApp } from "../../test/render";
 import { settle as settleApp } from "../../test/settle";
 import { buildSpecs } from "../editor/specs";
@@ -149,6 +150,20 @@ describe("R-3.6.52: a note's print layout, from the core's parse", () => {
     expect(items[0]).toEqual({ kind: "block", block: { kind: "code", code: "let a;", language: "js" } });
   });
 
+  it("prints a table as a grid block in place of its lines, its cells as the live view shows them (R-3.6.65)", () => {
+    const items = layout("| A | **B** |\n|:-:|--:|\n| [[Landing page]] | c \\| d |\nafter\n");
+    expect(items.map(lineText)).toEqual(["[table]"]);
+    const block = items[0]?.kind === "block" ? items[0].block : null;
+    expect(block?.kind === "table" ? block.alignments : null).toEqual(["center", "right"]);
+    const cells = block?.kind === "table" ? block.rows.map((row) => row.map((parts) => lineText({ kind: "line", classes: [], parts }))) : [];
+    // The lazy line `after` is a row (GFM); a cell's `\|` prints as `|`.
+    expect(cells).toEqual([
+      ["A", "B"],
+      ["[[Landing page]]", "c | d"],
+      ["after", ""],
+    ]);
+  });
+
   it("prints an embed in place of its link", () => {
     expect(layout("![[photo.png]]\n").map(lineText)).toEqual(["<embed photo.png>"]);
   });
@@ -270,6 +285,25 @@ describe("R-3.6.52: printing a note", () => {
     expect(within(view).queryAllByRole("button")).toEqual([]);
   });
 
+  it("prints a table as a real table whose header row repeats on each page, its rows whole and its cells wrapping (R-3.6.65)", async () => {
+    await openNote();
+    append("\n| Name | Cost |\n|---|--:|\n| **Café** | 3 |\n");
+    await printNote();
+    const table = present(printView().querySelector("table.print-table"));
+    expect([...table.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(["Name", "Cost"]);
+    expect([...table.querySelectorAll("thead th")].map((th) => th.getAttribute("scope"))).toEqual(["col", "col"]);
+    expect([...table.querySelectorAll("tbody td")].map((td) => td.textContent)).toEqual(["Café", "3"]);
+    expect(table.querySelector("tbody td .cm-strong")?.textContent).toBe("Café");
+    expect(table.querySelectorAll("tbody td")[1]).toHaveStyle({ textAlign: "right" });
+    // jsdom lays nothing out: the rules that carry the print claims are pinned instead.
+    expect(cssRule(".print-table thead")).toContain("display: table-header-group;");
+    expect(cssRule(".print-table tr")).toContain("break-inside: avoid;");
+    const cells = cssRule(".print-table th,\n.print-table td");
+    expect(cells).toContain("overflow-wrap: anywhere;");
+    // Cells shrink to the page: no screen minimum width under a wide table (print can't scroll).
+    expect(cells).toContain("min-width: 0;");
+  });
+
   it("prints a remote image never loaded as its link, without the Load button", async () => {
     await openNote();
     append("\n![chart](https://example.com/chart.png)\n");
@@ -357,6 +391,37 @@ describe("R-3.6.52: printing a task list", () => {
     expect(present(cancelled)).toHaveClass("print-task--done");
     expect(present(cancelled?.querySelector(".print-task__meta")).textContent).toMatch(new RegExp(`^${en["status.cancelled"]} · `));
     expect(present(waiting?.querySelector(".print-task__meta")).textContent).toMatch(/^Waiting · /);
+  });
+
+  it("R-3.6.67: prints a list nested, every parent unfolded, with its progress and a subtask's parent", async () => {
+    window.location.hash = "#/inbox";
+    const core = createDemoCore({ conflicts: false, subtasks: true });
+    const away = { line: 1, id: null, title: "Plan the trip", status: "open" as const };
+    core.data.tasks["inbox"] = [...(core.data.tasks["inbox"] ?? []), task("Pack the tent", { path: "Trip.md" as NotePath, line: 2, depth: 1, parent: away })];
+    renderApp({ core });
+    await ready();
+    const list = await screen.findByRole("tree", { name: en["nav.inbox"] });
+    // Folded on screen; printed unfolded.
+    await userEvent.click(within(list).getByRole("button", { name: en["task.collapse"].replace("{title}", "Plan the team offsite") }));
+    expect(within(list).queryByText("Draft the agenda")).toBeNull();
+    await printFromMenu();
+    const items = [...printView().querySelectorAll<HTMLElement>(".print-tasks > li")];
+    const at = (title: string) => items.findIndex((li) => li.querySelector(".print-task__title")?.textContent === title);
+    const parent = at("Plan the team offsite");
+    // The subtasks follow their parent in tree order, no heading between them, indented by level.
+    const subtree = items.slice(parent, parent + 4);
+    expect(subtree.map((li) => li.querySelector(".print-task__title")?.textContent)).toEqual(["Plan the team offsite", "Draft the agenda", "Collect topics from the team", "Send the invites"]);
+    expect(subtree.map((li) => [li.classList.contains("print-task--sub"), li.style.getPropertyValue("--task-level")])).toEqual([
+      [false, ""],
+      [true, "1"],
+      [true, "2"],
+      [true, "1"],
+    ]);
+    expect(present(subtree[0]?.querySelector(".print-task__meta")).textContent).toContain("1 of 3 subtasks done");
+    // A subtask whose parent is not in the list names it, and is not indented.
+    const tent = present(items[at("Pack the tent")]);
+    expect(tent).not.toHaveClass("print-task--sub");
+    expect(present(tent.querySelector(".print-task__meta")).textContent).toContain(en["task.inParent"].replace("{title}", "Plan the trip"));
   });
 
   const TEAM: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] };

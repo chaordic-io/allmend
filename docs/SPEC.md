@@ -181,8 +181,8 @@ The rules below are the binding form of the parts built in `vault-core` (`paths`
   between tokens are trimmed and joined with one space (`Draft  copy @due(x) for #writing @p(high)` →
   `Draft  copy for #writing`). Tags and links stay in the title.
 - **R-3.1.16** Known keys, in canonical order: `status`, `start`, `due`, `remind`, `every`, `p`,
-  `est`, `assign`, `project`, `done`, `cancelled`, `prev`, `id` (01's token table; `status` first,
-  next to the checkbox it qualifies (product owner, 2026-11-28)). Every other key is
+  `est`, `assign`, `blocked-by`, `project`, `done`, `cancelled`, `prev`, `id` (01's token table; `status` first,
+  next to the checkbox it qualifies (product owner, 2026-11-28); `blocked-by` beside `assign`, R-3.1.70). Every other key is
   unknown; unknown tokens are kept, with their values, in their order, through every edit.
 - **R-3.1.17** Date values (`start`, `due`, `remind`, `done`, `cancelled`) are exactly `YYYY-MM-DD`,
   `YYYY-MM-DDTHH:MM` (floating), `YYYY-MM-DDTHH:MMZ` (in UTC) or `YYYY-MM-DDTHH:MM±HH:MM` (fixed
@@ -194,9 +194,9 @@ The rules below are the binding form of the parts built in `vault-core` (`paths`
 - **R-3.1.18** `p` is `high`, `medium` or `low`, in lower case (`@p(High)` and the numbers
   `@p(1)`–`@p(4)` of earlier drafts are invalid: nothing was released, so nothing is migrated;
   docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md); `est` is `Nh`, `Nm` or `NhMm` in whole numbers
-  (`30m`, `2h`, `1h30m`; `1d` and `1.5h` are invalid); `prev` and
-  `id` are task ids (R-3.1.28); `every`, `assign`, `project` and `status` must be non-empty. For a key that appears
-  more than once, the first occurrence is its value; `remind` and `assign` are repeatable and read
+  (`30m`, `2h`, `1h30m`; `1d` and `1.5h` are invalid); `prev`,
+  `id` and `blocked-by` are task ids (R-3.1.28); `every`, `assign`, `project` and `status` must be non-empty. For a key that appears
+  more than once, the first occurrence is its value; `remind`, `assign` and `blocked-by` are repeatable and read
   all occurrences in order.
 - **R-3.1.19** A task's parent is the nearest enclosing list item that is a task, through any
   non-task list items in between; its subtasks are the tasks whose parent it is, in order. Its
@@ -265,7 +265,7 @@ The rules below are the binding form of the parts built in `vault-core` (`paths`
 - **R-3.1.30** An id written more than once (a task's first `@id`, or a note's frontmatter `id`) keeps
   it on the first occurrence in path order (byte order of the NFC path), then document order with the
   note's own id first. Every later occurrence gets a new id that is not used anywhere in the vault, as
-  an id, a `@prev` value or a `[[@...]]` target; only its `@id(...)` token or `id:` line changes.
+  an id, a `@prev` or `@blocked-by` value or a `[[@...]]` target; only its `@id(...)` token or `id:` line changes.
   Repair is idempotent: planning again after applying it changes nothing.
 
 **Frontmatter writes**
@@ -342,8 +342,8 @@ them)
   deletion of whole lines. Lines the operation adds end in the note's dominant line ending, a new
   note's in LF (R-3.1.4).
 - **R-3.1.42** An operation that touches a task adds `@id` (R-3.1.29) when the task has none, as
-  01 requires ("added lazily"). A new id is unused anywhere in the vault: as an id, a `@prev` value
-  or a `[[@...]]` target. An existing `@id` with an invalid value is never overwritten: "ensure id"
+  01 requires ("added lazily"). A new id is unused anywhere in the vault: as an id, a `@prev` or
+  `@blocked-by` value (R-3.1.70) or a `[[@...]]` target. An existing `@id` with an invalid value is never overwritten: "ensure id"
   fails, every other operation goes ahead and reports it.
 - **R-3.1.43** A created task is `- [ ] title` with its tokens at canonical positions and a new
   `@id`. Targets: the inbox note (end of the note; created if missing); a note (end, or end of the
@@ -430,7 +430,8 @@ them)
   `invalid-project-key`, `path-not-nfc`, `conflict-callout`, `single-note-project` (a note with
   `type: project` that is no project under R-3.1.36), `unknown-status` (an open task's `@status`
   naming no status of the vault, R-3.1.65), `invalid-project-status` (a project's `status:` other
-  than R-3.1.67's). Info: `non-canonical-task`, `unused-attachment`, `status-on-closed-task` (a done
+  than R-3.1.67's), `unknown-blocker` (a `@blocked-by` id no task of the vault has, R-3.1.70),
+  `blocker-cycle` (a task whose blockers lead back to it, R-3.1.70). Info: `non-canonical-task`, `unused-attachment`, `status-on-closed-task` (a done
   or cancelled task that still has `@status`, R-3.1.65),
   `floating-time` (a `@start`,
   `@due` or `@remind` time without a zone, R-3.1.62), `agents-md-unmanaged` (the root `AGENTS.md`
@@ -446,7 +447,8 @@ them)
   or collide by case; lines starting with `> [!conflict]` (any case); task lines not in canonical
   form; `@start`, `@due` and `@remind` times without a zone (R-3.1.62); `@status` names the vault
   does not define on open tasks, and any `@status` on closed ones (R-3.1.65); project `status:`
-  values R-3.1.67 does not know. Links to files are checked by R-3.1.59's resolution against the list of files; without a
+  values R-3.1.67 does not know; `@blocked-by` ids no task of the vault has, and every task in a
+  cycle of blockers (R-3.1.70). Links to files are checked by R-3.1.59's resolution against the list of files; without a
   list, links to attachments (a target with an extension other than `.md`) are not checked.
 - **R-3.1.56** `lint --fix` repairs duplicate ids (R-3.1.30), generates missing next instances
   (R-3.1.51), and rewrites every task line in canonical form (R-3.1.26), each task line at most
@@ -481,16 +483,19 @@ them)
   exactly as they did before strikethrough was recognised (the tildes are kept). In the JSON,
   `inline_styles` is left out when empty
   (docs/decisions/2026-11-27-a-formatting-toolbar-styling-on-every-edit-and-lists-that-co.md).
-- **R-3.1.64** The parse exposes the body's block quotes and thematic breaks, for editors, as
-  `blocks`, in order of their start: each with its kind (`quote`, `rule`), first and last line and
-  its line-aligned span. A quote's span takes in its lazy continuation lines, and a quote inside a
+- **R-3.1.64** The parse exposes the body's block quotes, thematic breaks and tables (R-3.1.69), for
+  editors, as `blocks`, in order of their start: each with its kind (`quote`, `rule`, `table`), first
+  and last line and its line-aligned span. A quote's span takes in its lazy continuation lines, and a quote inside a
   quote is a block of its own; a setext underline is a heading's, never a rule; nothing in a code
   block is a block. In the JSON, `blocks` is left out when empty (docs/decisions/2026-11-27-the-live-view-renders-quotes-rules-and-code-blocks.md).
 - **R-3.1.59** Attachments are files in the vault that are not notes and not under `.mimirbase/`. A
   link resolves to one when no note matches it, through the one resolver (R-3.1.49): a wiki target
   by path, then, without `/`, by file name with its extension (never by stem or title); a markdown
   destination by path relative to its note; NFC-folded, ignoring case. An added file goes into the
-  folder `attachments` in `config.toml` names (default `attachments`; R-3.3.4) under its own name
+  folder `attachments` in `config.toml` names (default `attachments`; R-3.3.4), at the attaching
+  note's own folder path inside it: `Work/Clients/Acme.md` attaches into `attachments/Work/Clients/`,
+  a note at the root into `attachments/`, and a note inside the attachments folder into its own
+  folder (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md); the path is portable, as the note's own folder path is. It goes in under its own name
   made portable: only the part after the last `/` or `\`, NFC, the characters R-3.1.1 forbids,
   control characters and `/ # [ ] ^` and the backtick turned into `-`, white space at both ends
   and dots at the end dropped, a Windows device name given a `_`, cut to leave room for a number, and
@@ -498,9 +503,10 @@ them)
   the parser would not read as a link to exactly that path (emphasis markers such as `_a_`) has
   every ASCII punctuation character but `-` and `.` turned into `-` as well (and, should even
   that fail, is `attachment` with its extension). When the name is taken
-  (letter case ignored) ` 2`, ` 3`, … go before the extension. A file under the folder with exactly
-  the same bytes is reused instead. The link for an added file is the embed of its full path,
-  `![[attachments/receipt.pdf]]`. Deleting a note never deletes a file. Renaming a file rewrites
+  (letter case ignored) ` 2`, ` 3`, … go before the extension. A file under the folder it goes
+  into (the note's folder path inside the attachments folder) with exactly the same bytes is reused instead
+  (only under that folder; product owner, 2026-11-28). The link for an added file is the embed of its full path,
+  `![[attachments/Work/Clients/receipt.pdf]]`. A moved or renamed note leaves its attachments where they are; its links keep resolving, as links by path are rewritten and links by file name still find the file (product owner, 2026-11-28). Deleting a note never deletes a file. Renaming a file rewrites
   every link that resolves to it (`ops::rename_file_links`): a wiki link by path gets the new path,
   one by file name the new name, or the new path when that name would resolve elsewhere; `!`, the
   heading part and link texts stay; a markdown link gets the new relative path, percent-encoded
@@ -543,7 +549,7 @@ them)
   client's language: the app passes its catalogue's default names (de-DE `["In Arbeit", "Blockiert",
   "Wartet"]`, per-locale data, R-3.1.65's names), and the CLI, which has no catalogues, the English
   ones (product owner, 2026-11-28; docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md; the CLI's English
-  *(assumed 2026-11-28, not confirmed)*). A folder named on the desktop app's command line that
+  (product owner, 2026-11-28)). A folder named on the desktop app's command line that
   becomes a vault before the UI has loaded its language gets the English ones too (product owner,
   2026-11-28, "Confirmed later" in that decision). The names are file data from then on and are never
   translated on screen. Each name is trimmed, non-empty, a valid token value (no line break, backtick,
@@ -574,6 +580,68 @@ them)
   own change (a recurring task gets its next instance, which stays open with the project closed). A
   folder that is no project is `invalid`; a project already in that status writes nothing
   (docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md).
+- **R-3.1.68** Files beside notes (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md): a file that is not a
+  note may sit in any folder of the vault next to its notes, as an equal of them: it is an attachment
+  like any other (R-3.1.59), links resolve to it, and the notes tree lists it (R-3.10.14). Renaming
+  or moving one rewrites every link that resolves to it as R-3.1.59 says (`ops::rename_file_links`);
+  deleting one leaves the links to it as written, so they resolve to nothing, as a deleted note's do (R-3.10.17)
+  (product owner, 2026-11-28). A file whose name, or a folder above it, starts with `.` is hidden, as hidden folders are: never listed, never written by the file ops (R-3.10.25)
+  (product owner, 2026-11-28). A file never becomes a note: no file op gives it a name ending in `.md` (R-3.10.10).
+- **R-3.1.69** Tables (docs/proposals/tables.md; docs/decisions/2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables.md): a
+  GitHub Flavored Markdown pipe table (GFM spec 0.29-gfm section 4.10) is a `table` block (R-3.1.64)
+  whose `table` holds its column `alignments` (`none`, `left`, `center`, `right`, from the
+  delimiter row's colons), its `rows` (the header row first, then the body rows; the delimiter row is
+  none), each with its 1-based `line`, its `span` (the row's line without its terminator) and one
+  cell per column (`cells`: each cell's text span, white space at both ends left out, a blank
+  cell's empty span one space in), and `escapes` (the backslashes a cell's `\|` or `\\|` drops, its pipe
+  being text; left out of the JSON when empty). What is a table is pulldown-cmark's GFM reading
+  (`ENABLE_TABLES`): a header row and a delimiter row with as many cells (each `-`s with optional
+  colons, at least one pipe); body rows run to a blank line or the start of another block, a line
+  without pipes being a row too; a row with fewer cells gets empty ones (at the end of its line),
+  extra cells are not read (nor are links and tags in them); a pipe splits cells inside a code span
+  or a wiki link too, unless escaped; inline markup, links and tags in cells read as anywhere else.
+  A table interrupts a paragraph only when its header row starts with `|`, where GitHub's
+  cmark-gfm also takes a paragraph's last line without one as the header row (pulldown-cmark's
+  reading, kept: one implementation of the format). Leading and
+  trailing pipes are optional; CRLF and a last row without a line break are read as any other line.
+  A table holds no task: a row is never a list item (a line that starts a list ends the table and is
+  one, a task or not, as after any other block). A table on a list item's marker line (`- [ ] a | b`
+  above a delimiter row) is no block: the line stays the item it was, a task or not (assumed 2026-11-29, not confirmed).
+  `[[Note\|text]]` in a cell is not read as a wiki link, as `\|` is read nowhere else either (assumed 2026-11-29, not confirmed).
+  The core never rewrites a table: a table is written only as text, as typed (R-3.1.25).
+- **R-3.1.70** Blockers (docs/proposals/agent-collaboration.md "Summary" 4, step 2): `@blocked-by(<task id>)`
+  says the task waits on the task with that `@id`. A task may have several; they are a set
+  (R-3.4.7), their order and repeats carrying no meaning. It is a token of its own, not part of
+  `@status`: a task's `@status` (R-3.1.65) stays as written whatever its blockers do, and nothing
+  writes `@status` or `@blocked-by` because a blocker was completed or reopened. A value resolves as
+  a `[[@id]]` link does (R-3.2.22): to the first task in path order with that `@id`, in the same
+  vault (ids are per vault, so another vault's task never resolves). A blocker is *open* when it
+  resolves to an open task and *closed* when it resolves to a done or cancelled one (closed meaning
+  done or cancelled, as in R-3.2.32 and R-3.1.67).
+  A cancelled blocker blocks no more than a done one does (assumed 2026-11-29, not confirmed).
+  A blocker that does not resolve (an invalid id, a task deleted, another vault's) is *missing*
+  (an invalid value is also lint's `invalid-token-value`).
+  A missing blocker blocks nothing, lint warns `unknown-blocker` and the app shows it as missing (assumed 2026-11-29, not confirmed).
+  Nothing walks a chain of blockers, so a cycle (A blocked by B and B by A, or a task by itself) can never loop.
+  In a cycle each open task with an open blocker is blocked, lint warns `blocker-cycle` on each, and the ops still write one (assumed 2026-11-29, not confirmed).
+- **R-3.1.71** A task's Outcome (docs/proposals/agent-collaboration.md "Summary" 5, step 4; 01 "Structure"):
+  the answer written when a task others wait on is completed. It is a description line
+  (R-3.1.20) whose text, after the task's content indentation and at most three more spaces,
+  starts with `Outcome:`, case-sensitive and always this English word, as token keys are; the
+  first such line of the task outside a code block (R-3.1.8) counts, and the Outcome is the rest
+  of that line, trimmed. Being plain description text it needs nothing new in the parse and
+  round-trips as all text does (R-3.1.25); its links are the task's (R-3.2.23).
+  The Outcome is a description line, not a list item or a token (assumed 2026-11-29, not confirmed).
+  An Outcome is one line: a text with a line break is `invalid` and nothing is written (assumed 2026-11-29, not confirmed).
+  Writing an Outcome replaces an existing Outcome line from its marker on (its indentation
+  kept), else inserts `Outcome: <text>` after the task's description lines above its first
+  subtask (directly under the task line when there are none), at the first description line's
+  indentation, else at the task's checkbox column; the edit is checked to read back as exactly
+  that Outcome of that task with every task's title and parent unchanged, else `invalid`. A
+  blank text, or the Outcome the task has, writes nothing.
+  When the line above is in a table or block quote (the parse's `blocks`, R-3.1.64) that starts in the description, a blank line goes before the new Outcome, which is then at least at the checkbox column, so it stays in the task's item (R-3.1.20) and is no table row or lazy quote line in any editor (assumed 2026-11-29, not confirmed).
+  The read-back check also needs the blocks (kind and lines, moved only by the edit) and every task's other description lines unchanged, else `invalid`. A non-blank line outside the item right below, which the new line would take in as its lazy continuation (after a table, a rule or a closing fence), gets a blank line after the Outcome, so the Outcome is written and the completion goes through (only when needed: a sibling, a heading or a blank line below gets none); still refused, with the completion, are a text that would make the line a table's header row, a line that would be code (a fence left open above), a line that would not be in the item (at the column 0 of a first description line written lazily, under a closed fence or a rule), and a line below that even the blank line does not keep out (assumed 2026-11-29, not confirmed).
+  A task has one Outcome: completing it again with another text replaces it, and completing it without one keeps it (assumed 2026-11-29, not confirmed).
 ### 3.2 Queries and views
 [docs/spec/02-queries.md](spec/02-queries.md): the filter language shared by the UI, CLI and MCP;
 saved views as markdown. `crates/vault-core/src/query/` parses a query, prints it canonically,
@@ -595,7 +663,8 @@ resolves its relative dates and matches it against one task; the index supplies 
   as `10:30`, are text.
 - **R-3.2.4** Status: `is:open`, `is:done`, `is:cancelled`. When the filter has no `is:` term
   anywhere (under `-` and `or` too), it matches only open tasks, in every view and search.
-  `status:` terms (R-3.2.30) are not `is:` terms: they leave this rule as it is.
+  `status:` terms (R-3.2.30) are not `is:` terms: they leave this rule as it is. Nor is
+  `is:blocked` (R-3.2.34), which matches only open tasks, so `-is:blocked` lists open tasks too.
 - **R-3.2.5** Dates are local calendar days: `today` is the caller's local date (the
   viewer's timezone, in the app the device's current one, R-3.6.32; the CLI the system's;
   MCP and server-side work the vault's `timezone`). A date or floating time counts on its written
@@ -656,6 +725,34 @@ resolves its relative dates and matches it against one task; the index supplies 
   (R-3.2.11), so a project's own page, its open-task count and `project:birthday` still list them.
   Done and cancelled tasks are not left out, and search (R-3.2.29) finds them all
   (docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md).
+- **R-3.2.32** Every task a query returns names its place in its note's tree (R-3.1.19), whatever
+  else the query matched: its `parent` (line, `@id`, title, status; null at the top level), its
+  `depth` (0 at the top level), its direct `subtasks` in file order (query hits; the app's rows
+  leave them out) and its `progress`, how many direct subtasks are closed (done or cancelled) of
+  how many, null without subtasks (closed counts as done, direct subtasks only) (assumed 2026-11-29, not confirmed).
+  The index works the tree out once per note when it indexes it, so a list of thousands of deeply
+  nested tasks costs no work per level (docs/proposals/agent-collaboration.md step 1).
+- **R-3.2.33** Assignees are identities, a person and an agent alike: `@assign(sam)`, an agent as
+  `@assign(agent:claude)` (the `agent:` prefix, as in actor names, R-3.3.41); locally any name the
+  format takes (R-3.1.18), a set (R-3.4.7). `assign:agent:claude` matches it, and query hits and
+  rows carry every task's `assignees`. The vault's assignee list (`list_assignees`) is every handle
+  on any task, sorted, each once. Linking handles to a shared vault's members and agent tokens
+  comes with sharing (docs/proposals/agent-collaboration.md "Summary" 1).
+- **R-3.2.34** A task is *blocked* when it is open and has at least one open blocker (R-3.1.70;
+  docs/decisions/2026-11-29-blocked-is-a-state-worked-out-from-blocked-by-never-a-status.md);
+  when every blocker is done, cancelled or missing it is not blocked any more, and nothing is
+  written. Blocked is a state of its own, worked out from the index when asked, never written to a
+  file and never a status: `status_name`, `status:` terms (R-3.2.30), `group: status` and the
+  status menu go by `@status` alone, so a task can show a status (even one named "Blocked") and its
+  blockers side by side.
+  `is:blocked` matches the blocked tasks and `-is:blocked` the open tasks without an open blocker.
+  Blocked as its own state beside `@status`, found with `is:blocked`, not the vault's "Blocked" status (assumed 2026-11-29, not confirmed).
+  Every query hit and row carries `blocked` and `blocked_by`: each `@blocked-by` value once, in
+  written order, with its `id` as written and, when it resolves, the task's `path`, `line`, `title`
+  and `status`. A task's detail adds `blocks`: the tasks whose `@blocked-by` resolves to it, in path
+  and line order (R-3.3.78, R-3.10.29). The index keeps each task's blocker ids and, per id, the
+  tasks naming it, so `is:blocked` and `blocks` cost a lookup per edge, never a scan of the vault
+  per task, and R-3.2.28's limits hold with thousands of blockers.
 #### 3.2.1 Index
 `crates/vault-core/src/index/` holds every client's index in memory
 (docs/decisions/2026-11-25-clients-index-in-memory-and-keep-local-history-as-files-with.md). It
@@ -793,7 +890,10 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
 - **R-3.3.4** `open` reads `.mimirbase/config.toml` (TOML) with 01's keys `name`, `timezone`, `inbox` (a
   portable path), `daily_note`, `week_start` (`monday` … `sunday`), `attachments` (a portable
   folder path outside `.mimirbase/`, a trailing `/` dropped; R-3.1.59) and `statuses` (an array of
-  status names, R-3.1.65). A missing key takes its
+  status names, R-3.1.65), and the claim keys of R-3.3.79: `claim_status` (a status name),
+  `claim_stale_minutes` (a whole number, 1 or more) and the `[agents.<name>]` tables (`claim`,
+  `assigned` or `unassigned`; other keys in them kept), and `overwrite_minutes` (a whole number
+  from 0 to 1440, R-3.3.81). A missing key takes its
   default: `Vault` and `UTC`, `Inbox.md`, `daily/{yyyy}-{MM}-{dd}.md`, `monday`, `attachments`,
   `["In progress", "Blocked", "Waiting"]`; `statuses` is written back only when the file has it,
   so a vault without it keeps the defaults (product owner, 2026-11-28).
@@ -820,7 +920,9 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   vault empties (a rename, a delete) is removed on disk (R-3.3.1); a folder made empty is not.
   Files under `.mimirbase/local/` are not written through this path.
 - **R-3.3.6** Retried writes re-read the file and re-run the operation on its current content (not
-  the earlier edits), up to 3 retries by default, then fail with the last conflict.
+  the earlier edits), up to 3 retries by default, then fail with the last conflict. A claim or a
+  release (R-3.3.79) never re-applies: each attempt decides again, on the current content, whether
+  it may go ahead, and is refused when it may not.
 - **R-3.3.7** Writers of one vault, in any thread or process, take the lock file
   `.mimirbase/local/write.lock` around each write and its history record, so they never overwrite each
   other. Against other programs the swap is atomic where the platform offers an atomic exchange
@@ -838,7 +940,8 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   per change, with `id` (`c-`, 12 hex digits of Unix milliseconds, 10 random hex digits), `time`
   (RFC 3339, UTC), `actor`, `op` (`create`, `modify`, `delete`, `rename`), `path`, `from` (renames
   only), `before` and `after` (content hashes, `null` for absent), and optionally `undoes`,
-  `merged` and `merge` (a sync merge's decisions, R-3.4.24); fields a reader does not know are kept
+  `merged`, `merge` (a sync merge's decisions, R-3.4.24) and `claim` (a claim's or release's note:
+  `task`, `action` `claim` or `release`, `by`, `instance`, `assigned`, R-3.3.79); fields a reader does not know are kept
   with the record; `blobs/<hash>` holds each content once. A write's blobs are stored before its record is
   appended, in one write, under the write lock, so the log order is the write order. Readers read
   only what was appended, leave an unterminated last line for later, skip and count lines they
@@ -861,7 +964,8 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   losing values are never lost (decision 2026-11-27-the-sync-merge-records-its-losing-values-in-history).
   Renames are kept as they are. Lines compaction cannot read (a newer version's records, or
   damage) stay verbatim in their place, with the blobs they name as `before` or `after`; a record with fields it does not know
-  keeps them and is never merged into another. Blobs no remaining record refers to are removed;
+  keeps them and is never merged into another; a record with a claim note (R-3.3.79) is kept as
+  it is and ends the file's run (decision 2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an). Blobs no remaining record refers to are removed;
   the ones a compaction could not remove (a removal failed, or the process ended) are noted in
   `.mimirbase/local/history/unreferenced` before the log is rewritten, and the next compaction removes
   them (decision 2026-11-27-history-compaction-notes-the-blobs-it-removes-before-rewriti).
@@ -890,12 +994,13 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
 
 - **R-3.3.40** The server offers the tools `list_vaults`, `query_tasks`, `get_task`, `create_task`,
   `capture`, `update_task`, `complete_task`, `move_task`, `search`, `read_note`, `write_note`,
-  `edit_note`, `append_to_note`, `add_attachment`, `list_attachments`, `get_backlinks`, `agenda` and
-  `recent_changes`, each with a JSON
+  `edit_note`, `append_to_note`, `add_attachment`, `list_attachments`, `get_backlinks`, `agenda`,
+  `recent_changes`, `claim_task` and `release_task` (R-3.3.79), each with a JSON
   schema of its arguments; unknown arguments are rejected. A result is JSON (as structured content
   and as text). A failure is a tool error whose structured content is `{"error": {"code",
   "message", "data"?}}`, with the code one of `invalid_input`, `invalid_query`, `not_found`,
-  `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`. A note's
+  `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`, and for
+  claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30). A note's
   `rev` is the hex SHA-256 of its content (R-3.3.5). Each tool is annotated: `readOnlyHint` for the
   read tools (R-3.3.42), and `destructiveHint` true only for `write_note` and `edit_note`, which
   can replace or delete a note's text, so a client may ask the user before those calls; every other
@@ -929,7 +1034,7 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
   project named with `#Name` (created when new; the result's `created_project` names its key), or
   to the project or note (R-3.1.49) named with `>Name`, failing with `not_found` if neither
   exists, else to the inbox. `update_task` replaces the title and sets (string or number), flags (`true`) or removes
-  (`null`) fields; in `update_task` and `create_task` fields `p` takes `high`, `medium` or `low`,
+  (`null`) fields, except `blocked-by`, which is `invalid_input` (R-3.3.78; assumed 2026-11-29, not confirmed); in `update_task` and `create_task` fields `p` takes `high`, `medium` or `low`,
   and `status` a status the vault defines, reopening a closed task (R-3.1.66); another value of
   either is `invalid_input` and nothing is written. `complete_task` takes an optional `date`, written as that date; without
   one it writes the completion's instant in UTC (R-3.1.46), and a next instance counts from its day
@@ -939,7 +1044,9 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
   `agenda` hits carry `status` (`open`, `done`, `cancelled`), `status_name` (an open task's
   status, R-3.1.65, as the config spells it, else as written; `null` without one), `priority`
   (`high`, `medium`, `low` or `null`), `due` (the day in the vault's zone), `due_value` (as written) and
-  `due_local` (`YYYY-MM-DDTHH:MM` in the vault's zone, for a due with a time); `get_task` adds
+  `due_local` (`YYYY-MM-DDTHH:MM` in the vault's zone, for a due with a time), `assignees`
+  (R-3.2.33), the task's tree: `parent`, `subtasks`, `depth` and `progress` (R-3.2.32, R-3.3.77),
+  and `blocked` and `blocked_by` (R-3.2.34, R-3.3.78); `get_task` adds `blocked`, `blocked_by` and `blocks` (R-3.3.78) and
   `timezone` and `local`, each `@start`, `@due` and `@remind` instant in that zone (the session's;
   the vault's, UTC if unknown, when the session's zone has no IANA name, so the name always fits).
 - **R-3.3.46** Every note is a resource `vault://<vault name>/<path>` (both percent-encoded except
@@ -965,7 +1072,7 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
   vault in scope (docs/decisions/2026-11-27-mcp-opens-only-the-vault-a-call-uses.md).
 - **R-3.3.49** `add_attachment` takes `note`, `file_name`, `content_base64` (standard base64, at most
   5 MiB decoded, checked before decoding; larger is `invalid_input`) and an optional `heading`; it
-  adds the file as R-3.10.10 does and appends its link to the note as a line of its own (R-3.1.57:
+  adds the file as R-3.10.10 does (into the attachments folder at the note's folder path, R-3.1.59) and appends its link to the note as a line of its own (R-3.1.57:
   a missing note or heading is created), as the agent, and returns `path`, `link` and the changes.
   A note path that is not a note is refused before the file is written. `list_attachments` (a read
   tool) takes an optional `note` and returns `attachments`, each `path`, `size` and `linked_from`
@@ -979,7 +1086,8 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
   mismatch, an existing vault or project); 2 invalid usage; 3 no vault, or a vault that cannot be
   opened or read; 4 a write that kept conflicting, an undo of a file that moved on, or a sync that
   stayed busy; 5 `lint` found errors or warnings; 6 the server cannot be reached or failed (a
-  server that refuses the request, such as a wrong password, is 1). Errors go to stderr as
+  server that refuses the request, such as a wrong password, is 1; a claim the vault's server
+  cannot confirm, R-3.4.30); 7 a claim or release was refused (R-3.3.79). Errors go to stderr as
   `error: <message>`.
 - **R-3.3.54** The vault is `--vault <path>`, else the nearest folder at or above the current one
   that has a `.mimirbase/` folder.
@@ -992,11 +1100,13 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
   [--limit]` lists tasks (default query `is:open`, limit 100); `mimirbase show <id>`; `mimirbase done <id>
   [--date]`; `mimirbase edit <id>` with `--title`, `--due`, `--start`, `--p` (`high`, `medium`,
   `low`), `--status` (a status of the vault, R-3.1.66), `--project`, `--set
-  key=value` or `--set key` (a flag) and `--unset key`, applied in key order, and at least one of
-  them (else exit code 2); `mimirbase search <words…> [--kind notes|tasks|all]`. These commands work
+  key=value` or `--set key` (a flag) and `--unset key`, applied in key order, `--blocked-by <id>` and
+  `--unblock <id>` (R-3.3.78), and at least one of them (else exit code 2); `mimirbase search <words…> [--kind notes|tasks|all]`. These commands work
   in the system's time zone (R-3.1.62): times given are local there and stored in UTC, `ls` shows
-  a due time on that zone's clock (`due 2026-12-01 15:00`), a priority as `p:high` and a status as
-  `status:Blocked` (the terms that find them), and `show` each time in UTC also as
+  a due time on that zone's clock (`due 2026-12-01 15:00`), a priority as `p:high`, a status as
+  `status:Blocked` and each assignee as `assign:sam` or `assign:agent:claude` (the terms that find
+  them), a parent's `subtasks 1/3` (its progress, R-3.2.32) and a subtask's `in: <parent title>`,
+  and `show` each time in UTC also as
   local (`due: 2026-12-01T14:00Z (2026-12-01 15:00 local)`); `mimirbase mcp` serves in the vault's
   `timezone`, as the server does.
 - **R-3.3.58** `mimirbase project new <name> [--key] [--in <folder>]` creates a project folder:
@@ -1067,7 +1177,7 @@ the rmcp server that exposes them (`McpServer`), on stdio through `mimirbase mcp
   level. It exports no traces or metrics: E9's export is for server processes and jobs, and the CLI
   (including `mimirbase mcp` and `mimirbase watch`, which run for one local user) is not one.
 - **R-3.3.68** `mimirbase attach <file> --note <note> [--heading <h>]` copies a file of at most 32 MiB
-  (larger is exit code 1, before it is read) into the attachments folder as R-3.10.10 does and
+  (larger is exit code 1, before it is read) into the attachments folder, at the note's folder path, as R-3.10.10 does and
   appends its link to the note (created if missing) as `cli`, printing `Attached <path> to
   <note>`; `--json` gives `path`, `link` and `note`. `mimirbase attachments [--note <note>]` lists the
   files that are not notes, one per line with the size and the notes linking to it (`--json`:
@@ -1121,6 +1231,115 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   `search { query, kind?, limit? }` use ranked search (R-3.2.29) and return its hits, best first
   (default limit 20); `mimirbase index status` reports the search index (documents, size, last
   update) and `mimirbase index rebuild` rebuilds it. Read-only tokens may search.
+- **R-3.3.77** People and agents through MCP and the CLI (docs/proposals/agent-collaboration.md
+  step 1): `query_tasks` hits name each task's `parent` and direct `subtasks` (line, `@id`, title,
+  status), its `depth` and `progress` (R-3.2.32) and its `assignees` (R-3.2.33), so an agent sees
+  the tree in one call; its description says so. `mimirbase ls` shows them as R-3.3.57 says. A saved
+  view can hold an assignee filter (`assign:agent:claude -is:blocked`: an agent's tasks no open task
+  blocks, R-3.2.1, R-3.2.13, R-3.2.34; `-status:Blocked` also leaves out those set Blocked by hand).
+  The agent guide's "Working with people" (version 8) says what this step built and nothing of the
+  later steps (claims, blockers, the decision handoff). Completing all subtasks at once is the
+  app's (R-3.10.28); agents complete subtasks one by one (`complete_task`).
+- **R-3.3.78** Blockers through MCP and the CLI (docs/proposals/agent-collaboration.md step 2):
+  `update_task` takes `add_blocked_by` and `remove_blocked_by`, lists of task ids, applied after
+  `title` and `fields` in the same write of the task's line, as R-3.10.29's ops do: an added id
+  already on the task is kept once, an id no task of the vault has is `not_found` and the task's
+  own id `invalid_input`, nothing being written; a removed id goes whether it resolves or not.
+  An added id more than one task has (lint's `duplicate-id`, R-3.1.30) is `invalid_input`, naming the id and `mimirbase lint --fix`, nothing written, since which task was meant cannot be told (assumed 2026-11-29, not confirmed).
+  Blockers change only this way, so `update_task`'s `fields` naming `blocked-by` (keys are case-sensitive, R-3.1.13) is `invalid_input`, naming `add_blocked_by` and `remove_blocked_by`, and `mimirbase edit`'s `--set` or `--unset` of `blocked-by` is exit code 1, naming `--blocked-by` and `--unblock`, nothing written either way (review question vault-mcp#5; assumed 2026-11-29, not confirmed).
+  `query_tasks` reads `is:blocked` (R-3.2.34), and its hits and `agenda`'s carry `blocked` and
+  `blocked_by`. `get_task` adds `blocked`, `blocked_by` (each `{id, state, path?, line?, title?}`,
+  `state` one of `open`, `done`, `cancelled`, `missing`) and `blocks` (each `{id, path, line,
+  title, status}`), so an agent sees what it waits on, and what waits on it, in one call.
+  `mimirbase edit <id>` takes `--blocked-by <id>` and `--unblock <id>`, each repeatable, mapped to
+  them; `mimirbase show` prints a `blocked by:` and a `blocks:` line per task (checkbox, title and
+  id; a missing one as `(missing) <id>`), and `ls` marks a blocked task `is:blocked`. The agent
+  guide's "Working with people" (version 9) adds blockers and says nothing of claims, the decision
+  handoff's Outcome or overwrite detection.
+- **R-3.3.79** Claims (docs/proposals/agent-collaboration.md "Summary" 3, step 3; docs/decisions/2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h.md;
+  docs/decisions/2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an.md). A *claim* takes an open task for an identity in one compare-and-swap: it
+  sets the vault's claim status, adds the identity to `@assign` (when it is not there) and gives
+  the task an `@id` when it has none, changing only the task's line; its history record carries a
+  claim note with the instance (R-3.3.9), never the line. The claim status is `claim_status` when
+  set, else the vault's first status (`In progress` by default); with `statuses = []` a claim only assigns (assumed 2026-11-29, not confirmed).
+  `claim_status` must name one of the vault's statuses, else the config is invalid (R-3.3.4); `claim_stale_minutes` (default 120) is the stale time (assumed 2026-11-29, not confirmed).
+  A task is *held* when it is open and shows the claim status, or, without statuses, when it has
+  a *standing* claim: the task's latest claim note is a claim, and every later version of its note
+  keeps the task open, in the claim status and with the claimant assigned (a person's edit in
+  between ends it).
+  "Its note" is the note across renames and moves of it as a whole (into a project folder too), so the claim stands under the new path with its instance, since and what the claim added; a task moved to another note leaves its claim behind (assumed 2026-11-29, not confirmed).
+  Without a claim status (`statuses = []`), a standing claim without a claimant (a person without a handle, which then writes nothing to the line) ends at any change to the task's line or description; with a claim status, the status on the line shows it and it stands like any claim (assumed 2026-11-29, not confirmed).
+  The holder is the standing claim's identity and instance, else the task's
+  assignees (a status set by hand); a device that got the claim through sync names the holder
+  without its instance, which only the claiming device's history keeps. A claim is decided under
+  the vault's write lock on the note's current text, again on every retry (R-3.3.6), so of several
+  claims in any threads or processes on one folder exactly one wins; the others are refused with
+  who holds the task and since when. The same identity and instance claiming again writes
+  nothing and succeeds (`already`); another instance of the same agent is refused like anyone
+  else. An agent claims in its mode: `[agents.<name>] claim` in `config.toml` (R-3.3.4),
+  `assigned` by default (only tasks assigned to it), or `unassigned` (also open tasks nobody is
+  assigned to); a person (a handle, or the local app's person, who has none, R-3.6.68) has no
+  mode. A done, cancelled or blocked (R-3.2.34) task, or one with another status (a hand-set
+  "Blocked", "Waiting"), is refused unless the claim says `force`, which reopens a closed one; `force` never takes a held task or widens a mode (assumed 2026-11-29, not confirmed).
+  A *release* removes the claim status and takes off the assignee the claim added (none it found
+  there); a task nobody holds writes nothing.
+  A person releases any claim, an agent only its own instance's standing claim (or, with none in history, a hold whose assignees include it) (assumed 2026-11-29, not confirmed).
+  Claims never expire. A held task unchanged (its line and description, by history) for the stale
+  time is *stale*, worked out when asked, never written. MCP: `claim_task {id, force?}` returns
+  `{claimed, already, id, title, path, line, rev, change}`, `release_task {id}` returns
+  `{released, held_by, change}`; a refusal is `claim_refused` with `data` `{reason, …}`: `held`
+  (with `hold: {by, instance, since, stale}`), `done`, `cancelled`, `blocked`, `has_status`
+  (`status`), `not_assigned`, `assigned_to_others` (`assignees`).
+  With a sync server, a claim that would change nothing in the file is refused as `unconfirmable` (R-3.4.30) (assumed 2026-11-29, not confirmed).
+  The instance is `mimirbase mcp
+  --instance`, else one per process (stdio), or the MCP session (R-3.13.8). CLI: `mimirbase claim
+  <id> [--as <who>] [--instance <name>] [--force]` and `mimirbase release <id> [--as <who>]
+  [--instance <name>]`, where `--as agent:<name>` claims as that agent (the actor `agent:<name>`),
+  `--as <handle>` as a person (the actor `cli`), and no `--as` as a person without a handle; the
+  instance is one per run unless named; a refusal is exit 7 naming the holder (R-3.3.53).
+  `mimirbase next --for <who> [--claim] [--instance <name>]` prints the next task: the first, in
+  Today's order (`sort: p, due`, 02; then path and line), of the open tasks assigned to it (an
+  agent in the `unassigned` mode: or to nobody) that no open task blocks and a claim would take;
+  `null` ("Nothing to do for …") when there is none; `--claim` claims it, and the next one when
+  another claimant takes it first. With a sync server a claim or release counts only once the
+  server has committed it (R-3.4.30). The agent guide's "Working with people" (version 10) adds
+  claiming before starting, `next --claim`, the modes, instances and releasing.
+- **R-3.3.80** The decision handoff through MCP and the CLI (docs/proposals/agent-collaboration.md
+  "Summary" 5 and 9, steps 4 and 5): `complete_task` takes `outcome`, written as R-3.1.71 says in
+  the same change as the completion (R-3.10.31); a task already done gets only the Outcome.
+  MCP and the CLI show no dialog: an agent or a script gives the Outcome with `outcome` on `complete_task` or `mimirbase done <id> --outcome <text>` (assumed 2026-11-29, not confirmed).
+  `get_task` gives each `blocked_by` entry that resolves its answer (R-3.10.31): `outcome` (null
+  without one), `ticked` (the blocker's done direct subtasks: `{id, title, line}`) and `notes`
+  (each note the Outcome and the ticked options link to, once: `{path, title, text}`), and the
+  task's own `outcome`; `mimirbase show` prints them under each `blocked by:` line
+  (`outcome:`, `ticked:`, `note: <title> (<path>)`). So an agent that asked a person reads the
+  decision in one call. The agent guide's "Working with people" (version 11) adds the handoff
+  (options ending in `Other: …`, the Outcome, reading it back, giving one when completing a
+  task others wait on), the state-vs-content rule (claim, status, assign and complete through
+  the CLI or MCP, which check the current state and can be conditional; title, description and
+  notes directly), re-reading a file just before writing it whole (R-3.3.81), and the work log
+  convention: a `Log:` description line followed by one bullet per entry, newest last, or for a
+  long log or a result worth its own page a note linked from the task (`Log: [[Venue search log]]`).
+- **R-3.3.81** Overwrite detection (docs/proposals/agent-collaboration.md "Direct edits to the
+  markdown files", step 5; docs/decisions/2026-11-29-overwrite-detection-compares-line-multisets-of-versions-hist.md).
+  An *outside write* is a change by `external` (the watcher, R-3.3.13) or by an agent
+  (`agent:<name>`, an attributed write, R-3.3.9) that modified or removed a note. It *replaced*
+  an earlier change when it removed lines that change added: the lines its before-version has
+  more often than its after-version (blank lines and trailing whitespace ignored, counted as a
+  multiset) are each put down to the newest earlier change of the same path that added them,
+  looking back no further than the window and no further than where the note arrived at the path
+  (a move or rename onto it, like a change that created it, is the note's arrival; what was at the
+  path before, or before a file there was removed or moved away, is another note's), and a change of another actor that a removed line is
+  put down to is replaced. A writer is never flagged for text it added last itself; the core's
+  own `system` changes (R-3.1.47 makes them again) and changes that created the note (no older
+  copy can have been written from) are never replaced. A replaced change counts only when
+  merging the replaced changes' edit back (R-3.10.32) onto the write's after-version would change
+  it, so a write that kept their change in another form (a task they added, edited in place) is
+  none.
+  That edit is the replaced changes' own edits only: a run of them with nothing in between is its first before- to its last after-version, a later run is merged onto it without the changes in between (the writer's own above all), so a writer removing its own text never confirms a flag; where that merge would have to choose (a callout or a winner rule), the whole range (the earliest one's before-version to the write's before-version) is used instead (assumed 2026-11-29, not confirmed). Detection reads only versions history keeps (R-3.3.9) and makes a few linear passes over
+  each version's lines; the merge runs only for a write the line count flagged. A version no
+  longer kept (compacted, R-3.3.12) flags nothing.
+  The window is `overwrite_minutes` in config.toml, 10 by default, 0 flagging nothing (assumed 2026-11-29, not confirmed).
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -1158,7 +1377,7 @@ in docs/decisions/2026-11-25-merge-uses-its-own-diff-over-atoms-instead-of-diffy
   time wins; so do the other single-valued known keys (`@status`, `@every`, `@est`, `@project`, `@prev`,
   `@id`) and the prefix. On equal times the side whose value's text sorts higher wins, so both devices agree.
   Every field a rule decided is reported with the kept and the lost value, for history.
-- **R-3.4.7** `@remind`, `@assign` and unknown keys are sets: a value either side removed is
+- **R-3.4.7** `@remind`, `@assign`, `@blocked-by` (R-3.1.70) and unknown keys are sets: a value either side removed is
   removed and a value either side added is added; their order and repeats carry no meaning.
 - **R-3.4.8** A title both sides changed is merged word by word (words split at spaces, 3-way). If
   the words clash, the local title stays and a conflict callout with the remote task line goes right
@@ -1300,6 +1519,23 @@ tests, and a runner thread for native clients.
   debug output.
 - **R-3.4.29** Binary files sync whole: a clash keeps the winner at the path and the loser as the
   conflict copy, on every device.
+- **R-3.4.30** Server-confirmed claims (docs/decisions/2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an.md): in a vault with a sync server
+  (`.mimirbase/local/remote.json` for the CLI and stdio MCP) a claim or release (R-3.3.79)
+  counts only once the server has committed it. Under the client's round lock it pulls, decides
+  and writes locally, and pushes that one file alone at once; committed, it succeeds. A push the
+  server refuses as out of date (another device's write came first, R-3.9.3) puts the local
+  change back (its version before, with a release note, when the file still has the claim's
+  version; a release is put back with a copy of the claim note it ended, so that claim stands
+  again), pulls (from the head's files when the log has nothing new, R-3.4.23), and decides again
+  on the server's version, so two devices never both win. Once committed, the change counts even
+  when the pull after it fails. A push that cannot reach the server is tried once more with its
+  saved change id (R-3.4.25), so a commit whose answer was lost counts. The
+  server unreachable, before or after the write: the change is put back and the claim refused
+  (MCP `offline`, "can't claim while offline"; CLI exit 6); a remote without a usable login refuses
+  claims too (`sync_error`), never claiming locally. A release with a server is confirmed the same way, and refused offline (assumed 2026-11-29, not confirmed).
+  With a server, a claim that would change nothing in the file (`statuses = []`, and the claimant already assigned or a person without a handle, on a task that has its `@id`) is refused before anything is written, with no claim note: `claim_refused` with reason `unconfirmable` (CLI exit 7), "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server", as the server settles claims between devices by the file and could not tell two such claims apart; a confirmed claim (or other write) whose file has nothing to push is never counted as committed, but put back and not confirmed (`sync_error`), while a release whose file has nothing to push ends the claim locally (its release note is written and kept), as the claim it ends changed nothing in the file and never reached the server either (one made before a server was set, or before such claims were refused); without a server such a claim works in its folder as before (assumed 2026-11-29, not confirmed).
+  Without a server, claims are reliable in the one folder (R-3.3.79). The desktop app has no sync
+  yet: its "Take this" is a local claim until app sync comes.
 
 ### 3.5 Server, storage, hosting and sharing
 [docs/spec/05-server.md](spec/05-server.md): `mimirbased`, storage, deployment, identity, sharing.
@@ -1445,20 +1681,20 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `TaskRow.recurrence` worded by the catalogue and `Intl`, the next instance's date in its tooltip;
   a rule the core can't read keeps the bare ↻ mark), a chip with an open task's status
   (`TaskRow.status_name`, R-3.6.57), a cancelled task greyed and struck through with a "Cancelled"
-  chip (R-3.6.58), the project's title or "from <note>", an avatar per assignee, and actions on hover or focus (R-3.6.47)
+  chip (R-3.6.58), the project's title or "from <note>", an avatar per assignee (an agent, `agent:<name>`, marked as one, R-3.6.68), a parent's progress ("2/3") and a subtask's "in: <parent>" when its parent is not shown (R-3.6.67), a blocked task's "Blocked by …" chip (R-3.6.69), and actions on hover or focus (R-3.6.47)
   (docs/decisions/2026-11-27-dates-outside-the-current-year-show-the-year.md, docs/decisions/2026-11-27-a-recurring-task-s-chip-words-its-rule.md).
 - **R-3.6.14** In a focused task list: `j`/`k` (or the arrow keys) move, `x` completes or reopens, `e`
   (or a click on the title outside its links, R-3.6.13) edits the title in place (Enter saves, Escape cancels), `t`/`m` set the due date to today/tomorrow,
   `d` opens a date picker (or clears the date), `1`, `2` and `3` set the priority to high, medium
   and low and the same key again clears it (R-3.6.59), `s` opens the status menu (R-3.6.57), Enter (or a click on the row's meta line or its Details action) opens the detail panel, `o` opens the source note at the task's line, Mod+Enter opens the first link in its title, `p` moves it to a
-  project. Keys with Ctrl, Cmd or Alt are left to the app's shortcuts. A reschedule (`t`, `m`, the
+  project, Left and Right fold and unfold a parent's subtasks (R-3.6.67). Keys with Ctrl, Cmd or Alt are left to the app's shortcuts. A reschedule (`t`, `m`, the
   date picker) changes only the date: a time the task's `@due` has is kept at its local time of day
   (the core's `set_due`, R-3.1.62), and
   Save with the date unchanged writes nothing
   (docs/decisions/2026-11-27-rescheduling-a-task-keeps-its-due-time.md). A list of more than 200 rows
   and headings renders only those in and near view, with the selected row always rendered; the keys
-  move over the whole list and scroll the selection into view, and each row gives its position and
-  the list's length to assistive technology (docs/decisions/2026-11-27-task-lists-are-virtualised.md).
+  move over the whole list and scroll the selection into view, and each row gives its level, its position among
+  its siblings and their number to assistive technology (R-3.6.67; docs/decisions/2026-11-27-task-lists-are-virtualised.md).
   Every date the app picks (`d`, the detail panel's due, start and reminder dates, a yearly rule's
   date) is the app's own date picker, never the browser's date input: a text field showing the date
   as R-3.6.7 says, read when it is left or Enter is pressed in the order R-3.6.7 gives (any of `. / -`
@@ -1475,8 +1711,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.15** Completing a task shows a toast for 6 seconds with Undo (the core's undo of that
   change); for a recurring task it names the next instance's date. A refused change is reported in
   words.
-- **R-3.6.16** Dragging a task onto another moves it before that task, in that task's note (a `move`
-  op; the core rewrites only the lines involved). Only lists that show file order offer it (the
+- **R-3.6.16** Dragging a task onto another moves it, with its subtree, before that task, in that task's note (a `move`
+  op; the core rewrites only the lines involved; a task never moves into its own subtree, R-3.6.67). Only lists that show file order offer it (the
   query has no `sort:` and no `group:` line, such as a project page or the Inbox), so a drop always
   changes what the user sees; sorted or grouped lists (Today, Upcoming, By project) offer no drag
   to reorder (Upcoming's drag reschedules instead, R-3.6.46), and a list shown with "Done" or "All"
@@ -1492,7 +1728,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   completion; written as the canonical `@every` value, with the rule in words below) and reminders
   (a date and time each, `@remind`) through `update_task`, and the description (saved when the field
   is left, trailing empty lines dropped; `set_description`). It shows where the task is written (a
-  link to that line), subtasks (completable), backlinks and history, and offers "Open note" and
+  link to that line), subtasks (completable), "Blocked by" and "Blocks" (R-3.6.69), backlinks and history, and offers "Open note" and
   "Promote to note", which opens the new note. Undo is the Changes feed's. On phones it covers the
   screen (docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md).
 - **R-3.6.18** Quick capture sends each edit of the text to the core's capture parser with the
@@ -1541,7 +1777,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   feed shows the newest 200 changes and "Show older changes" adds 200 more each time, offered while
   older ones exist. Not built yet: the text diff (the core's history entries carry no diff). Changes
   in review mode carry an "Unreviewed" badge and "Mark as reviewed"; the Changes item in the sidebar
-  shows their count
+  shows their count; an outside write over someone's recent change is flagged with Restore
+  (R-3.6.72)
   (docs/decisions/2026-11-27-the-changes-feed-counts-app-and-cli-edits-as-people-filters-.md).
 - **R-3.6.24** When conflicts are open, the sidebar shows their count, linking to a page of conflict
   cards: both versions with who and when, and Keep mine, Keep theirs and Keep both, which the core
@@ -1716,7 +1953,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `wasm-unsafe-eval`) and in a release with CVE-2024-4367 fixed (4.2.67 or later); the bundles the
   app loads contain no `eval` or `new Function` (pinned by `app/src/shell/attachments/pdf.test.ts`,
   which also opens a PDF full of scripts and actions and checks that none runs) (docs/decisions/2026-11-27-attachments-in-the-app-inline-images-pdf-previews-with-pdf-j.md).
-- **R-3.6.41** The notes tree shows a vault's folders and notes as the core lists them
+- **R-3.6.41** The notes tree shows a vault's folders, notes and other files (R-3.6.62) as the core lists them
   (`listFolders`: every folder holding a note and every empty folder, folders first and
   alphabetical, notes by file name, a note shown by its file name without `.md`; the file name and the heading change independently, docs/decisions/2026-11-27-file-names-and-headings-change-independently.md), without `.mimirbase/`, `views/` and the
   attachments folder; project folders are in it (R-3.10.14). Each project
@@ -1746,7 +1983,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (docs/decisions/2026-11-27-file-names-and-headings-change-independently.md, superseding the
   heading rewrite of docs/decisions/2026-11-27-renames-keep-project-keys-and-note-titles-new-projects-write.md). A new note opens in the editor; a new folder is stored with its
   `index.md`, which the tree shows as a note in it ("index"), headed with the folder's name, and is shown open. Dragging a note onto a folder, or onto the tree
-  outside any folder (the top level), moves it there; Move to… lists every other folder of that tree
+  outside any folder (the top level), moves it there; a note or file row is no drop target: a row dropped on one moves nothing and the drag shows it can't drop there (R-3.6.62, R-3.6.64) (assumed 2026-11-28, not confirmed); Move to… lists every other folder of that tree
   (a folder not into itself). A move shows a toast with Undo; Delete asks first ("Delete “<name>”?",
   saying a folder goes with every note in it and that Undo and Changes can bring it back), then shows
   a toast with Undo. Undo of a change that wrote several files undoes each of the core's changes,
@@ -1792,10 +2029,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.47** On hover, on the selected row and on focus (always on touch screens) a task row shows
   actions: due date (the date picker of `d`), status (the status menu, R-3.6.57), priority (a
   menu of High, Medium, Low and None, the current one checked), project (the triage picker of `p`), Details (the detail panel) and "…" with Open in note,
-  Promote to note and Delete. Delete removes the task line with its subtree (`delete_task`) through
+  Complete all subtasks (on a parent with open subtasks, R-3.6.67), Promote to note and Delete. Delete removes the task line with its subtree (`delete_task`) through
   history, with an Undo toast. A menu opens on click, moves with the arrow keys, closes on Escape or a
   click elsewhere, and its keys never reach the list. Undo of a write that made several history
   changes (`ApplyResult.changes`) undoes each, newest first (docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md).
+  Below 768 px, hidden actions take no width; shown on the selected row, on focus and on touch screens, they take a line of their own below the meta line, and shown by hover alone they lie over the row's end (assumed 2026-11-29, not confirmed).
+  No click is lost to that line: while the pointer is down in a list, every row keeps the layout it
+  had when it went down, and the rows follow the new selection and focus once the click has landed
+  (docs/decisions/2026-11-29-narrow-task-rows-keep-their-layout-while-the-pointer-is-down.md).
 - **R-3.6.48** A fenced code block whose info string's first word is `mermaid`, as the core parses
   it (R-3.1.8, `code_blocks`), shows in the live preview, off the cursor's lines, as the drawn
   diagram; with the cursor on one of its lines, or after a click on the diagram, its code shows for
@@ -1825,7 +2066,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (crates/vault-wasm/js/test/wasm.test.ts) (docs/decisions/2026-11-27-a-formatting-toolbar-styling-on-every-edit-and-lists-that-co.md).
 - **R-3.6.50** In the normal view (not in source mode) a formatting toolbar sits above the note's
   text and stays in view while it scrolls: a heading menu (Heading 1, 2, 3, Plain text), Bold,
-  Italic, Strikethrough, Inline code, Code block, Link, Bulleted list, Numbered list, Task (`- [ ]`) and Quote. Each is a
+  Italic, Strikethrough, Inline code, Code block, Link, Bulleted list, Numbered list, Task (`- [ ]`), Quote and
+  Insert table (R-3.6.66; it inserts, so it never shows pressed). Each is a
   plain text edit in the editor, saved as typing is: an inline style wraps the selection (each line's
   selected text, without the spaces around it; an empty selection gets the pair with the cursor
   inside) or, when the selection is in that style, removes its delimiters; Link makes `[text]()` with
@@ -1877,7 +2119,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (R-3.6.7); then a note as it reads in the normal view (from the core's parse of its text as it is
   now, unsaved edits included: headings, lists, tasks as checkboxes, tokens as chips, `@id` hidden,
   markup hidden, a link with text followed by its target in brackets, images and other embeds,
-  Mermaid diagrams drawn in the light theme, code blocks highlighted, `query` blocks as their task
+  Mermaid diagrams drawn in the light theme, code blocks highlighted, tables as grids (R-3.6.65), `query` blocks as their task
   lists), or a task list as shown (its groups, and each task's checkbox, title, due date, priority
   and project or note). No sidebar, toolbars, buttons, menus or hover actions; images and diagrams
   have loaded first (at most 10 s). Pages are numbered in the footer ("Page 2 / 5", the word from the
@@ -1895,8 +2137,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   fence's info string, and what the block is then is the core's parse (Mermaid draws it, R-3.6.48).
   Inline code has a background, padding and rounded corners in the code font. Colours come from theme
   tokens, each at least 4.5:1 on the code background in both themes (WCAG AA). Conflict callouts are
-  quotes in the text; their cards stay as they are (R-3.6.22). Tables are not drawn: the core parses
-  none (docs/decisions/2026-11-27-the-live-view-renders-quotes-rules-and-code-blocks.md).
+  quotes in the text; their cards stay as they are (R-3.6.22). Tables are drawn as grids (R-3.6.65)
+  (docs/decisions/2026-11-27-the-live-view-renders-quotes-rules-and-code-blocks.md).
 
 - **R-3.6.54** Quick open (`Mod+O`, and in the command palette) is a dialog with one field: notes by
   title and path through ranked search (R-3.2.29), the recent notes first while the field is empty;
@@ -1925,15 +2167,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   then Cancelled, the current one checked (a status the vault does not define is listed checked, as
   written, after the vault's own; a done task has none checked). A status sends `set_status`
   (R-3.1.66) and Cancelled `cancel`; choosing the checked option again clears it, as the priority
-  keys do (R-3.6.59): `set_status` with `null`, which on a cancelled task reopens it *(assumed 2026-11-28, not confirmed)*. Each is undoable as any change (R-3.6.47). It moves and closes as
+  keys do (R-3.6.59): `set_status` with `null`, which on a cancelled task reopens it (product owner, 2026-11-28). Each is undoable as any change (R-3.6.47). It moves and closes as
   R-3.6.47's menus do. Quick capture and every "Add task" row (R-3.6.44) have a status button
   beside the field with the vault's statuses only, none chosen (the button then reads "Status"), and
-  no button in a vault with `statuses = []` *(assumed 2026-11-28, not confirmed)*; a
+  no button in a vault with `statuses = []` (product owner, 2026-11-28); a
   status chosen there goes with the task (`CaptureRequest.defaults.status`, R-3.10.19), choosing it
   again clears it, and a `@status(…)` typed in the text wins (R-3.7.14). A row of an open task with
   a status shows it as a chip; a list grouped by status (`group: status`, R-3.2.25) heads each
   group with its name: "No status" for open tasks without one, a status, and, in lists that show
-  closed tasks (R-3.6.45), "Done" and "Cancelled" for the checkbox's ends *(assumed 2026-11-28, not confirmed)*; a group's "+" adds a task with that status (none under No status, Done and
+  closed tasks (R-3.6.45), "Done" and "Cancelled" for the checkbox's ends (product owner, 2026-11-28); a group's "+" adds a task with that status (none under No status, Done and
   Cancelled, whose "+" adds one without). Ticking a task stays one click and clears its status
   (R-3.1.46). Choosing Cancelled shows a toast with Undo, as completing does; a status or clearing
   one shows none, as a priority change shows none. The capture's status button starts at the
@@ -1948,41 +2190,211 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   High, Medium and Low, the same key again clears it (R-3.6.14); the row's priority menu and the
   detail panel offer High, Medium, Low and None; capture reads `p1`–`p3` and `!1`–`!3` (R-3.7.6).
   A list default (`defaults.priority`) and a chip name the level ("Priority: High").
-- **R-3.6.60** The Projects list (in the sidebar's Tasks tab, R-3.6.1, and the Projects page) has a
-  status filter above it, "Active · Done · Archived · All": on the Projects page a segmented control
-  as R-3.6.45's (a radio group; arrow keys move and choose); in the sidebar, where four segments
-  never fit, a menu button reading the current choice ("Active ▾") whose menu holds the four as
-  radio items, moved through with the arrow keys *(assumed 2026-11-28, not confirmed)*
-  (docs/decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md); default Active, remembered on the device (one choice for
-  the sidebar and the page; storage that refuses means Active). Active lists active and paused
-  projects (paused counts as active, docs/proposals/project-archiving.md), Done the done ones,
-  Archived the archived ones, All every project, each with its status named when it is not active
-  ("Done", "Archived", "Paused"). The sidebar's notes tree follows it: a project folder whose project
-  the filter leaves out is not shown, with everything in it; plain folders always are (product owner, 2026-11-28). The project pickers (capture's `#` and `>` suggestions, triage `p`,
-  Move to project, the detail panel's project) offer only active and paused projects, whatever the
-  filter. A closed project (R-3.1.67) stays reachable: its page opens from a link or search (where a
-  hit in it is labelled "Done" or "Archived"), a `project:` query lists its tasks (R-3.2.31), and
-  its exact name (title, folder name or key) typed in capture still resolves to it, the chip naming
-  its status ("Plan a birthday · Archived")
-  (docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md).
+- **R-3.6.60** The sidebar's Projects list (in its Tasks tab, R-3.6.1) lists the active and paused
+  projects (paused counts as active, docs/proposals/project-archiving.md), with no filter: no
+  stored choice changes it; a paused one is named so ("Paused"). The Projects page has a status
+  filter above its list, "Active · Done · Archived · All", a segmented control as R-3.6.45's (a
+  radio group; arrow keys move and choose), the page's own choice: default Active, remembered on
+  the device (storage that refuses means Active). Active lists active and paused projects, Done
+  the done ones, Archived the archived ones, All every project. Each row of the page names the
+  project, its open tasks, and, at the row's end, a status menu: a small button naming the
+  project's shown status (Active, Paused, Done, Archived; its own, or that of a closed project it
+  rolls up into, R-3.1.67) whose menu offers the four as radio items, the current one checked,
+  reached with Tab, opened with Enter or Space, moved through with the arrow keys, closed with
+  Escape, as the app's other menus (R-3.6.47). Active and Paused switch at once; Done and Archived
+  go through R-3.6.61's confirmation ("Complete them" / "Keep them open" when the project has open
+  tasks); each change shows a toast with Undo ("“<title>” paused.", "“<title>” is active again.",
+  or R-3.6.61's); choosing the current status changes nothing. A project closed only through an
+  outer one shows no status choices: its menu holds the one line, not chosen, naming the outer
+  project (R-3.6.61) (product owner, 2026-11-29)
+  (docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md).
   The filter is shown once the vault has a project; a choice that leaves none says so ("No
-  archived projects") and points to the filter. The `>` picker leaves out a closed project's own
-  `index.md` and offers the other notes in its folder; the labels "Done" and "Archived" are on the
-  search page, not in quick open (R-3.6.54), whose list stays as it is (product owner, 2026-11-28).
+  archived projects") and points to the filter. The sidebar's notes tree leaves out the folder of
+  every done or archived project (by its shown status, so one closed only through an outer
+  project too), with everything in it; plain folders always show. The "…" beside the Notes
+  heading's "+" (beside each vault's heading when several are open) holds a checkable item, "Show
+  done and archived projects", off by default and remembered on the device (one choice for every
+  tree; storage that refuses means off); on, those folders show, they and what is in them dimmed
+  (the muted text colour), each closed project's folder with a small "Done" or "Archived" label
+  that screen readers hear with the folder's name, and their folder menu keeps the status actions
+  of R-3.6.61 (product owner, 2026-11-29). The project pickers (capture's `#` and `>`
+  suggestions, triage `p`, Move to project, the detail panel's project) offer only active and
+  paused projects. A closed project (R-3.1.67) stays reachable: its page opens from a link, the
+  Projects page's filter or search (where a hit in it is labelled "Done" or "Archived"), a
+  `project:` query lists its tasks (R-3.2.31), and its exact name (title, folder name or key)
+  typed in capture still resolves to it, the chip naming its status ("Plan a birthday · Archived")
+  (docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md).
+  The `>` picker leaves out a closed project's own `index.md` and offers the other notes in its
+  folder; the labels "Done" and "Archived" are on the search page, not in quick open (R-3.6.54),
+  whose list stays as it is (product owner, 2026-11-28).
 - **R-3.6.61** A project's menus (the "…" and right-click of its row in the sidebar, the "…" on its
-  page, its folder's menu in the notes tree, R-3.6.42) offer, by its shown status (its own, or
+  page, its folder's menu in the notes tree, R-3.6.42, shown there for a closed project when the
+  Notes menu shows closed projects, R-3.6.60) offer, by its shown status (its own, or
   closed through a project it rolls up into, R-3.1.67; a project closed only through an outer one
   offers none of the actions below and names the outer project that closes it, docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md): "Mark project done"
   and "Archive project" on an active or paused project; "Reopen project" and "Archive project" on a
   done one; "Unarchive project" on an archived one (it becomes active) (product owner, 2026-11-28). Each sends `set_project_status` (R-3.1.67). Marking done or
-  archiving is always confirmed first, in a dialog titled "Mark “<title>” done?" or "Archive
-  “<title>”?" that says the project leaves the lists and the Projects filter brings it back; when the
+  archiving (here or in the Projects page's status menu, R-3.6.60) is always confirmed first, in a dialog titled "Mark “<title>” done?" or "Archive
+  “<title>”?" that says the project leaves the lists and the Projects page's filter brings it back; when the
   project has open tasks (`ProjectSummary.open_tasks`, sub-projects included) it also says "3 open
   tasks will be hidden" (plural forms from the catalogue) and offers "Complete them" (completing
   them first, `complete_open`) and "Keep them open", else the action itself ("Mark done",
   "Archive"); Cancel and Escape change nothing. Reopening and unarchiving ask nothing
   (docs/proposals/project-archiving.md, convention). Each change shows a toast with Undo, which
   undoes every change it made, newest first (R-3.6.47); a project page that was open stays open.
+- **R-3.6.62** Files in the notes tree (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md): each folder's
+  files (`FolderEntry.files`, R-3.10.14) are rows among its notes, together by shown name (a note
+  without `.md`, a file with its extension) (product owner, 2026-11-28), each with an icon by kind (PDF, image, other file); the
+  attachments folder stays out of the tree (R-3.6.41). The filter matches files by shown name as it
+  does notes. A click or Enter on a PDF or an image opens it as a page in the main area (R-3.6.63)
+  and marks its row as open; on any other file it opens the file in the system's app on desktop and
+  downloads it on the web, as a file card does (R-3.6.36). A file's menu (right-click, "…",
+  Shift+F10 or the menu key) offers Rename, Move to… and Delete; F2 renames and Delete deletes, as
+  for a note, so every file action has a key (R-3.6.41) (product owner, 2026-11-28); dragging a file onto a folder, or onto the
+  tree outside any folder (the top level), moves it there, and onto a note or file row does nothing (R-3.6.42). Each is one core op through `applyOps`
+  (`rename_file`, `move_file`, `delete_file`, R-3.10.25), and the core rewrites every link to the
+  file. Rename offers the file name with its extension. A move shows a toast with Undo; Delete asks
+  first ("Delete “<name>”?", saying that links to the file will point nowhere and that Undo and
+  Changes can bring it back), then shows a toast with Undo, which undoes every change of the op,
+  newest first, as for notes (R-3.6.42). A refused change says "Couldn’t change “<name>”: <reason>"
+  as for notes; when a rename or move would make a link that points nowhere point at the file (R-3.10.25), the reason is "“<note>” links to “<link>”, which isn’t in this vault, so this change would make that link point to this file. Change the link first, or pick a different name or folder." (assumed 2026-11-28, not confirmed). When the file open as a page is renamed or moved the page follows it, and when it is
+  deleted the main area goes back to the Notes place.
+- **R-3.6.63** A PDF or an image opens as a page in the main area like a note
+  (`#/notes/<path>`, docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md): a header with the file's name, its
+  folder and its size (R-3.6.36's format); a PDF as every page, scrolled, each drawn when it scrolls
+  into view, as the viewer of R-3.6.37 draws them (pdf.js, canvas only, nothing in the PDF runs; a
+  PDF pdf.js can't read says "This PDF can’t be shown."); an image at most the page's width, through
+  `<img>` from a `blob:` URL (R-3.6.40). It offers "Open in system viewer" on desktop and "Download"
+  on the web (R-3.6.37), and "Linked from": the notes with a link that resolves to the file
+  (`file_info`'s `linkedFrom`, R-3.10.11), by title, each opening its note, or "No note links
+  to this file." A file the vault doesn't have (deleted meanwhile) reads "<name> isn’t in this
+  vault". A route to any other file (an old address, Recent) shows its name and size with the same
+  open or download button (product owner, 2026-11-28). The Notes tab's "Recent" (R-3.6.1) stays a list of notes: a file page is not remembered in it (product owner, 2026-11-28).
+- **R-3.6.64** Adding files to a folder (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md): "Add file…"
+  in a folder's menu and in the tree's "+" menu (the top level) opens the file picker (several files
+  at once), and files dropped from the file manager onto a folder row, or onto the tree outside any
+  folder (the top level), go there; files dropped onto a note or file row write nothing, and the drag shows they can't be dropped there (assumed 2026-11-28, not confirmed). Each goes to the core on its own (`addFile`, R-3.10.26). A file
+  over 32 MiB is refused before the core is called with "<name> is too large to add. Files can be up
+  to 32 MB."; the core's refusals say "<name> is a note, so it can’t be added as a file." (`invalid`,
+  field `file_name`), the same too-large message (field `bytes`), and otherwise "Couldn’t add <name>:
+  <reason>", a taken name's reason being the conflict message (R-3.10.26). The folder then opens, and
+  a toast says "Added <name> to <folder>" (or "Added <n> files to <folder>"), after the refusals in
+  the same toast, since a toast replaces the one before it. On desktop the window
+  hands dropped files to the page's own drop events (Tauri's `dragDropEnabled` off), so a drop onto
+  the tree or into the editor (R-3.6.38) works as on the web.
+- **R-3.6.65** Tables in the live view (docs/proposals/tables.md; docs/decisions/2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts.md):
+  a table (R-3.1.69) draws off the cursor's lines as a grid in place of its lines: a real table (a
+  header row of column headers, then the body rows), each column aligned as its delimiter row says
+  (left, centre, right; none reads as the start), the header row on the code background, every cell
+  ruled with the border colour, from theme tokens in the light and dark themes; each cell's text as
+  the live view shows it elsewhere (strong, emphasis, strikethrough and inline code styled, their
+  delimiters hidden, a link as a link, a tag as a tag, an embed drawn, a cell's `\|` as `|`); a
+  row's missing cells are empty. On any of its lines the table shows its source, as typed, its marks
+  styled. A click in a cell puts the cursor in that cell's text, at the character clicked where the
+  browser tells which (`caretPositionFromPoint`), else at the end of the cell's text; the table then
+  shows its source. A table wider than the note scrolls sideways inside its own box; the note's page
+  never scrolls sideways. Editing is in the text; there is no grid editor (docs/proposals/tables.md §4).
+  In print (R-3.6.52) a table is the same grid, its cells wrapping to the page, a row never split
+  across pages, and its header row repeated atop each page it runs onto.
+- **R-3.6.66** "Insert table" in the formatting toolbar (R-3.6.50; keyboard reachable as its other
+  buttons, no shortcut) writes a table skeleton, two columns with a header row and one body row, all
+  cells empty (`|  |  |`, `| --- | --- |`, `|  |  |`) (assumed 2026-11-29, not confirmed), on lines of its own:
+  on the cursor's line when that is empty, else after it; a blank line goes before it where the line
+  above has text, and after it where the line below has text, so neither is read into it. The
+  cursor goes into the first header cell, and the insert is a plain text edit saved as typing is.
+- **R-3.6.67** Every task list shows a subtask under its parent (docs/proposals/agent-collaboration.md
+  "Summary" 6, step 1): when the parent (R-3.2.32) is in the list too, in the same group (R-3.6.30),
+  the subtask's row follows the parent's, indented one step per level with a guide line down the
+  indent and its text a little smaller, wherever the core sorted it; the subtasks of one parent keep
+  the list's order. A subtask whose parent is not in the list (filtered out, done in To do, in another
+  group) shows on its own, where the core put it, with "in: <parent title>" in its meta line; search's
+  ranked hits are never nested, and name every subtask's parent so. No row shows twice. A parent shows
+  its progress, "2/3" (its closed direct subtasks of how many, R-3.2.32; read out as "2 of 3 subtasks
+  done"), whatever the list shows of them, and, when any of its subtasks are in the list, a chevron
+  that folds them away and back. Which parents are folded is remembered per list on the device
+  (browser storage, by the parent's `@id`, else its note and line; the latest 500 kept); a list of
+  more than 200 rows starts with its parents folded (assumed 2026-11-29, not confirmed), others open. Ticking a parent
+  completes only the parent (its subtasks stay as they are); its "…" menu offers "Complete all
+  subtasks" while any is open (`complete_subtasks`, R-3.10.28: one change, an Undo toast). The list's
+  keys (R-3.6.14) act on a subtask as on any row, the arrow keys up and down move through the rows
+  shown; Left folds an open parent, else goes to the row's parent; Right unfolds a folded parent,
+  else goes to its first subtask. For assistive technology the list is a tree (`tree`, `treeitem`)
+  whose rows give their level, their position among their siblings and the siblings' number, and,
+  on a parent, whether its subtasks are shown. Dragging a parent moves its subtree (R-3.1.44); the
+  rows of its own subtree are no drop target (the core refuses that move too). Printing prints the
+  rows nested, every parent unfolded (docs/decisions/2026-11-29-task-lists-are-an-aria-tree-and-the-index-keeps-each-note-s-.md).
+- **R-3.6.68** Every task list's bar has "Assigned to" beside "To do · Done · All" (R-3.6.45): a
+  select of Anyone (the default), Me, Unassigned, then everyone assigned in the list's vaults
+  (`listAssignees`, R-3.2.33), an agent shown as "<name> (agent)". The choice goes to the core with
+  the query (`queryTasks(scope, query, status, assign)`, R-3.10.28) as `assign:<handle>`,
+  `assign:me` or `assign:none` (R-3.2.13), so a saved view holds the same filter as query text.
+  It is remembered per list on the device as the status choice is (storage that refuses means
+  Anyone). "Me" is the caller's handle (R-3.2.13): the local app has none, so it offers no "Me"
+  until sharing gives the device one (assumed 2026-11-29, not confirmed). The select shows only
+  once anyone in the vault is assigned, or while a choice narrows the list (assumed 2026-11-29, not confirmed). A task added
+  while the list is narrowed to an assignee is not assigned to them (assumed 2026-11-29, not confirmed). An
+  agent's avatar on a row (R-3.6.13) is an agent mark, not initials, named "Assigned to the agent
+  <name>". Search has no "Assigned to": its filter is its query text (`assign:sam`, R-3.2.29).
+- **R-3.6.69** Blockers in the app (docs/proposals/agent-collaboration.md "Summary" 4, step 2): a
+  blocked task's row (R-3.2.34) shows a chip "Blocked by <title>" for one open blocker, "Blocked by
+  N tasks" for several, its tooltip naming each open blocker, beside the status chip and never in
+  its place; an open task whose blockers are all closed or missing shows none. The chip is the
+  catalogue's text, translated, never the vault's status name. The detail panel (R-3.6.17) lists
+  "Blocked by": each blocker with its state (open, done or cancelled, the last two struck through;
+  a missing one as "Missing task <id>"), its title opening that task's details, and a remove
+  button (`remove_blocker`, R-3.10.29); then "Add blocker…", a search field over the vault's open
+  tasks (each word typed matched as text in the title or description, R-3.2.2, through the task
+  query, so a task without an `@id` is offered too and `add_blocker` gives it one), leaving out
+  the task itself and its blockers, listing at most 20 matches (assumed 2026-11-29, not confirmed;
+  once the typing pauses, the query asks the core for no more than those plus the ones left out,
+  its `limit`, and only the answer for the text now in the field is offered):
+  the arrow keys move through the matches, Enter or a click adds the one chosen (`add_blocker`),
+  Escape closes it. Then "Blocks": each task whose `@blocked-by` resolves to this one, its title
+  opening its details. Both are lists headed by their name, so assistive technology reads their
+  length; the search field is a combobox over a listbox. `is:blocked` works in views, `query`
+  blocks and search as any term (R-3.2.29: a term only tasks have).
+- **R-3.6.70** Claims in the app (docs/proposals/agent-collaboration.md "Summary" 3, step 3;
+  docs/decisions/2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h.md): a row whose task is held (`hold`, R-3.10.30) shows a chip naming
+  the holders ("Taken by Claude", agents shown as their assignees are), beside the status chip;
+  a stale one shows a "Stale" chip instead, its accessible name saying who holds it and that it
+  has not changed for a while; a hold naming nobody shows no chip unless it is stale. The detail
+  panel shows the same: the row's chip, and beside it since when the claim was made ("Since
+  29 Nov 2026, 10:00", when history knows it), whenever the row shows a chip. The row's
+  "…" menu and the detail panel offer "Take this" on an open task nobody holds (`claim_task`,
+  the conditional claim, as the person using the app) and "Release claim" on a held one, whoever
+  holds it (`release_claim`).
+  The app's person has no handle locally, so "Take this" sets the claim status and assigns nobody (assumed 2026-11-29, not confirmed).
+  A refusal is worded by the app from its reason (someone has taken it, it is
+  done, cancelled, blocked or has another status). A person's other edits stay last-write-wins:
+  when the write of an op on a task went over a hold the row did not show (`held_before`), a
+  toast says who took the task ("Sam took this task a moment ago"; "Someone …" when nobody is
+  named) with Undo, which undoes that write. The claim is local: the desktop app has no sync yet
+  (R-3.4.30).
+- **R-3.6.71** The decision handoff in the app (docs/proposals/agent-collaboration.md "Summary" 5,
+  step 4): completing a task through its checkbox (a list's row, `x`, the detail panel, a
+  `query` block, the editor's checkbox) asks "What was decided?" when the row says `blocking`
+  (R-3.10.31) or, in the editor, when the core's details say so. A dialog: how many tasks wait
+  on it and its title, a one-line "Outcome" field (a combobox: a `[[` before the caret offers the
+  vault's notes and headings from the core's suggestion search, R-3.6.21, at most 8, the arrow
+  keys moving, Enter or Tab or a click inserting `[[<name>]]`, Escape closing the list only),
+  a hint that it is optional and how to link, and Cancel, Skip and Complete. Complete sends
+  `complete` with `outcome` (line breaks and runs of spaces as one space; blank sends none);
+  the completion toast with Undo follows as for any completion (R-3.6.15).
+  The dialog asks only when an open task waits on the one completed (assumed 2026-11-29, not confirmed).
+  The field starts with the task's Outcome when it has one, else the titles of its done direct subtasks joined by "; " (assumed 2026-11-29, not confirmed).
+  Skip completes without an Outcome (one the task has stays); Cancel or Escape completes nothing (assumed 2026-11-29, not confirmed).
+  When the details cannot be read the completion goes ahead without asking, the Outcome
+  being optional. The detail panel's "Blocked by" (R-3.6.69) shows under each blocker its answer
+  (`TaskDetail.answers`): "Outcome: <text>", "Chosen: <options>" (an `Intl` list) and "Notes:"
+  with each linked note opening it; nothing for a blocker without one.
+- **R-3.6.72** Overwrites in the Changes feed (R-3.6.23, R-3.3.81): an entry whose `overwrote`
+  is set says who replaced whose change and when ("Claude (agent)'s write replaced a change by
+  This app from 14:02."; several changes counted and their authors listed with `Intl`, the
+  earliest change's time), on a warning-tinted band inside the entry, with Restore
+  (`restore`, R-3.10.32; its accessible name repeats the sentence). Restore's toast says the text
+  is back beside the newer one, or, when the merge kept both versions of the same lines in a
+  conflict callout, that the note now shows both. Once `restored`, the band says "Restored" and
+  offers no Restore. The entry's Undo stays as it is.
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -2071,6 +2483,8 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   would read as a tag (a later `#word`, a `#Name` chip turned back into text: `\#work`), so
   capture never makes a tag (R-3.7.15; docs/decisions/2026-11-27-folder-case-renames-in-two-steps-project-index-notes-keep-th.md); other turned-back text is saved as typed. The
   preview's title keeps the input's text (R-3.7.1, R-3.7.11).
+  A typed token whose value the writer refuses (a backtick or `]]`, R-3.1.27; a value typed in capture is always balanced and on one line) is no token: it stays title text, saved escaped (`` \@due(next `p1 week) ``) wherever the saved line would read it as a token (a backtick in an escaped one's value pairs on that line, so one the saved line reads as code is saved as typed, and nothing is escaped that need not be), sets no field, and the text inside it is still never parsed (R-3.7.2), so the capture saves with nothing lost (assumed 2026-11-29, not confirmed).
+  A typed token's value runs to its matching `)`, nested parentheses included (R-3.1.13), so a shortcut inside it (`@x(a (b) p1 )`) is never read as a phrase.
 - **R-3.7.15** `#Name` or `#"Quoted name"` (whitespace inside collapsed) names the task's project
   and is a chip (field `project`); the name is the word after `#` without trailing punctuation and
   starts with a letter or digit (a digit too, as `>Name` takes it, so `#2027` names a project
@@ -2265,8 +2679,10 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   other forms (`20261128`, `+002026-11-28`, a date with a time) are refused as invalid.
 - **R-3.10.3** Errors carry a language-neutral code, `notFound`, `conflict`, `invalid`, `io`,
   `unavailable` or `internal`, an English message for logs, and, when the error is about one
-  request field, that `field` (left out otherwise); the web client passes them as
-  `{ code, message, field? }` objects. A changed note is `conflict`; an operation's refusal is `invalid` or
+  request field, that `field` (left out otherwise), and, for a refusal the app words itself,
+  `refusal`, a language-neutral `kind` with the names its message needs (left out otherwise;
+  `danglingLink`, R-3.10.25; `duplicateBlockerId` with `id`, R-3.10.29); the web client passes them as `{ code, message, field?, refusal? }`
+  objects. A changed note is `conflict`; an operation's refusal is `invalid` or
   `notFound`; a storage failure is `io`.
 - **R-3.10.4** Every write is the calling actor's. An operation that changes one note runs again
   under the vault's write lock on that note's current text, so other writers never make it fail;
@@ -2326,8 +2742,8 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   onto it with the 3-way merge, or the intended text again when it was removed meanwhile; an
   intended removal of a note changed since is not replayed, so the edit stays (E13). Replaying twice
   changes nothing more.
-- **R-3.10.10** `add_attachment(note, file_name, bytes)` writes the file into the attachments folder
-  as the caller, named and reused by R-3.1.59, and returns its `path` and `link` (`![[<path>]]`).
+- **R-3.10.10** `add_attachment(note, file_name, bytes)` writes the file into the attachments folder,
+  at the note's folder path inside it (R-3.1.59), as the caller, named and reused by R-3.1.59, and returns its `path` and `link` (`![[<path>]]`).
   It does not change the note: the caller inserts the link through its own write (the editor's
   buffer; the CLI and MCP append it). `note` must be a note path (`invalid`). A file whose name (as
   given, or as made portable) ends in `.md` in any letter case is refused with `invalid`, field
@@ -2339,7 +2755,10 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   for a note or a path under `.mimirbase/`, `notFound` when missing). `list_attachments(note?)` lists the
   files that are not notes, outside `.mimirbase/`, in path order, each with its `size` in bytes and
   `linkedFrom`: the notes with a link resolving to it (R-3.1.59), in path order; with `note`, only
-  the files that note links to (`notFound` for a note the vault lacks). `resolve_link` answers
+  the files that note links to (`notFound` for a note the vault lacks). `file_info(path)` gives one
+  such file's `size` and `linkedFrom` as `list_attachments` does, each linking note with its `title`,
+  for the file's page (R-3.6.63), without listing every file (`notFound` when the vault has no such
+  file). `resolve_link` answers
   `{ file: path }` for a link that resolves to such a file. A file written or removed outside the
   app is taken in when reported (`file_changed`) or on `reload`.
 - **R-3.10.12** A task's detail lists in `attachments` the files that are not notes linked from its
@@ -2357,15 +2776,18 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   to the system browser through the same opener, only an absolute `http` or `https` address with a
   host; anything else is `invalid` with `field` `url`. The web client's bindings are `addAttachment`, `readFile` (a `Uint8Array`) and
   `listAttachments`; it has no opener (the UI downloads instead) (docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md).
-- **R-3.10.14** `list_folders(root?)` lists the notes tree: every folder holding a note at any
-  depth and every empty folder (one holding no file at any depth, R-3.10.15), parents before their
+- **R-3.10.14** `list_folders(root?)` lists the notes tree: every folder holding a note or another
+  file at any depth and every empty folder (one holding no file at any depth, R-3.10.15), parents before their
   subfolders in path order, the vault's root (`path` `""`, named after the vault) first; each with
-  `folders`, its direct subfolders (alphabetical, folded), and `notes`, its direct notes (by folded
-  title). Without `root`, the views folder and the attachments folder (R-3.1.59) are left out; project
+  `folders`, its direct subfolders (alphabetical, folded), `notes`, its direct notes (by folded
+  file name), and `files`, its direct files that are not notes (R-3.1.68), by folded file name, each
+  with `path`, `name` (the file name with its extension), `kind` (`pdf` for `.pdf`, `image` for
+  R-3.6.36's image extensions, else `other`, ASCII case ignored) and `size` in bytes, from the storage
+  without reading the file (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md). Without `root`, the views folder and the attachments folder (R-3.1.59) are left out; project
   folders (R-3.1.36) are shown with their notes, and the app marks them by `ProjectSummary.folder` (product owner, 2026-11-27: "Project folders should be
   first class notes in our new notes navigation tab."; docs/decisions/2026-11-27-new-folder-makes-an-empty-folder-numeric-dates-follow-the-da.md). With `root`, only that
   folder and what is under it. A hidden folder (`.mimirbase/`, any segment starting with `.`) is
-  `invalid` as `root` and never listed.
+  `invalid` as `root` and never listed, nor is a file whose name starts with `.` (R-3.1.68).
 - **R-3.10.15** `create_note { folder, name }` writes `<folder>/<stem>.md` holding `# <name>`
   (`""`: the root); the stem is the name made portable as R-3.1.53 makes a promoted note's
   (`#`, `[`, `]` also become `-`; `Untitled` when nothing is left), with ` 2`, ` 3`, … when taken
@@ -2475,6 +2897,95 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   (R-3.2.31). The ops are `set_status { task, status }` (R-3.1.66) and `set_project_status { folder,
   status, complete_open }` (R-3.1.67); the latter's result lists every change it made, so one undo
   takes all of them back.
+- **R-3.10.25** File ops in the notes tree (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md), each through `applyOps` as the caller,
+  on a vault file that is not a note and not under `.mimirbase/` (else `invalid`; a file the vault
+  lacks is `notFound`): `rename_file { path, name }` renames it in its folder to a name as typed,
+  made portable as R-3.1.59 makes an added file's name (never numbered); `move_file { path, folder }`
+  moves it into `folder` (`""`: the root), keeping its name; both first rewrite every link that
+  resolves to it (R-3.1.59, `ops::rename_file_links`), then rename the file through history, undo
+  the link rewrites when the file can't be moved, and return the new path in `created`. Every link
+  is checked afterwards: one the rewrite couldn't carry over (a reference-style link, a destination
+  with a title, a name the parse reads otherwise beside another link, such as `_.png` twice on a
+  line) makes the op `invalid`, naming the note, and what was written is undone (product owner, 2026-11-28).
+  So does a link that pointed nowhere (R-3.1.68) and would point at the file at its new path, the link left as written: the op is `invalid` with `refusal` `{ kind: "danglingLink", note, link }` (the note's path, the link's target as written), said only when no link was lost (assumed 2026-11-28, not confirmed). The folder a
+  move leaves follows R-3.3.1, as a moved note's does. `delete_file { path }` removes it through
+  history; links to it are left as written (R-3.1.68). Every op returns its history changes in
+  `changes`, so Undo, newest first, restores the file and its links. A new name that ends in `.md`
+  in any letter case is `invalid` with `field` `name` (a file never becomes a note); a name or
+  folder starting with `.` (hidden, R-3.1.68) is `invalid`; a target a file or note already has
+  (letter case ignored), except the file itself in other letter case (R-3.1.3), is `conflict` and
+  nothing is overwritten (product owner, 2026-11-28); a folder in another spelling of one that holds files where storage folds case is `invalid`, as R-3.10.16 says for notes.
+- **R-3.10.26** `add_file(folder, file_name, bytes)` writes a new file into `folder` (`""`: the root;
+  made when missing) as the caller and returns its `path` and `link` (`![[<path>]]`, as
+  R-3.10.10). The name is made portable as R-3.1.59 makes an added file's, but never numbered and
+  never reused: a name a file or note in the folder already has (letter case ignored) is `conflict`
+  and nothing is written (product owner, 2026-11-28). A name that ends in `.md` in any letter case is `invalid` with `field` `file_name` (notes are made as notes, R-3.10.15) (product owner, 2026-11-28);
+  a name starting with `.`, or a hidden folder, is `invalid`; more than 32 MiB is `invalid` with
+  `field` `bytes`, on every platform, the web build included, as for attachments (R-3.10.10) (product owner, 2026-11-28).
+- **R-3.10.27** The desktop shell's bridge carries `add_file` as raw bytes, as `core_add_attachment`
+  does (R-3.10.13): `core_add_file` takes the file as the request body and the vault, folder and file
+  name percent-encoded in the `x-vault`, `x-folder` and `x-file-name` headers. The web client's
+  binding is `addFile`. `rename_file`, `move_file` and `delete_file` are ops (`applyOps`) on both.
+- **R-3.10.28** People and agents in the session's shapes (docs/proposals/agent-collaboration.md
+  step 1): `query_tasks(query, status?, assign?)` takes the list's "Assigned to" choice
+  (R-3.6.68) beside its status choice (R-3.10.18): `"me"`, `"none"` or `{ "handle": … }` (the
+  query language's `Assignee`), ANDed with the whole filter as `assign:me`, `assign:none` or
+  `assign:<handle>` (R-3.2.13; `me` is the caller's handle, none in the app, so it matches nothing
+  there); none is everyone. It changes neither `status_fixed` nor `defaults`. A `TaskRow` gives
+  `parent` (`RelatedTask`: line, id, title, status), `depth` and `progress` (`{ done, total }`),
+  as R-3.2.32 says. The op `complete_subtasks { task }` completes every open subtask of the task,
+  at any depth, as completing each would (`@done` with the instant, a recurring one's next
+  instance, R-3.1.46, R-3.1.47), leaving the task and its done and cancelled subtasks as they are,
+  in one change of its note, so one undo takes it back; a task without open subtasks writes
+  nothing. Completing a task (`complete`) never touches its subtasks. The web client's binding is
+  `queryTasks(query, status, assign)`, the desktop shell's `core_query_tasks` takes `assign`.
+- **R-3.10.29** Blockers in the session's shapes (docs/proposals/agent-collaboration.md step 2): a
+  `TaskRow` gives `blocked` and `blocked_by` (`Blocker`: `{ id, task }`, `task` the resolved
+  `LinkedTask` or null for a missing one) and `TaskDetail` `blocks` (`LinkedTask`s:
+  `{ id, path, line, title, status }`, `id` null for a task without one), as R-3.2.34 says. The op
+  `add_blocker { task, blocker }` (two task addresses) gives the blocker an `@id` when it has none
+  (its line only, R-3.1.42), then adds `@blocked-by(<its id>)` to the task's line after its last
+  `@blocked-by`, else at the token's canonical place (R-3.1.27), with the task's own `@id` when it
+  has none; it changes only those lines, one change per note in one apply. A blocker already on
+  the task writes nothing; the task itself, or a blocker whose `@id` is invalid, is `invalid`.
+  A blocker whose existing `@id` resolves (R-3.1.70) to another task, a duplicate id (R-3.1.30) on the task itself or a third task, is `invalid` with the refusal `{ kind: "duplicateBlockerId", id }`, which the app words, telling the user to run `mimirbase lint --fix`, nothing written and every `@id` kept (assumed 2026-11-29, not confirmed).
+  `remove_blocker { task, id }` removes every `@blocked-by` whose value, trimmed, is `id` from the
+  task's line; one not there writes nothing. Both go through `apply` on the desktop and the web
+  alike, with no new bridge command.
+- **R-3.10.30** Claims in the session's shapes (R-3.3.79): a `TaskRow` gives `hold` (`Hold`:
+  `{ by, instance, since, stale }`, `since` RFC 3339 in UTC, or null when nobody holds it). The
+  ops `claim_task { task, force? }` and `release_claim { task }` claim and release as the actor,
+  a person with no handle and no mode (the app); a refusal is `conflict` with the refusal
+  `{ kind: "claimRefused", reason, … }` (`reason` and its fields as MCP's `claim_refused` data),
+  which the app words; taking a task already the caller's, or releasing one nobody holds, writes
+  nothing. Every op's `ApplyResult` gives `held_before`: who held the task the last op changed in
+  the version its write replaced (null when nobody did), for R-3.6.70's notice. Through `apply`
+  on the desktop and the web alike, with no new bridge command.
+- **R-3.10.31** The decision handoff in the session's shapes (R-3.1.71, R-3.3.80): the op
+  `complete { task, outcome? }` writes the Outcome with the completion in one change of the note,
+  so one undo takes both back; a blank or absent `outcome` writes none, a line break is
+  `invalid` with nothing written. A `TaskRow` gives `blocking`: whether an open task's
+  `@blocked-by` resolves to it (worked out, never written). `TaskDetail` gives `outcome` (its
+  own, or null) and `answers`: for each `@blocked-by` that resolves, in written order, an
+  `Answer` `{ id, outcome, ticked, notes }`: the blocker's Outcome, its done direct subtasks
+  (`RelatedTask`s) and the notes the Outcome's line and the ticked options' lines link to, each
+  once in order of appearance, as `AnswerNote` `{ path, title, text }`.
+  A note's `text` is its whole text when it is at most 4 KiB (4096 bytes), else null (assumed 2026-11-29, not confirmed).
+  Through `apply` and `get_task` on the desktop and the web alike, with no new bridge command.
+- **R-3.10.32** Overwrites in the session's shapes (R-3.3.81): a `ChangeEntry` gives `overwrote`:
+  null, or `{ changes, restored }`, `changes` the replaced changes oldest first
+  (`OverwrittenChange` `{ id, actor, at }`) and `restored` true once every line of theirs the
+  write removed is in the note again, or merging them back would change nothing. `restore(change)`
+  merges the replaced changes' edit onto the note's current text with the 3-way merge (3.4), as the
+  caller, so the replaced text comes back and nothing written since is lost (E13): what the merge
+  cannot reconcile it keeps both ways in a conflict callout, named in the result's `merges`, and
+  a winner rule's losing values go into the record as a sync merge's do (R-3.4.24); a note the
+  write removed is written again with the version it removed; text already back writes nothing.
+  The edit merged, for `restore` and for `restored` alike, is the replaced changes' own edits as R-3.3.81 says, not the whole range up to the version the write replaced, so Restore never brings back text the writer added and then removed itself (assumed 2026-11-29, not confirmed).
+  The note is followed forward across its whole-note renames and moves since the write (the reverse of R-3.3.79's lineage), for `restore` and for `restored` alike; when that ends in a delete, `restore` is `conflict` ("the note was deleted since") and writes nothing, and the entry carries no `overwrote` (no Restore) (assumed 2026-11-29, not confirmed).
+  A change that replaced nothing (or not a change id) is `invalid`, an unknown one `notFound`, a
+  version history no longer keeps `conflict`. The desktop shell's command is `core_restore
+  { vault, change }`, the web binding's `restore(change)`.
 ### 3.11 Remote MCP: OAuth
 `mimirbased` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/mimirbased/src/oauth.rs` and
@@ -2598,6 +3109,12 @@ the storage adapters and a client wrapper
   vaults is offered the read tools only and its writes are refused with `read_only`; a vault
   outside the scope is `not_found`. Browser requests are refused unless their origin is allowed
   (R-3.11.8), and the `Host` must be this server's public host or a loopback address.
+- **R-3.13.8** Claims through `/mcp` (R-3.3.79): each MCP session (its `Mcp-Session-Id`) is its
+  own instance, so two connections with one token are two instances; the server's copy writes the
+  claim to the store, which is the commit (R-3.4.30). The server reads no claim mode from the
+  vault's `config.toml`, which any editor could widen: an agent token claims in the default
+  `assigned` mode. A mode on the agent token, set by an owner, is a follow-up (agent tokens have
+  no place for it yet).
 
 ## 4. Architecture
 

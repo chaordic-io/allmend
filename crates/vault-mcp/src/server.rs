@@ -95,6 +95,10 @@ pub struct CallerVault {
     /// Whether the caller may only read it (a viewer).
     pub read_only: bool,
     lazy: Arc<Lazy>,
+    /// How its claims are confirmed (R-3.4.30) and whether its `config.toml` sets agents'
+    /// claim modes (R-3.3.79): stdio's service says; a server-side vault has no sync client to
+    /// confirm with and takes no mode from a file any editor could change.
+    claims: (crate::service::Confirm, bool),
 }
 
 impl CallerVault {
@@ -145,7 +149,16 @@ impl CallerVault {
                 settings,
                 opened: OnceLock::new(),
             }),
+            claims: (crate::service::Confirm::None, false),
         }
+    }
+
+    /// The same vault, its claims confirmed by `confirm` and agents' claim modes read from its
+    /// `config.toml` when `config_modes` (a local vault, R-3.3.79, R-3.4.30).
+    #[must_use]
+    pub fn with_claims(mut self, confirm: crate::service::Confirm, config_modes: bool) -> Self {
+        self.claims = (confirm, config_modes);
+        self
     }
 
     /// The vault's session, opened on the first call in this request; later calls (and clones)
@@ -195,6 +208,9 @@ impl std::fmt::Debug for CallerVault {
 pub struct Caller {
     /// The actor their writes are attributed to.
     pub actor: Actor,
+    /// Their instance, for claims (R-3.3.79): a remote MCP session's id; stdio's from the
+    /// service (`mimirbase mcp --instance`, else one per process).
+    pub instance: Option<String>,
     /// The vaults in scope.
     pub vaults: Vec<CallerVault>,
 }
@@ -239,12 +255,11 @@ impl StdioResolver {
         let client = ctx.peer.peer_info().map(|i| i.client_info.name.clone());
         Caller {
             actor: actor_for(client.as_deref()),
-            vaults: vec![CallerVault::open(
-                name.clone(),
-                name,
-                self.read_only,
-                self.service.handle(),
-            )],
+            instance: self.service.instance().map(str::to_owned),
+            vaults: vec![
+                CallerVault::open(name.clone(), name, self.read_only, self.service.handle())
+                    .with_claims(self.service.confirm().clone(), self.service.config_modes()),
+            ],
         }
     }
 }
@@ -338,7 +353,17 @@ pub fn dispatch(caller: &Caller, name: &str, mut args: Value) -> Result<Value, T
         return Err(ToolError::new("unknown_tool", format!("no tool `{name}`")));
     }
     let vault = pick(caller, &mut args)?;
-    VaultService::shared(vault.session()?).call(name, args, &caller.actor, vault.read_only)
+    let (confirm, config_modes) = vault.claims.clone();
+    VaultService::shared(vault.session()?)
+        .with_confirm(confirm)
+        .with_config_modes(config_modes)
+        .call_as(
+            name,
+            args,
+            &caller.actor,
+            caller.instance.as_deref(),
+            vault.read_only,
+        )
 }
 
 impl McpServer {
@@ -397,7 +422,8 @@ fn args_schema(name: &str) -> Arc<rmcp::model::JsonObject> {
     use rmcp::handler::server::common::schema_for_type as s;
     match name {
         "query_tasks" => s::<args::QueryTasks>(),
-        "get_task" => s::<args::TaskById>(),
+        "get_task" | "release_task" => s::<args::TaskById>(),
+        "claim_task" => s::<args::ClaimTask>(),
         "create_task" => s::<args::CreateTask>(),
         "capture" => s::<args::Capture>(),
         "update_task" => s::<args::UpdateTask>(),

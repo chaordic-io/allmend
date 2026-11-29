@@ -3,7 +3,7 @@ title: People and agents working together — assignment, claims, blockers and d
 status: accepted             # proposal | accepted | building | built | dropped
 date: 2026-11-27
 area: [ux, mcp]
-decisions: [2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h]
+decisions: [2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h, 2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an]
 ---
 
 > Settled with the product owner in conversation on 2026-11-27 ("I think I'd take your suggestions. We
@@ -126,3 +126,122 @@ After statuses and priority (which this builds on):
 All of the above is the product owner's agreement in conversation, 2026-11-27 (quotes in the request).
 
 ## Built
+
+### Step 1 (2026-11-29): nested subtasks in lists, "Assigned to", assignee identities
+
+- **Core:** query hits and rows carry each task's `parent`, `depth`, `progress` (closed direct
+  subtasks of how many) and, on hits, its `subtasks` and `assignees`; the index keeps each note's
+  task tree (SPEC R-3.2.32, R-3.2.33). `query_tasks(query, status?, assign?)` takes the "Assigned
+  to" choice as an `assign:` term; the op `complete_subtasks` completes every open subtask in one
+  change (R-3.10.28). Bridges: `core_query_tasks` `assign`, the web binding's third argument.
+- **MCP and CLI:** `query_tasks` hits name the tree and assignees; `mimirbase ls` shows
+  `assign:` terms, `subtasks 1/3` and `in: <parent>` (R-3.3.57, R-3.3.77). No CLI `ls --tree`
+  (follow-up if wanted).
+- **App:** every task list nests subtasks under their parents (indent, guide line, smaller text,
+  "2/3", chevron, folds remembered per list per device, long lists start folded), a breadcrumb for
+  a subtask shown alone, "Complete all subtasks" in the "…" menu, Left/Right, an ARIA tree, drag
+  that never drops a parent into its own subtree, nested print (R-3.6.67); "Assigned to" beside
+  To do · Done · All, agents marked (R-3.6.68). Search's hits stay ranked, not nested.
+- **Guide:** version 7, "Working with people" adds agents in saved views and the app's filter and
+  the task tree in `ls` and `query_tasks`.
+- **Decision:** docs/decisions/2026-11-29-task-lists-are-an-aria-tree-and-the-index-keeps-each-note-s-.md.
+- **Assumed (2026-11-29, not confirmed):** progress counts closed (done and cancelled) direct
+  subtasks; a list of more than 200 rows starts folded; no "Me" while the device has no handle;
+  "Assigned to" shows only once someone in the vault is assigned (or a choice is on); a task
+  added while the list is narrowed to an assignee is not assigned to them.
+
+### Step 2 (2026-11-29): `@blocked-by`, derived blocked, "Blocked by / Blocks", `get_task` with blockers
+
+- **Format and core:** `@blocked-by(<task id>)` is a known, repeatable token after `@assign`
+  (R-3.1.16, R-3.1.18, R-3.1.70), a set in the merge (R-3.4.7); its values count as taken ids
+  (R-3.1.42). Lint warns `unknown-blocker` and `blocker-cycle` (R-3.1.54, R-3.1.55; cycles found
+  with an iterative Tarjan). The index keeps each task's blocker ids and the reverse edges;
+  blocked is worked out at query time, one lookup per edge (R-3.2.34), cache layout 7.
+  Ops `add_blocker` (gives the blocker an `@id` on demand) and `remove_blocker`
+  (R-3.10.29); rows carry `blocked` and `blocked_by`, the detail `blocks`.
+- **Blocked is its own state, not a status** (the summary's item 4 said "`status:blocked`"; since
+  statuses became renameable vault config, R-3.1.65, that can't mean a status name any more):
+  `is:blocked` / `-is:blocked` in the query language, never written, never `status_name`;
+  `status:` terms stay as R-3.2.30 says (R-3.2.4, R-3.2.34). Earlier examples
+  (`assign:agent:claude -status:blocked`) now read `-is:blocked`.
+- **MCP and CLI:** `update_task` `add_blocked_by` / `remove_blocked_by`; `get_task` `blocked`,
+  `blocked_by` (id, state open/done/cancelled/missing, title, place) and `blocks`; hits carry
+  `blocked` and `blocked_by`; `mimirbase edit --blocked-by / --unblock`, `show` lists "blocked by"
+  and "blocks", `ls` marks `is:blocked` (R-3.3.45, R-3.3.57, R-3.3.78).
+- **App:** the row's "Blocked by …" chip beside the status chip; the detail panel's "Blocked by"
+  (states, links, remove, missing ones), "Add blocker…" (a task search, combobox) and "Blocks"
+  (R-3.6.69); catalogues in all 12 locales.
+- **Guide:** version 9, "Working with people" adds blockers (and the decision request marks the
+  asking task blocked by the question); nothing of claims, Outcome or overwrite detection.
+- **Decision:** docs/decisions/2026-11-29-blocked-is-a-state-worked-out-from-blocked-by-never-a-status.md.
+- **Assumed (2026-11-29, not confirmed):** blocked is its own state found with `is:blocked`, not
+  the vault's "Blocked" status; a cancelled blocker blocks no more than a done one; a missing
+  blocker (unknown id, deleted, another vault's) blocks nothing, lint warns, the app shows it
+  missing; a cycle blocks its open tasks, lint warns, the ops still write one.
+
+### Step 3 (2026-11-29): the conditional claim, modes, instances, release, stale, next
+
+- **Core:** `ops::decide_claim` / `decide_release` (pure) and `claim_task` / `release_task` (the
+  line's edit); `Session::claim` / `release` decide under the vault's write lock on the note's
+  current text (`Vault::write_claim`), again on every retry, so one claim wins of any number in
+  one folder; history's records carry a claim note with the instance (R-3.3.9, R-3.3.79);
+  `Session::hold` (who holds a task, stale from history), `next_task` (Today's order). Config:
+  `claim_status`, `claim_stale_minutes`, `[agents.<name>] claim` (R-3.3.4). Rows carry `hold`,
+  apply results `held_before`; ops `claim_task`, `release_claim` (R-3.10.30).
+- **Sync:** `SyncClient::confirmed`: pull, claim, push that file at once; a server refusal puts the
+  claim back, pulls and decides again; offline it is refused (R-3.4.30).
+- **MCP and CLI:** `claim_task`, `release_task`; `mimirbase claim`, `release`, `next --for
+  [--claim]`, `--instance`, `mimirbase mcp --instance`; exit 7 for a refusal (R-3.3.53,
+  R-3.3.79); remote MCP sessions are instances, and the server reads no mode from the file
+  (R-3.13.8; a mode on the agent token is a follow-up).
+- **App:** the "Taken by" and "Stale" chips, "Take this" and "Release claim", the "moved
+  underneath" notice with Undo (R-3.6.70); local until app sync.
+- **Guide:** version 10, "Working with people" adds claiming, `next --claim`, modes, instances
+  and releasing.
+- **Decision:** docs/decisions/2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an.md.
+- **Assumed (2026-11-29, not confirmed):** the claim status is the vault's first status unless
+  `claim_status` names another, and with `statuses = []` a claim only assigns; `claim_stale_minutes`
+  (120) sets the stale time; a done, cancelled or blocked task, or one with any other status
+  (a hand-set "Blocked" too), needs `force`, which never takes a held task or widens a mode; a
+  person releases any claim, an agent only its own; a release with a server is confirmed and
+  refused offline; the app's "Take this" assigns nobody (no handle locally).
+- **Follow-ups:** a claim mode on agent tokens (owners, server side); app sync (then the app's
+  claims are server-confirmed); `next --wait` (step 6).
+
+### Steps 4 and 5 (2026-11-29): the decision handoff (Outcome) and overwrite detection
+
+- **Format and core (step 4):** a task's Outcome is a description line `Outcome: <text>`
+  (R-3.1.71, 01 "Structure"): found among the description lines (first one, outside code, the
+  English marker, case-sensitive), written as one line after the description above the first
+  subtask, an existing one replaced; checked to read back (property test: round trip, other
+  tasks unchanged, minimal edit). `complete` takes `outcome`, written in the same change
+  (R-3.10.31). Rows carry `blocking`; `TaskDetail` carries `outcome` and `answers` (each
+  resolving blocker's Outcome, ticked options and linked notes, a note's text up to 4 KiB).
+  Backlinks already named the task whose Outcome links a note (a test pins it).
+- **MCP and CLI (step 4):** `complete_task` `outcome`; `get_task` gives each blocker's
+  `outcome`, `ticked`, `notes`, and the task's own `outcome`; `mimirbase done --outcome`,
+  `show` prints the answer under each `blocked by:` (R-3.3.80).
+- **App (step 4):** the "What was decided?" dialog on completing a task an open task waits on
+  (row, `x`, query blocks, the editor's checkbox): pre-filled with the ticked options or the
+  existing Outcome, `[[` note suggestions (combobox), Cancel, Skip, Complete; the detail panel's
+  "Blocked by" shows each blocker's Outcome, choice and notes (R-3.6.71).
+- **Core (step 5):** overwrite detection over history (R-3.3.81): an `external` or agent write
+  that removed lines another author's change of the last `overwrite_minutes` (10) added, put
+  down by line multisets (linear; a 50 000-line test) and confirmed by the merge (a write that
+  kept the change in another form is none); never the writer's own text, `system`'s or a
+  create. `restore(change)` merges the replaced edit back onto the current text, keeping both
+  (R-3.10.32); `ChangeEntry.overwrote` `{changes, restored}`. Bridges: `core_restore`, the web
+  binding's `restore`.
+- **App (step 5):** the Changes entry's band "Claude (agent)'s write replaced a change by This
+  app from 14:02." with Restore, then "Restored" (R-3.6.72).
+- **Guide:** version 11, "Working with people": the handoff (options ending in `Other: …`, the
+  Outcome, reading the answer in `show`/`get_task`, `done --outcome`), the state-vs-content rule,
+  re-reading before a whole-file write (the flag), and the work log convention (`Log:` with one
+  bullet per entry, or a linked note).
+- **Decision:** docs/decisions/2026-11-29-overwrite-detection-compares-line-multisets-of-versions-hist.md.
+- **Assumed (2026-11-29, not confirmed):** the Outcome is a description line, one line; one
+  Outcome per task (completing again replaces it, completing without one keeps it); no dialog in
+  MCP/CLI (an `outcome` field); Skip completes without one, Cancel/Escape completes nothing; the
+  dialog asks only when an open task waits; the field starts with the existing Outcome, else the
+  ticked options joined by "; "; a linked note's text is given up to 4 KiB; "few minutes" is 10
+  (`overwrite_minutes`, 0 = off).

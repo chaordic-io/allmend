@@ -66,3 +66,27 @@ export function headingsFor(rows: readonly TaskRow[], today: PlainDate): readonl
     return starts ? heading : null;
   });
 }
+
+/** A text naming a row's group, equal for rows of the same group (`sameGroup`); "" when the list is not grouped. */
+export function groupKey(heading: GroupHeading | null): string {
+  if (heading === null) return "";
+  switch (heading.kind) {
+    case "day":
+      return `day:${heading.date}`;
+    case "completed":
+      return `completed:${heading.date ?? ""}`;
+    case "project":
+      return `project:${heading.key}`;
+    case "status":
+      return `status:${heading.name.normalize("NFC").toLowerCase()}`;
+    case "overdue":
+    case "today":
+    case "tomorrow":
+    case "noDate":
+    case "noProject":
+    case "noStatus":
+    case "done":
+    case "cancelled":
+      return heading.kind;
+  }
+}

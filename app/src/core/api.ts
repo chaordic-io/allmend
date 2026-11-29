@@ -1,7 +1,9 @@
 import type {
+  AssignChoice,
   AddedAttachment,
   ApplyResult,
   AttachmentInfo,
+  FileInfo,
   Backlink,
   CapturePreview,
   CaptureRequest,
@@ -69,16 +71,17 @@ export interface CoreApi {
 
   /**
    * A task list. `status` is the list's status toggle (R-3.6.45): it replaces the query's own
-   * status term; without it the query's own applies (the built-in lists: open).
+   * status term; without it the query's own applies (the built-in lists: open). `assign` is its
+   * "Assigned to" choice (R-3.6.68): an `assign:` term ANDed with the query; without it, everyone.
    */
-  queryTasks(scope: VaultScope, query: TaskQuery, status?: StatusChoice): Promise<TaskQueryResult>;
+  queryTasks(scope: VaultScope, query: TaskQuery, status?: StatusChoice, assign?: AssignChoice): Promise<TaskQueryResult>;
   getTask(task: TaskRef): Promise<TaskDetail>;
   listProjects(scope: VaultScope): Promise<readonly ProjectSummary[]>;
   /** Each vault's notes in path order, vault after vault; with `limit`, the first that many (quick open, R-3.6.54). */
   listNotes(scope: VaultScope, limit?: number): Promise<readonly NoteSummary[]>;
   /** Saved views: notes under `views/` (02-queries.md). */
   listViews(scope: VaultScope): Promise<readonly NoteSummary[]>;
-  /** Assignee handles in use, for the capture `@` picker. */
+  /** Assignee handles in use, for the capture `@` picker and the lists' "Assigned to" choice (R-3.6.68). */
   listAssignees(scope: VaultScope): Promise<readonly string[]>;
   readNote(vault: VaultId, path: NotePath): Promise<NoteDocument>;
   /**
@@ -105,23 +108,41 @@ export interface CoreApi {
    * with `invalid` (field `bytes`).
    */
   addAttachment(vault: VaultId, note: NotePath, fileName: string, bytes: Uint8Array): Promise<AddedAttachment>;
+  /**
+   * Writes a file into `folder` ("" the root; made when missing) under its own name made portable
+   * (R-3.10.26); a name a file or note in the folder has is refused (`conflict`), never overwritten
+   * or numbered. A name ending in `.md` is `invalid` (field `file_name`), and so is a name starting
+   * with `.` (also field `file_name`: tell the two apart by the name, a `.md` one being a note's);
+   * a hidden folder is `invalid`; over 32 MiB is `invalid` (field `bytes`).
+   */
+  addFile(vault: VaultId, folder: string, fileName: string, bytes: Uint8Array): Promise<AddedAttachment>;
   /** The bytes of a vault file that is not a note (not `.md`, not under `.mimirbase/`). */
   readFile(vault: VaultId, path: NotePath): Promise<Uint8Array>;
   /** The vault's files that are not notes, with the notes linking to them; with `note`, only those it links to. */
   listAttachments(vault: VaultId, note?: NotePath): Promise<readonly AttachmentInfo[]>;
+  /** One file that is not a note, for its page (R-3.6.63): its size and the notes linking to it, by
+   * title, without listing every file; `notFound` when the vault has no such file. */
+  fileInfo(vault: VaultId, path: NotePath): Promise<FileInfo>;
 
   /** Applies ops atomically per file, attributed to this app as the actor. */
   applyOps(vault: VaultId, ops: readonly Op[]): Promise<ApplyResult>;
   /** Reverts one change from history, while its file hasn't moved past it. */
   undo(vault: VaultId, change: string): Promise<ApplyResult>;
+  /**
+   * Restores what an outside write overwrote (R-3.10.32): the overwritten text merged back onto
+   * the note with the 3-way merge, keeping both; `merges` names any conflict callout it wrote.
+   */
+  restore(vault: VaultId, change: string): Promise<ApplyResult>;
 
   /**
-   * The notes tree (06 "Notes tree", R-3.10.14): every folder holding a note at any depth and
+   * The notes tree (06 "Notes tree", R-3.10.14): every folder holding a note or another file at any depth and
    * every empty folder (one holding no file at any depth, R-3.10.15), parents before children, in
    * path order, the root (`""`) first. Hidden folders (`.mimirbase/`, any name starting with `.`)
    * are never listed; without `root`, `views/` and the attachments folder are left out too, and project
    * folders are listed like any other (R-3.6.41); with `root` (a project's folder), only
-   * that subtree. Notes and folders are created, renamed, moved and deleted through `applyOps`.
+   * that subtree. Each folder lists its notes and its other files (`files`, R-3.1.68). Notes,
+   * folders and files are created, renamed, moved and deleted through `applyOps`; files are
+   * added with `addFile`.
    */
   listFolders(vault: VaultId, root?: NotePath): Promise<readonly FolderEntry[]>;
 

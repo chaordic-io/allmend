@@ -19,12 +19,18 @@ use vault_core::format::{Edit, FindReplaceError, find_replace_edits, parse_task_
 use vault_core::history::{Actor, ChangeFilter, ChangeId, ChangeRecord};
 use vault_core::ids::{NoteId, TaskId};
 use vault_core::index::BacklinkTarget;
-use vault_core::model::{DateValue, Frontmatter};
-use vault_core::ops::{self, FieldChange, NewTask, NoteSet, OpError, Target, TaskRef};
+use vault_core::model::{DateValue, Frontmatter, KnownKey};
+use vault_core::ops::{
+    self, ClaimRefusal, Claimant, FieldChange, NewTask, NoteSet, OpError, Target, TaskRef,
+};
 use vault_core::paths::VaultPath;
 use vault_core::query;
 use vault_core::session::api::{SearchRequest, SearchScope};
-use vault_core::session::{ApiError, Applied, NoteWrite, OpFn, Session, SessionError, WriteMode};
+use vault_core::session::{
+    ApiError, Applied, ClaimResult, NoteWrite, OpFn, ReleaseResult, Session, SessionError,
+    WriteMode,
+};
+use vault_core::sync::{ConfirmError, SyncClient};
 use vault_core::vault::{ContentHash, UndoOutcome, Vault, VaultConfig, VaultError};
 
 use crate::ToolError;
@@ -45,7 +51,7 @@ pub struct ToolSpec {
 }
 
 /// Every tool, in the order of 03's table, plus `capture`.
-pub const TOOLS: [ToolSpec; 18] = [
+pub const TOOLS: [ToolSpec; 20] = [
     ToolSpec {
         name: "list_vaults",
         description: "The vaults this server serves.",
@@ -54,13 +60,13 @@ pub const TOOLS: [ToolSpec; 18] = [
     },
     ToolSpec {
         name: "query_tasks",
-        description: "Tasks matching a query in the vault's filter language (`is:open due:<=today #work`), with sort and group. Each task has `due_value` as written (a time with `Z` or an offset is an instant; one without a zone is floating, shown as written everywhere), and `due` and `due_local` in the vault's timezone.",
+        description: "Tasks matching a query in the vault's filter language (`is:open due:<=today #work`), with sort and group. Each task names its `parent` and `subtasks` (line, id, title, status), its `depth` and `progress` (closed subtasks of how many), its `assignees` (`agent:<name>` for an agent), and `blocked` with `blocked_by` (each `@blocked-by` id and the task it names, null when missing); `is:blocked` finds tasks waiting on an open blocker. Each task has `due_value` as written (a time with `Z` or an offset is an instant; one without a zone is floating, shown as written everywhere), and `due` and `due_local` in the vault's timezone.",
         read_only: true,
         destructive: false,
     },
     ToolSpec {
         name: "get_task",
-        description: "One task by id: fields as written, description, subtasks, project, backlinks, and its note's rev; `local` gives each `Z` or offset time in the vault's `timezone`.",
+        description: "One task by id: fields as written, description, subtasks, project, backlinks, and its note's rev; `local` gives each `Z` or offset time in the vault's `timezone`. `blocked_by` lists what it waits on (id, state `open`, `done`, `cancelled` or `missing`, title, path, line) with each blocker's answer: its `outcome`, its `ticked` options (done subtasks) and the `notes` those link to (path, title, and the text of a note of at most 4 KiB); `blocks` lists the tasks waiting on it, `blocked` whether an open blocker blocks it, and `outcome` its own Outcome.",
         read_only: true,
         destructive: false,
     },
@@ -78,13 +84,25 @@ pub const TOOLS: [ToolSpec; 18] = [
     },
     ToolSpec {
         name: "update_task",
-        description: "Changes a task's title and fields (set, flag, remove). Untouched text and unknown tokens stay as they are. Times for start, due and remind are local times in the vault's timezone, stored in UTC (`Z`); a time with `Z` or an offset is that instant; a value the task already has stays as written.",
+        description: "Changes a task's title and fields (set, flag, remove). Untouched text and unknown tokens stay as they are. Times for start, due and remind are local times in the vault's timezone, stored in UTC (`Z`); a time with `Z` or an offset is that instant; a value the task already has stays as written. `add_blocked_by` and `remove_blocked_by` add and remove blockers by task id (`@blocked-by`), the only way to change them: `fields` naming `blocked-by` is `invalid_input`.",
+        read_only: false,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "claim_task",
+        description: "Claims a task for you, as one atomic, conditional write: sets the vault's claim status (its first status, `In progress` by default) and assigns you (`agent:<name>`), only if nobody else holds it; else `claim_refused` says who holds it and since when. Your claim mode (the vault's `[agents.<name>] claim`) decides which tasks you may claim: `assigned` (the default) only tasks assigned to you, `unassigned` also tasks nobody is assigned to. Claiming again in the same session is a no-op (`already: true`). Done, cancelled and blocked tasks, and tasks with another status, need `force`. With a sync server, the claim counts only once the server has committed it; offline it is refused (`offline`), and in a vault without statuses a claim of a task already assigned to you changes nothing in the file, so the server can't confirm it and it is refused (`unconfirmable`). Claims do not expire: release it with `release_task` when you stop.",
+        read_only: false,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "release_task",
+        description: "Releases your claim on a task: removes the claim status, and the assignee your claim added. Only your own claim (this session's); `claim_refused` says who holds it otherwise. `released: false` when nobody held it.",
         read_only: false,
         destructive: false,
     },
     ToolSpec {
         name: "complete_task",
-        description: "Marks a task done, stamped with the moment in UTC (or the `date` given); a recurring task gets its next instance above it, counted from that day in the vault's timezone, its times keeping their local time of day.",
+        description: "Marks a task done, stamped with the moment in UTC (or the `date` given); a recurring task gets its next instance above it, counted from that day in the vault's timezone, its times keeping their local time of day. `outcome` (one line) is written under the task as `Outcome: …` in the same change, replacing one it has: the answer the tasks it blocks read in `get_task`.",
         read_only: false,
         destructive: false,
     },
@@ -161,6 +179,15 @@ pub const TOOLS: [ToolSpec; 18] = [
 #[derive(Debug, Clone)]
 pub struct VaultService {
     session: Arc<Mutex<Session>>,
+    /// This server's instance for claims (R-3.3.79): `mimirbase mcp --instance`, else one per
+    /// process; a remote caller's comes with each call.
+    instance: Option<String>,
+    /// How claims are confirmed by a sync server (R-3.4.30).
+    confirm: Confirm,
+    /// Whether agents' claim modes come from the vault's `config.toml` (R-3.3.79): a local
+    /// vault's; a server-side one's do not (any editor could widen them), so its agents claim
+    /// in the default `assigned` mode until agent tokens carry a mode.
+    config_modes: bool,
     /// Whether the last re-read in [`VaultService::refreshed`] failed, so a failure that
     /// persists across requests is logged as an error once, when it starts (E9).
     reread_failing: Arc<AtomicBool>,
@@ -302,7 +329,7 @@ impl VaultService {
     /// The tools over an open session.
     #[must_use]
     pub fn from_session(session: Session) -> Self {
-        Self::shared(Arc::new(Mutex::new(session)))
+        Self::shared(Arc::new(Mutex::new(session))).with_config_modes(true)
     }
 
     /// The tools over a session shared with others (mimirbased's per-vault sessions).
@@ -310,8 +337,61 @@ impl VaultService {
     pub fn shared(session: Arc<Mutex<Session>>) -> Self {
         Self {
             session,
+            instance: None,
+            confirm: Confirm::None,
+            config_modes: false,
             reread_failing: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// The same service, claiming as `instance` (R-3.3.79).
+    #[must_use]
+    pub fn with_instance(mut self, instance: impl Into<String>) -> Self {
+        self.instance = Some(instance.into());
+        self
+    }
+
+    /// The same service, its claims confirmed by a sync server (R-3.4.30).
+    #[must_use]
+    pub fn with_confirm(mut self, confirm: Confirm) -> Self {
+        self.confirm = confirm;
+        self
+    }
+
+    /// The same service, agents' claim modes read from the vault's `config.toml` or not
+    /// (R-3.3.79).
+    #[must_use]
+    pub fn with_config_modes(mut self, config_modes: bool) -> Self {
+        self.config_modes = config_modes;
+        self
+    }
+
+    /// How its claims are confirmed.
+    #[must_use]
+    pub fn confirm(&self) -> &Confirm {
+        &self.confirm
+    }
+
+    /// Whether agents' claim modes come from the vault's `config.toml`.
+    #[must_use]
+    pub fn config_modes(&self) -> bool {
+        self.config_modes
+    }
+
+    /// The claimant for `actor` (R-3.3.79): as [`Session::claimant`], but an agent of a vault
+    /// whose modes do not come from its file claims in the default mode.
+    fn claimant(&self, s: &Session, actor: &Actor, instance: Option<&str>) -> Claimant {
+        let mut c = s.claimant(actor, None, instance);
+        if !self.config_modes && c.mode.is_some() {
+            c.mode = Some(vault_core::vault::ClaimMode::default());
+        }
+        c
+    }
+
+    /// The instance claims are made as.
+    #[must_use]
+    pub fn instance(&self) -> Option<&str> {
+        self.instance.as_deref()
     }
 
     /// The shared session.
@@ -378,12 +458,29 @@ impl VaultService {
     ///
     /// # Errors
     /// A [`ToolError`] with a stable code: `invalid_input`, `invalid_query`, `not_found`,
-    /// `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`.
+    /// `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`;
+    /// for claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30).
     pub fn call(
         &self,
         name: &str,
         args: Value,
         actor: &Actor,
+        read_only: bool,
+    ) -> Result<Value, ToolError> {
+        self.call_as(name, args, actor, self.instance.as_deref(), read_only)
+    }
+
+    /// [`VaultService::call`] with the caller's claim `instance` (R-3.3.79): a remote MCP
+    /// session's own.
+    ///
+    /// # Errors
+    /// As [`VaultService::call`].
+    pub fn call_as(
+        &self,
+        name: &str,
+        args: Value,
+        actor: &Actor,
+        instance: Option<&str>,
         read_only: bool,
     ) -> Result<Value, ToolError> {
         let spec = TOOLS
@@ -410,6 +507,25 @@ impl VaultService {
             "capture" => capture(s, &parse_args(args)?, actor),
             "update_task" => update_task(s, &parse_args(args)?, actor),
             "complete_task" => complete_task(s, &parse_args(args)?, actor),
+            "claim_task" => {
+                let a: args::ClaimTask = parse_args(args)?;
+                let claimant = self.claimant(s, actor, instance);
+                let r = claim(
+                    s,
+                    &task_id(&a.id)?,
+                    &claimant,
+                    a.force,
+                    actor,
+                    &self.confirm,
+                )?;
+                claim_json(s, &r)
+            }
+            "release_task" => {
+                let a: args::TaskById = parse_args(args)?;
+                let releaser = self.claimant(s, actor, instance);
+                let r = release(s, &task_id(&a.id)?, &releaser, actor, &self.confirm)?;
+                release_json(&r)
+            }
             "move_task" => move_task(s, &parse_args(args)?, actor),
             "search" => search(s, &parse_args(args)?),
             "read_note" => read_note(s, &parse_args(args)?),
@@ -447,6 +563,246 @@ impl VaultService {
     #[must_use]
     pub fn vault_name(&self) -> String {
         self.session().config().name.clone()
+    }
+}
+
+/// How a service's claims are confirmed (R-3.4.30): no sync server is set (a claim is reliable
+/// in this folder), a server's client, or a server is set but cannot be used (no login), so
+/// claims are refused with that reason rather than made locally.
+#[derive(Clone, Default)]
+pub enum Confirm {
+    /// No sync server: local claims.
+    #[default]
+    None,
+    /// Through this sync client.
+    Server(Arc<SyncClient>),
+    /// A server is set, but its client cannot be made; the reason.
+    Unavailable(String),
+}
+
+impl std::fmt::Debug for Confirm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            Self::Server(_) => f.write_str("Server"),
+            Self::Unavailable(why) => write!(f, "Unavailable({why})"),
+        }
+    }
+}
+
+/// A refusal as the tools' error (R-3.3.79): `claim_refused`, with the reason (and the holder)
+/// as data.
+#[must_use]
+pub fn refused(reason: &ClaimRefusal) -> ToolError {
+    ToolError::new("claim_refused", reason.to_string()).with_data(to_json(reason))
+}
+
+/// A confirmed write that did not count (R-3.4.30): `offline` when the server cannot be
+/// reached ("can't claim while offline"), else `sync_error`.
+fn unconfirmed(e: ConfirmError<ToolError>) -> ToolError {
+    match e {
+        ConfirmError::Write(e) => e,
+        ConfirmError::Sync(e) if vault_core::sync::is_offline(&e) => ToolError::new(
+            "offline",
+            format!(
+                "can't claim while offline: the vault's sync server cannot be reached ({e}); nothing was claimed or released"
+            ),
+        ),
+        ConfirmError::Sync(e) => ToolError::new(
+            "sync_error",
+            format!(
+                "the vault's sync server did not confirm it ({e}); nothing was claimed or released"
+            ),
+        ),
+    }
+}
+
+/// One local claim or release: its result and the change it wrote.
+type Step<'a, T> = dyn FnMut(&mut Session) -> Result<(T, Option<ChangeRecord>), ToolError> + 'a;
+
+/// Runs `step` on `s` as a claim or release must (R-3.4.30): locally without a server, else
+/// once the server committed it.
+fn confirmed<T>(
+    s: &mut Session,
+    confirm: &Confirm,
+    step: &mut Step<'_, T>,
+) -> Result<T, ToolError> {
+    match confirm {
+        Confirm::None => step(s).map(|(v, _)| v),
+        Confirm::Unavailable(why) => Err(ToolError::new(
+            "sync_error",
+            format!(
+                "this vault syncs with a server, which claims must reach, but {why}; nothing was claimed or released"
+            ),
+        )),
+        Confirm::Server(client) => client
+            .confirmed(&mut || {
+                s.refresh()?;
+                step(s)
+            })
+            .map_err(unconfirmed),
+    }
+}
+
+/// The task with `id` in the session, as it is now.
+fn task_at(s: &Session, id: &TaskId) -> Result<TaskRef, ToolError> {
+    find_task(&note_set(s), id)
+}
+
+/// Claims the task `id` for `claimant` as `actor` (R-3.3.79), confirmed by the server when one
+/// is set (R-3.4.30). A refusal is the result, not an error.
+///
+/// # Errors
+/// `not_found`; `offline` and `sync_error` with a server; storage errors.
+pub fn claim(
+    s: &mut Session,
+    id: &TaskId,
+    claimant: &Claimant,
+    force: bool,
+    actor: &Actor,
+    confirm: &Confirm,
+) -> Result<ClaimResult, ToolError> {
+    let server = matches!(confirm, Confirm::Server(_));
+    confirmed(s, confirm, &mut |s| {
+        let at = task_at(s, id)?;
+        claim_step(s, &at, claimant, force, actor, server)
+    })
+}
+
+/// [`claim`] for the task at `at`, which may have no `@id` yet: the claim gives it one in the
+/// same write (R-3.3.79), so nothing is written when the claim is refused or not confirmed.
+///
+/// Without an `@id` the task is known only by its place, so the claim first checks that the
+/// note, as re-read (after the server's version is pulled, R-3.4.30), still has the task's
+/// line, as `s` has it now, at that place. `None` when it does not (another device or writer
+/// moved or changed it): nothing is claimed, and the caller decides again on the note as it is.
+///
+/// # Errors
+/// As [`claim`]; `not_found` when `s` has no task at `at`.
+pub fn claim_at(
+    s: &mut Session,
+    at: &TaskRef,
+    claimant: &Claimant,
+    force: bool,
+    actor: &Actor,
+    confirm: &Confirm,
+) -> Result<Option<ClaimResult>, ToolError> {
+    let chosen = task_line(s, at).ok_or_else(|| {
+        ToolError::new(
+            "not_found",
+            format!("no task {} in {}", at.index + 1, at.path),
+        )
+    })?;
+    let server = matches!(confirm, Confirm::Server(_));
+    confirmed(s, confirm, &mut |s| {
+        if task_line(s, at).as_deref() != Some(chosen.as_str()) {
+            return Ok((None, None));
+        }
+        let (r, change) = claim_step(s, at, claimant, force, actor, server)?;
+        Ok((Some(r), change))
+    })
+}
+
+/// The line of the task at `at`, as `s` has the note now.
+fn task_line(s: &Session, at: &TaskRef) -> Option<String> {
+    let note = s.note(&at.path)?;
+    let span = note.tasks.get(at.index)?.location.line_span;
+    note.source().get(span.start..span.end).map(str::to_owned)
+}
+
+/// One local claim of the task at `at`: its result and the change it wrote. With `server`, a
+/// sync server confirms it, so a claim that would change nothing in the file is refused
+/// (`unconfirmable`, R-3.4.30) before anything is written.
+fn claim_step(
+    s: &mut Session,
+    at: &TaskRef,
+    claimant: &Claimant,
+    force: bool,
+    actor: &Actor,
+    server: bool,
+) -> Result<(ClaimResult, Option<ChangeRecord>), ToolError> {
+    let r = if server {
+        s.claim_for_server(at, claimant, force, actor)?
+    } else {
+        s.claim(at, claimant, force, actor)?
+    };
+    let change = match &r {
+        ClaimResult::Claimed { change, .. } => Some((**change).clone()),
+        _ => None,
+    };
+    Ok((r, change))
+}
+
+/// Releases the claim on the task `id` as `actor` (R-3.3.79), as [`claim`] confirms.
+///
+/// # Errors
+/// As [`claim`].
+pub fn release(
+    s: &mut Session,
+    id: &TaskId,
+    releaser: &Claimant,
+    actor: &Actor,
+    confirm: &Confirm,
+) -> Result<ReleaseResult, ToolError> {
+    confirmed(s, confirm, &mut |s| {
+        let at = task_at(s, id)?;
+        let r = s.release(&at, releaser, actor)?;
+        let change = match &r {
+            ReleaseResult::Released { change, .. } => Some((**change).clone()),
+            _ => None,
+        };
+        Ok((r, change))
+    })
+}
+
+/// `claim_task`'s result (R-3.3.79): `claimed`, `already` (the same instance had it), the
+/// task's `id`, `title`, `path`, `line`, its note's `rev` and the `change`; a refusal is `claim_refused`.
+///
+/// # Errors
+/// `claim_refused`.
+pub fn claim_json(s: &Session, r: &ClaimResult) -> Result<Value, ToolError> {
+    let (id, change, already) = match r {
+        ClaimResult::Claimed { id, change } => {
+            (Some(id.clone()), Some(change.id.to_string()), false)
+        }
+        ClaimResult::Already { id, .. } => (id.clone(), None, true),
+        ClaimResult::Refused(reason) => return Err(refused(reason)),
+    };
+    let place = id.as_ref().and_then(|id| task_at(s, id).ok()).map(|at| {
+        let task = s.note(&at.path).and_then(|n| n.tasks.get(at.index));
+        (
+            at.path.clone(),
+            task.map(|t| t.location.line),
+            task.map(|t| t.title.clone()),
+            s.rev(&at.path).map(|h| h.to_hex()),
+        )
+    });
+    Ok(json!({
+        "claimed": true,
+        "already": already,
+        "id": id,
+        "title": place.as_ref().and_then(|p| p.2.clone()),
+        "path": place.as_ref().map(|p| p.0.clone()),
+        "line": place.as_ref().and_then(|p| p.1),
+        "rev": place.and_then(|p| p.3),
+        "change": change,
+    }))
+}
+
+/// `release_task`'s result (R-3.3.79): `released`, whom the claim was for (`held_by`) and the
+/// `change`; a refusal is `claim_refused`.
+///
+/// # Errors
+/// `claim_refused`.
+pub fn release_json(r: &ReleaseResult) -> Result<Value, ToolError> {
+    match r {
+        ReleaseResult::Released { held_by, change } => Ok(json!({
+            "released": true,
+            "held_by": held_by,
+            "change": change.id.to_string(),
+        })),
+        ReleaseResult::NotHeld => Ok(json!({ "released": false, "held_by": [], "change": null })),
+        ReleaseResult::Refused(reason) => Err(refused(reason)),
     }
 }
 
@@ -496,6 +852,17 @@ fn get_task(s: &Session, a: &args::TaskById) -> Result<Value, ToolError> {
         .note(&r.path)
         .ok_or_else(|| not_found("the note is gone"))?;
     let task = &note.tasks[r.index];
+    let t = s
+        .index()
+        .task(&r.path, r.index)
+        .ok_or_else(|| not_found("the task is gone"))?;
+    // Each resolving blocker's answer, by its id (R-3.3.80, R-3.10.31).
+    let answers = s.answers(&t);
+    let blocked_by: Vec<Value> = t
+        .blockers()
+        .iter()
+        .map(|b| blocker_json(b, answers.iter().find(|a| a.id == b.id)))
+        .collect();
     let subtasks: Vec<Value> = task
         .subtasks
         .iter()
@@ -533,7 +900,40 @@ fn get_task(s: &Session, a: &args::TaskById) -> Result<Value, ToolError> {
         "subtasks": subtasks,
         "project": set.projects().project_of(note, r.index),
         "backlinks": s.index().backlinks(&BacklinkTarget::Task(id.clone())),
+        // What the task waits on and what waits on it (R-3.3.78, R-3.2.34).
+        "blocked": t.is_blocked(),
+        "blocked_by": blocked_by,
+        "blocks": t.blocks(),
+        // Its own Outcome (R-3.1.71), null without one.
+        "outcome": note.outcome(r.index).map(|o| o.text),
     }))
+}
+
+/// One blocker for `get_task` (R-3.3.78, R-3.3.80): its id, its state (`open`, `done`,
+/// `cancelled`, or `missing` when no task of the vault has it) and, when found, where it is,
+/// its title and its answer: `outcome` (null without one), `ticked` (its done subtasks) and
+/// `notes` (what those link to, with the text of a short note).
+fn blocker_json(
+    b: &vault_core::index::Blocker,
+    answer: Option<&vault_core::session::api::Answer>,
+) -> Value {
+    match &b.task {
+        Some(t) => json!({
+            "id": b.id,
+            "state": t.status,
+            "path": t.path,
+            "line": t.line,
+            "title": t.title,
+            "outcome": answer.and_then(|a| a.outcome.as_deref()),
+            "ticked": answer.map_or_else(Vec::new, |a| a
+                .ticked
+                .iter()
+                .map(|o| json!({ "id": o.id, "title": o.title, "line": o.line }))
+                .collect()),
+            "notes": answer.map_or_else(Vec::new, |a| a.notes.iter().map(|n| json!(n)).collect()),
+        }),
+        None => json!({ "id": b.id, "state": "missing" }),
+    }
 }
 
 fn target(
@@ -594,7 +994,9 @@ fn create_task(s: &mut Session, a: &args::CreateTask, actor: &Actor) -> Result<V
                     "field `{key}`: null removes a field; a new task has none to remove (use update_task)"
                 )));
             }
-            FieldChange::Title { .. } | FieldChange::Add { .. } => {}
+            FieldChange::Title { .. }
+            | FieldChange::Add { .. }
+            | FieldChange::RemoveValue { .. } => {}
         }
     }
     let mut task = NewTask {
@@ -655,8 +1057,24 @@ fn capture(s: &mut Session, a: &args::Capture, actor: &Actor) -> Result<Value, T
     Ok(out)
 }
 
+/// `update_task`'s `fields` may not name `@blocked-by` (R-3.3.78, review question vault-mcp#5;
+/// assumed 2026-11-29, not confirmed): blockers change only through `add_blocked_by` and
+/// `remove_blocked_by`, whose ids are checked. Keys are case-sensitive (R-3.1.13), so
+/// `Blocked-By` is another, unknown token and no blocker.
+fn no_blocker_fields(fields: &BTreeMap<String, Value>) -> Result<(), ToolError> {
+    let key = KnownKey::BlockedBy.as_str();
+    if fields.contains_key(key) {
+        return Err(invalid(format!(
+            "field `{key}`: blockers change only through add_blocked_by and remove_blocked_by \
+             (task ids, checked), not fields"
+        )));
+    }
+    Ok(())
+}
+
 fn update_task(s: &mut Session, a: &args::UpdateTask, actor: &Actor) -> Result<Value, ToolError> {
     let id = task_id(&a.id)?;
+    no_blocker_fields(&a.fields)?;
     let mut changes = field_changes(&a.fields)?;
     if let Some(t) = &a.title {
         changes.insert(0, FieldChange::Title { title: t.clone() });
@@ -664,6 +1082,12 @@ fn update_task(s: &mut Session, a: &args::UpdateTask, actor: &Actor) -> Result<V
     // `p` must be a level and `status` one of the vault's, which setting reopens a closed task
     // (R-3.1.66, R-3.3.45).
     let changes = s.checked_fields(changes)?;
+    // Blockers by id (R-3.3.78), after `title` and `fields`: vault-core checks each added one.
+    let add: Vec<TaskId> = a
+        .add_blocked_by
+        .iter()
+        .map(|b| task_id(b))
+        .collect::<Result<_, _>>()?;
     let path = find_task(&note_set(s), &id)?.path;
     let expected = a.expected_rev.as_deref().map(|r| (&path, r));
     let zone = s.zone();
@@ -675,6 +1099,7 @@ fn update_task(s: &mut Session, a: &args::UpdateTask, actor: &Actor) -> Result<V
         // (R-3.1.62).
         let t = set.get(&r.path).and_then(|n| n.tasks.get(r.index));
         let changes = ops::stored_changes(&changes, t, &zone);
+        let changes = ops::blocker_changes(set, &r, changes, &add, &a.remove_blocked_by)?;
         ops::update_task(set, &r, &changes, g)
     })
 }
@@ -693,11 +1118,12 @@ fn complete_task(
     };
     find_task(&note_set(s), &id)?;
     let zone = s.zone();
+    let outcome = a.outcome.as_deref();
     VaultService::run_op(s, actor, None, &|set, g| {
         let r = set
             .find_task(&id)
             .ok_or_else(|| OpError::NoTaskWithId(id.to_string()))?;
-        ops::complete(set, &r, &when, &zone, g)
+        ops::complete(set, &r, &when, &zone, outcome, g)
     })
 }
 

@@ -1,9 +1,9 @@
 ---
 title: Tables — GitHub-style pipe tables, parsed by the core and drawn in the live view
-status: accepted             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-11-28
 area: [format, ux]
-decisions: [2026-11-28-morning-answers-notes-tree-projects-agents-md-print-licences, 2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables]
+decisions: [2026-11-28-morning-answers-notes-tree-projects-agents-md-print-licences, 2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables, 2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the user's
@@ -102,3 +102,44 @@ the GFM table syntax is the common one, so nothing is invented).
 recommendations. I want tables yes.").
 
 ## Built
+
+Built 2026-11-29 (step 3b), in one step instead of three:
+
+- **Core** (crates/vault-core/src/format/mod.rs): `Options::ENABLE_TABLES`; a `table` block in
+  `blocks` with `alignments`, `rows` (line, span, one trimmed cell span per column) and `escapes`
+  (R-3.1.64, R-3.1.69). A table on a list item's marker line is no block, and `[[Note\|text]]` in a
+  cell is no link (both assumed 2026-11-29, in R-3.1.69). Golden corpus `tables.md` (the GFM
+  examples and our edge cases), unit tests, properties (round trip, cells inside their row's line,
+  no task in a table) and an index test.
+- **Bridges:** the WASM and desktop bridges pass the parse through as it is; tests pin a table
+  coming across (crates/vault-wasm/js/test/wasm.test.ts, app/src-tauri/tests/core_bridge.rs).
+- **Live view and print** (R-3.6.65): a grid widget off the cursor's lines, source on them, a click
+  mapped into the cell's text (decision 2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts),
+  scrolling inside the note; print draws the same grid with its header row repeated per page.
+- **Toolbar** (R-3.6.66): "Insert table", an empty two-column skeleton (an assumption, marked in R-3.6.66); catalogue key
+  `format.table` in all 12 locales.
+- **Agents:** the AGENTS.md block says pipe tables are supported (guide version 6); docs/spec/01
+  and 06 describe tables.
+
+### Verified against the primary sources
+
+- GFM spec 0.29-gfm section 4.10 (cmark-gfm's test/spec.txt): examples 198 to 205 are golden
+  cases (crates/vault-core/src/format/tests.rs `r_3_1_69_the_gfm_spec_table_examples`, and
+  tests/format/golden/tables.md); all match: alignment colons, optional outer pipes, `\|` in a
+  cell, a code span and strong text, the table broken by a quote and by a blank line with a
+  pipeless line as a row, a header and delimiter row of unequal cells being no table, short rows
+  padded and long ones cut, a header-only table.
+- pulldown-cmark 0.13.6 (the pinned version, src/firstpass.rs and src/scanners.rs): a header row
+  is a paragraph's first line with a pipe, and only one starting with `|` interrupts a paragraph
+  (cmark-gfm also splits a paragraph's last line off as the header: a divergence we keep, written
+  into R-3.1.69; the GFM spec's examples don't cover it); the delimiter row needs
+  a pipe and a `-` and only ` :-|`, so `Title` over `---` stays a setext heading and `***` a rule;
+  body rows end at a blank line or anything that interrupts a paragraph; `\|` and `\\|` drop their
+  backslashes in the first pass (inside code spans too); missing cells are empty events after the
+  row's line break (we clamp them to the line's end); excess cells give no events.
+- Enabling tables changed no existing golden or property expectation: the vault-core tests all
+  passed with `ENABLE_TABLES` alone before any table code. What it does change, by GFM's reading
+  of text that is a table: a line after a table that starts a list is a list item (`2. [ ] x`
+  after a table is a task, where after a paragraph it was lazy text), and text in cells past the
+  last column is not read for links and tags.
+

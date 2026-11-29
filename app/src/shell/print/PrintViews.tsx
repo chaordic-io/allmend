@@ -18,7 +18,8 @@ import { ERROR_MESSAGES } from "../errors";
 import { formatDue, formatPlainDate } from "../format";
 import { queryErrorMessage } from "../queryErrors";
 import { localDate } from "../tasks/dates";
-import { headingsFor } from "../tasks/groups";
+import { groupHeading, groupKey, headingsFor } from "../tasks/groups";
+import { taskTree } from "../tasks/tree";
 import { useHeadingText } from "../tasks/headingText";
 import { TitleText } from "../tasks/TitleText";
 import { printLayout, type PrintBlock, type PrintPart } from "./layout";
@@ -110,7 +111,7 @@ function QueryTasks({ query, vault }: { readonly query: string; readonly vault: 
   return <TaskListPrint rows={shown.rows} />;
 }
 
-function Block({ block, vault }: { readonly block: PrintBlock; readonly vault: VaultId }) {
+function Block({ block, vault, path, remote }: { readonly block: PrintBlock; readonly vault: VaultId; readonly path: NotePath; readonly remote: RemoteLoads | undefined }) {
   switch (block.kind) {
     case "diagram":
       return <Diagram code={block.code} />;
@@ -118,7 +119,44 @@ function Block({ block, vault }: { readonly block: PrintBlock; readonly vault: V
       return <Code code={block.code} language={block.language} />;
     case "query":
       return <QueryTasks query={block.query} vault={vault} />;
+    case "table":
+      return <TablePrint block={block} vault={vault} path={path} remote={remote} />;
   }
+}
+
+/** A table as a grid (R-3.6.65); its header row repeats atop each printed page it runs onto. */
+function TablePrint({ block, vault, path, remote }: { readonly block: Extract<PrintBlock, { kind: "table" }>; readonly vault: VaultId; readonly path: NotePath; readonly remote: RemoteLoads | undefined }) {
+  const [head, ...body] = block.rows;
+  const cell = (parts: readonly PrintPart[], c: number, header: boolean) => {
+    const align = block.alignments[c] ?? "none";
+    const content = parts.map((part, j) => <Part key={j} part={part} vault={vault} path={path} remote={remote} />);
+    const style = align === "none" ? undefined : { textAlign: align };
+    return header ? (
+      <th key={c} scope="col" style={style}>
+        {content}
+      </th>
+    ) : (
+      <td key={c} style={style}>
+        {content}
+      </td>
+    );
+  };
+  return (
+    <table className="cm-table__grid print-table">
+      {head !== undefined && (
+        <thead>
+          <tr>{head.map((parts, c) => cell(parts, c, true))}</tr>
+        </thead>
+      )}
+      {body.length > 0 && (
+        <tbody>
+          {body.map((row, r) => (
+            <tr key={r}>{row.map((parts, c) => cell(parts, c, false))}</tr>
+          ))}
+        </tbody>
+      )}
+    </table>
+  );
 }
 
 function Part({ part, vault, path, remote }: { readonly part: PrintPart; readonly vault: VaultId; readonly path: NotePath; readonly remote: RemoteLoads | undefined }) {
@@ -153,7 +191,7 @@ export function NotePrint({ vault, path, text, parsed, remote }: { readonly vaul
       <div className="print-note cm-content">
         {items.map((item, i) =>
           item.kind === "block" ? (
-            <Block key={i} block={item.block} vault={vault} />
+            <Block key={i} block={item.block} vault={vault} path={path} remote={remote} />
           ) : (
             <div key={i} className={["cm-line", ...item.classes].join(" ")}>
               {item.parts.length === 0 ? <br /> : item.parts.map((part, j) => <Part key={j} part={part} vault={vault} path={path} remote={remote} />)}
@@ -170,15 +208,23 @@ function TaskRows({ rows }: { readonly rows: readonly TaskRow[] }) {
   const intl = useIntl();
   const { preference } = useDateFormat();
   const today = localDate(new Date());
-  const headings = headingsFor(rows, today);
+  // Nested as the list shows them (R-3.6.67), every parent unfolded on paper.
+  const tree = taskTree(rows, { groupOf: (row) => groupKey(groupHeading(row, today)) });
+  const shown = tree.map((place) => place.row);
+  const headings = headingsFor(shown, today);
   const headingText = useHeadingText(today);
   const out: ReactNode[] = [];
-  rows.forEach((row, i) => {
+  tree.forEach((place, i) => {
+    const row = place.row;
     const heading = headings[i] ?? null;
     if (heading !== null) out.push(<li key={`h${String(i)}`} className="print-tasks__heading">{headingText(heading)}</li>);
     const done = row.status !== "open";
     out.push(
-      <li key={`r${String(i)}`} className={`print-task${done ? " print-task--done" : ""}`}>
+      <li
+        key={`r${String(i)}`}
+        className={`print-task${done ? " print-task--done" : ""}${place.level > 1 ? " print-task--sub" : ""}`}
+        style={place.level > 1 ? ({ "--task-level": String(place.level - 1) } as React.CSSProperties) : undefined}
+      >
         <Checkbox checked={done} />
         <span className="print-task__title">
           <TitleText title={row.title} marks={row.title_marks} />
@@ -190,6 +236,8 @@ function TaskRows({ rows }: { readonly rows: readonly TaskRow[] }) {
             ...(row.status === "open" && row.status_name !== null ? [row.status_name] : []),
             ...(row.due === null ? [] : [formatDue(intl, row.due, row.due_time, preference)]),
             ...(row.priority === null ? [] : [t("task.priority", { p: row.priority })]),
+            ...(row.progress === null ? [] : [t("task.progress", { done: row.progress.done, total: row.progress.total })]),
+            ...(place.breadcrumb === null ? [] : [t("task.inParent", { title: place.breadcrumb })]),
             row.project === null ? t("task.from", { note: row.note_title }) : row.project.title,
           ].join(" · ")}
         </span>

@@ -9,10 +9,12 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use super::Index;
+use super::blockers::Blocker;
 use super::derived::{Doc, fold, words};
 use super::links::LinkTarget;
 use super::order::{self, CompletedAt, GroupOrder, OrderKeys};
 use super::record::{FileEntry, TaskRecord};
+use super::tree::{FileTree, Progress, RelatedTask};
 use crate::ids::{NoteId, TaskId};
 use crate::model::{DateValue, Priority, TaskStatus};
 use crate::paths::VaultPath;
@@ -48,6 +50,31 @@ impl<'a> TaskRef<'a> {
             projects: OnceCell::new(),
             links: OnceCell::new(),
         }
+    }
+
+    /// The index the task is in.
+    pub(super) fn index(&self) -> &'a Index {
+        self.index
+    }
+
+    /// Whether the checkbox is open.
+    pub(super) fn status_open(&self) -> bool {
+        self.task.status == TaskStatus::Open
+    }
+
+    /// The checkbox status.
+    pub(super) fn checkbox(&self) -> TaskStatus {
+        self.task.status
+    }
+
+    /// The title (the line without tokens).
+    pub(super) fn title_text(&self) -> &'a str {
+        &self.task.title
+    }
+
+    /// The `@blocked-by` values, trimmed, each once (R-3.1.70).
+    pub(super) fn blocker_values(&self) -> &'a [String] {
+        &self.task.blocked_by
     }
 
     /// The task as a viewer in `zone` sees it: its dates on that zone's days (R-3.2.5,
@@ -142,6 +169,50 @@ impl<'a> TaskRef<'a> {
         link_names(self.index, self.entry, Some(self.position))
     }
 
+    fn tree(&self) -> Option<&'a FileTree> {
+        self.index.derived.trees.get(&self.entry.path)
+    }
+
+    /// The task at `position` in this task's note, as a neighbour in its tree.
+    fn related_at(&self, position: usize) -> Option<RelatedTask> {
+        let t = self.entry.tasks.get(position)?;
+        Some(RelatedTask {
+            line: t.line,
+            id: t.id.clone(),
+            title: t.title.clone(),
+            status: t.status,
+        })
+    }
+
+    /// The task this one is a subtask of, if any (R-3.2.32).
+    #[must_use]
+    pub fn parent_task(&self) -> Option<RelatedTask> {
+        self.related_at(self.task.parent?)
+    }
+
+    /// How many tasks this one is nested under: 0 for a top-level task (R-3.2.32).
+    #[must_use]
+    pub fn depth(&self) -> u32 {
+        self.tree().map_or(0, |t| t.depth(self.position))
+    }
+
+    /// The direct subtasks, in file order (R-3.2.32).
+    #[must_use]
+    pub fn subtasks(&self) -> Vec<RelatedTask> {
+        self.tree().map_or_else(Vec::new, |t| {
+            t.children(self.position)
+                .iter()
+                .filter_map(|&i| self.related_at(i))
+                .collect()
+        })
+    }
+
+    /// How many direct subtasks are closed, of how many; `None` without subtasks (R-3.2.32).
+    #[must_use]
+    pub fn progress(&self) -> Option<Progress> {
+        self.tree().and_then(|t| t.progress(self.position))
+    }
+
     /// The note the task is in.
     #[must_use]
     pub fn note_path(&self) -> &'a VaultPath {
@@ -208,7 +279,14 @@ impl<'a> TaskRef<'a> {
                 .and_then(|(d, t)| t.map(|t| format!("{d}T{:02}:{:02}", t.hour(), t.minute()))),
             priority: self.task.priority,
             status_name: self.shown_status().map(str::to_owned),
+            assignees: self.task.assignees.clone(),
             project,
+            parent: self.parent_task(),
+            subtasks: self.subtasks(),
+            depth: self.depth(),
+            progress: self.progress(),
+            blocked: self.is_blocked(),
+            blocked_by: self.blockers(),
             group,
         }
     }
@@ -250,6 +328,9 @@ impl TaskView for TaskRef<'_> {
     }
     fn assignees(&self) -> impl Iterator<Item = &str> {
         self.task.assignees.iter().map(String::as_str)
+    }
+    fn blocked(&self) -> bool {
+        self.is_blocked()
     }
     fn vault(&self) -> &str {
         &self.index.config.vault
@@ -359,8 +440,22 @@ pub struct TaskHit {
     pub priority: Option<Priority>,
     /// The in-between status an open task shows (R-3.1.65, R-3.10.24), else `None`.
     pub status_name: Option<String>,
+    /// The `@assign` handles (R-3.1.18): people and agents (`agent:<name>`) alike (R-3.2.33).
+    pub assignees: Vec<String>,
     /// The project note it belongs to.
     pub project: Option<VaultPath>,
+    /// The task it is a subtask of, in the same note (R-3.2.32).
+    pub parent: Option<RelatedTask>,
+    /// Its direct subtasks, in file order (R-3.2.32).
+    pub subtasks: Vec<RelatedTask>,
+    /// How many tasks it is nested under: 0 for a top-level task.
+    pub depth: u32,
+    /// How many direct subtasks are done or cancelled, of how many; `None` without subtasks.
+    pub progress: Option<Progress>,
+    /// Whether an open blocker blocks it (R-3.2.34).
+    pub blocked: bool,
+    /// Its `@blocked-by` values, each once in written order, resolved (R-3.2.34).
+    pub blocked_by: Vec<Blocker>,
     /// Its group, when the query has `group: project` or `group: due`.
     pub group: Option<GroupKey>,
 }

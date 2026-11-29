@@ -111,6 +111,31 @@ describe("vault-wasm in Node", () => {
     expect(missing).toMatchObject({ code: "notFound" });
   });
 
+  it("restores what an outside write overwrote, and refuses what it cannot (R-3.10.32)", async () => {
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    const plan = "# Plan\n\n- [ ] Draft\n";
+    await client.write((v) => v.applyOps([{ kind: "write_note", vault: "v1", path: "Plan.md", expected: null, text: plan }]));
+    const own = vault.readNote("Plan.md") as { hash: string };
+    await client.write((v) =>
+      v.applyOps([{ kind: "write_note", vault: "v1", path: "Plan.md", expected: own.hash, text: `${plan}- [ ] Sam's idea\n` }]),
+    );
+    // Another program writes the note from its copy before the person's line.
+    await storage.write("Plan.md", new TextEncoder().encode("# Plan\n\n- [ ] Draft @p(high)\n"));
+    await client.refresh();
+    const [entry] = vault.history({ limit: 1 }) as { id: string; actor: string; overwrote: { restored: boolean } | null }[];
+    expect(entry?.actor).toBe("external");
+    expect(entry?.overwrote?.restored).toBe(false);
+    const restored = await client.write((v) => v.restore(entry?.id ?? "") as { changes: unknown[]; merges: unknown[] });
+    expect(restored.conflicts).toEqual([]);
+    expect(restored.result.changes).toHaveLength(1);
+    expect(restored.result.merges).toEqual([]);
+    expect(text(storage.files.get("Plan.md")?.data)).toBe("# Plan\n\n- [ ] Draft @p(high)\n- [ ] Sam's idea\n");
+    // Errors keep the core's codes.
+    expect(thrown(() => vault.restore("not-an-id"))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => vault.restore("c-0000000000000000000000"))).toMatchObject({ code: "notFound" });
+  });
+
   it("keeps a CRLF note's line endings when the editor saves LF text (R-3.1.4, R-3.6.20)", async () => {
     const { vault, storage, client } = await fresh();
     await client.flush();
@@ -252,8 +277,22 @@ describe("vault-wasm in Node", () => {
     const open = vault.queryTasks(project, null) as { tasks: { title: string }[] };
     expect(open.tasks.map((t) => t.title)).toEqual(["Open one"]);
     expect((vault.queryTasks(project, undefined) as { tasks: unknown[] }).tasks.length).toBe(1);
-    // A bad status or root crosses the boundary as the `invalid` error the app reads `code` from.
+    // R-3.10.28: the "Assigned to" choice narrows the list; a row names its parent and progress (R-3.2.32).
+    await storage.write("projects/Web/index.md", new TextEncoder().encode("---\ntype: project\n---\n# Web\n- [ ] Open one @assign(agent:claude)\n  - [x] Sub @done(2026-11-20)\n- [x] Shipped @done(2026-11-20)\n"));
+    await client.refresh();
+    const claude = vault.queryTasks(project, "all", { handle: "agent:claude" }) as { tasks: { title: string; progress: unknown; parent: unknown }[] };
+    expect(claude.tasks.map((t) => [t.title, t.progress, t.parent])).toEqual([["Open one", { done: 1, total: 1 }, null]]);
+    const nobody = vault.queryTasks(project, "all", "none") as { tasks: { title: string; parent: { title: string } | null }[] };
+    expect(nobody.tasks.map((t) => [t.title, t.parent?.title ?? null])).toEqual([
+      ["Sub", "Open one"],
+      ["Shipped", null],
+    ]);
+    await storage.write("projects/Web/index.md", new TextEncoder().encode("---\ntype: project\n---\n# Web\n- [ ] Open one\n- [x] Shipped @done(2026-11-20)\n"));
+    await client.refresh();
+    // A bad status, assignee choice or root crosses the boundary as the `invalid` error the app reads `code` from.
     expect(thrown(() => vault.queryTasks(project, "sideways"))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => vault.queryTasks(project, "all", "everyone"))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => vault.queryTasks(project, "all", { who: "sam" }))).toMatchObject({ code: "invalid" });
     expect(thrown(() => vault.listFolders("../x"))).toMatchObject({ code: "invalid" });
     const folders = vault.listFolders(null) as { path: string; folders: string[] }[];
     // The projects folder is in the tree (product owner, 2026-11-27: "Project folders should be
@@ -320,6 +359,31 @@ describe("vault-wasm in Node", () => {
       tooBig = e;
     }
     expect(tooBig).toMatchObject({ code: "invalid", field: "bytes" });
+    // One file's page (R-3.6.63): its size and the notes linking to it, by title.
+    expect(vault.fileInfo("attachments/Scan 1.png")).toEqual({
+      path: "attachments/Scan 1.png",
+      size: 70_000,
+      linkedFrom: [{ vault: "v1", path: "Inbox.md", title: "Inbox" }],
+    });
+    expect(thrown(() => vault.fileInfo("attachments/none.png"))).toMatchObject({ code: "notFound" });
+  });
+
+  it("adds files to a folder as bytes, refusing a taken name, a note's, a hidden one and a large one (R-3.10.26)", async () => {
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    // Not UTF-8: the bytes arrive as they are.
+    const bytes = new Uint8Array([0xff, 0xfe, 0x00, 0x80, 0xc3]);
+    const added = await client.write((v) => v.addFile("Docs", "Report.pdf", bytes));
+    expect(added.result).toEqual({ path: "Docs/Report.pdf", link: "![[Docs/Report.pdf]]" });
+    expect(storage.files.get("Docs/Report.pdf")?.data).toEqual(bytes);
+    const top = await client.write((v) => v.addFile("", "top.bin", bytes));
+    expect(top.result).toEqual({ path: "top.bin", link: "![[top.bin]]" });
+    expect(storage.files.get("top.bin")?.data).toEqual(bytes);
+    expect(thrown(() => vault.addFile("Docs", "report.PDF", bytes))).toMatchObject({ code: "conflict" });
+    expect(thrown(() => vault.addFile("Docs", "Plan.md", bytes))).toMatchObject({ code: "invalid", field: "file_name" });
+    expect(thrown(() => vault.addFile("Docs", ".env", bytes))).toMatchObject({ code: "invalid", field: "file_name" });
+    expect(thrown(() => vault.addFile("Docs", "big.bin", new Uint8Array(32 * 1024 * 1024 + 1)))).toMatchObject({ code: "invalid", field: "bytes" });
+    expect(storage.files.get("Docs/big.bin")).toBeUndefined();
   });
 
   it("a flush cut short is replayed after reopening (R-3.12.6)", async () => {
@@ -429,6 +493,14 @@ describe("the bytes a flush writes", () => {
     expect(wasm.parseNote("Inbox.md", inbox.text)).toEqual(inbox.parsed);
     const parsed = wasm.parseNote("a.md", "**b** `c`\n") as { inline_styles: { kind: string }[] };
     expect(parsed.inline_styles.map((s) => s.kind)).toEqual(["strong", "code"]);
+    // R-3.1.69: a table comes across with its rows, cells and alignments.
+    const table = wasm.parseNote("a.md", "| a | b |\n|:-:|--:|\n| c \\| | d |\n") as {
+      blocks: { kind: string; table: { alignments: string[]; rows: { cells: { start: number; end: number }[] }[]; escapes: unknown[] } }[];
+    };
+    expect(table.blocks[0]?.kind).toBe("table");
+    expect(table.blocks[0]?.table.alignments).toEqual(["center", "right"]);
+    expect(table.blocks[0]?.table.rows[1]?.cells[0]).toEqual({ start: 22, end: 26 });
+    expect(table.blocks[0]?.table.escapes).toEqual([{ start: 24, end: 25 }]);
     expect(thrown(() => wasm.parseNote("../a.md", ""))).toMatchObject({ code: "invalid" });
   });
   it("gives the capture grammar's numeric date order, the one capture reads without date_order (R-3.7.12)", async () => {

@@ -51,8 +51,9 @@ pub struct CompactReport {
 ///   carrying the notes (R-3.4.24). A run of a
 ///   file's changes also ends at a recent record of the file or at a change dated another day
 ///   (a clock that stepped), so each record's `before` stays the previous record's `after`;
-/// - renames, and records with fields this version does not know (written by a newer one), are
-///   kept as they are and end the file's run.
+/// - renames, records with a claim note (R-3.3.79: it says who holds the task), and records
+///   with fields this version does not know (written by a newer one), are kept as they are and
+///   end the file's run.
 ///
 /// Dropping a run can bring two runs of one day together, so this repeats until nothing
 /// changes: a second compaction then changes nothing either.
@@ -99,7 +100,12 @@ fn compact_once(
     let mut open: HashMap<VaultPath, (jiff::civil::Date, usize)> = HashMap::new();
     let mut kept: Vec<(usize, ChangeRecord)> = Vec::new();
     for (pos, (at, record)) in records.iter().enumerate() {
-        if record.time >= cutoff || record.op == ChangeOp::Rename || !record.extra.is_empty() {
+        // A claim's record stays as it is: its note says who holds the task (R-3.3.79).
+        if record.time >= cutoff
+            || record.op == ChangeOp::Rename
+            || record.claim.is_some()
+            || !record.extra.is_empty()
+        {
             for p in [Some(&record.path), record.from.as_ref()]
                 .into_iter()
                 .flatten()

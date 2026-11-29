@@ -5,8 +5,8 @@ kind: product                # product | technical
 decided-by: together         # agent | together | people
 people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [ux, format]           # one or two of the spec's areas, e.g. invoicing
-spec: []                     # written in the build step
-tests: []
+spec: [R-3.1.59, R-3.1.68, R-3.10.10, R-3.10.14, R-3.10.25, R-3.10.26, R-3.10.27, R-3.6.41, R-3.6.62, R-3.6.63, R-3.6.64]
+tests: [crates/vault-core/src/session/tests/file_ops.rs, app/src/shell/notes/NotesTree.test.tsx, app/src/shell/notes/tree.test.ts, app/src/shell/attachments/FilePage.test.tsx, app/src/test/e2e/files.e2e.ts]
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 
@@ -34,3 +34,13 @@ answers quoted there).
 - Showing the attachments folder in the tree.
 - Opening PDFs from the tree in the overlay viewer embeds use.
 - All attachments flat in one attachments folder, as now: folder-scoped instead.
+
+## Conventions taken during the build
+
+Settled conservatively in the build (2026-11-28), each marked assumed in docs/SPEC.md, to
+confirm: a name taken on add, rename or move is refused, never overwritten or numbered; a file
+added to a folder follows the attachments' 32 MiB limit everywhere, the web build included;
+`.md` files are not added as files; hidden (dot) files stay hidden and no file op makes one;
+deleting a file leaves the links to it, which then lead nowhere; files sort with notes by shown
+name; same-bytes reuse of an attachment looks only under the note's own attachments folder; a
+file page is not remembered in Recent; F2, Delete and Shift+F10 act on a file row as on a note.

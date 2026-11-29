@@ -35,3 +35,4 @@ nested-lists.md:4 broken-link nothing at `Offsite 2026`
 nested-lists.md:13 non-canonical-task the task line is not in canonical form
 project-frontmatter.md: single-note-project only folders are projects now; `lint --fix` moves it to `project-frontmatter/index.md`
 project-frontmatter.md:14 broken-link nothing at `Meeting 2026-11-20`
+tables.md:44 broken-link nothing at `Note`

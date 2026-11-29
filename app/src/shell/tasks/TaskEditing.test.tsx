@@ -232,14 +232,14 @@ describe("R-3.6.45: the status toggle", () => {
     expect(screen.queryByText("Dentist")).toBeNull();
     const headings = [...document.querySelectorAll(".task-group__title")].map((el) => el.textContent);
     expect(headings).toEqual([en["tasks.group.today"], en["tasks.group.yesterday"]]);
-    const cancelled = present(screen.getByText("Order business cards").closest("[role=option]"));
+    const cancelled = present(screen.getByText("Order business cards").closest("[role=treeitem]"));
     // When each was closed, on the device's clock (R-3.1.46): a stamped time with it.
     expect(within(cancelled as HTMLElement).getByText("Canceled yesterday")).toBeInTheDocument();
-    const done = present(screen.getByText("Send the newsletter").closest("[role=option]"));
+    const done = present(screen.getByText("Send the newsletter").closest("[role=treeitem]"));
     expect(within(done as HTMLElement).getByText("Done today 5:52 PM")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: en["addTask.open"] })).toBeNull();
     // Done rows are never dragged (R-3.6.46 applies to To do only).
-    for (const row of screen.getAllByRole("option")) expect(row).toHaveAttribute("draggable", "false");
+    for (const row of screen.getAllByRole("treeitem")) expect(row).toHaveAttribute("draggable", "false");
     await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
     expect(await screen.findByText("Dentist")).toBeInTheDocument();
     expect(screen.getByText("Send the newsletter")).toBeInTheDocument();
@@ -271,16 +271,16 @@ describe("R-3.6.45: the status toggle", () => {
 
   it("offers drag-to-reorder in To do only (R-3.6.16)", async () => {
     await open("#/projects/website");
-    expect(screen.getAllByRole("option")[0]).toHaveAttribute("draggable", "true");
+    expect(screen.getAllByRole("treeitem")[0]).toHaveAttribute("draggable", "true");
     await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
     await waitFor(() => {
-      expect(screen.getAllByRole("option")[0]).toHaveAttribute("draggable", "false");
+      expect(screen.getAllByRole("treeitem")[0]).toHaveAttribute("draggable", "false");
     });
   });
 });
 
 describe("R-3.6.46: drag to reschedule in Upcoming", () => {
-  const rowNamed = (title: string) => present(screen.getByText(title).closest<HTMLElement>("[role=option]"));
+  const rowNamed = (title: string) => present(screen.getByText(title).closest<HTMLElement>("[role=treeitem]"));
   const headingNamed = (text: string) => present([...document.querySelectorAll(".task-group")].find((el) => el.querySelector(".task-group__title")?.textContent === text)) as HTMLElement;
 
   it("sets the day of the section it is dropped on, with one Undo", async () => {
@@ -336,7 +336,7 @@ describe("R-3.6.46: drag to reschedule in Upcoming", () => {
 
   it("is not offered in Today (sorted and grouped by project)", async () => {
     await open("#/today");
-    for (const row of screen.getAllByRole("option")) expect(row).toHaveAttribute("draggable", "false");
+    for (const row of screen.getAllByRole("treeitem")) expect(row).toHaveAttribute("draggable", "false");
   });
 });
 
@@ -364,7 +364,8 @@ describe("06 \"Task views\": row actions and editing the title in place", () => 
     const { core } = await open("#/today");
     await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: "Water the plants" }) }));
     const menu = screen.getByRole("menu");
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    // Take this (R-3.6.70: an open task nobody holds), Open note, Promote to note, Delete.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(within(menu).getByRole("menuitem", { name: en["task.delete"] })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(lastOps(core)[0]).toMatchObject({ kind: "delete_task" });
@@ -711,7 +712,7 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
 describe("R-3.6.13: the recurring chip", () => {
   it("words the rule and names the next date in its tooltip", async () => {
     await open("#/today");
-    const row = present(screen.getByText("Weekly review").closest<HTMLElement>("[role=option]"));
+    const row = present(screen.getByText("Weekly review").closest<HTMLElement>("[role=treeitem]"));
     const chip = present(row.querySelector(".chip--repeat"));
     expect(chip).toHaveTextContent("every Friday");
     expect(chip.getAttribute("title")).toMatch(/^Repeats every Friday\. Next: \w{3}, /);

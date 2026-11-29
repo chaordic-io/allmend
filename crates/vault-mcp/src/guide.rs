@@ -20,7 +20,8 @@ pub const GUIDE_CLI: &str = r#"## Command line
 
 Run `mimirbase <command> --help` for a command's options. Every command works on the vault at
 `--vault <path>`, else the nearest folder at or above the current one with a `.mimirbase/`
-folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli`.
+folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli` (claims
+with `--as agent:<name>` as that agent).
 
 | Command | What it does |
 |---------|--------------|
@@ -29,7 +30,10 @@ folder; read commands print JSON with `--json`. Writes are recorded as the actor
 | `mimirbase ls [query]` | list tasks matching a query (default `is:open`) |
 | `mimirbase show <id>` | show one task |
 | `mimirbase done <id>` | complete a task; a recurring one gets its next instance |
-| `mimirbase edit <id>` | change a task: `--title`, `--due`, `--start`, `--p high\|medium\|low`, `--status <name>`, `--project`, `--set key=value`, `--unset key` |
+| `mimirbase edit <id>` | change a task: `--title`, `--due`, `--start`, `--p high\|medium\|low`, `--status <name>`, `--project`, `--set key=value`, `--unset key`, `--blocked-by <id>`, `--unblock <id>` (each repeatable) |
+| `mimirbase claim <id> [--as <who>] [--instance <name>] [--force]` | claim a task: set the vault's claim status and assign it, only if nobody else holds it (exit 7 with who holds it); with a sync server, only once the server has committed it (offline: exit 6) |
+| `mimirbase release <id> [--as <who>] [--instance <name>]` | release a claim: remove the claim status and the assignee the claim added; an agent releases only its own |
+| `mimirbase next --for <who> [--claim] [--instance <name>]` | the next task for an assignee (the first claimable open one by priority, then due date); `--claim` claims it |
 | `mimirbase search <words…> [--kind notes\|tasks\|all] [--limit N]` | ranked full-text search over notes and tasks, best first, with snippets; `"phrases"`, and query terms (`#tag`, `due:`, `is:`) filter |
 | `mimirbase index status` | the device's search index: notes, tasks, size, language, last update |
 | `mimirbase index rebuild` | rebuild the search index from the notes |
@@ -44,7 +48,7 @@ folder; read commands print JSON with `--json`. Writes are recorded as the actor
 | `mimirbase project status <project> <status> [--complete-open]` | set a project's `status:` (`active`, `paused`, `done`, `archived`); done and archived projects' open tasks leave the task lists |
 | `mimirbase history` | the change history: who changed which file, when |
 | `mimirbase undo <change>` | undo one change from the history |
-| `mimirbase mcp` | serve the vault to an agent over MCP on stdin and stdout |
+| `mimirbase mcp [--instance <name>]` | serve the vault to an agent over MCP on stdin and stdout |
 | `mimirbase login <server>` | log in to a sync server |
 | `mimirbase clone <server>/<vault-id>` | make a local folder that syncs with a vault on a server |
 | `mimirbase remote add <server>/<vault-id>` | attach this vault to a vault on a server |

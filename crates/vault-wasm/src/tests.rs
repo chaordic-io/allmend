@@ -550,7 +550,14 @@ fn a_session_over_the_mirror_flushes_and_takes_in_outside_edits() {
         line: 3,
         id: None,
     };
-    s.apply_ops(&[Op::Complete { task }], &Actor::App).unwrap();
+    s.apply_ops(
+        &[Op::Complete {
+            task,
+            outcome: None,
+        }],
+        &Actor::App,
+    )
+    .unwrap();
     assert_eq!(drive(&mirror, &mut storage).len(), 0);
     assert!(
         String::from_utf8(storage[&inbox].clone())
@@ -804,4 +811,41 @@ fn r_3_10_15_create_folder_through_the_session_on_the_mirror() {
     assert!(tree.iter().any(|f| f.path == "Ideas"));
     let reopened = MirrorFs::load([], mirror.empty_folders().unwrap()).unwrap();
     assert_eq!(reopened.empty_folders().unwrap(), [vp("Ideas")]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-3.10.25, R-3.10.26 files in folders in the browser storage
+
+#[test]
+fn r_3_10_26_files_added_renamed_and_listed_through_the_mirror() {
+    // The web build's `addFile` and the file ops go through the same session as on desktop: the
+    // bytes reach the storage as they are, a rename moves them there, and the tree lists them.
+    let (mirror, mut s) = new_session(seeded_env(9));
+    let mut storage = Storage::new();
+    drive(&mirror, &mut storage);
+    let pdf: Vec<u8> = vec![b'%', b'P', b'D', b'F', 0xff, 0x00, 0x80];
+    let added = s.add_file("Docs", "Report.pdf", &pdf, &Actor::App).unwrap();
+    assert_eq!(added.path, vp("Docs/Report.pdf"));
+    drive(&mirror, &mut storage);
+    assert_eq!(storage[&added.path], pdf);
+    let tree = s.list_folders(None).unwrap();
+    let docs = tree.iter().find(|f| f.path == "Docs").unwrap();
+    assert_eq!(docs.files[0].size, 7);
+    s.apply_ops(
+        &[Op::RenameFile {
+            path: added.path.clone(),
+            name: "Report 2026.pdf".into(),
+        }],
+        &Actor::App,
+    )
+    .unwrap();
+    drive(&mirror, &mut storage);
+    assert!(!storage.contains_key(&added.path));
+    assert_eq!(storage[&vp("Docs/Report 2026.pdf")], pdf);
+    // A name taken in the folder is refused and nothing is written.
+    let e = s
+        .add_file("Docs", "report 2026.PDF", b"other", &Actor::App)
+        .unwrap_err();
+    assert_eq!(e.code, "conflict");
+    assert_eq!(drive(&mirror, &mut storage).len(), 0);
 }

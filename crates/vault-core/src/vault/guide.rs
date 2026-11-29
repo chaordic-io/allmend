@@ -15,7 +15,7 @@ pub const GUIDE_END: &str = "<!-- mimirbase:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 4;
+pub const GUIDE_VERSION: u32 = 11;
 
 /// The version line written right after [`GUIDE_START`], `<!-- mimirbase:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- mimirbase:guide-version ";
@@ -37,6 +37,8 @@ for agents below the end marker, where they are never changed.
 - Link notes with `[[Note title]]`, or `[[Note title|shown text]]` to show other words; a
   heading with `[[Note#Heading]]`, a task with `[[@t-8f2k]]`. Tag with `#tag` (nested:
   `#work/client`).
+- Tables are GitHub-style pipe tables (`| a | b |`, then `|---|---|`, then rows); a table row
+  never holds a task, so put tasks on list lines of their own.
 - Paths must work on every system: no `\ : * ? " < > |`, no trailing dots or spaces, no names
   like `CON` or `NUL`, and no two names that differ only in letter case.
 - Write UTF-8 with LF line endings.
@@ -76,31 +78,69 @@ A task is a list item with a checkbox:
 
 ## Files and images
 
-Put images, PDFs and other files in `attachments/` (see `attachments` in the config) and link
-them from a note with their full path: `![[attachments/receipt.pdf]]` shows the file in the
-note, `[[attachments/receipt.pdf]]` links to it. Keep file names portable, as above.
+Put a file a note uses in `attachments/` (see `attachments` in the config) at the note's own
+folder path: a file for `Work/Clients/Acme.md` goes into `attachments/Work/Clients/`. A document
+that stands on its own can sit in any folder beside its notes. Link files with their full path:
+`![[attachments/Work/Clients/receipt.pdf]]` shows the file in the note,
+`[[attachments/Work/Clients/receipt.pdf]]` links to it. Keep file names portable, as above, and
+when you move or rename a file, rewrite the links to it.
 
 ## Working with people
 
 People and agents share this vault as equals: assign, track and hand over work the same way.
 
 - Assign a task with `@assign(name)`: a person as `@assign(sam)`, an agent as
-  `@assign(agent:claude)`. `mimirbase ls "assign:agent:claude is:open"` lists an agent's tasks
-  (`assign:me`, `assign:none` work too).
+  `@assign(agent:claude)`; a task can have several. `mimirbase ls "assign:agent:claude is:open"`
+  lists an agent's tasks (`assign:me`, `assign:none` work too); a saved view can hold the same
+  filter, such as `assign:agent:claude -is:blocked`. People filter any list in the app by
+  who a task is assigned to.
+- When a task can't go on until another one is done, add `@blocked-by(<that task's id>)`
+  (`mimirbase edit <id> --blocked-by <other id>`, or `add_blocked_by` in MCP `update_task`); a
+  task can wait on several. It counts as blocked while any of them is open, and stops counting
+  as blocked once they are done or cancelled, with nothing to change: `is:blocked` lists blocked
+  tasks, `mimirbase show <id>` and MCP `get_task` name what a task waits on and what waits on
+  it. Blocked is not a status: `@status(...)` stays as it is, so don't set or clear it for this.
+- Break work down into subtasks (indented checkbox items). `mimirbase ls` shows how many of a
+  task's subtasks are done (`subtasks 2/3`) and a subtask's parent (`in: <parent>`);
+  `mimirbase ls --json` and MCP `query_tasks` name each task's parent and subtasks, so you can
+  follow the tree without reading the file. Completing a task leaves its subtasks as they are.
 - Every change is recorded with its author and shown in the app's Changes feed, where people can
   review and undo it. When you edit the files directly while `mimirbase watch` runs, start it as
   `mimirbase watch --as agent:<your name>` so your changes carry your name.
-- Change a task's state (complete it, reassign it, change its dates or fields) through the
-  command line (`mimirbase done <id>`, `mimirbase edit <id> --set assign=…`) or MCP rather than
-  by editing the line: they write it whole and keep history right. Editing a task's text,
+- State through the command line or MCP, content directly: claim, status, assign and complete
+  a task with `mimirbase claim`, `mimirbase edit <id> --set status=…`, `--set assign=…` and
+  `mimirbase done <id>` (or the MCP tools) rather than by editing its line, since they check the
+  task's current state, can be conditional and keep history right. Editing a task's title,
   description and notes directly is fine.
+- Read a file again just before you write it, and write only what you changed: a whole file
+  written from an older copy replaces what someone added since. The app's Changes feed flags a
+  write that removed text someone else added in the last few minutes (10 by default), and the
+  person can restore it alongside yours.
+- Before you start on a task, claim it: `mimirbase claim <id> --as agent:<your name>` (or MCP
+  `claim_task`) sets the vault's claim status (`In progress` by default) and assigns you, in
+  one step and only if nobody else holds the task; otherwise it says who holds it and since
+  when, so pick another. `mimirbase next --for agent:<your name> --claim` claims the next task
+  for you. You claim tasks assigned to you; the vault's `config.toml` can let you take tasks
+  nobody is assigned to as well (`[agents.<your name>]` with `claim = "unassigned"`). Several
+  copies of you each pass their own `--instance <name>`: one copy's claim is refused to the
+  others. Claims don't expire: when you stop without finishing, release it
+  (`mimirbase release <id> --as agent:<your name>`, MCP `release_task`); people see a claimed
+  task that hasn't changed for a while as stale, and may release it.
 - Don't take over or rewrite a task assigned to someone else; ask instead.
 - To ask a person for a decision, add a task assigned to them next to yours, with the question
-  and its context as the task's description and the options as subtasks (`- [ ] Option A`);
-  link it from your task (`[[@t-…]]`), and pick your task up again once it is done. Their answer
-  is in the subtask they ticked and in its description or a linked note.
-- Keep your working notes with the work: as indented description lines under the task, or in a
-  note linked from it, so people and other agents can follow what was done and why.
+  and its context as the task's description and the options as subtasks (`- [ ] Option A`,
+  ending with `- [ ] Other: …`, where they can write their own or link a note); mark your task
+  blocked by it (`--blocked-by <its id>`), and pick your task up again once it is done. When
+  they complete it, the app asks them for an Outcome, written under the question as
+  `Outcome: <text>` (it may link a note, `[[Decision]]`). `mimirbase show <your task's id>` and
+  MCP `get_task` give each blocker's `outcome`, the options they `ticked` and the `notes` those
+  link to (with the text of a short note), so you read the decision in one call. When you
+  complete a task others wait on, give its Outcome too: `mimirbase done <id> --outcome "…"`, or
+  `outcome` in MCP `complete_task`.
+- Keep a work log with the work, so people and other agents can follow what was done and why:
+  under the task's description, a line `Log:` followed by one bullet per entry, newest last
+  (`  - 2026-11-29 10:40 Read [[Spec]]; drafted the outline`); for a long log or a result worth
+  its own page, a note linked from the task (`Log: [[Venue search log]]`). Results go the same way.
 
 ## Working safely
 
@@ -123,7 +163,7 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- mimirbase:start -->\n",
-    "<!-- mimirbase:guide-version 4 -->\n",
+    "<!-- mimirbase:guide-version 11 -->\n",
     guide_body!(),
     "<!-- mimirbase:end -->\n"
 );
@@ -148,7 +188,8 @@ the canonical place is at the end, in this order. The task's title is the line w
 | `@every(rule)` | recurrence (below) | `@every(monday)`, `@every(2w)` |
 | `@p(high\|medium\|low)` | priority; no token means none | `@p(high)` |
 | `@est(duration)` | estimate | `@est(30m)`, `@est(2h)` |
-| `@assign(handle)` | assignee in shared vaults, repeatable | `@assign(sam)` |
+| `@assign(handle)` | assignee, a person or an agent (`agent:<name>`), repeatable | `@assign(sam)`, `@assign(agent:claude)` |
+| `@blocked-by(id)` | a task this one waits on, by its `@id`, repeatable; blocked while any is open | `@blocked-by(t-8f2k)` |
 | `@project(key)` | the project the task belongs to | `@project(website)` |
 | `@done(date)` | when it was completed | `@done(2026-11-25T16:52Z)`, `@done(2026-11-25)` |
 | `@cancelled(date)` | when it was cancelled | `@cancelled(2026-11-25)` |
@@ -217,6 +258,7 @@ group. Bare words and `"quoted phrases"` match a task's title and description.
 | `done:last7d` | completed in the last 7 days |
 | `p:high`, `p:>=medium` | priority (`>=medium` is high and medium) |
 | `status:Blocked`, `status:"In progress"`, `status:none` | an open task's in-between status |
+| `is:blocked` | open tasks waiting on an open `@blocked-by` task (not a status) |
 | `#writing` | a tag, nested tags included |
 | `in:projects/` | a path prefix |
 | `note:"Website relaunch"` | tasks in that note |
@@ -325,7 +367,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 4] = [
+    const BODY_HASHES: [(u32, &str); 11] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -347,6 +389,48 @@ mod tests {
             4,
             "58db0563221c96b8c110fbb77d8f38b1d9683d2b648adce8b5ca71f4a650d149",
         ),
+        // Attachments go to their note's folder path inside the attachments folder; files may
+        // sit beside notes (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md).
+        (
+            5,
+            "b7dfd15bd9e7c56f8aaaab22f6577cc512d281094ede32f66fd498d8899219c0",
+        ),
+        // Pipe tables are supported and never hold a task (R-3.1.69, docs/proposals/tables.md).
+        (
+            6,
+            "1fc00e1adc084de0402ba481f42c087ba7fd50042e501e79e8b345064924fa08",
+        ),
+        // Agents as assignees in saved views and the app's filter, the task tree in `ls` and
+        // `query_tasks` (docs/proposals/agent-collaboration.md step 1).
+        (
+            7,
+            "7cc1b8268db4dab39943b47b4c3cbad9e0ab987b0f11e4acae7a6af8ffc3314c",
+        ),
+        // `mimirbase ls` shows the subtask count and the parent; `--json` and `query_tasks`
+        // name the subtasks (R-3.3.57).
+        (
+            8,
+            "39497b289a16bbae7c9b874e0b488d4cde0692de2f48664684b147a55a3a6869",
+        ),
+        // Blockers: `@blocked-by`, `is:blocked`, `edit --blocked-by` and what `get_task` names
+        // (docs/proposals/agent-collaboration.md step 2, R-3.3.78).
+        (
+            9,
+            "dd6dcb413168d229ae974a74549ce8afa8eb020b2bb6a0a0e29b8c9214f715f3",
+        ),
+        // Claims: `mimirbase claim`, `next --claim`, `release`, modes and instances, stale
+        // (docs/proposals/agent-collaboration.md step 3, R-3.3.79).
+        (
+            10,
+            "e346ed77074330d86551a03c64e2eb2b639cf461657a0b7790ea0eb849c36e17",
+        ),
+        // The decision handoff (`done --outcome`, the answer in `show` and `get_task`), the
+        // state-vs-content rule, re-reading before a whole-file write, the work log convention
+        // (docs/proposals/agent-collaboration.md steps 4 and 5, R-3.3.80, R-3.3.81).
+        (
+            11,
+            "eb23f32471188fafc08476f1f1124de362ec72d292404dd27c93fb28ddd8afdb",
+        ),
     ];
 
     #[test]
@@ -354,6 +438,57 @@ mod tests {
         let (version, hash) = BODY_HASHES[BODY_HASHES.len() - 1];
         assert_eq!(version, GUIDE_VERSION);
         assert_eq!(ContentHash::of(GUIDE_BODY.as_bytes()).to_hex(), hash);
+    }
+
+    /// The backticked pieces of `text`.
+    fn backticked(text: &str) -> Vec<&str> {
+        text.split('`').skip(1).step_by(2).collect()
+    }
+
+    #[test]
+    fn r_3_3_73_the_guide_s_queries_parse() {
+        // CLAUDE.md "Claims match the code" (review finding vault-core-vault-history#1): every
+        // term in the query table, the saved-view example and the queries the managed block
+        // gives (R-3.3.78's `is:blocked` among them) is one the query parser reads.
+        let table = GUIDE_REFERENCE
+            .split("| Term | Matches |\n|------|---------|\n")
+            .nth(1)
+            .unwrap()
+            .split("\n\n")
+            .next()
+            .unwrap();
+        let mut terms = 0;
+        for row in table.lines() {
+            let cell = row.split('|').nth(1).unwrap();
+            for term in backticked(cell) {
+                crate::query::parse(term).unwrap_or_else(|e| panic!("`{term}`: {e:?}"));
+                terms += 1;
+            }
+        }
+        assert!(terms > 20, "{terms}");
+        let view = GUIDE_REFERENCE
+            .split("```query\n")
+            .nth(1)
+            .unwrap()
+            .split("```")
+            .next()
+            .unwrap();
+        crate::query::parse(view).unwrap();
+        for query in [
+            "assign:agent:claude is:open",
+            "assign:me",
+            "assign:none",
+            "assign:agent:claude -is:blocked",
+            "is:blocked",
+        ] {
+            assert!(
+                backticked(GUIDE_BODY)
+                    .iter()
+                    .any(|b| b.contains(&format!("\"{query}\"")) || *b == query),
+                "{query}"
+            );
+            crate::query::parse(query).unwrap_or_else(|e| panic!("`{query}`: {e:?}"));
+        }
     }
 
     #[test]

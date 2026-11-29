@@ -63,6 +63,9 @@ pub enum KnownKey {
     Est,
     /// `@assign(handle)`, repeatable.
     Assign,
+    /// `@blocked-by(id)`, repeatable: a task this one waits on (R-3.1.70).
+    #[serde(rename = "blocked-by")]
+    BlockedBy,
     /// `@project(key)`.
     Project,
     /// `@done(date)`.
@@ -77,7 +80,7 @@ pub enum KnownKey {
 
 impl KnownKey {
     /// Every known key, in canonical order.
-    pub const ALL: [KnownKey; 13] = [
+    pub const ALL: [KnownKey; 14] = [
         Self::Status,
         Self::Start,
         Self::Due,
@@ -86,6 +89,7 @@ impl KnownKey {
         Self::P,
         Self::Est,
         Self::Assign,
+        Self::BlockedBy,
         Self::Project,
         Self::Done,
         Self::Cancelled,
@@ -105,6 +109,7 @@ impl KnownKey {
             Self::P => "p",
             Self::Est => "est",
             Self::Assign => "assign",
+            Self::BlockedBy => "blocked-by",
             Self::Project => "project",
             Self::Done => "done",
             Self::Cancelled => "cancelled",
@@ -119,10 +124,11 @@ impl KnownKey {
         self as usize
     }
 
-    /// Whether a task may carry this token more than once (`@remind`, `@assign`).
+    /// Whether a task may carry this token more than once (`@remind`, `@assign`,
+    /// `@blocked-by`).
     #[must_use]
     pub const fn repeatable(self) -> bool {
-        matches!(self, Self::Remind | Self::Assign)
+        matches!(self, Self::Remind | Self::Assign | Self::BlockedBy)
     }
 
     /// Whether this token's time is a caller's local time stored in UTC (R-3.1.62): `@start`,
@@ -272,7 +278,8 @@ mod tests {
 
     #[test]
     fn r_3_1_16_canonical_order_of_known_keys() {
-        // R-3.1.16 (`status` first, R-3.1.65)
+        // R-3.1.16 (`status` first, R-3.1.65; `blocked-by` after `assign`, R-3.1.70, which
+        // added it to this list)
         let names: Vec<_> = KnownKey::ALL.iter().map(|k| k.as_str()).collect();
         assert_eq!(
             names,
@@ -285,6 +292,7 @@ mod tests {
                 "p",
                 "est",
                 "assign",
+                "blocked-by",
                 "project",
                 "done",
                 "cancelled",
@@ -299,6 +307,11 @@ mod tests {
         }
         assert!("Due".parse::<KnownKey>().is_err());
         assert!(KnownKey::Remind.repeatable() && KnownKey::Assign.repeatable());
+        assert!(KnownKey::BlockedBy.repeatable());
+        assert_eq!(
+            serde_json::to_string(&KnownKey::BlockedBy).unwrap(),
+            "\"blocked-by\""
+        );
         assert!(!KnownKey::Due.repeatable());
         let timed: Vec<&str> = KnownKey::ALL
             .into_iter()
@@ -312,7 +325,8 @@ mod tests {
             value: Some("low".into()),
             span: Span::default(),
         };
-        assert_eq!(unknown.rank(), 13);
+        // 14 known keys since `blocked-by` (R-3.1.70); it was 13 before.
+        assert_eq!(unknown.rank(), 14);
         assert_eq!(unknown.known(), None);
         assert_eq!(unknown.text(), "@energy(low)");
         let flag = Token {

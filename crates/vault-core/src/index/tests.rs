@@ -920,6 +920,8 @@ const LINES: &[&str] = &[
     "- [ ] Waiting on it @status(Waiting) @p(medium)\n",
     "- [x] Ticked by hand @status(blocked)\n",
     "- [ ] Odd @status(Someday)\n",
+    "- [ ] Waits @blocked-by(t-aaaa) @blocked-by(t-bbbb) @blocked-by(t-gone) @id(t-cccc)\n",
+    "- [ ] Loops @blocked-by(t-cccc) @blocked-by(bad)\n",
     "```query\nis:open\nsort: due\n```\n",
     "[[#Section]] [[projects/web/Spec]] ![[Solo]]\n",
     "Plain café text\n",
@@ -971,6 +973,7 @@ fn arb_vault_query() -> impl Strategy<Value = String> {
         "status:waiting",
         "status:none",
         "status:Someday",
+        "is:blocked",
         "due:<=today",
         "due:none",
         "start:>today",
@@ -1328,4 +1331,291 @@ fn from_cache_rejects_records_that_disagree_with_themselves() {
             "{what}"
         );
     }
+}
+
+#[test]
+fn a_table_row_that_looks_like_a_task_is_not_indexed() {
+    // R-3.1.69: the index reads tasks from the same parse, so a table holds none; a task after
+    // the table (a list item starts a list there) is one.
+    let ix = index(&[(
+        "a.md",
+        "| a | b |\n|---|---|\n| - [ ] x | y |\n| [ ] z | - [x] w |\n- [ ] real\n",
+    )]);
+    assert!(
+        ix.task(&vp("a.md"), 0)
+            .is_some_and(|t| TaskView::title(&t) == "real")
+    );
+    assert!(ix.task(&vp("a.md"), 1).is_none());
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-3.2.32 the task tree in query results
+
+#[test]
+fn r_3_2_32_hits_carry_parent_subtasks_depth_and_progress() {
+    // R-3.2.32
+    let ix = index(&[(
+        "a.md",
+        "# A\n- [ ] Parent @id(t-1111)\n  - [x] One @done(2026-11-20)\n  - [ ] Two\n    - [ ] Deep\n  - [-] Three\n- [ ] Alone\n",
+    )]);
+    let hits = ix.query(&rq("is:open or is:done or is:cancelled"), "", &UTC);
+    let by = |title: &str| hits.iter().find(|h| h.title == title).unwrap();
+    let parent = by("Parent");
+    assert_eq!(parent.parent, None);
+    assert_eq!(parent.depth, 0);
+    assert_eq!(parent.progress, Some(Progress { done: 2, total: 3 }));
+    assert_eq!(
+        parent
+            .subtasks
+            .iter()
+            .map(|s| (s.line, s.title.as_str(), s.status))
+            .collect::<Vec<_>>(),
+        [
+            (3, "One", TaskStatus::Done),
+            (4, "Two", TaskStatus::Open),
+            (6, "Three", TaskStatus::Cancelled)
+        ]
+    );
+    let deep = by("Deep");
+    assert_eq!(deep.depth, 2);
+    assert_eq!(
+        deep.parent.as_ref().map(|p| (p.line, p.title.as_str())),
+        Some((4, "Two"))
+    );
+    assert_eq!(by("Two").progress, Some(Progress { done: 0, total: 1 }));
+    assert_eq!(
+        by("Two").parent.as_ref().and_then(|p| p.id.clone()),
+        Some(tid("t-1111"))
+    );
+    assert_eq!(by("Alone").progress, None);
+    assert_eq!(by("Alone").subtasks, []);
+}
+
+#[test]
+fn r_3_2_33_hits_carry_assignees_people_and_agents_alike() {
+    // R-3.2.33: an agent is an assignee like a person, `agent:<name>`; `assign:` finds either.
+    let ix = index(&[(
+        "a.md",
+        "- [ ] Review @assign(sam) @assign(agent:claude)\n- [ ] Draft @assign(agent:claude)\n- [ ] Free\n",
+    )]);
+    let hits = ix.query(&rq("assign:agent:claude"), "", &UTC);
+    assert_eq!(
+        hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(),
+        ["Review", "Draft"]
+    );
+    assert_eq!(hits[0].assignees, ["sam", "agent:claude"]);
+    assert_eq!(titles(&ix, "assign:none"), ["Free"]);
+    assert_eq!(titles(&ix, "-assign:agent:claude"), ["Free"]);
+    // The canonical text reads back the same (R-3.2.18).
+    let q = parse("assign:agent:claude -status:blocked").unwrap();
+    assert_eq!(parse(&q.to_string()).unwrap(), q);
+}
+
+proptest! {
+    /// R-3.2.32: whatever the nesting, each hit's parent, depth, subtasks and progress are the
+    /// parser's tree (R-3.1.19), and its progress counts its direct subtasks' states.
+    #[test]
+    fn r_3_2_32_the_tree_is_the_parsers(
+        shape in prop::collection::vec((0usize..5, 0u8..3), 1..30),
+    ) {
+        let mut text = String::from("# N\n");
+        let mut depth = 0usize;
+        for (i, (d, state)) in shape.iter().enumerate() {
+            depth = if i == 0 { 0 } else { (*d).min(depth + 1) };
+            let mark = ["[ ]", "[x]", "[-]"][usize::from(*state)];
+            let _ = writeln!(text, "{}- {mark} T{i}", "  ".repeat(depth));
+        }
+        let parsed = crate::format::ParsedNote::parse(vp("n.md"), text.clone());
+        let ix = index(&[("n.md", &text)]);
+        let hits = ix.query(&rq("is:open or is:done or is:cancelled"), "", &UTC);
+        prop_assert_eq!(hits.len(), parsed.tasks.len());
+        for h in &hits {
+            let t = &parsed.tasks[h.task];
+            prop_assert_eq!(h.parent.as_ref().map(|p| p.line), t.parent.map(|p| parsed.tasks[p].location.line));
+            let mut d = 0u32;
+            let mut at = t.parent;
+            while let Some(p) = at { d += 1; at = parsed.tasks[p].parent; }
+            prop_assert_eq!(h.depth, d);
+            let lines: Vec<u32> = t.subtasks.iter().map(|&s| parsed.tasks[s].location.line).collect();
+            prop_assert_eq!(h.subtasks.iter().map(|s| s.line).collect::<Vec<_>>(), lines);
+            let closed = t.subtasks.iter().filter(|&&s| parsed.tasks[s].status != TaskStatus::Open).count();
+            let expected = (!t.subtasks.is_empty()).then(|| Progress {
+                done: u32::try_from(closed).unwrap(),
+                total: u32::try_from(t.subtasks.len()).unwrap(),
+            });
+            prop_assert_eq!(h.progress, expected);
+        }
+    }
+}
+
+#[test]
+fn r_3_2_32_deep_nesting_costs_no_quadratic_work() {
+    // R-3.2.32: 40 chains of 250 nested tasks (10,000 tasks, nesting 250 deep): a query that
+    // lists them all, each with its depth and progress, stays within the R-3.2.28 budget.
+    let slack: u64 = if cfg!(debug_assertions) { 20 } else { 1 };
+    let files: Vec<(VaultPath, String)> = (0..40)
+        .map(|n| {
+            let mut text = format!("# Chain {n}\n");
+            for d in 0..250 {
+                let _ = writeln!(text, "{}- [ ] T{n}-{d}", "  ".repeat(d));
+            }
+            (vp(&format!("c{n}.md")), text)
+        })
+        .collect();
+    let ix = Index::build(config(), files);
+    let q = rq("is:open");
+    let start = Instant::now();
+    let hits = ix.query(&q, "", &UTC);
+    let took = start.elapsed();
+    assert_eq!(hits.len(), 10_000);
+    assert_eq!(hits.iter().map(|h| h.depth).max(), Some(249));
+    assert!(
+        took < Duration::from_millis(50 * slack),
+        "query took {took:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-3.2.34 blockers
+
+/// A task of the blocker model: note, line, checkbox (0 open), own id, blocker ids.
+type BlockerRow = (String, u32, u8, Option<u8>, Vec<u8>);
+
+proptest! {
+    /// R-3.2.34, R-3.1.70: for any graph of blockers (missing ids, duplicate ids, closed
+    /// blockers, cycles and self-loops included), a task is blocked exactly when it is open and
+    /// one of its `@blocked-by` ids names, as the first task in path order with that id, an open
+    /// task; `blocks` is the reverse of the resolved edges.
+    #[test]
+    fn r_3_2_34_blocked_is_having_an_open_resolvable_blocker(
+        tasks in prop::collection::vec(
+            (0usize..3, 0u8..3, prop::option::of(0u8..8), prop::collection::vec(0u8..10, 0..4)),
+            1..16,
+        ),
+    ) {
+        let id = |n: u8| format!("t-{n:04}");
+        let mut notes: BTreeMap<String, String> = BTreeMap::new();
+        for (note, state, own, blockers) in &tasks {
+            let mark = ["[ ]", "[x]", "[-]"][usize::from(*state)];
+            let mut line = format!("- {mark} T");
+            for b in blockers {
+                let _ = write!(line, " @blocked-by({})", id(*b));
+            }
+            if let Some(o) = own {
+                let _ = write!(line, " @id({})", id(*o));
+            }
+            let text = notes.entry(format!("n{note}.md")).or_default();
+            let _ = writeln!(text, "{line}");
+        }
+        let ix = build(&notes);
+        // The model: tasks in path then document order, as (note, line, state, own id, ids).
+        let mut model: Vec<BlockerRow> = Vec::new();
+        for path in notes.keys() {
+            let mut line = 0;
+            for (note, state, own, blockers) in &tasks {
+                if format!("n{note}.md") == *path {
+                    line += 1;
+                    model.push((path.clone(), line, *state, *own, blockers.clone()));
+                }
+            }
+        }
+        let resolve = |b: u8| model.iter().position(|m| m.3 == Some(b));
+        for t in ix.tasks() {
+            let at = model
+                .iter()
+                .position(|m| m.0 == t.note_path().as_str() && m.1 == t.line())
+                .unwrap();
+            let m = &model[at];
+            let expected = m.2 == 0 && m.4.iter().any(|&b| resolve(b).is_some_and(|r| model[r].2 == 0));
+            prop_assert_eq!(t.is_blocked(), expected, "task {:?}", m);
+            let blockers: Vec<Option<(String, u32)>> = t
+                .blockers()
+                .into_iter()
+                .map(|b| b.task.map(|x| (x.path.as_str().to_owned(), x.line)))
+                .collect();
+            let mut seen = Vec::new();
+            let expected_blockers: Vec<Option<(String, u32)>> = m
+                .4
+                .iter()
+                .filter(|b| { let new = !seen.contains(*b); seen.push(**b); new })
+                .map(|&b| resolve(b).map(|r| (model[r].0.clone(), model[r].1)))
+                .collect();
+            prop_assert_eq!(blockers, expected_blockers);
+            let blocks: Vec<(String, u32)> = t
+                .blocks()
+                .into_iter()
+                .map(|x| (x.path.as_str().to_owned(), x.line))
+                .collect();
+            let expected_blocks: Vec<(String, u32)> = model
+                .iter()
+                .filter(|o| o.4.iter().any(|&b| resolve(b) == Some(at)))
+                .map(|o| (o.0.clone(), o.1))
+                .collect();
+            prop_assert_eq!(blocks, expected_blocks);
+            // Blocking: an open task waits on it through an id that resolves to it.
+            let blocking = model.iter().any(|o| o.2 == 0 && o.4.iter().any(|&b| resolve(b) == Some(at)));
+            prop_assert_eq!(t.is_blocking(), blocking, "task {:?}", m);
+        }
+        let listed: Vec<(String, u32)> = ix
+            .query(&rq("is:blocked"), "", &UTC)
+            .into_iter()
+            .map(|h| (h.path.as_str().to_owned(), h.line))
+            .collect();
+        let expected: Vec<(String, u32)> = ix
+            .tasks()
+            .filter(TaskRef::is_blocked)
+            .map(|t| (t.note_path().as_str().to_owned(), t.line()))
+            .collect();
+        prop_assert_eq!(listed, expected);
+    }
+}
+
+#[test]
+fn r_3_2_34_thousands_of_blockers_cost_a_lookup_per_edge() {
+    // R-3.2.34, R-3.2.28: 10,000 tasks with three blockers each (30,000 edges), one ring
+    // through all of them and a hub that blocks every task: `is:blocked`, every row's
+    // blockers and the hub's `blocks` stay within the R-3.2.28 query budget.
+    let slack: u64 = if cfg!(debug_assertions) { 20 } else { 1 };
+    let n: usize = 10_000;
+    let files: Vec<(VaultPath, String)> = (0..100)
+        .map(|f| {
+            let mut text = format!("# N{f}\n");
+            for k in 0..100 {
+                let i = f * 100 + k;
+                let done = if i % 3 == 0 { "x" } else { " " };
+                let _ = writeln!(
+                    text,
+                    "- [{done}] T{i} @blocked-by(t-{:05}) @blocked-by(t-{:05}) @blocked-by(t-hub0) @id(t-{i:05})",
+                    (i + 1) % n,
+                    (i * 7 + 3) % n,
+                );
+            }
+            (vp(&format!("n{f:03}.md")), text)
+        })
+        .chain(std::iter::once((vp("hub.md"), "- [ ] Hub @id(t-hub0)\n".to_owned())))
+        .collect();
+    let ix = Index::build(config(), files);
+    let start = Instant::now();
+    let hits = ix.query(&rq("is:blocked"), "", &UTC);
+    let took = start.elapsed();
+    // Every open task is blocked (the hub is open), the hub itself is not.
+    assert_eq!(hits.len(), n - n.div_ceil(3));
+    // Three ids each, two when the ring's and the stride's coincide (a set, R-3.1.70).
+    assert!(
+        hits.iter()
+            .all(|h| h.blocked && (2..=3).contains(&h.blocked_by.len()))
+    );
+    assert!(
+        took < Duration::from_millis(50 * slack),
+        "query took {took:?}"
+    );
+    let hub = ix.task_by_id(&tid("t-hub0")).unwrap();
+    let start = Instant::now();
+    let blocks = hub.blocks();
+    let took = start.elapsed();
+    assert_eq!(blocks.len(), n);
+    assert!(
+        took < Duration::from_millis(50 * slack),
+        "blocks took {took:?}"
+    );
 }

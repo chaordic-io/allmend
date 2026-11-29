@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use vault_core::format::ParsedNote;
 use vault_core::history::Actor;
 use vault_core::lint::{self, Severity};
+use vault_core::model::KnownKey;
 use vault_core::ops::NoteSet;
 use vault_core::ops::OpError;
 use vault_core::paths::VaultPath;
@@ -17,7 +18,9 @@ use vault_core::session::{ApiError, MAX_ATTACHMENT_BYTES, Session};
 use vault_core::vault::{NativeFs, UndoOutcome, Vault, VaultConfig, VaultEnv, VaultError};
 use vault_mcp::{McpServer, ToolError, VaultService};
 
-use crate::cli::{Args, Command, FolderCommand, HistoryCommand, NoteCommand, ProjectCommand};
+use crate::cli::{
+    Args, Command, EditArgs, FolderCommand, HistoryCommand, NoteCommand, ProjectCommand,
+};
 use crate::output;
 use crate::remote;
 
@@ -41,6 +44,9 @@ impl From<ToolError> for Failure {
     fn from(e: ToolError) -> Self {
         let exit = match e.code {
             "conflict" | "partial_write" => 4,
+            // R-3.3.53, R-3.3.79: a refused claim, and a server that cannot confirm one.
+            "claim_refused" => 7,
+            "offline" | "sync_error" => crate::remote::EXIT_SERVER,
             "vault_error" => 3,
             _ => 1,
         };
@@ -95,7 +101,7 @@ fn open_vault(given: Option<&Path>) -> Result<Vault, Failure> {
 }
 
 /// The vault for a command: its times read and given in the system's zone (R-3.1.62).
-fn open(given: Option<&Path>) -> Result<VaultService, Failure> {
+pub(crate) fn open(given: Option<&Path>) -> Result<VaultService, Failure> {
     Ok(VaultService::from_session(
         session(given)?.with_zone(jiff::tz::TimeZone::system()),
     ))
@@ -222,35 +228,19 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             output::tasks,
         ),
         Command::Show { id } => tool("get_task", json!({ "id": id }), output::task),
-        Command::Done { id, date } => tool(
+        Command::Done { id, date, outcome } => tool(
             "complete_task",
-            json!({ "id": id, "date": date }),
+            json!({ "id": id, "date": date, "outcome": outcome }),
             output::done,
         ),
-        Command::Edit {
-            id,
-            title,
-            due,
-            start,
-            p,
-            status,
-            project,
-            set,
-            unset,
-        } => {
-            let named = [
-                ("due", due),
-                ("start", start),
-                ("p", p),
-                ("status", status),
-                ("project", project),
-            ];
-            tool(
-                "update_task",
-                edit_args(&id, title.as_deref(), named, set, unset)?,
-                output::updated,
-            )
-        }
+        Command::Edit(edit) => tool("update_task", edit_args(edit)?, output::updated),
+        Command::Claim(a) => crate::claims::claim(given, &a, json, out),
+        Command::Release(a) => crate::claims::release(given, &a, json, out),
+        Command::Next {
+            for_,
+            claim,
+            instance,
+        } => crate::claims::next(given, &for_, claim, instance.as_deref(), json, out),
         Command::Search { text, kind, limit } => tool(
             "search",
             json!({ "query": text.join(" "), "kind": kind, "limit": limit }),
@@ -269,7 +259,10 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             json!({ "note": note }),
             output::attachments,
         ),
-        Command::Mcp { read_only } => mcp(given, read_only),
+        Command::Mcp {
+            read_only,
+            instance,
+        } => mcp(given, read_only, instance),
         Command::Help { topic } => help(&topic, out),
         Command::Project { command } => project(given, command, json, out),
         Command::Note {
@@ -296,13 +289,20 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
 }
 
 /// `mimirbase edit` with no change (R-3.3.57).
-const NOTHING_TO_EDIT: &str =
-    "nothing to change: give --title, --due, --start, --p, --project, --set or --unset";
+const NOTHING_TO_EDIT: &str = "nothing to change: give --title, --due, --start, --p, --project, --set, --unset, --blocked-by or --unblock";
 
 /// `mimirbase mcp` (R-3.3.40): the MCP server on stdio.
-fn mcp(given: Option<&Path>, read_only: bool) -> Result<u8, Failure> {
+fn mcp(given: Option<&Path>, read_only: bool, instance: Option<String>) -> Result<u8, Failure> {
     // An agent's times are read in the vault's timezone, as on the server (R-3.1.62).
-    let s = VaultService::from_session(session(given)?);
+    let session = session(given)?;
+    // One instance per run unless named (R-3.3.79); claims confirmed by the vault's sync
+    // server when it has one (R-3.4.30).
+    let instance =
+        instance.unwrap_or_else(|| format!("mcp-{:016x}", session.vault().id_gen().next_u64()));
+    let confirm = crate::remote::claim_confirm(&find_root(given)?, session.vault())?;
+    let s = VaultService::from_session(session)
+        .with_instance(instance)
+        .with_confirm(confirm);
     let runtime = tokio::runtime::Runtime::new()?;
     runtime
         .block_on(vault_mcp::serve_stdio(McpServer::new(s, read_only)))
@@ -311,18 +311,52 @@ fn mcp(given: Option<&Path>, read_only: bool) -> Result<u8, Failure> {
 }
 
 /// `update_task`'s arguments for `edit` (R-3.3.57), or exit code 2 when it changes nothing.
-fn edit_args(
-    id: &str,
-    title: Option<&str>,
-    named: [(&str, Option<String>); 5],
-    set: Vec<String>,
-    unset: Vec<String>,
-) -> Result<Value, Failure> {
+fn edit_args(edit: EditArgs) -> Result<Value, Failure> {
+    let EditArgs {
+        id,
+        title,
+        due,
+        start,
+        p,
+        status,
+        project,
+        set,
+        unset,
+        blocked_by,
+        unblock,
+    } = edit;
+    let named = [
+        ("due", due),
+        ("start", start),
+        ("p", p),
+        ("status", status),
+        ("project", project),
+    ];
+    // Blockers change only through `--blocked-by` and `--unblock`, whose ids are checked, never
+    // `--set` or `--unset` (R-3.3.78, review question vault-mcp#5; assumed 2026-11-29, not
+    // confirmed): exit code 1, as `update_task`'s `invalid_input` is.
+    let blocker = KnownKey::BlockedBy.as_str();
+    let key = |s: &String| s.split_once('=').map_or(s.as_str(), |(k, _)| k).trim() == blocker;
+    if set.iter().chain(&unset).any(key) {
+        return Err(fail(
+            1,
+            format!(
+                "`{blocker}` changes only through --blocked-by <id> and --unblock <id>, not --set or --unset"
+            ),
+        ));
+    }
     let fields = fields(named, set, unset);
-    if fields.is_empty() && title.is_none() {
+    if fields.is_empty() && title.is_none() && blocked_by.is_empty() && unblock.is_empty() {
         return Err(fail(2, NOTHING_TO_EDIT));
     }
-    Ok(json!({ "id": id, "title": title, "fields": fields }))
+    // Blockers by id (R-3.3.78).
+    Ok(json!({
+        "id": id,
+        "title": title,
+        "fields": fields,
+        "add_blocked_by": blocked_by,
+        "remove_blocked_by": unblock,
+    }))
 }
 
 /// The `fields` of `update_task` from `edit`'s options (R-3.3.57): named options and

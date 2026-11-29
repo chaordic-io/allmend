@@ -57,6 +57,43 @@ pub fn api(method: Method, url: &str, token: Option<&str>, body: &Value) -> Valu
     body
 }
 
+/// Signs up `email` on the server at `url`, logs in, and creates a vault named `name`: the
+/// account's device token and the vault's id.
+///
+/// # Panics
+/// When a request fails, or when the login answer has no `token` or the created vault's answer
+/// no `vault.id` (so contract drift fails here, not later in a clone or sync).
+#[must_use]
+pub fn owner_with_vault(url: &str, email: &str, password: &str, name: &str) -> (String, String) {
+    api(
+        Method::POST,
+        &format!("{url}/auth/signup"),
+        None,
+        &serde_json::json!({"email": email, "password": password}),
+    );
+    let login = api(
+        Method::POST,
+        &format!("{url}/auth/login"),
+        None,
+        &serde_json::json!({"email": email, "password": password, "device_name": "setup"}),
+    );
+    let token = login["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("login answer has no token: {login}"))
+        .to_owned();
+    let created = api(
+        Method::POST,
+        &format!("{url}/vaults"),
+        Some(&token),
+        &serde_json::json!({ "name": name }),
+    );
+    let vault = created["vault"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("created vault's answer has no vault.id: {created}"))
+        .to_owned();
+    (token, vault)
+}
+
 /// The lines of a `tracing` text log (the `fmt` layer's default format: time, level, target,
 /// message; ANSI colours allowed) that are at error level, for tests that fail on error logs
 /// they did not expect (E9). A message that merely contains `ERROR` does not count.

@@ -14,6 +14,7 @@ const entry = (i: number, actor: Actor, minutesAgo: number, paths: string[], rev
   paths: paths as NotePath[],
   undoable: true,
   reviewed,
+  overwrote: null,
 });
 
 const feed = fc

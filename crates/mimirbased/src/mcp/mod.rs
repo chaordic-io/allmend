@@ -540,6 +540,8 @@ pub fn challenge(public_url: &str, error: McpAuthError) -> axum::response::Respo
 pub struct StoreResolver {
     sessions: Arc<Sessions>,
     handle: tokio::runtime::Handle,
+    /// The secret an MCP session's claim instance is derived with ([`claim_instance`]).
+    instance_key: [u8; 32],
 }
 
 impl std::fmt::Debug for StoreResolver {
@@ -564,9 +566,12 @@ impl StoreResolver {
     /// A resolver over `sessions`. Must be created inside the runtime.
     #[must_use]
     pub fn new(sessions: Arc<Sessions>) -> Self {
+        let mut instance_key = [0_u8; 32];
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut instance_key);
         Self {
             sessions,
             handle: tokio::runtime::Handle::current(),
+            instance_key,
         }
     }
 
@@ -634,7 +639,11 @@ impl StoreResolver {
             tracing::error!(error = %e, "an agent token's name is not an actor");
             failed(&e)
         })?;
-        Ok(vault_mcp::Caller { actor, vaults })
+        Ok(vault_mcp::Caller {
+            actor,
+            instance: None,
+            vaults,
+        })
     }
 }
 
@@ -662,9 +671,30 @@ impl vault_mcp::Resolver for StoreResolver {
             .and_then(|parts| parts.extensions.get::<AgentPrincipal>())
             .cloned()
             .ok_or_else(|| vault_mcp::ToolError::new("unauthorized", "no authenticated caller"))?;
+        // Each MCP session is its own instance for claims (R-3.3.79, R-3.13.8): two
+        // connections with one token are two instances.
+        let instance = ctx
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|parts| parts.headers.get("mcp-session-id"))
+            .map(|v| claim_instance(&self.instance_key, v.as_bytes()));
         // vault-mcp calls this on a blocking thread.
-        self.handle.block_on(self.caller_for(&agent))
+        let mut caller = self.handle.block_on(self.caller_for(&agent))?;
+        caller.instance = instance;
+        Ok(caller)
     }
+}
+
+/// The claim instance of the MCP session `session` (R-3.3.79, R-3.13.8): `mcp-` and 16 hex
+/// digits of SHA-256 over `key` and the session id. Stable for the session, different for
+/// each one, and never the session id itself: the instance is shown to other agents and kept
+/// in history, and the id would let anyone with a token end or take over the session.
+fn claim_instance(key: &[u8; 32], session: &[u8]) -> String {
+    use sha2::Digest as _;
+    let mut hash = sha2::Sha256::new();
+    hash.update(key);
+    hash.update(session);
+    format!("mcp-{}", hex::encode(&hash.finalize()[..8]))
 }
 
 /// Reports a history compaction or a case-rename recovery that failed while a session opened,
@@ -679,6 +709,28 @@ fn warn_compaction(vault: &vault_core::vault::Vault) {
 #[allow(clippy::unwrap_used)] // tests: a panic is the failure report
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        #[test]
+        fn r_3_13_8_a_claim_instance_never_shows_its_session_id(
+            session in "[0-9a-f-]{17,64}",
+            other in "[0-9a-f-]{17,64}",
+            key in proptest::array::uniform32(proptest::num::u8::ANY),
+        ) {
+            // R-3.13.8, R-3.3.79: the instance is stable for a session, its own per session,
+            // and never the session id, which would let another token end or join it.
+            let instance = claim_instance(&key, session.as_bytes());
+            proptest::prop_assert_eq!(&instance, &claim_instance(&key, session.as_bytes()));
+            proptest::prop_assert!(instance.starts_with("mcp-") && instance.len() == 20);
+            proptest::prop_assert!(!instance.contains(&session));
+            if other != session {
+                proptest::prop_assert_ne!(&instance, &claim_instance(&key, other.as_bytes()));
+            }
+            let mut another = key;
+            another[0] ^= 1;
+            proptest::prop_assert_ne!(&instance, &claim_instance(&another, session.as_bytes()));
+        }
+    }
 
     /// A new vault in a folder on disk ([`vault_core::vault::NativeFs`]), where the tests below
     /// can make storage fail: `StoreFs` keeps local files in memory, where nothing fails.

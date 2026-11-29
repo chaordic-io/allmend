@@ -2,6 +2,7 @@
 //! (R-3.1.11 to R-3.1.16, R-3.1.26, R-3.1.27).
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use serde::Serialize;
 
@@ -55,8 +56,68 @@ fn char_len(b: u8) -> usize {
     }
 }
 
-/// Parses a token starting at `at` (a `@`): `(end, key, value)` if one is there (R-3.1.13).
-fn token_at(line: &str, at: usize) -> Option<(usize, String, Option<String>)> {
+/// The `)` matching the `(` at `open` that starts a token's value, nested parentheses counted
+/// (R-3.1.13), or `None` when it is unclosed. Shared with capture, so its literal regions read a
+/// typed token's value as the format does (R-3.7.2).
+pub(crate) fn token_value_end(b: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (k, &c) in b.iter().enumerate().skip(open) {
+        match c {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Each `(` of `b` paired with its matching `)`, nested parentheses counted, sorted by the `(`:
+/// what [`token_value_end`] gives for each, found in one stack pass. A `(` left unclosed has no
+/// pair. Built once per line, so a token's value end is a lookup, not a scan to its `)` for
+/// every `@` (which made nested or unclosed values quadratic).
+fn paren_closes(b: &[u8]) -> Vec<(usize, usize)> {
+    let mut open = Vec::new();
+    let mut pairs = Vec::new();
+    for (k, &c) in b.iter().enumerate() {
+        match c {
+            b'(' => open.push(k),
+            b')' => {
+                if let Some(o) = open.pop() {
+                    pairs.push((o, k));
+                }
+            }
+            _ => {}
+        }
+    }
+    pairs.sort_unstable();
+    pairs
+}
+
+/// The `)` matching the `(` at `open`, from the line's [`paren_closes`].
+fn close_of(closes: &[(usize, usize)], open: usize) -> Option<usize> {
+    closes
+        .binary_search_by_key(&open, |&(o, _)| o)
+        .ok()
+        .map(|at| closes[at].1)
+}
+
+/// A token found on a line, as byte ranges of the line: copying its key and value is left to
+/// the caller that needs them, since read on as escaped, nested values overlap and copying each
+/// is quadratic in the line's length.
+struct Found {
+    span: Range<usize>,
+    key: Range<usize>,
+    value: Option<Range<usize>>,
+}
+
+/// Parses a token starting at `at` (a `@`), if one is there (R-3.1.13). `closes` gives the
+/// line's matching parentheses ([`paren_closes`]), built on first need.
+fn token_at(line: &str, at: usize, closes: &mut Option<Vec<(usize, usize)>>) -> Option<Found> {
     let b = line.as_bytes();
     let mut j = at + 1;
     if j >= b.len() || !is_key_start(b[j]) {
@@ -65,30 +126,21 @@ fn token_at(line: &str, at: usize) -> Option<(usize, String, Option<String>)> {
     while j < b.len() && is_key_char(b[j]) {
         j += 1;
     }
-    let key = line[at + 1..j].to_owned();
+    let key = at + 1..j;
     let mut value = None;
     if j < b.len() && b[j] == b'(' {
-        let mut depth = 0usize;
-        let mut close = None;
-        for (k, &c) in b.iter().enumerate().skip(j) {
-            if c == b'(' {
-                depth += 1;
-            } else if c == b')' {
-                depth -= 1;
-                if depth == 0 {
-                    close = Some(k);
-                    break;
-                }
-            }
-        }
-        let close = close?;
-        value = Some(line[j + 1..close].to_owned());
+        let close = close_of(closes.get_or_insert_with(|| paren_closes(b)), j)?;
+        value = Some(j + 1..close);
         j = close + 1;
     }
     if j < b.len() && !is_blank(b[j]) {
         return None;
     }
-    Some((j, key, value))
+    Some(Found {
+        span: at..j,
+        key,
+        value,
+    })
 }
 
 /// The maximal backtick runs of `b` from `from`, by length, each list holding run starts in
@@ -118,11 +170,39 @@ fn code_span_end(runs: &HashMap<usize, Vec<usize>>, from: usize, n: usize) -> Op
     starts.get(at).map(|s| s + n)
 }
 
+/// Where tokens start on the line from `body` once each one found is escaped (`\@due`), in one
+/// scan. A found token's `@` is skipped as an escaped one is, so the rest of it is read as text,
+/// as it would be on the line with that escape written (its value's backticks open code spans).
+/// Writing `\` before a token's `@` changes nothing before it, and no backtick run, wiki link or
+/// blank after it, so escaping exactly these starts leaves the line with no token: capture finds
+/// the escapes its saved line needs without parsing the line again per escape (R-3.7.14).
+pub(crate) fn token_starts_if_escaped(line: &str, body: usize) -> Vec<usize> {
+    scan_tokens(line, body, true)
+        .into_iter()
+        .map(|t| t.span.start)
+        .collect()
+}
+
+/// The tokens on the line from `body`, their keys and values copied out ([`scan_tokens`]).
+fn tokens_of(line: &str, body: usize) -> Vec<Token> {
+    scan_tokens(line, body, false)
+        .into_iter()
+        .map(|t| Token {
+            key: line[t.key].to_owned(),
+            value: t.value.map(|v| line[v].to_owned()),
+            span: Span::new(t.span.start, t.span.end),
+        })
+        .collect()
+}
+
 /// Scans the line from `body` for tokens, skipping escapes, code spans and wiki links (R-3.1.14).
-fn scan_tokens(line: &str, body: usize) -> Vec<Token> {
+/// With `escape_found`, each token found is read on as though its `@` were escaped
+/// ([`token_starts_if_escaped`]).
+fn scan_tokens(line: &str, body: usize, escape_found: bool) -> Vec<Found> {
     let b = line.as_bytes();
     let mut tokens = Vec::new();
     let mut runs = None;
+    let mut closes = None;
     let mut i = body;
     while i < b.len() {
         match b[i] {
@@ -139,13 +219,9 @@ fn scan_tokens(line: &str, body: usize) -> Vec<Token> {
                 i = super::inline::wiki_link_close(line, i + 2, b.len()).map_or(i + 2, |k| k + 2);
             }
             b'@' if i > 0 && is_blank(b[i - 1]) => {
-                if let Some((end, key, value)) = token_at(line, i) {
-                    tokens.push(Token {
-                        key,
-                        value,
-                        span: Span::new(i, end),
-                    });
-                    i = end;
+                if let Some(found) = token_at(line, i, &mut closes) {
+                    i = if escape_found { i + 1 } else { found.span.end };
+                    tokens.push(found);
                 } else {
                     i += 1;
                 }
@@ -218,7 +294,7 @@ pub fn parse_task_line(line: &str) -> Option<TaskLine> {
         Some(&c) if is_blank(c) => after + 1,
         Some(_) => return None,
     };
-    let tokens = scan_tokens(line, body);
+    let tokens = tokens_of(line, body);
     let title = title_of(line, body, &tokens);
     Some(TaskLine {
         indent: line[..indent_end].to_owned(),
@@ -433,6 +509,36 @@ pub fn remove_token_in_line(line: &str, key: &str) -> Result<String, FormatError
         .collect();
     let new_line = apply_edits(line, &edits)?;
     verify(new_line, key, &[])
+}
+
+/// Removes every `@key(value)` whose value, trimmed, is `value` trimmed, each with the spaces
+/// before it (R-3.1.27), leaving the key's other tokens: one value of a set such as
+/// `@blocked-by` (R-3.1.70). A line without such a token is returned unchanged.
+///
+/// # Errors
+/// [`FormatError::NotATask`] if the line is not a task line.
+pub fn remove_token_value_in_line(
+    line: &str,
+    key: &str,
+    value: &str,
+) -> Result<String, FormatError> {
+    let parsed = parse_or_err(line)?;
+    let value = value.trim();
+    let gone = |t: &Token| t.key == key && t.value.as_deref().map(str::trim) == Some(value);
+    let edits: Vec<Edit> = parsed
+        .tokens
+        .iter()
+        .filter(|t| gone(t))
+        .map(|t| Edit::delete(removal_span(line, t)))
+        .collect();
+    let expected: Vec<Option<&str>> = parsed
+        .tokens
+        .iter()
+        .filter(|t| t.key == key && !gone(t))
+        .map(|t| t.value.as_deref())
+        .collect();
+    let new_line = apply_edits(line, &edits)?;
+    verify(new_line, key, &expected)
 }
 
 /// Sets the checkbox character of a task line; nothing else changes (R-3.1.27).
@@ -710,6 +816,27 @@ mod tests {
     }
 
     #[test]
+    fn r_3_1_70_removing_one_value_of_a_set_keeps_the_others() {
+        // R-3.1.70, R-3.1.27: one `@blocked-by` value goes (each copy of it, trimmed), the
+        // rest of the line stays byte for byte.
+        let line =
+            "- [ ] A @blocked-by(t-1a1a)  @blocked-by( t-2b2b ) @blocked-by(t-1a1a) @id(t-9z9z)";
+        assert_eq!(
+            remove_token_value_in_line(line, "blocked-by", "t-1a1a").unwrap(),
+            "- [ ] A  @blocked-by( t-2b2b ) @id(t-9z9z)"
+        );
+        assert_eq!(
+            remove_token_value_in_line(line, "blocked-by", "t-2b2b").unwrap(),
+            "- [ ] A @blocked-by(t-1a1a) @blocked-by(t-1a1a) @id(t-9z9z)"
+        );
+        assert_eq!(
+            remove_token_value_in_line(line, "blocked-by", "t-none").unwrap(),
+            line
+        );
+        assert!(remove_token_value_in_line("- a", "blocked-by", "t-1a1a").is_err());
+    }
+
+    #[test]
     fn r_3_1_27_add_remove_and_status() {
         // R-3.1.27
         assert_eq!(
@@ -743,5 +870,58 @@ mod tests {
             "- [-] é"
         );
         assert!(is_valid_key("a-b_1") && !is_valid_key("-a"));
+    }
+
+    proptest::proptest! {
+        // The one-pass pairing gives every `(` the same `)` as scanning from it does.
+        #[test]
+        fn paren_closes_match_token_value_end(text in "[()a@ ]{0,40}") {
+            let b = text.as_bytes();
+            let closes = paren_closes(b);
+            for (k, &c) in b.iter().enumerate() {
+                if c == b'(' {
+                    proptest::prop_assert_eq!(close_of(&closes, k), token_value_end(b, k));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn r_3_1_25_nested_and_unclosed_token_values_parse_in_linear_time() {
+        // Review finding vault-core-capture (performance): each `@` scanned on to its value's
+        // `)`, so nested or unclosed values made a line quadratic.
+        let n = 50_000;
+        let nested = format!("- [ ] x {}{}", "@a(]] ".repeat(n), ") ".repeat(n));
+        let unclosed = format!("- [ ] x {}", "@a( ".repeat(n));
+        for line in [&nested, &unclosed] {
+            let started = std::time::Instant::now();
+            let tokens = parse_task_line(line).unwrap().tokens.len();
+            let escaped = token_starts_if_escaped(line, 8).len();
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "took {:?}",
+                started.elapsed()
+            );
+            assert_eq!(
+                (tokens, escaped),
+                if line == &nested { (1, n) } else { (0, 0) }
+            );
+        }
+    }
+
+    #[test]
+    fn r_3_1_25_escaping_nested_tokens_copies_no_values() {
+        // Read on as escaped, every nested `@a(` is a token whose value runs to its own `)`, so
+        // copying each value made the escape scan quadratic in bytes copied.
+        let n = 100_000;
+        let nested = format!("- [ ] x {}{}", "@a(]] ".repeat(n), ") ".repeat(n));
+        let started = std::time::Instant::now();
+        let escaped = token_starts_if_escaped(&nested, 8).len();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(escaped, n);
     }
 }

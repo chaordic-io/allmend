@@ -19,6 +19,15 @@ export function coreWasm(): typeof wasm {
   return wasm;
 }
 
+/**
+ * Loads the WASM in a browser, where there is no file system to read it from: the screenshot demo
+ * (./demo/demo.tsx) calls it before it renders, as the web build loads its core.
+ */
+export async function loadCoreWasm(): Promise<void> {
+  await wasm.default();
+  loaded = true;
+}
+
 /** The core's parse of `text` as the note at `path`. */
 export function coreParse(path: NotePath | string, text: string): ParsedNote {
   return coreWasm().parseNote(path, text) as ParsedNote;

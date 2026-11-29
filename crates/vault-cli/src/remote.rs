@@ -672,6 +672,25 @@ fn open_client(root: &Path) -> Result<(SyncClient, Vault), Failure> {
     Ok((client, vault))
 }
 
+/// How claims in `vault`, the open vault at `root`, are confirmed (R-3.4.30): no remote,
+/// locally; a remote, by its server, through a client on `vault`; a remote whose client cannot
+/// be made (no login), refused with the reason, so a claim is never made locally where a
+/// server must confirm it.
+///
+/// # Errors
+/// A remote file that cannot be read (exit 3).
+pub fn claim_confirm(root: &Path, vault: &Vault) -> Result<vault_mcp::Confirm, Failure> {
+    let Some(remote) = find_remote(root)? else {
+        return Ok(vault_mcp::Confirm::None);
+    };
+    let client = load_credentials(&remote.server, Some(root))
+        .and_then(|creds| client(vault.clone(), transport(&remote, &creds)?, &creds));
+    Ok(match client {
+        Ok(client) => vault_mcp::Confirm::Server(Arc::new(client)),
+        Err(e) => vault_mcp::Confirm::Unavailable(e.message),
+    })
+}
+
 /// `mimirbase sync` (R-3.3.64): one round, pull then push.
 pub fn sync(root: &Path, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
     let (client, _) = open_client(root)?;

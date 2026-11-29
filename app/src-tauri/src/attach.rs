@@ -11,7 +11,7 @@ use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 use vault_core::paths::{VaultPath, is_attachment};
 use vault_core::session::ApiError;
-use vault_core::session::api::{AddedAttachment, AttachmentInfo};
+use vault_core::session::api::{AddedAttachment, AttachmentInfo, FileInfo};
 
 use crate::core::Vaults;
 
@@ -21,6 +21,8 @@ pub const VAULT_HEADER: &str = "x-vault";
 pub const NOTE_HEADER: &str = "x-note";
 /// The header carrying the added file's name, percent-encoded.
 pub const FILE_NAME_HEADER: &str = "x-file-name";
+/// The header carrying the folder a file is added to, percent-encoded (`""`: the root).
+pub const FOLDER_HEADER: &str = "x-folder";
 
 /// File types the shell never hands to the system app, because opening them runs them or
 /// launches code (programs, scripts, installers, shortcuts, compiled help, disk images that mount
@@ -191,6 +193,17 @@ pub fn percent_decode(text: &str) -> Result<String, ApiError> {
     String::from_utf8(out).map_err(|_| bad())
 }
 
+/// The file an add sends: the raw request body.
+fn raw_body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], ApiError> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(bytes),
+        InvokeBody::Json(_) => Err(ApiError::invalid(
+            "the file must be sent as the raw request body",
+        )
+        .with_field("bytes")),
+    }
+}
+
 fn header(request: &Request<'_>, name: &'static str) -> Result<String, ApiError> {
     let value = request.headers().get(name).ok_or_else(|| {
         ApiError::invalid(format!("the `{name}` header is missing")).with_field(name)
@@ -215,16 +228,37 @@ pub fn core_add_attachment(
     vaults: State<'_, Vaults>,
     request: Request<'_>,
 ) -> Result<AddedAttachment, ApiError> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err(
-            ApiError::invalid("the file must be sent as the raw request body").with_field("bytes"),
-        );
-    };
+    let bytes = raw_body(&request)?;
     let vault = header(&request, VAULT_HEADER)?;
     let note = vault_path(&header(&request, NOTE_HEADER)?)?;
     let file_name = header(&request, FILE_NAME_HEADER)?;
     vaults.get(&vault)?.session().add_attachment(
         &note,
+        &file_name,
+        bytes,
+        &vault_core::history::Actor::App,
+    )
+}
+
+/// Adds a file to a folder as the app (R-3.10.26, R-3.10.27): the request body is the file's
+/// bytes, raw; the vault, the folder and the file name come percent-encoded in the
+/// [`VAULT_HEADER`], [`FOLDER_HEADER`] and [`FILE_NAME_HEADER`] headers. A taken name is
+/// refused, never overwritten.
+///
+/// # Errors
+/// As the session's `add_file`; `invalid` for a body that is not raw bytes or a missing header.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_add_file(
+    vaults: State<'_, Vaults>,
+    request: Request<'_>,
+) -> Result<AddedAttachment, ApiError> {
+    let bytes = raw_body(&request)?;
+    let vault = header(&request, VAULT_HEADER)?;
+    let folder = header(&request, FOLDER_HEADER)?;
+    let file_name = header(&request, FILE_NAME_HEADER)?;
+    vaults.get(&vault)?.session().add_file(
+        &folder,
         &file_name,
         bytes,
         &vault_core::history::Actor::App,
@@ -266,6 +300,22 @@ pub fn core_list_attachments(
         .get(&vault)?
         .session()
         .list_attachments(note.as_ref())
+}
+
+/// One file that is not a note, for its page (R-3.6.63): its size and the notes linking to it,
+/// by title.
+///
+/// # Errors
+/// As the session's `file_info`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_file_info(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    path: String,
+) -> Result<FileInfo, ApiError> {
+    let path = vault_path(&path)?;
+    vaults.get(&vault)?.session().file_info(&path)
 }
 
 /// Document types the system opener hands to a viewer by their extension, whatever the file's

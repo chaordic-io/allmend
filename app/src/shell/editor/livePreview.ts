@@ -3,9 +3,10 @@
 // clickable, tokens are chips, `@id` is hidden and `query` blocks render as live task lists.
 import { type EditorState, type Extension, MapMode, RangeSetBuilder, StateEffect, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
-import type { LinkKind, LinkRef, LinkSyntax, Token } from "../../core/types";
+import type { Alignment, LinkKind, LinkRef, LinkSyntax, Token } from "../../core/types";
 import { CODE_LANGUAGES, highlightRuns, pickerChoice } from "./codeHighlight";
-import type { DecoSpec } from "./specs";
+import type { InlinePart } from "./inlineParts";
+import type { DecoSpec, TableCellSpec } from "./specs";
 
 /** Replaces the specs (after the core parsed the current text). */
 export const setSpecs = StateEffect.define<readonly DecoSpec[]>();
@@ -27,6 +28,11 @@ export interface LivePreviewHooks {
   readonly renderDiagram: (container: HTMLElement, code: string) => () => void;
   /** The code block's language picker's name and its "Plain text" choice (R-3.6.53). */
   readonly codeLabels: { readonly language: string; readonly plain: string };
+  /**
+   * A link drawn inside a widget (a table cell) was Ctrl/Cmd-clicked: open it as the editor's own
+   * Ctrl/Cmd-click does (R-3.6.19), since CodeMirror delivers no click inside a widget.
+   */
+  readonly onOpenLink: (link: LinkRef) => void;
 }
 
 class CheckboxWidget extends WidgetType {
@@ -275,6 +281,172 @@ class CodeBlockWidget extends WidgetType {
   }
 }
 
+/** Where a click in a table's cell puts the cursor, from the table's start (R-3.6.65). */
+export function cellOffset(cell: TableCellSpec, part: number | null, offset: number): number {
+  const at = part === null ? undefined : cell.parts[part];
+  if (at?.kind === "text" && at.from !== undefined) return Math.min(at.from + Math.max(0, Math.min(offset, at.text.length)), cell.to);
+  return cell.to;
+}
+
+/** The caret's text node and offset at a point, where the browser can tell (inside the editor's shadow root too). */
+function caretAt(root: Node, x: number, y: number): { readonly node: Node; readonly offset: number } | null {
+  const doc = document as Document & { caretPositionFromPoint?: (x: number, y: number, options?: { shadowRoots?: ShadowRoot[] }) => { offsetNode: Node; offset: number } | null };
+  if (typeof doc.caretPositionFromPoint !== "function") return null;
+  const position = doc.caretPositionFromPoint(x, y, root instanceof ShadowRoot ? { shadowRoots: [root] } : undefined);
+  return position === null ? null : { node: position.offsetNode, offset: position.offset };
+}
+
+const ALIGN: Readonly<Record<Alignment, string>> = { none: "", left: "left", center: "center", right: "right" };
+
+/** The interactive elements an embed may draw, whose clicks a table cell leaves to them. */
+const EMBED_CONTROLS = "button, a, select, input, textarea, [role=button]";
+
+/**
+ * A pipe table drawn as a grid (R-3.6.65): a real table for screen readers, its columns aligned
+ * as the delimiter row says, its cells' inline markup drawn; a wide one scrolls sideways inside
+ * the note. A click in a cell puts the cursor in that cell's text, at the character clicked where
+ * the browser can tell, else at the end of the cell's text; the table's lines then show as typed.
+ */
+class TableWidget extends WidgetType {
+  readonly alignments: readonly Alignment[];
+  readonly rows: readonly (readonly TableCellSpec[])[];
+  readonly hooks: LivePreviewHooks;
+  private readonly key: string;
+  constructor(alignments: readonly Alignment[], rows: readonly (readonly TableCellSpec[])[], hooks: LivePreviewHooks) {
+    super();
+    this.alignments = alignments;
+    this.rows = rows;
+    this.hooks = hooks;
+    this.key = JSON.stringify([alignments, rows]);
+  }
+  override eq(other: TableWidget): boolean {
+    return other.key === this.key;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const container = document.createElement("div");
+    container.className = "cm-table";
+    const table = document.createElement("table");
+    table.className = "cm-table__grid";
+    const cleanups: (() => void)[] = [];
+    const rowOf = (cells: readonly TableCellSpec[], header: boolean, r: number) => {
+      const tr = document.createElement("tr");
+      cells.forEach((cell, c) => {
+        const td = document.createElement(header ? "th" : "td");
+        if (header) td.setAttribute("scope", "col");
+        const align = ALIGN[this.alignments[c] ?? "none"];
+        if (align !== "") td.style.textAlign = align;
+        td.dataset["row"] = String(r);
+        td.dataset["cell"] = String(c);
+        // Text parts a hidden escape split (`` `a\|b` ``) draw as one styled run, each part its own
+        // span in it, so a click still maps through its part.
+        let run: { readonly el: HTMLElement; readonly key: string } | null = null;
+        cell.parts.forEach((part, p) => {
+          const node = this.partNode(part, cleanups);
+          if (node === null) return;
+          node.dataset["part"] = String(p);
+          if (part.kind !== "text") {
+            run = null;
+            td.append(node);
+            return;
+          }
+          const key = JSON.stringify([part.classes, part.link ?? null]);
+          let current = run;
+          if (current?.key !== key) {
+            const el = document.createElement("span");
+            if (part.classes.length > 0) el.className = part.classes.join(" ");
+            if (part.link !== undefined) for (const [name, value] of Object.entries(markAttributes(part.link.target, part.link))) el.setAttribute(name, value);
+            current = { el, key };
+            run = current;
+            td.append(el);
+          }
+          current.el.append(node);
+        });
+        tr.append(td);
+      });
+      return tr;
+    };
+    const [head, ...body] = this.rows;
+    if (head !== undefined) {
+      const thead = document.createElement("thead");
+      thead.append(rowOf(head, true, 0));
+      table.append(thead);
+    }
+    if (body.length > 0) {
+      const tbody = document.createElement("tbody");
+      body.forEach((cells, i) => {
+        tbody.append(rowOf(cells, false, i + 1));
+      });
+      table.append(tbody);
+    }
+    container.append(table);
+    container.addEventListener("mousedown", (event) => {
+      if (!(event.target instanceof Element)) return;
+      // An embed's own controls (a remote image's "Load", a card's open action or link) keep the
+      // click: moving the cursor would turn the grid into source and destroy them before it lands
+      // (R-3.6.65, R-3.6.36). A click elsewhere on an embed goes to the end of the cell's text.
+      if (event.target.closest(".cm-embed") !== null && event.target.closest(EMBED_CONTROLS) !== null) return;
+      // Ctrl/Cmd-click on a cell's link opens it, as it does anywhere in the live view (R-3.6.19).
+      const linkEl = event.ctrlKey || event.metaKey ? event.target.closest<HTMLElement>(".cm-link") : null;
+      if (linkEl !== null) {
+        event.preventDefault();
+        const link = linkOf(linkEl);
+        if (link !== null) this.hooks.onOpenLink(link);
+        return;
+      }
+      const td = event.target.closest<HTMLElement>("td, th");
+      event.preventDefault();
+      const start = view.posAtDOM(container);
+      const cell = td === null ? undefined : this.rows[Number(td.dataset["row"])]?.[Number(td.dataset["cell"])];
+      let anchor = start;
+      if (td !== null && cell !== undefined) {
+        const caret = caretAt(container.getRootNode(), event.clientX, event.clientY);
+        const partEl = caret !== null && td.contains(caret.node) ? (caret.node instanceof Element ? caret.node : caret.node.parentElement)?.closest<HTMLElement>("[data-part]") : null;
+        const part = partEl === null || partEl === undefined ? null : Number(partEl.dataset["part"]);
+        anchor = start + cellOffset(cell, part, caret?.node.nodeType === Node.TEXT_NODE ? caret.offset : Number.MAX_SAFE_INTEGER);
+      }
+      view.dispatch({ selection: { anchor: Math.min(anchor, view.state.doc.length) } });
+      view.focus();
+    });
+    queryCleanups.set(container, () => {
+      for (const cleanup of cleanups) cleanup();
+    });
+    return container;
+  }
+  private partNode(part: InlinePart, cleanups: (() => void)[]): HTMLElement | null {
+    switch (part.kind) {
+      case "text": {
+        const span = document.createElement("span");
+        span.textContent = part.text;
+        return span;
+      }
+      case "embed": {
+        const container = document.createElement("span");
+        container.className = "cm-embed";
+        cleanups.push(this.hooks.renderEmbed(container, part.link, part.alt));
+        return container;
+      }
+      case "chip": {
+        const chip = document.createElement("span");
+        chip.className = "cm-chip";
+        chip.textContent = this.hooks.chipLabel(part.token);
+        return chip;
+      }
+      case "bullet":
+      case "checkbox":
+      case "target":
+        // A table holds no list item or task (R-3.1.69); a link's target shows only in print.
+        return null;
+    }
+  }
+  override destroy(dom: HTMLElement): void {
+    queryCleanups.get(dom)?.();
+    queryCleanups.delete(dom);
+  }
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 /** The specs, kept in step with edits until the core parses the new text. */
 const LINK_KINDS: readonly string[] = ["note", "heading", "task", "embed", "external"] satisfies readonly LinkKind[];
 const LINK_SYNTAXES: readonly string[] = ["wiki", "markdown"] satisfies readonly LinkSyntax[];
@@ -331,7 +503,7 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
   if (raw) return Decoration.none;
   const length = state.doc.length;
   const active = activeLines(state);
-  const ranges: { from: number; to: number; deco: Decoration; replace?: boolean }[] = [];
+  const ranges: { from: number; to: number; deco: Decoration; replace?: boolean; block?: boolean }[] = [];
   for (const spec of specs) {
     if (spec.from > length || (spec.type !== "line" && spec.to > length)) continue;
     if (spec.type === "line") {
@@ -385,6 +557,10 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
         if (live)
           ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new CodeBlockWidget(spec.code, spec.language, spec.infoFrom, hooks), block: true }), replace: true });
         break;
+      case "table":
+        // On the cursor's lines the table shows as typed, its cells' markup styled by their marks.
+        if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new TableWidget(spec.alignments, spec.rows, hooks), block: true }), replace: true, block: true });
+        break;
       case "query":
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new QueryWidget(spec.query, hooks), block: true }), replace: true });
         else ranges.push({ from: spec.from, to: spec.to, deco: Decoration.mark({ class: "cm-code" }) });
@@ -394,9 +570,13 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
   // A replacement starting inside a replaced one is dropped: replacements must not overlap. Marks
   // may span replacements (a done task's strike-through starts at its hidden `- `), so they stay.
   ranges.sort((a, b) => a.from - b.from || a.deco.startSide - b.deco.startSide);
+  // A table's grid wins over the inline syntax in it, even where that starts at its first
+  // character (a cell's `**` at the start of a row without its outer pipe).
+  const blocks = ranges.filter((r) => r.block === true);
+  const inBlock = (r: (typeof ranges)[number]) => r.replace === true && r.block !== true && blocks.some((b) => r.from >= b.from && r.from < b.to);
   const builder = new RangeSetBuilder<Decoration>();
   let replacedTo = -1;
-  for (const { from, to, deco, replace } of ranges) {
+  for (const { from, to, deco, replace } of ranges.filter((r) => !inBlock(r))) {
     if (replace === true) {
       if (from < replacedTo) continue;
       replacedTo = to;

@@ -38,6 +38,13 @@ and we can keep other server components proprietary." (2026-11-28)
   allowing AGPL-compatible dependencies only, trademark notice); a lawyer's review of the CLA and the
   open/proprietary line.
 
+### Licence version (2026-11-29)
+
+**AGPL-3.0-or-later** (SPDX `AGPL-3.0-or-later`), product owner 2026-11-29: "AGPL or later."
+Recommended as the more common choice; with the CLA the project can relicense either way. Turned
+down: AGPL-3.0-only (keeps the step to a future AGPL version in the owner's hands, but is less
+common and the CLA already gives that control).
+
 ## Alternatives turned down
 
 - Apache-2.0 for everything: anyone could offer the server as a hosted service without giving back.

@@ -6,7 +6,7 @@ decided-by: together         # agent | together | people
 people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [capture]              # one or two of the spec's areas, e.g. invoicing
 spec: ["3.7", "3.10"]        # the docs/SPEC.md section(s)
-tests: ["crates/vault-core/src/capture/tests.rs: typed_tokens_are_saved_as_tokens_and_clicked_text_is_escaped, a_typed_token_sets_its_field_so_phrases_for_it_stay_text, a_saved_capture_reads_back_as_saved", "crates/vault-core/src/session/tests.rs: a_capture_with_typed_tokens_or_clicked_text_saves", "crates/vault-core/src/ops/tests.rs: r_3_1_43_a_key_given_twice_gets_a_token_for_each_value"]
+tests: ["crates/vault-core/src/capture/tests.rs: typed_tokens_are_saved_as_tokens_and_clicked_text_is_escaped, a_typed_token_sets_its_field_so_phrases_for_it_stay_text, a_saved_capture_reads_back_as_saved, a_typed_token_the_writer_refuses_is_saved_as_title_text, a_shortcut_inside_a_typed_token_value_is_not_a_shortcut", "crates/vault-core/src/session/tests.rs: a_capture_with_typed_tokens_or_clicked_text_saves", "crates/vault-core/src/ops/tests.rs: r_3_1_43_a_key_given_twice_gets_a_token_for_each_value"]
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 

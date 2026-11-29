@@ -1,16 +1,23 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EditorView } from "@codemirror/view";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
+import fr from "../../i18n/locales/fr-FR.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { folder } from "../../test/fakeFolders";
 import { NoteBuilder } from "../../test/noteBuilder";
-import { present, renderApp, toggleOf } from "../../test/render";
+import { createFakePlatform, present, renderApp, toggleOf } from "../../test/render";
 
 // 06 "Notes tree" (docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
+
+// pdf.js needs a worker and a canvas, which jsdom lacks: a PDF opened from the tree (R-3.6.63)
+// gets a stand-in of three blank pages.
+vi.mock("../attachments/pdf", () => ({
+  openPdf: () => Promise.resolve({ pages: 3, render: () => Promise.resolve(), destroy: () => undefined }),
+}));
 
 const at = (hash: string) => {
   window.location.hash = hash;
@@ -391,6 +398,15 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     fireEvent.drop(item(tree, "daily"), { dataTransfer: data });
     expect(core.applied.at(-1)?.ops).toEqual([{ kind: "move_note", path: "Inbox.md", folder: "daily" }]);
     expect(await screen.findByText("Moved “Inbox” to daily")).toBeInTheDocument();
+    // The toast shows as soon as the core has answered, but the refresh the move asked for (the
+    // tree, Recent and the main area load again) lands a few tasks later. Ending the test there
+    // let those loads land after the toast's wait had ended, outside act, when the machine was
+    // busy: the flake of 2026-11-28 (2 failures in 224 runs, four at once; the log was the act
+    // warnings of RecentNotes, NotesTree, Main and ShellBody, logged in the test's body). The
+    // test waits for the refresh itself: the note has left the top level.
+    await waitFor(() => {
+      expect(within(tree).queryAllByRole("treeitem", { name: "Inbox" }).filter((row) => row.getAttribute("aria-level") === "1")).toEqual([]);
+    });
     // A note dropped where it already is: nothing is written.
     const count = core.applied.length;
     fireEvent.dragStart(item(tree, "Landing page"), { dataTransfer: data });
@@ -548,5 +564,284 @@ describe("R-3.6.1, R-3.6.43: projects in the sidebar and on their page", () => {
     expect(names(tree)).toEqual(["Research", "Design notes", "index"]);
     await userEvent.click(item(tree, "Design notes"));
     expect(window.location.hash).toBe("#/notes/projects/Website%20relaunch/Design%20notes.md");
+  });
+});
+
+describe("R-3.6.62, R-3.6.64: files in the notes tree", () => {
+  const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+
+  /** The sidebar's tree over the demo vault with files beside its notes; the platform opens files. */
+  async function filesTree(languages = ["en-US"]) {
+    at("#/notes");
+    const core = createDemoCore({ conflicts: false });
+    core.data.files = { "report.pdf": PDF, "Work/scan.png": new Uint8Array([1, 2]), "data.csv": new Uint8Array([3]), "attachments/hidden.png": new Uint8Array([4]) };
+    const platform = createFakePlatform();
+    const opened: string[] = [];
+    platform.openFile = (_vault, path) => {
+      opened.push(path);
+      return Promise.resolve();
+    };
+    const view = renderApp({ core, platform, languages });
+    const tree = await screen.findByRole("tree", { name: (languages[0] === "fr-FR" ? fr : en)["nav.notes"] });
+    await within(tree).findByRole("treeitem", { name: "report.pdf" });
+    return { ...view, tree, opened };
+  }
+
+  it("lists each folder's files among its notes by name, with an icon by kind, never the attachments folder", async () => {
+    const { tree } = await filesTree();
+    expect(names(tree)).toEqual(["daily", "projects", "Work", "data.csv", "Inbox", "Landing page", "Meeting notes", "report.pdf"]);
+    expect(item(tree, "report.pdf").querySelector(".tree__icon--pdf")).not.toBeNull();
+    expect(item(tree, "data.csv").querySelector(".tree__icon--other")).not.toBeNull();
+    await userEvent.click(toggleOf(item(tree, "Work")));
+    expect(item(tree, "scan.png").querySelector(".tree__icon--image")).not.toBeNull();
+    expect(within(tree).queryByRole("treeitem", { name: "hidden.png" })).toBeNull();
+  });
+
+  it("opens a PDF or an image as a page and marks it; any other file in the system's app", async () => {
+    const { tree, opened } = await filesTree();
+    await userEvent.click(item(tree, "report.pdf"));
+    expect(window.location.hash).toBe("#/notes/report.pdf");
+    await waitFor(() => {
+      expect(item(tree, "report.pdf")).toHaveAttribute("aria-current", "page");
+    });
+    focus(item(tree, "data.csv"));
+    await userEvent.keyboard("{Enter}");
+    expect(opened).toEqual(["data.csv"]);
+    expect(window.location.hash).toBe("#/notes/report.pdf");
+  });
+
+  it("renames a file from its menu or with F2, the name prefilled with its extension, and the open page follows it", async () => {
+    const { tree, core } = await filesTree();
+    await userEvent.click(item(tree, "report.pdf"));
+    fireEvent.contextMenu(item(tree, "report.pdf"));
+    expect(screen.queryByRole("menuitem", { name: en["notes.addFile"] })).toBeNull();
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.rename"] }));
+    const name = screen.getByRole("textbox", { name: en["notes.name"] });
+    expect(name).toHaveValue("report.pdf");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Report 2026.pdf{Enter}");
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "rename_file", path: "report.pdf", name: "Report 2026.pdf" }]);
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/Report%202026.pdf");
+    });
+    const renamed = await within(tree).findByRole("treeitem", { name: "Report 2026.pdf" });
+    focus(renamed);
+    await userEvent.keyboard("{F2}");
+    expect(screen.getByRole("textbox", { name: en["notes.name"] })).toHaveValue("Report 2026.pdf");
+    await userEvent.keyboard("{Escape}");
+  });
+
+  it("says which link pointing nowhere a refused rename would make point at the file (assumed 2026-11-28)", async () => {
+    // Review question vault-core-session#2, built on the conservative option: the core refuses
+    // and names the note and the link; the toast says so in words, any other refusal as before.
+    const { tree, core } = await filesTree();
+    core.failNext("applyOps", new CoreError("invalid", "dangling", undefined, { kind: "danglingLink", note: "Work/Plan.md", link: "logo.png" }));
+    fireEvent.contextMenu(item(tree, "report.pdf"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.rename"] }));
+    const name = screen.getByRole("textbox", { name: en["notes.name"] });
+    await userEvent.clear(name);
+    await userEvent.type(name, "logo.png{Enter}");
+    const reason = en["error.danglingLink"].replace("{note}", "Plan").replace("{link}", "logo.png");
+    expect(await screen.findByText(`Couldn’t change “report.pdf”: ${reason}`)).toBeInTheDocument();
+    expect(within(tree).getByRole("treeitem", { name: "report.pdf" })).toBeInTheDocument();
+  });
+
+  it("moves a file with Move to… or by drag, and Undo takes it back", async () => {
+    const { tree, core } = await filesTree();
+    fireEvent.contextMenu(item(tree, "data.csv"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.moveTo"] }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Move “data.csv” to" })).getByRole("button", { name: "Work" }));
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "move_file", path: "data.csv", folder: "Work" }]);
+    const toast = await screen.findByText("Moved “data.csv” to Work");
+    await userEvent.click(within(present(toast.parentElement)).getByRole("button", { name: en["toast.undo"] }));
+    await waitFor(() => {
+      expect(core.undone).toHaveLength(1);
+    });
+    // By drag, onto a folder.
+    const data = { setData: () => undefined, effectAllowed: "", dropEffect: "", types: [] as string[], files: [] as File[] };
+    const pdf = item(tree, "report.pdf");
+    expect(pdf).toHaveAttribute("draggable", "true");
+    fireEvent.dragStart(pdf, { dataTransfer: data });
+    fireEvent.dragOver(item(tree, "daily"), { dataTransfer: data });
+    fireEvent.drop(item(tree, "daily"), { dataTransfer: data });
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "move_file", path: "report.pdf", folder: "daily" }]);
+    expect(await screen.findByText("Moved “report.pdf” to daily")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(tree).queryByRole("treeitem", { name: "report.pdf" })).toBeNull();
+    });
+  });
+
+  it("asks before deleting a file, saying its links will lead nowhere, and Undo brings it back", async () => {
+    const { tree, core } = await filesTree();
+    focus(item(tree, "data.csv"));
+    await userEvent.keyboard("{Delete}");
+    const dialog = screen.getByRole("dialog", { name: "Delete “data.csv”?" });
+    expect(dialog).toHaveTextContent(en["notes.deleteFileBody"]);
+    await userEvent.click(within(dialog).getByRole("button", { name: en["notes.delete"] }));
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "delete_file", path: "data.csv" }]);
+    await waitFor(() => {
+      expect(within(tree).queryByRole("treeitem", { name: "data.csv" })).toBeNull();
+    });
+    const toast = screen.getByText("Deleted “data.csv”");
+    await userEvent.click(within(present(toast.parentElement)).getByRole("button", { name: en["toast.undo"] }));
+    await waitFor(() => {
+      expect(core.undone).toHaveLength(1);
+    });
+  });
+
+  it("leaves a deleted file's open page for the Notes place", async () => {
+    const { tree } = await filesTree();
+    await userEvent.click(item(tree, "report.pdf"));
+    focus(item(tree, "report.pdf"));
+    await userEvent.keyboard("{Delete}");
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: en["notes.delete"] }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes");
+    });
+  });
+
+  /** The tree's hidden file picker ("Add file…"). */
+  const picker = () => present(document.querySelector<HTMLInputElement>(".tree input[type=file]"));
+
+  it("adds files picked with Add file… to the folder, refusing one over 32 MB before the core is called", async () => {
+    const { tree, core } = await filesTree();
+    fireEvent.contextMenu(item(tree, "Work"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.addFile"] }));
+    const big = new File(["x"], "huge.zip");
+    Object.defineProperty(big, "size", { value: 32 * 1024 * 1024 + 1 });
+    fireEvent.change(picker(), { target: { files: [new File(["a"], "a.txt"), big] } });
+    // One toast, the refusal first.
+    expect(await screen.findByText("huge.zip is too large to add. Files can be up to 32 MB. Added a.txt to Work")).toBeInTheDocument();
+    expect(core.added).toEqual([{ vault: core.data.vaults[0]?.id, folder: "Work", fileName: "a.txt", size: 1 }]);
+    // The folder is open, showing it.
+    expect(item(tree, "Work")).toHaveAttribute("aria-expanded", "true");
+    expect(await within(tree).findByRole("treeitem", { name: "a.txt" })).toHaveAttribute("aria-level", "2");
+  });
+
+  it("adds files at the top level from the tree's +, and says why the core refused one", async () => {
+    const { tree, core } = await filesTree();
+    await userEvent.click(within(tree.parentElement ?? tree).getByRole("button", { name: en["notes.new"] }));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.addFile"] }));
+    fireEvent.change(picker(), { target: { files: [new File(["#"], "Plan.md"), new File(["x"], "data.csv"), new File(["1"], "one.txt"), new File(["2"], "two.txt")] } });
+    expect(await screen.findByText(`Plan.md is a note, so it can’t be added as a file. Couldn’t add data.csv: ${en["error.conflict"]} Added 2 files to Top level`)).toBeInTheDocument();
+    expect(core.added.map((a) => [a.folder, a.fileName])).toEqual([
+      ["", "Plan.md"],
+      ["", "data.csv"],
+      ["", "one.txt"],
+      ["", "two.txt"],
+    ]);
+    expect(new TextDecoder().decode(core.data.files["data.csv"])).not.toBe("x");
+  });
+
+  it("adds files dropped from the file manager onto a folder", async () => {
+    const { tree, core } = await filesTree();
+    const dropped = { types: ["Files"], files: [new File(["hello"], "notes.txt")], dropEffect: "" };
+    fireEvent.dragOver(item(tree, "daily"), { dataTransfer: dropped });
+    expect(item(tree, "daily")).toHaveClass("tree__row--drop");
+    expect(dropped.dropEffect).toBe("copy");
+    fireEvent.drop(item(tree, "daily"), { dataTransfer: dropped });
+    expect(await screen.findByText("Added notes.txt to daily")).toBeInTheDocument();
+    expect(core.added).toEqual([{ vault: core.data.vaults[0]?.id, folder: "daily", fileName: "notes.txt", size: 5 }]);
+    expect(core.applied).toEqual([]);
+  });
+
+  /** Files from the file manager, as a drop carries them. */
+  const osDrop = (...files: File[]) => ({ types: ["Files"], files, dropEffect: "" });
+
+  it("adds files dropped onto the tree outside any folder to the top level, and moves a file dropped there to it", async () => {
+    const { tree, core } = await filesTree();
+    fireEvent.dragOver(tree, { dataTransfer: osDrop(new File(["t"], "top.txt")) });
+    fireEvent.drop(tree, { dataTransfer: osDrop(new File(["t"], "top.txt")) });
+    expect(await screen.findByText("Added top.txt to Top level")).toBeInTheDocument();
+    expect(core.added.map((a) => [a.folder, a.fileName])).toEqual([["", "top.txt"]]);
+    // A file row dragged out of its folder onto the tree: to the top level.
+    await userEvent.click(toggleOf(item(tree, "Work")));
+    const data = { setData: () => undefined, effectAllowed: "", dropEffect: "", types: [] as string[], files: [] as File[] };
+    fireEvent.dragStart(item(tree, "scan.png"), { dataTransfer: data });
+    fireEvent.dragOver(tree, { dataTransfer: data });
+    fireEvent.drop(tree, { dataTransfer: data });
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "move_file", path: "Work/scan.png", folder: "" }]);
+    expect(await screen.findByText("Moved “scan.png” to Top level")).toBeInTheDocument();
+  });
+
+  it("is no drop target on a note or file row: files or a row dropped there do nothing (assumed 2026-11-28)", async () => {
+    // Review question app-ui#8, built on the conservative option: a row shown inside an open
+    // folder used to pass its drop to the top level. Folder rows and the empty tree still take
+    // drops (the tests above).
+    const { tree, core } = await filesTree();
+    await userEvent.click(toggleOf(item(tree, "Work")));
+    const plan = await within(tree).findByRole("treeitem", { name: "Q1 review" });
+    expect(plan).toHaveAttribute("aria-level", "2");
+    for (const row of [plan, item(tree, "scan.png")]) {
+      const dropped = osDrop(new File(["x"], "stray.txt"));
+      fireEvent.dragOver(row, { dataTransfer: dropped });
+      expect(dropped.dropEffect).toBe("none");
+      expect(row).not.toHaveClass("tree__row--drop");
+      fireEvent.drop(row, { dataTransfer: dropped });
+    }
+    // A row dragged onto a note row, and onto a file row: nothing moves.
+    const data = { setData: () => undefined, effectAllowed: "", dropEffect: "", types: [] as string[], files: [] as File[] };
+    for (const row of [plan, item(tree, "scan.png")]) {
+      fireEvent.dragStart(item(tree, "data.csv"), { dataTransfer: data });
+      fireEvent.dragOver(row, { dataTransfer: data });
+      expect(data.dropEffect).toBe("none");
+      fireEvent.drop(row, { dataTransfer: data });
+    }
+    // A drop onto the folder row still adds there; once it has, nothing else was written.
+    fireEvent.drop(item(tree, "Work"), { dataTransfer: osDrop(new File(["k"], "kept.txt")) });
+    expect(await screen.findByText("Added kept.txt to Work")).toBeInTheDocument();
+    expect(core.added.map((a) => [a.folder, a.fileName])).toEqual([["Work", "kept.txt"]]);
+    expect(core.applied).toEqual([]);
+  });
+
+  it("says a file the core finds too large is too large, and a hidden name is not a note", async () => {
+    const { tree, core } = await filesTree();
+    core.failNext("addFile", new CoreError("invalid", "the file is too large", "bytes"));
+    fireEvent.drop(tree, { dataTransfer: osDrop(new File(["s"], "small.bin")) });
+    expect(await screen.findByText("small.bin is too large to add. Files can be up to 32 MB.")).toBeInTheDocument();
+    // Regression: `.env` is refused with field `file_name` too, and was said to be a note.
+    fireEvent.drop(tree, { dataTransfer: osDrop(new File(["S=1"], ".env")) });
+    expect(await screen.findByText(`Couldn’t add .env: ${en["error.invalid"]}`)).toBeInTheDocument();
+    expect(screen.queryByText(/\.env is a note/)).toBeNull();
+  });
+
+  it("names the limit as the locale writes it (R-3.6.64)", async () => {
+    // Regression: the limit was the English "32 MB" in every locale; French writes "32 Mo".
+    const { tree } = await filesTree(["fr-FR"]);
+    const big = new File(["x"], "énorme.zip");
+    Object.defineProperty(big, "size", { value: 32 * 1024 * 1024 + 1 });
+    fireEvent.drop(tree, { dataTransfer: osDrop(big) });
+    expect(await screen.findByText(/^énorme\.zip est trop volumineux pour être ajouté\. La taille maximale est de 32\sMo\.$/)).toBeInTheDocument();
+  });
+
+  it("names an added file as the core named it", async () => {
+    // Regression: the toast named the file as picked, while the core made the name portable.
+    const { tree, core } = await filesTree();
+    const add = core.addFile.bind(core);
+    vi.spyOn(core, "addFile").mockImplementation(async (vault, folder, _name, bytes) => add(vault, folder, "Q3- plan-.txt", bytes));
+    fireEvent.drop(item(tree, "daily"), { dataTransfer: osDrop(new File(["q"], "Q3: plan?.txt")) });
+    expect(await screen.findByText("Added Q3- plan-.txt to daily")).toBeInTheDocument();
+  });
+
+  it("keeps folders opened or closed while files were being added", async () => {
+    // Regression: the folder the files went to was opened from the folders open when the add
+    // began, which undid what the user opened or closed meanwhile.
+    const { tree, core } = await filesTree();
+    const add = core.addFile.bind(core);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(core, "addFile").mockImplementation(async (...args) => {
+      await held;
+      return add(...args);
+    });
+    fireEvent.drop(item(tree, "daily"), { dataTransfer: osDrop(new File(["n"], "n.txt")) });
+    await userEvent.click(toggleOf(item(tree, "Work")));
+    expect(item(tree, "Work")).toHaveAttribute("aria-expanded", "true");
+    release();
+    expect(await screen.findByText("Added n.txt to daily")).toBeInTheDocument();
+    expect(item(tree, "daily")).toHaveAttribute("aria-expanded", "true");
+    expect(item(tree, "Work")).toHaveAttribute("aria-expanded", "true");
   });
 });

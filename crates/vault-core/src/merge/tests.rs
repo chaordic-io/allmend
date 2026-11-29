@@ -1,5 +1,5 @@
 //! Golden cases for each merge rule (R-3.4.1 to R-3.4.16). The property tests are in
-//! `tests/sync/`.
+//! `tests/sync/`, but for the one on blockers, which is next to its golden case.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 
 use super::*;
@@ -298,6 +298,59 @@ fn r_3_4_7_repeatable_and_unknown_tokens_merge_as_sets() {
         r.text,
         "- [ ] a @assign(sam) @assign(lee) @x(1) @y @id(t-aaaa)\n"
     );
+}
+
+#[test]
+fn r_3_4_7_blockers_merge_as_a_set() {
+    // R-3.4.7, R-3.1.70: one side adds a blocker, the other removes another: both happen.
+    let base = "- [ ] a @blocked-by(t-1111) @blocked-by(t-2222) @id(t-aaaa)\n";
+    let local = "- [ ] a @blocked-by(t-1111) @blocked-by(t-2222) @blocked-by(t-3333) @id(t-aaaa)\n";
+    let remote = "- [ ] a @blocked-by(t-2222) @id(t-aaaa)\n";
+    let r = m(base, local, remote);
+    assert_eq!(
+        r.text,
+        "- [ ] a @blocked-by(t-2222) @blocked-by(t-3333) @id(t-aaaa)\n"
+    );
+    assert_eq!(r.resolutions, []);
+}
+
+proptest::proptest! {
+    /// R-3.4.7, R-3.1.70: the merge never drops a blocker either side kept or added: every id
+    /// in local or remote that neither side removed from the base, and every id a side added,
+    /// is in the result, whatever else both sides changed on the line.
+    #[test]
+    fn r_3_4_7_the_merge_never_drops_a_blocker_id(
+        base in proptest::collection::btree_set(0u8..6, 0..4),
+        local in proptest::collection::btree_set(0u8..6, 0..4),
+        remote in proptest::collection::btree_set(0u8..6, 0..4),
+        local_title in proptest::bool::ANY,
+        remote_p in proptest::bool::ANY,
+    ) {
+        let line = |title: &str, ids: &std::collections::BTreeSet<u8>, p: bool| {
+            let mut l = format!("- [ ] {title}");
+            for i in ids {
+                l = format!("{l} @blocked-by(t-{i:04})");
+            }
+            if p {
+                l.push_str(" @p(high)");
+            }
+            l.push_str(" @id(t-aaaa)\n");
+            l
+        };
+        let b = line("Ship it", &base, false);
+        let l = line(if local_title { "Ship it now" } else { "Ship it" }, &local, false);
+        let r = line("Ship it", &remote, remote_p);
+        let merged = m(&b, &l, &r);
+        let task = crate::format::ParsedNote::parse(VaultPath::new("a.md").unwrap(), merged.text.clone());
+        let got: std::collections::BTreeSet<String> = task.tasks[0].blocked_by().into_iter().map(str::to_owned).collect();
+        let want: std::collections::BTreeSet<String> = local
+            .iter()
+            .chain(&remote)
+            .filter(|i| (local.contains(i) && remote.contains(i)) || !base.contains(i))
+            .map(|i| format!("t-{i:04}"))
+            .collect();
+        proptest::prop_assert_eq!(got, want, "{}", merged.text);
+    }
 }
 
 #[test]

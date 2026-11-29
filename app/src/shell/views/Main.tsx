@@ -22,10 +22,12 @@ import { go as goTo } from "../go";
 import { GLYPHS } from "../format";
 import { RowMenu } from "../tasks/RowMenu";
 import { filterProjects, shownStatus, useProjectFilter } from "../notes/projectFilter";
-import { ProjectFilterToggle, ProjectStatusLabel, useProjectMenu, useProjectStatusWord } from "../notes/ProjectStatus";
+import { ProjectFilterToggle, ProjectStatusLabel, ProjectStatusMenu, useProjectMenu } from "../notes/ProjectStatus";
+import { isNotePath } from "../attachments/files";
 
 // The editor (CodeMirror) loads only when a note is opened, keeping the first load small.
 const NoteEditor = lazy(() => import("../editor/NoteEditor"));
+const FilePage = lazy(() => import("../attachments/FilePage"));
 
 const EMPTY: Readonly<Record<"inbox" | "today" | "upcoming", readonly [MessageKey, MessageKey]>> = {
   inbox: ["empty.inbox.title", "empty.inbox.body"],
@@ -94,7 +96,12 @@ function Editor({ path, line, vaultId }: { readonly path: string; readonly line?
   if (vault === null) return vaultId === undefined ? null : <VaultGone />;
   return (
     <Suspense fallback={<p className="section__status">{t("list.loading")}</p>}>
-      <NoteEditor key={`${vault.id}:${path}`} vault={vault} path={path as NotePath} {...(line === undefined ? {} : { line })} />
+      {/* A file that is not a note opens as its own page (R-3.6.63). */}
+      {isNotePath(path) ? (
+        <NoteEditor key={`${vault.id}:${path}`} vault={vault} path={path as NotePath} {...(line === undefined ? {} : { line })} />
+      ) : (
+        <FilePage key={`${vault.id}:${path}`} vault={vault} path={path as NotePath} />
+      )}
     </Suspense>
   );
 }
@@ -202,9 +209,9 @@ export function Main({ route }: { readonly route: Route }) {
   const inVault = useInVault();
   const groupOf = useVaultGroup();
   const projects = useLoad(() => (route.section === "projects" ? core.listProjects(scope) : Promise.resolve([])), [core, scope, revision, route.section]);
-  // R-3.6.60: the Projects filter, one choice with the sidebar's.
+  // R-3.6.60: the Projects page's own filter, and each project's status menu.
   const [projectFilter, setProjectFilter] = useProjectFilter();
-  const statusWord = useProjectStatusWord();
+  const projectMenu = useProjectMenu();
   const views = useLoad(() => (route.section === "views" ? core.listViews(scope) : Promise.resolve([])), [core, scope, revision, route.section]);
   const heading = <SectionHeading route={route} />;
   switch (route.section) {
@@ -245,18 +252,15 @@ export function Main({ route }: { readonly route: Route }) {
               projects.status === "ready"
                 ? {
                     status: "ready",
-                    value: filterProjects(projects.value, projectFilter).map((p) => {
-                      // A project that is not active is named so (R-3.6.60).
-                      const word = statusWord(shownStatus(p, projects.value));
-                      const count = t("project.openTasks", { count: p.open_tasks });
-                      return {
-                        key: `${p.vault}:${p.key}`,
-                        href: formatHash({ section: "projects", key: p.key, ...inVault(p.vault) }),
-                        title: p.title,
-                        detail: word === null ? count : `${word}${GLYPHS.separator}${count}`,
-                        ...groupOf(p.vault),
-                      };
-                    }),
+                    // Each project's status is named by its status menu (R-3.6.60).
+                    value: filterProjects(projects.value, projectFilter).map((p) => ({
+                      key: `${p.vault}:${p.key}`,
+                      href: formatHash({ section: "projects", key: p.key, ...inVault(p.vault) }),
+                      title: p.title,
+                      detail: t("project.openTasks", { count: p.open_tasks }),
+                      action: <ProjectStatusMenu project={p} all={projects.value} menu={projectMenu} />,
+                      ...groupOf(p.vault),
+                    })),
                   }
                 : projects
             }
@@ -264,6 +268,7 @@ export function Main({ route }: { readonly route: Route }) {
             emptyTitle={projects.status === "ready" && projects.value.length > 0 ? t("projects.filterEmpty", { filter: projectFilter }) : t("empty.projects.title")}
             emptyBody={projects.status === "ready" && projects.value.length > 0 ? t("projects.filterEmptyBody") : t("empty.projects.body")}
           />
+          {projectMenu.dialog}
         </section>
       );
     case "notes":

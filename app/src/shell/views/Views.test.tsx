@@ -351,8 +351,8 @@ describe("projects, views and notes", () => {
     ];
     at("#/views/views/Writing.md?vault=v-team");
     renderApp({ core });
-    const list = await screen.findByRole("listbox", { name: "Writing" });
-    expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("Team draft")]);
+    const list = await screen.findByRole("tree", { name: "Writing" });
+    expect(within(list).getAllByRole("treeitem").map((o) => o.textContent)).toEqual([expect.stringContaining("Team draft")]);
   });
 
   it("reports a view note that can't be read", async () => {

@@ -21,6 +21,7 @@ const hooks: LivePreviewHooks = {
   checkboxLabel: () => "box",
   renderEmbed: () => () => undefined, renderDiagram: () => () => undefined,
   codeLabels: { language: "Code language", plain: "Plain text" },
+  onOpenLink: () => undefined,
 };
 
 describe("R-3.6.19: live preview from the core's spans", () => {
