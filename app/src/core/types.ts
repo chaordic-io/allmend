@@ -9,6 +9,8 @@
 //
 // The UI never parses or writes vault markdown (E12): every structure below comes from the core.
 
+import type { Mount } from "../platform/agents";
+
 /** A value tagged with a phantom brand, so ids of different kinds can't be mixed up. */
 type Brand<T, B extends string> = T & { readonly __brand: B };
 
@@ -372,11 +374,16 @@ export interface AgentSummary {
   readonly counts: AgentCounts;
 }
 
+/** How an agent reached the vault's folder (R-3.3.83): a FUSE or 9P mount is a sandbox's or a VM's. One list, platform/agents.ts's MOUNTS, pinned to vault_core's Mount. */
+export type AgentMount = Mount;
+
 /** session::api::AgentPresence (R-3.3.83). */
 export interface AgentPresence {
   readonly last_seen: string;
   readonly client: string | null;
   readonly read_only: boolean;
+  /** Null when its presence doesn't say (written before R-3.3.83 had it). */
+  readonly mount: AgentMount | null;
 }
 
 /** session::api::WaitingDecision: a decision a person is to answer and the agent's tasks waiting on it. */

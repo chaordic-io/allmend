@@ -4,7 +4,7 @@
 import { useId, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
-import type { AgentSummary, ClaimMode, TaskRow, WaitingDecision } from "../../core/types";
+import type { AgentMount, AgentSummary, ClaimMode, TaskRow, WaitingDecision } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { useDateFormat } from "../../i18n/I18nProvider";
@@ -21,6 +21,7 @@ import { StarterTasks } from "./StarterTasks";
 import { useNow } from "./useNow";
 import { useAgents } from "./SharedAgents";
 import { agentHandle, groupAgents, shownAgentName, type AgentCard } from "./agents";
+import { lastCheck } from "./sandboxChecks";
 
 /** How often the page reads the agents again while it is open, for "last used" (R-3.6.82). */
 export const AGENTS_REFRESH_MS = 15_000;
@@ -192,6 +193,41 @@ function ClaimSetting({ entry, several }: { readonly entry: AgentSummary; readon
   );
 }
 
+/** The names of the mounts a sandbox or VM reaches the vault through, never translated. */
+const MOUNT_NAMES: Readonly<Partial<Record<AgentMount, string>>> = { fuse: "FUSE", "9p": "9P" };
+
+/**
+ * The card's quiet note when its agent reached the vault through a FUSE or 9P mount, as in a
+ * sandbox or a VM (R-3.6.82, R-3.3.83), with what its last sandbox check on this device found
+ * (R-3.3.93): "not checked" until one ran (Q-7.2, assumed); a lock that isn't shared is said with its
+ * fix, not blocked (Q-7.1, assumed). Nothing for a local folder or an unknown one.
+ */
+function SandboxNote({ card }: { readonly card: AgentCard }) {
+  const t = useT();
+  const mount = card.presence?.mount ?? null;
+  const name = mount === null ? undefined : MOUNT_NAMES[mount];
+  if (name === undefined) return null;
+  const check = lastCheck(
+    card.entries.map((e) => e.vault),
+    card.name,
+  );
+  const state =
+    check === null
+      ? t("agentsPage.check.none")
+      : check.allPass
+        ? t("agentsPage.check.ok")
+        : check.locksShared
+          ? t("agentsPage.check.problem")
+          : t("agentsPage.check.locks");
+  return (
+    <p className="agent-card__note">
+      {t("agentsPage.mount", { mount: name })}
+      {GLYPHS.separator}
+      {state}
+    </p>
+  );
+}
+
 function Card({ card }: { readonly card: AgentCard }) {
   const t = useT();
   const intl = useIntl();
@@ -227,6 +263,7 @@ function Card({ card }: { readonly card: AgentCard }) {
                 ...(card.lastChange === null ? [] : [t("agentsPage.lastChange", { time: formatAgo(intl, card.lastChange, now, preference) })]),
               ].join(GLYPHS.separator)}
             </p>
+            <SandboxNote card={card} />
           </div>
           <button
             type="button"

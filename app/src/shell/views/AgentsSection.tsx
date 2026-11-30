@@ -1,12 +1,13 @@
-// Settings → Agents (SPEC R-3.6.78, R-3.6.81): the agents connected from this device, "Connect an
-// agent", and "Use `allmend` in my terminal". The web build has no connect engine and says to
+// Settings → Agents (SPEC R-3.6.78, R-3.6.81, R-3.6.87): the agents connected from this device,
+// "Connect an agent", "Use `allmend` in my terminal" and "Check for changes by other programs". The web build has no connect engine and says to
 // connect from the desktop app.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { toCoreError, type CoreError } from "../../core/errors";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { useT } from "../../i18n/useT";
-import type { AgentConnection, AgentsApi, RecordsState, TerminalPath } from "../../platform/agents";
+import { CHANGE_CHECK_CHOICES, type AgentConnection, type AgentsApi, type ChangeCheckSeconds, type RecordsState, type TerminalPath } from "../../platform/agents";
+import { applyChangeCheck, parseChangeCheck, readChangeCheck } from "../../platform/changeCheck";
 import { usePlatform } from "../../platform/PlatformProvider";
 import { CLI_NAME, PRODUCT_NAME } from "../../product";
 import { CoreErrorMessage } from "../CoreErrorMessage";
@@ -171,6 +172,50 @@ function Terminal({ agents, onError }: { readonly agents: AgentsApi; readonly on
   );
 }
 
+/**
+ * "Check for changes by other programs" (R-3.6.87): how often the app also reads the history log and
+ * scans the vault's files, besides the file watcher; remembered on this device, applied at once.
+ */
+function ChangeCheckSetting({ agents }: { readonly agents: AgentsApi }) {
+  const t = useT();
+  const id = useId();
+  const helpId = useId();
+  const [seconds, setSeconds] = useState<ChangeCheckSeconds>(readChangeCheck);
+  // The setting's own refusal: the next change clears it, so it never contradicts the choice shown.
+  const [error, setError] = useState<CoreError | null>(null);
+  return (
+    <div className="agents__terminal">
+      <h3 id={id} className="agents__subtitle">
+        {t("agents.changeCheck.label")}
+      </h3>
+      <select
+        aria-labelledby={id}
+        className="settings__select"
+        aria-describedby={helpId}
+        value={seconds}
+        onChange={(event) => {
+          const next = parseChangeCheck(event.target.value);
+          setSeconds(next);
+          setError(null);
+          applyChangeCheck(agents, next, true).catch((raw: unknown) => {
+            setError(toCoreError(raw));
+          });
+        }}
+      >
+        {CHANGE_CHECK_CHOICES.map((choice) => (
+          <option key={choice} value={choice}>
+            {choice === 0 ? t("agents.changeCheck.off") : t("agents.changeCheck.every", { seconds: choice })}
+          </option>
+        ))}
+      </select>
+      <p id={helpId} className="list__detail">
+        {t("agents.changeCheck.help")}
+      </p>
+      {error !== null && <CoreErrorMessage error={error} />}
+    </div>
+  );
+}
+
 function DesktopAgents({ agents }: { readonly agents: AgentsApi }) {
   const t = useT();
   const [connections, setConnections] = useState<readonly AgentConnection[] | null>(null);
@@ -277,6 +322,7 @@ function DesktopAgents({ agents }: { readonly agents: AgentsApi }) {
         {t("agents.connect")}
       </button>
       <Terminal agents={agents} onError={setError} />
+      <ChangeCheckSetting agents={agents} />
       {connecting && (
         <ConnectDialog
           agents={agents}

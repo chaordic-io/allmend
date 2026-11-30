@@ -3,11 +3,16 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  CHANGE_CHECK_CHOICES,
+  DEFAULT_CHANGE_CHECK,
+  decodeCheckStarted,
+  decodeCheckStatus,
   decodeConnection,
   decodeConnections,
   decodeConnectOutcome,
   decodeDisconnect,
   decodeForget,
+  decodeNothing,
   decodeOverview,
   decodePlan,
   decodePresence,
@@ -19,7 +24,7 @@ import {
 } from "./agents";
 import fixture from "./fixtures/agents.json";
 
-const decoders = [decodeOverview, decodePlan, decodeSandbox, decodeConnection, decodeConnections, decodeConnectOutcome, decodeDisconnect, decodeUndo, decodePresence, decodeTerminal, decodeTarget, decodeRecords];
+const decoders = [decodeCheckStarted, decodeCheckStatus, decodeNothing("x"), decodeOverview, decodePlan, decodeSandbox, decodeConnection, decodeConnections, decodeConnectOutcome, decodeDisconnect, decodeUndo, decodePresence, decodeTerminal, decodeTarget, decodeRecords];
 
 describe("the connect engine's replies", () => {
   it("decode as the fixtures write them, unchanged", () => {
@@ -44,6 +49,20 @@ describe("the connect engine's replies", () => {
     expect(() => {
       decodeForget(null);
     }).not.toThrow();
+    // R-3.3.93: the sandbox check, as vault_core::vault::probe writes it (snake_case lines).
+    expect(decodeCheckStarted(fixture.checkStarted)).toBe("K7Q2XM");
+    expect(decodeCheckStatus(fixture.checkWaiting)).toEqual({ state: "waiting" });
+    expect(decodeCheckStatus(fixture.checkDone)).toEqual({
+      state: "done",
+      result: { sameVault: "pass", writesReachApp: "fail", locksShared: "pass", ownedByYou: "not_checked", mount: "9p" },
+    });
+    expect(decodeCheckStatus({ ...fixture.checkDone, result: { ...fixture.checkDone.result, mount: null } })).toMatchObject({ result: { mount: null } });
+  });
+
+  it("offers the change-check intervals the shell accepts (R-3.6.87)", () => {
+    // The fixture's list is pinned to app/src-tauri/src/changes.rs CHOICES and DEFAULT_SECS by core_bridge.rs.
+    expect([...CHANGE_CHECK_CHOICES]).toEqual(fixture.changeCheck.choices);
+    expect(DEFAULT_CHANGE_CHECK).toBe(fixture.changeCheck.default);
   });
 
   it("lists a recorded connection of a row this build doesn't have, with the others", () => {
@@ -92,6 +111,12 @@ describe("the connect engine's replies", () => {
       [decodeRecords, { ...fixture.recordsLocked, lockedPath: null }],
       [decodeRecords, { ...fixture.recordsMovedAside, movedAside: { path: "/x" } }],
       [decodeRecords, null],
+      [decodeCheckStarted, { code: 7 }],
+      [decodeCheckStatus, { state: "paused" }],
+      [decodeCheckStatus, { state: "done" }],
+      [decodeCheckStatus, { state: "done", result: { ...fixture.checkDone.result, locks_shared: "maybe" } }],
+      [decodeCheckStatus, { state: "done", result: { ...fixture.checkDone.result, mount: "nfs" } }],
+      [decodeNothing("x"), {}],
     ];
     for (const [decode, raw] of bad) expect(() => decode(raw), JSON.stringify(raw)).toThrow(TypeError);
   });

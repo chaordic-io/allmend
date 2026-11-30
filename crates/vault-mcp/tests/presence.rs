@@ -95,6 +95,8 @@ async fn r_3_3_83_initialized_alone_notes_presence_named_after_the_client() {
     assert_eq!(p.last_seen, NOW.parse::<Timestamp>().unwrap());
     assert_eq!(p.client.as_deref(), Some("Code-agent-2"));
     assert!(p.read_only);
+    // How the server reached the vault's folder (R-3.3.83).
+    assert_eq!(p.mount, Some(presence::mount_of(dir.path())));
 }
 
 #[tokio::test(flavor = "multi_thread")]

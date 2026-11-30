@@ -112,6 +112,7 @@ allmend folder new <path>               # an empty folder (no file is written)
 allmend mcp [--as agent:<name>] [--instance <name>] [--read-only]   # stdio MCP server (one claim instance per run unless named)
 allmend token create --name claude-laptop --role editor # agent token (needs server)
 allmend help agents                     # the full guide for agents
+allmend check --vault /vault --code K7Q2XM   # in a sandbox: the Connect dialog's "Check connection" (SPEC R-3.3.93)
 ```
 
 `--json` on every read command, for scripting and agents.
@@ -123,6 +124,19 @@ as MCP's note tools and the app's notes tree (SPEC R-3.3.84 to R-3.3.86). Renami
 deleting and adding files in folders (the notes tree's file ops, SPEC R-3.10.25, R-3.10.26) have
 no MCP tool yet: a follow-up. Agents that edit the files directly can move a file and rewrite its
 links themselves; `allmend lint` reports the links that point nowhere.
+
+### Sandboxes
+
+An agent in the user's own sandbox (a container, bubblewrap, a VM) runs the same `allmend` with
+only the vault mounted (decision 2026-11-29-sandboxed-agents-mean-bring-your-own-…).
+`allmend check --code <code>` answers the Connect dialog's check: same vault, the agent's writes
+reaching the app, the write lock shared across the mount, the files owned by the user, each ✗
+with its fix (SPEC R-3.3.93; the two sides talk through `.allmend/local/probe/`). `allmend mcp`
+and the CLI's agent commands note in their presence how they reach the folder (`mount`: `local`,
+`fuse`, `9p`, `unknown`; SPEC R-3.3.83). A vault whose files belong to another user fails every
+write with exit 3 and says to run the container as your own user (`--user "$(id -u):$(id -g)"`,
+rootless Podman `--userns=keep-id`; SPEC R-3.3.94). What was measured across mounts is in
+docs/spikes/2026-11-30-sandbox-mounts.md.
 
 ## The agent guide
 

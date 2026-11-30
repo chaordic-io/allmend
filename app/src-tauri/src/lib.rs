@@ -3,6 +3,7 @@
 //! Mobile shells reuse this crate in phase 3.
 
 pub mod attach;
+pub mod changes;
 pub mod cli_copy;
 pub mod commands;
 pub mod connect;
@@ -94,6 +95,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
             core::core_history,
             core::core_acknowledge,
             core::core_list_conflicts,
+            core::agents_set_change_check,
             core::core_sync_status,
             attach::core_add_attachment,
             attach::core_add_file,
@@ -114,6 +116,9 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
             connect::agents_terminal,
             connect::agents_terminal_add,
             connect::agents_terminal_undo,
+            connect::agents_check_start,
+            connect::agents_check_status,
+            connect::agents_check_cancel,
         ])
 }
 

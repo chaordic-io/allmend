@@ -3,13 +3,15 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CoreError } from "../../core/errors";
 import type { VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
 import { callsOf, type FakeAgents } from "../../test/fakeAgents";
 import { VAULT } from "../../test/fakeCore";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
-import { HINT_AFTER_MS, POLL_MS } from "./ConnectDialog";
+import { lastCheck } from "../agents/sandboxChecks";
+import { CHECK_POLL_MS, HINT_AFTER_MS, POLL_MS } from "./ConnectDialog";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -283,9 +285,171 @@ describe("R-3.6.80: Use in your sandbox", () => {
     // The mount's copy button copies the folder, not the arrow.
     await user.click(within(present(mount)).getByRole("button", { name: en["connect.copy"] }));
     expect(await navigator.clipboard.readText()).toBe("/home/me/Personal");
+    // Check connection checks the sandbox first (R-3.3.93); Next goes on to the live check.
     await user.click(within(dialog).getByRole("button", { name: en["connect.checkConnection"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.probe"] });
+    await user.click(within(dialog).getByRole("button", { name: en["connect.probe.next"] }));
     await within(dialog).findByRole("heading", { name: "Waiting for Claude Code…" });
     expect(callsOf(agents, "connect")).toEqual([]);
+  });
+});
+
+describe("R-3.3.93, R-3.6.88: Check connection for a sandbox", () => {
+  /** Opens the sandbox steps for Claude Code with the clock faked, and starts the check. */
+  async function probe(statuses: FakeAgents["checkStatuses"], before?: (agents: FakeAgents) => void): Promise<{ dialog: HTMLElement; user: User; agents: FakeAgents }> {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const platform = createFakePlatform("desktop");
+    present(platform.agents).checkStatuses.push(...statuses);
+    before?.(present(platform.agents));
+    const { dialog, user, agents } = await openConnect({ platform });
+    await toDetails(dialog, user, "Claude Code", en["connect.how.sandbox"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.sandbox"] });
+    await user.click(within(dialog).getByRole("button", { name: en["connect.checkConnection"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.probe"] });
+    return { dialog, user, agents };
+  }
+
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const PASS = { sameVault: "pass", writesReachApp: "pass", locksShared: "pass", ownedByYou: "pass", mount: "fuse" } as const;
+
+  it("shows the command with the code and the sandbox's mount, then waits, polled every second", async () => {
+    const { dialog, agents } = await probe([{ state: "waiting" }]);
+    expect(callsOf(agents, "checkStart")).toEqual([{ vault: VAULT.id }]);
+    expect(await within(dialog).findByText("allmend check --vault /vault --code K7Q2XM")).toBeInTheDocument();
+    await advance(CHECK_POLL_MS);
+    expect(callsOf(agents, "checkStatus")[0]).toEqual({ vault: VAULT.id, code: "K7Q2XM" });
+    expect(dialog).toHaveTextContent(en["connect.probe.waiting"]);
+  });
+
+  it("shows four passed lines, remembers the check for the agent's card, and goes on to the live check", async () => {
+    const { dialog, user, agents } = await probe([{ state: "running" }, { state: "done", result: PASS }]);
+    await advance(CHECK_POLL_MS * 2);
+    const results = await within(dialog).findByRole("list", { name: en["connect.probe.results"] });
+    const lines = within(results).getAllByRole("listitem");
+    expect(lines.map((l) => l.textContent)).toEqual([
+      `✓ ${en["connect.probe.sameVault"]} ${en["connect.probe.pass"]}`,
+      `✓ ${en["connect.probe.writes"]} ${en["connect.probe.pass"]}`,
+      `✓ ${en["connect.probe.locks"]} ${en["connect.probe.pass"]}`,
+      `✓ ${en["connect.probe.owner"]} ${en["connect.probe.pass"]}`,
+    ]);
+    expect(dialog).toHaveTextContent(en["connect.probe.done"]);
+    expect(lastCheck([VAULT.id], "claude")).toMatchObject({ allPass: true, locksShared: true });
+    // Polling stops once done.
+    const polled = callsOf(agents, "checkStatus").length;
+    await advance(CHECK_POLL_MS * 3);
+    expect(callsOf(agents, "checkStatus")).toHaveLength(polled);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.probe.next"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Claude Code…" });
+    // Leaving the step ends the check.
+    expect(callsOf(agents, "checkCancel")).toEqual([{ vault: VAULT.id, code: "K7Q2XM" }]);
+  });
+
+  it("gives each failed line its fix, and warns rather than blocks when the lock isn't shared", async () => {
+    const failed = { ...PASS, writesReachApp: "fail", locksShared: "fail", ownedByYou: "not_checked" } as const;
+    const { dialog } = await probe([{ state: "done", result: failed }]);
+    await advance(CHECK_POLL_MS);
+    const results = await within(dialog).findByRole("list", { name: en["connect.probe.results"] });
+    const [, writes, locks, owner] = within(results).getAllByRole("listitem");
+    expect(writes).toHaveTextContent(`✗ ${en["connect.probe.writes"]}`);
+    expect(writes).toHaveTextContent(en["connect.probe.writes.fix"].replace("{product}", "Allmend"));
+    expect(locks).toHaveTextContent(en["connect.probe.locks.fix"].replace(/\{product\}/g, "Allmend"));
+    expect(owner).toHaveTextContent(`– ${en["connect.probe.owner"]} ${en["connect.probe.notChecked"]}`);
+    expect(within(present(owner)).queryByText(en["connect.probe.owner.fix"])).toBeNull();
+    // Q-7.1 (assumed): the dialog goes on; nothing is blocked.
+    expect(within(dialog).getByRole("button", { name: en["connect.probe.next"] })).toBeEnabled();
+    expect(lastCheck([VAULT.id], "claude")).toMatchObject({ allPass: false, locksShared: false });
+  });
+
+  it("says an expired code so, and Check again starts a new check", async () => {
+    const { dialog, user, agents } = await probe([{ state: "expired" }]);
+    await advance(CHECK_POLL_MS);
+    expect(await within(dialog).findByText(en["connect.probe.expired"])).toBeInTheDocument();
+    agents.checkCode = "M4NP7R";
+    await user.click(within(dialog).getByRole("button", { name: en["connect.probe.again"] }));
+    expect(await within(dialog).findByText("allmend check --vault /vault --code M4NP7R")).toBeInTheDocument();
+    expect(callsOf(agents, "checkStart")).toHaveLength(2);
+    expect(callsOf(agents, "checkCancel")).toEqual([{ vault: VAULT.id, code: "K7Q2XM" }]);
+  });
+
+  it("is offered, not required: Next goes on without a result (Q-7.2, assumed)", async () => {
+    const { dialog, user } = await probe([{ state: "waiting" }]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.probe.next"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Claude Code…" });
+  });
+
+  it("explains which sandboxes work, and goes back to where it was opened", async () => {
+    const { dialog, user } = await probe([{ state: "waiting" }]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.help.open"] }));
+    expect(await within(dialog).findByRole("heading", { name: en["connect.help.title"] })).toHaveFocus();
+    for (const key of ["connect.help.linux.title", "connect.help.desktop.title", "connect.help.check.title", "connect.help.remote.title"] as const) {
+      expect(within(dialog).getByRole("region", { name: en[key] })).toBeInTheDocument();
+    }
+    expect(dialog).toHaveTextContent("--userns=keep-id");
+    expect(dialog).toHaveTextContent("Never use synchronized file shares or a named volume");
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    expect(await within(dialog).findByRole("heading", { name: en["connect.step.probe"] })).toHaveFocus();
+  });
+
+  it("keeps the check running while the help is read: the same code and its result after Back (R-3.6.88)", async () => {
+    const { dialog, user, agents } = await probe([{ state: "done", result: PASS }]);
+    await advance(CHECK_POLL_MS);
+    await within(dialog).findByRole("list", { name: en["connect.probe.results"] });
+    await user.click(within(dialog).getByRole("button", { name: en["connect.help.open"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.help.title"] });
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.probe"] });
+    expect(within(dialog).getByText("allmend check --vault /vault --code K7Q2XM")).toBeInTheDocument();
+    expect(within(dialog).getByRole("list", { name: en["connect.probe.results"] })).toBeInTheDocument();
+    expect(callsOf(agents, "checkStart")).toHaveLength(1);
+    expect(callsOf(agents, "checkCancel")).toEqual([]);
+  });
+
+  it("gives the step's heading focus after Check again, as the button goes with the round", async () => {
+    const { dialog, user } = await probe([{ state: "expired" }]);
+    await advance(CHECK_POLL_MS);
+    await user.click(await within(dialog).findByRole("button", { name: en["connect.probe.again"] }));
+    expect(within(dialog).getByRole("heading", { name: en["connect.step.probe"] })).toHaveFocus();
+  });
+
+  it("says a refused start, and Check again tries once more", async () => {
+    const { dialog, user, agents } = await probe([{ state: "waiting" }], (fake) => {
+      const start = fake.checkStart.bind(fake);
+      let refuse = true;
+      fake.checkStart = (vault) => {
+        if (!refuse) return start(vault);
+        refuse = false;
+        return Promise.reject(new CoreError("io", "probe folder not writable"));
+      };
+    });
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/--code/)).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: en["connect.probe.again"] }));
+    expect(await within(dialog).findByText("allmend check --vault /vault --code K7Q2XM")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    // The refused start, then the one the shell answered.
+    expect(callsOf(agents, "checkStart")).toEqual([{ vault: VAULT.id }]);
+  });
+
+  it("says a check that is gone as expired, stops asking, and offers Check again", async () => {
+    const { dialog, agents } = await probe([{ state: "gone" }]);
+    await advance(CHECK_POLL_MS);
+    expect(await within(dialog).findByText(en["connect.probe.expired"])).toBeInTheDocument();
+    const polled = callsOf(agents, "checkStatus").length;
+    await advance(CHECK_POLL_MS * 3);
+    expect(callsOf(agents, "checkStatus")).toHaveLength(polled);
+    expect(within(dialog).getByRole("button", { name: en["connect.probe.again"] })).toBeInTheDocument();
+  });
+
+  it("asks again a second after a failed status, and shows the result then", async () => {
+    const { dialog } = await probe([{ state: "done", result: PASS }], (fake) => {
+      vi.spyOn(fake, "checkStatus").mockRejectedValueOnce(new CoreError("io", "read failed"));
+    });
+    await advance(CHECK_POLL_MS);
+    expect(within(dialog).queryByRole("list", { name: en["connect.probe.results"] })).toBeNull();
+    await advance(CHECK_POLL_MS);
+    expect(await within(dialog).findByRole("list", { name: en["connect.probe.results"] })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
   });
 });
 

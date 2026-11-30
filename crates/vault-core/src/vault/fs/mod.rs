@@ -15,9 +15,9 @@ pub(crate) mod testing;
 
 pub use memory::MemoryFs;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::NativeFs;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::real_folder;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{LockTry, NOT_OWNER_HINT, NativeFs};
 
 use crate::paths::{PathError, VaultPath};
 

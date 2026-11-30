@@ -236,12 +236,12 @@ export function withAgents(core: FakeCore): void {
       color_set: true,
       configured: true,
       claim: "unassigned",
-      presence: { last_seen: since(2), client: "claude-code", read_only: false },
+      presence: { last_seen: since(2), client: "claude-code", read_only: false, mount: null },
       last_change: since(4),
       working: [drafting],
       waiting: [{ decision, waiting: [waiting] }],
     }),
-    agentOf("codex", { color: "indigo", presence: { last_seen: since(6 * 60), client: "codex-mcp-client", read_only: false }, last_change: since(5 * 60), stale: [stale], assigned: [given] }),
+    agentOf("codex", { color: "indigo", presence: { last_seen: since(6 * 60), client: "codex-mcp-client", read_only: false, mount: "9p" }, last_change: since(5 * 60), stale: [stale], assigned: [given] }),
   ];
   const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const base = { vault: VAULT.id, reviewed: true, undoable: true, overwrote: null };

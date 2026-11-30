@@ -23,6 +23,19 @@
 - **What survives a restart:** only the repo (including `.claude/` and `.agents/`). The agent's memory
   directory and temporary files may not.
 
+## Setting up on another computer (the session moved on 2026-11-30)
+
+1. Clone `git@github.com:chaordic-io/allmend.git`; copy `private/` by hand (git-ignored launch drafts).
+2. `mise install` (rust, node, uv), Docker or Podman (the tests start containers), Tauri 2's Linux
+   packages (webkit2gtk 4.1 and its dev packages), `webkit2gtk-driver` and glibc locale sources for the
+   desktop e2e, `xvfb-run` without a display; see the sections below for the details and quirks.
+3. The discipline plugin: opening the repo in Claude Code offers to install it from
+   `.claude/settings.json` (marketplace `chaordic`, GitHub `chaordic-io/discipline`). If not:
+   `/plugin marketplace add chaordic-io/discipline`, `/plugin install discipline@chaordic`, then
+   `/reload-plugins`. The gate pins discipline 0.5.0 itself (Makefile, via `uvx`); the plugin should be
+   0.5.0 too (`/plugin` lists the installed version).
+4. `make check`, then start the session with the prompt in `.agents/RESUME.md`.
+
 ## Long-lived containers
 
 None yet.

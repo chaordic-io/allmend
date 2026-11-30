@@ -1494,6 +1494,11 @@ fn r_3_3_84_note_show_and_write_compare_and_swap_as_an_agent() {
     assert_eq!(presence["instance"], "laptop-1");
     assert_eq!(presence["client"], Value::Null);
     assert_eq!(presence["read_only"], false);
+    // How it reached the vault's folder (R-3.3.83).
+    assert_eq!(
+        presence["mount"],
+        vault_core::vault::presence::mount_of(dir).as_str()
+    );
     // The same text again changes nothing.
     let now = json(dir, &["note", "show", "plan"])["rev"]
         .as_str()

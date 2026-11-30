@@ -619,6 +619,10 @@ fn r_3_3_87_claim_release_and_next_note_the_agents_presence() {
     assert_eq!(seen["instance"], Value::Null);
     assert_eq!(seen["client"], Value::Null);
     assert_eq!(seen["read_only"], false);
+    assert_eq!(
+        seen["mount"],
+        vault_core::vault::presence::mount_of(d).as_str()
+    );
     ok(
         h,
         d,

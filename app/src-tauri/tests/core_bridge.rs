@@ -1209,7 +1209,7 @@ fn registered(name: &str) -> bool {
 #[test]
 fn every_agent_command_the_ui_calls_is_registered() {
     let names = ui_command_object("AGENT_COMMANDS");
-    assert_eq!(names.len(), 13, "{names:?}");
+    assert_eq!(names.len(), 17, "{names:?}"); // R-3.6.75 to R-3.6.81, R-3.3.93 (the sandbox check), R-3.6.87
     for name in &names {
         assert!(name.starts_with("agents_"), "{name}");
         assert!(
@@ -2450,6 +2450,19 @@ fn r_3_6_75_the_values_the_ui_decodes_are_the_ones_the_shell_sends() -> TestResu
     assert_eq!(ui_list("TARGET_IDS"), ids);
     assert_eq!(ui_list("COPY_REASONS"), copy_reason::ALL);
     assert_eq!(ui_list("TERMINAL_STATES"), states::ALL);
+    // The sandbox check's values (R-3.3.93): its lines, the mounts, its states.
+    {
+        use vault_core::vault::presence::Mount;
+        use vault_core::vault::probe::{Line, Status};
+        let lines: Vec<Value> = Line::ALL
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
+        assert_eq!(ui_list("CHECK_LINES"), lines);
+        let mounts: Vec<&str> = Mount::ALL.iter().map(|m| m.as_str()).collect();
+        assert_eq!(ui_list("MOUNTS"), mounts);
+        assert_eq!(ui_list("CHECK_STATES"), Status::STATES);
+    }
     let hints = ui_list("HINTS");
     let f = Fixture::new()?;
     f.isolate_connect()?;
@@ -2816,5 +2829,118 @@ fn r_3_6_76_a_failed_command_and_the_terminal_steps_cross_the_bridge() -> TestRe
     assert!(std::fs::read_to_string(home.join(".zshrc"))?.contains("# >>> allmend >>>"));
     let undone = f.invoke("agents_terminal_undo", json!({}))?;
     assert_eq!(undone["state"], "available");
+    Ok(())
+}
+
+// R-3.3.93: "Check connection" for a sandbox across the bridge as the dialog calls it: start, a
+// sandbox answering (here `allmend check`'s own side, on the same folder), the status with the
+// four lines; the app's watcher sees the sandbox's event. Cancel removes the check.
+#[test]
+fn r_3_3_93_a_sandbox_check_crosses_the_bridge() -> TestResult {
+    use vault_core::vault::NativeFs;
+    use vault_core::vault::probe::{self, Timings};
+    let f = Fixture::new()?;
+    let vault = f.open()?;
+    std::thread::sleep(Duration::from_millis(200)); // the watcher is live
+    // The replies keep the shapes of app/src/platform/fixtures/agents.json, which the UI's
+    // decoders are tested against.
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../src/platform/fixtures/agents.json"))?;
+    // The dialog's claim of how long the code works is the core's (connect.probe.run).
+    let en: Value = serde_json::from_str(include_str!("../../src/i18n/locales/en-US.json"))?;
+    let lifetime = format!("{} minutes", probe::CODE_LIFETIME.as_mins());
+    assert!(
+        en["connect.probe.run"]
+            .as_str()
+            .is_some_and(|t| t.contains(&lifetime)),
+        "{}",
+        en["connect.probe.run"]
+    );
+    let started = f.invoke("agents_check_start", json!({ "vault": vault }))?;
+    assert_eq!(keys(&started), keys(&fixture["checkStarted"]));
+    let code = started["code"].as_str().ok_or("code")?.to_owned();
+    assert_eq!(code.len(), probe::CODE_LEN);
+    let status = f.invoke(
+        "agents_check_status",
+        json!({ "vault": vault, "code": code }),
+    )?;
+    assert_eq!(status, fixture["checkWaiting"]);
+    let sandbox = std::thread::spawn({
+        let (root, code) = (f.root.clone(), code.clone());
+        move || probe::sandbox(&NativeFs::new(root), &code, Timings::default())
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let done = loop {
+        let status = f.invoke(
+            "agents_check_status",
+            json!({ "vault": vault, "code": code }),
+        )?;
+        if status["state"] == "done" {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!("never done: {status}").into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(keys(&done), keys(&fixture["checkDone"]));
+    // Every key, `mount` too, even when it is null.
+    assert_eq!(keys(&done["result"]), keys(&fixture["checkDone"]["result"]));
+    let result = &done["result"];
+    assert!(
+        ui_list("MOUNTS")
+            .iter()
+            .any(|m| result["mount"] == m.as_str()),
+        "{done}"
+    );
+    for line in [
+        "same_vault",
+        "writes_reach_app",
+        "locks_shared",
+        "owned_by_you",
+    ] {
+        assert_eq!(result[line], "pass", "{line}: {done}");
+    }
+    assert!(matches!(
+        sandbox.join().map_err(|_| "sandbox panicked")??,
+        probe::SandboxOutcome::Checked { .. }
+    ));
+    f.invoke(
+        "agents_check_cancel",
+        json!({ "vault": vault, "code": code }),
+    )?;
+    let gone = f.invoke(
+        "agents_check_status",
+        json!({ "vault": vault, "code": code }),
+    )?;
+    assert_eq!(gone, json!({ "state": "gone" }));
+    assert_eq!(
+        f.error_code(
+            "agents_check_status",
+            json!({ "vault": vault, "code": "nope" })
+        ),
+        Some(json!("invalid"))
+    );
+    Ok(())
+}
+
+// R-3.6.87: the setting crosses the bridge; an interval it doesn't offer is refused. The
+// intervals are the ones the UI offers: the fixture's, which agents.test.ts pins to
+// CHANGE_CHECK_CHOICES and DEFAULT_CHANGE_CHECK.
+#[test]
+fn r_3_6_87_the_change_check_setting_crosses_the_bridge() -> TestResult {
+    use vault_app::changes::{CHOICES, DEFAULT_SECS};
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../src/platform/fixtures/agents.json"))?;
+    assert_eq!(fixture["changeCheck"]["choices"], json!(CHOICES));
+    assert_eq!(fixture["changeCheck"]["default"], json!(DEFAULT_SECS));
+    let f = Fixture::new()?;
+    for seconds in CHOICES {
+        f.invoke("agents_set_change_check", json!({ "seconds": seconds }))?;
+    }
+    assert_eq!(
+        f.error_code("agents_set_change_check", json!({ "seconds": 3 })),
+        Some(json!("invalid"))
+    );
     Ok(())
 }

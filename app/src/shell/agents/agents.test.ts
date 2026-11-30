@@ -11,9 +11,9 @@ describe("R-3.6.82: one card per agent across the vaults", () => {
     const a = task("A", { assignees: ["agent:claude"] });
     const b = task("B", { vault: WORK, assignees: ["agent:claude"] });
     const list: AgentSummary[] = [
-      agentOf("claude", { color: "orange", presence: { last_seen: "2026-11-30T10:00:00Z", client: "x", read_only: false }, last_change: "2026-11-30T11:00:00Z", assigned: [a] }),
+      agentOf("claude", { color: "orange", presence: { last_seen: "2026-11-30T10:00:00Z", client: "x", read_only: false, mount: null }, last_change: "2026-11-30T11:00:00Z", assigned: [a] }),
       agentOf("bot"),
-      agentOf("claude", { vault: WORK, label: "Claude", color: "pink", color_set: true, presence: { last_seen: "2026-11-30T12:00:00Z", client: "y", read_only: true }, last_change: "2026-11-30T09:00:00Z", assigned: [b] }),
+      agentOf("claude", { vault: WORK, label: "Claude", color: "pink", color_set: true, presence: { last_seen: "2026-11-30T12:00:00Z", client: "y", read_only: true, mount: null }, last_change: "2026-11-30T09:00:00Z", assigned: [b] }),
     ];
     const [claude, bot] = groupAgents(list);
     expect(claude?.name).toBe("claude");
@@ -56,7 +56,7 @@ describe("R-3.6.82: one card per agent across the vaults", () => {
         const list = entries.map((e) =>
           agentOf(e.name, {
             vault: e.vault as VaultId,
-            presence: e.seen === null ? null : { last_seen: iso(e.seen), client: null, read_only: false },
+            presence: e.seen === null ? null : { last_seen: iso(e.seen), client: null, read_only: false, mount: null },
             last_change: e.changed === null ? null : iso(e.changed),
           }),
         );

@@ -69,6 +69,7 @@ a `[[link]]` names it.
 | `allmend sync` | sync once: pull, then push |
 | `allmend watch [--as <actor>]` | watch the folder for outside edits and keep syncing |
 | `allmend token create --name <name>` | create an agent token on the vault's server |
+| `allmend check --code <code>` | in a sandbox, answer the app's "Check connection" with the code it shows: same vault, your changes reaching the app, the write lock shared, the files the person's |
 | `allmend help agents` | print this guide |
 "#;
 

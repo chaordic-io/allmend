@@ -42,6 +42,88 @@ pub struct Presence {
     pub read_only: bool,
     /// The server's instance for claims (R-3.3.79).
     pub instance: Option<String>,
+    /// How the writer reached the vault's folder (R-3.3.83): a local folder, or a FUSE or 9P
+    /// mount, as in a container on Docker Desktop or a VM; `None` in a file written before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount: Option<Mount>,
+}
+
+/// How a process reached the vault's folder, from the file system it is on (R-3.3.83,
+/// R-3.3.93): Linux tells FUSE (`VirtioFS`, gRPC FUSE, sshfs) and 9P (WSL 2, QEMU) apart from a
+/// local disk; elsewhere it is unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mount {
+    /// A file system of this machine's own (Linux).
+    Local,
+    /// A FUSE mount (`statfs` type 0x65735546): `VirtioFS`, gRPC FUSE, sshfs.
+    Fuse,
+    /// A 9P mount (type 0x01021997): WSL 2's Windows drives, QEMU's shared folders.
+    #[serde(rename = "9p")]
+    NineP,
+    /// Not known: not Linux, or a kind a newer version wrote that this one doesn't know, so
+    /// its presence still reads (R-3.3.83).
+    #[serde(other)]
+    Unknown,
+}
+
+impl Mount {
+    /// Every kind, for the shells that list them (the UI decodes these names).
+    pub const ALL: [Self; 4] = [Self::Local, Self::Fuse, Self::NineP, Self::Unknown];
+
+    /// The kind for a `statfs` file system type (Linux).
+    #[must_use]
+    pub fn from_fs_type(kind: u64) -> Self {
+        match kind {
+            0x6573_5546 => Self::Fuse,
+            0x0102_1997 => Self::NineP,
+            _ => Self::Local,
+        }
+    }
+
+    /// Its name, as presence and the check write it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Fuse => "fuse",
+            Self::NineP => "9p",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// How this process reaches the folder `path` (R-3.3.83): `statfs` on Linux and Android;
+/// [`Mount::Unknown`] elsewhere, or when it fails.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[must_use]
+pub fn mount_of(path: &std::path::Path) -> Mount {
+    rustix::fs::statfs(path).map_or(Mount::Unknown, |s| {
+        // The field's type differs per target (signed on some); the magic numbers are 32-bit.
+        #[allow(
+            clippy::useless_conversion,
+            clippy::unnecessary_cast,
+            clippy::cast_sign_loss,
+            clippy::cast_possible_wrap
+        )] // see above
+        let kind = (s.f_type as u64) & 0xFFFF_FFFF;
+        Mount::from_fs_type(kind)
+    })
+}
+
+/// How this process reaches the folder `path`: not known off Linux.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[must_use]
+pub fn mount_of(_path: &std::path::Path) -> Mount {
+    Mount::Unknown
+}
+
+/// How this process reaches the vault `fs` keeps: [`mount_of`] its local folder, `None` where
+/// the storage is not one.
+#[must_use]
+pub fn mount_of_vault(fs: &dyn Fs) -> Option<Mount> {
+    fs.local_dir()
+        .and_then(|d| d.parent().and_then(std::path::Path::parent).map(mount_of))
 }
 
 /// The file of an agent's presence: `.allmend/local/agents/<stem>.json`, where the stem keeps
@@ -158,6 +240,7 @@ mod tests {
             client: Some("claude-code".to_owned()),
             read_only: false,
             instance: Some("mcp-1".to_owned()),
+            mount: Some(Mount::NineP),
         }
     }
 
@@ -182,6 +265,51 @@ mod tests {
             presence_path("Claude").as_str(),
             ".allmend/local/agents/%43laude.json"
         );
+    }
+
+    #[test]
+    fn r_3_3_83_mount_is_written_by_name_and_optional() {
+        let json = serde_json::to_string(&presence("claude")).unwrap();
+        assert!(json.contains(r#""mount":"9p""#), "{json}");
+        // A file written before the field: no mount, still presence.
+        let old = r#"{"name":"claude","last_seen":"2026-11-29T10:00:00Z","client":null,"read_only":false,"instance":null}"#;
+        let p: Presence = serde_json::from_str(old).unwrap();
+        assert_eq!(p.mount, None);
+        assert_eq!(Mount::from_fs_type(0x6573_5546), Mount::Fuse);
+        assert_eq!(Mount::from_fs_type(0x0102_1997), Mount::NineP);
+        assert_eq!(Mount::from_fs_type(0xEF53), Mount::Local);
+        // Fails to compile when a kind is added, so `ALL` is updated with it.
+        let every = |m: Mount| match m {
+            Mount::Local | Mount::Fuse | Mount::NineP | Mount::Unknown => (),
+        };
+        for m in Mount::ALL {
+            every(m);
+            let text = serde_json::to_string(&m).unwrap();
+            assert_eq!(text, format!("\"{}\"", m.as_str()));
+        }
+    }
+
+    #[test]
+    fn r_3_3_83_a_mount_a_newer_version_wrote_reads_as_unknown() {
+        // Presence is written by whichever `allmend` runs, in a sandbox often another version
+        // than the app's: a kind this version doesn't know still leaves the agent present.
+        let newer = r#"{"name":"claude","last_seen":"2026-11-29T10:00:00Z","client":null,"read_only":false,"instance":null,"mount":"smb"}"#;
+        let p: Presence = serde_json::from_str(newer).unwrap();
+        assert_eq!(p.mount, Some(Mount::Unknown));
+    }
+
+    #[test]
+    fn r_3_3_83_a_local_vault_is_on_a_local_mount_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = crate::vault::NativeFs::new(dir.path());
+        let mount = mount_of_vault(&fs).unwrap();
+        if cfg!(target_os = "linux") {
+            // The test's temporary folder is on this machine's own disk (or tmpfs).
+            assert_eq!(mount, Mount::Local);
+        } else {
+            assert_eq!(mount, Mount::Unknown);
+        }
+        assert_eq!(mount_of_vault(&MemoryFs::new()), None);
     }
 
     #[test]

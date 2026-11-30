@@ -49,12 +49,21 @@ core.data.ranked["lan"] = [
 ];
 // `?agents`: Settings → Agents with the fake engine's two connections (R-3.6.78); with a value, the
 // Connect dialog clicked through to that step for Claude Code: `review` (the command it runs),
-// `sandbox` (Use in your sandbox, R-3.6.80) or `waiting` (the live check, R-3.6.79).
+// `sandbox` (Use in your sandbox, R-3.6.80), `waiting` (the live check, R-3.6.79), `probe` (the
+// sandbox check waiting for its command, R-3.3.93), `probe-done` (its four lines, one failed) or
+// `help` (Which sandboxes work?).
 const agents = params.get("agents");
 if (agents !== null) window.location.hash = "#/settings";
+const platform = createFakePlatform("desktop");
+if (agents === "probe-done") {
+  platform.agents?.checkStatuses.push({
+    state: "done",
+    result: { sameVault: "pass", writesReachApp: "fail", locksShared: "pass", ownedByYou: "pass", mount: "9p" },
+  });
+}
 createRoot(root).render(
   <StrictMode>
-    <App core={core} platform={createFakePlatform("desktop")} keyboard="other" languages={languages} />
+    <App core={core} platform={platform} keyboard="other" languages={languages} />
   </StrictMode>,
 );
 if (agents !== null && agents !== "") {
@@ -75,9 +84,11 @@ if (agents !== null && agents !== "") {
   };
   await click(text("agents.connect"), false);
   await click("Claude Code");
-  if (agents === "sandbox") {
+  if (agents === "sandbox" || agents === "probe" || agents === "probe-done" || agents === "help") {
     await click(text("connect.how.sandbox"));
     await click(text("connect.next"));
+    if (agents === "help") await click(text("connect.help.open"));
+    if (agents === "probe" || agents === "probe-done") await click(text("connect.checkConnection"));
   } else {
     await click(text("connect.how.connect"));
     await click(text("connect.review"));

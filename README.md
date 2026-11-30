@@ -64,7 +64,9 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   You name the agent and choose whether it can edit or only read; Undo and Disconnect remove only
   what Allmend added. **Use in your sandbox** gives the three steps for an agent in a container or VM
   you already use: the `allmend` program, mounting only the vault, and the agent's MCP line; what
-  the agent can see is up to how you run that sandbox. **Copy setup** covers any other MCP client. A live check shows when the agent's first call
+  the agent can see is up to how you run that sandbox; **Check connection** then runs `allmend check`
+  in the sandbox and shows whether it sees the same vault, whether its changes reach the app, whether
+  the write lock is shared and whether the files are yours. **Copy setup** covers any other MCP client. A live check shows when the agent's first call
   arrives. "Use `allmend` in my terminal" puts the CLI on your `PATH`, with Undo.
 - **The Agents page** (in the sidebar's Tasks tab): one card per agent with its mark on a colour,
   when it was last used on this computer, Working on, Waiting on you (with the count on the sidebar

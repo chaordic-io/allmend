@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCore } from "../core/CoreProvider";
 import { useT } from "../i18n/useT";
+import { applyChangeCheck, readChangeCheck } from "../platform/changeCheck";
 import { usePlatform } from "../platform/PlatformProvider";
 import { SECTIONS } from "../routing/routes";
 import { requestAttach } from "./attachments/attach";
@@ -77,6 +78,12 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   useEffect(() => {
     writeDeviceSetting(SIDEBAR_TAB_KEY, tab);
   }, [tab]);
+  // The desktop shell starts at the default interval; this device's choice applies from the start
+  // (R-3.6.87). A refusal is reported by the platform adapter.
+  const agentsApi = platform.agents;
+  useEffect(() => {
+    if (agentsApi !== undefined) applyChangeCheck(agentsApi, readChangeCheck(), false).catch(() => undefined);
+  }, [agentsApi]);
   const showTasks = useCallback(() => {
     setTab("tasks");
   }, []);

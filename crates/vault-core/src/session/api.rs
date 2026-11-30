@@ -1279,6 +1279,9 @@ pub struct AgentPresence {
     pub client: Option<String>,
     /// Whether its server offers only the read tools.
     pub read_only: bool,
+    /// How it reached the vault's folder (R-3.3.83): `local`, `fuse`, `9p` or `unknown`;
+    /// `None` when its presence doesn't say.
+    pub mount: Option<String>,
 }
 
 /// A decision a person is to answer (R-3.6.71) and the agent's tasks waiting on it.

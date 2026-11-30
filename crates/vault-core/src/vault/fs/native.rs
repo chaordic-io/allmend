@@ -38,6 +38,10 @@ pub struct NativeFs {
     atomic_exchange: bool,
     #[cfg(test)]
     seams: Seams,
+    /// Test only: where this writer keeps its lock file and lock folder instead of
+    /// `.allmend/local/`, so two writers on one folder model a mount the lock does not cross.
+    #[cfg(test)]
+    locks_at: Option<PathBuf>,
 }
 
 /// Test-only switches that model a mount the kernel lock does not cross (R-3.3.7), so the
@@ -94,6 +98,8 @@ impl NativeFs {
             )),
             #[cfg(test)]
             seams: Seams::default(),
+            #[cfg(test)]
+            locks_at: None,
         }
     }
 
@@ -107,7 +113,27 @@ impl NativeFs {
             atomic_exchange: false,
             #[cfg(test)]
             seams: Seams::default(),
+            #[cfg(test)]
+            locks_at: None,
         }
+    }
+
+    /// The same vault with its lock file and lock folder in `dir`, out of the other writers'
+    /// sight: a mount the lock does not cross (R-3.3.93's tests).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_private_locks(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.locks_at = Some(dir.into());
+        self
+    }
+
+    /// The folder of the lock file and the lock folder: `.allmend/local/`.
+    fn lock_home(&self) -> PathBuf {
+        #[cfg(test)]
+        if let Some(dir) = &self.locks_at {
+            return dir.clone();
+        }
+        self.root.join(LOCAL_DIR)
     }
 
     /// The same vault with the test switches `seams`.
@@ -696,17 +722,8 @@ impl Fs for NativeFs {
     }
 
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError> {
-        let dir = self.root.join(LOCAL_DIR);
-        let lock_path = dir.join(LOCK_FILE);
-        let file = fs::create_dir_all(&dir)
-            .and_then(|()| {
-                OpenOptions::new()
-                    .create(true)
-                    .truncate(false)
-                    .write(true)
-                    .open(&lock_path)
-            })
-            .map_err(|e| FsError::io("lock", LOCK_FILE, &e))?;
+        let dir = self.lock_home();
+        let file = self.open_lock_file()?;
         let seams = self.seams();
         if seams.kernel_lock {
             file.lock()
@@ -730,6 +747,148 @@ impl Fs for NativeFs {
     }
 }
 
+/// What a writer found when it tried the vault's write lock without waiting, while another
+/// writer said it held it ([`NativeFs::try_lock_once`]): `true` means it got that part of the
+/// lock, so that part does not reach it from the other writer (a check of a sandbox's mount,
+/// R-3.3.93).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LockTry {
+    /// The kernel lock on `write.lock` (`flock`, `LockFileEx`) was free.
+    pub kernel_free: bool,
+    /// The lock folder (`write.lock.d`) could be made.
+    pub folder_free: bool,
+}
+
+/// The fix for a vault whose files belong to another user (R-3.3.94), added to the error.
+pub const NOT_OWNER_HINT: &str = "the vault's files belong to another user: run the sandbox or \
+     container as your own user (Docker: `--user \"$(id -u):$(id -g)\"`; rootless Podman: \
+     `--userns=keep-id`)";
+
+impl NativeFs {
+    /// Opens (creating it) the lock file every writer holds, `.allmend/local/write.lock`. Refused
+    /// for want of permission where the vault's files belong to another user, the error says so
+    /// and how to fix it (R-3.3.94).
+    fn open_lock_file(&self) -> Result<File, FsError> {
+        let dir = self.lock_home();
+        let lock_path = dir.join(LOCK_FILE);
+        fs::create_dir_all(&dir)
+            .and_then(|()| {
+                OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&lock_path)
+            })
+            .map_err(|e| {
+                let mut error = FsError::io("lock", LOCK_FILE, &e);
+                if e.kind() == ErrorKind::PermissionDenied
+                    && owned_by_another(&[&lock_path, &dir, &self.root])
+                    && let FsError::Io { message, .. } = &mut error
+                {
+                    message.push_str("; ");
+                    message.push_str(NOT_OWNER_HINT);
+                }
+                error
+            })
+    }
+
+    /// Whether this process may open the vault's lock file for writing: `false` when it is
+    /// refused for want of permission (R-3.3.93's "files owned by you").
+    ///
+    /// # Errors
+    /// Any other failure to open it.
+    pub fn lock_file_writable(&self) -> Result<bool, FsError> {
+        match self.open_lock_file() {
+            Ok(_) => Ok(true),
+            Err(FsError::Io {
+                kind: ErrorKind::PermissionDenied,
+                ..
+            }) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Tries the vault's write lock once, without waiting, and lets it go at once (R-3.3.93):
+    /// the kernel lock on `write.lock` and the lock folder, each on its own. Used only by the
+    /// check of a sandbox's mount while the other side holds the lock; a writer never uses it.
+    ///
+    /// # Errors
+    /// The lock file or the folder can't be opened or made for another reason than being held.
+    pub fn try_lock_once(&self) -> Result<LockTry, FsError> {
+        let file = self.open_lock_file()?;
+        let kernel_free = match file.try_lock() {
+            Ok(()) => {
+                let _ = file.unlock(); // closing the file releases it as well
+                true
+            }
+            Err(fs::TryLockError::WouldBlock) => false,
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(FsError::io("lock", LOCK_FILE, &e));
+            }
+        };
+        let folder = self.lock_home().join(lease::LOCK_DIR);
+        let folder_free = match fs::create_dir(&folder) {
+            Ok(()) => {
+                // Empty and this writer's alone: a writer that found it there waits and then
+                // makes its own, as after any release.
+                let _ = fs::remove_dir(&folder);
+                true
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => false,
+            Err(e) => return Err(FsError::io("lock", lease::LOCK_DIR, &e)),
+        };
+        Ok(LockTry {
+            kernel_free,
+            folder_free,
+        })
+    }
+
+    /// Whether the platform's atomic exchange works in the folder `dir` (R-3.3.7, R-3.3.93):
+    /// two temporary files are made there, exchanged and removed. `false` where the platform
+    /// has none (Windows) or the file system refuses it (9P, some FUSE servers).
+    ///
+    /// # Errors
+    /// The temporary files can't be made.
+    pub fn exchange_works(dir: &Path) -> Result<bool, FsError> {
+        fs::create_dir_all(dir).map_err(|e| FsError::io("write", &dir.display(), &e))?;
+        let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let a = dir.join(format!("{TEMP_MARKER}x-{pid}-{n}-a"));
+        let b = dir.join(format!("{TEMP_MARKER}x-{pid}-{n}-b"));
+        let made = fs::write(&a, b"a").and_then(|()| fs::write(&b, b"b"));
+        let result = made.map(|()| {
+            platform::exchange(&a, &b).is_ok()
+                && fs::read(&a).is_ok_and(|bytes| bytes == b"b")
+                && fs::read(&b).is_ok_and(|bytes| bytes == b"a")
+        });
+        let _ = fs::remove_file(&a);
+        let _ = fs::remove_file(&b);
+        result.map_err(|e| FsError::io("write", &dir.display(), &e))
+    }
+}
+
+/// Whether the first of `paths` that exists belongs to another user than this process's
+/// (Unix); `false` where that can't be told.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn owned_by_another(paths: &[&Path]) -> bool {
+    owner_is_not(paths, rustix::process::geteuid().as_raw())
+}
+
+/// Whether the first of `paths` that exists belongs to another user than `me` (Unix).
+#[cfg(unix)]
+fn owner_is_not(paths: &[&Path], me: u32) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    paths
+        .iter()
+        .find_map(|p| fs::metadata(p).ok())
+        .is_some_and(|meta| meta.uid() != me)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn owned_by_another(_paths: &[&Path]) -> bool {
+    false
+}
+
 /// The trait's operations, before [`NativeFs::clash`] names their errors.
 impl NativeFs {
     /// [`FsError::Symlink`] if any segment of `path` is a symbolic link (or, on Windows, a
@@ -737,7 +896,7 @@ impl NativeFs {
     /// are never followed, as the listing skips them (R-3.3.1). The vault's root folder itself
     /// may be a link. Segments that do not exist yet end the check: a write creates real
     /// folders.
-    fn refuse_symlink(&self, path: &VaultPath) -> Result<(), FsError> {
+    pub(crate) fn refuse_symlink(&self, path: &VaultPath) -> Result<(), FsError> {
         let mut abs = self.root.clone();
         for segment in path.segments() {
             abs.push(segment);
@@ -1064,6 +1223,77 @@ mod tests {
 
     /// The exchange displaced content another program wrote after the check: it is put back
     /// and the swap reports a mismatch (R-3.3.7).
+    #[test]
+    fn r_3_3_93_a_held_lock_is_refused_once_and_a_free_one_let_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs_a = NativeFs::new(dir.path());
+        let free = LockTry {
+            kernel_free: true,
+            folder_free: true,
+        };
+        assert_eq!(fs_a.try_lock_once().unwrap(), free);
+        assert_eq!(fs_a.try_lock_once().unwrap(), free, "let go at once");
+        let fs_b = NativeFs::new(dir.path());
+        let mut inside = None;
+        fs_a.with_lock(&mut || {
+            inside = Some(fs_b.try_lock_once().unwrap());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            inside,
+            Some(LockTry {
+                kernel_free: false,
+                folder_free: false
+            })
+        );
+        assert!(fs_a.lock_file_writable().unwrap());
+        let works = NativeFs::exchange_works(&dir.path().join("x")).unwrap();
+        if cfg!(target_os = "linux") {
+            assert!(works, "a local Linux folder exchanges");
+        }
+        if cfg!(windows) {
+            assert!(!works, "Windows has no exchange");
+        }
+        assert_eq!(temp_files(&dir.path().join("x")), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn r_3_3_94_files_of_another_user_are_told_apart() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let mine = fs::metadata(dir.path()).unwrap().uid();
+        let missing = dir.path().join("missing");
+        assert!(!owner_is_not(&[&missing, dir.path()], mine));
+        assert!(owner_is_not(&[&missing, dir.path()], mine + 1));
+        assert!(!owner_is_not(&[&missing], mine + 1), "nothing to tell by");
+        assert!(NOT_OWNER_HINT.contains("--user \"$(id -u):$(id -g)\""));
+        assert!(NOT_OWNER_HINT.contains("--userns=keep-id"));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn r_3_3_94_a_lock_file_refused_by_another_users_folder_says_how_to_fix_it() {
+        // A vault whose `.allmend/local` lies in a folder of another user (here root's), so
+        // the lock file can't be made: the error names the cause and the fix (R-3.3.94).
+        if rustix::process::geteuid().is_root() {
+            return; // root may write there
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".allmend")).unwrap();
+        std::os::unix::fs::symlink("/", dir.path().join(LOCAL_DIR)).unwrap();
+        let err = NativeFs::new(dir.path())
+            .with_lock(&mut || Ok(()))
+            .unwrap_err();
+        let FsError::Io { kind, message, .. } = &err else {
+            panic!("{err:?}")
+        };
+        assert_eq!(*kind, ErrorKind::PermissionDenied);
+        assert!(message.ends_with(NOT_OWNER_HINT), "{message}");
+        assert!(!NativeFs::new(dir.path()).lock_file_writable().unwrap());
+    }
+
     #[test]
     fn r_3_3_7_exchange_puts_outside_content_back() {
         // R-3.3.7

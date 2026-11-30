@@ -10,7 +10,9 @@ this project.
 - Commits (product owner, 2026-11-29): the main session commits on main at verified points (a test
   build whose review loop, gate, both e2e suites, smoke and AppImage passed), as `Wille Faler
   <wfaler@chaordic.io>` (`git -c user.name=… -c user.email=… commit`), message without any attribution
-  line; never with a red gate; never pushes or branches. Sub-agents never commit.
+  line; never with a red gate; never branches; pushes only when the product owner says so (2026-11-30:
+  push `main` at the step-7 handover, before moving the session to another computer). Sub-agents never
+  commit.
 
 ## Lessons learned in this project
 

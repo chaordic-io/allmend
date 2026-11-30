@@ -286,7 +286,7 @@ impl Session {
     ///
     /// # Errors
     /// [`SessionError::RevMismatch`]; [`SessionError::Conflict`] when the note keeps changing or
-    /// its expected version is not in history; storage errors.
+    /// its expected version is neither in history nor the one this session holds; storage errors.
     pub fn write_note(
         &mut self,
         path: &VaultPath,
@@ -307,13 +307,7 @@ impl Session {
                 } else {
                     match (expected, &current) {
                         (Some(e), Some(cur)) => {
-                            let base = self
-                                .vault
-                                .history()
-                                .blob(e)
-                                .map_err(VaultError::Fs)?
-                                .ok_or(SessionError::Conflict)?;
-                            let base = String::from_utf8_lossy(&base).into_owned();
+                            let base = self.base_of(path, e)?;
                             // The edit keeps the line endings of the version it was made from,
                             // so the merge sees only the lines it changed (R-3.1.4).
                             let m = merge3(
@@ -368,6 +362,25 @@ impl Session {
             }
         }
         Err(SessionError::Conflict)
+    }
+
+    /// The text a note had at `rev`, for merging an edit made from it (R-3.6.20): history's
+    /// copy, else the version this session holds if it is that one (a note no Allmend process
+    /// has written yet, changed by another editor while nothing noticed: the product owner,
+    /// 2026-11-30, another editor "should not break anything").
+    ///
+    /// # Errors
+    /// [`SessionError::Conflict`] for a version neither has; storage errors.
+    fn base_of(&self, path: &VaultPath, rev: &ContentHash) -> Result<String, SessionError> {
+        if let Some(blob) = self.vault.history().blob(rev).map_err(VaultError::Fs)? {
+            return Ok(String::from_utf8_lossy(&blob).into_owned());
+        }
+        self.notes
+            .get(path)
+            .map(ParsedNote::source)
+            .filter(|held| ContentHash::of(held.as_bytes()) == *rev)
+            .map(str::to_owned)
+            .ok_or(SessionError::Conflict)
     }
 
     /// Applies the edits `edits_for` computes from the note's current text, under the write

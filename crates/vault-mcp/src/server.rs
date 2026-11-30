@@ -318,6 +318,7 @@ impl Resolver for StdioResolver {
             client: client.map(sanitised_name),
             read_only: self.read_only,
             instance: self.service.instance().map(str::to_owned),
+            mount: presence::mount_of_vault(fs.as_ref()),
         };
         // Tried at most once a minute, written or not: a folder that can't be written costs no
         // write attempt on every request (R-3.3.83).

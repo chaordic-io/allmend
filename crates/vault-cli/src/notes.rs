@@ -45,6 +45,7 @@ pub(crate) fn note_presence(s: &Session, name: &str, instance: Option<&str>) {
         client: None,
         read_only: false,
         instance: instance.map(str::to_owned),
+        mount: presence::mount_of_vault(s.vault().fs().as_ref()),
     };
     if let Err(error) = presence::record(s.vault().fs().as_ref(), &record) {
         tracing::warn!("could not note the agent's presence: {error}");

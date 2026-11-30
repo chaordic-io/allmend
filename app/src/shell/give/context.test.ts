@@ -171,10 +171,10 @@ describe("R-3.6.85: Claude Code's terminal line", () => {
 
   it("is shown for an agent connected as Claude Code, seen through claude-code, or named claude with nothing else known", () => {
     expect(isClaudeCode({ name: "helper", presence: null }, [{ target: "claude-code", agent: "Helper" }])).toBe(true);
-    expect(isClaudeCode({ name: "helper", presence: { last_seen: "", client: "claude-code", read_only: false } }, [])).toBe(true);
+    expect(isClaudeCode({ name: "helper", presence: { last_seen: "", client: "claude-code", read_only: false, mount: null } }, [])).toBe(true);
     expect(isClaudeCode({ name: "claude", presence: null }, [])).toBe(true);
     // Another client, or another app's connection under the same name, says otherwise.
-    expect(isClaudeCode({ name: "claude", presence: { last_seen: "", client: "claude-ai", read_only: false } }, [])).toBe(false);
+    expect(isClaudeCode({ name: "claude", presence: { last_seen: "", client: "claude-ai", read_only: false, mount: null } }, [])).toBe(false);
     expect(isClaudeCode({ name: "claude", presence: null }, [{ target: "claude-desktop", agent: "claude" }])).toBe(false);
     expect(isClaudeCode({ name: "codex", presence: null }, [])).toBe(false);
   });

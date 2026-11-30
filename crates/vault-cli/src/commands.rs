@@ -201,6 +201,7 @@ fn help(topic: &[String], out: &mut dyn Write) -> Result<u8, Failure> {
 ///
 /// # Errors
 /// A [`Failure`] with its message and exit code.
+#[allow(clippy::too_many_lines)] // one arm per command, each a call: split, the map is harder to read
 pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
     let json = args.json;
     let given = args.vault.as_deref();
@@ -288,6 +289,7 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             actor,
         } => mcp(given, read_only, instance, actor.as_deref()),
         Command::Help { topic } => help(&topic, out),
+        Command::Check { code } => crate::check::check(given, &code, json, out),
         Command::Project { command } => project(given, command, json, out),
         Command::Note { command } => crate::notes::note(given, command, json, out),
         Command::File { command } => crate::notes::file(given, command, json, out),

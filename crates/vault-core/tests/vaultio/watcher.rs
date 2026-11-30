@@ -41,7 +41,7 @@ fn changed(events: &[WatchEvent]) -> Vec<(String, ChangeOp, Actor)> {
                 assert_eq!(*new_hash, change.after);
                 Some((path.to_string(), change.op, change.actor.clone()))
             }
-            WatchEvent::FileChanged { change: None, .. } => None,
+            WatchEvent::FileChanged { change: None, .. } | WatchEvent::Probe { .. } => None,
             WatchEvent::Error(e) => panic!("watch error: {e}"),
         })
         .collect()
@@ -51,8 +51,9 @@ fn changed(events: &[WatchEvent]) -> Vec<(String, ChangeOp, Actor)> {
 fn reported(events: &[WatchEvent]) -> Vec<(String, Option<vault_core::vault::ContentHash>)> {
     let mut out: Vec<_> = events
         .iter()
-        .map(|e| match e {
-            WatchEvent::FileChanged { path, new_hash, .. } => (path.to_string(), *new_hash),
+        .filter_map(|e| match e {
+            WatchEvent::FileChanged { path, new_hash, .. } => Some((path.to_string(), *new_hash)),
+            WatchEvent::Probe { .. } => None,
             WatchEvent::Error(e) => panic!("watch error: {e}"),
         })
         .collect();
@@ -267,4 +268,29 @@ fn r_3_3_13_the_watchers_own_reads_are_not_changes() {
         [("proj/a.md".to_owned(), ChangeOp::Create, Actor::External)]
     );
     assert_eq!(reported(&settle(&watcher, QUIET, LIMIT)), Vec::new());
+}
+
+#[test]
+fn r_3_3_93_a_sandbox_check_s_event_is_a_probe_and_no_change() {
+    // R-3.3.93: `allmend check` creates and removes `.allmend-tmp-probe-<code>` in the root;
+    // the watcher names the code, records nothing and reports no file.
+    let (dir, vault) = native_vault();
+    let watcher = start(&vault, dir.path(), Actor::External);
+    let code = "K7Q2XM";
+    let name = format!("{}{code}", vault_core::vault::probe::EVENT_PREFIX);
+    fs::write(dir.path().join(&name), code).unwrap();
+    fs::remove_file(dir.path().join(&name)).unwrap();
+    let events = settle(&watcher, QUIET, LIMIT);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, WatchEvent::Probe { code: c } if c == code)),
+        "{events:?}"
+    );
+    assert!(reported(&events).is_empty(), "{events:?}");
+    let history = vault.history().records().unwrap();
+    assert!(
+        history.iter().all(|r| !r.path.as_str().contains("probe")),
+        "{history:?}"
+    );
 }

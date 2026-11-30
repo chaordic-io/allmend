@@ -7,7 +7,8 @@ import { toCoreError, type CoreError } from "../../core/errors";
 import type { VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
-import type { AgentPlan, AgentsApi, AgentsOverview, AgentTarget, CopyReason, Hint, PlanRequest, SandboxSetup } from "../../platform/agents";
+import type { AgentPlan, AgentsApi, AgentsOverview, AgentTarget, CheckLine, CopyReason, Hint, PlanRequest, SandboxCheckResult, SandboxCheckStatus, SandboxSetup } from "../../platform/agents";
+import { rememberCheck } from "../agents/sandboxChecks";
 import { CLI_NAME, PRODUCT_NAME } from "../../product";
 import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
@@ -34,6 +35,8 @@ type Step =
   | { readonly kind: "review"; readonly plan: AgentPlan; readonly changed: boolean; readonly failed: string | null }
   | { readonly kind: "copy"; readonly plan: AgentPlan }
   | { readonly kind: "sandbox"; readonly setup: SandboxSetup }
+  | { readonly kind: "probe"; readonly setup: SandboxSetup }
+  | { readonly kind: "help"; readonly from: Step }
   | { readonly kind: "check" };
 
 const HINTS: Readonly<Record<Hint, MessageKey>> = {
@@ -190,6 +193,203 @@ function LiveCheck({
           {seen ? t("connect.done") : t("connect.close")}
         </button>
       </div>
+    </>
+  );
+}
+
+/** How often the sandbox check asks where it stands (R-3.3.93). */
+export const CHECK_POLL_MS = 1_000;
+
+/** The four lines of a sandbox check, each with its name and its fix (R-3.3.93). */
+const CHECK_ROWS: readonly { readonly key: keyof Omit<SandboxCheckResult, "mount">; readonly label: MessageKey; readonly fix: MessageKey }[] = [
+  { key: "sameVault", label: "connect.probe.sameVault", fix: "connect.probe.sameVault.fix" },
+  { key: "writesReachApp", label: "connect.probe.writes", fix: "connect.probe.writes.fix" },
+  { key: "locksShared", label: "connect.probe.locks", fix: "connect.probe.locks.fix" },
+  { key: "ownedByYou", label: "connect.probe.owner", fix: "connect.probe.owner.fix" },
+];
+
+const LINE_MARKS: Readonly<Record<CheckLine, string>> = { pass: "✓", fail: "✗", not_checked: "–" };
+const LINE_STATES: Readonly<Record<CheckLine, MessageKey>> = {
+  pass: "connect.probe.pass",
+  fail: "connect.probe.fail",
+  not_checked: "connect.probe.notChecked",
+};
+
+/**
+ * "Check connection" for a sandbox (R-3.3.93): a code, the command to run in the sandbox, then the
+ * four lines, each ✗ with its fix. Offered, not required (Q-7.2): "Next" goes on to the live check
+ * whatever it found. The check ends (its files go) when the step is left.
+ */
+function SandboxCheck({
+  agents,
+  vault,
+  agent,
+  setup,
+  onNext,
+  back,
+  headingRef,
+  headingId,
+}: {
+  readonly agents: AgentsApi;
+  readonly vault: VaultId;
+  readonly agent: string;
+  readonly setup: SandboxSetup;
+  readonly onNext: () => void;
+  readonly back: ReactNode;
+  readonly headingRef: React.RefObject<HTMLHeadingElement | null>;
+  readonly headingId: string;
+}) {
+  const t = useT();
+  const [round, setRound] = useState(0);
+  const [code, setCode] = useState<string | null>(null);
+  const [status, setStatus] = useState<SandboxCheckStatus>({ state: "waiting" });
+  const [error, setError] = useState<CoreError | null>(null);
+  // The help is shown in place of the check, which stays mounted: its code stays valid and a
+  // result stays on screen for Back (R-3.6.88).
+  const [helping, setHelping] = useState(false);
+  // A view replaced in place (the help, a new round) gives the heading focus, as a new step does.
+  const [moved, setMoved] = useState(0);
+  useEffect(() => {
+    if (moved > 0) headingRef.current?.focus();
+  }, [moved, headingRef]);
+  const show = (help: boolean) => {
+    setHelping(help);
+    setMoved((n) => n + 1);
+  };
+  useEffect(() => {
+    let active = true;
+    let started: string | null = null;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    agents.checkStart(vault).then(
+      (given) => {
+        if (!active) {
+          void agents.checkCancel(vault, given).catch(() => undefined);
+          return;
+        }
+        started = given;
+        setCode(given);
+        poll = setInterval(() => {
+          agents.checkStatus(vault, given).then(
+            (now) => {
+              if (!active) return;
+              setStatus(now);
+              if (now.state === "done") rememberCheck(vault, agent, now.result, new Date());
+              if (now.state === "done" || now.state === "expired" || now.state === "gone") clearInterval(poll);
+            },
+            // Asked again a second later; a shell failure is reported by the platform adapter.
+            () => undefined,
+          );
+        }, CHECK_POLL_MS);
+      },
+      (raw: unknown) => {
+        if (active) setError(toCoreError(raw));
+      },
+    );
+    return () => {
+      active = false;
+      clearInterval(poll);
+      if (started !== null) void agents.checkCancel(vault, started).catch(() => undefined);
+    };
+  }, [agents, vault, agent, round]);
+  const command = code === null ? "" : `${CLI_NAME} check --vault ${setup.mount} --code ${code}`;
+  const result = status.state === "done" ? status.result : null;
+  if (helping) {
+    const backToCheck = (
+      <button type="button" className="button" onClick={() => {
+        show(false);
+      }}>
+        {t("connect.back")}
+      </button>
+    );
+    return <SandboxHelp back={backToCheck} headingRef={headingRef} headingId={headingId} />;
+  }
+  return (
+    <>
+      <h3 ref={headingRef} id={headingId} className="connect__step" tabIndex={-1}>
+        {t("connect.step.probe")}
+      </h3>
+      {code !== null && (
+        <>
+          <Copyable label={t("connect.probe.run")} text={command} />
+          <p role="status" className="connect__status">
+            {status.state === "waiting"
+              ? t("connect.probe.waiting")
+              : status.state === "running"
+                ? t("connect.probe.running")
+                : status.state === "done"
+                  ? t("connect.probe.done")
+                  : t("connect.probe.expired")}
+          </p>
+        </>
+      )}
+      {result !== null && (
+        <ul className="connect__results" aria-label={t("connect.probe.results")}>
+          {CHECK_ROWS.map((row) => {
+            const line = result[row.key];
+            return (
+              <li key={row.key} className={`connect__result connect__result--${line}`}>
+                <span aria-hidden="true" className="connect__mark">
+                  {LINE_MARKS[line]}
+                </span>
+                {SPACE}
+                <span className="connect__result-name">{t(row.label)}</span>
+                <span className="visually-hidden">{SPACE}{t(LINE_STATES[line])}</span>
+                {line === "fail" && <p className="connect__fix">{t(row.fix, { product: PRODUCT_NAME })}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error !== null && <CoreErrorMessage error={error} />}
+      <div className="dialog__actions">
+        {back}
+        <button type="button" className="button" onClick={() => {
+          show(true);
+        }}>
+          {t("connect.help.open")}
+        </button>
+        {(error !== null || status.state === "done" || status.state === "expired" || status.state === "gone") && (
+          <button type="button" className="button" onClick={() => {
+            setCode(null);
+            setStatus({ state: "waiting" });
+            setError(null);
+            setRound((n) => n + 1);
+            // The button goes with the round it ends: focus moves to the step's heading.
+            setMoved((n) => n + 1);
+          }}>
+            {t("connect.probe.again")}
+          </button>
+        )}
+        <button type="button" className="button button--primary" onClick={onNext}>
+          {t("connect.probe.next")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Which sandboxes work and how to set them up (R-3.3.93; docs/spikes/2026-11-30-sandbox-mounts.md). */
+const HELP_SECTIONS: readonly { readonly title: MessageKey; readonly body: MessageKey }[] = [
+  { title: "connect.help.linux.title", body: "connect.help.linux.body" },
+  { title: "connect.help.desktop.title", body: "connect.help.desktop.body" },
+  { title: "connect.help.check.title", body: "connect.help.check.body" },
+  { title: "connect.help.remote.title", body: "connect.help.remote.body" },
+];
+
+function SandboxHelp({ back, headingRef, headingId }: { readonly back: ReactNode; readonly headingRef: React.RefObject<HTMLHeadingElement | null>; readonly headingId: string }) {
+  const t = useT();
+  return (
+    <>
+      <h3 ref={headingRef} id={headingId} className="connect__step" tabIndex={-1}>
+        {t("connect.help.title")}
+      </h3>
+      {HELP_SECTIONS.map((section) => (
+        <section key={section.title} className="connect__help" aria-label={t(section.title)}>
+          <h4 className="connect__substep">{t(section.title)}</h4>
+          <p className="connect__help-body">{t(section.body, { product: PRODUCT_NAME, command: CLI_NAME })}</p>
+        </section>
+      ))}
+      <div className="dialog__actions">{back}</div>
     </>
   );
 }
@@ -575,10 +775,37 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
         </ol>
         <div className="dialog__actions">
           {backToDetails}
-          {checkButton}
+          <button type="button" className="button" onClick={() => {
+            setStep({ kind: "help", from: step });
+          }}>
+            {t("connect.help.open")}
+          </button>
+          <button type="button" className="button button--primary" onClick={() => {
+            setStep({ kind: "probe", setup });
+          }}>
+            {t("connect.checkConnection")}
+          </button>
         </div>
       </>
     );
+  } else if (step.kind === "probe") {
+    body =
+      vault === null ? null : (
+        <SandboxCheck
+          agents={agents}
+          vault={vault}
+          agent={name}
+          setup={step.setup}
+          onNext={() => {
+            setStep({ kind: "check" });
+          }}
+          back={back({ kind: "sandbox", setup: step.setup })}
+          headingRef={heading}
+          headingId={stepId}
+        />
+      );
+  } else if (step.kind === "help") {
+    body = <SandboxHelp back={back(step.from)} headingRef={heading} headingId={stepId} />;
   } else if (vault !== null) {
     const waiting = targetName ?? `${AGENT_PREFIX}${name}`;
     // In a sandbox the vault is at its mount, not at the folder on this computer.

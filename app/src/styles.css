@@ -1549,6 +1549,54 @@ svg {
   margin: 0 0 12px;
 }
 
+/* The sandbox check's four lines (R-3.3.93): the mark and the words carry the result, colour only adds to them. */
+.connect__results {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.connect__result {
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.connect__result:first-child {
+  border-top: none;
+}
+
+.connect__mark {
+  display: inline-block;
+  width: 1.25em;
+  font-weight: 700;
+}
+
+.connect__result--pass .connect__mark {
+  color: var(--ok);
+}
+
+.connect__result--fail .connect__mark {
+  color: var(--danger);
+}
+
+.connect__result--not_checked .connect__mark {
+  color: var(--muted);
+}
+
+.connect__fix {
+  margin: 4px 0 0 1.25em;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.connect__help {
+  margin: 0 0 12px;
+}
+
+.connect__help-body {
+  margin: 0;
+}
+
 .button--small {
   min-height: 28px;
   padding: 2px 10px;
@@ -4316,6 +4364,13 @@ svg {
   margin: 0;
   color: var(--muted);
   font-size: 0.875rem;
+}
+
+/* A sandbox's quiet note (R-3.6.82): a note, not a warning. */
+.agent-card__note {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 
 .agent-card__settings {

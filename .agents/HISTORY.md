@@ -128,3 +128,11 @@ end-to-end and smoke numbers). Example:
   (R-3.3.92); README: the sync server is not in the first release; the pitch "a shared workspace that
   works the way you already do"; the notes round queued. Gate green; e2e web 141 + desktop 71; smoke;
   AppImage 09:41.
+
+- 2026-11-30 12:15: agents step 7, bring your own sandbox, committed after 2 review rounds. The spike
+  (docs/spikes/2026-11-30-sandbox-mounts.md) led to the lease lock in step 5. Built: "Use in your
+  sandbox" and Check connection (`allmend check`, a handshake through `.allmend/local/probe/`); the app
+  also checks for changes on a timer (history-log tail + mtime/size scan; Settings → Agents, Off/1/2/5/
+  10/30 s, default 2 s; owner); presence `mount` and a card note; a clearer ownership error. Found and
+  fixed: an editor save after an outside edit of a note history never saw was refused on every retry
+  (R-3.6.20). Gate green; e2e web 141 + desktop 72; smoke; AppImage 11:30.

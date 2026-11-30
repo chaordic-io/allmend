@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::changes::{ChangeCheck, Poller};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, State};
 use vault_core::format::ParsedNote;
@@ -81,6 +82,8 @@ pub struct OpenVault {
     session: Mutex<Session>,
     stop: Arc<AtomicBool>,
     watcher: Mutex<Option<JoinHandle<()>>>,
+    /// The codes of the sandbox checks whose event the watcher saw (R-3.3.93).
+    probes: Mutex<HashSet<String>>,
 }
 
 impl std::fmt::Debug for OpenVault {
@@ -101,6 +104,29 @@ impl OpenVault {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The vault in `root`, opened as the app opens one, without a watcher: for tests of what
+    /// takes changes in.
+    ///
+    /// # Panics
+    /// When the folder can't be opened.
+    #[cfg(test)]
+    pub(crate) fn for_tests(root: &Path) -> Self {
+        let session = open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
+        Self {
+            id: "v".into(),
+            root: root.to_path_buf(),
+            session: Mutex::new(session),
+            stop: Arc::new(AtomicBool::new(false)),
+            watcher: Mutex::new(None),
+            probes: Mutex::new(HashSet::new()),
+        }
+    }
+
+    /// Whether the watcher saw the event of the sandbox check `code` (R-3.3.93).
+    pub fn probe_seen(&self, code: &str) -> bool {
+        lock(&self.probes).contains(code)
     }
 
     fn summary(&self) -> VaultSummary {
@@ -156,6 +182,8 @@ pub struct Vaults {
     /// listing the vaults waits for them ([`Vaults::start_begins`]).
     starting: Mutex<bool>,
     started: std::sync::Condvar,
+    /// "Check for changes by other programs" (R-3.6.87): every open vault's interval.
+    change_check: Arc<ChangeCheck>,
 }
 
 /// Marks the startup opens done when dropped, also when they panicked
@@ -237,6 +265,12 @@ fn nested_vault(folder: &Path, max_depth: usize, max_entries: usize) -> Option<P
 }
 
 impl Vaults {
+    /// "Check for changes by other programs" (R-3.6.87), shared by every open vault.
+    #[must_use]
+    pub fn change_check(&self) -> &ChangeCheck {
+        &self.change_check
+    }
+
     /// Marks the startup opens begun. They index whole vaults and so run off the main thread,
     /// so the window paints and answers meanwhile; until they end ([`Vaults::start_ends`]),
     /// [`Vaults::listed`] waits, so the UI still gets the vaults only once they are open
@@ -419,10 +453,12 @@ impl Vaults {
             session: Mutex::new(session),
             stop: Arc::clone(&stop),
             watcher: Mutex::new(None),
+            probes: Mutex::new(HashSet::new()),
         });
         let thread = std::thread::spawn({
             let open = Arc::clone(&open);
-            move || watch(&open, &watcher, &stop, app.as_ref())
+            let check = Arc::clone(&self.change_check);
+            move || watch(&open, Some(&watcher), &check, &stop, app.as_ref())
         });
         *open.watcher.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
         // Remembered before it is listed: a close can't run before this and leave it remembered.
@@ -730,22 +766,36 @@ impl ZoneWatch {
     }
 }
 
-/// The watcher thread: outside changes go into the session, then to the UI as one event.
-fn watch<R: Runtime>(
+/// The watcher thread: outside changes go into the session, then to the UI as one event. Every
+/// interval of "Check for changes by other programs" (R-3.6.87) it also takes in what the
+/// history log and a scan of the files name ([`Poller`]); with no watcher (tests), only those.
+pub(crate) fn watch<R: Runtime>(
     open: &OpenVault,
-    watcher: &Watcher,
+    watcher: Option<&Watcher>,
+    check: &ChangeCheck,
     stop: &AtomicBool,
     app: Option<&AppHandle<R>>,
 ) {
+    let tick = Duration::from_millis(200);
+    let mut poller = Poller::new();
     while !stop.load(Ordering::SeqCst) {
-        let first = match watcher.events().recv_timeout(Duration::from_millis(200)) {
-            Ok(event) => event,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return,
-        };
-        let events: Vec<WatchEvent> = std::iter::once(first)
-            .chain(watcher.events().try_iter())
-            .collect();
+        let mut events: Vec<WatchEvent> = Vec::new();
+        if let Some(watcher) = watcher {
+            match watcher.events().recv_timeout(tick) {
+                Ok(first) => {
+                    events.push(first);
+                    events.extend(watcher.events().try_iter());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            std::thread::sleep(tick);
+        }
+        events.extend(poller.tick(open, check.every(), std::time::Instant::now()));
+        if events.is_empty() {
+            continue;
+        }
         let Some(paths) = take_in(open, events) else {
             continue;
         };
@@ -792,6 +842,10 @@ pub fn take_in(open: &OpenVault, events: Vec<WatchEvent>) -> Option<Vec<VaultPat
             WatchEvent::Error(error) => {
                 tracing::error!(vault = %open.id, "checking outside changes failed: {error}");
                 failed = true;
+            }
+            // A sandbox check's event (R-3.3.93): noted for the check, no change.
+            WatchEvent::Probe { code } => {
+                lock(&open.probes).insert(code);
             }
         }
     }
@@ -1306,10 +1360,21 @@ pub fn core_acknowledge(vault: String, changes: Vec<String>) -> Result<(), ApiEr
     Err(ApiError::unavailable("review mode is not in the core yet"))
 }
 
+/// Sets "Check for changes by other programs" (R-3.6.87): seconds, 0 for off; applies at
+/// once to every open vault.
+///
+/// # Errors
+/// `invalid` for an interval the setting doesn't offer.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn agents_set_change_check(vaults: State<'_, Vaults>, seconds: u64) -> Result<(), ApiError> {
+    vaults.change_check().set(seconds)
+}
+
 /// Conflict callouts, once the core lists them; none until then.
 #[tauri::command(async)]
 #[must_use]
-#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+#[allow(clippy::needless_pass_by_value)] // Tauri passes managed state by value.
 pub fn core_list_conflicts(scope: Scope) -> Vec<serde_json::Value> {
     let _ = scope;
     Vec::new()
@@ -1329,8 +1394,6 @@ mod tests {
         without_verbatim_prefix,
     };
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, Mutex};
     use vault_core::history::Actor;
     use vault_core::paths::VaultPath;
     use vault_core::vault::{NewContent, WatchEvent};
@@ -1503,14 +1566,7 @@ mod tests {
             "# Agents\n- [ ] Launch @assign(agent:scout) @id(t-launch)\n- [ ] Mine @id(t-mine)\n",
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        let session = open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
-        let open = OpenVault {
-            id: "v".into(),
-            root: root.to_path_buf(),
-            session: Mutex::new(session),
-            stop: Arc::new(AtomicBool::new(false)),
-            watcher: Mutex::new(None),
-        };
+        let open = OpenVault::for_tests(root);
         let path = VaultPath::new("Agents.md").unwrap_or_else(|e| panic!("{e}"));
         // Another process: its own session on the folder, claiming as an agent.
         let mut other = open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));

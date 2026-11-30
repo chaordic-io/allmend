@@ -530,15 +530,14 @@ folder and are seen by whichever watcher records them first: the app's (`externa
   of the step 7 spike.
 
 **3.4.4 Locks across the boundary.** On a Linux host, `flock` on `.allmend/local/write.lock` is
-shared by host and container (one kernel), so the app and a sandboxed MCP never interleave writes
-or claims. On Docker Desktop (macOS, Windows) this is **(verify)** in the step 7 spike.
-
-If locks don't cross, the history log and claims could interleave. Two fixes are possible:
-(i) the app pauses its own writes to that vault while a sandboxed writer is live (from presence)
-and says so, or (ii) a lock that works over the mount, such as an `O_EXCL` lock file with a lease.
-Choosing between them is a technical decision for step 7, recorded then. Until then the sandbox
-README for macOS and Windows says "close the vault in the app while the sandboxed agent writes"
-(assumed, to be reported).
+shared by host and container (one kernel). On Docker Desktop (macOS, Windows, Linux) and in VMs it
+most likely is not: the step 7 spike (docs/spikes/2026-11-30-sandbox-mounts.md) found FUSE keeps
+locks inside the VM and QEMU's 9P server ignores them, and lost one add in 80 in a simulation.
+Fix (ii) was built: every writer also takes a lock folder with a lease, which holds across such
+mounts (decision 2026-11-30-writers-also-take-a-lock-directory-with-a-lease-so-the-write,
+R-3.3.7); fix (i), pausing the app's writes, was turned down there. The sandbox's "Check
+connection" verifies it on the person's own setup (R-3.3.93), and the app also checks for changes
+on a timer where a mount reports none (R-3.6.87).
 
 **3.4.5 Which agents can run sandboxed.** The four terminal agents (Claude Code, Copilot CLI,
 Codex CLI, Gemini CLI) can, in the user's own sandbox (§Q-a, §2), and so can Hermes Agent. GUI
@@ -754,7 +753,7 @@ what it builds.
 | 4 | The Agents page, part 1: identity (`config.toml` `label`/`color`, the generated colour), the list, cards with Working on / Waiting on you / Stale / Assigned, claim mode, the sidebar badge; `HistoryFilter.actor` and the Changes filter by agent; "edited by" on notes | 3.5 h |
 | 5 | "Give this to an agent", the ready prompt, the MCP prompt `work-on-task`, starter tasks offer; guide version 12 | 2.5 h |
 | 6 | Core: the activity of a change (events, cache, properties, benchmarks); the Changes feed's task-aware wording | 4 h |
-| 7 | Sandboxes: the spike (locks and inotify across Docker Desktop mounts; the proxy and `HTTPS_PROXY` per agent CLI), then the generator (Dockerfile, compose, `.mcp.json`, devcontainer, README) for Claude Code and Copilot CLI, "Run sandboxed" in the dialog, the watcher's grace period for an in-vault watcher; validity tests and the no-HOME/no-network test | 5 h |
+| 7 | Sandboxes (changed: bring your own sandbox, decision 2026-11-29-sandboxed-agents-mean-bring-your-own-…): the spike (docs/spikes/2026-11-30-sandbox-mounts.md: locks and change events across Docker Desktop and VM mounts), the lock that holds across them (decision 2026-11-30-writers-also-take-a-lock-directory-…), then "Check connection" and `allmend check`, the timer check for changes, `mount` in presence, the uid error and the sandbox help in the dialog | 5 h |
 | 8 | The Agents page, part 2: today/week sentence, timeline, 7-day bars, live updates; the Recommended setup help page | 3.5 h |
 | 9 | e2e journeys (desktop on three OSes, web), screenshots at three widths, the review loop over the changed units, the full gate, smoke | 3 h |
 
@@ -863,6 +862,16 @@ follow in the first update. The recommendation is to keep all of it: the visuals
   Cursor, OpenClaw, Hermes Agent, Goose; Copy setup: Codex CLI on Windows (its path unconfirmed),
   and any row whose program or file isn't found to be editable (decision
   2026-11-29-connect-edits-a-config-file-where-the-command-can-t-undo-and).
+
+- **Step 7** (2026-11-30): the spike, kept in docs/spikes/2026-11-30-sandbox-mounts.md; the lock
+  folder with a lease (R-3.3.7; decision 2026-11-30-writers-also-take-a-lock-directory-…);
+  "Check connection" for a sandbox, `allmend check --code` (R-3.3.93, R-3.6.88; decision
+  2026-11-30-check-connection-for-a-sandbox-is-a-handshake-through-two-fi); "Check for changes by
+  other programs", the history-log tail and a metadata scan, Off to 30 s, default 2 s (R-3.6.87;
+  decision 2026-11-30-the-app-also-checks-for-changes-on-a-timer); `mount` in presence and the
+  card's note (R-3.3.83, R-3.6.82); the uid error (R-3.3.94); a save from a version history never
+  had merges instead of failing (R-3.6.20). Q-7.1 warn, Q-7.2 offered not required, Q-7.3 name
+  synchronized shares as unsupported: taken as recommended, assumed. No MCP tool for the check.
 
 - **Step 4** (2026-11-30): identity in `config.toml` (`label`, `color`, the colour generated from
   the name; a minimal edit through `toml_edit` in vault-core, re-read on refresh; R-3.3.88; decision

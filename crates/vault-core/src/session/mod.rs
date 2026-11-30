@@ -310,8 +310,9 @@ impl Session {
     /// storage may have changed in ways nobody reported. Every file is read, whatever its stamp.
     ///
     /// # Errors
-    /// `io` when the storage could not be listed or a note could not be read; every note that
-    /// could be read is still re-read, and a note that could not be keeps its last version.
+    /// `io` when the storage could not be listed, a note could not be read, or the version held
+    /// of a replaced note could not be kept in history (R-3.6.20); every note that could be read
+    /// is still re-read, and a note that could not be keeps its last version.
     pub fn reload(&mut self) -> Result<(), ApiError> {
         self.refresh_config();
         Ok(self.reload_all(Stamps::Ignore)?)
@@ -354,7 +355,8 @@ impl Session {
     /// # Errors
     /// `io` when a note could not be read: that note keeps its last parsed version (a storage
     /// hiccup is not a deletion, R-3.10.1), every other path is still re-read, and the first
-    /// error is returned for the caller to report.
+    /// error is returned for the caller to report. A failed store of the version held of a
+    /// replaced note (R-3.6.20) is reported the same way.
     pub fn file_changed(&mut self, paths: &[VaultPath]) -> Result<(), ApiError> {
         self.changed_files(paths).1
     }
@@ -429,12 +431,15 @@ impl Session {
                     }
                     let parsed = ParsedNote::parse(path.clone(), v.content.clone());
                     index.upsert(path.clone(), v.content);
-                    notes.insert(path.clone(), parsed);
+                    if let Some(held) = notes.insert(path.clone(), parsed) {
+                        Self::keep_held(vault, &held, &mut first_error);
+                    }
                     changed.push(path.clone());
                 }
                 Ok(None) | Err(VaultError::NotUtf8(_)) => {
                     index.remove(path);
-                    if notes.remove(path).is_some() {
+                    if let Some(held) = notes.remove(path) {
+                        Self::keep_held(vault, &held, &mut first_error);
                         changed.push(path.clone());
                     }
                     own_stamps.remove(path);
@@ -446,6 +451,18 @@ impl Session {
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    /// Keeps the version of a note this session held, now replaced or gone, in history, so an
+    /// edit made from it still merges (R-3.6.20, the product owner 2026-11-30: another editor
+    /// "should not break anything"). A note some Allmend process recorded is there already. A
+    /// failed store is the first error unless one came before: without the blob, a save from
+    /// that version is refused as a conflict ([`SessionError::Conflict`]), so the failure must
+    /// reach the caller, which logs it (E9).
+    fn keep_held(vault: &Vault, held: &ParsedNote, first_error: &mut Option<VaultError>) {
+        if let Err(e) = vault.history().store_blob(held.source().as_bytes()) {
+            first_error.get_or_insert(VaultError::Fs(e));
+        }
     }
 
     /// Re-reads `path` after this session wrote it. The write itself succeeded, so a failed

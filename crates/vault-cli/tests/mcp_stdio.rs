@@ -383,6 +383,10 @@ async fn r_3_3_82_mcp_as_attributes_every_write_and_r_3_3_83_notes_presence() {
         assert_eq!(seen["client"], "Claude-Code");
         assert_eq!(seen["instance"], "one");
         assert_eq!(seen["read_only"], false);
+        assert_eq!(
+            seen["mount"],
+            vault_core::vault::presence::mount_of(dir).as_str()
+        );
         assert!(seen["last_seen"].as_str().unwrap().ends_with('Z'), "{seen}");
         let v = call(&client, "claim_task", json!({ "id": "t-bugs" })).await;
         assert_eq!(v["claimed"], true, "{v}");

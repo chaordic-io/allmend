@@ -2865,3 +2865,200 @@ fn r_3_6_13_title_marks_say_what_each_link_points_at() {
         Some(crate::index::LinkTarget::Task(..))
     ));
 }
+
+// R-3.6.20; the product owner, 2026-11-30: "I should be free to open a note in any markdown
+// editor if I want to. So even if we don't catch the changes, at the very least, it should not
+// break anything." A note no Allmend process has recorded (it was there before, or written by
+// another editor) and then changed by another editor still takes the app's save from the
+// version the app read: merged, both edits kept, however the session took in the other
+// version (not at all, a watcher's report, a reload after a watcher overflow, the refresh a
+// server runs before each request). Without the version it held kept as the base, the save was
+// refused as a conflict, again on every retry.
+#[test]
+fn r_3_6_20_a_save_from_an_unrecorded_version_merges_with_another_editor_s_change() {
+    #[derive(Debug, Clone, Copy)]
+    enum TakenIn {
+        Not,
+        Reported,
+        Reloaded,
+        Refreshed,
+    }
+    for taken_in in [
+        TakenIn::Not,
+        TakenIn::Reported,
+        TakenIn::Reloaded,
+        TakenIn::Refreshed,
+    ] {
+        let (mut s, fs) = session(&[]);
+        let path = vp("Plan.md");
+        fs.write_atomic(&path, UNRECORDED_PLAN.as_bytes()).unwrap();
+        s.file_changed(std::slice::from_ref(&path)).unwrap(); // the app reads it
+        let read = s.read_note(&path).unwrap().hash;
+        assert_eq!(s.vault().history().blob(&read).unwrap(), None, "unrecorded");
+        fs.write_atomic(&path, VIM_PLAN.as_bytes()).unwrap();
+        match taken_in {
+            TakenIn::Not => {}
+            TakenIn::Reported => s.file_changed(std::slice::from_ref(&path)).unwrap(),
+            TakenIn::Reloaded => s.reload().unwrap(),
+            TakenIn::Refreshed => s.refresh().unwrap(),
+        }
+        assert_saved_from(&mut s, &*fs, &path, read, &format!("{taken_in:?}"));
+    }
+}
+
+const UNRECORDED_PLAN: &str = "# Plan\n\nIntro\n\n- [ ] One\n\nEnd\n";
+const VIM_PLAN: &str = "# Plan\n\nIntro, from vim\n\n- [ ] One\n\nEnd\n";
+
+/// Saves the app's edit of [`UNRECORDED_PLAN`] (read at `read`) and asserts it merged with
+/// [`VIM_PLAN`].
+fn assert_saved_from(
+    s: &mut Session,
+    fs: &dyn Fs,
+    path: &VaultPath,
+    read: ContentHash,
+    case: &str,
+) {
+    let saved = s
+        .apply_ops(
+            &[Op::WriteNote {
+                vault: "v1".into(),
+                path: path.clone(),
+                expected: Some(read),
+                text: "# Plan\n\nIntro\n\n- [ ] One\n\nEnd, from the app\n".into(),
+            }],
+            &APP,
+        )
+        .unwrap();
+    assert_eq!(saved.files.len(), 1, "{case}");
+    assert_eq!(
+        String::from_utf8(fs.read(path).unwrap().unwrap()).unwrap(),
+        "# Plan\n\nIntro, from vim\n\n- [ ] One\n\nEnd, from the app\n",
+        "{case}"
+    );
+}
+
+/// Storage that misbehaves on demand: once `vim_before_lock` is armed (false), vim writes
+/// Plan.md just before the next write lock is taken; with `blobs_fail`, history's blobs cannot
+/// be stored (a full disk).
+struct Unruly {
+    fs: MemoryFs,
+    vim_before_lock: std::sync::atomic::AtomicBool,
+    blobs_fail: std::sync::atomic::AtomicBool,
+}
+
+impl Unruly {
+    fn new() -> Self {
+        Self {
+            fs: MemoryFs::new(),
+            vim_before_lock: std::sync::atomic::AtomicBool::new(true),
+            blobs_fail: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+impl Fs for Unruly {
+    fn read(&self, p: &VaultPath) -> Result<Option<Vec<u8>>, crate::vault::FsError> {
+        self.fs.read(p)
+    }
+    fn write_atomic(&self, p: &VaultPath, d: &[u8]) -> Result<(), crate::vault::FsError> {
+        if self.blobs_fail.load(std::sync::atomic::Ordering::SeqCst)
+            && p.as_str().starts_with(crate::history::BLOBS_DIR)
+        {
+            return Err(crate::vault::FsError::Io {
+                op: "write",
+                path: p.as_str().to_owned(),
+                kind: std::io::ErrorKind::Other,
+                message: "no space left on device".into(),
+            });
+        }
+        self.fs.write_atomic(p, d)
+    }
+    fn append(&self, p: &VaultPath, d: &[u8]) -> Result<(), crate::vault::FsError> {
+        self.fs.append(p, d)
+    }
+    fn rename(&self, a: &VaultPath, b: &VaultPath) -> Result<(), crate::vault::FsError> {
+        self.fs.rename(a, b)
+    }
+    fn remove(&self, p: &VaultPath) -> Result<(), crate::vault::FsError> {
+        self.fs.remove(p)
+    }
+    fn list(&self) -> Result<crate::vault::Listing, crate::vault::FsError> {
+        self.fs.list()
+    }
+    fn swap(
+        &self,
+        p: &VaultPath,
+        e: Option<&ContentHash>,
+        n: Option<&[u8]>,
+    ) -> Result<crate::vault::SwapOutcome, crate::vault::FsError> {
+        self.fs.swap(p, e, n)
+    }
+    fn with_lock(
+        &self,
+        f: &mut dyn FnMut() -> Result<(), crate::vault::FsError>,
+    ) -> Result<(), crate::vault::FsError> {
+        if !self
+            .vim_before_lock
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.fs.write_atomic(&vp("Plan.md"), VIM_PLAN.as_bytes())?;
+        }
+        self.fs.with_lock(f)
+    }
+}
+
+/// A session over [`Unruly`] storage that has read Plan.md as [`UNRECORDED_PLAN`], which no
+/// Allmend process recorded, with the rev it read.
+fn unruly_with_unrecorded_plan() -> (Session, Arc<Unruly>, VaultPath, ContentHash) {
+    let (mut s, fs) = session_on(Arc::new(Unruly::new()), &[]);
+    let path = vp("Plan.md");
+    fs.write_atomic(&path, UNRECORDED_PLAN.as_bytes()).unwrap();
+    s.file_changed(std::slice::from_ref(&path)).unwrap();
+    let read = s.read_note(&path).unwrap().hash;
+    assert_eq!(s.vault().history().blob(&read).unwrap(), None, "unrecorded");
+    (s, fs, path, read)
+}
+
+// R-3.6.20, as above: another editor writes the note between the save's read and its write
+// (before the write lock is taken), so the write meets a changed file and is retried. The retry
+// re-reads the note, replacing the version the session held; the save still merges from it.
+#[test]
+fn r_3_6_20_a_save_from_an_unrecorded_version_merges_when_another_editor_writes_during_it() {
+    let (mut s, fs, path, read) = unruly_with_unrecorded_plan();
+    fs.vim_before_lock
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_saved_from(&mut s, &*fs, &path, read, "raced");
+    assert!(
+        fs.vim_before_lock.load(std::sync::atomic::Ordering::SeqCst),
+        "vim wrote during the save"
+    );
+}
+
+// R-3.6.20 and E9: when the version the session held cannot be kept in history (a full disk), a
+// save from it can no longer merge, so taking in the other version reports the failure to the
+// caller, which logs it, instead of dropping it.
+#[test]
+fn r_3_6_20_a_held_version_that_cannot_be_kept_is_reported() {
+    for reload in [false, true] {
+        let (mut s, fs, path, _) = unruly_with_unrecorded_plan();
+        fs.write_atomic(&path, VIM_PLAN.as_bytes()).unwrap();
+        fs.blobs_fail
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let e = if reload {
+            s.reload().unwrap_err()
+        } else {
+            s.file_changed(std::slice::from_ref(&path)).unwrap_err()
+        };
+        assert_eq!(e.code, "io", "reload {reload}");
+        assert!(
+            e.message.contains("no space left"),
+            "reload {reload}: {}",
+            e.message
+        );
+        // The other editor's version is still taken in.
+        assert!(
+            s.read_note(&path).unwrap().text.contains("from vim"),
+            "reload {reload}"
+        );
+    }
+}

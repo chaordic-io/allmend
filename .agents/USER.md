@@ -11,7 +11,7 @@
 
 - Commits (changed 2026-11-29): agents commit at verified points (after a test build's checks pass) as
   the product owner, `Wille Faler <wfaler@chaordic.io>`, on main, with no attribution line; agents
-  don't push or branch. Product owner: "make the builds, make commits at the opportune points, but use
+  don't branch, and push only when the owner says so. Product owner: "make the builds, make commits at the opportune points, but use
   my name and email … Just keep going, I will check in once in a while. If decisions are needed that
   are blocking progress, take your recommendation, but keep going. If I am at the keyboard, let me
   know so I can know." (Until 2026-11-29: agents didn't commit; the product owner did.)
@@ -22,3 +22,16 @@
   concurrency work.
 - Review loop: standing permission for agents to run it at the end of each phase or sizeable feature
   (chosen 2026-11-25).
+- Autonomous mode (2026-11-29, standing): work through the accepted queue without waiting; a
+  blocking product question takes the recommended answer, marked `(assumed <date>, not confirmed)` in
+  the spec and listed for the owner; non-blocking ones stay open. When the owner is at the keyboard,
+  tell them what was decided on their behalf and what was committed. The only stop point: "We stop
+  before the sync server, that is your only point to stop working, unless I say otherwise" (app sync
+  is not started).
+- Reporting: when asked for status or an ETA, answer in a table ("Table format."), step by step with
+  done-by times.
+- Data safety first: "We don't want data loss" (2026-11-30); a note must stay safe to edit in any
+  other markdown editor ("even if we don't catch the changes, at the very least, it should not break
+  anything").
+- Intervals and limits people may want to tune (e.g. how often the app checks for changes) are
+  settings, not constants (2026-11-30).

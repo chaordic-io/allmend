@@ -175,6 +175,7 @@ fn r_3_3_88_agents_are_known_from_config_and_presence_too() {
             client: Some("claude-code".into()),
             read_only: true,
             instance: None,
+            mount: Some(presence::Mount::Fuse),
         },
     )
     .unwrap();
@@ -191,6 +192,8 @@ fn r_3_3_88_agents_are_known_from_config_and_presence_too() {
     assert_eq!(p.last_seen, NOW.to_string());
     assert_eq!(p.client.as_deref(), Some("claude-code"));
     assert!(p.read_only);
+    // R-3.3.83: how it reached the folder, for the card's note.
+    assert_eq!(p.mount.as_deref(), Some("fuse"));
 }
 
 #[test]
@@ -487,6 +490,7 @@ fn seen(fs: &NativeFs, name: &str, last_seen: Timestamp) {
             client: None,
             read_only: false,
             instance: None,
+            mount: None,
         },
     )
     .unwrap();

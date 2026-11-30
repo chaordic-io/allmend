@@ -1430,6 +1430,11 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   status: under `.allmend/local/`, so never listed, watched, synced or in history (R-3.3.1), and a
   damaged file is no presence rather than an error. Presence is noted only for an agent
   actor; a vault folder it can't be written to costs one warning per run and nothing else.
+  Presence also says how the writer reached the vault's folder, `mount`: `local`, `fuse` (a FUSE
+  mount: VirtioFS or gRPC FUSE in Docker Desktop, sshfs), `9p` (WSL 2's Windows drives, QEMU's
+  shared folders) or `unknown`, from `statfs` on Linux and Android and `unknown` elsewhere; a file
+  written before it had the field has no `mount` (docs/spikes/2026-11-30-sandbox-mounts.md,
+  recommendation 4).
 - **R-3.3.84** Note commands for agents without MCP, so CLI-only and sandboxed agents get the
   same attribution and safe writes as MCP agents
   (docs/decisions/2026-11-29-the-cli-gets-note-and-file-commands-with-as-for-agents-witho.md). They run MCP's note
@@ -1568,6 +1573,42 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   2026-11-30). The agent guide's "Working safely" (version 15) says so: `add`, `done` and `edit`
   take `--as agent:<your name>` so the agent's changes carry its name; a test checks each command
   that sentence names takes `--as`.
+- **R-3.3.93** "Check connection" for a sandbox (docs/spikes/2026-11-30-sandbox-mounts.md,
+  recommendation 1; decision 2026-11-29-sandboxed-agents-mean-bring-your-own-…): `allmend check
+  --vault <folder> --code <code>`, run inside the sandbox while the app's Connect dialog shows the
+  code (R-3.6.88), checks four things and prints one line each, ✓ or ✗ with its fix: **same
+  vault** (the folder holds the app's check with that code), **the agent's writes reach the app**
+  (the app's file watcher saw the sandbox's event), **locks shared** (the write lock reaches
+  across the mount both ways, R-3.3.7) and **files owned by you** (the sandbox may write the
+  lock file, and the files it creates belong to the user the app runs as; Unix). Also printed: the
+  file system the sandbox reaches the folder through (as presence's `mount`, R-3.3.83) and whether
+  the atomic exchange works there. `--json` gives the outcome: `checked` with the result,
+  `not_found`, `expired`, `not_writable`, or `no_answer` (the app stopped answering) with what the
+  sandbox could tell alone. A code is six characters from `A`–`Z` and `2`–`9` without `I`, `O`,
+  read in either case with spaces and dashes ignored; anything else is exit 2. Exit 0 when every
+  line passed, 1 otherwise, 3 when the folder is no vault. The two sides talk only through two
+  files in `.allmend/local/probe/`, each written by one side (`<code>.app.json`,
+  `<code>.sandbox.json`), never listed, synced, watched or recorded (R-3.3.1): the app writes its
+  file and waits; the sandbox reads it, checks it may open `write.lock` for writing, notes the
+  file system, tries the exchange on two temporary files there, creates and removes
+  `.allmend-tmp-probe-<code>` in the vault's root (a temporary name: never listed or recorded,
+  while the app's watcher reports it as the check's event) and says it is ready; the app takes
+  the write lock and the sandbox tries both parts of it without waiting (the kernel lock and the
+  lock folder); the app lets go, the sandbox takes the lock and the app tries it; the app gives
+  the event 2 seconds from the sandbox's ready, then writes the result, which both show. Locks
+  are shared when the lock folder was refused both ways (the kernel lock is reported too, but the
+  lock folder is what makes the lock hold, R-3.3.7). Each side waits at most 10 seconds for the
+  other's next step; a code lasts 10 minutes, and starting a check removes the files of expired
+  ones. The check is offered, never required: an agent counts as connected without it (Q-7.2;
+  assumed 2026-11-30, not confirmed). There is no MCP tool for it: an agent in a sandbox runs the
+  command (a tool would change the agent guide and the server's tool list for a one-off).
+- **R-3.3.94** When the vault's lock file can't be opened or created for want of permission and
+  the vault's files belong to another user than the process (Unix: the lock file's owner, else
+  `.allmend/local/`'s, else the vault folder's), the error of every write through the CLI or MCP
+  ends with the fix: "the vault's files belong to another user: run the sandbox or container as
+  your own user (Docker: `--user "$(id -u):$(id -g)"`; rootless Podman: `--userns=keep-id`)".
+  The exit code stays 3 (R-3.3.53) and nothing is written (docs/spikes/2026-11-30-sandbox-mounts.md,
+  experiment D and recommendation 5).
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -1996,7 +2037,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   kept or edited (R-3.1.4), also when it merges the save onto a newer version, so a save of a CRLF
   note changes only the lines typed in. A failed save keeps the text, says so, and is retried with the next edit. A change
   to the note from elsewhere is merged into the editor as one minimal change, so the cursor stays on
-  its text; unsaved edits are saved first.
+  its text; unsaved edits are saved first. A note may be edited in any other editor at any time
+  and nothing is lost, whether or not the app noticed (the product owner, 2026-11-30: "I should
+  be free to open a note in any markdown editor if I want to. So even if we don't catch the
+  changes, at the very least, it should not break anything."): the save merges onto the newer
+  text from the version it was made from, which is history's copy or, for a note no Allmend
+  process has written yet, the version the session holds (kept in history when the session
+  takes in another program's version, R-3.10.1); overlapping edits keep both in a conflict
+  callout (R-3.4.13).
 - **R-3.6.21** Typing `[[` in the editor offers notes and headings from the core's search, and `[[@`
   offers tasks; a choice completes the link.
 - **R-3.6.22** Beside the note, a panel lists what links to it (open tasks before done ones), and the
@@ -2762,7 +2810,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   first release, assumed 2026-11-29, not confirmed). 2: mount only the vault, read-write, at
   `/vault` (the folder shown). 3: the agent's MCP setup inside the sandbox, from the same row:
   its command or config block, with `allmend mcp --vault /vault --as agent:<name>` (Claude Code at
-  user scope there, since the sandbox's folder is its own). Then "Check connection" (R-3.6.79).
+  user scope there, since the sandbox's folder is its own). Then "Check connection" checks the
+  sandbox (R-3.6.88), and its "Next" goes on to the live check (R-3.6.79).
   The choice's line says only what the steps set up ("Shows the steps to run the agent in your own sandbox with only this vault mounted."), never that the agent sees nothing else: the sandbox is the user's, the app doesn't enforce it (assumed 2026-11-29, not confirmed).
 - **R-3.6.81** "Use `allmend` in my terminal" (§Q9 (a)): when `allmend` is already on `PATH`
   (the deb and rpm install it, R-3.6.74) it says where; else it shows the change and makes it on
@@ -2789,7 +2838,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   heading: its handle `agent:<name>` when a display name hides it, "Last used <time>" (through
   `<client>` when presence names one; "Can only read" for a read-only server) or "Not used on this
   device yet", and "Last change <time>", each time relative ("2 minutes ago",
-  `Intl.RelativeTimeFormat`; after four weeks the date and time). "Can take" (per vault when the
+  `Intl.RelativeTimeFormat`; after four weeks the date and time). When its newest presence was
+  written through a FUSE or 9P mount (R-3.3.83), a quiet note under them: "In a sandbox or VM
+  (<FUSE|9P> mount)", then what the last sandbox check of it on this device found (R-3.3.93,
+  remembered on the device, never in a vault): "Connection not checked" until one ran,
+  "Connection checked", that the vault's write lock doesn't reach the sandbox with its fix, or
+  that the last check found a problem. A note, not a warning: the lock holds across such mounts
+  (R-3.3.7); a lock the check found not shared is said, never blocked (Q-7.1; assumed 2026-11-30,
+  not confirmed). A local or unknown mount has no note. "Can take" (per vault when the
   card spans several: "Can take, in <vault>") chooses its claim mode, "Only tasks given to it" or
   "Also tasks nobody is assigned to", written at once (`set_agent`). Sections, each a region
   headed by its name and count and shown only when it has tasks: **Waiting on you** (each decision
@@ -2864,6 +2920,40 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   "Getting started with agents" with three tasks assigned to it ("Summarise my inbox into a note",
   "Find tasks without a due date and suggest one", "Ask me one question about what matters this
   week"), titles in the UI language (assumed 2026-11-30, not confirmed).
+- **R-3.6.87** "Check for changes by other programs" (Settings → Agents, desktop; the product
+  owner, 2026-11-30; docs/decisions/2026-11-30-the-app-also-checks-for-changes-on-a-timer.md):
+  besides the file watcher, every interval the app reads the records other Allmend processes
+  appended to `.allmend/local/history/log.jsonl` since its last look, and scans the vault's files
+  by size and modification time (skipping what the watcher skips, R-3.3.13, and reading no
+  content), and takes in each file either names as the watcher does: checked under the vault's
+  lock and recorded as `external` when history doesn't have its content (so a change the watcher
+  saw too is recorded once), then re-read and the UI told (R-3.10.1). It catches writes the system
+  doesn't report: a container on Docker Desktop, WSL 2's Windows drives, a network drive. The
+  choices are Off, every 1, 2, 5, 10 or 30 seconds; 2 seconds is the default. The choice is kept
+  on the device with its other settings (never in a vault), given to the shell at start and
+  applied at once to every open vault, without a restart; Off stops both. The first check after
+  a vault opens or the check is turned on only takes stock. A scan that takes longer than a
+  quarter of the interval doubles the interval, up to 60 seconds, and a fast one halves it back
+  (logged at debug; measured: 10,000 notes in about 17 ms, 100,000 in about 230 ms, warm cache).
+  The help line under the setting says the watcher stays on, what it catches, that Off may delay
+  an agent's changes there, and that turning it off never puts edits at risk: the app may only
+  show a note's older text until it next reads it (R-3.6.20).
+- **R-3.6.88** The sandbox check in the Connect dialog (R-3.3.93): "Use in your sandbox"'s
+  "Check connection" starts a check of that vault and shows the command to run inside the
+  sandbox, `allmend check --vault <mount> --code <code>` (copyable), and where the check stands
+  (waiting for the sandbox, checking, done, or the code expired), asked every second. Done, it
+  lists the four lines, each with its mark and its state in words (✓ passed, ✗ failed with its
+  fix, – not checked), and remembers the result for the agent's card on this device (R-3.6.82).
+  "Check again" starts a new check with a new code; leaving the step ends the check and removes
+  its files. "Next: wait for the agent" goes on to the live check (R-3.6.79) whatever the check
+  found, or before it ran (Q-7.2; assumed 2026-11-30, not confirmed). "Which sandboxes work?"
+  (on the sandbox steps and the check) shows, in the dialog: Linux with Docker Engine, Podman,
+  bubblewrap or firejail is supported, run as your own user (Docker `--user "$(id -u):$(id -g)"`,
+  rootless Podman `--userns=keep-id`) with no overlay, tmpfs or private copy over the vault;
+  Docker Desktop and VMs: mount the vault's folder itself, never synchronized file shares or a
+  named volume (Q-7.3; assumed 2026-11-30, not confirmed), and on Windows keep the vault on the
+  Windows drive the app uses; run Check connection; remote sandboxes (GitHub Codespaces, cloud
+  agents) can't see the vault on this computer and are used through sync once the app has it.
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.

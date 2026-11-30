@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { CoreProvider } from "../../core/CoreProvider";
 import { CoreError } from "../../core/errors";
-import type { VaultId, VaultSummary } from "../../core/types";
+import type { AgentMount, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { PlatformProvider } from "../../platform/PlatformProvider";
 import { createDemoCore, withAgents } from "../../test/demoData";
@@ -14,6 +14,7 @@ import { appStateOf, createFakePlatform, present } from "../../test/render";
 import { AppStateProvider } from "../AppState";
 import { ToastProvider } from "../Toast";
 import { AGENTS_REFRESH_MS, AgentsView } from "./AgentsView";
+import { lastCheck, rememberCheck, SANDBOX_CHECKS_KEY } from "./sandboxChecks";
 import { SharedAgents } from "./SharedAgents";
 
 function wrap(core: FakeCore, children: ReactNode, vaults: readonly VaultSummary[] = [VAULT], bump: () => void = () => undefined) {
@@ -235,5 +236,64 @@ describe("R-3.6.82: the Agents page", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("R-3.6.82, R-3.3.83: a sandboxed agent's note", () => {
+  const PASS = { sameVault: "pass", writesReachApp: "pass", locksShared: "pass", ownedByYou: "pass", mount: "9p" } as const;
+
+  it("says an agent on a 9P or FUSE mount runs in a sandbox or VM, and whether its connection was checked", async () => {
+    window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
+    const { unmount } = render(wrap(demo(), <AgentsView />));
+    const codex = await card("codex");
+    expect(within(codex).getByText(`In a sandbox or VM (9P mount) · ${en["agentsPage.check.none"]}`)).toBeInTheDocument();
+    // An agent on a local folder (or one whose presence doesn't say) has no note.
+    const claude = await card("Claude");
+    expect(within(claude).queryByText(/In a sandbox/)).toBeNull();
+    unmount();
+    rememberCheck(VAULT.id, "codex", PASS, new Date("2026-11-30T10:00:00Z"));
+    const again = render(wrap(demo(), <AgentsView />));
+    expect(within(await card("codex")).getByText(`In a sandbox or VM (9P mount) · ${en["agentsPage.check.ok"]}`)).toBeInTheDocument();
+    again.unmount();
+    // Q-7.1 (assumed): a lock that isn't shared is said with its fix, as a note, not a block.
+    rememberCheck(VAULT.id, "codex", { ...PASS, locksShared: "fail" }, new Date("2026-11-30T11:00:00Z"));
+    render(wrap(demo(), <AgentsView />));
+    expect(within(await card("codex")).getByText(new RegExp(en["agentsPage.check.locks"].slice(0, 40)))).toBeInTheDocument();
+    window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
+  });
+
+  it("says a check that found another problem than the lock, as a writes-only failure on Docker Desktop", async () => {
+    window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
+    rememberCheck(VAULT.id, "codex", { ...PASS, writesReachApp: "fail" }, new Date("2026-11-30T10:00:00Z"));
+    render(wrap(demo(), <AgentsView />));
+    expect(within(await card("codex")).getByText(`In a sandbox or VM (9P mount) · ${en["agentsPage.check.problem"]}`)).toBeInTheDocument();
+    window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
+  });
+
+  it("names a FUSE mount, and says nothing for a local folder or an unknown one", async () => {
+    window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
+    for (const [mount, note] of [
+      ["fuse", `In a sandbox or VM (FUSE mount) · ${en["agentsPage.check.none"]}`],
+      ["local", null],
+      ["unknown", null],
+    ] as const satisfies readonly (readonly [AgentMount, string | null])[]) {
+      const core = demo();
+      core.data.agents = core.data.agents.map((a) => (a.presence === null ? a : { ...a, presence: { ...a.presence, mount } }));
+      const { unmount } = render(wrap(core, <AgentsView />));
+      const codex = await card("codex");
+      if (note === null) expect(within(codex).queryByText(/In a sandbox/), mount).toBeNull();
+      else expect(within(codex).getByText(note)).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("keeps the newest check per vault and agent, and forgets the oldest past 50", () => {
+    window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
+    for (let i = 0; i < 55; i += 1) rememberCheck(`v${String(i)}`, "Bot", PASS, new Date(Date.UTC(2026, 10, 30, 0, i)));
+    expect(lastCheck(["v0"], "bot")).toBeNull();
+    expect(lastCheck(["v54", "v10"], "BOT")?.at).toBe("2026-11-30T00:54:00.000Z");
+    window.localStorage.setItem(SANDBOX_CHECKS_KEY, "not json");
+    expect(lastCheck(["v54"], "bot")).toBeNull();
+    window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
   });
 });

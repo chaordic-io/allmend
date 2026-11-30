@@ -17,7 +17,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
 use vault_core::session::ApiError;
-use vault_core::vault::presence;
+use vault_core::vault::{presence, probe};
 
 use crate::cli_copy;
 use crate::core::Vaults;
@@ -594,4 +594,78 @@ pub fn agents_terminal_undo<R: Runtime>(
     connect: State<'_, Connect>,
 ) -> Result<terminal::TerminalPath, ApiError> {
     on_terminal(&app, &connect, terminal::undo)
+}
+
+/// A sandbox check, as the dialog starts it (R-3.3.93).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckStarted {
+    /// The code the person types into `allmend check`.
+    pub code: String,
+}
+
+/// Starts "Check connection" for a sandbox (R-3.3.93): a new code, and the app's side of the
+/// check on a thread of its own until the sandbox answers or the code expires.
+///
+/// # Errors
+/// `notFound` for a vault that isn't open; `io` when the check's file can't be written.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn agents_check_start(
+    vaults: State<'_, Vaults>,
+    vault: String,
+) -> Result<CheckStarted, ApiError> {
+    let open = vaults.get(&vault)?;
+    let fs = vault_core::vault::NativeFs::new(open.root());
+    let code =
+        probe::start(&fs, jiff::Timestamp::now()).map_err(|e| ApiError::io(e.to_string()))?;
+    std::thread::spawn({
+        let code = code.clone();
+        move || {
+            let seen = || open.probe_seen(&code);
+            if let Err(e) = probe::host(&fs, &code, &seen, probe::Timings::default()) {
+                // The vault's folder became unwritable meanwhile: the dialog keeps waiting and
+                // says the code expired in the end; nothing the person did wrong.
+                tracing::warn!("the sandbox check could not go on: {e}");
+            }
+        }
+    });
+    Ok(CheckStarted { code })
+}
+
+/// Where the check `code` stands (R-3.3.93).
+///
+/// # Errors
+/// `notFound` for a vault that isn't open.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn agents_check_status(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    code: String,
+) -> Result<probe::Status, ApiError> {
+    let open = vaults.get(&vault)?;
+    let code = probe::normalise(&code).ok_or_else(|| ApiError::invalid("not a check code"))?;
+    Ok(probe::status(
+        &vault_core::vault::NativeFs::new(open.root()),
+        &code,
+    ))
+}
+
+/// Ends the check `code` (the dialog closed or moved on); its files go.
+///
+/// # Errors
+/// `notFound` for a vault that isn't open.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn agents_check_cancel(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    code: String,
+) -> Result<(), ApiError> {
+    let open = vaults.get(&vault)?;
+    if let Some(code) = probe::normalise(&code) {
+        probe::cancel(&vault_core::vault::NativeFs::new(open.root()), &code);
+    }
+    Ok(())
 }

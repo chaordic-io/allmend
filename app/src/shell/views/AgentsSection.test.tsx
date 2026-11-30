@@ -1,4 +1,4 @@
-// R-3.6.78, R-3.6.81: Settings → Agents from the fake connect engine's fixtures
+// R-3.6.78, R-3.6.81, R-3.6.87: Settings → Agents from the fake connect engine's fixtures
 // (app/src/platform/fixtures/agents.json).
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { CoreError, toCoreError } from "../../core/errors";
 import en from "../../i18n/locales/en-US.json";
 import { decodeTerminal } from "../../platform/agents";
+import { CHANGE_CHECK_STORAGE_KEY, parseChangeCheck, readChangeCheck } from "../../platform/changeCheck";
 import { createDemoCore } from "../../test/demoData";
 import { AGENTS_FIXTURE, callsOf, type FakeAgents } from "../../test/fakeAgents";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
@@ -340,5 +341,69 @@ describe("R-3.6.81: Use allmend in my terminal", () => {
     present(platform.agents).terminalData = decodeTerminal(AGENTS_FIXTURE.terminalNoCli);
     const { section } = await openSettings(platform);
     expect(await terminal(section)).toHaveTextContent("This copy of the app doesn’t include the allmend program.");
+  });
+});
+
+describe("R-3.6.87: Check for changes by other programs", () => {
+  const setting = async (section: HTMLElement) => within(section).findByRole("combobox", { name: en["agents.changeCheck.label"] });
+
+  it("is 2 seconds by default, applied at start, with its help line", async () => {
+    window.localStorage.removeItem(CHANGE_CHECK_STORAGE_KEY);
+    const { section, agents } = await openSettings();
+    const select = await setting(section);
+    expect(select).toHaveValue("2");
+    expect(select).toHaveAccessibleDescription(en["agents.changeCheck.help"]);
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Off", "Every second", "Every 2 seconds", "Every 5 seconds", "Every 10 seconds", "Every 30 seconds"]);
+    // The shell hears this device's choice when the app starts, before anyone opens Settings.
+    await waitFor(() => {
+      expect(callsOf(agents, "setChangeCheck")).toContainEqual({ seconds: 2 });
+    });
+  });
+
+  it("applies a change at once and remembers it on this device; Off too", async () => {
+    window.localStorage.removeItem(CHANGE_CHECK_STORAGE_KEY);
+    const { section, agents } = await openSettings();
+    const select = await setting(section);
+    await userEvent.selectOptions(select, "10");
+    expect(agents.changeCheck).toBe(10);
+    expect(window.localStorage.getItem(CHANGE_CHECK_STORAGE_KEY)).toBe("10");
+    await userEvent.selectOptions(select, "0");
+    expect(agents.changeCheck).toBe(0);
+    expect(readChangeCheck()).toBe(0);
+  });
+
+  it("starts from the remembered choice, and a stored value it doesn't offer is the default", async () => {
+    window.localStorage.setItem(CHANGE_CHECK_STORAGE_KEY, "30");
+    const { section, agents } = await openSettings();
+    expect(await setting(section)).toHaveValue("30");
+    await waitFor(() => {
+      expect(callsOf(agents, "setChangeCheck")).toContainEqual({ seconds: 30 });
+    });
+    expect(parseChangeCheck("3")).toBe(2);
+    expect(parseChangeCheck(null)).toBe(2);
+    window.localStorage.removeItem(CHANGE_CHECK_STORAGE_KEY);
+  });
+
+  it("shows a refusal of the shell as an error", async () => {
+    const { section, agents } = await openSettings();
+    agents.setChangeCheck = () => Promise.reject(new CoreError("invalid", "3 s is not one of the intervals offered"));
+    await userEvent.selectOptions(await setting(section), "5");
+    expect(await within(section).findByRole("alert")).toBeInTheDocument();
+    window.localStorage.removeItem(CHANGE_CHECK_STORAGE_KEY);
+  });
+
+  it("clears a refusal once a later change is accepted, so it never contradicts the choice shown", async () => {
+    const { section, agents } = await openSettings();
+    const accept = agents.setChangeCheck.bind(agents);
+    agents.setChangeCheck = () => Promise.reject(new CoreError("invalid", "refused"));
+    await userEvent.selectOptions(await setting(section), "5");
+    expect(await within(section).findByRole("alert")).toBeInTheDocument();
+    agents.setChangeCheck = accept;
+    await userEvent.selectOptions(await setting(section), "10");
+    await waitFor(() => {
+      expect(within(section).queryByRole("alert")).toBeNull();
+    });
+    expect(agents.changeCheck).toBe(10);
+    window.localStorage.removeItem(CHANGE_CHECK_STORAGE_KEY);
   });
 });

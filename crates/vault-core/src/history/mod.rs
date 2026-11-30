@@ -10,6 +10,7 @@ pub mod actor;
 pub mod compact;
 pub mod feed;
 pub mod overwrite;
+pub mod tail;
 
 pub use actor::{Actor, ActorError, ActorKind};
 pub use compact::{CompactReport, Retention, compact_records};

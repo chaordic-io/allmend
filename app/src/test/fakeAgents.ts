@@ -18,6 +18,7 @@ import {
   type DisconnectOutcome,
   type PlanRequest,
   type RecordsState,
+  type SandboxCheckStatus,
   type TerminalPath,
   type UndoOutcome,
 } from "../platform/agents";
@@ -40,6 +41,12 @@ export interface FakeAgents extends AgentsApi {
   undoOutcome: UndoOutcome;
   /** The output a "failed" connect shows. */
   failedOutput: string;
+  /** The code `checkStart` gives (R-3.3.93). */
+  checkCode: string;
+  /** What the next `checkStatus` calls answer, in order; the last one again once they run out. */
+  readonly checkStatuses: SandboxCheckStatus[];
+  /** The interval `setChangeCheck` set last, if any (R-3.6.87). */
+  changeCheck: number | null;
   /** Every call, by command and arguments. */
   readonly calls: { readonly command: string; readonly args: unknown }[];
 }
@@ -98,6 +105,9 @@ export function createFakeAgents(): FakeAgents {
     disconnectOutcome: "removed",
     undoOutcome: "restored",
     failedOutput: fixture.failed.output,
+    checkCode: "K7Q2XM",
+    checkStatuses: [],
+    changeCheck: null,
     calls: [],
     overview: () => record("overview", null, () => fake.overviewData),
     plan: (request) => check(request) ?? record("plan", request, () => planOf(request)),
@@ -171,6 +181,17 @@ export function createFakeAgents(): FakeAgents {
       record("terminalAdd", null, () => {
         fake.terminalData = { ...fake.terminalData, state: "added" };
         return fake.terminalData;
+      }),
+    checkStart: (vault) => record("checkStart", { vault }, () => fake.checkCode),
+    checkStatus: (vault, code) =>
+      record("checkStatus", { vault, code }, (): SandboxCheckStatus => {
+        const next = fake.checkStatuses.length > 1 ? fake.checkStatuses.shift() : fake.checkStatuses[0];
+        return next ?? { state: "waiting" };
+      }),
+    checkCancel: (vault, code) => record("checkCancel", { vault, code }, () => undefined),
+    setChangeCheck: (seconds) =>
+      record("setChangeCheck", { seconds }, () => {
+        fake.changeCheck = seconds;
       }),
     terminalUndo: () =>
       record("terminalUndo", null, () => {

@@ -288,6 +288,10 @@ describe("the connect engine through the shell (R-3.6.75 to R-3.6.81)", () => {
       [AGENT_COMMANDS.terminal]: agentsFixture.terminalAvailable,
       [AGENT_COMMANDS.terminalAdd]: agentsFixture.terminalAdded,
       [AGENT_COMMANDS.terminalUndo]: agentsFixture.terminalAvailable,
+      [AGENT_COMMANDS.checkStart]: agentsFixture.checkStarted,
+      [AGENT_COMMANDS.checkStatus]: agentsFixture.checkDone,
+      [AGENT_COMMANDS.checkCancel]: null,
+      [AGENT_COMMANDS.setChangeCheck]: null,
     };
     mockIPC((cmd, args) => {
       calls.push({ cmd, args });
@@ -308,6 +312,10 @@ describe("the connect engine through the shell (R-3.6.75 to R-3.6.81)", () => {
     expect(await agents.terminal()).toEqual(agentsFixture.terminalAvailable);
     expect(await agents.terminalAdd()).toEqual(agentsFixture.terminalAdded);
     expect(await agents.terminalUndo()).toEqual(agentsFixture.terminalAvailable);
+    expect(await agents.checkStart("/home/me/Personal" as VaultId)).toBe("K7Q2XM");
+    expect(await agents.checkStatus("/home/me/Personal" as VaultId, "K7Q2XM")).toMatchObject({ state: "done" });
+    await agents.checkCancel("/home/me/Personal" as VaultId, "K7Q2XM");
+    await agents.setChangeCheck(5);
     const args = (cmd: string) => calls.find((c) => c.cmd === cmd)?.args;
     expect(args(AGENT_COMMANDS.plan)).toEqual({ request });
     expect(args(AGENT_COMMANDS.sandbox)).toEqual({ request });
@@ -316,6 +324,10 @@ describe("the connect engine through the shell (R-3.6.75 to R-3.6.81)", () => {
     expect(args(AGENT_COMMANDS.undo)).toEqual({ id: "c-2" });
     expect(args(AGENT_COMMANDS.forget)).toEqual({ id: "c-1" });
     expect(args(AGENT_COMMANDS.presence)).toEqual({ vault: "/home/me/Personal", agent: "cursor" });
+    expect(args(AGENT_COMMANDS.checkStart)).toEqual({ vault: "/home/me/Personal" });
+    expect(args(AGENT_COMMANDS.checkStatus)).toEqual({ vault: "/home/me/Personal", code: "K7Q2XM" });
+    expect(args(AGENT_COMMANDS.checkCancel)).toEqual({ vault: "/home/me/Personal", code: "K7Q2XM" });
+    expect(args(AGENT_COMMANDS.setChangeCheck)).toEqual({ seconds: 5 });
     expect(calls.map((c) => c.cmd)).toEqual(Object.values(AGENT_COMMANDS));
   });
 

@@ -42,6 +42,7 @@ STOP before app sync (owner).
 
 ## In progress
 
+- Sub-agent 2026-11-30 STEP 7 BUILT in the tree (brief scratchpad/aia-7-brief.md + 3 owner additions), make check GREEN (scratchpad/aia7/check5.log); not committed: Check connection (vault-core vault/probe.rs, `allmend check`, dialog step + help, R-3.3.93/R-3.6.88), timer check for changes = history tail + metadata scan, setting Off/1/2/5/10/30 s default 2 (app/src-tauri/src/changes.rs, R-3.6.87), presence `mount` + card note (R-3.3.83/R-3.6.82), uid error (R-3.3.94), save from an unrecorded version merges (R-3.6.20, session base_of), docs/spikes/2026-11-30-sandbox-mounts.md, decisions 2026-11-30-the-app-also-checks-…, 2026-11-30-check-connection-…; e2e sandboxCheck.e2e.ts written NOT run; no MCP check tool (not cheap).
 - Sub-agent 2026-11-30 DONE (make check green; not committed): (1) app-ui#2 BUILT as recommended, ASSUMED in R-3.6.85: Add checks the text via `session::context_text_check` (`core_context_text`, wasm `contextText`, `CoreApi.contextText`); refused/empty texts not listed, reason under the field (4 new give.noteRefused.* keys, 12 locales). (2) `allmend add|done|edit --as agent:<name> [--instance]` (R-3.3.92; decision follow-up in 2026-11-29-the-cli-gets-note-and-file-commands…); guide v15 text + hash updated, GUIDE_CLI, README, 03. Not --as (upkeep, actor cli): project status --complete-open, lint --fix, undo, attach, folder new, project new/mark/unmark, init.
 - Sub-agent 2026-11-30: BUILT (clippy + tests green, not make check), agents add context text: MCP `update_task.context_add_text`, CLI `edit --context-text`, one rule `format::context_text` (leading `- ` dropped; text starting with a link/task/quote refused, also for the app's `add_text`); guide v15 text + hash; SPEC R-3.1.72/R-3.3.89/R-3.3.90/R-3.10.34, 01, 03; decision note. Files: crates/vault-core/src/{format/{context,mod}.rs,ops/context.rs,session/{api.rs,tests/context.rs},vault/guide.rs}, crates/vault-mcp/src/{args,service,guide}.rs, tests/mcp.rs, crates/vault-cli/src/{cli,commands}.rs, tests/cli.rs. Not committed.
 - Sub-agent 2026-11-30: the owner's context-pack decision BUILT in the tree (decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links; guide v15; `set_context.add_text`; `include` kept; vault-cli#5 via `ops::context_change`). Not run: give.e2e.ts (expectations updated), smoke, bundles. Not committed.
@@ -83,7 +84,15 @@ STOP before app sync (owner).
   CLI writes record `cli`); review run 3 DONE (15 fixed, Q24 answered); Q24 (Add validates via core, R-3.6.85 assumed) +
   `--as` on add/done/edit (R-3.3.92) BUILT, make check green; review run 4 CLEAN (5 fixed, 0 Qs; 173/173 current);
   STEP 5 COMMITTED 2026-11-30 ~09:45 (chain green: e2e web 141 + desktop 71, smoke, AppImage 09:41);
-  NOW: step 7 (BYO sandbox build), then the pause-and-push handover;
+  NOW: step 7 (BYO sandbox build) BUILT (gate green on 5th run; fixed a stuck editor save after an
+  outside edit of a note history never saw; screenshots checked; review run 1 DONE 30 fixed 0 Qs; run 2 CLEAN; chain: gate, smoke, bundles,
+  AppImage 11:30 green; sandboxCheck.e2e.ts had two test mistakes (not desktop-only; read the select's
+  value not its label), FIXED, passes alone; both e2e suites RERUNNING; handover prep
+  DONE in USER.md, WORKING.md (push only when the owner says), ENVIRONMENT.md (new-computer setup);
+  the work file is rewritten after step 7's commit) (sub-agent, brief scratchpad/aia-7-brief.md: Check
+  connection probe + `allmend check`, history-tail fallback, presence mount, uid error, help page,
+  spike findings → docs/spikes/; OWNER: the fallback interval is a setting, Off/1/2/5/10/30 s, default 2 s; it also scans mtime+size so direct edits by any process are caught), then review → chain → commit → the pause-and-push handover (step-7 agent editing vault-core
+  vault/{mod.rs,fs/mod.rs,fs/native.rs}, Cargo.toml, app/src-tauri, app/src/shell, locales, docs);
   PITCH DONE (owner yes 2026-11-30): README tagline + "What it is", SPEC §0 Positioning, decision
   2026-11-30-the-pitch-a-shared-workspace-that-works-the-way-you-already-.md; publishing pass follows it; then run 4 (vault-cli left) → chain → commit (MCP + CLI --context-text; vault-mcp, vault-cli,
   session/tests/context.rs) (files so far: vault/fs/lease/{mod.rs,tests.rs,tests/race.rs},

@@ -10,6 +10,7 @@
 //! write kept conflicting or an undo found the file moved on; 5 `lint` found errors or warnings;
 //! 6 the server cannot be reached or refused; 7 a claim was refused (R-3.3.79).
 
+mod check;
 mod claims;
 mod cli;
 mod commands;

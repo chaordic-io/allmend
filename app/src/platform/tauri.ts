@@ -3,10 +3,13 @@ import { listen } from "@tauri-apps/api/event";
 import { toCoreError } from "../core/errors";
 import { reportIfInternal } from "../core/reporting";
 import {
+  decodeCheckStarted,
+  decodeCheckStatus,
   decodeConnections,
   decodeConnectOutcome,
   decodeDisconnect,
   decodeForget,
+  decodeNothing,
   decodeOverview,
   decodePlan,
   decodePresence,
@@ -50,6 +53,10 @@ export const AGENT_COMMANDS = {
   terminal: "agents_terminal",
   terminalAdd: "agents_terminal_add",
   terminalUndo: "agents_terminal_undo",
+  checkStart: "agents_check_start",
+  checkStatus: "agents_check_status",
+  checkCancel: "agents_check_cancel",
+  setChangeCheck: "agents_set_change_check",
 } as const;
 
 /**
@@ -94,6 +101,10 @@ export function createTauriAgents(report: PlatformApi["reportError"]): AgentsApi
     terminal: () => call(AGENT_COMMANDS.terminal, undefined, decodeTerminal),
     terminalAdd: () => call(AGENT_COMMANDS.terminalAdd, undefined, decodeTerminal),
     terminalUndo: () => call(AGENT_COMMANDS.terminalUndo, undefined, decodeTerminal),
+    checkStart: (vault) => call(AGENT_COMMANDS.checkStart, { vault }, decodeCheckStarted),
+    checkStatus: (vault, code) => call(AGENT_COMMANDS.checkStatus, { vault, code }, decodeCheckStatus),
+    checkCancel: (vault, code) => call(AGENT_COMMANDS.checkCancel, { vault, code }, decodeNothing(AGENT_COMMANDS.checkCancel)),
+    setChangeCheck: (seconds) => call(AGENT_COMMANDS.setChangeCheck, { seconds }, decodeNothing(AGENT_COMMANDS.setChangeCheck)),
   };
 }
 

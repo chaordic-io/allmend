@@ -13,6 +13,10 @@ mod fs;
 mod guide;
 mod hash;
 pub mod presence;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod probe;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scan;
 mod templates;
 mod undo;
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
@@ -29,8 +33,6 @@ pub use config::{
 pub use env::SystemClock;
 pub use env::{Clock, ManualClock, OsIdGen};
 #[cfg(not(target_arch = "wasm32"))]
-pub use fs::NativeFs;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use fs::real_folder;
 #[cfg(test)]
 pub(crate) use fs::testing::{FoldingFs, TestFs};
@@ -38,6 +40,8 @@ pub use fs::{
     Fs, FsError, LOCAL_DIR, Listing, MemoryFs, SkipReason, SkippedPath, Stamp, SwapOutcome,
     TEMP_MARKER, is_local, is_temp_name, is_unlisted,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use fs::{LockTry, NOT_OWNER_HINT, NativeFs};
 pub use guide::{
     AGENTS_MD, GUIDE_BODY, GUIDE_END, GUIDE_ESSENTIALS, GUIDE_REFERENCE, GUIDE_RULES, GUIDE_START,
     GUIDE_VERSION, GuideBlock, guide_block, refreshed_agents_md, work_on_task_prompt,

@@ -60,6 +60,13 @@ pub enum WatchEvent {
     },
     /// Checking or recording a change failed; the watcher keeps running.
     Error(String),
+    /// A sandbox's "Check connection" created its event file in the vault's root
+    /// (`probe::EVENT_PREFIX`, R-3.3.93): the code it names. Never a change: the file is a
+    /// temporary one, so nothing lists, records or reports it otherwise.
+    Probe {
+        /// The check's code.
+        code: String,
+    },
 }
 
 /// A running watcher. Events arrive on [`Watcher::events`]; dropping it stops the watcher.
@@ -147,6 +154,9 @@ fn run(
         match raw.recv_timeout(options.debounce) {
             Ok(Ok(event)) => {
                 rescan |= event.need_rescan();
+                for code in probe_codes(root, &event.paths) {
+                    let _ = out.send(WatchEvent::Probe { code });
+                }
                 if may_change(event.kind) {
                     pending.extend(event.paths);
                     last_event = Instant::now();
@@ -211,6 +221,15 @@ fn may_change(kind: EventKind) -> bool {
         EventKind::Access(_) => false,
         _ => true,
     }
+}
+
+/// The codes of the sandbox checks whose event files are among `paths` (R-3.3.93), each once.
+fn probe_codes(root: &Path, paths: &[PathBuf]) -> BTreeSet<String> {
+    paths
+        .iter()
+        .filter_map(|p| relative(root, p))
+        .filter_map(|rel| super::probe::event_code(&rel).map(str::to_owned))
+        .collect()
 }
 
 /// The vault path of an absolute path under `root`, if it is one.

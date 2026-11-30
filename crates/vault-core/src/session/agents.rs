@@ -121,6 +121,7 @@ impl Session {
                         last_seen: p.last_seen.to_string(),
                         client: p.client,
                         read_only: p.read_only,
+                        mount: p.mount.map(|m| m.as_str().to_owned()),
                     }),
                     last_change: last_change.map(|t| t.to_string()),
                     working: card.working,

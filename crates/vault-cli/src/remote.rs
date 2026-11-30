@@ -780,7 +780,8 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
                         r.local_changed();
                     }
                 }
-                WatchEvent::FileChanged { change: None, .. } => {}
+                // Another sandbox check's event (R-3.3.93) is no change.
+                WatchEvent::FileChanged { change: None, .. } | WatchEvent::Probe { .. } => {}
                 WatchEvent::Error(message) => {
                     let _ = writeln!(std::io::stderr(), "warning: {message}");
                 }

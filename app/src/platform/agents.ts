@@ -149,6 +149,36 @@ export interface RecordsState {
   readonly locked: { readonly path: string; readonly why: RecordsLock } | null;
 }
 
+/** "Check for changes by other programs" (R-3.6.87): the intervals offered, in seconds; 0 is off. */
+export const CHANGE_CHECK_CHOICES = [0, 1, 2, 5, 10, 30] as const;
+export type ChangeCheckSeconds = (typeof CHANGE_CHECK_CHOICES)[number];
+/** The interval until the person chooses another (R-3.6.87). */
+export const DEFAULT_CHANGE_CHECK: ChangeCheckSeconds = 2;
+
+export const CHECK_LINES = ["pass", "fail", "not_checked"] as const;
+/** One line of a sandbox check (R-3.3.93): ✓, ✗ with its fix, or not reached. */
+export type CheckLine = (typeof CHECK_LINES)[number];
+/** How a process reached the vault's folder (R-3.3.83, R-3.3.93; vault_core::vault::presence::Mount). */
+export const MOUNTS = ["local", "fuse", "9p", "unknown"] as const;
+export type Mount = (typeof MOUNTS)[number];
+/** Where a sandbox check stands (vault_core::vault::probe::Status::STATES). */
+export const CHECK_STATES = ["waiting", "running", "done", "expired", "gone"] as const;
+
+/** What a sandbox check found (R-3.3.93; vault_core::vault::probe::CheckResult). */
+export interface SandboxCheckResult {
+  readonly sameVault: CheckLine;
+  readonly writesReachApp: CheckLine;
+  readonly locksShared: CheckLine;
+  readonly ownedByYou: CheckLine;
+  /** How the sandbox reaches the folder. */
+  readonly mount: Mount | null;
+}
+
+/** Where a sandbox check stands (vault_core::vault::probe::Status). */
+export type SandboxCheckStatus =
+  | { readonly state: "waiting" | "running" | "expired" | "gone" }
+  | { readonly state: "done"; readonly result: SandboxCheckResult };
+
 /** The connect engine, on the desktop only (absent on the web, R-3.6.78). */
 export interface AgentsApi {
   overview(): Promise<AgentsOverview>;
@@ -166,6 +196,13 @@ export interface AgentsApi {
   terminal(): Promise<TerminalPath>;
   terminalAdd(): Promise<TerminalPath>;
   terminalUndo(): Promise<TerminalPath>;
+  /** Starts a sandbox check of the vault (R-3.3.93): its code. */
+  checkStart(vault: VaultId): Promise<string>;
+  checkStatus(vault: VaultId, code: string): Promise<SandboxCheckStatus>;
+  /** Ends a check; its files go. */
+  checkCancel(vault: VaultId, code: string): Promise<void>;
+  /** "Check for changes by other programs" (R-3.6.87), applied at once. */
+  setChangeCheck(seconds: ChangeCheckSeconds): Promise<void>;
 }
 
 // ---- Decoding: a reply that isn't what the contract says is a TypeError, never a cast. ----
@@ -357,5 +394,33 @@ export function decodeTerminal(raw: unknown): TerminalPath {
     at: textOrNull(f, "at", what),
     change: textOrNull(f, "change", what),
     kind: oneOf(f, "kind", ["profile", "userPath"] as const, what),
+  };
+}
+
+export function decodeCheckStarted(raw: unknown): string {
+  return text(record(raw, "agents_check_start"), "code", "agents_check_start");
+}
+
+export function decodeCheckStatus(raw: unknown): SandboxCheckStatus {
+  const what = "agents_check_status";
+  const f = record(raw, what);
+  const state = oneOf(f, "state", CHECK_STATES, what);
+  if (state !== "done") return { state };
+  const r = record(f["result"], what);
+  return {
+    state,
+    result: {
+      sameVault: oneOf(r, "same_vault", CHECK_LINES, what),
+      writesReachApp: oneOf(r, "writes_reach_app", CHECK_LINES, what),
+      locksShared: oneOf(r, "locks_shared", CHECK_LINES, what),
+      ownedByYou: oneOf(r, "owned_by_you", CHECK_LINES, what),
+      mount: oneOfOrNull(r, "mount", MOUNTS, what),
+    },
+  };
+}
+
+export function decodeNothing(what: string): (raw: unknown) => void {
+  return (raw) => {
+    if (raw !== null && raw !== undefined) throw new TypeError(`${what}: not null`);
   };
 }

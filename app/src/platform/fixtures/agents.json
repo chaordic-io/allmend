@@ -116,5 +116,12 @@
   "terminalUnreadable": { "state": "unreadable", "at": "/home/me/.zshrc", "change": "# >>> allmend >>>\nexport PATH=\"/home/me/.local/share/allmend/bin:$PATH\"\n# <<< allmend <<<\n", "kind": "profile" },
   "recordsMovedAside": { "movedAside": { "path": "/home/me/.config/allmend/connections.json", "kept": "/home/me/.config/allmend/connections.json.damaged-20261129T172705Z" }, "lockedPath": null, "locked": null },
   "recordsLocked": { "movedAside": null, "lockedPath": "/home/me/.config/allmend/connections.json", "locked": "newerVersion" },
-  "terminalWindows": { "state": "available", "at": "Path", "change": "C:\\Users\\me\\AppData\\Local\\Allmend\\bin", "kind": "userPath" }
+  "terminalWindows": { "state": "available", "at": "Path", "change": "C:\\Users\\me\\AppData\\Local\\Allmend\\bin", "kind": "userPath" },
+  "changeCheck": { "choices": [0, 1, 2, 5, 10, 30], "default": 2 },
+  "checkStarted": { "code": "K7Q2XM" },
+  "checkWaiting": { "state": "waiting" },
+  "checkDone": {
+    "state": "done",
+    "result": { "same_vault": "pass", "writes_reach_app": "fail", "locks_shared": "pass", "owned_by_you": "not_checked", "mount": "9p", "exchange": false, "kernel_locks_shared": false }
+  }
 }

@@ -254,6 +254,15 @@ pub enum Command {
         #[command(subcommand)]
         command: TokenCommand,
     },
+    // R-3.3.93.
+    /// Check a sandbox's connection to the vault, with the code Allmend's Connect dialog shows:
+    /// the same folder, the agent's writes reaching the app, the write lock shared, the files
+    /// yours. Run it inside the sandbox while the app shows the code.
+    Check {
+        /// The code the app shows (six letters and digits).
+        #[arg(long)]
+        code: String,
+    },
     // R-3.3.73.
     /// Print help: `allmend help agents` prints the full guide for agents,
     /// `allmend help <command>` a command's options.
