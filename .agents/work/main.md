@@ -12,8 +12,8 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Agents step 8 committed. Next: **agents step 9** (queue row 4): e2e journeys for steps 4–8 (desktop and
-web), screenshots at three widths, then TEST BUILD 3c and commit.
+Test build 3c committed (agents in the app done). Next: **friendlier linking** (queue row 5;
+docs/proposals/friendlier-linking.md §6: step 0 decisions + spec, then steps 1–7).
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
@@ -33,7 +33,6 @@ web), screenshots at three widths, then TEST BUILD 3c and commit.
 
 | # | Step | Est. | Where |
 |---|---|---|---|
-| 4 | Agents step 9: e2e journeys, screenshots, then TEST BUILD 3c, commit | 4.5 h | |
 | 5 | Friendlier linking (its step 1: `[[` suggestions miss tasks without @id, session/mod.rs `suggest`; a same-titled note may link the first one, R-3.1.49) | 9.5 h | proposals/friendlier-linking.md |
 | 6 | Notes round: templates, "Today's note", note embeds, outline panel, bookmarks, KaTeX math, tabs + split view (proposal to write first) | 23 h | decision 2026-11-30-first-release-adds-templates-… |
 | 7 | LikeC4 diagrams in notes (proposal to write first) | 8 h | |
@@ -69,5 +68,5 @@ nothing
 
 ## State
 
-- Last commits: (step 8, this commit), a39d371 (L1 + L2), cfb3609 (agents step 6).
+- Last commits: (test build 3c, this commit), 605753a (step 8), a39d371 (L1 + L2).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

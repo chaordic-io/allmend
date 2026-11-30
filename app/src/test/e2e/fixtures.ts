@@ -307,3 +307,17 @@ export function needsCoreApi(api: string): void {
 }
 
 export { expect };
+
+/**
+ * For a journey where an agent works through the real CLI: the desktop vault's folder, with
+ * `task` (a task line, its `@assign` and `@id` included) added to the Inbox and shown there.
+ * Desktop only: the web build's vault is in the browser, where no CLI reaches it.
+ */
+export async function inboxTaskForAgent(app: AppDriver, vault: VaultFiles, task: string, title: string): Promise<string> {
+  const root = vault.root;
+  if (root === undefined) throw new Error("the desktop vault has a folder");
+  await app.click({ role: "link", name: "Inbox" });
+  await vault.write("Inbox.md", `${await vault.read("Inbox.md")}${task}\n`);
+  await app.waitForText(title, 15_000);
+  return root;
+}

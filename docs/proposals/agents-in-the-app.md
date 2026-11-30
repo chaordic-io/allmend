@@ -900,6 +900,13 @@ follow in the first update. The recommendation is to keep all of it: the visuals
   `useRichT` for sentences with buttons in them. Assumed (spec markers): the timeline's place and
   limit, the bars' design, the help page's place and content.
 
+- **Step 9** (2026-11-30): e2e journeys through the real core (app/src/test/e2e/agentsActivity.e2e.ts):
+  an agent's completion with the real `allmend done --as` worded in the Changes feed, counted in the
+  band, the card and the bars, and on its timeline; a read on the timeline; Settings' read-log
+  switch and Forget on the device's files; the Recommended setup page from Settings and by its
+  address (desktop and web); screenshots at three widths in both themes (steps 6 and 8). Test build
+  3c. The desktop suite on macOS and Windows runs in CI (check.yml), which needs the owner's push.
+
 ## Q-a. Answers
 
 Product owner, 2026-11-29: "Agree with everything." Every recommended answer in §Q; the full scope

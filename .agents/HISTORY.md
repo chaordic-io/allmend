@@ -170,3 +170,13 @@ end-to-end and smoke numbers). Example:
   for "Today:" in fr/es/it/sv/da/nb), 1 rejected. Assumed: timeline place/limit, bar design, help
   page place/content. Gate green (Rust 1926, app 1410, wasm-js 66); e2e web 141 + desktop 72; smoke;
   bundles; AppImage; screenshots at three widths, both themes.
+
+- 2026-11-30 16:45: TEST BUILD 3c, agents in the app complete (steps 0–9). Step 9: e2e journeys
+  through the real core and CLI (agentsActivity.e2e.ts: an agent's `allmend done` worded in the
+  feed, counted and drawn, on the timeline; a read on the timeline; the read log's switch and
+  Forget; the help page). The first verification failed on `make dup` (the new journey repeated
+  the Agents page journey's opening; now `inboxTaskForAgent`). Gate green (Rust 1926, app 1410);
+  e2e web 143 + desktop 75; smoke; bundles (target/release/bundle: AppImage, deb, rpm); AppImage.
+  To try: connect an agent, let it work, watch Agents (band, bars, timeline) and Changes (task
+  lines); Settings → Agents → "What agents read"; "Why a sandbox?". macOS/Windows desktop e2e run
+  in CI after the owner's push.

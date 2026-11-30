@@ -4,16 +4,12 @@
 // when it was last used; "See its changes" opens the Changes feed filtered to it.
 // Desktop only: the web build's vault is in the browser, where no CLI reaches it.
 import { execFileSync } from "node:child_process";
-import { cliBinary, expect, test } from "./fixtures";
+import { cliBinary, expect, inboxTaskForAgent, test } from "./fixtures";
 
 test("R-3.6.82, R-3.6.83: an agent's claim through the CLI shows on its card, and its changes in the feed", async ({ launch }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop only: the CLI writes the vault's folder");
   const { app, vault } = await launch();
-  const root = vault.root;
-  if (root === undefined) throw new Error("the desktop vault has a folder");
-  await app.click({ role: "link", name: "Inbox" });
-  await vault.write("Inbox.md", `${await vault.read("Inbox.md")}- [ ] Draft the launch post @assign(agent:scout) @id(t-launch)\n`);
-  await app.waitForText("Draft the launch post", 15_000);
+  const root = await inboxTaskForAgent(app, vault, "- [ ] Draft the launch post @assign(agent:scout) @id(t-launch)", "Draft the launch post");
   // The agent takes it as an agent does without MCP (R-3.3.84, R-3.3.87).
   execFileSync(cliBinary, ["claim", "t-launch", "--as", "agent:scout", "--vault", root], { encoding: "utf8" });
   await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Draft the launch post.*@status\(In progress\)/m);
