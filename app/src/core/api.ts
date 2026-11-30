@@ -1,22 +1,24 @@
 import type {
-  AgentChange,
-  AgentSummary,
-  AssignChoice,
   AddedAttachment,
+  AgentActivity,
+  AgentChange,
+  AgentReads,
+  AgentSummary,
   ApplyResult,
+  AssignChoice,
   AttachmentInfo,
-  FileInfo,
   Backlink,
   CapturePreview,
   CaptureRequest,
   CaptureResult,
-  ContextOptions,
-  ContextTextCheck,
-  ContextPack,
-  DateOrder,
   ChangeEntry,
   Conflict,
+  ContextOptions,
+  ContextPack,
+  ContextTextCheck,
   CoreEvent,
+  DateOrder,
+  FileInfo,
   FolderEntry,
   HistoryFilter,
   LinkRef,
@@ -28,10 +30,11 @@ import type {
   Op,
   ParsedNote,
   ProjectSummary,
+  ReadsFilter,
   SearchHit,
+  SearchKind,
   SearchRequest,
   SearchResult,
-  SearchKind,
   Span,
   StatusChoice,
   SyncStatus,
@@ -97,6 +100,10 @@ export interface CoreApi {
   listAgents(scope: VaultScope): Promise<readonly AgentSummary[]>;
   /** An agent's `label`, `color` or `claim` in the vault's `config.toml`, written as the app (R-3.3.88). */
   setAgent(vault: VaultId, name: string, change: AgentChange): Promise<void>;
+  /** Each agent's activity by local day in the scope's vaults (R-3.10.37): one entry per vault an agent changed. */
+  agentActivity(scope: VaultScope): Promise<readonly AgentActivity[]>;
+  /** What agents read through Allmend, grouped for the timeline (R-3.10.36), newest first; the web keeps none. */
+  agentReads(scope: VaultScope, filter: ReadsFilter): Promise<readonly AgentReads[]>;
   /** Whether the read log is on for every vault in scope on this device (R-3.3.97, R-3.6.90); the web keeps none. */
   readsEnabled(scope: VaultScope): Promise<boolean>;
   /** Turns the read log on or off in every vault in scope on this device (R-3.6.90). */

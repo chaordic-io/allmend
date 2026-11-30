@@ -278,6 +278,37 @@ export function withAgents(core: FakeCore): void {
     { ...base, id: "c-b1", actor: "agent:codex", at: at(5 * 60), op: "modify", paths: [PROJECT_PATH] },
     ...core.data.history,
   ];
+  // What they did by day (R-3.10.37): the 7 local days ending today, oldest first.
+  const day = (back: number) => {
+    const d = new Date(Date.now() - back * 86_400_000);
+    return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const week = (rows: readonly [number, number, number, number][]) =>
+    rows.map(([completed, created, edited, asked], i) => ({ day: day(6 - i), completed, created, edited, asked }));
+  core.data.activity = [
+    {
+      vault: VAULT.id,
+      name: "claude",
+      days: week([[1, 2, 3, 0], [0, 0, 0, 0], [3, 1, 4, 0], [2, 0, 2, 1], [0, 1, 1, 0], [5, 2, 6, 0], [4, 1, 6, 1]]),
+      week: { completed: 9, created: 4, edited: 13, asked: 2 },
+    },
+    { vault: VAULT.id, name: "codex", days: week([[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [1, 0, 1, 0], [0, 0, 0, 0]]), week: { completed: 1, created: 0, edited: 1, asked: 0 } },
+  ];
+  // What Claude read through Allmend for the announcement (R-3.10.36).
+  core.data.reads = [
+    {
+      vault: VAULT.id,
+      actor: "agent:claude",
+      task: "t-anno",
+      task_title: "Draft the launch announcement",
+      day: day(0),
+      reads: [
+        { time: at(9), kind: "context", path: null, id: "t-anno" },
+        { time: at(8), kind: "note", path: "Brand voice.md", id: null },
+        { time: at(8), kind: "note", path: PROJECT_PATH, id: null },
+      ],
+    },
+  ];
 }
 
 /**

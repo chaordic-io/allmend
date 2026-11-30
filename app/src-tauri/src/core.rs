@@ -20,10 +20,10 @@ use vault_core::model::Span;
 use vault_core::paths::{VaultPath, is_attachment};
 use vault_core::query::Assignee;
 use vault_core::session::api::{
-    AgentSummary, ApplyResult, Backlink, CapturePreview, CaptureRequest, CaptureResult,
-    ChangeEntry, FolderEntry, HistoryFilter, NoteDocument, NoteSummary, Op, ProjectSummary,
-    SearchHit, SearchKind, SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail,
-    TaskQuery, TaskQueryResult, VaultLocation, VaultSummary,
+    AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, CapturePreview, CaptureRequest,
+    CaptureResult, ChangeEntry, FolderEntry, HistoryFilter, NoteDocument, NoteSummary, Op,
+    ProjectSummary, ReadsFilter, SearchHit, SearchKind, SearchRequest, SearchResult, StatusChoice,
+    TaskAddress, TaskDetail, TaskQuery, TaskQueryResult, VaultLocation, VaultSummary,
 };
 use vault_core::session::{ApiError, ContextOptions, ContextPack, Session, merge};
 use vault_core::vault::{
@@ -1126,6 +1126,56 @@ pub fn core_set_agent(
         .set_agent(&name, &change, &ACTOR)
 }
 
+/// Each agent's activity by local day in the scope's vaults (R-3.10.37): one entry per vault.
+///
+/// # Errors
+/// An unknown vault; history can't be read.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_agent_activity(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+) -> Result<Vec<AgentActivity>, ApiError> {
+    let mut out = Vec::new();
+    for open in vaults.scoped(&scope)? {
+        out.extend(open.session().agent_activity()?);
+    }
+    Ok(out)
+}
+
+/// The read log grouped for the Agents timeline in the scope's vaults (R-3.10.36), newest first
+/// across them.
+///
+/// # Errors
+/// An unknown vault; a bad `since`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_agent_reads(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+    filter: ReadsFilter,
+) -> Result<Vec<AgentReads>, ApiError> {
+    let mut out = Vec::new();
+    for open in vaults.scoped(&scope)? {
+        out.extend(open.session().agent_reads(&filter)?);
+    }
+    newest_first(&mut out);
+    Ok(out)
+}
+
+/// Orders read groups of several vaults (each vault's newest first) by their newest read, as a
+/// time: RFC 3339 texts with fractions of different lengths don't sort as text (R-3.10.7). A
+/// group whose time doesn't parse goes last; equal times keep their order.
+fn newest_first(groups: &mut [AgentReads]) {
+    groups.sort_by_cached_key(|g| {
+        std::cmp::Reverse(
+            g.reads
+                .last()
+                .and_then(|r| r.time.parse::<jiff::Timestamp>().ok()),
+        )
+    });
+}
+
 /// Whether the read log is on for every vault in scope on this device (R-3.3.97, R-3.6.90):
 /// off when any of them has it off, so turning it on is always offered where one is off.
 ///
@@ -1436,8 +1486,8 @@ pub fn core_sync_status() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        ACTOR, OpenVault, Vaults, ZoneWatch, nested_vault, open_session, simplified, take_in,
-        without_verbatim_prefix,
+        ACTOR, OpenVault, Vaults, ZoneWatch, nested_vault, newest_first, open_session, simplified,
+        take_in, without_verbatim_prefix,
     };
     use std::path::{Path, PathBuf};
     use vault_core::history::Actor;
@@ -1690,5 +1740,37 @@ mod tests {
             "{event:?}"
         );
         assert_eq!(take_in(&open, vec![event]), Some(vec![scan]));
+    }
+
+    #[test]
+    fn r_3_10_36_read_groups_of_several_vaults_newest_first_by_time() {
+        use vault_core::session::api::{AgentReads, ReadItem};
+        use vault_core::vault::reads::ReadKind;
+        let group = |vault: &str, time: &str| AgentReads {
+            vault: vault.into(),
+            actor: "agent:claude".into(),
+            task: None,
+            task_title: Some(vault.into()),
+            day: "2026-11-25".into(),
+            reads: vec![ReadItem {
+                time: time.into(),
+                kind: ReadKind::Note,
+                path: Some("a.md".into()),
+                id: None,
+            }],
+        };
+        // As text "…05Z" sorts after "…05.5Z"; as times it is earlier.
+        let mut groups = vec![
+            group("a", "2026-11-25T10:00:05Z"),
+            group("b", "2026-11-25T10:00:05.5Z"),
+            group("c", "not a time"),
+            group("d", "2026-11-25T10:00:06.25Z"),
+        ];
+        newest_first(&mut groups);
+        let order: Vec<&str> = groups
+            .iter()
+            .filter_map(|g| g.task_title.as_deref())
+            .collect();
+        assert_eq!(order, ["d", "b", "a", "c"]);
     }
 }

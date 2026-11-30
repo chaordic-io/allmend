@@ -8,6 +8,7 @@ import type { VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import type { AgentPlan, AgentsApi, AgentsOverview, AgentTarget, CheckLine, CopyReason, Hint, PlanRequest, SandboxCheckResult, SandboxCheckStatus, SandboxSetup } from "../../platform/agents";
+import { AgentsHelp, RUN_AS_YOU } from "../agents/AgentsHelp";
 import { rememberCheck } from "../agents/sandboxChecks";
 import { CLI_NAME, PRODUCT_NAME } from "../../product";
 import { useAppState } from "../AppState";
@@ -37,6 +38,7 @@ type Step =
   | { readonly kind: "sandbox"; readonly setup: SandboxSetup }
   | { readonly kind: "probe"; readonly setup: SandboxSetup }
   | { readonly kind: "help"; readonly from: Step }
+  | { readonly kind: "why"; readonly from: Step }
   | { readonly kind: "check" };
 
 const HINTS: Readonly<Record<Hint, MessageKey>> = {
@@ -244,15 +246,15 @@ function SandboxCheck({
   const [code, setCode] = useState<string | null>(null);
   const [status, setStatus] = useState<SandboxCheckStatus>({ state: "waiting" });
   const [error, setError] = useState<CoreError | null>(null);
-  // The help is shown in place of the check, which stays mounted: its code stays valid and a
-  // result stays on screen for Back (R-3.6.88).
-  const [helping, setHelping] = useState(false);
+  // The help, and from it why a sandbox (R-3.6.95), are shown in place of the check, which stays
+  // mounted: its code stays valid and a result stays on screen for Back (R-3.6.88).
+  const [helping, setHelping] = useState<"no" | "help" | "why">("no");
   // A view replaced in place (the help, a new round) gives the heading focus, as a new step does.
   const [moved, setMoved] = useState(0);
   useEffect(() => {
     if (moved > 0) headingRef.current?.focus();
   }, [moved, headingRef]);
-  const show = (help: boolean) => {
+  const show = (help: "no" | "help" | "why") => {
     setHelping(help);
     setMoved((n) => n + 1);
   };
@@ -293,15 +295,26 @@ function SandboxCheck({
   }, [agents, vault, agent, round]);
   const command = code === null ? "" : `${CLI_NAME} check --vault ${setup.mount} --code ${code}`;
   const result = status.state === "done" ? status.result : null;
-  if (helping) {
-    const backToCheck = (
+  if (helping !== "no") {
+    const backTo = (to: "no" | "help") => (
       <button type="button" className="button" onClick={() => {
-        show(false);
+        show(to);
       }}>
         {t("connect.back")}
       </button>
     );
-    return <SandboxHelp back={backToCheck} headingRef={headingRef} headingId={headingId} />;
+    return helping === "why" ? (
+      <SandboxWhy back={backTo("help")} headingRef={headingRef} headingId={headingId} />
+    ) : (
+      <SandboxHelp
+        back={backTo("no")}
+        onWhy={() => {
+          show("why");
+        }}
+        headingRef={headingRef}
+        headingId={headingId}
+      />
+    );
   }
   return (
     <>
@@ -334,7 +347,7 @@ function SandboxCheck({
                 {SPACE}
                 <span className="connect__result-name">{t(row.label)}</span>
                 <span className="visually-hidden">{SPACE}{t(LINE_STATES[line])}</span>
-                {line === "fail" && <p className="connect__fix">{t(row.fix, { product: PRODUCT_NAME })}</p>}
+                {line === "fail" && <p className="connect__fix">{t(row.fix, { product: PRODUCT_NAME, ...RUN_AS_YOU })}</p>}
               </li>
             );
           })}
@@ -344,7 +357,7 @@ function SandboxCheck({
       <div className="dialog__actions">
         {back}
         <button type="button" className="button" onClick={() => {
-          show(true);
+          show("help");
         }}>
           {t("connect.help.open")}
         </button>
@@ -376,7 +389,17 @@ const HELP_SECTIONS: readonly { readonly title: MessageKey; readonly body: Messa
   { title: "connect.help.remote.title", body: "connect.help.remote.body" },
 ];
 
-function SandboxHelp({ back, headingRef, headingId }: { readonly back: ReactNode; readonly headingRef: React.RefObject<HTMLHeadingElement | null>; readonly headingId: string }) {
+function SandboxHelp({
+  back,
+  onWhy,
+  headingRef,
+  headingId,
+}: {
+  readonly back: ReactNode;
+  readonly onWhy: () => void;
+  readonly headingRef: React.RefObject<HTMLHeadingElement | null>;
+  readonly headingId: string;
+}) {
   const t = useT();
   return (
     <>
@@ -386,9 +409,39 @@ function SandboxHelp({ back, headingRef, headingId }: { readonly back: ReactNode
       {HELP_SECTIONS.map((section) => (
         <section key={section.title} className="connect__help" aria-label={t(section.title)}>
           <h4 className="connect__substep">{t(section.title)}</h4>
-          <p className="connect__help-body">{t(section.body, { product: PRODUCT_NAME, command: CLI_NAME })}</p>
+          <p className="connect__help-body">{t(section.body, { product: PRODUCT_NAME, command: CLI_NAME, ...RUN_AS_YOU })}</p>
         </section>
       ))}
+      <WhyLink onWhy={onWhy} />
+      <div className="dialog__actions">{back}</div>
+    </>
+  );
+}
+
+/**
+ * "Why a sandbox?" (R-3.6.95): opens the Recommended setup inside the dialog, as a step with Back,
+ * so the flow, its typed name and a running check are kept (R-3.6.88).
+ */
+function WhyLink({ onWhy }: { readonly onWhy: () => void }) {
+  const t = useT();
+  return (
+    <p>
+      <button type="button" className="link-button" onClick={onWhy}>
+        {t("help.agents.link")}
+      </button>
+    </p>
+  );
+}
+
+/** The Recommended setup (R-3.6.95) as a step of the dialog, without its link out to Settings. */
+function SandboxWhy({ back, headingRef, headingId }: { readonly back: ReactNode; readonly headingRef: React.RefObject<HTMLHeadingElement | null>; readonly headingId: string }) {
+  const t = useT();
+  return (
+    <>
+      <h3 ref={headingRef} id={headingId} className="connect__step" tabIndex={-1}>
+        {t("help.agents.title")}
+      </h3>
+      <AgentsHelp settingsLink={false} sectionLevel={4} />
       <div className="dialog__actions">{back}</div>
     </>
   );
@@ -773,6 +826,11 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
             <Copyable label={t("connect.copy.line")} text={setup.line} />
           </li>
         </ol>
+        <WhyLink
+          onWhy={() => {
+            setStep({ kind: "why", from: step });
+          }}
+        />
         <div className="dialog__actions">
           {backToDetails}
           <button type="button" className="button" onClick={() => {
@@ -805,7 +863,18 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
         />
       );
   } else if (step.kind === "help") {
-    body = <SandboxHelp back={back(step.from)} headingRef={heading} headingId={stepId} />;
+    body = (
+      <SandboxHelp
+        back={back(step.from)}
+        onWhy={() => {
+          setStep({ kind: "why", from: step });
+        }}
+        headingRef={heading}
+        headingId={stepId}
+      />
+    );
+  } else if (step.kind === "why") {
+    body = <SandboxWhy back={back(step.from)} headingRef={heading} headingId={stepId} />;
   } else if (vault !== null) {
     const waiting = targetName ?? `${AGENT_PREFIX}${name}`;
     // In a sandbox the vault is at its mount, not at the folder on this computer.

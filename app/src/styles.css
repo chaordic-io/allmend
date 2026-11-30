@@ -4473,6 +4473,148 @@ svg {
   color: var(--muted);
 }
 
+/* What an agent did (R-3.6.91 to R-3.6.94): the band above the cards, each card's day and week,
+   its bars and its timeline. */
+.agents-today {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 4px;
+}
+
+.agents-today p {
+  margin: 0.25rem 0;
+}
+
+.agent-activity {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.agent-activity__line {
+  margin: 0;
+}
+
+.agent-bars {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.agent-bars__chart {
+  color: var(--agent-bar);
+  width: 100%;
+  max-width: 28rem;
+  height: auto;
+}
+
+/* The app's icons stroke every SVG shape (svg { stroke: currentcolor }); the chart's day names are
+   text, and its bars are drawn with a thin line. */
+.agent-bars__chart * {
+  stroke-width: 1;
+}
+
+.agent-bars__day {
+  fill: var(--muted);
+  stroke: none;
+  font-size: 10px;
+}
+
+.agent-bars__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+  font-size: 0.875rem;
+}
+
+.agent-bars__legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+/* Each swatch is drawn as its series is: solid, hatched, outlined (never colour alone, WCAG 1.4.1). */
+.agent-bars__swatch {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1px solid currentColor;
+  color: var(--agent-bar);
+}
+
+.agent-bars__swatch--completed {
+  background: currentColor;
+}
+
+.agent-bars__swatch--created {
+  background: repeating-linear-gradient(45deg, currentColor 0 2px, transparent 2px 4px);
+}
+
+.agent-bars__swatch--edited {
+  background: transparent;
+}
+
+.agent-bars__summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.agent-bars__table table {
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.agent-bars__table th,
+.agent-bars__table td {
+  padding: 0.125rem 0.5rem;
+  text-align: start;
+}
+
+.agent-bars__table td {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.agent-timeline > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.agent-timeline__heading {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.9375rem;
+}
+
+.agent-timeline__paths {
+  margin: 0.25rem 0 0;
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+/* An entry new since the last read slides in (R-3.6.94); no motion when the system asks for less. */
+.agent-timeline__new {
+  animation: agent-timeline-in 240ms ease-out;
+}
+
+@keyframes agent-timeline-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-timeline__new {
+    animation: none;
+  }
+}
+
 .agent-card__foot {
   margin: 12px 0 0;
 }
@@ -4818,4 +4960,27 @@ svg {
 
 .context__group .dialog__note {
   margin: 0 0 6px;
+}
+
+/* The Recommended setup help page (R-3.6.95). */
+.help {
+  max-width: 44rem;
+  line-height: 1.55;
+}
+
+.help h2,
+.help h4 {
+  margin: 1.25rem 0 0.375rem;
+  font-size: 1.0625rem;
+}
+
+.help__command {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.help code {
+  overflow-wrap: anywhere;
 }

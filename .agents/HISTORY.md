@@ -161,3 +161,12 @@ end-to-end and smoke numbers). Example:
   pinned by catalogue tests. Review: 15 found, 13 fixed (the Give dialog lacked the new reason's
   wording; held_task ignored the identity), 1 rejected, 1 question taken as recommended (assumed).
   Gate green (Rust 1918, app 1387); e2e web 141 + desktop 72; smoke; bundles; AppImage.
+
+- 2026-11-30 16:15: agents step 8, the Agents page part 2 (R-3.10.37, R-3.6.91–95):
+  `Session::agent_activity`, the today band, each card's today/this week, 7-day bars with summary
+  and table, the timeline (the feed's entries plus reads), polite live notices, and the Recommended
+  setup page `#/help/agents`. Review: 24 found, 24 fixed (edited counted renames twice and
+  attachments; week.asked double-counted; read groups of two vaults collided; standalone phrases
+  for "Today:" in fr/es/it/sv/da/nb), 1 rejected. Assumed: timeline place/limit, bar design, help
+  page place/content. Gate green (Rust 1926, app 1410, wasm-js 66); e2e web 141 + desktop 72; smoke;
+  bundles; AppImage; screenshots at three widths, both themes.

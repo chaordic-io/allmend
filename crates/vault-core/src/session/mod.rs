@@ -7,6 +7,7 @@
 //! Pure apart from the storage: the clock, randomness and the viewer's local time come in.
 
 mod access;
+mod agent_activity;
 mod agents;
 mod answers;
 pub mod api;
@@ -956,7 +957,7 @@ impl Session {
 
     /// An event of a change's activity in the session's shape (R-3.10.35): a blocker's title
     /// and whether it asks a person, as the vault is now.
-    fn activity_event(&self, e: TaskEvent) -> ActivityEvent {
+    pub(super) fn activity_event(&self, e: TaskEvent) -> ActivityEvent {
         let blocker = e
             .blocker
             .as_deref()

@@ -12,6 +12,7 @@ const route: fc.Arbitrary<Route> = fc.oneof(
   fc.record({ section: fc.constant("notes" as const), path, line: fc.integer({ min: 1, max: 999_999_999 }) }),
   fc.constant({ section: "projects" } as const),
   fc.constant({ section: "search" } as const),
+  fc.constant({ section: "help", topic: "agents" } as const),
   fc.record({ section: fc.constant("search" as const), q: fc.string({ maxLength: 30 }) }),
   fc.record({ section: fc.constant("projects" as const), key: segment }),
   fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom("tasks" as const, "notes" as const) }),
@@ -24,6 +25,14 @@ describe("routes", () => {
         expect(parseHash(formatHash(r))).toEqual(r);
       }),
     );
+  });
+
+  it("R-3.6.95: addresses the Recommended setup help page, and no other topic", () => {
+    expect(formatHash({ section: "help", topic: "agents" })).toBe("#/help/agents");
+    expect(parseHash("#/help/agents")).toEqual({ section: "help", topic: "agents" });
+    expect(parseHash("#/help")).toBeNull();
+    expect(parseHash("#/help/other")).toBeNull();
+    expect(parseHash("#/help/agents?x=1")).toBeNull();
   });
 
   it("R-3.6.55: addresses the search page with its text, encoded", () => {

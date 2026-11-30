@@ -2,36 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { IntlProvider } from "react-intl";
-import { CoreProvider } from "../../core/CoreProvider";
 import { CoreError } from "../../core/errors";
 import type { AgentMount, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
-import { PlatformProvider } from "../../platform/PlatformProvider";
 import { createDemoCore, withAgents } from "../../test/demoData";
+import { agentsPage } from "../../test/agentsPage";
 import { agentOf, createFakeCore, refOf, task, VAULT, type FakeCore } from "../../test/fakeCore";
-import { appStateOf, createFakePlatform, present } from "../../test/render";
-import { AppStateProvider } from "../AppState";
-import { ToastProvider } from "../Toast";
+import { present } from "../../test/render";
 import { AGENTS_REFRESH_MS, AgentsView } from "./AgentsView";
 import { lastCheck, rememberCheck, SANDBOX_CHECKS_KEY } from "./sandboxChecks";
-import { SharedAgents } from "./SharedAgents";
 
 function wrap(core: FakeCore, children: ReactNode, vaults: readonly VaultSummary[] = [VAULT], bump: () => void = () => undefined) {
-  const state = { ...appStateOf(VAULT, { kind: "all" }), vaults, bump };
-  return (
-    <IntlProvider locale="en-US" messages={en}>
-      <CoreProvider core={core}>
-        <PlatformProvider platform={createFakePlatform()}>
-          <ToastProvider>
-            <AppStateProvider value={state}>
-              <SharedAgents>{children}</SharedAgents>
-            </AppStateProvider>
-          </ToastProvider>
-        </PlatformProvider>
-      </CoreProvider>
-    </IntlProvider>
-  );
+  return agentsPage(core, children, { vaults, bump });
 }
 
 function demo(): FakeCore {

@@ -48,6 +48,8 @@ describe("the Tauri core adapter", () => {
     await core.listAssignees(all);
     await core.listAgents(all);
     await core.setAgent(vault, "claude", { label: "Claude", color: null });
+    await core.agentActivity(all);
+    await core.agentReads(all, { actor: "agent:claude" });
     await core.readsEnabled(all);
     await core.setReadsEnabled(all, false);
     await core.forgetReads(all);
@@ -106,6 +108,9 @@ describe("the Tauri core adapter", () => {
     // R-3.10.33: an agent's change goes as given; `null` removes a key, a missing one leaves it.
     expect(args["core_list_agents"]).toEqual({ scope: all });
     expect(args["core_set_agent"]).toEqual({ vault, name: "claude", change: { label: "Claude", color: null } });
+    // R-3.10.37, R-3.10.36: the Agents page's activity and reads, by scope.
+    expect(args["core_agent_activity"]).toEqual({ scope: all });
+    expect(args["core_agent_reads"]).toEqual({ scope: all, filter: { actor: "agent:claude" } });
     // R-3.10.36: the read log's switch and Forget go to every vault in scope.
     expect(args["core_reads_enabled"]).toEqual({ scope: all });
     expect(args["core_set_reads_enabled"]).toEqual({ scope: all, on: false });

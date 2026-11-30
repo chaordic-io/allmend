@@ -7,6 +7,7 @@ import { useT } from "../../i18n/useT";
 import { formatHash, type Route } from "../../routing/routes";
 import { useAppState, useInVault } from "../AppState";
 import { ChangesView } from "../changes/ChangesView";
+import { AgentsHelp } from "../agents/AgentsHelp";
 import { AgentsView } from "../agents/AgentsView";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { EmptyState } from "../EmptyState";
@@ -36,7 +37,8 @@ const EMPTY: Readonly<Record<"inbox" | "today" | "upcoming", readonly [MessageKe
   upcoming: ["empty.upcoming.title", "empty.upcoming.body"],
 };
 
-const TITLES: Readonly<Record<Route["section"], MessageKey>> = {
+/** Each page's title: its heading and the window's title (Shell). */
+export const TITLES: Readonly<Record<Route["section"], MessageKey>> = {
   inbox: "nav.inbox",
   today: "nav.today",
   upcoming: "nav.upcoming",
@@ -48,6 +50,7 @@ const TITLES: Readonly<Record<Route["section"], MessageKey>> = {
   conflicts: "conflict.title",
   settings: "settings.title",
   search: "search.title",
+  help: "help.agents.title",
 };
 
 export function Heading({ title, subtitle }: { readonly title: string; readonly subtitle?: string }) {
@@ -336,6 +339,13 @@ export function Main({ route }: { readonly route: Route }) {
         <section className="section" aria-labelledby="section-title">
           {heading}
           <SettingsView />
+        </section>
+      );
+    case "help":
+      return (
+        <section className="section" aria-labelledby="section-title">
+          {heading}
+          <AgentsHelp />
         </section>
       );
     case "search":

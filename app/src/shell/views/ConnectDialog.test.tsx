@@ -296,15 +296,20 @@ describe("R-3.6.80: Use in your sandbox", () => {
 
 describe("R-3.3.93, R-3.6.88: Check connection for a sandbox", () => {
   /** Opens the sandbox steps for Claude Code with the clock faked, and starts the check. */
+  /** From the dialog's start to its sandbox step, for Claude Code. */
+  async function toSandboxStep(dialog: HTMLElement, user: User) {
+    await toDetails(dialog, user, "Claude Code", en["connect.how.sandbox"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.sandbox"] });
+  }
+
   async function probe(statuses: FakeAgents["checkStatuses"], before?: (agents: FakeAgents) => void): Promise<{ dialog: HTMLElement; user: User; agents: FakeAgents }> {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const platform = createFakePlatform("desktop");
     present(platform.agents).checkStatuses.push(...statuses);
     before?.(present(platform.agents));
     const { dialog, user, agents } = await openConnect({ platform });
-    await toDetails(dialog, user, "Claude Code", en["connect.how.sandbox"]);
-    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
-    await within(dialog).findByRole("heading", { name: en["connect.step.sandbox"] });
+    await toSandboxStep(dialog, user);
     await user.click(within(dialog).getByRole("button", { name: en["connect.checkConnection"] }));
     await within(dialog).findByRole("heading", { name: en["connect.step.probe"] });
     return { dialog, user, agents };
@@ -391,18 +396,59 @@ describe("R-3.3.93, R-3.6.88: Check connection for a sandbox", () => {
     expect(await within(dialog).findByRole("heading", { name: en["connect.step.probe"] })).toHaveFocus();
   });
 
-  it("keeps the check running while the help is read: the same code and its result after Back (R-3.6.88)", async () => {
-    const { dialog, user, agents } = await probe([{ state: "done", result: PASS }]);
+  /** A check with its result on screen, then its help opened. */
+  async function helpOverResult(): Promise<{ dialog: HTMLElement; user: User; agents: FakeAgents }> {
+    const opened = await probe([{ state: "done", result: PASS }]);
+    const { dialog, user } = opened;
     await advance(CHECK_POLL_MS);
     await within(dialog).findByRole("list", { name: en["connect.probe.results"] });
     await user.click(within(dialog).getByRole("button", { name: en["connect.help.open"] }));
     await within(dialog).findByRole("heading", { name: en["connect.help.title"] });
-    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    return opened;
+  }
+
+  /** Back on the check: the same code, its result, never started again nor cancelled (R-3.6.88). */
+  async function checkKept(dialog: HTMLElement, agents: FakeAgents) {
     await within(dialog).findByRole("heading", { name: en["connect.step.probe"] });
     expect(within(dialog).getByText("allmend check --vault /vault --code K7Q2XM")).toBeInTheDocument();
     expect(within(dialog).getByRole("list", { name: en["connect.probe.results"] })).toBeInTheDocument();
     expect(callsOf(agents, "checkStart")).toHaveLength(1);
     expect(callsOf(agents, "checkCancel")).toEqual([]);
+  }
+
+  it("keeps the check running while the help is read: the same code and its result after Back (R-3.6.88)", async () => {
+    const { dialog, user, agents } = await helpOverResult();
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    await checkKept(dialog, agents);
+  });
+
+  it("opens “Why a sandbox?” inside the dialog from the help, keeping the check and the hash (R-3.6.95, R-3.6.88)", async () => {
+    const { dialog, user, agents } = await helpOverResult();
+    const before = window.location.hash;
+    // A button in the dialog, not a link that leaves the page.
+    expect(within(dialog).queryByRole("link", { name: en["help.agents.link"] })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: en["help.agents.link"] }));
+    expect(await within(dialog).findByRole("heading", { name: en["help.agents.title"] })).toHaveFocus();
+    expect(within(dialog).getByRole("heading", { name: en["help.agents.why.title"] })).toBeInTheDocument();
+    // Its sections sit under the step's h3, not at the dialog title's level (WCAG 1.3.1).
+    expect(within(dialog).getByRole("heading", { name: en["help.agents.why.title"], level: 4 })).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { name: en["help.agents.how.title"], level: 4 })).toBeInTheDocument();
+    // Inside the dialog it doesn't link away to Settings.
+    expect(within(dialog).queryByRole("link", { name: "Settings → Agents" })).toBeNull();
+    expect(window.location.hash).toBe(before);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.help.title"] });
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    await checkKept(dialog, agents);
+  });
+
+  it("offers “Why a sandbox?” on the sandbox step, and Back returns to it (R-3.6.95)", async () => {
+    const { dialog, user } = await openConnect({ platform: createFakePlatform("desktop") });
+    await toSandboxStep(dialog, user);
+    await user.click(within(dialog).getByRole("button", { name: en["help.agents.link"] }));
+    expect(await within(dialog).findByRole("heading", { name: en["help.agents.title"] })).toHaveFocus();
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    expect(await within(dialog).findByRole("heading", { name: en["connect.step.sandbox"] })).toHaveFocus();
   });
 
   it("gives the step's heading focus after Check again, as the button goes with the round", async () => {

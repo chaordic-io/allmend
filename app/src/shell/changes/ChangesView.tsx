@@ -36,7 +36,7 @@ function shownAgent(colors: ReturnType<typeof colorsByName>, name: string): stri
 }
 
 /** How the feed's event lines name assignees and dates (R-3.6.89): an agent by its display name, a person by the handle written, a date in the chosen format. */
-function useEventWords(colors: ReturnType<typeof colorsByName>): EventWords {
+export function useEventWords(colors: ReturnType<typeof colorsByName>): EventWords {
   const t = useT();
   const intl = useIntl();
   const { preference: dateFormat } = useDateFormat();
@@ -49,7 +49,8 @@ function useEventWords(colors: ReturnType<typeof colorsByName>): EventWords {
   };
 }
 
-function Entry({ entry, words }: { readonly entry: ChangeEntry; readonly words: EventWords }) {
+/** One change of the feed: its time, its sentence, its task lines, its overwrite flag and Undo (also an agent's timeline's, R-3.6.92). */
+export function ChangeItem({ entry, words, className }: { readonly entry: ChangeEntry; readonly words: EventWords; readonly className?: string | undefined }) {
   const t = useT();
   const intl = useIntl();
   const core = useCore();
@@ -57,7 +58,7 @@ function Entry({ entry, words }: { readonly entry: ChangeEntry; readonly words: 
   const { bump } = useAppState();
   const fail = useReportError();
   return (
-    <li className="change">
+    <li className={className === undefined ? "change" : `change ${className}`}>
       <div className="change__head">
         <span className="change__time">{intl.formatTime(new Date(entry.at), { timeStyle: "short" })}</span>
         {!entry.reviewed && <span className="badge">{t("changes.unreviewed")}</span>}
@@ -167,7 +168,7 @@ function Group({ group, colors }: { readonly group: ChangeGroup; readonly colors
       </h2>
       <ul className="change-group__entries">
         {group.entries.map((entry) => (
-          <Entry key={entry.id} entry={entry} words={words} />
+          <ChangeItem key={entry.id} entry={entry} words={words} />
         ))}
       </ul>
     </section>

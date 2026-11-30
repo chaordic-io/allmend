@@ -890,6 +890,16 @@ follow in the first update. The recommendation is to keep all of it: the visuals
   example) and `released`, so no task change is silent. Confirmed by the owner (2026-11-30): "asks"
   from the vault now, 5 lines per change, the cold budget 400 ms (parsing alone takes about 210 ms).
 
+- **Step 8** (2026-11-30): `Session::agent_activity` (R-3.10.37; per agent and local day: completed,
+  created, notes edited, asked; the week from `week_start`; 15 ms warm for 5,000 changes in a debug
+  build), `agentActivity` and `agentReads` across both bridges; the Agents page's band and each
+  card's today and this week with counts that open the timeline (R-3.6.91), the timeline in a
+  disclosure, reusing the Changes feed's entry, with reads per task (R-3.6.92), the 7-day bars with
+  their summary and table (R-3.6.93), polite live notices at most once per 30 s per agent
+  (R-3.6.94), and the Recommended setup page at `#/help/agents` (R-3.6.95); 12 locales; a typed
+  `useRichT` for sentences with buttons in them. Assumed (spec markers): the timeline's place and
+  limit, the bars' design, the help page's place and content.
+
 ## Q-a. Answers
 
 Product owner, 2026-11-29: "Agree with everything." Every recommended answer in §Q; the full scope

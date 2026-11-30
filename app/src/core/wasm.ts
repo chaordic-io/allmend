@@ -56,6 +56,8 @@ export interface WebVaultLike {
   listViews(): unknown;
   listAssignees(): unknown;
   listAgents(): unknown;
+  agentActivity(): unknown;
+  agentReads(filter: unknown): unknown;
   setAgent(name: string, change: unknown): unknown;
   readNote(note: string): unknown;
   backlinks(note: string): unknown;
@@ -294,6 +296,8 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
       call(async () => {
         await write(get(vault), (v) => v.setAgent(name, change));
       }),
+    agentActivity: (scope) => call(() => all(scope, (v) => v.agentActivity())),
+    agentReads: (scope, filter) => call(() => all(scope, (v) => v.agentReads(filter))),
     // The web runs no `allmend mcp`, so it keeps no read log (R-3.3.97): always off, nothing to forget.
     readsEnabled: () => Promise.resolve(false),
     setReadsEnabled: () => Promise.resolve(),

@@ -1051,6 +1051,49 @@ export interface ChangeEntry {
   readonly events: readonly ActivityEvent[];
 }
 
+/** session::api `ActivityCounts`: what an agent did in a span of time (R-3.10.37). */
+export interface ActivityCounts {
+  readonly completed: number;
+  readonly created: number;
+  /** Notes it changed, each once per day. */
+  readonly edited: number;
+  /** Blockers it added that ask a person now. */
+  readonly asked: number;
+}
+
+/** session::api `AgentActivity`: one agent's activity in one vault by local day (R-3.10.37). */
+export interface AgentActivity {
+  readonly vault: VaultId;
+  readonly name: string;
+  /** The 7 local days ending today, oldest first; `day` is `YYYY-MM-DD`. */
+  readonly days: readonly (ActivityCounts & { readonly day: string })[];
+  /** Since the start of this week (the vault's week start). */
+  readonly week: ActivityCounts;
+}
+
+/** session::api `ReadsFilter` (R-3.10.36). */
+export interface ReadsFilter {
+  /** RFC 3339; only reads at or after it. */
+  readonly since?: string;
+  /** Only this actor's reads (`agent:claude`). */
+  readonly actor?: string;
+}
+
+/** vault::reads `ReadKind`. */
+export type ReadKind = "task" | "context" | "note" | "backlinks";
+
+/** session::api `AgentReads`: one agent's reads for one task on one UTC day (R-3.10.36). */
+export interface AgentReads {
+  /** The vault the reads were in, so groups from several vaults stay apart. */
+  readonly vault: VaultId;
+  readonly actor: Actor;
+  readonly task: string | null;
+  readonly task_title: string | null;
+  readonly day: string;
+  /** Oldest first. */
+  readonly reads: readonly { readonly time: string; readonly kind: ReadKind; readonly path: string | null; readonly id: string | null }[];
+}
+
 /** history::EventKind: what a change did to one task (R-3.3.95). */
 export type EventKind =
   | "created"

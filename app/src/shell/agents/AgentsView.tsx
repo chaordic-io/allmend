@@ -20,7 +20,9 @@ import { AgentIdentityDialog } from "./AgentIdentityDialog";
 import { StarterTasks } from "./StarterTasks";
 import { useNow } from "./useNow";
 import { useAgents } from "./SharedAgents";
-import { agentHandle, groupAgents, shownAgentName, type AgentCard } from "./agents";
+import { agentHandle, agentKey, groupAgents, shownAgentName, type AgentCard } from "./agents";
+import type { CardActivity } from "./activity";
+import { CardActivitySection, TodayBand, useAgentActivity, useLiveNotice } from "./Activity";
 import { lastCheck } from "./sandboxChecks";
 
 /** How often the page reads the agents again while it is open, for "last used" (R-3.6.82). */
@@ -228,7 +230,7 @@ function SandboxNote({ card }: { readonly card: AgentCard }) {
   );
 }
 
-function Card({ card }: { readonly card: AgentCard }) {
+function Card({ card, activity }: { readonly card: AgentCard; readonly activity: CardActivity | undefined }) {
   const t = useT();
   const intl = useIntl();
   const { preference } = useDateFormat();
@@ -276,6 +278,7 @@ function Card({ card }: { readonly card: AgentCard }) {
             {t("agentsPage.identity")}
           </button>
         </div>
+        <CardActivitySection card={card} activity={activity} />
         <div className="agent-card__settings">
           {card.entries.map((entry) => (
             <ClaimSetting key={entry.vault} entry={entry} several={card.entries.length > 1} />
@@ -305,9 +308,11 @@ function Card({ card }: { readonly card: AgentCard }) {
 export function AgentsView() {
   const t = useT();
   const agents = useAgents(AGENTS_REFRESH_MS);
+  const activity = useAgentActivity();
+  const cards = agents.status === "ready" ? groupAgents(agents.value) : [];
+  const notice = useLiveNotice(cards, activity);
   if (agents.status === "loading") return <p className="section__status">{t("list.loading")}</p>;
   if (agents.status === "error") return <CoreErrorMessage error={agents.error} />;
-  const cards = groupAgents(agents.value);
   if (cards.length === 0)
     return (
       <>
@@ -319,10 +324,18 @@ export function AgentsView() {
       </>
     );
   return (
-    <ul className="agent-cards" aria-label={t("agentsPage.list")}>
-      {cards.map((card) => (
-        <Card key={card.name} card={card} />
-      ))}
-    </ul>
+    <>
+      <TodayBand cards={cards} activity={activity.byAgent} />
+      {/* What grew while the page is open (R-3.6.94): said politely, never as a toast. */}
+      <p className="visually-hidden" aria-live="polite">
+        {/* A new element per notice: the same words again are still a change to say (WCAG 4.1.3). */}
+        <span key={notice.id}>{notice.text}</span>
+      </p>
+      <ul className="agent-cards" aria-label={t("agentsPage.list")}>
+        {cards.map((card) => (
+          <Card key={card.name} card={card} activity={activity.byAgent.get(agentKey(card.name))} />
+        ))}
+      </ul>
+    </>
   );
 }

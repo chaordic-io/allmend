@@ -1262,6 +1262,42 @@ pub struct HistoryFilter {
     pub limit: Option<usize>,
 }
 
+/// An agent's activity in a vault by local day (R-3.10.37).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentActivity {
+    /// The vault id.
+    pub vault: String,
+    /// Its name, as its newest change spells it.
+    pub name: String,
+    /// The 7 local days ending today, oldest first.
+    pub days: Vec<DayActivity>,
+    /// Since the start of this week (the vault's `week_start`).
+    pub week: ActivityCounts,
+}
+
+/// One local day of [`AgentActivity`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayActivity {
+    /// The day, `YYYY-MM-DD`.
+    pub day: String,
+    /// What it did that day.
+    #[serde(flatten)]
+    pub counts: ActivityCounts,
+}
+
+/// What an agent did in a span of time (R-3.10.37).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityCounts {
+    /// Tasks it completed.
+    pub completed: usize,
+    /// Tasks it created.
+    pub created: usize,
+    /// Notes it changed, each once per day.
+    pub edited: usize,
+    /// Blockers it added that ask a person now.
+    pub asked: usize,
+}
+
 /// Which reads to list for the Agents timeline (R-3.10.36).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadsFilter {
@@ -1276,6 +1312,8 @@ pub struct ReadsFilter {
 /// One actor's reads for one task on one UTC day (R-3.10.36).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentReads {
+    /// The vault id, so groups from several vaults stay apart.
+    pub vault: String,
     /// Who read: `agent:<name>`.
     pub actor: String,
     /// The task held while reading, if any.

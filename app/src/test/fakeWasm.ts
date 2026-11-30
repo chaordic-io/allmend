@@ -23,6 +23,8 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     listViews: () => record("listViews", []),
     listAssignees: () => record("listAssignees", ["sam", "mia"]),
     listAgents: () => record("listAgents", [{ vault: id, name: "claude" }]),
+    agentActivity: () => record("agentActivity", [{ vault: id, name: "claude", days: [], week: { completed: 1, created: 0, edited: 0, asked: 0 } }]),
+    agentReads: () => record("agentReads", []),
     // The agent's name goes into the call's name, so a test sees what the module was handed.
     setAgent: (name) => record(`setAgent ${name}`, undefined),
     readNote: (n) => record("readNote", { text: n }),

@@ -2580,6 +2580,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
 }
 
 mod activity;
+mod agent_activity;
 mod agents;
 mod blockers;
 mod claims;

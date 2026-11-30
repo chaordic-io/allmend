@@ -18,7 +18,7 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
 4. **Sharing:** members, roles, `@assign`, Today across vaults, SaaS deployment (server side mostly built).
 5. **Later:** direct client-to-store sync, live co-editing, comments, ICS feed, E2EE, web clipper,
    calendar view and sync. Accepted and queued, in this order (2026-11-29): the rename to Allmend
-   (done), agents in the app (steps 0–7 done 2026-11-30; 8, 9 next), friendlier linking, a notes round (templates, daily-note button, note embeds, outline, bookmarks,
+   (done), agents in the app (steps 0–8 done 2026-11-30; 9 next), friendlier linking, a notes round (templates, daily-note button, note embeds, outline, bookmarks,
    math, tabs and split view; decision 2026-11-30-first-release-adds-templates-…), LikeC4 diagrams, version history, procedures, insights; then the publishing
    pass and the first release; agent scorecards after insights. The queue with estimates: .agents/work/main.md (the release comes once everything before app sync is built). Before app sync: insights (link graph, note health, stats; proposals/insights.md).
    After app sync: notifications (desktop, web, mobile; no email; proposals/notifications.md).

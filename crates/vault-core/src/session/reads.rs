@@ -81,6 +81,7 @@ impl Session {
                     .and_then(|id| self.index.task_by_id(&id))
                     .map(|t| t.title().to_owned());
                 let group = AgentReads {
+                    vault: self.id.clone(),
                     actor,
                     task,
                     task_title,

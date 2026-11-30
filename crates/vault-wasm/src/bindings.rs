@@ -486,6 +486,20 @@ impl WebVault {
         read_session!(self, |s| to_js(&s.list_agents().map_err(|e| err(&e))?))
     }
 
+    /// `agentActivity`: each agent's activity by local day (R-3.10.37).
+    #[wasm_bindgen(js_name = agentActivity)]
+    pub fn agent_activity(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.agent_activity().map_err(|e| err(&e))?))
+    }
+
+    /// `agentReads`: the read log grouped for the Agents timeline (R-3.10.36); the web keeps
+    /// none, so it is always empty there, but the shape is the desktop's.
+    #[wasm_bindgen(js_name = agentReads)]
+    pub fn agent_reads(&self, filter: &JsValue) -> Result<JsValue, JsValue> {
+        let f: vault_core::session::api::ReadsFilter = from_json(filter)?;
+        read_session!(self, |s| to_js(&s.agent_reads(&f).map_err(|e| err(&e))?))
+    }
+
     /// `setAgent`: an agent's `label`, `color` or `claim` in `config.toml`, as the app
     /// (R-3.3.88); call `flush` afterwards.
     #[wasm_bindgen(js_name = setAgent)]

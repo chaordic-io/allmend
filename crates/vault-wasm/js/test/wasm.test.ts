@@ -147,6 +147,43 @@ describe("vault-wasm in Node", () => {
     expect(claude(again)).toMatchObject({ color: "teal", claim: "unassigned" });
   });
 
+  it("gives an agent's activity as plain objects and an empty read log, with the core's error codes (R-3.10.36, R-3.10.37)", async () => {
+    const { storage, client } = await fresh();
+    await client.write((v) =>
+      v.applyOps([{ kind: "write_note", vault: "v1", path: "Plan.md", expected: null, text: "# Plan\n- [ ] Draft\n" }]),
+    );
+    await client.flush();
+    // The web writes only as the app: make the change an agent's, as another device's synced
+    // history would carry it, and open the vault again.
+    const log = ".allmend/local/history/log.jsonl";
+    const lines = (text(storage.files.get(log)?.data) ?? "").split("\n").filter((l) => l !== "");
+    const plan = lines.findIndex((l) => (JSON.parse(l) as { path: string }).path === "Plan.md");
+    expect(plan).toBeGreaterThanOrEqual(0);
+    lines[plan] = JSON.stringify({ ...(JSON.parse(lines[plan] ?? "{}") as object), actor: "agent:claude" });
+    await storage.write(log, new TextEncoder().encode(`${lines.join("\n")}\n`));
+    const vault = (await wasm.openVault("v1", storage, undefined)) as WebVault;
+
+    const activity = vault.agentActivity() as unknown[];
+    expect(activity).toHaveLength(1);
+    const [claude] = activity as { vault: string; name: string; days: unknown[]; week: unknown }[];
+    expect(claude?.constructor).toBe(Object);
+    expect(claude).toMatchObject({ vault: "v1", name: "claude" });
+    expect(claude?.days).toHaveLength(7);
+    // The flattened counts reach JS as plain objects, never as a Map.
+    for (const day of claude?.days ?? []) {
+      expect(day).not.toBeInstanceOf(Map);
+      expect(Object.keys(day as object).sort()).toEqual(["asked", "completed", "created", "day", "edited"]);
+    }
+    expect(claude?.days.at(-1)).toMatchObject({ completed: 0, created: 1, edited: 1, asked: 0 });
+    expect(claude?.week).not.toBeInstanceOf(Map);
+    expect(claude?.week).toEqual({ completed: 0, created: 1, edited: 1, asked: 0 });
+
+    // The web keeps no read log; an absent or `undefined` filter field is no filter.
+    expect(vault.agentReads({})).toEqual([]);
+    expect(vault.agentReads({ actor: "agent:claude", since: undefined })).toEqual([]);
+    expect(thrown(() => vault.agentReads({ since: "not a time" }))).toMatchObject({ code: "invalid" });
+  });
+
   it("restores what an outside write overwrote, and refuses what it cannot (R-3.10.32)", async () => {
     const { vault, storage, client } = await fresh();
     await client.flush();

@@ -418,3 +418,14 @@ describe("projects, views and notes", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(en["error.io"]);
   });
 });
+
+describe("R-3.6.95: the Recommended setup page", () => {
+  it("shows the help at #/help/agents, titled the same in the page and the top bar", async () => {
+    at("#/help/agents");
+    renderApp({ core: createDemoCore() });
+    expect(await screen.findByRole("heading", { level: 1, name: en["help.agents.title"] })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: en["help.agents.why.title"] })).toBeInTheDocument();
+    expect(screen.getByText(en["help.agents.why.body"])).toBeInTheDocument();
+    expect(document.querySelector(".topbar__title")).toHaveTextContent(en["help.agents.title"]);
+  });
+});

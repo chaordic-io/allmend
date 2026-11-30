@@ -3029,6 +3029,44 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   then says how many reads it forgot ("There was nothing to forget." for none). The web keeps no
   read log. The Changes feed words a `context` event as "Gave “<title>” context: <n> items"
   (R-3.6.89).
+- **R-3.6.91** The Agents page's day and week (agents-in-the-app §3.5, step 8; R-3.10.37): a band
+  above the cards, "Today <agents' work>" as one sentence per agent that did something today
+  ("Today Claude (agent) completed 4 tasks, edited 6 notes and asked you 1 question."), the parts
+  with ICU plurals and joined with `Intl.ListFormat`, the parts with a count of 0 left out, and no
+  band when no agent did anything today. Each card shows the same sentence for today and for this
+  week ("This week …"), or "Nothing yet today." Each count in the card's sentences links to its
+  timeline (R-3.6.92).
+- **R-3.6.92** An agent's timeline (§3.5): on each card a "Timeline" disclosure, closed at first,
+  listing the agent's changes of the last 7 days newest first, grouped by day as the Changes feed
+  groups them, each worded and with its task lines and Undo as in the feed (R-3.6.23, R-3.6.89),
+  and its reads through Allmend (R-3.3.97), one entry per task and day, as "Read 2 notes and 1 task
+  for “<task>”" (or "… while not working on a task"), which expands to the notes' paths and the
+  tasks' ids; at most 50 entries, then "See its changes"
+  (R-3.6.83) (assumed 2026-11-30, not confirmed).
+- **R-3.6.93** An agent's last 7 days as bars (§3.5; insights §Q5 (a)): on each card an SVG of the
+  7 days, per day three bars: tasks completed (solid, the agent's colour), tasks created (hatched,
+  the same colour) and notes edited (outlined), each bar's height relative to the card's largest
+  count, the day's short name under each group in the locale's format; a legend in words; the SVG
+  is hidden from assistive technology and a text summary ("Last 7 days: 12 tasks completed, 5
+  created, 9 notes edited.") stands for it, with "Show as a table" giving the numbers per day
+  (WCAG 1.1.1, 1.4.1) (assumed 2026-11-30, not confirmed).
+- **R-3.6.94** Live on the Agents page (§3.5): when an agent's counts for today grow between two
+  reads (R-3.6.82's 15 seconds, or a change), the page says so in a polite live region ("Claude
+  (agent) completed 1 task."), at most once per 30 seconds per agent, never as a toast; new
+  timeline entries slide in, without motion when the system asks for reduced motion (WCAG 4.1.3,
+  2.3.3).
+- **R-3.6.95** The Recommended setup help page (§3.4.5; `#/help/agents`), linked from Settings →
+  Agents and from the Connect dialog's sandbox steps (R-3.6.79, R-3.6.88) as "Why a sandbox?" (in
+  the dialog it opens as a step with Back, without the link to Settings, so the flow, its typed name
+  and a running check are kept, R-3.6.88): why
+  running an agent in your own sandbox is recommended (it sees only the vault's folder and the
+  `allmend` binary, not your home folder, keys or other projects); what it protects and what it
+  doesn't (the vault itself is the agent's to change, each change attributed and undoable; the
+  agent's model provider sees what it reads); how (Docker or Podman, run as your own user, mount
+  the vault's folder itself, then Check connection, R-3.3.93); and that agents connected directly
+  run with your account's access. It claims only what is built: no generated sandbox and no
+  network allowlist (decision 2026-11-29-sandboxed-agents-mean-bring-your-own-sandbox-…) (assumed
+  2026-11-30, not confirmed: where the page lives and what it says).
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -3728,10 +3766,22 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `set_reads_enabled(on)` (the per-device switch, writing or removing `.allmend/local/reads/off`);
   `forget_reads()` removes every day file and gives how many lines it removed; `agent_reads(filter
   { since?, actor? })` gives the log grouped for the Agents timeline: per actor, task and UTC day,
-  newest first, `{ actor, task, task_title, day, reads: [{ time, kind, path, id }] }`, `task` null
+  newest first, `{ vault, actor, task, task_title, day, reads: [{ time, kind, path, id }] }`
+  (`vault` the vault's id, so groups from several vaults stay apart), `task` null
   for reads outside a claim, `task_title` the task's title in the vault now (null when no task has
   that id). Reads are listed only from day files of the last 30 days. Writing a read, for
   `allmend mcp`, is `vault::reads::record`.
+- **R-3.10.37** An agent's activity by day (docs/proposals/agents-in-the-app.md §3.5, step 8):
+  `agent_activity()` gives, per agent with a change in the last 7 local days, `{ vault, name, days,
+  week }`: `name` as its newest change spells it (agents fold case, R-3.3.88), `days` the 7 local
+  days ending today in the viewer's zone (R-3.1.62), oldest first, each `{ day, completed,
+  created, edited, asked }`, and `week` the same four counts since the start of this week (the
+  vault's `week_start`; the week always falls within the 7 days). `completed` and `created` count
+  its changes' `completed` and `created` events (R-3.3.95); `edited` the notes its changes
+  touched, each note once per day, under its path after the change (a rename is one note;
+  attachments and other files are not notes), the week adding up its days; `asked` the distinct
+  blockers it added that ask a person now (R-3.10.35), distinct over the whole week for `week`. Computed from the activity cache (R-3.3.96); the Agents page's first paint from a
+  warm cache is under 100 ms for a week of 5,000 changes (a benchmark test).
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

@@ -533,3 +533,10 @@ describe("R-3.6.90: what agents read", () => {
     expect(await within(section).findByText("There was nothing to forget.")).toBeInTheDocument();
   });
 });
+
+describe("R-3.6.95: Settings → Agents links the Recommended setup", () => {
+  it("offers “Why a sandbox?”, which opens the help page", async () => {
+    const { section } = await openSettings();
+    expect(within(section).getByRole("link", { name: en["help.agents.link"] })).toHaveAttribute("href", "#/help/agents");
+  });
+});

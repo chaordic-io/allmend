@@ -30,7 +30,7 @@ import { ToastProvider, useToast } from "./Toast";
 import { OutcomeProvider } from "./tasks/Outcome";
 import { useLoad } from "./useLoad";
 import { useVaultState } from "./useVaultState";
-import { Main, SectionHeading } from "./views/Main";
+import { Main, SectionHeading, TITLES } from "./views/Main";
 import { useCanPrint } from "./print/printing";
 import { PrintRoot } from "./print/PrintRoot";
 import { usePrint } from "./print/usePrint";
@@ -234,8 +234,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   );
 
   const shortcut = (chord: Chord) => ({ label: formatChord(chord, keyboardPlatform, modLabel, shiftLabel), aria: ariaChord(chord, keyboardPlatform) });
-  const title =
-    route.section === "settings" ? t("settings.title") : route.section === "conflicts" ? t("conflict.title") : route.section === "search" ? t("search.title") : t(SIDEBAR_LABELS[route.section]);
+  const title = t(TITLES[route.section]);
 
   return (
     <AppStateProvider value={state}>

@@ -79,6 +79,8 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
             core::core_list_assignees,
             core::core_list_agents,
             core::core_set_agent,
+            core::core_agent_activity,
+            core::core_agent_reads,
             core::core_reads_enabled,
             core::core_set_reads_enabled,
             core::core_forget_reads,

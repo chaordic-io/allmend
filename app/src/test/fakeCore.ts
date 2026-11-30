@@ -6,24 +6,26 @@ import { CoreError, type CoreRefusal } from "../core/errors";
 import { addFile, applyFolderOp, listFolders } from "./fakeFolders";
 import { agentKey } from "../shell/agents/agents";
 import type {
+  AgentActivity,
   AgentChange,
+  AgentReads,
   AgentSummary,
-  AssignChoice,
   ApplyResult,
+  AssignChoice,
   Backlink,
-  LinkTarget,
   CaptureDefaults,
   CapturePreview,
   CaptureRequest,
-  DateOrder,
   ChangeEntry,
   Conflict,
   ContentHash,
   ContextOptions,
   ContextPack,
   CoreEvent,
+  DateOrder,
   FolderEntry,
   Hold,
+  LinkTarget,
   NewVault,
   NotePath,
   NoteSummary,
@@ -36,8 +38,8 @@ import type {
   SearchRequest,
   SearchResult,
   SortKey,
-  StatusChoice,
   Span,
+  StatusChoice,
   SyncStatus,
   TaskDetail,
   TaskId,
@@ -104,6 +106,10 @@ export interface FakeData {
   assignees: string[];
   /** What `listAgents` answers (R-3.10.33), the core's cards given; `setAgent` changes them. */
   agents: AgentSummary[];
+  /** What `agentActivity` answers (R-3.10.37), the core's counts given. */
+  activity: AgentActivity[];
+  /** What `agentReads` answers (R-3.10.36), the core's groups given, newest first. */
+  reads: AgentReads[];
   /** The read log on this device (R-3.3.97): on, and how many reads it holds; `forgetReads` empties it. */
   readLog: { on: boolean; reads: number };
   backlinks: Record<string, Backlink[]>;
@@ -341,6 +347,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     views: [],
     assignees: [],
     agents: [],
+    activity: [],
+    reads: [],
     readLog: { on: true, reads: 0 },
     backlinks: {},
     links: {},
@@ -532,6 +540,19 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     listFolders: (vault, root) => answer("listFolders", () => listFolders(data, vault, root)),
     listAssignees: () => answer("listAssignees", () => data.assignees),
     listAgents: (scope) => answer("listAgents", () => data.agents.filter((a) => scope.kind === "all" || a.vault === scope.vault)),
+    agentActivity: (scope) => answer("agentActivity", () => data.activity.filter((a) => scope.kind === "all" || a.vault === scope.vault)),
+    // As the core filters (R-3.10.36): the scope's vaults, an agent in any letter case, and each
+    // read since a time (a group left with none is dropped).
+    agentReads: (scope, filter) =>
+      answer("agentReads", () =>
+        data.reads.flatMap((g) => {
+          if (scope.kind !== "all" && g.vault !== scope.vault) return [];
+          if (filter.actor !== undefined && g.actor.toLowerCase() !== filter.actor.toLowerCase()) return [];
+          const since = filter.since;
+          const reads = since === undefined ? g.reads : g.reads.filter((r) => Date.parse(r.time) >= Date.parse(since));
+          return reads.length === 0 ? [] : [{ ...g, reads }];
+        }),
+      ),
     readsEnabled: () => answer("readsEnabled", () => data.readLog.on),
     setReadsEnabled: (_scope, on) =>
       answer("setReadsEnabled", () => {

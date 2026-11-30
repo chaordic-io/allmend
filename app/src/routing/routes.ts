@@ -5,8 +5,8 @@
 export const SECTIONS = ["inbox", "today", "upcoming", "views", "projects", "agents", "notes", "changes"] as const;
 export type Section = (typeof SECTIONS)[number];
 
-/** Pages reached from elsewhere: the conflicts list (from the indicator), settings and search (R-3.6.55). */
-export const PAGES = ["conflicts", "settings", "search"] as const;
+/** Pages reached from elsewhere: the conflicts list (from the indicator), settings, search (R-3.6.55) and help (R-3.6.95). */
+export const PAGES = ["conflicts", "settings", "search", "help"] as const;
 export type Page = (typeof PAGES)[number];
 
 /**
@@ -18,6 +18,8 @@ export type Route =
   | { readonly section: "inbox" | "today" | "upcoming" | "agents" | "conflicts" | "settings" }
   /** The Changes feed, filtered to one actor when it names one (`agent:claude`, R-3.6.83). */
   | { readonly section: "changes"; readonly actor?: string }
+  /** A help page by topic: the Recommended setup for agents (R-3.6.95). */
+  | { readonly section: "help"; readonly topic: "agents" }
   /** The search page with what is typed in its field (R-3.6.55), so going back finds it again. */
   | { readonly section: "search"; readonly q?: string }
   | { readonly section: "views"; readonly path?: string; readonly vault?: string }
@@ -89,6 +91,8 @@ export function parseHash(hash: string): Route | null {
     case "conflicts":
     case "settings":
       return rest.length === 0 && params.size === 0 ? { section: head } : null;
+    case "help":
+      return rest.length === 1 && rest[0] === "agents" && params.size === 0 ? { section: head, topic: "agents" } : null;
     case "changes": {
       const actor = params.get("actor");
       if (rest.length !== 0 || params.size !== (actor === undefined ? 0 : 1)) return null;
@@ -154,6 +158,8 @@ export function formatHash(route: Route): string {
       return route.q === undefined ? base : `${base}${queryOf([["q", route.q]])}`;
     case "changes":
       return route.actor === undefined ? base : `${base}${queryOf([["actor", route.actor]])}`;
+    case "help":
+      return `${base}/${route.topic}`;
     case "projects":
       if (route.key === undefined) return base;
       return `${base}/${encodeURIComponent(route.key)}${queryOf([

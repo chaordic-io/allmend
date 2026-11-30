@@ -10,6 +10,7 @@ import { useT } from "../../i18n/useT";
 import { CHANGE_CHECK_CHOICES, type AgentConnection, type AgentsApi, type ChangeCheckSeconds, type RecordsState, type TerminalPath } from "../../platform/agents";
 import { applyChangeCheck, parseChangeCheck, readChangeCheck } from "../../platform/changeCheck";
 import { usePlatform } from "../../platform/PlatformProvider";
+import { formatHash } from "../../routing/routes";
 import { CLI_NAME, PRODUCT_NAME } from "../../product";
 import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
@@ -434,6 +435,9 @@ function DesktopAgents({ agents }: { readonly agents: AgentsApi }) {
       }}>
         {t("agents.connect")}
       </button>
+      <p>
+        <a href={formatHash({ section: "help", topic: "agents" })}>{t("help.agents.link")}</a>
+      </p>
       <Terminal agents={agents} onError={setError} />
       <ChangeCheckSetting agents={agents} />
       <ReadLogSetting />

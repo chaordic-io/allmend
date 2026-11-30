@@ -195,6 +195,9 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     // An agent's settings (R-3.3.88) are a write through the client too.
     await core.setAgent(v, "claude", { claim: "unassigned" });
     expect(fake.vaults[0]?.calls).toContain("setAgent claude");
+    // The Agents page's activity (R-3.10.37) and reads (R-3.10.36) are reads of each vault.
+    expect(await core.agentActivity({ kind: "all" })).toMatchObject([{ name: "claude", week: { completed: 1 } }]);
+    expect(await core.agentReads({ kind: "all" }, { actor: "agent:claude" })).toEqual([]);
     // The web keeps no read log (R-3.3.97): off, the switch and Forget touch no vault.
     const calls = fake.vaults[0]?.calls.length;
     expect(await core.readsEnabled({ kind: "all" })).toBe(false);

@@ -250,6 +250,36 @@ mod timestamp_text {
     }
 }
 
+#[cfg(test)]
+impl ChangeRecord {
+    /// For tests: `actor`'s whole-note write of `path` from `before` to `after` at `time`, the
+    /// `seq`th of that instant.
+    pub(crate) fn test_write(
+        time: Timestamp,
+        seq: u64,
+        actor: Actor,
+        path: VaultPath,
+        before: Option<ContentHash>,
+        after: ContentHash,
+    ) -> Self {
+        Self {
+            id: ChangeId::new(time, seq),
+            time,
+            actor,
+            op: ChangeOp::between(before.as_ref(), Some(&after)),
+            path,
+            from: None,
+            before,
+            after: Some(after),
+            undoes: None,
+            merged: 0,
+            merge: None,
+            claim: None,
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
 impl ChangeRecord {
     /// The record as one log line, ending in `\n` (R-3.3.9).
     #[must_use]

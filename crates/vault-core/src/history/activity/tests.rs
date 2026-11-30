@@ -607,21 +607,14 @@ fn r_3_3_96_a_week_of_one_agent_within_budget() {
         let time = start + SignedDuration::from_secs(i64::from(i) * 120);
         let path = p(&format!("Notes/Note {n}.md"));
         history
-            .append(&ChangeRecord {
-                id: ChangeId::new(time, u64::from(i)),
+            .append(&ChangeRecord::test_write(
                 time,
-                actor: Actor::Agent("claude".into()),
-                op: ChangeOp::between(prev[n].as_ref(), Some(&after)),
+                u64::from(i),
+                Actor::Agent("claude".into()),
                 path,
-                from: None,
-                before: prev[n],
-                after: Some(after),
-                undoes: None,
-                merged: 0,
-                merge: None,
-                claim: None,
-                extra: BTreeMap::new(),
-            })
+                prev[n],
+                after,
+            ))
             .unwrap();
         prev[n] = Some(after);
     }

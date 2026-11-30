@@ -48,6 +48,7 @@ export function tabOfRoute(route: Route): SidebarTab | null {
     case "changes":
     case "conflicts":
     case "settings":
+    case "help":
     case "search":
       return null;
   }

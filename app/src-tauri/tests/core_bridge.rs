@@ -3015,3 +3015,94 @@ fn r_3_6_90_the_read_log_commands_cover_every_vault_in_scope() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn r_3_10_36_r_3_10_37_the_agents_activity_and_reads_cross_the_bridge() -> TestResult {
+    // R-3.10.37: activity counts agents' changes only; the app's writes are a person's.
+    // R-3.10.36: the read log, as `allmend mcp` writes it, grouped for the timeline, each group
+    // carrying its vault.
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    // A change through the app: a person's, so no agent's activity.
+    let inbox = std::fs::read_to_string(f.root.join("Inbox.md"))?;
+    let note = f.invoke("core_read_note", json!({ "vault": id, "path": "Inbox.md" }))?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "write_note", "vault": id, "path": "Inbox.md", "expected": note["hash"], "text": format!("{inbox}- [ ] Mine\n") }] }),
+    )?;
+    let activity = f.invoke("core_agent_activity", json!({ "scope": { "kind": "all" } }))?;
+    assert_eq!(activity, json!([]));
+    // An agent's change, as `allmend mcp` writes it with its own session on the folder.
+    {
+        let mut agent = vault_core::session::Session::open(
+            "agent",
+            std::sync::Arc::new(vault_core::vault::NativeFs::new(&f.root)),
+            vault_core::vault::VaultEnv::system()?,
+        )?;
+        let path = vault_core::paths::VaultPath::new("Agent.md")?;
+        agent.apply_ops(
+            &[vault_core::session::api::Op::WriteNote {
+                vault: "agent".into(),
+                path,
+                expected: None,
+                text: "# Agent\n\n- [ ] Theirs\n".into(),
+            }],
+            &vault_core::history::Actor::Agent("scout".into()),
+        )?;
+    }
+    let activity = f.invoke("core_agent_activity", json!({ "scope": { "kind": "all" } }))?;
+    assert_eq!(activity.as_array().map(Vec::len), Some(1), "{activity}");
+    assert_eq!(activity[0]["vault"], json!(id));
+    assert_eq!(activity[0]["name"], "scout");
+    let days = activity[0]["days"].as_array().ok_or("days")?;
+    assert_eq!(days.len(), 7);
+    // The counts are flattened into each day: a plain object of the day and four numbers.
+    let last = days.last().ok_or("a day")?;
+    assert!(last["day"].is_string(), "{last}");
+    assert_eq!(last["created"], 1, "{last}");
+    assert_eq!(last["edited"], 1, "{last}");
+    assert_eq!(last["completed"], 0, "{last}");
+    assert_eq!(last["asked"], 0, "{last}");
+    assert_eq!(activity[0]["week"]["created"], 1);
+    // The same loose read on the same day in two vaults: two groups, told apart by vault.
+    let other = second_vault(&f, "Team")?;
+    let second = f.open_folder(&other)?;
+    let today = jiff::Timestamp::now().strftime("%Y-%m-%d").to_string();
+    for root in [&f.root, &other] {
+        let reads = root.join(".allmend/local/reads");
+        std::fs::create_dir_all(&reads)?;
+        std::fs::write(
+            reads.join(format!("{today}.jsonl")),
+            format!(
+                "{{\"time\":\"{today}T00:00:01Z\",\"actor\":\"agent:claude\",\"kind\":\"note\",\"path\":\"Inbox.md\"}}\n"
+            ),
+        )?;
+    }
+    let groups = f.invoke(
+        "core_agent_reads",
+        json!({ "scope": { "kind": "all" }, "filter": { "actor": "agent:Claude" } }),
+    )?;
+    assert_eq!(groups.as_array().map(Vec::len), Some(2), "{groups}");
+    let mut vaults: Vec<&Value> = groups
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| &g["vault"])
+        .collect();
+    vaults.sort_by_key(|v| v.as_str().map(str::to_owned));
+    let mut expected = [json!(id), json!(second)];
+    expected.sort_by_key(|v| v.as_str().map(str::to_owned));
+    assert_eq!(vaults, expected.iter().collect::<Vec<_>>());
+    assert_eq!(groups[0]["actor"], "agent:claude");
+    assert_eq!(groups[0]["task"], Value::Null);
+    assert_eq!(groups[0]["reads"][0]["path"], "Inbox.md");
+    assert_eq!(groups[0]["reads"][0]["kind"], "note");
+    assert_eq!(
+        f.error_code(
+            "core_agent_reads",
+            json!({ "scope": { "vault": id, "kind": "vault" }, "filter": { "since": "yesterday" } })
+        ),
+        Some(json!("invalid"))
+    );
+    Ok(())
+}
