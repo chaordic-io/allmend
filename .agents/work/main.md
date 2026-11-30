@@ -12,8 +12,7 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Agents step 6 committed. Next: the German "Agenten" fix (In progress), then **context packs L1 + L2**
-(queue row 2).
+Agents step 6 committed (cfb3609). Next: **context packs L1 + L2** (queue row 2).
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
@@ -56,7 +55,7 @@ README: each step updates it for what it built (claims only what exists).
 - Q app-shell#7: real agent CLIs in CI (recommended: Claude Code + Copilot CLI only, pinned).
 - Not tracked elsewhere: touch-screen row actions (recommend selected row only); `[[Note\|text]]` in
   table cells; `create_task` fields and a typed `@blocked-by` unchecked; an in-app fix for duplicate
-  ids; claim modes on agent tokens (server); native reads (de "Abhängige Aufgaben", "Stockt",
+  ids; claim modes on agent tokens (server); native reads (de "Agents" as the established term vs "Agenten", recommend "Agenten"; de "Abhängige Aufgaben", "Stockt",
   "Übernehmen", "in: <parent>", fi blocker headings); a column-0 lazy first description line still
   refuses an Outcome; handoff follow-ups (single-choice, tick-to-answer); app sync's 13; the launch
   plan's 3 (private/launch.md).
@@ -65,10 +64,9 @@ README: each step updates it for what it built (claims only what exists).
 
 ## In progress
 
-The German "Agenten" fix: de-DE/de-CH say "Agents" (nav.agents, agents.title, agentsPage.list,
-changes.filterAgents); files app/src/i18n/locales/de-DE.json, de-CH.json and a test.
+nothing
 
 ## State
 
-- Last commits: (step 6, this commit), dd3d480 (Rust 1.100.1), a320ad8 (agents step 7).
+- Last commits: cfb3609 (agents step 6), dd3d480 (Rust 1.100.1), a320ad8 (agents step 7).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).
