@@ -189,6 +189,7 @@ impl CallerVault {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .config()
+                .as_ref()
                 .clone()),
         }
     }

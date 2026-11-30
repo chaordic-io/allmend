@@ -1,12 +1,15 @@
-//! The file watcher (native only; R-3.3.13): notices changes other programs make to the vault
-//! folder, records them in history and reports them.
+//! The file watcher (native only; R-3.3.13): notices changes to the vault folder, records the
+//! ones made outside any vault in history, and reports every file that changed on disk.
 //!
 //! Raw events from the `notify` crate are collected until the folder has been quiet for the
 //! debounce interval, then each touched path is checked once: its content hash is compared with
 //! history's newest record of it. Writes made through a vault (in this or any other process) are
-//! in history already, so only real outside changes are recorded and reported. Editors that save
-//! through a temporary file and a rename produce one change of the target; the temporary file
-//! is gone by the time it is checked and leaves nothing behind.
+//! in history already, so only real outside changes are recorded. Recording and reporting are
+//! separate: every checked file is reported, with the record when this check made one, because
+//! a write by another Allmend process (the CLI, `allmend mcp`) is new to this process's readers
+//! though history has it (R-3.10.1). Readers compare the hash with what they hold to skip their
+//! own writes. Editors that save through a temporary file and a rename produce one change of
+//! the target; the temporary file is gone by the time it is checked and leaves nothing behind.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -14,12 +17,13 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::event::{AccessKind, AccessMode, EventKind};
+use notify::{Event, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::history::{Actor, ChangeRecord};
 use crate::paths::VaultPath;
 
-use super::{ContentHash, Vault, VaultError, is_watch_ignored};
+use super::{ContentHash, Observed, Vault, VaultError, is_watch_ignored};
 
 /// How the watcher runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,14 +47,16 @@ impl Default for WatchOptions {
 /// What the watcher reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchEvent {
-    /// A file changed outside the vault's write path; history has the change.
+    /// A file's content may have changed on disk; history has the change.
     FileChanged {
         /// The file.
         path: VaultPath,
         /// Its new hash (`None`: it was removed).
         new_hash: Option<ContentHash>,
-        /// The history record.
-        change: Box<ChangeRecord>,
+        /// The history record the watcher made, when the change was made outside any vault;
+        /// `None` when a vault had recorded it already (this process's own write, or another
+        /// Allmend process's: the CLI, `allmend mcp`).
+        change: Option<Box<ChangeRecord>>,
     },
     /// Checking or recording a change failed; the watcher keeps running.
     Error(String),
@@ -79,7 +85,13 @@ impl Watcher {
             .canonicalize()
             .map_err(|e| super::FsError::io("watch", &root.display(), &e))?;
         let (raw_tx, raw_rx) = mpsc::channel::<notify::Result<Event>>();
-        let mut notify = notify::recommended_watcher(raw_tx).map_err(|e| watch_error(&root, &e))?;
+        // Only events that can change content: opening a file or listing a folder does not, and
+        // the watcher's own reads would otherwise report the files it just checked, again and
+        // again ([`may_change`]).
+        let config = notify::Config::default()
+            .with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
+        let mut notify =
+            RecommendedWatcher::new(raw_tx, config).map_err(|e| watch_error(&root, &e))?;
         notify
             .watch(&root, RecursiveMode::Recursive)
             .map_err(|e| watch_error(&root, &e))?;
@@ -135,8 +147,10 @@ fn run(
         match raw.recv_timeout(options.debounce) {
             Ok(Ok(event)) => {
                 rescan |= event.need_rescan();
-                pending.extend(event.paths);
-                last_event = Instant::now();
+                if may_change(event.kind) {
+                    pending.extend(event.paths);
+                    last_event = Instant::now();
+                }
                 continue;
             }
             Ok(Err(e)) => {
@@ -166,24 +180,36 @@ fn flush(
 ) {
     let changes = if std::mem::take(rescan) {
         pending.clear();
-        vault.reconcile(&options.actor)
+        vault.observe_all(&options.actor)
     } else {
         let paths = std::mem::take(pending);
         check_paths(vault, root, &options.actor, &paths)
     };
     match changes {
         Ok(changes) => {
-            for change in changes {
+            for seen in changes {
                 let _ = out.send(WatchEvent::FileChanged {
-                    path: change.path.clone(),
-                    new_hash: change.after,
-                    change: Box::new(change),
+                    path: seen.path,
+                    new_hash: seen.hash,
+                    change: seen.change.map(Box::new),
                 });
             }
         }
         Err(e) => {
             let _ = out.send(WatchEvent::Error(e.to_string()));
         }
+    }
+}
+
+/// Whether an event can mean new content: anything but an access, except a file closed after
+/// writing. A backend that ignores the event mask still reports opens and reads, as the
+/// watcher's own checks cause them; taken as changes, they would be checked and reported every
+/// debounce interval, forever (2026-11-30).
+fn may_change(kind: EventKind) -> bool {
+    match kind {
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+        EventKind::Access(_) => false,
+        _ => true,
     }
 }
 
@@ -200,7 +226,7 @@ fn check_paths(
     root: &Path,
     actor: &Actor,
     paths: &BTreeSet<PathBuf>,
-) -> Result<Vec<ChangeRecord>, VaultError> {
+) -> Result<Vec<Observed>, VaultError> {
     let mut files: BTreeSet<VaultPath> = BTreeSet::new();
     let mut added_folders: Vec<String> = Vec::new();
     let mut gone: Vec<String> = Vec::new();
@@ -255,7 +281,41 @@ fn check_paths(
     }
     let mut out = Vec::new();
     for path in &files {
-        out.extend(vault.record_external(path, actor)?);
+        out.extend(vault.observe(path, actor)?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, EventKind, ModifyKind};
+    use notify::event::{RemoveKind, RenameMode};
+
+    use super::may_change;
+
+    #[test]
+    fn r_3_3_13_only_a_close_after_writing_counts_among_accesses() {
+        // R-3.3.13: the fallback for a backend that ignores the event mask. Decision
+        // 2026-11-30-the-watcher-reports-what-changed-on-disk.
+        for kind in [
+            EventKind::Access(AccessKind::Close(AccessMode::Write)),
+            EventKind::Create(CreateKind::File),
+            EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+            EventKind::Modify(ModifyKind::Name(RenameMode::Both)),
+            EventKind::Remove(RemoveKind::File),
+            EventKind::Any,
+            EventKind::Other,
+        ] {
+            assert!(may_change(kind), "{kind:?}");
+        }
+        for kind in [
+            EventKind::Access(AccessKind::Open(AccessMode::Any)),
+            EventKind::Access(AccessKind::Close(AccessMode::Read)),
+            EventKind::Access(AccessKind::Close(AccessMode::Any)),
+            EventKind::Access(AccessKind::Read),
+            EventKind::Access(AccessKind::Any),
+        ] {
+            assert!(!may_change(kind), "{kind:?}");
+        }
+    }
 }

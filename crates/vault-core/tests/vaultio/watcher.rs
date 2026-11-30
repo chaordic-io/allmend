@@ -28,21 +28,37 @@ fn settle(watcher: &Watcher, quiet: Duration, limit: Duration) -> Vec<WatchEvent
     out
 }
 
+/// The changes the watcher recorded itself (made outside any vault).
 fn changed(events: &[WatchEvent]) -> Vec<(String, ChangeOp, Actor)> {
     events
         .iter()
-        .map(|e| match e {
+        .filter_map(|e| match e {
             WatchEvent::FileChanged {
                 path,
-                change,
+                change: Some(change),
                 new_hash,
             } => {
                 assert_eq!(*new_hash, change.after);
-                (path.to_string(), change.op, change.actor.clone())
+                Some((path.to_string(), change.op, change.actor.clone()))
             }
+            WatchEvent::FileChanged { change: None, .. } => None,
             WatchEvent::Error(e) => panic!("watch error: {e}"),
         })
         .collect()
+}
+
+/// Every file reported, with its new hash, once each, sorted.
+fn reported(events: &[WatchEvent]) -> Vec<(String, Option<vault_core::vault::ContentHash>)> {
+    let mut out: Vec<_> = events
+        .iter()
+        .map(|e| match e {
+            WatchEvent::FileChanged { path, new_hash, .. } => (path.to_string(), *new_hash),
+            WatchEvent::Error(e) => panic!("watch error: {e}"),
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Waits until the watcher is live: a probe file's event arrives.
@@ -85,9 +101,12 @@ fn r_3_3_13_outside_edit_is_recorded_as_external() {
 }
 
 #[test]
-fn r_3_3_13_own_writes_are_not_reported() {
-    // R-3.3.13: writes through this vault, and through another vault on the same folder (another
-    // process), are already in history.
+fn r_3_10_1_writes_through_a_vault_are_reported_not_recorded() {
+    // R-3.3.13, R-3.10.1: writes through this vault, and through another vault on the same
+    // folder (another Allmend process: the CLI, `allmend mcp`), are already in history, so the
+    // watcher records nothing; it still reports both files, with their new hashes, as the
+    // other process's write is new to this process's readers. (Until 2026-11-30 they were not
+    // reported at all; decision 2026-11-30-the-watcher-reports-what-changed-on-disk.)
     let (dir, vault) = native_vault();
     let watcher = start(&vault, dir.path(), Actor::External);
     let base = vault.read(&p("Inbox.md")).unwrap().unwrap();
@@ -104,16 +123,40 @@ fn r_3_3_13_own_writes_are_not_reported() {
     let other =
         vault_core::vault::Vault::open(other, vault_core::vault::VaultEnv::system().unwrap())
             .unwrap();
-    other
-        .write(
-            &p("other.md"),
-            None,
-            &NewContent::Text("x\n".into()),
-            &Actor::Agent("mcp".into()),
-        )
-        .unwrap();
-    let events = settle(&watcher, QUIET, LIMIT);
-    assert_eq!(changed(&events), Vec::new());
+    let mcp = |expected, content| {
+        other
+            .write(
+                &p("other.md"),
+                expected,
+                &content,
+                &Actor::Agent("mcp".into()),
+            )
+            .unwrap();
+        let events = settle(&watcher, QUIET, LIMIT);
+        assert_eq!(changed(&events), Vec::new());
+        reported(&events)
+    };
+    assert_eq!(
+        mcp(None, NewContent::Text("x\n".into())),
+        [
+            ("Inbox.md".to_owned(), Some(h("mine\n"))),
+            ("other.md".to_owned(), Some(h("x\n"))),
+        ]
+    );
+    // The other process removes a file: reported as gone, still not recorded twice.
+    let gone = h("x\n");
+    assert_eq!(
+        mcp(Some(&gone), NewContent::Delete),
+        [("other.md".to_owned(), None)]
+    );
+    let deletes = vault
+        .history()
+        .records()
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.path == p("other.md") && r.op == ChangeOp::Delete)
+        .count();
+    assert_eq!(deletes, 1);
 }
 
 #[test]
@@ -206,4 +249,22 @@ fn r_3_3_13_watcher_stops_when_dropped_and_rejects_missing_folders() {
     assert!(Watcher::start(vault, &dir.path().join("missing"), WatchOptions::default()).is_err());
     assert_eq!(WatchOptions::default().actor, Actor::External);
     assert_eq!(WatchOptions::default().debounce, Duration::from_millis(150));
+}
+
+#[test]
+fn r_3_3_13_the_watchers_own_reads_are_not_changes() {
+    // R-3.3.13: checking a change reads the file and lists folders; on Linux those opens are
+    // events too. Taken as changes, they were checked again every debounce interval, forever,
+    // and with every checked file reported (R-3.10.1) the same files arrived in a loop
+    // (2026-11-30). After one outside change the watcher falls quiet.
+    let (dir, vault) = native_vault();
+    let watcher = start(&vault, dir.path(), Actor::External);
+    fs::create_dir_all(dir.path().join("proj")).unwrap();
+    fs::write(dir.path().join("proj/a.md"), "a\n").unwrap();
+    let first = settle(&watcher, QUIET, LIMIT);
+    assert_eq!(
+        changed(&first),
+        [("proj/a.md".to_owned(), ChangeOp::Create, Actor::External)]
+    );
+    assert_eq!(reported(&settle(&watcher, QUIET, LIMIT)), Vec::new());
 }

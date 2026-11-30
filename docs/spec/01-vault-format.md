@@ -35,7 +35,17 @@ overwrite_minutes = 10             # optional: how recent a change must be for a
 
 [agents.claude]                    # optional, per local agent name (agent:claude)
 claim = "unassigned"               # which tasks it may claim: "assigned" (the default) or "unassigned" (also tasks nobody is assigned to)
+label = "Claude"                   # optional: its display name in the app (default: the name)
+color = "teal"                     # optional: its colour in the app, one of twelve names (default: generated from the name)
 ```
+
+An agent's `label` is one line of 1 to 64 characters, with no spaces around it and no control
+characters. Its `color` is one of `red`, `orange`, `amber`, `lime`, `green`, `teal`, `cyan`,
+`blue`, `indigo`, `violet`, `purple`, `pink`; without one, the colour is the one at the index the
+first four bytes of the SHA-256 of the name (big-endian) give modulo 12, in that order, so every
+device shows the same. A `label` or `color` that breaks these rules is ignored (the agent shows
+its name and its generated colour) and kept in the file; unlike a bad `claim`, it doesn't make
+the config invalid (SPEC R-3.3.88; assumed 2026-11-30, not confirmed).
 
 `claim_status` must name one of `statuses` (case aside) and `claim_stale_minutes` be a whole
 number of 1 or more (SPEC R-3.3.79); `overwrite_minutes` a whole number from 0 to 1440

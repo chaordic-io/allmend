@@ -133,3 +133,34 @@ export function formatDateValue(intl: IntlShape, value: string, format: DateForm
   const parts = localParts(value);
   return parts === null ? value : formatDue(intl, parts.date, parts.time, format);
 }
+
+/** The calendar day an instant is in, in the zone the UI shows instants in, as days since 1970. */
+function dayNumber(intl: IntlShape, instant: number): number {
+  const parts = intl.formatDateToParts(new Date(instant), { day: "numeric", month: "numeric", year: "numeric", numberingSystem: "latn" });
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return Date.UTC(part("year"), part("month") - 1, part("day")) / 86_400_000;
+}
+
+/**
+ * How long ago an instant was, in the user's language (`2 minutes ago`, `yesterday`, `vor 3
+ * Stunden`), through `Intl.RelativeTimeFormat`: under 45 seconds "now", then minutes, hours and
+ * days; after four weeks the instant itself, as `formatInstant` writes it. Days are calendar days
+ * in the zone the UI shows instants in, so "yesterday" is always the day before today, and an
+ * instant earlier today stays in hours.
+ */
+export function formatAgo(intl: IntlShape, at: string, now: number = Date.now(), format: DateFormat = "language"): string {
+  const then = new Date(at).getTime();
+  if (Number.isNaN(then)) return at;
+  const seconds = Math.round((then - now) / 1000);
+  const abs = Math.abs(seconds);
+  const auto = { numeric: "auto" } as const;
+  if (abs < 45) return intl.formatRelativeTime(0, "second", auto);
+  if (abs < 45 * 60) return intl.formatRelativeTime(Math.round(seconds / 60), "minute", auto);
+  const hours = () => intl.formatRelativeTime(Math.round(seconds / 3600), "hour", auto);
+  if (abs < 22 * 3600) return hours();
+  if (abs < 28 * 86400) {
+    const days = dayNumber(intl, then) - dayNumber(intl, now);
+    return days === 0 ? hours() : intl.formatRelativeTime(days, "day", auto);
+  }
+  return formatInstant(intl, at, format);
+}

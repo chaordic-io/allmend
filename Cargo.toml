@@ -55,6 +55,9 @@ js-sys = "0.3.107"
 wasm-bindgen-futures = "0.4.80"
 serde-wasm-bindgen = "0.6.5"
 toml = { version = "1.2.3", default-features = false }
+# Minimal edits of TOML files: `config.toml`'s agent tables (vault-core, R-3.3.88) and other apps'
+# config files (Connect, app/src-tauri, R-3.6.76); one version for both.
+toml_edit = { version = "0.25.21", default-features = false, features = ["parse", "display"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 opentelemetry = { version = "0.33.1", default-features = false }
 opentelemetry_sdk = { version = "0.33.1", default-features = false }

@@ -42,6 +42,9 @@ The product owner answers all of these; the branch's work file lists the current
 points gathered for the next report). `discipline assumptions` lists the spec markers.
 
 ## Follow-ups and known issues
+- App sync (when it is built): `allmend watch` pushes only changes it records as outside edits, so a
+  CLI or MCP write by another process waits for the runner's next round (vault-cli/src/remote.rs);
+  push on every reported file instead (decision 2026-11-30-the-watcher-reports-what-changed-on-disk).
 
 - allmend-server's per-vault history GC inside `gc_once` (server.rs ~165) reads `jiff::Timestamp::now()`
   instead of the server's `Clock`, so tests can't freeze it (found 2026-11-29; no test depends on it yet).

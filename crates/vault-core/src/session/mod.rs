@@ -7,6 +7,7 @@
 //! Pure apart from the storage: the clock, randomness and the viewer's local time come in.
 
 mod access;
+mod agents;
 mod answers;
 pub mod api;
 mod attach;
@@ -45,6 +46,7 @@ use crate::query::{Expr, Group, ProjectSpec, Query, ResolvedQuery, TaskView, Ter
 use crate::vault::{ContentHash, Fs, Stamp, Vault, VaultConfig, VaultEnv, VaultError};
 
 pub use access::{Applied, NoteWrite, OpFn, RETRIES, SessionError, WriteMode};
+pub use agents::AGENT_SECTION_LIMIT;
 use api::{
     Backlink, BacklinkTask, ChangeEntry, HistoryFilter, NoteDocument, NoteSummary, ProjectBrief,
     ProjectSummary, SearchHit, SearchKind, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
@@ -160,11 +162,7 @@ impl Session {
     /// A session over a vault that is already open.
     #[must_use]
     pub fn from_vault(id: &str, vault: Vault) -> Self {
-        let config = IndexConfig {
-            vault: vault.config().name.clone(),
-            statuses: vault.config().statuses(),
-            ..IndexConfig::default()
-        };
+        let config = index_config(&vault.config());
         let mut session = Self {
             id: id.to_owned(),
             vault,
@@ -256,7 +254,7 @@ impl Session {
 
     /// The vault's settings.
     #[must_use]
-    pub fn config(&self) -> &VaultConfig {
+    pub fn config(&self) -> Arc<VaultConfig> {
         self.vault.config()
     }
 
@@ -292,6 +290,7 @@ impl Session {
     /// `io` when the storage could not be listed or a note could not be read; every note that
     /// could be read is still re-read, and a note that could not be keeps its last version.
     pub fn reload(&mut self) -> Result<(), ApiError> {
+        self.refresh_config();
         Ok(self.reload_all(Stamps::Ignore)?)
     }
 
@@ -303,6 +302,7 @@ impl Session {
     /// # Errors
     /// As [`Session::reload`].
     pub fn refresh(&mut self) -> Result<(), ApiError> {
+        self.refresh_config();
         Ok(self.reload_all(Stamps::Trust)?)
     }
 
@@ -333,19 +333,42 @@ impl Session {
     /// hiccup is not a deletion, R-3.10.1), every other path is still re-read, and the first
     /// error is returned for the caller to report.
     pub fn file_changed(&mut self, paths: &[VaultPath]) -> Result<(), ApiError> {
+        self.changed_files(paths).1
+    }
+
+    /// [`Session::file_changed`], and which of `paths` this session now holds differently: a
+    /// note whose content differs from the parsed one (or that is gone, or new), a file not a
+    /// note that appeared or went (R-3.10.1). The desktop shell tells the UI about these only,
+    /// so a watcher event for the session's own write causes no reload. Every path is still
+    /// re-read when one fails; the error is the second value.
+    pub fn changed_files(&mut self, paths: &[VaultPath]) -> (Vec<VaultPath>, Result<(), ApiError>) {
         // A reported change is always read: a sync tool can deliver new content under the old
         // stamp; the hash still spares the parse when nothing changed.
-        self.reread_files(paths);
-        Ok(self.reread(paths, Stamps::Ignore)?)
+        let mut changed = self.reread_files(paths);
+        let read = self.reread_changed(paths, Stamps::Ignore, &mut changed);
+        changed.sort();
+        changed.dedup();
+        (changed, read.map_err(ApiError::from))
     }
 
     /// [`Session::file_changed`] with the vault's error; with [`Stamps::Trust`], a file whose
     /// settled stamp is unchanged is skipped unread.
     pub(crate) fn reread(&mut self, paths: &[VaultPath], stamps: Stamps) -> Result<(), VaultError> {
+        self.reread_changed(paths, stamps, &mut Vec::new())
+    }
+
+    /// [`Session::reread`], adding the notes whose parsed version changed to `changed`.
+    fn reread_changed(
+        &mut self,
+        paths: &[VaultPath],
+        stamps: Stamps,
+        changed: &mut Vec<VaultPath>,
+    ) -> Result<(), VaultError> {
         // The projects are recomputed once, after every file is read (R-3.2.28).
         let index = &mut self.index;
         let (vault, notes, own_stamps) = (&self.vault, &mut self.notes, &mut self.stamps);
-        let read = index.bulk(|ix| Self::reread_into(ix, vault, notes, own_stamps, paths, stamps));
+        let read = index
+            .bulk(|ix| Self::reread_into(ix, vault, notes, own_stamps, paths, stamps, changed));
         // The web build has no index to keep up to date (R-3.2.29).
         #[cfg(not(target_arch = "wasm32"))]
         self.search_changed(paths);
@@ -359,6 +382,7 @@ impl Session {
         own_stamps: &mut BTreeMap<VaultPath, Stamp>,
         paths: &[VaultPath],
         stamps: Stamps,
+        changed: &mut Vec<VaultPath>,
     ) -> Result<(), VaultError> {
         let mut first_error = None;
         for path in paths.iter().filter(|p| p.is_markdown()) {
@@ -383,10 +407,13 @@ impl Session {
                     let parsed = ParsedNote::parse(path.clone(), v.content.clone());
                     index.upsert(path.clone(), v.content);
                     notes.insert(path.clone(), parsed);
+                    changed.push(path.clone());
                 }
                 Ok(None) | Err(VaultError::NotUtf8(_)) => {
                     index.remove(path);
-                    notes.remove(path);
+                    if notes.remove(path).is_some() {
+                        changed.push(path.clone());
+                    }
                     own_stamps.remove(path);
                 }
                 Err(e) => {
@@ -861,7 +888,8 @@ impl Session {
         history.refresh()?;
         let records = history.list(&ChangeFilter {
             since,
-            actor: None,
+            // An agent is every spelling of its name ([`ChangeFilter::matches`]).
+            actor: filter.actor.clone(),
             path: filter.path.clone(),
         })?;
         // One scan for the whole page: the log indexed once, each version read once.
@@ -894,6 +922,15 @@ impl Session {
             reviewed: true,
             overwrote: self.overwrite_of(r, scan),
         }
+    }
+}
+
+/// What the index needs from the vault's settings: its name and its statuses.
+fn index_config(config: &VaultConfig) -> IndexConfig {
+    IndexConfig {
+        vault: config.name.clone(),
+        statuses: config.statuses(),
+        ..IndexConfig::default()
     }
 }
 

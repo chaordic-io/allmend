@@ -22,6 +22,21 @@
   --check: #8a857c;
   --mark-date: #dbeafe;
   --mark-other: #ede9fe;
+  /* Agent colours (R-3.6.82): the mark on each is --agent-on at 4.5:1 or more, and each stands
+     out from the page, the surface and the sidebar at 3:1 or more (app/src/shell/agents/colors.test.ts). */
+  --agent-on: #ffffff;
+  --agent-red: #c62828;
+  --agent-orange: #c2410c;
+  --agent-amber: #a16207;
+  --agent-lime: #4d7c0f;
+  --agent-green: #15803d;
+  --agent-teal: #0f766e;
+  --agent-cyan: #0e7490;
+  --agent-blue: #1d4ed8;
+  --agent-indigo: #4338ca;
+  --agent-violet: #6d28d9;
+  --agent-purple: #86198f;
+  --agent-pink: #be185d;
   --shadow: 0 12px 40px rgb(20 18 15 / 18%);
   --radius: 8px;
   --sidebar-width: 260px;
@@ -73,6 +88,19 @@
   --tok-type: #8fd0ea;
   --tok-function: #a9c1ff;
   --tok-property: #f0c58f;
+  --agent-on: #10131a;
+  --agent-red: #fca5a5;
+  --agent-orange: #fdba74;
+  --agent-amber: #fcd34d;
+  --agent-lime: #bef264;
+  --agent-green: #86efac;
+  --agent-teal: #5eead4;
+  --agent-cyan: #67e8f9;
+  --agent-blue: #93c5fd;
+  --agent-indigo: #a5b4fc;
+  --agent-violet: #c4b5fd;
+  --agent-purple: #f0abfc;
+  --agent-pink: #f9a8d4;
   --shadow: 0 12px 40px rgb(0 0 0 / 55%);
 }
 
@@ -1602,14 +1630,19 @@ svg {
 
 .note__bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
 }
 
+/* The title keeps room for whole words (12rem) and the buttons wrap below it on a narrow screen;
+   without the wrap a long title was squeezed to a few letters per line beside them. */
 .note__title {
+  flex: 1 1 12rem;
   min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .button[aria-pressed="true"] {
@@ -4171,4 +4204,252 @@ svg {
 .cm-editor .cm-searchMatch.cm-searchMatch-selected {
   background: var(--mark-date);
   outline: 1px solid var(--accent);
+}
+
+/* R-3.6.82: an agent's mark on its colour, never initials; the name and "agent" are always beside it. */
+.agent-mark {
+  background: var(--agent-color, var(--accent));
+  color: var(--agent-on);
+}
+
+.agent-mark--red {
+  --agent-color: var(--agent-red);
+}
+
+.agent-mark--orange {
+  --agent-color: var(--agent-orange);
+}
+
+.agent-mark--amber {
+  --agent-color: var(--agent-amber);
+}
+
+.agent-mark--lime {
+  --agent-color: var(--agent-lime);
+}
+
+.agent-mark--green {
+  --agent-color: var(--agent-green);
+}
+
+.agent-mark--teal {
+  --agent-color: var(--agent-teal);
+}
+
+.agent-mark--cyan {
+  --agent-color: var(--agent-cyan);
+}
+
+.agent-mark--blue {
+  --agent-color: var(--agent-blue);
+}
+
+.agent-mark--indigo {
+  --agent-color: var(--agent-indigo);
+}
+
+.agent-mark--violet {
+  --agent-color: var(--agent-violet);
+}
+
+.agent-mark--purple {
+  --agent-color: var(--agent-purple);
+}
+
+.agent-mark--pink {
+  --agent-color: var(--agent-pink);
+}
+
+.agent-mark--large {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.agent-mark--large svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* The Agents page (R-3.6.82): one column of cards, each a heading, its connection and sections. */
+.agent-cards {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 16px;
+}
+
+.agent-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.agent-card__who {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.agent-card__name {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.agent-card__kind {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.agent-card__meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.agent-card__settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 12px 0 0;
+}
+
+.agent-card__settings label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-card__settings select {
+  max-width: 100%;
+}
+
+.agent-section {
+  margin-top: 16px;
+}
+
+.agent-section__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 0.9375rem;
+}
+
+.agent-section__count {
+  min-width: 1.5em;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--border);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.agent-section--waiting .agent-section__count {
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+}
+
+.agent-tasks {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-task {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.agent-task__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-task__detail {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.agent-task__action {
+  margin-left: auto;
+}
+
+.agent-card__idle {
+  margin: 12px 0 0;
+  color: var(--muted);
+}
+
+.agent-card__foot {
+  margin: 12px 0 0;
+}
+
+/* The identity dialog's colours: a radio group of swatches, each named. */
+.agent-colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.agent-colors legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.agent-colors label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-field {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.agent-field__hint,
+.agent-field__error {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.agent-field__error {
+  color: var(--danger);
+}
+
+/* "Last edited by …" under a note's title (R-3.6.84). */
+.note__edited {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.change-group__title .agent-mark {
+  margin-right: 6px;
+  vertical-align: middle;
 }

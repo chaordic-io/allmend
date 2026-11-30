@@ -495,20 +495,8 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
 #[test]
 fn r_3_3_65_watch_without_a_remote_only_watches() {
     // R-3.3.65
-    let home = tempfile::tempdir().unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let (home, dir, printed) = watched_until_an_outside_edit(|_, _| {});
     let d = dir.path().to_str().unwrap().to_owned();
-    ok(home.path(), &["init", &d]);
-    let (mut watch, lines, mut seen) = start_watch(home.path(), &["--vault", &d, "watch"]);
-    fs::write(dir.path().join("x.md"), "x\n").unwrap();
-    wait_for(&lines, &mut seen, |l| l.contains("changed x.md"));
-    Command::new("kill")
-        .args(["-TERM", &watch.id().to_string()])
-        .status()
-        .unwrap();
-    let exit = watch.wait().unwrap();
-    assert!(exit.success());
-    let printed = rest(&lines, &mut seen);
     assert!(
         printed.starts_with(&format!("Watching {d}\n"))
             && printed.contains("changed x.md (external)"),
@@ -530,4 +518,43 @@ fn r_3_3_65_watch_without_a_remote_only_watches() {
     assert_eq!(code(home.path(), &["--vault", &d, "sync"]), 3);
     // `watch` does not quietly stop syncing over it either.
     assert_eq!(code(home.path(), &["--vault", &d, "watch"]), 3);
+}
+
+#[test]
+fn r_3_3_65_watch_is_silent_on_another_allmend_process_s_write() {
+    // R-3.3.65, R-3.3.13: a write another Allmend process recorded itself is no outside edit:
+    // no line (the arm that prints it is the one that schedules a push). Decision
+    // 2026-11-30-the-watcher-reports-what-changed-on-disk.
+    let (_home, _dir, printed) = watched_until_an_outside_edit(|home, d| {
+        ok(home, &["--vault", d, "add", "From the CLI"]);
+    });
+    let changed: Vec<&str> = printed
+        .lines()
+        .filter(|l| l.starts_with("changed "))
+        .collect();
+    assert_eq!(changed, ["changed x.md (external)"], "{printed}");
+}
+
+/// Runs `allmend watch` on a new vault: `meanwhile` acts on it (home, vault), then an outside
+/// edit writes `x.md`; once the watch reports it, the watch is stopped. Returns what it printed.
+fn watched_until_an_outside_edit(
+    meanwhile: impl FnOnce(&Path, &str),
+) -> (tempfile::TempDir, tempfile::TempDir, String) {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_str().unwrap().to_owned();
+    ok(home.path(), &["init", &d]);
+    let (mut watch, lines, mut seen) = start_watch(home.path(), &["--vault", &d, "watch"]);
+    meanwhile(home.path(), &d);
+    // Written after anything `meanwhile` wrote, so its line comes after what the watch reports
+    // for that.
+    fs::write(dir.path().join("x.md"), "x\n").unwrap();
+    wait_for(&lines, &mut seen, |l| l.contains("changed x.md"));
+    Command::new("kill")
+        .args(["-TERM", &watch.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(watch.wait().unwrap().success());
+    let printed = rest(&lines, &mut seen);
+    (home, dir, printed)
 }

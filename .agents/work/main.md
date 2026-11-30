@@ -42,22 +42,23 @@ STOP before app sync (owner).
 
 ## In progress
 
-- Committed today: d0b86fd (rename), 2f94798 (agents 0+1), 1e1542a (one search field), ca9c3a9
-  (CLI note/file commands). Agents 2+3 BUILT (gate green, 1170 app): R-3.3.87, R-3.6.75–81; decision
-  2026-11-29-connect-edits-a-config-file-…; real-CLI tests (Claude Code, Gemini ran); assumed: no
-  static-CLI download URL yet, Windows PATH untested, empty mcpServers after Disconnect, product
-  names in the live check, Agents after Vaults, shell rc by $SHELL. UI nit: the dialog's Cancel on
-  its own row. Review: 19 fixed, app-shell partial (re-review), 3 questions: #4 sandbox copy
-  overclaims → reword (building); #6 symlinked configs replaced by files → write through the link
-  (building); #7 real CLIs in CI (licence/supply chain: OWNER's; recommend Claude Code + Copilot
-  CLI only, pinned). #4 and #6 BUILT (gate green, 1182 app; links written through, loops refused,
-  read-only → Copy setup with `readOnly`). Review 2: 10 fixed (incl. a non-UTF-8 shell profile
-  wiped by the PATH button). Q app-shell#8 built: a damaged connections.json is moved aside, an
-  unreadable/newer one locks Connect/Disconnect/Undo/Forget; terminal `unreadable` state. TaskList
-  400-key test given a 30 s limit. Review 3: 12 fixed, all units complete; Q app-shell#4 (Disconnect
-  of an unknown row dropped the record) → built: `unknown` state + outcome, Forget only (gate
-  green, 1193 app). Review clean (173/173). NOW: checks (first desktop run of agents.e2e.ts); commit.
-- Then: 4 Agents page 1 → 5 Give this to an agent + context packs (no LLM of ours) → 7 mount spike
+- Committed 2026-11-29/30: d0b86fd (rename), 2f94798 (agents 0+1), 1e1542a (one search field),
+  ca9c3a9 (CLI note/file commands), Connect step (see git log, 00:06). Open for the owner: Q
+  app-shell#7 (real agent CLIs in CI: licence/supply chain; recommend Claude Code + Copilot CLI
+  only, pinned). NOW: agents step 4, Agents page part 1: BUILT (gate green; R-3.3.88, R-3.6.82–84,
+  R-3.10.33; 5 assumptions marked 2026-11-30; screenshots looked at). Also fixed: the note title
+  squeezed at 390 px (.note__bar wraps; CSS test + e2e shown to fail without). Review 1: 21 fixed,
+  3 units left; Qs vault-core-session#2 (agent names fold case, incl. claim-mode lookup) +
+  app-ui-editor#5 (handles on clashing filter labels, collated) BUILT as assumed 2026-11-30 (gate
+  green). Review 2: 5 fixed, 173/173 current. Checks: gate + web e2e green; DESKTOP e2e FAILED
+  (agentsPage): ROOT CAUSE the watcher (vault/watch.rs check_paths → record_external) emits only
+  changes it records itself, so writes by the CLI / `allmend mcp` (their own processes, history
+  already recorded) are never re-read by the running app. Agent fixing (watcher reports all, take_in
+  filters by hash; tests fail without): built (watch.rs, session/mod.rs, src-tauri core.rs, vault
+  tests, decision the-watcher-reports-what-changed-on-disk): DONE, gate green, tests fail without;
+  also fixed the watcher's busy loop on its own reads (notify Access events). Review: 5 fixed,
+  173/173 current. NOW: full checks (c25 logs in scratchpad); commit.
+- Then: 5 Give this to an agent + context packs (no LLM of ours) → 7 mount spike
   (BYO sandbox) → 6 activity core → context packs part 2 → 8 Agents page 2 → 9 e2e/screens → TEST
   BUILD 3c → friendlier linking (its step 1: today's `[[` suggestions miss tasks without @id,
   session/mod.rs:823; a same-titled note may link the first one, R-3.1.49) → LikeC4 → version

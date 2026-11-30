@@ -52,6 +52,8 @@ export interface WebVaultLike {
   listNotes(limit?: number | null): unknown;
   listViews(): unknown;
   listAssignees(): unknown;
+  listAgents(): unknown;
+  setAgent(name: string, change: unknown): unknown;
   readNote(note: string): unknown;
   backlinks(note: string): unknown;
   resolveLink(from: string, link: unknown): unknown;
@@ -282,6 +284,11 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
       }),
     listViews: (scope) => call(() => all(scope, (v) => v.listViews())),
     listAssignees: (scope) => call(async () => (await wasm()).merge.assignees(await each<readonly string[]>(scope, (v) => v.listAssignees()))),
+    listAgents: (scope) => call(() => all(scope, (v) => v.listAgents())),
+    setAgent: (vault, name, change) =>
+      call(async () => {
+        await write(get(vault), (v) => v.setAgent(name, change));
+      }),
     readNote: (vault, path) => call(() => read(get(vault), (v) => v.readNote(path))),
     parseNote: (path, text) => call(async () => (await wasm()).parseNote(path, text) as never),
     backlinks: (vault, path) => call(() => read(get(vault), (v) => v.backlinks(path))),

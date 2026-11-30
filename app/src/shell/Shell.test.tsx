@@ -25,12 +25,13 @@ const withVault = (extra: Parameters<typeof createFakeCore>[0] = {}) => createFa
 
 describe("R-3.6.1: the sidebar", () => {
   // Notes moved to its own tab and Changes below both tabs (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
-  it("lists Capture, Inbox, Today, Upcoming, Views and Projects in the Tasks tab, Changes and Settings below", async () => {
+  // Agents joined the Tasks tab after Projects (R-3.6.82; docs/proposals/agents-in-the-app.md §3.3, step 4).
+  it("lists Capture, Inbox, Today, Upcoming, Views, Projects and Agents in the Tasks tab, Changes and Settings below", async () => {
     renderApp({ core: withVault() });
     await ready();
     const nav = screen.getByRole("navigation", { name: en["nav.label"] });
     const items = within(nav).getAllByRole("listitem").map((li) => li.querySelector("span")?.textContent);
-    expect(SIDEBAR_ITEMS).toEqual(["capture", "inbox", "today", "upcoming", "views", "projects"]);
+    expect(SIDEBAR_ITEMS).toEqual(["capture", "inbox", "today", "upcoming", "views", "projects", "agents"]);
     expect(items).toEqual(SIDEBAR_ITEMS.map((item) => en[SIDEBAR_LABELS[item]]));
     const footer = present(document.querySelector<HTMLElement>(".sidebar__footer"));
     expect(within(footer).getByRole("link", { name: en["nav.changes"] })).toHaveAttribute("href", "#/changes");

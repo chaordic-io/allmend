@@ -6,7 +6,7 @@ import { readDeviceSetting } from "../platform/deviceSettings";
 import { parseHash, type Route, type Section } from "../routing/routes";
 
 /** The Tasks tab, top to bottom: Capture is an action, the rest are places. */
-export const SIDEBAR_ITEMS = ["capture", "inbox", "today", "upcoming", "views", "projects"] as const;
+export const SIDEBAR_ITEMS = ["capture", "inbox", "today", "upcoming", "views", "projects", "agents"] as const;
 export type SidebarItem = (typeof SIDEBAR_ITEMS)[number];
 
 /** Every place's name, as the sidebar, the palette and the top bar say it. */
@@ -17,6 +17,7 @@ export const SIDEBAR_LABELS: Readonly<Record<SidebarItem | Section, MessageKey>>
   upcoming: "nav.upcoming",
   views: "nav.views",
   projects: "nav.projects",
+  agents: "nav.agents",
   notes: "nav.notes",
   changes: "nav.changes",
 };
@@ -42,6 +43,7 @@ export function tabOfRoute(route: Route): SidebarTab | null {
     case "upcoming":
     case "views":
     case "projects":
+    case "agents":
       return "tasks";
     case "changes":
     case "conflicts":

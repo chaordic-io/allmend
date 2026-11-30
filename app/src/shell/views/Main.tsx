@@ -7,6 +7,7 @@ import { useT } from "../../i18n/useT";
 import { formatHash, type Route } from "../../routing/routes";
 import { useAppState, useInVault } from "../AppState";
 import { ChangesView } from "../changes/ChangesView";
+import { AgentsView } from "../agents/AgentsView";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { EmptyState } from "../EmptyState";
 
@@ -41,6 +42,7 @@ const TITLES: Readonly<Record<Route["section"], MessageKey>> = {
   upcoming: "nav.upcoming",
   views: "nav.views",
   projects: "nav.projects",
+  agents: "nav.agents",
   notes: "nav.notes",
   changes: "nav.changes",
   conflicts: "conflict.title",
@@ -307,11 +309,19 @@ export function Main({ route }: { readonly route: Route }) {
           />
         </section>
       );
+    case "agents":
+      return (
+        <section className="section" aria-labelledby="section-title">
+          {heading}
+          <AgentsView />
+        </section>
+      );
     case "changes":
       return (
         <section className="section" aria-labelledby="section-title">
           {heading}
-          <ChangesView />
+          {/* A new actor in the address starts the feed filtered to it (R-3.6.83). */}
+          <ChangesView key={route.actor ?? ""} {...(route.actor === undefined ? {} : { actor: route.actor })} />
         </section>
       );
     case "conflicts":

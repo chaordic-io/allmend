@@ -1,4 +1,6 @@
 import type {
+  AgentChange,
+  AgentSummary,
   AssignChoice,
   AddedAttachment,
   ApplyResult,
@@ -83,6 +85,10 @@ export interface CoreApi {
   listViews(scope: VaultScope): Promise<readonly NoteSummary[]>;
   /** Assignee handles in use, for the capture `@` picker and the lists' "Assigned to" choice (R-3.6.68). */
   listAssignees(scope: VaultScope): Promise<readonly string[]>;
+  /** Every agent known in the scope's vaults with its card (R-3.10.33): one entry per vault it is known in. */
+  listAgents(scope: VaultScope): Promise<readonly AgentSummary[]>;
+  /** An agent's `label`, `color` or `claim` in the vault's `config.toml`, written as the app (R-3.3.88). */
+  setAgent(vault: VaultId, name: string, change: AgentChange): Promise<void>;
   readNote(vault: VaultId, path: NotePath): Promise<NoteDocument>;
   /**
    * The core's parse of text the editor holds, not yet saved (R-3.6.49): what `readNote` gives

@@ -336,6 +336,70 @@ export interface Hold {
   readonly stale: boolean;
 }
 
+/** vault::AgentColor: an agent's colour, one of twelve named tokens drawn from the app's palette (R-3.3.88, R-3.6.82). */
+export const AGENT_COLORS = ["red", "orange", "amber", "lime", "green", "teal", "cyan", "blue", "indigo", "violet", "purple", "pink"] as const;
+export type AgentColor = (typeof AGENT_COLORS)[number];
+
+/** vault::ClaimMode: which tasks an agent may claim (R-3.3.79). */
+export type ClaimMode = "assigned" | "unassigned";
+
+/** session::api::AgentSummary: one agent known in a vault, for the Agents page (R-3.3.88, R-3.10.33). */
+export interface AgentSummary {
+  readonly vault: VaultId;
+  /** As in `agent:<name>`. */
+  readonly name: string;
+  /** `[agents.<name>] label`, when set. */
+  readonly label: string | null;
+  /** The colour set in `config.toml`, else the one the core generates from the name. */
+  readonly color: AgentColor;
+  readonly color_set: boolean;
+  readonly claim: ClaimMode;
+  /** Whether `config.toml` has an `[agents.<name>]` table for it. */
+  readonly configured: boolean;
+  /** When it last used the vault on this device (R-3.3.83). */
+  readonly presence: AgentPresence | null;
+  /** Its newest change in history, RFC 3339. */
+  readonly last_change: string | null;
+  /** Open tasks it holds (not stale). */
+  readonly working: readonly TaskRow[];
+  /** Open tasks it holds whose hold is stale. */
+  readonly stale: readonly TaskRow[];
+  /** The decisions its open tasks wait on (R-3.6.71), each with those tasks. */
+  readonly waiting: readonly WaitingDecision[];
+  /** Open tasks given to it, not held, waiting on no decision. */
+  readonly assigned: readonly TaskRow[];
+  /** How many there are of each; the lists hold at most 50. */
+  readonly counts: AgentCounts;
+}
+
+/** session::api::AgentPresence (R-3.3.83). */
+export interface AgentPresence {
+  readonly last_seen: string;
+  readonly client: string | null;
+  readonly read_only: boolean;
+}
+
+/** session::api::WaitingDecision: a decision a person is to answer and the agent's tasks waiting on it. */
+export interface WaitingDecision {
+  readonly decision: TaskRow;
+  readonly waiting: readonly TaskRow[];
+}
+
+/** session::api::AgentCounts. */
+export interface AgentCounts {
+  readonly working: number;
+  readonly stale: number;
+  readonly waiting: number;
+  readonly assigned: number;
+}
+
+/** vault::AgentChange: each key absent leaves it, `null` removes it (R-3.3.88). */
+export interface AgentChange {
+  readonly label?: string | null;
+  readonly color?: AgentColor | null;
+  readonly claim?: ClaimMode;
+}
+
 /** index::LinkedTask: a task another one waits on, or that waits on it (R-3.2.34). */
 export interface LinkedTask {
   readonly id: TaskId | null;
@@ -903,6 +967,8 @@ export interface HistoryFilter {
   readonly since?: string;
   /** `people` counts `app` and `cli` (a person drove them); `apps` is other apps (`external`) (R-3.10.7). */
   readonly actorKind?: "people" | "agents" | "devices" | "apps";
+  /** Only this actor's changes (`agent:claude`, R-3.10.7, R-3.10.33): an agent in any letter case of its name, anyone else exactly. */
+  readonly actor?: Actor;
   readonly path?: NotePath;
   /** Only changes in review mode not yet marked as reviewed, filtered by the core before `limit`. */
   readonly unreviewed?: boolean;

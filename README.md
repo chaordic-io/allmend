@@ -24,7 +24,9 @@ and anything can be undone.
   or instance takes it too, marks what it waits on, and hands you a decision as a task with options.
   You tick your choice and complete the question; the agent reads your answer and carries on.
 - **Who did what.** The Changes feed lists every change by author (you, an agent, or an edit from
-  outside the app), and any change can be undone from there.
+  outside the app), and any change can be undone from there. The Agents page shows, for each agent,
+  what it is working on, what waits on your decision, which claims went stale and what it has been
+  given; you can filter the Changes feed to one agent, and a note says who edited it last.
 - **Nothing is lost.** When two edits clash and can't be merged, both versions are kept.
 
 ## What's in the first release
@@ -62,6 +64,11 @@ and anything can be undone.
   you already use: the `allmend` program, mounting only the vault, and the agent's MCP line; what
   the agent can see is up to how you run that sandbox. **Copy setup** covers any other MCP client. A live check shows when the agent's first call
   arrives. "Use `allmend` in my terminal" puts the CLI on your `PATH`, with Undo.
+- **The Agents page** (in the sidebar's Tasks tab): one card per agent with its mark on a colour,
+  when it was last used on this computer, Working on, Waiting on you (with the count on the sidebar
+  item), Stale (with Release claim) and Assigned, and its claim mode. Its display name and colour
+  are kept in the vault's `config.toml` (`[agents.<name>] label`, `color`), so every device shows
+  the same.
 - **MCP for agents:** `allmend mcp` serves a vault over stdio to a local agent (Claude Code or any
   other MCP client), with tools to query, create, update, claim, release and complete tasks,
   and to read and edit notes. A read-only mode offers only the read tools.

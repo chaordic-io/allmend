@@ -5,7 +5,8 @@ import { DEFAULT_ROUTE, formatHash, PAGES, parseHash, SECTIONS, type Route } fro
 const segment = fc.string({ minLength: 1, maxLength: 12 }).filter((s) => !s.includes("/"));
 const path = fc.array(segment, { minLength: 1, maxLength: 4 }).map((parts) => parts.join("/"));
 const route: fc.Arbitrary<Route> = fc.oneof(
-  fc.constantFrom("inbox", "today", "upcoming", "changes", "conflicts", "settings").map((section) => ({ section })),
+  fc.constantFrom("inbox", "today", "upcoming", "agents", "changes", "conflicts", "settings").map((section) => ({ section })),
+  fc.record({ section: fc.constant("changes" as const), actor: fc.string({ minLength: 1, maxLength: 30 }) }),
   fc.constantFrom("views", "notes").map((section) => ({ section })),
   fc.record({ section: fc.constantFrom("views", "notes"), path }),
   fc.record({ section: fc.constant("notes" as const), path, line: fc.integer({ min: 1, max: 999_999_999 }) }),
@@ -33,6 +34,17 @@ describe("routes", () => {
     expect(parseHash("#/search/x")).toBeNull();
     expect(parseHash("#/search?q=%E0")).toBeNull();
     expect(parseHash("#/search?vault=v1")).toBeNull();
+  });
+
+  it("R-3.6.82, R-3.6.83: addresses the Agents page and the Changes feed filtered to one actor", () => {
+    expect(parseHash("#/agents")).toEqual({ section: "agents" });
+    expect(parseHash("#/agents?x=1")).toBeNull();
+    expect(formatHash({ section: "changes", actor: "agent:claude" })).toBe("#/changes?actor=agent%3Aclaude");
+    expect(parseHash("#/changes?actor=agent%3Aclaude")).toEqual({ section: "changes", actor: "agent:claude" });
+    expect(parseHash("#/changes?actor=")).toBeNull();
+    expect(parseHash("#/changes?actor=%E0")).toBeNull();
+    expect(parseHash("#/changes?vault=v1")).toBeNull();
+    expect(parseHash("#/changes/x")).toBeNull();
   });
 
   it("never throws on arbitrary hashes", () => {

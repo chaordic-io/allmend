@@ -11,8 +11,16 @@ use serde::{Deserialize, Serialize};
 use super::{ContentHash, Fs, FsError};
 use crate::paths::{RESERVED_NAMES, VaultPath};
 
+/// The presence folder under [`LOCAL_DIR`](super::LOCAL_DIR), the folder [`Fs::local_dir`] gives: one name, so
+/// [`PRESENCE_DIR`] and the folder [`list`] reads never differ.
+macro_rules! presence_subdir {
+    () => {
+        "agents"
+    };
+}
+
 /// The folder of the presence files.
-pub const PRESENCE_DIR: &str = concat!(vault_dir!(), "/local/agents");
+pub const PRESENCE_DIR: &str = concat!(vault_dir!(), "/local/", presence_subdir!());
 
 /// The least time between two presence writes of one server after its first (R-3.3.83).
 pub const PRESENCE_EVERY: SignedDuration = SignedDuration::from_secs(60);
@@ -96,6 +104,36 @@ pub fn read(fs: &dyn Fs, name: &str) -> Result<Option<Presence>, FsError> {
         .filter(|p| p.name == name))
 }
 
+/// Every agent's presence on this device (R-3.3.83, R-3.3.88): each file in the presence folder
+/// that holds one and is that agent's own file, by name. Empty where the storage is not a local
+/// folder (the web) or the folder can't be read: presence is only "last used", never an error.
+#[must_use]
+pub fn list(fs: &dyn Fs) -> Vec<Presence> {
+    let Some(local) = fs.local_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(local.join(presence_subdir!())) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Presence> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        })
+        .filter_map(|name| VaultPath::new(&format!("{PRESENCE_DIR}/{name}")).ok())
+        .filter_map(|path| {
+            let bytes = fs.read(&path).ok()??;
+            let p = serde_json::from_slice::<Presence>(&bytes).ok()?;
+            (presence_path(&p.name) == path).then_some(p)
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
 /// Whether a server that last wrote its presence at `last` writes it again at `now`: always
 /// the first time, then once [`PRESENCE_EVERY`] has passed (R-3.3.83). A clock that went back
 /// writes again, so presence never sticks in the future.
@@ -147,6 +185,15 @@ mod tests {
     }
 
     #[test]
+    fn the_listed_folder_is_the_presence_folder() {
+        // `list` reads the folder `record` writes to, both derived from PRESENCE_DIR.
+        assert_eq!(
+            format!("{}/{}", crate::vault::LOCAL_DIR, presence_subdir!()),
+            PRESENCE_DIR
+        );
+    }
+
+    #[test]
     fn r_3_3_83_a_damaged_or_foreign_file_is_no_presence() {
         let fs = MemoryFs::new();
         fs.write_atomic(&presence_path("claude"), b"{not json")
@@ -154,6 +201,27 @@ mod tests {
         assert_eq!(read(&fs, "claude").unwrap(), None);
         record(&fs, &presence("Claude")).unwrap();
         assert_eq!(read(&fs, "claude").unwrap(), None, "another agent's file");
+    }
+
+    #[test]
+    fn r_3_3_88_presence_is_listed_from_a_local_folder_only() {
+        // R-3.3.88: the Agents page lists every agent with presence on this device; a file that
+        // isn't one, or is another name's, is left out; storage without a local folder lists none.
+        let dir = tempfile::tempdir().unwrap();
+        let fs = crate::vault::NativeFs::new(dir.path());
+        assert_eq!(list(&fs), []);
+        record(&fs, &presence("claude")).unwrap();
+        record(&fs, &presence("Bot two")).unwrap();
+        fs.write_atomic(&presence_path("broken"), b"{").unwrap();
+        // A copy of claude's file under another name is not claude's presence twice.
+        let copied = fs.read(&presence_path("claude")).unwrap().unwrap();
+        fs.write_atomic(&presence_path("impostor"), &copied)
+            .unwrap();
+        let names: Vec<String> = list(&fs).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["Bot two", "claude"]);
+        let memory = MemoryFs::new();
+        record(&memory, &presence("claude")).unwrap();
+        assert_eq!(list(&memory), []);
     }
 
     #[test]

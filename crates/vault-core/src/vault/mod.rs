@@ -20,9 +20,10 @@ mod watch;
 
 pub use case_rename::{CASE_RENAME_RECORD, FolderCaseRename};
 pub use config::{
-    CONFIG_PATH, ClaimMode, ConfigError, DEFAULT_CLAIM_STALE_MINUTES, DEFAULT_DAILY_NOTE,
-    DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_STATUSES, DEFAULT_TIMEZONE, KNOWN_KEYS, VaultConfig,
-    checked_statuses, default_statuses, weekday_name,
+    AgentChange, AgentColor, CONFIG_PATH, ClaimMode, ConfigError, DEFAULT_CLAIM_STALE_MINUTES,
+    DEFAULT_DAILY_NOTE, DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_STATUSES, DEFAULT_TIMEZONE,
+    KNOWN_KEYS, KeyChange, MAX_AGENT_LABEL_CHARS, VaultConfig, checked_statuses, default_statuses,
+    edit_agent, valid_agent_label, weekday_name,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use env::SystemClock;
@@ -127,6 +128,9 @@ pub enum VaultError {
     /// The OS offered no randomness for ids.
     #[error("the operating system offered no randomness: {0}")]
     Random(String),
+    /// Another program kept changing the file while this one tried to write it.
+    #[error("`{0}` kept changing while it was being written; try again")]
+    Busy(VaultPath),
 }
 
 /// A file's text and the hash to pass back as `expected` when writing it.
@@ -234,7 +238,9 @@ impl VaultEnv {
 
 struct Inner {
     fs: Arc<dyn Fs>,
-    config: VaultConfig,
+    /// The settings as last read: at the open, after [`Vault::edit_agent`], and when
+    /// [`Vault::refresh_config`] found the file changed (R-3.3.88).
+    config: std::sync::RwLock<Arc<VaultConfig>>,
     history: History,
     clock: Arc<dyn Clock>,
     id_gen: Mutex<Box<dyn IdGen + Send>>,
@@ -257,7 +263,7 @@ pub struct Vault {
 impl fmt::Debug for Vault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Vault")
-            .field("config", &self.inner.config)
+            .field("config", &self.config())
             .finish_non_exhaustive()
     }
 }
@@ -306,10 +312,10 @@ impl Vault {
             None => default_statuses(),
         });
         let vault = Self::from_parts(fs, config, env);
-        let config_text = vault.inner.config.to_toml();
+        let config_text = vault.config().to_toml();
         let mut files: Vec<(VaultPath, &str)> = vec![
             (config_path(), config_text.as_str()),
-            (vault.inner.config.inbox.clone(), templates::INBOX_MD),
+            (vault.config().inbox.clone(), templates::INBOX_MD),
         ];
         for (path, text) in templates::INIT_FILES {
             files.push((VaultPath::new(path)?, text));
@@ -467,7 +473,7 @@ impl Vault {
             inner: Arc::new(Inner {
                 history: History::new(Arc::clone(&fs)),
                 fs,
-                config,
+                config: std::sync::RwLock::new(Arc::new(config)),
                 clock: env.clock,
                 id_gen: Mutex::new(env.id_gen),
                 compaction_error: std::sync::OnceLock::new(),
@@ -477,10 +483,87 @@ impl Vault {
         }
     }
 
-    /// The settings read at open.
+    /// The settings, as read at the open or last re-read (R-3.3.88).
     #[must_use]
-    pub fn config(&self) -> &VaultConfig {
-        &self.inner.config
+    pub fn config(&self) -> Arc<VaultConfig> {
+        // A writer never panics while it holds the lock (it only swaps an `Arc`), so a poisoned
+        // lock still holds a whole config.
+        Arc::clone(
+            &self
+                .inner
+                .config
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    fn set_config(&self, config: VaultConfig) {
+        *self
+            .inner
+            .config
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(config);
+    }
+
+    /// Reads `config.toml` again and takes it in when it changed (R-3.3.88): another program
+    /// (the app, `allmend`, an editor) may have changed an agent's claim mode, name or colour.
+    /// Returns whether it changed. A file that can't be read or isn't valid leaves the settings
+    /// as they were, and the error is returned for the caller to report or ignore.
+    ///
+    /// # Errors
+    /// Storage errors; [`VaultError::NotInitialised`] when the file is gone;
+    /// [`VaultError::Config`] when it is invalid.
+    pub fn refresh_config(&self) -> Result<bool, VaultError> {
+        let path = config_path();
+        let text = to_text(&path, self.inner.fs.read(&path)?)?.ok_or(VaultError::NotInitialised)?;
+        let config = VaultConfig::parse(&text)?;
+        if *self.config() == config {
+            return Ok(false);
+        }
+        self.set_config(config);
+        Ok(true)
+    }
+
+    /// Changes agent `name`'s `[agents.<name>]` keys in `config.toml` as `actor` (R-3.3.88): a
+    /// minimal edit ([`edit_agent`]) written with compare-and-swap and recorded in history as any
+    /// write is, then taken in as the vault's settings. An edit that changes nothing writes
+    /// nothing. Returns the change, if one was written.
+    ///
+    /// # Errors
+    /// [`VaultError::Config`] for a change the file can't take ([`edit_agent`]); a conflict
+    /// that outlasted the retries ([`VaultError::Busy`]); storage errors.
+    pub fn edit_agent(
+        &self,
+        name: &str,
+        change: &AgentChange,
+        actor: &Actor,
+    ) -> Result<Option<ChangeRecord>, VaultError> {
+        let path = config_path();
+        // Another program writing the file between the read and the write is retried on the
+        // text it wrote, a few times.
+        for _ in 0..5 {
+            let bytes = self.inner.fs.read(&path)?;
+            let hash = hash_of(bytes.as_deref());
+            let text = to_text(&path, bytes)?.ok_or(VaultError::NotInitialised)?;
+            let edited = edit_agent(&text, name, change)?;
+            let config = VaultConfig::parse(&edited)?;
+            if edited == text {
+                self.set_config(config);
+                return Ok(None);
+            }
+            match self.write(&path, hash.as_ref(), &NewContent::Text(edited), actor)? {
+                WriteOutcome::Written(record) => {
+                    self.set_config(config);
+                    return Ok(Some(record));
+                }
+                WriteOutcome::Unchanged { .. } => {
+                    self.set_config(config);
+                    return Ok(None);
+                }
+                WriteOutcome::Conflict { .. } => {}
+            }
+        }
+        Err(VaultError::Busy(path))
     }
 
     /// The storage.
@@ -975,6 +1058,18 @@ impl Vault {
         path: &VaultPath,
         actor: &Actor,
     ) -> Result<Option<ChangeRecord>, VaultError> {
+        Ok(self.observe(path, actor)?.and_then(|o| o.change))
+    }
+
+    /// [`Vault::record_external`], and what the file holds now (R-3.3.13, R-3.10.1): the
+    /// watcher reports every file whose content may have changed, whoever recorded the change
+    /// (this call, another Allmend process, or this vault's own write). `None` when there is
+    /// nothing to report: a path under `.allmend/local/` or through a symbolic link, or a file
+    /// neither on disk nor known to history (a temporary file already renamed away).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn observe(&self, path: &VaultPath, actor: &Actor) -> Result<Option<Observed>, VaultError> {
         if is_local(path.as_str()) {
             return Ok(None);
         }
@@ -992,7 +1087,16 @@ impl Vault {
                 }) => None,
                 r => r?,
             };
-            self.record_version(path, current.as_deref(), actor)
+            let change = self.record_version(path, current.as_deref(), actor)?;
+            let hash = hash_of(current.as_deref());
+            if hash.is_none() && change.is_none() && self.inner.history.latest(path).is_none() {
+                return Ok(None);
+            }
+            Ok(Some(Observed {
+                path: path.clone(),
+                hash,
+                change,
+            }))
         })
     }
 
@@ -1003,17 +1107,44 @@ impl Vault {
     /// # Errors
     /// Storage errors.
     pub fn reconcile(&self, actor: &Actor) -> Result<Vec<ChangeRecord>, VaultError> {
+        Ok(self
+            .observe_all(actor)?
+            .into_iter()
+            .filter_map(|o| o.change)
+            .collect())
+    }
+
+    /// [`Vault::reconcile`], reporting every file it looked at ([`Vault::observe`]): what the
+    /// watcher reports after an overflow, when any file may have changed.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn observe_all(&self, actor: &Actor) -> Result<Vec<Observed>, VaultError> {
         self.inner.history.refresh()?;
         let mut paths = self.inner.fs.list()?.files;
-        paths.extend(self.inner.history.known_paths());
+        // Removed ones too: another process may have removed a file and recorded it (R-3.10.1).
+        paths.extend(self.inner.history.recorded_paths());
         paths.sort();
         paths.dedup();
         let mut out = Vec::new();
         for path in paths.iter().filter(|p| !is_watch_ignored(p.as_str())) {
-            out.extend(self.record_external(path, actor)?);
+            out.extend(self.observe(path, actor)?);
         }
         Ok(out)
     }
+}
+
+/// A file [`Vault::observe`] looked at: what it holds now, and the history record of an outside
+/// change when this call recorded one (`None` when history had the content already: a write
+/// through a vault, in this process or another).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observed {
+    /// The file.
+    pub path: VaultPath,
+    /// Its content's hash (`None`: it is gone).
+    pub hash: Option<ContentHash>,
+    /// The record this call appended.
+    pub change: Option<ChangeRecord>,
 }
 
 /// What a change's history record carries besides the change itself.

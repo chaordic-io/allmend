@@ -23,6 +23,8 @@ import { formatHash } from "../routing/routes";
 import { rememberNote } from "./notes/recent";
 import { initialTab, SIDEBAR_LABELS, SIDEBAR_TAB_KEY, tabOfRoute, type SidebarTab } from "./sidebar";
 import { Sidebar } from "./Sidebar";
+import { waitingDecisions } from "./agents/agents";
+import { AgentsProvider, useAgentsSource } from "./agents/SharedAgents";
 import { ToastProvider, useToast } from "./Toast";
 import { OutcomeProvider } from "./tasks/Outcome";
 import { useLoad } from "./useLoad";
@@ -152,6 +154,11 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const history = useLoad(() => (vault === null ? Promise.resolve([]) : core.history(scope, { limit: 500 })), [core, vault, scope, revision]);
   const conflicts = useLoad(() => (vault === null ? Promise.resolve([]) : core.listConflicts(scope)), [core, vault, scope, revision]);
   const unreviewed = history.status === "ready" ? history.value.filter((e) => !e.reviewed).length : 0;
+  // The Agents item's badge (R-3.6.82): the decisions agents' tasks wait on you for, each once.
+  // One load for the whole app: the Agents page, the Changes feed and a note's "edited by" read it too.
+  const sharedAgents = useAgentsSource(vault, scope, revision);
+  const agents = sharedAgents.agents;
+  const waiting = agents.status === "ready" ? waitingDecisions(agents.value) : 0;
   const conflictCount = conflicts.status === "ready" ? conflicts.value.length : 0;
 
   // A boolean, not the route: the route is a new object on every render, and would rebuild the
@@ -225,132 +232,135 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
 
   return (
     <AppStateProvider value={state}>
-      <div className="app">
-        <a className="skip-link" href="#main">
-          {t("app.skipToContent")}
-        </a>
-        <header className="topbar">
-          <button
-            type="button"
-            className="icon-button"
-            aria-expanded={drawer}
-            aria-controls="sidebar"
-            aria-label={t(drawer ? "nav.closeMenu" : "nav.openMenu")}
-            onClick={() => {
-              setDrawer((open) => !open);
-            }}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 7h16M4 12h16M4 17h16" />
-            </svg>
-          </button>
-          <span className="topbar__title">{title}</span>
-          <button type="button" className="icon-button" aria-label={t("palette.title")} aria-haspopup="dialog" onClick={openPalette}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4" />
-            </svg>
-          </button>
-        </header>
-        <Sidebar
-          route={route}
-          vault={vault}
-          open={drawer}
-          tab={tab}
-          onTab={setTab}
-          tabShortcuts={{ tasks: shortcut(SHORTCUTS.tasksTab), notes: shortcut(SHORTCUTS.notesTab) }}
-          paletteShortcut={shortcut(SHORTCUTS.commandPalette)}
-          captureShortcut={shortcut(SHORTCUTS.quickCapture)}
-          onCapture={openCapture}
-          onPalette={openPalette}
-          onNavigate={() => {
-            setDrawer(false);
-          }}
-          unreviewed={unreviewed}
-          conflicts={conflictCount}
-          unavailable={state.unavailable.length}
-        />
-        {drawer && (
-          <div
-            className="scrim"
-            aria-hidden="true"
-            onClick={() => {
+      <AgentsProvider value={sharedAgents}>
+        <div className="app">
+          <a className="skip-link" href="#main">
+            {t("app.skipToContent")}
+          </a>
+          <header className="topbar">
+            <button
+              type="button"
+              className="icon-button"
+              aria-expanded={drawer}
+              aria-controls="sidebar"
+              aria-label={t(drawer ? "nav.closeMenu" : "nav.openMenu")}
+              onClick={() => {
+                setDrawer((open) => !open);
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            </button>
+            <span className="topbar__title">{title}</span>
+            <button type="button" className="icon-button" aria-label={t("palette.title")} aria-haspopup="dialog" onClick={openPalette}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4" />
+              </svg>
+            </button>
+          </header>
+          <Sidebar
+            route={route}
+            vault={vault}
+            open={drawer}
+            tab={tab}
+            onTab={setTab}
+            tabShortcuts={{ tasks: shortcut(SHORTCUTS.tasksTab), notes: shortcut(SHORTCUTS.notesTab) }}
+            paletteShortcut={shortcut(SHORTCUTS.commandPalette)}
+            captureShortcut={shortcut(SHORTCUTS.quickCapture)}
+            onCapture={openCapture}
+            onPalette={openPalette}
+            onNavigate={() => {
               setDrawer(false);
             }}
+            unreviewed={unreviewed}
+            waiting={waiting}
+            conflicts={conflictCount}
+            unavailable={state.unavailable.length}
           />
-        )}
-        <main id="main" className="main" tabIndex={-1}>
-          {vaults === null ? null : vault === null && route.section !== "settings" ? (
-            <section className="section" aria-labelledby="section-title">
-              <SectionHeading route={route} />
-              <EmptyState
-                title={t(platform.privateWindow ? "vault.private.title" : "vault.none.title")}
-                body={t(
-                  platform.privateWindow
-                    ? "vault.private.body"
-                    : platform.browserStorage
-                      ? // Say "open one" only where a folder can be picked (Firefox and Safari can't).
-                        platform.canPickFolder
-                        ? "vault.none.browserBody"
-                        : "vault.none.browserOnlyBody"
-                      : platform.canPickFolder
-                        ? "vault.none.body"
-                        : "vault.none.unsupported",
-                )}
-                alert={platform.privateWindow}
-              >
-                <div className="empty-state__actions">
-                  {platform.canPickFolder && (
-                    <button type="button" className="button button--primary" onClick={() => void openFolder()}>
-                      {t("vault.open")}
-                    </button>
-                  )}
-                  {platform.browserStorage && (
-                    <button type="button" className={`button${platform.canPickFolder ? "" : " button--primary"}`} onClick={() => void openBrowserVault()}>
-                      {t("vault.useBrowser")}
-                    </button>
-                  )}
-                </div>
-                {vaultError !== null && vaultError.code !== "unavailable" && (
-                  <CoreErrorMessage error={vaultError} />
-                )}
-              </EmptyState>
-            </section>
-          ) : (
-            <Main key={`${route.section}:${"path" in route ? (route.path ?? "") : ""}:${"key" in route ? (route.key ?? "") : ""}`} route={route} />
+          {drawer && (
+            <div
+              className="scrim"
+              aria-hidden="true"
+              onClick={() => {
+                setDrawer(false);
+              }}
+            />
           )}
-        </main>
-        <button type="button" className="fab" aria-label={t("nav.capture")} onClick={openCapture}>
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-        </button>
-        {overlay === "palette" && (
-          <SearchOrCommand
-            commands={commands}
-            onClose={close}
-            onOpen={(noteVault, path, line) => {
-              navigate({ section: "notes", path, ...(line === undefined ? {} : { line }), ...((vaults?.length ?? 0) > 1 ? { vault: noteVault } : {}) });
-            }}
-            onSearch={(text) => {
-              openSearch(text);
-            }}
-          />
-        )}
-        <PrintRoot />
-        {overlay === "capture" && (
-          <CaptureDialog
-            vault={vault}
-            initial={resume}
-            onDraft={keepDraft}
-            onClose={close}
-            onCaptured={({ inbox, createdProject }) => {
-              // R-3.6.18: saving a new `#Name` says the project was made.
-              toast({ text: createdProject === null ? t(inbox ? "capture.added" : "capture.addedTask") : t("addTask.projectCreated", { name: createdProject }) });
-              bump();
-            }}
-          />
-        )}
-      </div>
+          <main id="main" className="main" tabIndex={-1}>
+            {vaults === null ? null : vault === null && route.section !== "settings" ? (
+              <section className="section" aria-labelledby="section-title">
+                <SectionHeading route={route} />
+                <EmptyState
+                  title={t(platform.privateWindow ? "vault.private.title" : "vault.none.title")}
+                  body={t(
+                    platform.privateWindow
+                      ? "vault.private.body"
+                      : platform.browserStorage
+                        ? // Say "open one" only where a folder can be picked (Firefox and Safari can't).
+                          platform.canPickFolder
+                          ? "vault.none.browserBody"
+                          : "vault.none.browserOnlyBody"
+                        : platform.canPickFolder
+                          ? "vault.none.body"
+                          : "vault.none.unsupported",
+                  )}
+                  alert={platform.privateWindow}
+                >
+                  <div className="empty-state__actions">
+                    {platform.canPickFolder && (
+                      <button type="button" className="button button--primary" onClick={() => void openFolder()}>
+                        {t("vault.open")}
+                      </button>
+                    )}
+                    {platform.browserStorage && (
+                      <button type="button" className={`button${platform.canPickFolder ? "" : " button--primary"}`} onClick={() => void openBrowserVault()}>
+                        {t("vault.useBrowser")}
+                      </button>
+                    )}
+                  </div>
+                  {vaultError !== null && vaultError.code !== "unavailable" && (
+                    <CoreErrorMessage error={vaultError} />
+                  )}
+                </EmptyState>
+              </section>
+            ) : (
+              <Main key={`${route.section}:${"path" in route ? (route.path ?? "") : ""}:${"key" in route ? (route.key ?? "") : ""}`} route={route} />
+            )}
+          </main>
+          <button type="button" className="fab" aria-label={t("nav.capture")} onClick={openCapture}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          {overlay === "palette" && (
+            <SearchOrCommand
+              commands={commands}
+              onClose={close}
+              onOpen={(noteVault, path, line) => {
+                navigate({ section: "notes", path, ...(line === undefined ? {} : { line }), ...((vaults?.length ?? 0) > 1 ? { vault: noteVault } : {}) });
+              }}
+              onSearch={(text) => {
+                openSearch(text);
+              }}
+            />
+          )}
+          <PrintRoot />
+          {overlay === "capture" && (
+            <CaptureDialog
+              vault={vault}
+              initial={resume}
+              onDraft={keepDraft}
+              onClose={close}
+              onCaptured={({ inbox, createdProject }) => {
+                // R-3.6.18: saving a new `#Name` says the project was made.
+                toast({ text: createdProject === null ? t(inbox ? "capture.added" : "capture.addedTask") : t("addTask.projectCreated", { name: createdProject }) });
+                bump();
+              }}
+            />
+          )}
+        </div>
+      </AgentsProvider>
     </AppStateProvider>
   );
 }

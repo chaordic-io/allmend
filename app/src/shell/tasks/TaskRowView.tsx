@@ -16,6 +16,7 @@ import { HoldChip } from "./Hold";
 import { canRelease, canTake } from "./claims";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { isAgent, shownName } from "./assignees";
+import { AgentGlyph } from "../agents/AgentMark";
 
 function initials(handle: string): string {
   return handle.slice(0, 2).toLocaleUpperCase();
@@ -36,10 +37,7 @@ export function Avatar({ handle }: { readonly handle: string }) {
   const name = shownName(handle);
   return (
     <span className="avatar avatar--agent" title={t("tasks.assign.agent", { name })} aria-label={t("task.assignedToAgent", { name })} role="img">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="5" y="8" width="14" height="11" rx="3" />
-        <path d="M12 4v4M9 13h.01M15 13h.01M9.5 16h5" />
-      </svg>
+      <AgentGlyph />
     </span>
   );
 }

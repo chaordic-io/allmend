@@ -2,7 +2,7 @@
 // structured data the core would return; the note text and its spans come from NoteBuilder.
 import type { ChangeEntry, Conflict, NotePath, ProjectStatus, ProjectSummary, Span, TaskId, TaskRow, VaultId } from "../core/types";
 import { addDays, localDate } from "../shell/tasks/dates";
-import { createFakeCore, detailOf, emptyPreview, keyOf, okResult, refOf, task, VAULT, type FakeCore } from "./fakeCore";
+import { agentOf, createFakeCore, detailOf, emptyPreview, keyOf, okResult, refOf, task, VAULT, type FakeCore } from "./fakeCore";
 import { folder } from "./fakeFolders";
 import { NoteBuilder } from "./noteBuilder";
 
@@ -210,6 +210,48 @@ export function withHandoff(core: FakeCore): void {
   const edited: ChangeEntry = { ...base, id: "c-5", actor: "app", at: at(6), undoable: false, overwrote: null };
   const overwriting: ChangeEntry = { ...base, id: "c-6", actor: "agent:Claude", at: at(2), undoable: true, overwrote: { changes: [{ id: edited.id, actor: edited.actor, at: edited.at }], restored: false } };
   core.data.history = [overwriting, edited, ...core.data.history];
+}
+
+/**
+ * The Agents page (R-3.6.82) in the demo vault, for the screenshot page's `?agents-page`: Claude
+ * is working on one task and waits on you for a decision that holds up another; Codex has a stale
+ * claim and a task given to it. Their changes are in the Changes feed, and the Website note was
+ * last edited by Claude.
+ */
+export function withAgents(core: FakeCore): void {
+  const since = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const inbox = { path: "Inbox.md" as NotePath, note_title: "Inbox" };
+  const web = { path: PROJECT_PATH, note_title: "Website relaunch", project: { key: "website", title: "Website relaunch" } };
+  const drafting = row("Draft the launch announcement", { ...web, line: 12, assignees: ["agent:claude"], status_name: "In progress", hold: { by: ["agent:claude"], instance: "one", since: since(12), stale: false } });
+  const decision = row("Which CMS should we use?", { ...inbox, line: 40, id: "t-cms0" as TaskId, blocking: true });
+  const waiting = row("Set up the CMS", { ...web, line: 14, assignees: ["agent:claude"], blocked: true });
+  const stale = row("Update the dependencies", { ...web, line: 16, assignees: ["agent:codex"], status_name: "In progress", hold: { by: ["agent:codex"], instance: "two", since: since(5 * 60), stale: true } });
+  const given = row("Write release notes", { ...inbox, line: 42, assignees: ["agent:codex"] });
+  // The rows where the fake core finds them for ops (Release claim).
+  core.data.tasks["agents"] = [drafting, decision, waiting, stale, given];
+  core.data.agents = [
+    agentOf("claude", {
+      label: "Claude",
+      color: "orange",
+      color_set: true,
+      configured: true,
+      claim: "unassigned",
+      presence: { last_seen: since(2), client: "claude-code", read_only: false },
+      last_change: since(4),
+      working: [drafting],
+      waiting: [{ decision, waiting: [waiting] }],
+    }),
+    agentOf("codex", { color: "indigo", presence: { last_seen: since(6 * 60), client: "codex-mcp-client", read_only: false }, last_change: since(5 * 60), stale: [stale], assigned: [given] }),
+  ];
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const base = { vault: VAULT.id, reviewed: true, undoable: true, overwrote: null };
+  core.data.history = [
+    { ...base, id: "c-a3", actor: "agent:claude", at: at(4), op: "modify", paths: [PROJECT_PATH] },
+    { ...base, id: "c-a2", actor: "agent:claude", at: at(7), op: "create", paths: ["Launch announcement.md" as NotePath] },
+    { ...base, id: "c-a1", actor: "agent:claude", at: at(12), op: "modify", paths: [PROJECT_PATH] },
+    { ...base, id: "c-b1", actor: "agent:codex", at: at(5 * 60), op: "modify", paths: [PROJECT_PATH] },
+    ...core.data.history,
+  ];
 }
 
 /** The whole demo vault in a fake core. */

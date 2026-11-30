@@ -8,6 +8,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-11-30 | [The watcher reports what changed on disk](decisions/2026-11-30-the-watcher-reports-what-changed-on-disk.md) | technical | agent | format, sync |  |
+| 2026-11-30 | [Agent names and colours are edited in config.toml in place, through toml_edit in vault-core](decisions/2026-11-30-agent-names-and-colours-are-edited-in-config-toml-in-place-t.md) | technical | agent | ux, agents |  |
 | 2026-11-29 | [Wayland gets allmend add --gui and the CLI token leaves the vault folder before the first release](decisions/2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va.md) | product | together (product owner (delegated)) | ux, security |  |
 | 2026-11-29 | [Undo restores the shared backup only while it holds that Connect's copy](decisions/2026-11-29-undo-restores-the-shared-backup-only-while-it-holds-that-con.md) | technical | agent | ux, agents |  |
 | 2026-11-29 | [The task query takes a limit, used by the blocker search](decisions/2026-11-29-the-task-query-takes-a-limit-used-by-the-blocker-search.md) | technical | agent | ux, queries |  |

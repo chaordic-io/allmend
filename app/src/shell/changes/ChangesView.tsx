@@ -12,8 +12,12 @@ import { useLoad } from "../useLoad";
 import { ActorName, ChangeText, changeText, parseActor } from "./describe";
 import { groupChanges, type ChangeGroup } from "./group";
 import { useDateFormat } from "../../i18n/I18nProvider";
+import { AgentMark } from "../agents/AgentMark";
+import { agentHandle, agentKey, agentOptions, colorsByName, shownAgentName } from "../agents/agents";
+import { useAgents } from "../agents/SharedAgents";
 
-type ActorFilter = NonNullable<HistoryFilter["actorKind"]> | "all";
+/** A kind of actor, everyone, or one actor (`agent:claude`, R-3.6.83). */
+type ActorFilter = NonNullable<HistoryFilter["actorKind"]> | "all" | `agent:${string}`;
 const ACTOR_FILTERS = ["all", "people", "agents", "devices", "apps"] as const;
 const FILTER_LABELS = {
   all: "changes.filterAll",
@@ -115,15 +119,26 @@ function OverwriteFlag({ entry, overwrote }: { readonly entry: ChangeEntry; read
   );
 }
 
-function Group({ group }: { readonly group: ChangeGroup }) {
+function Group({ group, colors }: { readonly group: ChangeGroup; readonly colors: ReturnType<typeof colorsByName> }) {
   const t = useT();
   const intl = useIntl();
   const { preference: dateFormat } = useDateFormat();
   const headingId = useId();
+  const { kind, name } = parseActor(group.actor);
+  const identity = colors.get(agentKey(name));
+  const agent = kind === "agent" ? shownAgentName({ name: identity?.name ?? name, label: identity?.label ?? null }) : null;
   return (
     <section className="change-group" aria-labelledby={headingId}>
       <h2 id={headingId} className="change-group__title">
-        <ActorName actor={group.actor} />
+        {agent === null ? (
+          <ActorName actor={group.actor} />
+        ) : (
+          // An agent's mark on its colour beside its display name (R-3.6.83).
+          <span>
+            <AgentMark name={agent} color={identity?.color ?? null} decorative />
+            {t("actor.agent", { name: agent })}
+          </span>
+        )}
         <span className="change-group__summary">
           {t("changes.groupSummary", { edits: group.entries.length, files: group.files, time: formatInstant(intl, group.at, dateFormat) })}
         </span>
@@ -137,12 +152,28 @@ function Group({ group }: { readonly group: ChangeGroup }) {
   );
 }
 
-/** 06 "Changes feed": grouped by actor and time, task-aware, with undo and review mode. */
-export function ChangesView() {
+/** 06 "Changes feed": grouped by actor and time, task-aware, with undo and review mode; `actor` starts it filtered to one agent (R-3.6.83). */
+export function ChangesView({ actor: initial }: { readonly actor?: string } = {}) {
   const t = useT();
+  const intl = useIntl();
   const core = useCore();
   const { scope, revision } = useAppState();
-  const [actor, setActor] = useState<ActorFilter>("all");
+  // Only an agent with a name is a filter: `agent:` alone starts the plain feed, as any other
+  // value that names no agent does.
+  const named = initial !== undefined && initial.startsWith("agent:") && initial.length > "agent:".length;
+  const [actor, setActor] = useState<ActorFilter>(named ? (initial as ActorFilter) : "all");
+  // The agents by name, for the filter and their marks (R-3.6.83): the app's shared list.
+  const agents = useAgents();
+  const colors = colorsByName(agents.status === "ready" ? agents.value : []);
+  // The chosen agent as its card spells it (the core matches every spelling), else as asked for.
+  const chosen = actor.startsWith("agent:") ? actor.slice("agent:".length) : null;
+  const selected: ActorFilter = chosen === null ? actor : `agent:${colors.get(agentKey(chosen))?.name ?? chosen}`;
+  const known = [...colors.values()];
+  const unknown = chosen !== null && !colors.has(agentKey(chosen)) ? [{ name: chosen, label: null }] : [];
+  const options = agentOptions(
+    [...known, ...unknown].map((a) => ({ name: a.name, text: t("actor.agent", { name: shownAgentName(a) }) })),
+    intl.locale,
+  );
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
   // The pages shown belong to the scope they were shown in: another scope starts at its first
   // page again (R-3.6.23).
@@ -156,7 +187,12 @@ export function ChangesView() {
   // by others; one more than shown says whether there are older ones.
   const shown = pages * CHANGES_PAGE;
   const history = useLoad(
-    () => core.history(scope, { ...(actor === "all" ? {} : { actorKind: actor }), ...(unreviewedOnly ? { unreviewed: true } : {}), limit: shown + 1 }),
+    () =>
+      core.history(scope, {
+        ...(actor === "all" ? {} : actor.startsWith("agent:") ? { actor } : { actorKind: actor as NonNullable<HistoryFilter["actorKind"]> }),
+        ...(unreviewedOnly ? { unreviewed: true } : {}),
+        limit: shown + 1,
+      }),
     [core, scope, actor, unreviewedOnly, shown, revision],
   );
 
@@ -168,7 +204,7 @@ export function ChangesView() {
         <label className="filters__item">
           <span>{t("changes.filterActor")}</span>
           <select
-            value={actor}
+            value={selected}
             onChange={(event) => {
               setActor(event.target.value as ActorFilter);
               setPages(1);
@@ -179,6 +215,15 @@ export function ChangesView() {
                 {t(FILTER_LABELS[f])}
               </option>
             ))}
+            {options.length > 0 && (
+              <optgroup label={t("changes.filterOneAgent")}>
+                {options.map((option) => (
+                  <option key={option.name} value={agentHandle(option.name)}>
+                    {option.text}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
         <label className="filters__item">
@@ -199,7 +244,7 @@ export function ChangesView() {
       )}
       {history.status === "ready" && entries.length === 0 && <EmptyState title={t("empty.changes.title")} body={t("empty.changes.body")} />}
       {groupChanges(entries).map((group) => (
-        <Group key={group.entries[0]?.id ?? group.at} group={group} />
+        <Group key={group.entries[0]?.id ?? group.at} group={group} colors={colors} />
       ))}
       {more && (
         <button

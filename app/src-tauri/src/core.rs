@@ -16,18 +16,18 @@ use vault_core::format::ParsedNote;
 use vault_core::history::Actor;
 use vault_core::index::{LinkRef, LinkTarget};
 use vault_core::model::Span;
-use vault_core::paths::VaultPath;
+use vault_core::paths::{VaultPath, is_attachment};
 use vault_core::query::Assignee;
 use vault_core::session::api::{
-    ApplyResult, Backlink, CapturePreview, CaptureRequest, CaptureResult, ChangeEntry, FolderEntry,
-    HistoryFilter, NoteDocument, NoteSummary, Op, ProjectSummary, SearchHit, SearchKind,
-    SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
-    VaultLocation, VaultSummary,
+    AgentSummary, ApplyResult, Backlink, CapturePreview, CaptureRequest, CaptureResult,
+    ChangeEntry, FolderEntry, HistoryFilter, NoteDocument, NoteSummary, Op, ProjectSummary,
+    SearchHit, SearchKind, SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail,
+    TaskQuery, TaskQueryResult, VaultLocation, VaultSummary,
 };
 use vault_core::session::{ApiError, Session, merge};
 use vault_core::vault::{
-    NativeFs, OsIdGen, SystemClock, VAULT_DIR, VaultConfig, VaultEnv, WatchEvent, WatchOptions,
-    Watcher,
+    AgentChange, NativeFs, OsIdGen, SystemClock, VAULT_DIR, VaultConfig, VaultEnv, WatchEvent,
+    WatchOptions, Watcher,
 };
 
 /// The event every `CoreEvent` goes out as (`app/src/core/tauri.ts` `CORE_EVENT`).
@@ -765,16 +765,30 @@ fn watch<R: Runtime>(
 /// Takes a batch of watcher events into the session; returns the paths to tell the UI about,
 /// or `None` when there is nothing to tell.
 ///
+/// The watcher reports every file that changed on disk, also those another Allmend process
+/// (the CLI, `allmend mcp`) wrote and recorded itself (R-3.10.1). The UI hears of the files the
+/// session now holds differently ([`Session::changed_files`]), of every change the watcher
+/// recorded as made outside any vault, and of every attachment in the batch: the session keeps
+/// no attachment's content, so one rewritten in place (a sync pull, an undo in another process)
+/// is reported for the open file page and embeds to fetch it again. The session's own writes to
+/// notes, already read, cause no reload.
+///
 /// A failed check (`WatchEvent::Error`) can leave changes the watcher already recorded in
 /// history unreported, and nothing retries them, so the whole vault is re-read
 /// ([`Session::reload`], R-3.10.1) and every note is reported changed. Failures are logged
 /// once, at error level, where they are handled (E9).
 pub fn take_in(open: &OpenVault, events: Vec<WatchEvent>) -> Option<Vec<VaultPath>> {
     let mut paths = Vec::new();
+    let mut recorded = Vec::new();
     let mut failed = false;
     for event in events {
         match event {
-            WatchEvent::FileChanged { path, .. } => paths.push(path),
+            WatchEvent::FileChanged { path, change, .. } => {
+                if change.is_some() || is_attachment(&path) {
+                    recorded.push(path.clone());
+                }
+                paths.push(path);
+            }
             WatchEvent::Error(error) => {
                 tracing::error!(vault = %open.id, "checking outside changes failed: {error}");
                 failed = true;
@@ -793,10 +807,14 @@ pub fn take_in(open: &OpenVault, events: Vec<WatchEvent>) -> Option<Vec<VaultPat
     }
     // A note that cannot be re-read keeps its last version and is re-read on the next change
     // (R-3.10.1).
-    if let Err(e) = session.file_changed(&paths) {
+    let (mut changed, read) = session.changed_files(&paths);
+    if let Err(e) = read {
         tracing::error!(vault = %open.id, "re-reading changed notes failed: {e}");
     }
-    Some(paths)
+    changed.extend(recorded);
+    changed.sort();
+    changed.dedup();
+    (!changed.is_empty()).then_some(changed)
 }
 
 fn note_path(path: &str) -> Result<VaultPath, ApiError> {
@@ -998,6 +1016,43 @@ pub fn core_list_assignees(
             .iter()
             .map(|v| v.session().list_assignees()),
     ))
+}
+
+/// Every agent known in the scope's vaults, with its card (R-3.3.88, R-3.10.33): one entry per
+/// vault an agent is known in, each vault's in its own order.
+///
+/// # Errors
+/// An unknown vault; history can't be read.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_list_agents(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+) -> Result<Vec<AgentSummary>, ApiError> {
+    let mut out = Vec::new();
+    for open in vaults.scoped(&scope)? {
+        out.extend(open.session().list_agents()?);
+    }
+    Ok(out)
+}
+
+/// Changes an agent's `label`, `color` or `claim` in the vault's `config.toml` as the app
+/// (R-3.3.88, R-3.10.33).
+///
+/// # Errors
+/// An unknown vault; as the session's `set_agent`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_set_agent(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    name: String,
+    change: AgentChange,
+) -> Result<(), ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .set_agent(&name, &change, &ACTOR)
 }
 
 /// A note with the core's parse.
@@ -1243,9 +1298,15 @@ pub fn core_sync_status() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        Vaults, ZoneWatch, nested_vault, open_session, simplified, without_verbatim_prefix,
+        ACTOR, OpenVault, Vaults, ZoneWatch, nested_vault, open_session, simplified, take_in,
+        without_verbatim_prefix,
     };
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+    use vault_core::history::Actor;
+    use vault_core::paths::VaultPath;
+    use vault_core::vault::{NewContent, WatchEvent};
 
     // R-3.3.12, E9: a history compaction that fails while the app opens a vault never stops
     // the open, and is one warning in the shell's log, no error. A compaction marker that is a
@@ -1363,5 +1424,142 @@ mod tests {
         assert!(watch.changed(tokyo));
         assert!(watch.changed(berlin));
         Ok(())
+    }
+
+    /// The task `id`'s place in `session`.
+    fn task_at(session: &vault_core::session::Session, id: &str) -> vault_core::ops::TaskRef {
+        let id = vault_core::ids::TaskId::parse(id).unwrap_or_else(|e| panic!("{e}"));
+        let t = session
+            .index()
+            .task_by_id(&id)
+            .unwrap_or_else(|| panic!("no task {id}"));
+        vault_core::ops::TaskRef {
+            path: t.note_path().clone(),
+            index: t.position(),
+        }
+    }
+
+    /// The status `session` shows for the task `id`.
+    fn status_of(session: &vault_core::session::Session, id: &str) -> Option<String> {
+        let id = vault_core::ids::TaskId::parse(id).unwrap_or_else(|e| panic!("{e}"));
+        session
+            .index()
+            .task_by_id(&id)
+            .and_then(|t| t.shown_status().map(str::to_owned))
+    }
+
+    /// What the watcher reports for `path` now (as `Watcher` builds it).
+    fn event_for(open: &OpenVault, path: &VaultPath) -> WatchEvent {
+        let seen = open
+            .session()
+            .vault()
+            .observe(path, &Actor::External)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("nothing to report for {path}"));
+        WatchEvent::FileChanged {
+            path: seen.path,
+            new_hash: seen.hash,
+            change: seen.change.map(Box::new),
+        }
+    }
+
+    // R-3.10.1, R-3.6.20: a claim another Allmend process wrote (the CLI's `claim --as`, which
+    // records its own history) is taken in and reported to the UI; the app's own write, read
+    // already, reports nothing, so it causes no reload. Decision
+    // 2026-11-30-the-watcher-reports-what-changed-on-disk.
+    #[test]
+    fn r_3_10_1_take_in_reports_other_processes_writes_and_not_its_own() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let root = dir.path();
+        std::fs::write(
+            root.join("Agents.md"),
+            "# Agents\n- [ ] Launch @assign(agent:scout) @id(t-launch)\n- [ ] Mine @id(t-mine)\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let session = open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
+        let open = OpenVault {
+            id: "v".into(),
+            root: root.to_path_buf(),
+            session: Mutex::new(session),
+            stop: Arc::new(AtomicBool::new(false)),
+            watcher: Mutex::new(None),
+        };
+        let path = VaultPath::new("Agents.md").unwrap_or_else(|e| panic!("{e}"));
+        // Another process: its own session on the folder, claiming as an agent.
+        let mut other = open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
+        let scout = Actor::Agent("scout".into());
+        let who = other.claimant(&scout, None, Some("one"));
+        let claimed = other
+            .claim(&task_at(&other, "t-launch"), &who, false, &scout)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(
+            matches!(claimed, vault_core::session::ClaimResult::Claimed { .. }),
+            "{claimed:?}"
+        );
+        let claimed_status = status_of(&other, "t-launch");
+        assert!(claimed_status.is_some());
+        assert_ne!(status_of(&open.session(), "t-launch"), claimed_status);
+        let event = event_for(&open, &path);
+        // History has the claim already: the watcher records nothing.
+        assert!(
+            matches!(&event, WatchEvent::FileChanged { change: None, .. }),
+            "{event:?}"
+        );
+        assert_eq!(take_in(&open, vec![event]), Some(vec![path.clone()]));
+        assert_eq!(status_of(&open.session(), "t-launch"), claimed_status);
+        // The app's own write: in the session already, nothing to tell the UI.
+        {
+            let mut session = open.session();
+            let me = session.claimant(&ACTOR, None, None);
+            let at = task_at(&session, "t-mine");
+            let mine = session
+                .claim(&at, &me, false, &ACTOR)
+                .unwrap_or_else(|e| panic!("{e:?}"));
+            assert!(
+                matches!(mine, vault_core::session::ClaimResult::Claimed { .. }),
+                "{mine:?}"
+            );
+        }
+        assert_eq!(take_in(&open, vec![event_for(&open, &path)]), None);
+        // A change outside any vault is still recorded and reported.
+        let text =
+            std::fs::read_to_string(root.join("Agents.md")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(root.join("Agents.md"), format!("{text}- [ ] From vim\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let event = event_for(&open, &path);
+        assert!(
+            matches!(
+                &event,
+                WatchEvent::FileChanged {
+                    change: Some(_),
+                    ..
+                }
+            ),
+            "{event:?}"
+        );
+        assert_eq!(take_in(&open, vec![event]), Some(vec![path]));
+        // Another process rewrites an attachment in place and records it (a sync pull): the
+        // session holds no content of it, so it is reported for the file page to fetch again.
+        let scan = VaultPath::new("scan.png").unwrap_or_else(|e| panic!("{e}"));
+        let write = |bytes: &[u8], expected| {
+            other
+                .vault()
+                .write(&scan, expected, &NewContent::Bytes(bytes.to_vec()), &scout)
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+        write(b"one", None);
+        let event = event_for(&open, &scan);
+        assert_eq!(take_in(&open, vec![event]), Some(vec![scan.clone()]));
+        let first = event_for(&open, &scan);
+        let WatchEvent::FileChanged { new_hash, .. } = &first else {
+            panic!("{first:?}")
+        };
+        write(b"two", new_hash.as_ref());
+        let event = event_for(&open, &scan);
+        assert!(
+            matches!(&event, WatchEvent::FileChanged { change: None, .. }),
+            "{event:?}"
+        );
+        assert_eq!(take_in(&open, vec![event]), Some(vec![scan]));
     }
 }

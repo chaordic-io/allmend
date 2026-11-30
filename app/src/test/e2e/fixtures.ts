@@ -31,6 +31,8 @@ export interface VaultFiles {
   write(path: string, text: string): Promise<void>;
   /** Writes a file's bytes (given as base64), making its folders: a file an agent or another program puts in the vault. */
   writeBytes(path: string, base64: string): Promise<void>;
+  /** The vault's folder on disk: the desktop app's only (the web's is in the browser). */
+  readonly root?: string;
 }
 
 export interface Launched {
@@ -59,6 +61,9 @@ export interface LaunchOptions {
 
 const tauriDriverBinary = process.env["TAURI_DRIVER"] ?? join(appRoot, "..", "target", "tools", "bin", "tauri-driver");
 const appBinary = process.env["E2E_APP"] ?? join(process.env["CARGO_TARGET_DIR"] ?? join(appRoot, "..", "target"), "debug", "allmend-app");
+
+/** The `allmend` CLI a journey runs as an agent would (`cargo build -p vault-cli`), beside the app's program. */
+export const cliBinary = process.env["E2E_CLI"] ?? join(process.env["CARGO_TARGET_DIR"] ?? join(appRoot, "..", "target"), "debug", process.platform === "win32" ? "allmend.exe" : "allmend");
 
 const fixtureDir = join(here, "vault");
 

@@ -378,11 +378,21 @@ pub struct ChangeFilter {
 }
 
 impl ChangeFilter {
-    /// Whether `record` passes the filter.
+    /// Whether `record` passes the filter. An agent is every spelling of its name, its case
+    /// folded as claims fold it (`agent:Claude` is `agent:claude`, R-3.3.88; review question
+    /// vault-core-session#2, assumed 2026-11-30, not confirmed); any other actor matches exactly.
     #[must_use]
     pub fn matches(&self, record: &ChangeRecord) -> bool {
         self.since.is_none_or(|t| record.time >= t)
-            && self.actor.as_ref().is_none_or(|a| record.actor == *a)
+            && self
+                .actor
+                .as_ref()
+                .is_none_or(|a| match (a, &record.actor) {
+                    (Actor::Agent(want), Actor::Agent(got)) => {
+                        crate::model::fold::eq_folded(want, got)
+                    }
+                    _ => record.actor == *a,
+                })
             && self.path.as_ref().is_none_or(|p| record.touches(p))
     }
 }
@@ -501,6 +511,23 @@ impl History {
     pub fn records(&self) -> Result<Vec<ChangeRecord>, FsError> {
         self.refresh()?;
         Ok(self.state().records.clone())
+    }
+
+    /// Every agent that made a change, with the time of its newest one (R-3.3.88), after a
+    /// [`History::refresh`]: one pass over the records, none of them copied.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn agents(&self) -> Result<BTreeMap<String, Timestamp>, FsError> {
+        self.refresh()?;
+        let mut out: BTreeMap<String, Timestamp> = BTreeMap::new();
+        for r in &self.state().records {
+            if let Actor::Agent(name) = &r.actor {
+                let at = out.entry(name.clone()).or_insert(r.time);
+                *at = (*at).max(r.time);
+            }
+        }
+        Ok(out)
     }
 
     /// The records that pass `filter`, oldest first (R-3.3.10).
@@ -629,6 +656,15 @@ impl History {
             .filter(|(_, hash)| hash.is_some())
             .map(|(path, _)| path.clone())
             .collect();
+        paths.sort();
+        paths
+    }
+
+    /// Every path history has a record of, removed ones too, after a [`History::refresh`]:
+    /// what [`crate::vault::Vault::observe_all`] reports besides the files on disk (R-3.3.13).
+    #[must_use]
+    pub fn recorded_paths(&self) -> Vec<VaultPath> {
+        let mut paths: Vec<VaultPath> = self.state().latest.keys().cloned().collect();
         paths.sort();
         paths
     }

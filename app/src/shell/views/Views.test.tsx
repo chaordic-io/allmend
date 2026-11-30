@@ -5,7 +5,7 @@ import { CoreError } from "../../core/errors";
 import type { NotePath, VaultId } from "../../core/types";
 import de from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
-import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
+import { createDemoCore, PROJECT_PATH, withAgents } from "../../test/demoData";
 import { CHANGES_PAGE } from "../changes/ChangesView";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { createFakePlatform, present, renderApp } from "../../test/render";
@@ -54,6 +54,38 @@ describe("R-3.6.23: the Changes feed", () => {
     await userEvent.click(present(undos[0]));
     expect(await screen.findByText(en["changes.undone"])).toBeInTheDocument();
     expect(core.undone).toEqual(["c-3"]);
+  });
+
+  it("starts filtered to the agent the address names, and starts again for another (R-3.6.83)", async () => {
+    at("#/changes?actor=agent%3Aclaude");
+    const core = createDemoCore();
+    withAgents(core);
+    renderApp({ core });
+    const actor = () => screen.getByRole("combobox", { name: en["changes.filterActor"] });
+    await waitFor(() => {
+      expect(actor()).toHaveValue("agent:claude");
+    });
+    // Same section, another agent: the feed starts again with it, not with the first one.
+    act(() => {
+      at("#/changes?actor=agent%3Aghost");
+    });
+    await waitFor(() => {
+      expect(actor()).toHaveValue("agent:ghost");
+    });
+    act(() => {
+      at("#/changes");
+    });
+    await waitFor(() => {
+      expect(actor()).toHaveValue("all");
+    });
+    // `agent:` without a name is no agent: the plain feed, and no nameless option.
+    act(() => {
+      at("#/changes?actor=agent%3A");
+    });
+    await waitFor(() => {
+      expect(actor()).toHaveValue("all");
+    });
+    expect(within(actor()).getAllByRole("option").map((o) => o.getAttribute("value"))).not.toContain("agent:");
   });
 
   it("filters by who made the change and by review state", async () => {

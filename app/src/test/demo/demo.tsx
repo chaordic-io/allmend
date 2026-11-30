@@ -6,7 +6,7 @@ import { App } from "../../App";
 import "../../styles.css";
 import { loadCoreWasm } from "../coreParse";
 import type { NotePath } from "../../core/types";
-import { createDemoCore, withClosed, withHandoff } from "../demoData";
+import { createDemoCore, withAgents, withClosed, withHandoff } from "../demoData";
 import { VAULT } from "../fakeCore";
 import { createFakePlatform } from "../render";
 import { loadMessages, type MessageKey } from "../../i18n/messages";
@@ -28,6 +28,9 @@ if (params.has("moved")) {
 // `?handoff`: a decision task, the task waiting on it, and an overwrite in the Changes feed
 // (R-3.6.71, R-3.6.72).
 if (params.has("handoff")) withHandoff(core);
+// `?agentpage`: two agents on the Agents page, their changes in the feed and Claude as the Website
+// note's last editor (R-3.6.82 to R-3.6.84); the address picks the page.
+if (params.has("agentpage")) withAgents(core);
 // `?closed`: a paused, a done and an archived project beside the demo's two (R-3.6.60).
 if (params.has("closed")) withClosed(core, { kitchen: "Kitchen", trip: "Trip to Rome", birthday: "Plan a birthday" });
 // The one field's mixed rows for "lan" (R-3.6.54): notes, then open tasks, then the commands.

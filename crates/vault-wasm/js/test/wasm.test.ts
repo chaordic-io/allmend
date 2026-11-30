@@ -111,6 +111,42 @@ describe("vault-wasm in Node", () => {
     expect(missing).toMatchObject({ code: "notFound" });
   });
 
+  it("lists the agents and writes an agent's identity to config.toml (R-3.3.88, R-3.10.33)", async () => {
+    const { vault, storage, client } = await fresh();
+    await client.write((v) =>
+      v.applyOps([{ kind: "write_note", vault: "v1", path: "Inbox.md", expected: (v.readNote("Inbox.md") as { hash: string }).hash, text: "# Inbox\n- [ ] Draft @assign(agent:claude)\n" }]),
+    );
+    type Summary = { name: string; label: string | null; color: string; color_set: boolean; claim: string; configured: boolean; assigned: { title: string }[] };
+    const claude = (v: WebVault) => (v.listAgents() as Summary[]).find((a) => a.name === "claude");
+    const [first] = vault.listAgents() as Record<string, unknown>[];
+    expect(Object.keys(first ?? {}).sort()).toEqual(
+      ["assigned", "claim", "color", "color_set", "configured", "counts", "label", "last_change", "name", "presence", "stale", "vault", "waiting", "working"],
+    );
+    expect(first).toMatchObject({ vault: "v1", name: "claude", label: null, color_set: false, claim: "assigned", configured: false, presence: null, last_change: null, counts: { working: 0, stale: 0, waiting: 0, assigned: 1 } });
+    expect(claude(vault)?.assigned.map((t) => t.title)).toEqual(["Draft"]);
+
+    await client.write((v) => v.setAgent("claude", { label: "Claude", color: "teal", claim: "unassigned" }));
+    await client.flush();
+    const config = () => text(storage.files.get(".allmend/config.toml")?.data) ?? "";
+    expect(config()).toContain('[agents.claude]\nlabel = "Claude"\ncolor = "teal"\nclaim = "unassigned"\n');
+    const again = (await wasm.openVault("v1", storage, undefined)) as WebVault;
+    expect(claude(again)).toMatchObject({ label: "Claude", color: "teal", color_set: true, claim: "unassigned", configured: true });
+
+    // A key absent, or `undefined` as JSON drops it, leaves it; `null` removes it.
+    again.setAgent("claude", {});
+    again.setAgent("claude", { label: undefined });
+    expect(claude(again)?.label).toBe("Claude");
+    again.setAgent("claude", { label: null });
+    expect(claude(again)?.label).toBeNull();
+    expect(claude(again)?.color).toBe("teal");
+
+    // Refused as `invalid`, nothing changed: no agent name, no display name, a null claim.
+    expect(thrown(() => again.setAgent("not an agent", {}))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => again.setAgent("claude", { label: " padded " }))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => again.setAgent("claude", { claim: null }))).toMatchObject({ code: "invalid" });
+    expect(claude(again)).toMatchObject({ color: "teal", claim: "unassigned" });
+  });
+
   it("restores what an outside write overwrote, and refuses what it cannot (R-3.10.32)", async () => {
     const { vault, storage, client } = await fresh();
     await client.flush();

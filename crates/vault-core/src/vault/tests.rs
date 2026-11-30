@@ -947,6 +947,77 @@ fn r_3_3_13_record_external_and_reconcile() {
 }
 
 #[test]
+fn r_3_10_1_observe_reports_what_is_on_disk_whoever_recorded_it() {
+    // R-3.3.13, R-3.10.1: what the watcher reports for a path: the content's hash, and the
+    // record only when the change was made outside any vault. Decision
+    // 2026-11-30-the-watcher-reports-what-changed-on-disk.
+    let (fs, vault) = new_vault();
+    let inbox = p("Inbox.md");
+    vault
+        .write(&inbox, Some(&h(INBOX_MD)), &text("mine\n"), &claude())
+        .unwrap();
+    let seen = vault.observe(&inbox, &Actor::External).unwrap().unwrap();
+    assert_eq!(
+        (seen.path.clone(), seen.hash, seen.change),
+        (inbox.clone(), Some(h("mine\n")), None)
+    );
+    // Removed through a vault: reported gone, nothing recorded again.
+    vault
+        .write(&inbox, Some(&h("mine\n")), &NewContent::Delete, &claude())
+        .unwrap();
+    let seen = vault.observe(&inbox, &Actor::External).unwrap().unwrap();
+    assert_eq!((seen.hash, seen.change), (None, None));
+    // Outside any vault: recorded, and the record comes with it.
+    fs.write_atomic(&p("new.md"), b"new\n").unwrap();
+    let seen = vault
+        .observe(&p("new.md"), &Actor::External)
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen.hash, Some(h("new\n")));
+    assert_eq!(seen.change.map(|c| c.op), Some(ChangeOp::Create));
+    // Nothing to report: a file never there (a temporary file renamed away), `.allmend/local/`.
+    assert_eq!(
+        vault.observe(&p("gone.tmp"), &Actor::External).unwrap(),
+        None
+    );
+    assert_eq!(
+        vault
+            .observe(&p(".allmend/local/x"), &Actor::External)
+            .unwrap(),
+        None
+    );
+    // After an overflow, every file is reported; only the outside change is recorded.
+    fs.write_atomic(&p("new.md"), b"newer\n").unwrap();
+    let all = vault.observe_all(&Actor::External).unwrap();
+    assert!(
+        all.iter()
+            .any(|o| o.path == p("AGENTS.md") && o.change.is_none())
+    );
+    let recorded: Vec<_> = all.iter().filter(|o| o.change.is_some()).collect();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].path, p("new.md"));
+    assert_eq!(recorded[0].hash, Some(h("newer\n")));
+    // A removed file history knows is reported gone, as `observe` reports it: R-3.3.13 ("every
+    // file reported") and decision 2026-11-30-the-watcher-reports-what-changed-on-disk ("every
+    // path on disk or known to history") say the earlier expectation (not reported) was wrong.
+    let gone = all.iter().find(|o| o.path == inbox).unwrap();
+    assert_eq!((gone.hash, gone.change.clone()), (None, None));
+    // Another process removes a file and records it during an overflow: still reported.
+    let other = Vault::open(fs.clone(), env()).unwrap();
+    other
+        .write(
+            &p("new.md"),
+            Some(&h("newer\n")),
+            &NewContent::Delete,
+            &claude(),
+        )
+        .unwrap();
+    let all = vault.observe_all(&Actor::External).unwrap();
+    let gone = all.iter().find(|o| o.path == p("new.md")).unwrap();
+    assert_eq!((gone.hash, gone.change.clone()), (None, None));
+}
+
+#[test]
 fn r_3_3_13_a_path_that_is_a_folder_now_records_no_file() {
     // R-3.3.13, R-3.10.1: a watcher reports a path as gone and a folder of that name appears
     // before it is checked (`.allmend`, when history's appends recreate it after the vault folder
@@ -1567,4 +1638,93 @@ fn r_3_3_72_a_guide_refresh_keeps_an_agents_md_changed_meanwhile() {
     assert_eq!(after[..before.len()], before[..]);
     let added: Vec<_> = after[before.len()..].iter().map(|r| &r.actor).collect();
     assert_eq!(added, [&Actor::External]);
+}
+
+/// A `TestFs` vault named Personal, its `config.toml` with a comment and another agent's table.
+fn agent_vault() -> (Arc<super::TestFs>, Vault) {
+    let fs = Arc::new(super::TestFs::default());
+    let vault = Vault::init(
+        fs.clone(),
+        VaultConfig::new("Personal", "UTC"),
+        &Actor::System,
+        env(),
+    )
+    .unwrap();
+    (fs, vault)
+}
+
+fn config_text(fs: &super::TestFs) -> String {
+    String::from_utf8(fs.inner.read(&p(CONFIG_PATH)).unwrap().unwrap()).unwrap()
+}
+
+fn config_records(vault: &Vault) -> Vec<ChangeRecord> {
+    vault
+        .history()
+        .list(&ChangeFilter {
+            path: Some(p(CONFIG_PATH)),
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+fn teal() -> AgentChange {
+    AgentChange {
+        color: KeyChange::Set(AgentColor::Teal),
+        ..AgentChange::default()
+    }
+}
+
+#[test]
+fn r_3_3_88_edit_agent_retries_on_the_text_another_program_wrote_in_between() {
+    // R-3.3.88: the compare-and-swap write is retried on the new text when another program
+    // wrote the file between the read and the write; both changes stay.
+    let (fs, vault) = agent_vault();
+    let before = config_records(&vault).len();
+    let theirs = format!(
+        "{}\n# theirs\n[agents.copilot]\nclaim = \"unassigned\"\n",
+        config_text(&fs)
+    );
+    // The edit's own read passes; the write's re-read finds the other program's text.
+    fs.on_later_read(CONFIG_PATH, 1, CONFIG_PATH, &theirs);
+    let record = vault.edit_agent("claude", &teal(), &claude()).unwrap();
+    assert!(record.is_some(), "the edit was written");
+    let text = config_text(&fs);
+    assert!(text.starts_with(&theirs), "their text kept: {text}");
+    assert!(text.contains("[agents.claude]\ncolor = \"teal\""), "{text}");
+    // Taken in as the vault's settings, both their key and the edit.
+    let config = vault.config();
+    assert_eq!(config.claim_mode("copilot"), ClaimMode::Unassigned);
+    assert_eq!(config.agent_color("claude"), AgentColor::Teal);
+    // Their version as found (`external`), then the edit, once, by the caller.
+    let added: Vec<Actor> = config_records(&vault)[before..]
+        .iter()
+        .map(|r| r.actor.clone())
+        .collect();
+    assert_eq!(added, [Actor::External, claude()]);
+}
+
+#[test]
+fn r_3_3_88_edit_agent_gives_up_as_busy_when_the_file_keeps_changing() {
+    // R-3.3.88, R-3.10.33: a file another program keeps writing is `Busy` after the retries,
+    // and nothing of the edit is written.
+    let (fs, vault) = agent_vault();
+    let before = config_records(&vault).len();
+    *fs.churn.lock().unwrap() = Some(p(CONFIG_PATH));
+    let err = vault.edit_agent("claude", &teal(), &claude()).unwrap_err();
+    *fs.churn.lock().unwrap() = None;
+    assert!(
+        matches!(err, VaultError::Busy(ref path) if path.as_str() == CONFIG_PATH),
+        "{err:?}"
+    );
+    assert!(!config_text(&fs).contains("[agents.claude]"));
+    assert!(
+        config_records(&vault)[before..]
+            .iter()
+            .all(|r| r.actor == Actor::External),
+        "only the other program's versions are recorded"
+    );
+    assert_eq!(
+        vault.config().agent_color("claude"),
+        AgentColor::generated("claude")
+    );
 }

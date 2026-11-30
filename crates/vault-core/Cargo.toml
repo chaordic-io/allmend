@@ -30,6 +30,8 @@ sha2.workspace = true
 hex.workspace = true
 diffy.workspace = true
 toml = { workspace = true, features = ["parse", "display", "serde", "std"] }
+# `config.toml` edited in place (R-3.3.88): only the agent keys change, comments and layout stay.
+toml_edit.workspace = true
 
 # Vault IO (`vault`, `history`): native-only parts stay off wasm32 so the core still builds for the web.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

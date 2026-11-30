@@ -104,16 +104,23 @@ impl Session {
         &self.files
     }
 
-    /// Re-reads which of `paths` exist as files that are not notes.
-    pub(crate) fn reread_files(&mut self, paths: &[VaultPath]) {
+    /// Re-reads which of `paths` exist as files that are not notes; returns those that
+    /// appeared or went.
+    pub(crate) fn reread_files(&mut self, paths: &[VaultPath]) -> Vec<VaultPath> {
+        let mut changed = Vec::new();
         for path in paths.iter().filter(|p| is_attachment(p)) {
+            let had = self.files.contains(path);
             match self.vault.fs().exists(path) {
                 Ok(true) => self.files.insert(path.clone()),
                 Ok(false) => self.files.remove(path),
                 // A storage hiccup is not a deletion (R-3.10.1): the table keeps what it had.
                 Err(_) => {}
             }
+            if self.files.contains(path) != had {
+                changed.push(path.clone());
+            }
         }
+        changed
     }
 
     /// Takes the files that are not notes from a full listing.

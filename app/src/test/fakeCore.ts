@@ -4,7 +4,10 @@
 import type { CoreApi } from "../core/api";
 import { CoreError, type CoreRefusal } from "../core/errors";
 import { addFile, applyFolderOp, listFolders } from "./fakeFolders";
+import { agentKey } from "../shell/agents/agents";
 import type {
+  AgentChange,
+  AgentSummary,
   AssignChoice,
   ApplyResult,
   Backlink,
@@ -73,6 +76,8 @@ export interface FakeData {
   noteList: NoteSummary[];
   views: NoteSummary[];
   assignees: string[];
+  /** What `listAgents` answers (R-3.10.33), the core's cards given; `setAgent` changes them. */
+  agents: AgentSummary[];
   backlinks: Record<string, Backlink[]>;
   /** What `resolveLink` answers, by `<vault>|<from>|<target>`: the core's resolution, given. */
   links: Record<string, LinkTarget>;
@@ -148,6 +153,24 @@ export function task(title: string, extra: Partial<TaskRow> = {}): TaskRow {
 export const refOf = (row: TaskRow): TaskRef => ({ vault: row.vault, path: row.path, line: row.line, id: row.id });
 export const keyOf = (ref: TaskRef): string => `${ref.path}:${String(ref.line)}`;
 
+/** An agent's card as the core gives it (R-3.10.33): nothing on its list, never seen, unless `extra` says so. */
+export function agentOf(name: string, extra: Partial<AgentSummary> = {}): AgentSummary {
+  const lists = { working: [], stale: [], waiting: [], assigned: [], ...extra };
+  return {
+    vault: VAULT.id,
+    name,
+    label: null,
+    color: "teal",
+    color_set: false,
+    claim: "assigned",
+    configured: false,
+    presence: null,
+    last_change: null,
+    ...lists,
+    counts: extra.counts ?? { working: lists.working.length, stale: lists.stale.length, waiting: lists.waiting.length, assigned: lists.assigned.length },
+  };
+}
+
 export function detailOf(row: TaskRow, extra: Partial<TaskDetail> = {}): TaskDetail {
   return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], reminders: [], blocks: [], outcome: null, answers: [], ...extra };
 }
@@ -160,6 +183,8 @@ export interface FakeCore extends CoreApi {
   /** The changes `restore` was asked for (R-3.10.32). */
   readonly restored: string[];
   readonly acknowledged: string[];
+  /** Every setAgent call, in order (R-3.3.88). */
+  readonly agentChanges: { vault: VaultId; name: string; change: AgentChange }[];
   readonly previews: { text: string; ignored: readonly Span[]; locale: string; vault?: VaultId; dateOrder?: DateOrder | null }[];
   /** Every ranked search, in order (R-3.6.54, R-3.6.55). */
   readonly searched: { scope: VaultScope; request: SearchRequest }[];
@@ -279,6 +304,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     noteList: [],
     views: [],
     assignees: [],
+    agents: [],
     backlinks: {},
     links: {},
     search: [],
@@ -371,6 +397,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     undone: [],
     restored: [],
     acknowledged: [],
+    agentChanges: [],
     previews: [],
     queried: [],
     searched: [],
@@ -449,6 +476,23 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     listViews: () => answer("listViews", () => data.views),
     listFolders: (vault, root) => answer("listFolders", () => listFolders(data, vault, root)),
     listAssignees: () => answer("listAssignees", () => data.assignees),
+    listAgents: (scope) => answer("listAgents", () => data.agents.filter((a) => scope.kind === "all" || a.vault === scope.vault)),
+    setAgent: (vault, name, change) =>
+      answer("setAgent", () => {
+        core.agentChanges.push({ vault, name, change });
+        // As the core writes `config.toml` (R-3.3.88): `null` removes a key, a missing one leaves it.
+        data.agents = data.agents.map((a) =>
+          a.vault !== vault || a.name !== name
+            ? a
+            : {
+                ...a,
+                configured: true,
+                ...(change.label === undefined ? {} : { label: change.label }),
+                ...(change.color === undefined ? {} : change.color === null ? { color_set: false } : { color: change.color, color_set: true }),
+                ...(change.claim === undefined ? {} : { claim: change.claim }),
+              },
+        );
+      }),
     readNote: (vault, path) =>
       answer("readNote", () => {
         const note = data.notes[path];
@@ -644,6 +688,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           .filter((entry) => {
             if (filter.path !== undefined && !entry.paths.includes(filter.path)) return false;
             if (filter.unreviewed === true && entry.reviewed) return false;
+            // One agent in any letter case of its name, as vault-core folds it; anyone else exactly.
+            if (filter.actor !== undefined && (filter.actor.startsWith("agent:") && entry.actor.startsWith("agent:") ? agentKey(entry.actor) !== agentKey(filter.actor) : entry.actor !== filter.actor)) return false;
             // As vault-core filters (session `history`, R-3.10.7): `app` and `cli` count as people,
             // `external` is other apps, `system` is in no filter.
             if (filter.actorKind === "agents") return entry.actor.startsWith("agent:");

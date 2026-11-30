@@ -892,7 +892,7 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   folder path outside `.allmend/`, a trailing `/` dropped; R-3.1.59) and `statuses` (an array of
   status names, R-3.1.65), and the claim keys of R-3.3.79: `claim_status` (a status name),
   `claim_stale_minutes` (a whole number, 1 or more) and the `[agents.<name>]` tables (`claim`,
-  `assigned` or `unassigned`; other keys in them kept), and `overwrite_minutes` (a whole number
+  `assigned` or `unassigned`; `label` and `color`, R-3.3.88; other keys in them kept), and `overwrite_minutes` (a whole number
   from 0 to 1440, R-3.3.81). A missing key takes its
   default: `Vault` and `UTC`, `Inbox.md`, `daily/{yyyy}-{MM}-{dd}.md`, `monday`, `attachments`,
   `["In progress", "Blocked", "Waiting"]`; `statuses` is written back only when the file has it,
@@ -978,12 +978,17 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   2026-11-27-history-compaction-runs-at-vault-open-at-most-once-a-day).
 - **R-3.3.13** The native watcher waits until the folder has been quiet for the debounce interval
   (150 ms by default), then checks each touched file once: if its content differs from history's
-  newest record of it, it records and reports a change by the watcher's actor (`external`, or the
-  actor `allmend watch --as` names). Writes through any vault, in any process, are in history already
-  and are not reported. A save through a temporary file and a rename is one change of the target;
-  a removed or moved-in folder covers the files in it; after an event overflow the whole vault is
-  reconciled. It ignores `.allmend/local/`, temporary files, names ending in `~`, and hidden names
-  and folders outside `.allmend/` (`.git/`, `.DS_Store`, editor swap files).
+  newest record of it, it records a change by the watcher's actor (`external`, or the actor
+  `allmend watch --as` names). Writes through any vault, in any process, are in history already
+  and are not recorded again. Recording and reporting are separate: the watcher reports every
+  checked file that is on disk or known to history, with its new hash, and with the record when
+  it made one; a write by another Allmend process (the CLI, `allmend mcp`) is reported without
+  one, as it is new to this process's readers (R-3.10.1). Opening a file or listing a folder,
+  as its own checks do, is no change. A save through a temporary file and a rename is one change
+  of the target; a removed or moved-in folder covers the files in it; after an event overflow the
+  whole vault is reconciled and every file reported. It ignores `.allmend/local/`, temporary
+  files, names ending in `~`, and hidden names and folders outside `.allmend/` (`.git/`,
+  `.DS_Store`, editor swap files).
 - **R-3.3.14** The vault takes its clock and randomness from its environment. On native platforms
   and the web, ids are seeded from the operating system's randomness (`getrandom`, which uses
   `Crypto.getRandomValues` in browsers); tests inject a fixed clock and a seeded generator.
@@ -1401,6 +1406,28 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   --for agent:<name>`) note its presence as the note and file commands do (R-3.3.84: `client`
   null, `read_only` false, `instance` from `--instance`), so the app sees a CLI-only agent the way
   it sees an MCP one (docs/proposals/agents-in-the-app.md step 2). A person's handle notes none.
+- **R-3.3.88** An agent's identity (docs/proposals/agents-in-the-app.md §3.3, §Q3 (a), §Q4 (a), step 4):
+  `config.toml`'s `[agents.<name>]` holds, beside `claim`, `label` (its display name: one line, no
+  spaces around it, 1 to 64 characters, no control characters) and `color`, one of twelve named
+  colours: `red`, `orange`, `amber`, `lime`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`,
+  `purple`, `pink`. Without a `color`, the colour is the one at the index the first four bytes of
+  the SHA-256 of the name (big-endian) give modulo 12, in that order, so every device and client
+  shows the same. A `label` that isn't a display name and a `color` that names none are ignored
+  (the agent shows its name, its generated colour) and kept in the file, rather than making the
+  config invalid as a bad `claim` does: they only change how it looks (assumed 2026-11-30, not confirmed).
+  Only `vault-core` writes them (`set_agent`, R-3.10.33): a minimal edit of that one table with
+  `toml_edit`, so comments, order and every other key stay as written; a new agent's table is
+  added at the end, one left empty is removed (and `[agents]` with it); the edit is a
+  compare-and-swap write recorded in history as the caller's change (the app's: `app`), retried
+  on the new text when another program wrote the file in between; an edit that changes nothing
+  writes nothing. A session reads `config.toml` again on every `refresh` and `reload` and takes it
+  in when it changed and is valid (a long-running `allmend mcp` sees a claim mode set in the app at
+  its next request); an invalid file keeps the settings read last. Nothing about an agent's
+  identity is written into notes: tasks carry only `agent:<name>`. The agents known in a vault are
+  those with an `[agents.<name>]` table, those assigned to a task, those history has a change by,
+  and those with presence on this device (R-3.3.83), each once by name (R-3.10.33).
+  An agent's name folds case as claims fold it (NFC, lower case): `agent:Claude` and `agent:claude` are one agent, in the Changes feed and in `recent_changes`' `actor` filter alike (review question vault-core-session#2; assumed 2026-11-30, not confirmed).
+  Its `[agents.<name>]` table is the one of exactly that name, else the first whose name folds to it, for its claim mode, label and colour alike, and a change to them is written to that same table, never to a second one in another case (vault-core-session#2; assumed 2026-11-30, not confirmed).
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -1661,7 +1688,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   "Search or type a command", drawn as a search field with its shortcut as its tooltip, as the tabs' are (R-3.6.54); there is no other search or command
   field in the sidebar (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md). Below it the sidebar has two tabs, Tasks and Notes (the ARIA tabs pattern: the
   arrows, Home and End move between them). Tasks lists, in order: Capture, Inbox, Today, Upcoming,
-  Views, Projects; Capture opens quick capture, the others are places, each with its own address.
+  Views, Projects, Agents (R-3.6.82); Capture opens quick capture, the others are places, each with its own address.
   Beside Projects is its "+" ("New project", R-3.6.43) and below it the projects (links to their
   pages). Notes has "Recent" (the last 5 notes opened on this device that still
   exist, newest first, by title, narrowed by the tree's filter too, R-3.6.41), then the notes tree of each open vault
@@ -1838,7 +1865,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   apart in one group, headed by the actor, the number of edits and files, and the time. Each change is
   worded per locale from its structured description, with its text diff on demand and Undo (disabled
   once the file has moved past it). Filters: by actor kind (people, agents, devices and other apps,
-  as R-3.10.7 maps them) and unreviewed only; the core applies both before it limits the list. The
+  as R-3.10.7 maps them) or one agent (R-3.6.83) and unreviewed only; the core applies both before it limits the list. The
   feed shows the newest 200 changes and "Show older changes" adds 200 more each time, offered while
   older ones exist. Not built yet: the text diff (the core's history entries carry no diff). Changes
   in review mode carry an "Unreviewed" badge and "Mark as reviewed"; the Changes item in the sidebar
@@ -2607,6 +2634,49 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   setting says a folder is added to the user's Path rather than lines to a file. Undo removes
   exactly that block or that entry. It applies to terminals opened afterwards.
   A shell file that is a symbolic link is written through to its target, the backup beside the target, and the link stays (Undo too); when the target is read-only (home-manager's Nix store), the link loops or the file can't be read, nothing is written: the setting shows the lines to add by hand, without a button, saying which applies (a file that can't be read is said as such, state `unreadable`) (assumed 2026-11-29, not confirmed).
+- **R-3.6.82** The Agents page (docs/proposals/agents-in-the-app.md §3.3, §Q3 (a), §Q11 (a), step 4):
+  **Agents** in the sidebar's Tasks tab after Projects (`#/agents`), its badge the number of
+  decisions waiting on a person, each once however many agents' tasks it holds up (its
+  accessible name says so, "1 decision is waiting on you"), none at 0. The page lists every agent
+  known in the vaults shown (R-3.3.88, R-3.10.33), one card per name across vaults
+  (the name's case folded, spelled as the first vault whose `config.toml` has it spells it, else as the first vault; vault-core-session#2; assumed 2026-11-30, not confirmed), the most
+  recently active first (its newest presence or change), then by name; with none it says how an
+  agent comes to be listed and links to Settings. A card is an article headed by the agent's
+  display name, else its name, as "<name> (agent)", with its mark: the agent mark (R-3.6.68) on
+  its colour, never initials, and never the only cue. Each of the twelve colours is a pair of
+  tokens per theme, the mark at 4.5:1 or more on it and the colour at 3:1 or more against the
+  page, the surface and the sidebar, in light and dark (a test reads the stylesheet). Below the
+  heading: its handle `agent:<name>` when a display name hides it, "Last used <time>" (through
+  `<client>` when presence names one; "Can only read" for a read-only server) or "Not used on this
+  device yet", and "Last change <time>", each time relative ("2 minutes ago",
+  `Intl.RelativeTimeFormat`; after four weeks the date and time). "Can take" (per vault when the
+  card spans several: "Can take, in <vault>") chooses its claim mode, "Only tasks given to it" or
+  "Also tasks nobody is assigned to", written at once (`set_agent`). Sections, each a region
+  headed by its name and count and shown only when it has tasks: **Waiting on you** (each decision
+  with "Holding up: <titles>", an `Intl` list, and "Answer", which opens the decision at its line
+  in its note, where ticking it asks what was decided, R-3.6.71; assumed 2026-11-30, not confirmed),
+  **Working on** (each with "Taken <time>" when history knows it), **Stale** (each with "Release
+  claim", `release_claim`, and a "Claim released." notice) and **Assigned**; each task's title
+  opens it at its line in its note, beside where it is. A section lists at most 50 and then says
+  "and N more" (assumed 2026-11-30, not confirmed). With nothing in any, "Nothing on its list right now.";
+  "See its changes" opens the Changes feed filtered to it (R-3.6.83). "Name and color" opens a
+  modal dialog (focus in its name field, Escape closes it) with the display name (empty: the name)
+  and the colour as a radio group of "Automatic" and the twelve, each named; Save writes both to
+  every vault the card spans (assumed 2026-11-30, not confirmed) and says "Saved in the vault's settings.";
+  a name the core refuses is said beside the field. The page reads the agents again on every
+  change and every 15 seconds while it is open, so presence and claims stay current without a
+  notice or toast (§Q11 (a)). One column of cards at every width.
+- **R-3.6.83** The Changes feed by agent (R-3.6.23, R-3.10.7): "Changes by" lists, after the actor
+  kinds, "One agent" with each agent known in the scope by its display name ("Claude (agent)"); one
+  chosen asks the core for that actor's changes only (`actor`).
+  An option shows the agent's handle after its text ("Claude (agent) · agent:bot", as the Agents page shows a handle a display name hides) only when another option shows the same text (letter case aside), and the options are sorted by their text with the UI locale's collation (`Intl.Collator`) (review question app-ui-editor#5; assumed 2026-11-30, not confirmed).
+  An agent's changes are one group whatever the case of its name, and `actor=` in another case selects its option (vault-core-session#2; assumed 2026-11-30, not confirmed). `#/changes?actor=agent:<name>`
+  opens the feed filtered to it, an agent the scope doesn't know included. A group of an agent's
+  changes is headed by its mark on its colour and its display name.
+- **R-3.6.84** A note says who changed it last (docs/proposals/agents-in-the-app.md §3.5): under its
+  title, "Last edited by <actor> <time>", the newest change history has for the note (R-3.10.7's
+  `path` filter, limit 1), its actor worded as the Changes feed words it, an agent by its display
+  name with its mark, the time relative (R-3.6.82); nothing for a note history has no change of.
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -2878,7 +2948,11 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
 
 - **R-3.10.1** Opening reads and indexes every note. A client reports files changed on its storage
   (`file_changed`, from a watcher, after it recorded them in history); a file whose hash is unchanged
-  is not parsed again, a missing file is dropped. `external_changes` first records such files in
+  is not parsed again, a missing file is dropped. Changes made by other Allmend processes on the
+  same folder (the CLI, `allmend mcp`, which record their own history) are picked up like any
+  outside edit, without a reload: the watcher reports them too (R-3.3.13). The desktop shell
+  tells the UI about the files the session now holds differently (`changed_files`) and about
+  every change the watcher recorded; its own writes, read as they are made, cause no reload. `external_changes` first records such files in
   history as the given actor (normally `external`). `reload` re-reads everything. `refresh` (what a
   long-running server does before each request, R-3.3.44) skips a file whose stamp is settled and
   unchanged since it was read: its size, modification time and, where the platform has them,
@@ -2923,7 +2997,9 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   history is a `conflict` (E13). Find/replace edits need each text to occur exactly once; edits
   computed from the current text run under the write lock; appends add text at the end or under a
   heading.
-- **R-3.10.7** The Changes feed is newest first, filtered by time (at or after), actor kind, note
+- **R-3.10.7** The Changes feed is newest first, filtered by time (at or after), actor kind, one
+  actor (`actor`: exactly that actor, `agent:claude`; with an actor kind both apply; R-3.6.83;
+  an agent in any letter case of its name, R-3.3.88, review question vault-core-session#2, assumed 2026-11-30, not confirmed), note
   and review state (unreviewed only), and limited in number after the filters. The actor kinds are
   people (`user:` actors, and `app` and `cli`, which a person drives), agents, devices and other
   apps (`external`: edits the watcher saw from outside); the core's own `system` changes are listed
@@ -3198,6 +3274,29 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   A change that replaced nothing (or not a change id) is `invalid`, an unknown one `notFound`, a
   version history no longer keeps `conflict`. The desktop shell's command is `core_restore
   { vault, change }`, the web binding's `restore(change)`.
+- **R-3.10.33** The Agents page in the session's shapes (R-3.3.88, R-3.6.82): `list_agents` gives one
+  `AgentSummary` per agent known in the vault
+  (its name's case folded, R-3.3.88; `name` spelled as `config.toml` spells it, else as its newest change in history, else as its presence, else as its first task in path order; its tasks, holds, presence (the newest) and newest change under it; review question vault-core-session#2; assumed 2026-11-30, not confirmed): `{ vault, name, label, color, color_set, claim,
+  configured, presence, last_change, working, stale, waiting, assigned, counts }`, `color` its
+  colour (set or generated), `presence` null or `{ last_seen, client, read_only }`, `last_change`
+  its newest change's time (RFC 3339) or null. Its tasks, each an open `TaskRow` once per list in
+  path order: `working`, those it holds (`hold.by` names `agent:<name>`, the prefix in any letter
+  case) not stale; `stale`, those it holds whose hold is stale; `waiting`, the decisions its open
+  tasks (given to it or held by it) are blocked by, as `WaitingDecision { decision, waiting }`: an
+  open task an `@blocked-by` resolves to that is assigned to nobody or to no agent (R-3.6.71; the
+  local app's person has no handle, so a decision assigned to any person counts, assumed
+  2026-11-30, not confirmed), each once with the agent's tasks it blocks; `assigned`, the open
+  tasks given to it that it doesn't hold and that wait on no decision. Each list holds at most 50;
+  `counts { working, stale, waiting, assigned }` says how many there are (`waiting` counting
+  decisions). The agents with presence or a change come first, the most recent first, then by name.
+  `set_agent(name, change)` writes `AgentChange { label?, color?, claim? }` (a key absent leaves
+  it, `null` removes it; `claim` has a default only, so its `null` is refused as `invalid`, assumed
+  2026-11-30, not confirmed) as R-3.3.88 says, as the caller; a name that is no agent name or a label
+  that is no display name is `invalid`, nothing written. On a 10,000-note vault with 50,000 tasks
+  and 5,000 changes by one agent, `list_agents` answers in under 100 ms (a release build; a test
+  fails over budget). The desktop shell's commands are `core_list_agents { scope }` (every vault's
+  agents, in vault order) and `core_set_agent { vault, name, change }`, as the app; the web
+  binding's `listAgents()` and `setAgent(name, change)`.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

@@ -45,6 +45,8 @@ describe("the Tauri core adapter", () => {
     await core.listNotes(all);
     await core.listViews(all);
     await core.listAssignees(all);
+    await core.listAgents(all);
+    await core.setAgent(vault, "claude", { label: "Claude", color: null });
     await core.readNote(vault, "Inbox.md" as NotePath);
     await core.parseNote("Inbox.md" as NotePath, "# Inbox\n");
     await core.backlinks(vault, "Inbox.md" as NotePath);
@@ -94,6 +96,9 @@ describe("the Tauri core adapter", () => {
     await core.listNotes(all, 20);
     expect(calls.at(-1)).toEqual(["core_list_notes", { scope: all, limit: 20 }]);
     expect(args["core_list_folders"]).toEqual({ vault, root: "projects/Website" });
+    // R-3.10.33: an agent's change goes as given; `null` removes a key, a missing one leaves it.
+    expect(args["core_list_agents"]).toEqual({ scope: all });
+    expect(args["core_set_agent"]).toEqual({ vault, name: "claude", change: { label: "Claude", color: null } });
   });
 
   it("sends an attachment's bytes as the raw body, its other arguments as encoded headers", async () => {

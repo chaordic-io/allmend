@@ -152,6 +152,8 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.listNotes(all, 0)).toEqual([]);
     expect(await core.listViews(all)).toEqual([]);
     expect(await core.listAssignees(all)).toEqual(["mia", "sam"]);
+    // R-3.10.33: each vault's agents, one entry per vault.
+    expect(await core.listAgents(all)).toEqual([{ vault: v, name: "claude" }]);
     expect(await core.readNote(v, "a.md" as NotePath)).toEqual({ text: "a.md" });
     // R-3.6.49: the module's parse, which needs no vault.
     expect(await core.parseNote("a.md" as NotePath, "# A\n")).toEqual({ path: "a.md", text: "# A\n" });
@@ -186,6 +188,9 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.restore(v, "c-9")).toEqual({ files: [] });
     expect(fake.vaults[0]?.calls).toContain("restore c-9");
     expect(events.slice(before)).toEqual([{ kind: "vaultChanged", vault: v, paths: ["a.md"] }]);
+    // An agent's settings (R-3.3.88) are a write through the client too.
+    await core.setAgent(v, "claude", { claim: "unassigned" });
+    expect(fake.vaults[0]?.calls).toContain("setAgent claude");
     // Adding an attachment is a write: it goes through the client, with the file's bytes as given.
     expect(await core.addAttachment(v, "a.md" as NotePath, "x.png", new Uint8Array([1, 2]))).toEqual({ path: "attachments/x.png", link: "![[attachments/x.png]]", note: "a.md", size: 2 });
     expect(events.at(-1)).toEqual({ kind: "vaultChanged", vault: v, paths: ["a.md"] });

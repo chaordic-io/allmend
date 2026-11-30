@@ -1345,6 +1345,48 @@ fn note_edits_appends_and_task_ops_by_id() {
 }
 
 #[test]
+fn r_3_10_1_changed_files_names_what_the_session_now_holds_differently() {
+    // R-3.10.1: the desktop shell tells the UI about these only, so the session's own writes
+    // (read already) cause no reload. Decision 2026-11-30-the-watcher-reports-what-changed-on-disk.
+    let (mut s, fs) = session(&[("Inbox.md", INBOX), ("n.md", "# N\n")]);
+    // Nothing changed: nothing named.
+    let (changed, read) = s.changed_files(&[vp("Inbox.md"), vp("n.md"), vp("missing.md")]);
+    assert_eq!(changed, Vec::<VaultPath>::new());
+    read.unwrap();
+    // Another writer changes a note, removes one, adds a note and a file beside the notes.
+    fs.write_atomic(&vp("Inbox.md"), b"# Inbox\n\n- [ ] Elsewhere\n")
+        .unwrap();
+    fs.remove(&vp("n.md")).unwrap();
+    fs.write_atomic(&vp("new.md"), b"# New\n").unwrap();
+    fs.write_atomic(&vp("scan.png"), b"png").unwrap();
+    let all = [vp("scan.png"), vp("new.md"), vp("n.md"), vp("Inbox.md")];
+    let (changed, read) = s.changed_files(&all);
+    read.unwrap();
+    assert_eq!(
+        changed,
+        [vp("Inbox.md"), vp("n.md"), vp("new.md"), vp("scan.png")]
+    );
+    // Asked again: the session holds all of it now.
+    assert_eq!(s.changed_files(&all).0, Vec::<VaultPath>::new());
+    // The session's own write is read as it is made.
+    let h = s.read_note(&vp("new.md")).unwrap().hash;
+    s.apply_ops(
+        &[Op::WriteNote {
+            vault: "v1".into(),
+            path: vp("new.md"),
+            expected: Some(h),
+            text: "# New\n\nmine\n".into(),
+        }],
+        &APP,
+    )
+    .unwrap();
+    assert_eq!(s.changed_files(&[vp("new.md")]).0, Vec::<VaultPath>::new());
+    // The file beside the notes goes.
+    fs.remove(&vp("scan.png")).unwrap();
+    assert_eq!(s.changed_files(&[vp("scan.png")]).0, [vp("scan.png")]);
+}
+
+#[test]
 fn changes_outside_the_session_are_picked_up() {
     // R-3.10.1, R-3.10.4
     let (mut s, fs) = session(&[("Inbox.md", INBOX)]);
@@ -1847,6 +1889,34 @@ fn r_3_10_1_a_failed_read_is_not_a_deletion() {
             .source()
             .contains("Changed")
     );
+}
+
+#[test]
+fn r_3_10_1_changed_files_still_names_the_others_when_one_read_fails() {
+    // R-3.10.1: every path is re-read when one fails, and the changed ones come back beside the
+    // error, so the desktop shell still tells the UI about them.
+    // Decision 2026-11-30-the-watcher-reports-what-changed-on-disk.
+    let (mut s, fs) = meddled(&[("a.md", "# A\n"), ("b.md", "# B\n")]);
+    *fs.fail.lock().unwrap() = Some(vp("a.md"));
+    fs.inner
+        .write_atomic(&vp("a.md"), b"# A\n\nmore\n")
+        .unwrap();
+    fs.inner
+        .write_atomic(&vp("b.md"), b"# B\n\nmore\n")
+        .unwrap();
+    let (changed, read) = s.changed_files(&[vp("a.md"), vp("b.md")]);
+    assert_eq!(changed, [vp("b.md")]);
+    assert_eq!(read.unwrap_err().code, "io");
+    assert!(s.note(&vp("a.md")).is_some());
+    // A note overwritten with bytes that are not UTF-8 text is gone, named once.
+    fs.inner.write_atomic(&vp("b.md"), b"\xff\xfe").unwrap();
+    let (changed, read) = s.changed_files(&[vp("b.md")]);
+    read.unwrap();
+    assert_eq!(changed, [vp("b.md")]);
+    assert!(s.note(&vp("b.md")).is_none());
+    let (changed, read) = s.changed_files(&[vp("b.md")]);
+    read.unwrap();
+    assert_eq!(changed, Vec::<VaultPath>::new());
 }
 
 #[test]
@@ -2504,6 +2574,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
     );
 }
 
+mod agents;
 mod blockers;
 mod claims;
 mod file_ops;

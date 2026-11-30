@@ -499,7 +499,7 @@ impl VaultService {
             "list_vaults" => {
                 parse_args::<args::NoArgs>(args)?;
                 let name = s.config().name.clone();
-                Ok(json!({ "vaults": [vault_json(&name, &name, read_only, s.config())] }))
+                Ok(json!({ "vaults": [vault_json(&name, &name, read_only, &s.config())] }))
             }
             "query_tasks" => query_tasks(s, parse_args(args)?, actor),
             "get_task" => get_task(s, &parse_args(args)?),

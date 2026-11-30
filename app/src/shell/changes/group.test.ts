@@ -49,11 +49,22 @@ describe("R-3.6.23: the Changes feed's groups", () => {
     const claude = present(actors[0]);
     const me = present(actors[1]);
     const groups = groupChanges([entry(1, claude, 0, ["a.md"]), entry(2, claude, 5, ["a.md", "b.md"]), entry(3, me, 6, ["a.md"]), entry(4, me, 60, ["c.md"])]);
+    // An agent's key folds its name's case (review question vault-core-session#2; this pinned `agent:Claude`).
     expect(groups.map((g) => [actorKey(g.actor), g.entries.length, g.files])).toEqual([
-      ["agent:Claude", 2, 2],
+      ["agent:claude", 2, 2],
       ["user:me", 1, 1],
       ["user:me", 1, 1],
     ]);
-    expect(actors.map(actorKey)).toEqual(["agent:Claude", "user:me", "device:Phone", "external"]);
+    expect(actors.map(actorKey)).toEqual(["agent:claude", "user:me", "device:Phone", "external"]);
+  });
+
+  it("keeps one agent's changes together whatever case its name is in, and no one else's", () => {
+    // Review question vault-core-session#2: `agent:Claude` and `agent:claude` are one agent.
+    const groups = groupChanges([entry(1, "agent:Claude", 0, ["a.md"]), entry(2, "agent:claude", 1, ["b.md"]), entry(3, "user:Me", 2, ["a.md"]), entry(4, "user:me", 3, ["a.md"])]);
+    expect(groups.map((g) => [g.actor, g.entries.length])).toEqual([
+      ["agent:Claude", 2],
+      ["user:Me", 1],
+      ["user:me", 1],
+    ]);
   });
 });

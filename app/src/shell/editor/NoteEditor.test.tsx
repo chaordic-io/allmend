@@ -1,3 +1,4 @@
+import { cssRule } from "../../test/css";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { startCompletion } from "@codemirror/autocomplete";
@@ -9,11 +10,12 @@ import type { NotePath, TaskId, VaultId } from "../../core/types";
 import { App } from "../../App";
 import de from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
-import { createDemoCore, demoConflict, PROJECT_PATH, websiteNote } from "../../test/demoData";
+import { createDemoCore, demoConflict, PROJECT_PATH, websiteNote, withAgents } from "../../test/demoData";
 import { detailOf, keyOf, okResult, refOf, task } from "../../test/fakeCore";
 import { coreParse } from "../../test/coreParse";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
+import { settle } from "../../test/settle";
 import { ERROR_MESSAGES } from "../errors";
 import { freshModel } from "./editorFormat";
 import { linkContext } from "../linkContext";
@@ -819,5 +821,38 @@ describe("R-3.6.21: [[ autocomplete", () => {
     await waitFor(() => {
       expect([...root.querySelectorAll(".cm-completionLabel")].map((l) => l.textContent)).toEqual(["Meeting agenda"]);
     });
+  });
+});
+
+// Regression (2026-11-30): at 390 px the title bar never wrapped, so a note's title was squeezed
+// beside Attach and Source to a few letters per line ("We / bsit / e …"). The bar wraps, and the
+// title keeps room for whole words; shell.e2e.ts measures it laid out.
+describe("the note's title bar on a narrow screen", () => {
+  it("wraps its buttons below a title that keeps room for whole words", () => {
+    expect(cssRule(".note__bar")).toContain("flex-wrap: wrap;");
+    const title = cssRule(".note__title");
+    expect(title).toContain("flex: 1 1 12rem;");
+    expect(title).toContain("overflow-wrap: break-word;");
+  });
+});
+
+describe("R-3.6.84: an open note says who edited it last", () => {
+  it("shows the last change under the title once the note is ready", async () => {
+    const { container } = await openNote(NOTE_HASH, false, createFakePlatform(), withAgents);
+    // The project note's newest change is Claude's (the demo's agents), by its display name.
+    const line = await within(container).findByText("Last edited by Claude (agent) 4 minutes ago");
+    expect(line.closest(".note__edited")?.querySelector(".agent-mark")).not.toBeNull();
+  });
+
+  it("shows nothing while the note is still loading", async () => {
+    window.location.hash = NOTE_HASH;
+    const core = createDemoCore();
+    withAgents(core);
+    // The note never arrives.
+    core.readNote = () => new Promise(() => undefined);
+    const { container } = renderApp({ core });
+    expect(await screen.findByText(en["list.loading"])).toBeInTheDocument();
+    await settle();
+    expect(container.querySelector(".note__edited")).toBeNull();
   });
 });

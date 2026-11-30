@@ -15,7 +15,7 @@ use crate::vault::ContentHash;
 /// file right after the check; with `stamped`, every file has a stamp that changes on each
 /// write, as on a disk; [`TestFs::stamp_as`] fixes one file's stamp whatever its content.
 /// When `trigger` is next read (after `trigger_skip` more reads of it) it first writes
-/// `meddle`'s content; a read of `fail` fails
+/// `meddle`'s content; every read of `churn` first changes it; a read of `fail` fails
 /// once, and so does a remove of `fail_remove` and a rename from `fail_rename`. It counts reads and records the order of note swaps.
 #[derive(Default)]
 pub(crate) struct TestFs {
@@ -29,6 +29,9 @@ pub(crate) struct TestFs {
     /// How many reads of `trigger` pass before it meddles.
     pub trigger_skip: AtomicUsize,
     pub fail: Mutex<Option<VaultPath>>,
+    /// While set, every read of this file first adds a comment line to it, as another program
+    /// that keeps writing it does.
+    pub churn: Mutex<Option<VaultPath>>,
     pub fail_remove: Mutex<Option<VaultPath>>,
     /// A rename from this path fails once, as a busy file does.
     pub fail_rename: Mutex<Option<VaultPath>>,
@@ -110,6 +113,12 @@ impl Fs for TestFs {
         });
         if let Some((_, p, content)) = meddle {
             self.inner.write_atomic(&p, content.as_bytes())?;
+        }
+        if self.churn.lock().unwrap().as_ref() == Some(path) {
+            let mut bytes = self.inner.read(path)?.unwrap_or_default();
+            let n = self.reads.load(Ordering::SeqCst);
+            bytes.extend_from_slice(format!("# another program, read {n}\n").as_bytes());
+            self.inner.write_atomic(path, &bytes)?;
         }
         self.inner.read(path)
     }

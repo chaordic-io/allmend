@@ -818,8 +818,8 @@ fn r_3_6_20_an_outside_edit_reaches_the_session_and_the_ui() -> TestResult {
             std::fs::read_to_string(&inbox)?
         ),
     )?;
-    // Wait for the event that carries the edited file. (Opening a fresh folder can also report
-    // untouched files in subfolders as outside changes: a vault-core watcher issue, reported.)
+    // Wait for the event that carries the edited file. (Opening a fresh folder writes the vault's
+    // own files, which the watcher may report too.)
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         let payload: Value = serde_json::from_str(
@@ -840,6 +840,70 @@ fn r_3_6_20_an_outside_edit_reaches_the_session_and_the_ui() -> TestResult {
     )?;
     assert!(titles(&tasks).contains(&"Added by an agent".to_owned()));
     vaults.close(&id)?;
+    Ok(())
+}
+
+// R-3.10.1, R-3.6.20: a claim another Allmend process writes (the CLI's `claim --as`, which
+// records its own history) reaches the open vault's session and the UI without a reload: the
+// agentsPage e2e saw the task stay under Assigned. Decision
+// 2026-11-30-the-watcher-reports-what-changed-on-disk.
+#[test]
+fn r_3_10_1_another_processs_claim_reaches_the_session_and_the_ui() -> TestResult {
+    let f = Fixture::new()?;
+    std::fs::write(
+        f.root.join("Agents.md"),
+        "# Agents\n\n- [ ] Launch @assign(agent:scout) @id(t-launch)\n",
+    )?;
+    let (tx, rx) = mpsc::channel();
+    f.app.listen_any(vault_app::core::CORE_EVENT, move |event| {
+        let _ = tx.send(event.payload().to_owned());
+    });
+    let vaults = f.app.state::<Vaults>();
+    let open = vaults.open(&f.root, Some(f.app.handle().clone()))?;
+    let id = vault_core::ids::TaskId::parse("t-launch")?;
+    let status = |s: &vault_core::session::Session| {
+        s.index()
+            .task_by_id(&id)
+            .and_then(|t| t.shown_status().map(str::to_owned))
+    };
+    assert_eq!(status(&open.session()), None);
+    // The other process: its own session on the folder.
+    let mut other = vault_core::session::Session::open(
+        "other",
+        std::sync::Arc::new(vault_core::vault::NativeFs::new(&f.root)),
+        vault_core::vault::VaultEnv::system()?,
+    )?;
+    let at = {
+        let t = other.index().task_by_id(&id).ok_or("no task")?;
+        vault_core::ops::TaskRef {
+            path: t.note_path().clone(),
+            index: t.position(),
+        }
+    };
+    let scout = vault_core::history::Actor::Agent("scout".into());
+    let who = other.claimant(&scout, None, Some("one"));
+    let claimed = other.claim(&at, &who, false, &scout)?;
+    assert!(
+        matches!(claimed, vault_core::session::ClaimResult::Claimed { .. }),
+        "{claimed:?}"
+    );
+    let claimed_status = status(&other);
+    assert!(claimed_status.is_some());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let payload: Value = serde_json::from_str(
+            &rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))?,
+        )?;
+        assert_eq!(payload["kind"], "vaultChanged");
+        if payload["paths"]
+            .as_array()
+            .is_some_and(|p| p.contains(&json!("Agents.md")))
+        {
+            break;
+        }
+    }
+    assert_eq!(status(&open.session()), claimed_status);
+    vaults.close(&open.id)?;
     Ok(())
 }
 
@@ -868,7 +932,8 @@ fn r_3_10_32_an_outside_write_over_a_recent_edit_is_flagged_and_restored() -> Te
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let flagged = loop {
         let _ = rx.recv_timeout(Duration::from_millis(200));
-        // Opening a fresh folder can report other files as outside changes too: the Inbox's.
+        // Opening a fresh folder writes the vault's own files, which the watcher reports too:
+        // wait for the Inbox's.
         let history = f.invoke(
             "core_history",
             json!({ "scope": { "kind": "all" }, "filter": { "limit": 1, "path": "Inbox.md" } }),
@@ -919,6 +984,75 @@ fn r_3_10_31_complete_takes_an_outcome() -> TestResult {
         json!({ "task": { "vault": id, "path": "Inbox.md", "line": 4, "id": null } }),
     )?;
     assert_eq!(waiting["answers"][0]["outcome"], "Yes, see [[Inbox]]");
+    Ok(())
+}
+
+#[test]
+fn r_3_10_33_agents_their_settings_and_the_feed_by_agent_cross_the_bridge() -> TestResult {
+    // R-3.10.33, R-3.3.88, R-3.10.7: the Agents page's list, an agent's settings written into
+    // `config.toml` as the app, and the Changes feed filtered by one actor.
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let note = f.invoke("core_read_note", json!({ "vault": id, "path": "Inbox.md" }))?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "write_note", "vault": id, "path": "Inbox.md", "expected": note["hash"], "text": "# Inbox\n- [ ] Draft @assign(agent:claude)\n" }] }),
+    )?;
+    f.invoke(
+        "core_set_agent",
+        json!({ "vault": id, "name": "claude", "change": { "label": "Claude", "color": "teal", "claim": "unassigned" } }),
+    )?;
+    let config = std::fs::read_to_string(f.root.join(".allmend/config.toml"))?;
+    assert!(
+        config.ends_with(
+            "[agents.claude]\nlabel = \"Claude\"\ncolor = \"teal\"\nclaim = \"unassigned\"\n"
+        ),
+        "{config}"
+    );
+    // `null` removes a key.
+    f.invoke(
+        "core_set_agent",
+        json!({ "vault": id, "name": "claude", "change": { "color": null } }),
+    )?;
+    let agents = f.invoke("core_list_agents", json!({ "scope": { "kind": "all" } }))?;
+    let claude = &agents[0];
+    assert_eq!(claude["name"], "claude");
+    assert_eq!(claude["label"], "Claude");
+    assert_eq!(claude["color_set"], false);
+    assert_eq!(claude["claim"], "unassigned");
+    assert_eq!(claude["assigned"][0]["title"], "Draft");
+    assert_eq!(claude["counts"]["assigned"], 1);
+    assert_eq!(
+        f.error_code(
+            "core_set_agent",
+            json!({ "vault": id, "name": "two words", "change": {} })
+        ),
+        Some(json!("invalid"))
+    );
+    // The settings were the app's changes; filtered by the app, only those and the note's.
+    let by_app = f.invoke(
+        "core_history",
+        json!({ "scope": { "kind": "all" }, "filter": { "actor": "app" } }),
+    )?;
+    let by_app = by_app.as_array().cloned().unwrap_or_default();
+    assert!(by_app.iter().all(|e| e["actor"] == "app"), "{by_app:?}");
+    // Both edits of `config.toml` (the set and the `null` removal) are the app's; the other
+    // app change to it is the vault's creation.
+    let config_edits = by_app
+        .iter()
+        .filter(|e| {
+            e["op"] == "modify"
+                && e["paths"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|p| p == ".allmend/config.toml"))
+        })
+        .count();
+    assert_eq!(config_edits, 2, "{by_app:?}");
+    let by_claude = f.invoke(
+        "core_history",
+        json!({ "scope": { "kind": "all" }, "filter": { "actor": "agent:claude" } }),
+    )?;
+    assert_eq!(by_claude, json!([]));
     Ok(())
 }
 

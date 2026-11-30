@@ -153,6 +153,21 @@ test("R-3.6.47: at 390 px a click on the next row lands on the first try, also a
   expect(await selected()).toBe(2);
 });
 
+// Regression (2026-11-30): at 390 px a note's title was squeezed beside its Attach and Source
+// buttons to a few letters per line. Measured as laid out: the title keeps a width that fits whole
+// words, and "Website relaunch" takes at most two lines.
+test("R-3.6.1: at 390 px a note's title keeps whole words, with its buttons below it", async ({ launch }, testInfo) => {
+  test.skip(testInfo.project.name === "desktop", "web only: a browser viewport at a phone's width");
+  const { app } = await launch({ viewport: { width: 390, height: 844 } });
+  await app.evaluate<null>('location.hash = "#/notes/projects/Website%20relaunch/index.md"; return null;');
+  await app.waitFor({ role: "heading", name: "Website relaunch" });
+  const title = await app.evaluate<{ width: number; lines: number }>(
+    "const el = document.querySelector('.note__title'); const r = el.getBoundingClientRect(); return { width: r.width, lines: Math.round(r.height / parseFloat(getComputedStyle(el).lineHeight)) };",
+  );
+  expect(title.width).toBeGreaterThanOrEqual(180);
+  expect(title.lines).toBeLessThanOrEqual(2);
+});
+
 test("R-3.12.7: a private window that keeps no files says private browsing isn't supported", async ({ launch }, testInfo) => {
   // Only WebKit refuses its own storage in a private window; Chromium's keeps files until it
   // closes, and the desktop app has no private windows.

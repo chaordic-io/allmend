@@ -110,6 +110,8 @@ $(TAURI_DRIVER):
 
 app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER)
 	cd app && npx tauri build --debug --no-bundle
+	# The CLI the Agents page journey runs as an agent would (agentsPage.e2e.ts).
+	cargo build -p vault-cli --locked
 	TAURI_DRIVER=$(TAURI_DRIVER) $(XVFB) sh -c '$(E2E) --project=desktop'
 
 app-e2e-web: $(APP_DEPS) wasm

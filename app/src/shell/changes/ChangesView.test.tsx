@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
@@ -11,12 +11,13 @@ import en from "../../i18n/locales/en-US.json";
 import fi from "../../i18n/locales/fi.json";
 import fr from "../../i18n/locales/fr-FR.json";
 import { PlatformProvider } from "../../platform/PlatformProvider";
-import { createDemoCore, withHandoff } from "../../test/demoData";
-import { VAULT } from "../../test/fakeCore";
+import { createDemoCore, withAgents, withHandoff } from "../../test/demoData";
+import { VAULT, agentOf } from "../../test/fakeCore";
 import { appStateOf, createFakePlatform, present } from "../../test/render";
 import { AppStateProvider, type AppState } from "../AppState";
 import { ToastProvider } from "../Toast";
 import { CHANGES_PAGE, ChangesView } from "./ChangesView";
+import { SharedAgents } from "../agents/SharedAgents";
 
 describe("R-3.6.23: Show older changes", () => {
   it("starts again at the first page in another scope", async () => {
@@ -30,7 +31,9 @@ describe("R-3.6.23: Show older changes", () => {
         <CoreProvider core={core}>
           <PlatformProvider platform={createFakePlatform()}>
             <ToastProvider>
-              <AppStateProvider value={state(scope)}>{children}</AppStateProvider>
+              <AppStateProvider value={state(scope)}>
+                <SharedAgents>{children}</SharedAgents>
+              </AppStateProvider>
             </ToastProvider>
           </PlatformProvider>
         </CoreProvider>
@@ -59,7 +62,9 @@ describe("R-3.6.72: an outside write over a recent change", () => {
         <PlatformProvider platform={createFakePlatform()}>
           <ToastProvider>
             <AppStateProvider value={appStateOf(VAULT, { kind: "all" })}>
-              <ChangesView />
+              <SharedAgents>
+                <ChangesView />
+              </SharedAgents>
             </AppStateProvider>
           </ToastProvider>
         </PlatformProvider>
@@ -156,5 +161,74 @@ describe("R-3.6.72: an outside write over a recent change", () => {
     render(wrap(core));
     // `changes.overwrote.author` words authors for their mid-sentence place: "this app", not "This app".
     expect(await screen.findByText(/Claude \(agent\)’s write replaced 2 changes by sam and this app from/)).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.83: the feed filtered to one agent", () => {
+  const wrap = (core: ReturnType<typeof createDemoCore>, actor?: string) => (
+    <IntlProvider locale="en-US" messages={en}>
+      <CoreProvider core={core}>
+        <PlatformProvider platform={createFakePlatform()}>
+          <ToastProvider>
+            <AppStateProvider value={appStateOf(VAULT, { kind: "all" })}>
+              <SharedAgents>
+                <ChangesView {...(actor === undefined ? {} : { actor })} />
+              </SharedAgents>
+            </AppStateProvider>
+          </ToastProvider>
+        </PlatformProvider>
+      </CoreProvider>
+    </IntlProvider>
+  );
+
+  it("offers each agent by its display name and asks the core for that actor's changes only", async () => {
+    const core = createDemoCore();
+    withAgents(core);
+    const history = vi.spyOn(core, "history");
+    render(wrap(core));
+    const select = screen.getByRole("combobox", { name: en["changes.filterActor"] });
+    await screen.findByRole("option", { name: "Claude (agent)" });
+    expect(within(select).getByRole("group", { name: en["changes.filterOneAgent"] })).toBeInTheDocument();
+    await userEvent.selectOptions(select, "Claude (agent)");
+    await waitFor(() => {
+      expect(history.mock.calls.at(-1)?.[1]).toMatchObject({ actor: "agent:claude" });
+    });
+    expect(history.mock.calls.at(-1)?.[1]).not.toHaveProperty("actorKind");
+    // Only Claude's group is left, headed by its mark and display name.
+    await waitFor(() => {
+      expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([expect.stringMatching(/^Claude \(agent\)/)]);
+    });
+    expect(document.querySelector(".change-group__title .agent-mark--orange")).not.toBeNull();
+  });
+
+  it("tells clashing display names apart by handle and orders the options by what they show", async () => {
+    // Review question app-ui-editor#5 (assumed 2026-11-30, not confirmed).
+    const core = createDemoCore();
+    core.data.agents = [agentOf("claude", { label: "Claude" }), agentOf("bot", { label: "Claude" }), agentOf("zeta", { label: "Ada" })];
+    render(wrap(core));
+    const group = await screen.findByRole("group", { name: en["changes.filterOneAgent"] });
+    await screen.findByRole("option", { name: "Ada (agent)" });
+    expect(within(group).getAllByRole("option").map((o) => o.textContent)).toEqual(["Ada (agent)", "Claude (agent) · agent:bot", "Claude (agent) · agent:claude"]);
+  });
+
+  it("selects an agent the address spells in another case as its card spells it", async () => {
+    // Review question vault-core-session#2: the core matches every spelling of the name.
+    const core = createDemoCore();
+    withAgents(core);
+    const history = vi.spyOn(core, "history");
+    render(wrap(core, "agent:CLAUDE"));
+    const select = screen.getByRole("combobox", { name: en["changes.filterActor"] });
+    await screen.findByRole("option", { name: "Claude (agent)" });
+    expect(select).toHaveValue("agent:claude");
+    expect(within(select).getAllByRole("option", { name: "Claude (agent)" })).toHaveLength(1);
+    expect(history.mock.calls[0]?.[1]).toMatchObject({ actor: "agent:CLAUDE" });
+  });
+
+  it("starts filtered to the actor the address names, even one it doesn't know", async () => {
+    const core = createDemoCore();
+    const history = vi.spyOn(core, "history");
+    render(wrap(core, "agent:ghost"));
+    expect(await screen.findByRole("combobox", { name: en["changes.filterActor"] })).toHaveValue("agent:ghost");
+    expect(history.mock.calls[0]?.[1]).toMatchObject({ actor: "agent:ghost" });
   });
 });

@@ -186,6 +186,7 @@ impl From<VaultError> for ApiError {
             | VaultError::FolderCaseKept { .. }
             | VaultError::Config(_) => Self::invalid(e.to_string()),
             VaultError::Random(_) => Self::internal(e.to_string()),
+            VaultError::Busy(_) => Self::conflict(e.to_string()),
         }
     }
 }

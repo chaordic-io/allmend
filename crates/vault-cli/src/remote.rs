@@ -768,12 +768,19 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
         while let Ok(event) = watcher.events().try_recv() {
             busy = true;
             match event {
-                WatchEvent::FileChanged { path, change, .. } => {
+                // A file a vault wrote (this one's sync, another Allmend process) is reported
+                // without a record; only changes made outside any vault are printed (R-3.3.13).
+                WatchEvent::FileChanged {
+                    path,
+                    change: Some(change),
+                    ..
+                } => {
                     writeln!(out, "changed {path} ({})", change.actor)?;
                     if let Some(r) = &runner {
                         r.local_changed();
                     }
                 }
+                WatchEvent::FileChanged { change: None, .. } => {}
                 WatchEvent::Error(message) => {
                     let _ = writeln!(std::io::stderr(), "warning: {message}");
                 }

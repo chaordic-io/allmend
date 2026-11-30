@@ -6,6 +6,7 @@ import { useId, useRef, type KeyboardEvent } from "react";
 import { SidebarNotes, SidebarProjects } from "./notes/SidebarSections";
 import { SIDEBAR_ITEMS, SIDEBAR_LABELS, SIDEBAR_TAB_LABELS, SIDEBAR_TABS, type SidebarItem, type SidebarTab } from "./sidebar";
 import { SyncStatusIndicator } from "./SyncStatusIndicator";
+import { AgentGlyph } from "./agents/AgentMark";
 
 /** A shortcut as shown (`Ctrl+K`) and as announced (`aria-keyshortcuts`). */
 export interface ShortcutLabel {
@@ -14,8 +15,10 @@ export interface ShortcutLabel {
 }
 
 function Icon({ item }: { readonly item: SidebarItem | "changes" }) {
+  // The agent mark is the one drawn everywhere (R-3.6.68).
+  if (item === "agents") return <AgentGlyph className="nav__icon" />;
   // Simple line icons, drawn inline so nothing is fetched from elsewhere (E7).
-  const paths: Record<SidebarItem | "changes", string> = {
+  const paths: Record<Exclude<SidebarItem, "agents"> | "changes", string> = {
     capture: "M12 5v14M5 12h14",
     inbox: "M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5",
     today: "M5 6h14v14H5zM5 10h14M9 3v4M15 3v4",
@@ -105,6 +108,7 @@ export function Sidebar({
   onPalette,
   onNavigate,
   unreviewed,
+  waiting,
   conflicts,
   unavailable,
 }: {
@@ -123,6 +127,8 @@ export function Sidebar({
   readonly onNavigate: () => void;
   /** Review-mode changes not yet acknowledged (06: counts show on the Changes item). */
   readonly unreviewed: number;
+  /** Decisions agents' tasks wait on a person for (R-3.6.82): the Agents item's badge. */
+  readonly waiting: number;
   /** Open conflicts, for the global indicator (06 "Conflicts"). */
   readonly conflicts: number;
   /** Remembered vaults that couldn't be reached (R-3.6.33); Settings lists them. */
@@ -182,6 +188,11 @@ export function Sidebar({
                     >
                       <Icon item={item} />
                       <span>{t(SIDEBAR_LABELS[item])}</span>
+                      {item === "agents" && waiting > 0 && (
+                        <span className="badge badge--count" aria-label={t("agentsPage.waitingBadge", { count: waiting })}>
+                          {waiting}
+                        </span>
+                      )}
                     </a>
                   </li>
                 ),

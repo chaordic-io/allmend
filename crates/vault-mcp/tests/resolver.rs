@@ -247,7 +247,7 @@ fn counted(
         },
         move || {
             reads.fetch_add(1, Ordering::SeqCst);
-            Ok(config.clone())
+            Ok(config.as_ref().clone())
         },
     )
 }

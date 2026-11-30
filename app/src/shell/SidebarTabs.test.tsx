@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cssRule } from "../test/css";
 import en from "../i18n/locales/en-US.json";
-import { createDemoCore, PROJECT_PATH } from "../test/demoData";
+import { createDemoCore, PROJECT_PATH, withAgents } from "../test/demoData";
 import { present, ready, renderApp, toggleOf } from "../test/render";
 import { RECENT_LIMIT, rememberNote } from "./notes/recent";
 import { initialTab, SIDEBAR_TAB_KEY, tabOfRoute } from "./sidebar";
@@ -281,5 +281,32 @@ describe("R-3.6.1: the tabs fit the narrowest sidebar in every locale", () => {
     await ready();
     const notes = tab(en["nav.notes"]);
     expect(notes.querySelector(".sidebar__tab-reserve")).toHaveAttribute("aria-hidden", "true");
+  });
+});
+
+describe("R-3.6.82: the Agents place", () => {
+  it("is in the Tasks tab, counts the decisions waiting on you, and opens the Agents page", async () => {
+    at("#/today");
+    const core = demo();
+    withAgents(core);
+    renderApp({ core });
+    await ready();
+    const link = await within(sidebar()).findByRole("link", { name: /^Agents/ });
+    expect(within(link).getByLabelText("1 decision is waiting on you")).toHaveTextContent("1");
+    // Its icon is the agent mark drawn on rows and cards (R-3.6.68).
+    expect(link.querySelector("svg.nav__icon rect")).not.toBeNull();
+    await userEvent.click(link);
+    expect(await screen.findByRole("heading", { level: 1, name: en["nav.agents"] })).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "Claude (agent)" })).toBeInTheDocument();
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(tabOfRoute({ section: "agents" })).toBe("tasks");
+  });
+
+  it("shows no badge while nothing waits on you", async () => {
+    at("#/today");
+    renderApp({ core: demo() });
+    await ready();
+    const link = within(sidebar()).getByRole("link", { name: en["nav.agents"] });
+    expect(link.querySelector(".badge")).toBeNull();
   });
 });

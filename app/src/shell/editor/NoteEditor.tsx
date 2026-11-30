@@ -1,6 +1,7 @@
 // The note editor (06 "Notes"): CodeMirror 6 with live preview from the core's spans, clickable
 // checkboxes, `[[` autocomplete, a raw-source toggle, the backlinks panel, conflict cards, and
 // external edits merged in without losing the cursor. Loaded lazily (review-context: performance).
+import { EditedBy } from "../agents/EditedBy";
 import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { Annotation, Compartment, EditorSelection, EditorState } from "@codemirror/state";
@@ -738,6 +739,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             </RowMenu>
           )}
         </div>
+        {state === "ready" && <EditedBy vault={vault.id} path={path} />}
         {state === "loading" && <p className="section__status">{t("list.loading")}</p>}
         {saveError !== null && (
           <p className="section__status section__status--error" role="alert">

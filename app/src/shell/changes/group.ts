@@ -1,6 +1,7 @@
 // The Changes feed groups entries by actor and time window (06: "Claude (laptop) — 6 edits in 3
 // files, 10:42"). Entries arrive newest first.
 import type { Actor, ChangeEntry } from "../../core/types";
+import { agentHandle, agentKey } from "../agents/agents";
 
 /** Changes by one actor less than this far apart are one group. */
 export const GROUP_WINDOW_MS = 15 * 60 * 1000;
@@ -15,9 +16,13 @@ export interface ChangeGroup {
   readonly unreviewed: number;
 }
 
-/** Changes by the same actor string belong together. */
+/**
+ * Changes by the same actor belong together: the same actor string, an agent in any letter case
+ * of its name, as the core folds it (review question vault-core-session#2, assumed 2026-11-30, not
+ * confirmed).
+ */
 export function actorKey(actor: Actor): string {
-  return actor;
+  return actor.startsWith("agent:") ? agentHandle(agentKey(actor.slice("agent:".length))) : actor;
 }
 
 /** Consecutive entries by the same actor, each within the window of the one before. */

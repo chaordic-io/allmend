@@ -3,7 +3,7 @@ import { createIntl } from "react-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCALES } from "../i18n/locales";
 import { restoreZoneAfterEach } from "../test/zone";
-import { formatDateValue, formatDayHeading, formatDue, formatInstant, formatPlainDate, localParts } from "./format";
+import { formatAgo, formatDateValue, formatDayHeading, formatDue, formatInstant, formatPlainDate, localParts } from "./format";
 
 const intl = (locale: string, timeZone?: string) => createIntl({ locale, messages: {}, ...(timeZone === undefined ? {} : { timeZone }) });
 
@@ -157,5 +157,42 @@ describe("R-3.6.7: a fixed date format writes the date in its digits (docs/decis
       expect(formatPlainDate(intl(locale), "2026-11-28", "language")).toBe(formatPlainDate(intl(locale), "2026-11-28"));
       expect(formatDue(intl(locale), "2026-11-28", "15:00", "language")).toBe(formatDue(intl(locale), "2026-11-28", "15:00"));
     }
+  });
+});
+
+describe("R-3.6.82: how long ago, through Intl.RelativeTimeFormat", () => {
+  const now = Date.parse("2026-11-30T12:00:00Z");
+  const at = (seconds: number) => new Date(now - seconds * 1000).toISOString();
+  it("words the nearest unit in the user's language, then gives the instant", () => {
+    const en = intl("en-US");
+    expect(formatAgo(en, at(10), now)).toBe("now");
+    expect(formatAgo(en, at(120), now)).toBe("2 minutes ago");
+    expect(formatAgo(en, at(3 * 3600), now)).toBe("3 hours ago");
+    expect(formatAgo(en, at(30 * 3600), now)).toBe("yesterday");
+    expect(formatAgo(en, at(5 * 86400), now)).toBe("5 days ago");
+    expect(formatAgo(en, at(40 * 86400), now)).toBe(formatInstant(en, at(40 * 86400)));
+    expect(formatAgo(intl("de-DE"), at(120), now)).toBe("vor 2 Minuten");
+    expect(formatAgo(en, "not a time", now)).toBe("not a time");
+  });
+
+  it("counts days as calendar days in the viewer's zone, not as rounded hours", () => {
+    const utc = intl("en-US", "UTC");
+    // Late in the evening, a change from early the same day is still today: in hours.
+    const evening = Date.parse("2026-11-30T23:30:00Z");
+    expect(formatAgo(utc, "2026-11-30T01:00:00Z", evening)).toBe("22 hours ago");
+    // Just after midnight, 30 hours back is the day before yesterday.
+    const night = Date.parse("2026-11-30T01:00:00Z");
+    expect(formatAgo(utc, "2026-11-28T19:00:00Z", night)).toBe("2 days ago");
+    expect(formatAgo(utc, "2026-11-29T00:30:00Z", night)).toBe("yesterday");
+    // The same instants read in another zone count that zone's days.
+    expect(formatAgo(intl("en-US", "Europe/Helsinki"), "2026-11-30T01:00:00Z", evening)).toBe("yesterday");
+  });
+
+  it("never throws and is never empty, in any locale", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...LOCALES), fc.integer({ min: -10 * 86400, max: 400 * 86400 }), (locale, seconds) => {
+        expect(formatAgo(intl(locale), at(seconds), now)).not.toBe("");
+      }),
+    );
   });
 });

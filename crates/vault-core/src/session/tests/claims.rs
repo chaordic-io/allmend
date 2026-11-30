@@ -32,7 +32,7 @@ fn claude() -> Actor {
     Actor::Agent("claude".into())
 }
 
-fn task(s: &Session, id: &str) -> TaskRef {
+pub(super) fn task(s: &Session, id: &str) -> TaskRef {
     let id = crate::ids::TaskId::parse(id).unwrap();
     let t = s.index().task_by_id(&id).unwrap();
     TaskRef {

@@ -126,6 +126,18 @@ fn from_js<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
     serde_wasm_bindgen::from_value(value).map_err(|e| err(&ApiError::invalid(e.to_string())))
 }
 
+/// `value` read as its JSON: a key whose value is `undefined` is absent, as the desktop shell's
+/// IPC (JSON) has it, where serde-wasm-bindgen would read it as present. For a change whose
+/// absent keys mean "leave it" (`AgentChange`, R-3.10.33), so `{ label: undefined }` never removes.
+fn from_json<T: DeserializeOwned>(value: &JsValue) -> Result<T, JsValue> {
+    let invalid = |m: String| err(&ApiError::invalid(m));
+    let json = js_sys::JSON::stringify(value)
+        .ok()
+        .and_then(|s| s.as_string())
+        .ok_or_else(|| invalid("not a JSON value".to_owned()))?;
+    serde_json::from_str(&json).map_err(|e| invalid(e.to_string()))
+}
+
 fn err(e: &ApiError) -> JsValue {
     e.serialize(&serde_wasm_bindgen::Serializer::json_compatible())
         .unwrap_or_else(|_| JsValue::from_str(&e.to_string()))
@@ -444,6 +456,20 @@ impl WebVault {
     #[wasm_bindgen(js_name = listAssignees)]
     pub fn list_assignees(&self) -> Result<JsValue, JsValue> {
         read_session!(self, |s| to_js(&s.list_assignees()))
+    }
+
+    /// `listAgents`: every agent known in the vault, with its card (R-3.10.33).
+    #[wasm_bindgen(js_name = listAgents)]
+    pub fn list_agents(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.list_agents().map_err(|e| err(&e))?))
+    }
+
+    /// `setAgent`: an agent's `label`, `color` or `claim` in `config.toml`, as the app
+    /// (R-3.3.88); call `flush` afterwards.
+    #[wasm_bindgen(js_name = setAgent)]
+    pub fn set_agent(&self, name: &str, change: &JsValue) -> Result<(), JsValue> {
+        let c: vault_core::vault::AgentChange = from_json(change)?;
+        write_session!(self, |s| s.set_agent(name, &c, &APP).map_err(|e| err(&e)))
     }
 
     /// `readNote`: a note's text, hash and `ParsedNote`.

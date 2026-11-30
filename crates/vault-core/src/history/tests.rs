@@ -351,6 +351,18 @@ fn r_3_3_10_list_filters() {
         ..Default::default()
     };
     assert_eq!(history.list(&by).unwrap(), vec![a.clone(), c.clone()]);
+    // An agent is every spelling of its name (R-3.3.88; review question vault-core-session#2,
+    // assumed 2026-11-30, not confirmed); a person of the same name is not that agent.
+    let cased = ChangeFilter {
+        actor: Some(agent("CLAUDE")),
+        ..Default::default()
+    };
+    assert_eq!(history.list(&cased).unwrap(), vec![a.clone(), c.clone()]);
+    let person = ChangeFilter {
+        actor: Some(Actor::User("claude".into())),
+        ..Default::default()
+    };
+    assert_eq!(history.list(&person).unwrap(), vec![]);
     let on = ChangeFilter {
         path: Some(p("b.md")),
         ..Default::default()
@@ -367,6 +379,10 @@ fn r_3_3_10_list_filters() {
     assert_eq!(history.latest(&p("c.md")), Some(Some(h("b"))));
     assert_eq!(history.latest(&p("zzz.md")), None);
     assert_eq!(history.known_paths(), vec![p("a.md"), p("c.md")]);
+    assert_eq!(
+        history.recorded_paths(),
+        vec![p("a.md"), p("b.md"), p("c.md")]
+    );
     assert!(format!("{history:?}").contains("History"));
 }
 

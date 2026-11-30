@@ -56,6 +56,193 @@ impl ClaimMode {
     }
 }
 
+/// An agent's colour (R-3.3.88): one of twelve named tokens, which every client draws from its
+/// own palette, chosen to keep the agent mark legible in light and dark (R-3.6.82).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentColor {
+    /// `red`.
+    Red,
+    /// `orange`.
+    Orange,
+    /// `amber`.
+    Amber,
+    /// `lime`.
+    Lime,
+    /// `green`.
+    Green,
+    /// `teal`.
+    Teal,
+    /// `cyan`.
+    Cyan,
+    /// `blue`.
+    Blue,
+    /// `indigo`.
+    Indigo,
+    /// `violet`.
+    Violet,
+    /// `purple`.
+    Purple,
+    /// `pink`.
+    Pink,
+}
+
+impl AgentColor {
+    /// Every colour, in the palette's order.
+    pub const ALL: [Self; 12] = [
+        Self::Red,
+        Self::Orange,
+        Self::Amber,
+        Self::Lime,
+        Self::Green,
+        Self::Teal,
+        Self::Cyan,
+        Self::Blue,
+        Self::Indigo,
+        Self::Violet,
+        Self::Purple,
+        Self::Pink,
+    ];
+
+    /// The colour as `config.toml` writes it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Amber => "amber",
+            Self::Lime => "lime",
+            Self::Green => "green",
+            Self::Teal => "teal",
+            Self::Cyan => "cyan",
+            Self::Blue => "blue",
+            Self::Indigo => "indigo",
+            Self::Violet => "violet",
+            Self::Purple => "purple",
+            Self::Pink => "pink",
+        }
+    }
+
+    /// The colour a `config.toml` value names; `None` for any other text.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.as_str() == text)
+    }
+
+    /// The colour of an agent whose config sets none (R-3.3.88): the first four bytes of the
+    /// SHA-256 of its name, as a big-endian number, modulo twelve. The same name gets the same
+    /// colour on every device and in every client.
+    #[must_use]
+    pub fn generated(name: &str) -> Self {
+        let hash = super::ContentHash::of(name.as_bytes()).to_hex();
+        // 8 hex digits always parse; a hash is 64 of them.
+        let n = u32::from_str_radix(hash.get(..8).unwrap_or("0"), 16).unwrap_or(0);
+        Self::ALL[(n % 12) as usize]
+    }
+}
+
+/// The longest display name (`label`) an agent may have, in characters (R-3.3.88).
+pub const MAX_AGENT_LABEL_CHARS: usize = 64;
+
+/// Whether `label` is a display name an agent may have: trimmed, not empty, one line without
+/// control characters, at most [`MAX_AGENT_LABEL_CHARS`] characters (R-3.3.88).
+#[must_use]
+pub fn valid_agent_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.trim() == label
+        && label.chars().count() <= MAX_AGENT_LABEL_CHARS
+        && !label.chars().any(char::is_control)
+}
+
+/// One key of an [`AgentChange`]: left as it is, removed, or set. In JSON: absent, `null`, or
+/// the value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum KeyChange<T> {
+    /// Leave the key as it is.
+    #[default]
+    Keep,
+    /// Remove the key.
+    Remove,
+    /// Set the key to this value.
+    Set(T),
+}
+
+impl<T> KeyChange<T> {
+    /// Whether the key is left as it is.
+    #[must_use]
+    pub fn is_keep(&self) -> bool {
+        matches!(self, Self::Keep)
+    }
+
+    /// The change with the value borrowed.
+    #[must_use]
+    pub fn as_ref(&self) -> KeyChange<&T> {
+        match self {
+            Self::Keep => KeyChange::Keep,
+            Self::Remove => KeyChange::Remove,
+            Self::Set(v) => KeyChange::Set(v),
+        }
+    }
+
+    /// The change with the value mapped.
+    #[must_use]
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> KeyChange<U> {
+        match self {
+            Self::Keep => KeyChange::Keep,
+            Self::Remove => KeyChange::Remove,
+            Self::Set(v) => KeyChange::Set(f(v)),
+        }
+    }
+}
+
+impl<T: serde::Serialize> serde::Serialize for KeyChange<T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Set(v) => v.serialize(s),
+            Self::Keep | Self::Remove => s.serialize_none(),
+        }
+    }
+}
+
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for KeyChange<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        // An absent key is `Keep` through `#[serde(default)]`; a present one is `null` or a value.
+        Ok(Option::<T>::deserialize(d)?.map_or(Self::Remove, Self::Set))
+    }
+}
+
+/// A change to one agent's `[agents.<name>]` table (R-3.3.88).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentChange {
+    /// `label`, the display name.
+    #[serde(default, skip_serializing_if = "KeyChange::is_keep")]
+    pub label: KeyChange<String>,
+    /// `color`.
+    #[serde(default, skip_serializing_if = "KeyChange::is_keep")]
+    pub color: KeyChange<AgentColor>,
+    /// `claim`, the claim mode (R-3.3.79); `null` is refused, as the mode has a default only.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "claim_not_null"
+    )]
+    pub claim: Option<ClaimMode>,
+}
+
+/// [`AgentChange::claim`] when the key is present: a claim mode, never `null` (an absent key is
+/// `None` through `#[serde(default)]`).
+fn claim_not_null<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ClaimMode>, D::Error> {
+    <Option<ClaimMode> as serde::Deserialize>::deserialize(d)?
+        .map(Some)
+        .ok_or_else(|| {
+            serde::de::Error::custom(
+                "`claim` can't be null: the claim mode has a default only, so set it instead",
+            )
+        })
+}
+
 /// The in-between statuses of a vault whose config has no `statuses` (R-3.1.65).
 pub const DEFAULT_STATUSES: [&str; 3] = ["In progress", "Blocked", "Waiting"];
 
@@ -114,6 +301,10 @@ pub struct VaultConfig {
     pub overwrite_minutes: Option<u32>,
     /// `[agents.<name>]`: each local agent's `claim` mode (R-3.3.79), by agent name.
     pub agent_modes: std::collections::BTreeMap<String, ClaimMode>,
+    /// `[agents.<name>] label`: each agent's display name, where it has a valid one (R-3.3.88).
+    pub agent_labels: std::collections::BTreeMap<String, String>,
+    /// `[agents.<name>] color`: each agent's colour, where it names one (R-3.3.88).
+    pub agent_colors: std::collections::BTreeMap<String, AgentColor>,
     /// The `agents` table as read (other keys in it kept), written back unchanged.
     pub agents: Option<Table>,
     /// Every key this build does not know, as read.
@@ -190,11 +381,56 @@ impl VaultConfig {
         jiff::SignedDuration::from_mins(i64::from(minutes))
     }
 
+    /// The name of agent `name`'s `[agents.<name>]` table (R-3.3.88, R-3.10.33): the table of
+    /// exactly that name, else the first whose name is `name` with its case folded as claims
+    /// fold it (`agent:Claude` is `agent:claude`); `name` itself when there is none. Review
+    /// question vault-core-session#2 (assumed 2026-11-30, not confirmed).
+    #[must_use]
+    pub fn agent_key<'a>(&'a self, name: &'a str) -> &'a str {
+        agent_table(|| self.agent_names(), name).unwrap_or(name)
+    }
+
     /// The claim mode of the local agent `name` (`claude` for `agent:claude`): its
-    /// `[agents.<name>] claim`, else [`ClaimMode::Assigned`] (R-3.3.79).
+    /// `[agents.<name>] claim` ([`Self::agent_key`]), else [`ClaimMode::Assigned`] (R-3.3.79).
     #[must_use]
     pub fn claim_mode(&self, name: &str) -> ClaimMode {
-        self.agent_modes.get(name).copied().unwrap_or_default()
+        self.agent_modes
+            .get(self.agent_key(name))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The display name of agent `name`: its `[agents.<name>] label` ([`Self::agent_key`]), if
+    /// valid (R-3.3.88).
+    #[must_use]
+    pub fn agent_label(&self, name: &str) -> Option<&str> {
+        self.agent_labels
+            .get(self.agent_key(name))
+            .map(String::as_str)
+    }
+
+    /// The colour of agent `name`: its `[agents.<name>] color` ([`Self::agent_key`]), else the
+    /// one generated from that table's name, or its own without one (R-3.3.88).
+    #[must_use]
+    pub fn agent_color(&self, name: &str) -> AgentColor {
+        let key = self.agent_key(name);
+        self.agent_colors
+            .get(key)
+            .copied()
+            .unwrap_or_else(|| AgentColor::generated(key))
+    }
+
+    /// Whether agent `name` has a `color` set ([`Self::agent_key`], R-3.3.88).
+    #[must_use]
+    pub fn agent_color_set(&self, name: &str) -> bool {
+        self.agent_colors.contains_key(self.agent_key(name))
+    }
+
+    /// The agents `config.toml` has a table for, by name.
+    pub fn agent_names(&self) -> impl Iterator<Item = &str> {
+        self.agents
+            .iter()
+            .flat_map(|t| t.keys().map(String::as_str))
     }
 
     /// A config with the given name and timezone and 01's defaults for the rest.
@@ -267,9 +503,11 @@ impl VaultConfig {
             config.overwrite_minutes = Some(overwrite_key(&v)?);
         }
         if let Some(v) = table.remove("agents") {
-            let (modes, raw) = agents_key(v)?;
-            config.agent_modes = modes;
-            config.agents = Some(raw);
+            let agents = agents_key(v)?;
+            config.agent_modes = agents.modes;
+            config.agent_labels = agents.labels;
+            config.agent_colors = agents.colors;
+            config.agents = Some(agents.raw);
         }
         config.extra = table;
         Ok(config)
@@ -340,6 +578,8 @@ impl Default for VaultConfig {
             claim_stale_minutes: None,
             overwrite_minutes: None,
             agent_modes: std::collections::BTreeMap::new(),
+            agent_labels: std::collections::BTreeMap::new(),
+            agent_colors: std::collections::BTreeMap::new(),
             agents: None,
             extra: Table::new(),
         }
@@ -424,11 +664,19 @@ fn overwrite_key(v: &Value) -> Result<u32, ConfigError> {
     }
 }
 
-/// `agents` (R-3.3.79): a table of agent names, each a table whose `claim` is `assigned` or
-/// `unassigned`; other keys in them are kept. Returns the modes and the table as read.
-fn agents_key(
-    v: Value,
-) -> Result<(std::collections::BTreeMap<String, ClaimMode>, Table), ConfigError> {
+/// What `[agents.<name>]` gives: the modes, labels and colours, and the table as read.
+struct AgentsKey {
+    modes: std::collections::BTreeMap<String, ClaimMode>,
+    labels: std::collections::BTreeMap<String, String>,
+    colors: std::collections::BTreeMap<String, AgentColor>,
+    raw: Table,
+}
+
+/// `agents` (R-3.3.79, R-3.3.88): a table of agent names, each a table whose `claim` is
+/// `assigned` or `unassigned`; a `label` that is not a valid display name and a `color` that
+/// names no colour are ignored (and kept), as cosmetic keys never stop a vault opening; other
+/// keys are kept.
+fn agents_key(v: Value) -> Result<AgentsKey, ConfigError> {
     let problem = |problem: String| ConfigError::Value {
         key: "agents",
         problem,
@@ -439,7 +687,12 @@ fn agents_key(
             v.type_str()
         )));
     };
-    let mut modes = std::collections::BTreeMap::new();
+    let mut out = AgentsKey {
+        modes: std::collections::BTreeMap::new(),
+        labels: std::collections::BTreeMap::new(),
+        colors: std::collections::BTreeMap::new(),
+        raw: Table::new(),
+    };
     for (name, entry) in &table {
         if crate::history::Actor::agent(name).is_err() {
             return Err(problem(format!("`{name}` is not an agent name")));
@@ -453,10 +706,10 @@ fn agents_key(
         match entry.get("claim") {
             None => {}
             Some(Value::String(m)) if m == "assigned" => {
-                modes.insert(name.clone(), ClaimMode::Assigned);
+                out.modes.insert(name.clone(), ClaimMode::Assigned);
             }
             Some(Value::String(m)) if m == "unassigned" => {
-                modes.insert(name.clone(), ClaimMode::Unassigned);
+                out.modes.insert(name.clone(), ClaimMode::Unassigned);
             }
             Some(other) => {
                 return Err(problem(format!(
@@ -464,8 +717,136 @@ fn agents_key(
                 )));
             }
         }
+        if let Some(Value::String(label)) = entry.get("label")
+            && valid_agent_label(label)
+        {
+            out.labels.insert(name.clone(), label.clone());
+        }
+        if let Some(color) = entry
+            .get("color")
+            .and_then(Value::as_str)
+            .and_then(AgentColor::parse)
+        {
+            out.colors.insert(name.clone(), color);
+        }
     }
-    Ok((modes, table))
+    out.raw = table;
+    Ok(out)
+}
+
+/// Which of `names` is agent `name`'s table, one rule for reading ([`VaultConfig::agent_key`])
+/// and writing ([`edit_agent`]): exactly `name`, else the first in sorted order whose name is
+/// `name` with its case folded (R-3.3.88; review question vault-core-session#2, assumed
+/// 2026-11-30, not confirmed). Sorted order, not file order, so both sides pick the same table.
+fn agent_table<'a, I: Iterator<Item = &'a str>>(
+    names: impl Fn() -> I,
+    name: &str,
+) -> Option<&'a str> {
+    names().find(|n| *n == name).or_else(|| {
+        names()
+            .filter(|n| crate::model::fold::eq_folded(n, name))
+            .min()
+    })
+}
+
+/// `text` (a `config.toml`) with agent `name`'s table changed as `change` says (R-3.3.88), as a
+/// minimal edit: only those keys of `[agents.<name>]` change, every other byte stays as written
+/// (comments, order, layout). A table the edit leaves empty is removed. The result reads back
+/// with [`VaultConfig::parse`].
+///
+/// # Errors
+/// [`ConfigError::Syntax`] for text that is not TOML; [`ConfigError::Value`] for `agents` when
+/// `name` is no agent name, the label is not a valid one, `agents` is not a table, or the result
+/// would not read back (another key of the file is invalid).
+pub fn edit_agent(text: &str, name: &str, change: &AgentChange) -> Result<String, ConfigError> {
+    use toml_edit::{DocumentMut, Item, TableLike};
+    let problem = |problem: String| ConfigError::Value {
+        key: "agents",
+        problem,
+    };
+    if crate::history::Actor::agent(name).is_err() {
+        return Err(problem(format!("`{name}` is not an agent name")));
+    }
+    if let KeyChange::Set(label) = &change.label
+        && !valid_agent_label(label)
+    {
+        return Err(problem(format!(
+            "`{name}`'s `label` must be one line of 1 to {MAX_AGENT_LABEL_CHARS} characters without spaces around it"
+        )));
+    }
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| ConfigError::Syntax(e.message().to_owned()))?;
+    let root = doc.as_table_mut();
+    if !root.contains_key("agents") {
+        let mut agents = toml_edit::Table::new();
+        agents.set_implicit(true);
+        root.insert("agents", Item::Table(agents));
+    }
+    let inline = matches!(root.get("agents"), Some(Item::Value(_)));
+    let not_table = || problem("must be a table (`[agents.claude]`)".to_owned());
+    let agents = root
+        .get_mut("agents")
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(not_table)?;
+    // The table the reading side reads (`[agents.Claude]` for `claude`), so a save in
+    // another case changes it instead of adding a second table for the same agent.
+    let key = {
+        let names: Vec<&str> = agents.iter().map(|(k, _)| k).collect();
+        agent_table(|| names.iter().copied(), name)
+            .unwrap_or(name)
+            .to_owned()
+    };
+    let name = key.as_str();
+    if agents.get(name).is_none() {
+        // A new agent's table: a `[agents.<name>]` section beside the others, or an inline
+        // table inside an inline `agents`.
+        let item = if inline {
+            Item::Value(toml_edit::Value::InlineTable(toml_edit::InlineTable::new()))
+        } else {
+            Item::Table(toml_edit::Table::new())
+        };
+        agents.insert(name, item);
+    }
+    let entry = agents
+        .get_mut(name)
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| problem(format!("`{name}` must be a table (`[agents.{name}]`)")))?;
+    let set = |entry: &mut dyn TableLike, key: &str, value: KeyChange<&str>| match value {
+        KeyChange::Keep => {}
+        KeyChange::Remove => {
+            entry.remove(key);
+        }
+        KeyChange::Set(v) => match entry.get_mut(key).and_then(Item::as_value_mut) {
+            // Replacing a value keeps the comments and spacing around it.
+            Some(old) => {
+                let decor = old.decor().clone();
+                *old = toml_edit::Value::from(v);
+                *old.decor_mut() = decor;
+            }
+            None => {
+                entry.insert(key, toml_edit::value(v));
+            }
+        },
+    };
+    set(entry, "label", change.label.as_ref().map(String::as_str));
+    set(entry, "color", change.color.map(AgentColor::as_str));
+    set(
+        entry,
+        "claim",
+        change
+            .claim
+            .map_or(KeyChange::Keep, |m| KeyChange::Set(m.as_str())),
+    );
+    if entry.is_empty() {
+        agents.remove(name);
+    }
+    if agents.is_empty() {
+        root.remove("agents");
+    }
+    let out = doc.to_string();
+    VaultConfig::parse(&out)?;
+    Ok(out)
 }
 
 /// A folder setting, `attachments` (R-3.1.59): a portable vault path
@@ -849,6 +1230,318 @@ mod tests {
             match VaultConfig::parse(&statuses_line(&[name.clone(), variant], 0)) {
                 Err(ConfigError::Value { key, .. }) => prop_assert_eq!(key, "statuses"),
                 other => prop_assert!(false, "{name:?}: {other:?}"),
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // R-3.3.88 agent identity
+
+    #[test]
+    fn r_3_3_88_label_and_color_are_read_and_bad_ones_ignored() {
+        // R-3.3.88: `label` and `color` beside `claim`; a label that isn't a display name and a
+        // colour that names none are ignored (the vault still opens) and kept in the file.
+        let text = "[agents.claude]\nclaim = \"unassigned\"\nlabel = \"Claude\"\ncolor = \"teal\"\n\n[agents.bot]\nlabel = \" padded \"\ncolor = \"chartreuse\"\n\n[agents.other]\nlabel = 3\ncolor = 4\n";
+        let config = VaultConfig::parse(text).unwrap();
+        assert_eq!(config.agent_label("claude"), Some("Claude"));
+        assert_eq!(config.agent_color("claude"), AgentColor::Teal);
+        assert_eq!(config.claim_mode("claude"), ClaimMode::Unassigned);
+        assert_eq!(config.agent_label("bot"), None);
+        assert_eq!(config.agent_color("bot"), AgentColor::generated("bot"));
+        assert_eq!(config.agent_label("other"), None);
+        assert_eq!(
+            config.agent_names().collect::<Vec<_>>(),
+            ["bot", "claude", "other"]
+        );
+        let written = config.to_toml();
+        assert!(written.contains("chartreuse"), "{written}");
+        assert_eq!(VaultConfig::parse(&written).unwrap(), config);
+        for (label, ok) in [
+            ("Claude", true),
+            ("Claude Code · laptop", true),
+            ("", false),
+            (" x", false),
+            ("x ", false),
+            ("a\nb", false),
+            ("a\tb", false),
+        ] {
+            assert_eq!(valid_agent_label(label), ok, "{label:?}");
+        }
+        assert!(valid_agent_label(&"é".repeat(MAX_AGENT_LABEL_CHARS)));
+        assert!(!valid_agent_label(&"é".repeat(MAX_AGENT_LABEL_CHARS + 1)));
+    }
+
+    #[test]
+    fn r_3_3_88_the_generated_colour_is_stable_and_spread() {
+        // R-3.3.88: the first four bytes of the name's SHA-256, modulo 12; pinned for a few names
+        // so a change of the rule (which would recolour every agent) shows here.
+        assert_eq!(
+            AgentColor::generated("claude"),
+            AgentColor::generated("claude")
+        );
+        let pinned: Vec<&str> = ["claude", "copilot", "codex", "gemini", "cursor"]
+            .iter()
+            .map(|n| AgentColor::generated(n).as_str())
+            .collect();
+        assert_eq!(pinned, ["orange", "red", "indigo", "cyan", "orange"]);
+        // Over many names every colour is used.
+        let used: std::collections::BTreeSet<AgentColor> = (0..200)
+            .map(|i| AgentColor::generated(&format!("agent-{i}")))
+            .collect();
+        assert_eq!(used.len(), 12);
+        for c in AgentColor::ALL {
+            assert_eq!(AgentColor::parse(c.as_str()), Some(c));
+            assert_eq!(
+                serde_json::to_string(&c).unwrap(),
+                format!("\"{}\"", c.as_str())
+            );
+        }
+        assert_eq!(AgentColor::parse("Teal"), None);
+    }
+
+    #[test]
+    fn r_3_10_33_an_agent_change_reads_from_json() {
+        // R-3.10.33: a key absent leaves it, `null` removes it; `claim` has a default only, so
+        // its `null` is refused, not read as "leave it".
+        let read = |json: &str| serde_json::from_str::<AgentChange>(json);
+        assert_eq!(read("{}").unwrap(), AgentChange::default());
+        assert_eq!(
+            read(r#"{"label":null,"color":"teal","claim":"unassigned"}"#).unwrap(),
+            AgentChange {
+                label: KeyChange::Remove,
+                color: KeyChange::Set(AgentColor::Teal),
+                claim: Some(ClaimMode::Unassigned),
+            }
+        );
+        let refused = read(r#"{"claim":null}"#).unwrap_err().to_string();
+        assert!(refused.contains("`claim` can't be null"), "{refused}");
+    }
+
+    const COMMENTED: &str = "# My vault\nname = \"Personal\"   # shown in the sidebar\ntimezone = \"UTC\"\n\n# Agents\n[agents.claude]\nclaim = \"unassigned\" # may take any task\nnote = \"kept\"\n\n[other]\nx = 1\n";
+
+    use KeyChange::{Keep, Remove, Set};
+
+    fn change(
+        label: KeyChange<&str>,
+        color: KeyChange<AgentColor>,
+        claim: Option<ClaimMode>,
+    ) -> AgentChange {
+        AgentChange {
+            label: label.map(str::to_owned),
+            color,
+            claim,
+        }
+    }
+
+    #[test]
+    fn r_3_3_88_edit_agent_changes_only_its_keys() {
+        // R-3.3.88: a minimal edit; comments, order and other keys stay as written.
+        let out = edit_agent(
+            COMMENTED,
+            "claude",
+            &change(Set("Claude"), Set(AgentColor::Blue), None),
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "# My vault\nname = \"Personal\"   # shown in the sidebar\ntimezone = \"UTC\"\n\n# Agents\n[agents.claude]\nclaim = \"unassigned\" # may take any task\nnote = \"kept\"\nlabel = \"Claude\"\ncolor = \"blue\"\n\n[other]\nx = 1\n"
+        );
+        // Changing a value keeps its comment.
+        let out = edit_agent(
+            COMMENTED,
+            "claude",
+            &change(Keep, Keep, Some(ClaimMode::Assigned)),
+        )
+        .unwrap();
+        assert!(
+            out.contains("claim = \"assigned\" # may take any task\n"),
+            "{out}"
+        );
+        // Removing a key; nothing else moves.
+        let out = edit_agent(COMMENTED, "claude", &change(Keep, Keep, None)).unwrap();
+        assert_eq!(out, COMMENTED);
+        // A new agent gets a table of its own; a table left empty goes, and so does `agents`.
+        let out = edit_agent(
+            "name = \"V\"\n",
+            "bot",
+            &change(Keep, Set(AgentColor::Pink), None),
+        )
+        .unwrap();
+        assert_eq!(out, "name = \"V\"\n\n[agents.bot]\ncolor = \"pink\"\n");
+        let back = edit_agent(&out, "bot", &change(Keep, Remove, None)).unwrap();
+        assert_eq!(back, "name = \"V\"\n");
+        // Names TOML must quote are quoted.
+        let out = edit_agent("", "claude.code", &change(Set("CC"), Keep, None)).unwrap();
+        let config = VaultConfig::parse(&out).unwrap();
+        assert_eq!(config.agent_label("claude.code"), Some("CC"));
+        // An inline `agents` stays inline.
+        let out = edit_agent(
+            "agents = { claude = { claim = \"unassigned\" } }\n",
+            "bot",
+            &change(Set("Bot"), Keep, None),
+        )
+        .unwrap();
+        let config = VaultConfig::parse(&out).unwrap();
+        assert_eq!(config.agent_label("bot"), Some("Bot"));
+        assert_eq!(config.claim_mode("claude"), ClaimMode::Unassigned);
+        assert!(!out.contains('['), "{out}");
+        // Dotted keys at the top level.
+        let out = edit_agent(
+            "agents.claude.claim = \"unassigned\"\n",
+            "claude",
+            &change(Set("C"), Keep, None),
+        )
+        .unwrap();
+        let config = VaultConfig::parse(&out).unwrap();
+        assert_eq!(config.agent_label("claude"), Some("C"));
+        assert_eq!(config.claim_mode("claude"), ClaimMode::Unassigned);
+    }
+
+    #[test]
+    fn r_3_3_88_edit_agent_refuses_what_it_cannot_write() {
+        // R-3.3.88: a bad name or label, a file that isn't TOML, `agents` that isn't a table,
+        // and a file whose other keys are invalid: nothing to write.
+        assert!(matches!(
+            edit_agent("", "two words", &AgentChange::default()),
+            Err(ConfigError::Value { key: "agents", .. })
+        ));
+        assert!(matches!(
+            edit_agent("", "c", &change(Set(" x"), Keep, None)),
+            Err(ConfigError::Value { key: "agents", .. })
+        ));
+        assert!(matches!(
+            edit_agent("name = ", "c", &AgentChange::default()),
+            Err(ConfigError::Syntax(_))
+        ));
+        assert!(matches!(
+            edit_agent("agents = 1\n", "c", &AgentChange::default()),
+            Err(ConfigError::Value { key: "agents", .. })
+        ));
+        assert!(matches!(
+            edit_agent("[agents]\nc = 1\n", "c", &change(Set("C"), Keep, None)),
+            Err(ConfigError::Value { key: "agents", .. })
+        ));
+        assert!(matches!(
+            edit_agent(
+                "week_start = \"someday\"\n",
+                "c",
+                &change(Set("C"), Keep, None)
+            ),
+            Err(ConfigError::Value {
+                key: "week_start",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn r_3_3_88_edit_agent_writes_the_table_read_in_another_case() {
+        // R-3.3.88 (review question vault-core-session#2, assumed 2026-11-30, not confirmed):
+        // a save under another spelling changes the table the agent is read from instead of
+        // adding a second one that would shadow its claim mode. Regression: `[agents.claude]`
+        // was added next to `[agents.Claude]`.
+        let text = "[agents.Claude]\nclaim = \"unassigned\"\n";
+        let out = edit_agent(text, "claude", &change(Keep, Set(AgentColor::Teal), None)).unwrap();
+        assert_eq!(
+            out,
+            "[agents.Claude]\nclaim = \"unassigned\"\ncolor = \"teal\"\n"
+        );
+        let config = VaultConfig::parse(&out).unwrap();
+        assert_eq!(config.agent_names().collect::<Vec<_>>(), ["Claude"]);
+        assert_eq!(config.claim_mode("claude"), ClaimMode::Unassigned);
+        assert_eq!(config.agent_color("claude"), AgentColor::Teal);
+        // The exact spelling first, then the first in sorted order: what `agent_key` reads.
+        let two = "[agents.claude]\nnote = \"b\"\n\n[agents.CLAUDE]\nnote = \"a\"\n";
+        let out = edit_agent(two, "Claude", &change(Set("C"), Keep, None)).unwrap();
+        let config = VaultConfig::parse(&out).unwrap();
+        assert_eq!(config.agent_key("Claude"), "CLAUDE");
+        assert_eq!(config.agent_label("Claude"), Some("C"));
+        assert_eq!(config.agent_label("claude"), None);
+        assert_eq!(config.agent_names().count(), 2);
+        // Removing the last key of a table in another case removes that table.
+        let back = edit_agent(
+            "[agents.Bot]\ncolor = \"pink\"\n",
+            "bot",
+            &change(Keep, Remove, None),
+        )
+        .unwrap();
+        assert_eq!(back, "");
+    }
+
+    proptest! {
+        /// R-3.3.88: an edit under any case spelling of an agent that has a table changes the
+        /// table `agent_key` reads, adds none, and reads back through every spelling.
+        #[test]
+        fn r_3_3_88_an_edit_in_another_case_adds_no_table(
+            agents in arb_agents(),
+            pick in any::<prop::sample::Index>(),
+            color in prop::sample::select(vec![AgentColor::Teal, AgentColor::Pink, AgentColor::Blue]),
+        ) {
+            let before = VaultConfig::parse(&agents).unwrap();
+            let names: Vec<String> = before.agent_names().map(str::to_owned).collect();
+            prop_assume!(!names.is_empty());
+            let name = &names[pick.index(names.len())];
+            let variant = name.to_uppercase();
+            let out = edit_agent(&agents, &variant, &change(Keep, Set(color), None)).unwrap();
+            let after = VaultConfig::parse(&out).unwrap();
+            prop_assert_eq!(after.agent_names().count(), names.len());
+            prop_assert_eq!(after.agent_key(&variant), before.agent_key(&variant));
+            prop_assert_eq!(after.agent_color(&variant), color);
+            prop_assert_eq!(after.claim_mode(&variant), before.claim_mode(&variant));
+        }
+    }
+
+    fn arb_change() -> impl Strategy<Value = AgentChange> {
+        fn key<T: std::fmt::Debug + Clone + 'static>(
+            value: impl Strategy<Value = T> + 'static,
+        ) -> impl Strategy<Value = KeyChange<T>> {
+            prop_oneof![
+                Just(KeyChange::Keep),
+                Just(KeyChange::Remove),
+                value.prop_map(KeyChange::Set),
+            ]
+        }
+        let label = key("[A-Za-zé·][A-Za-z é·0-9]{0,10}[A-Za-z0-9]");
+        let color = key(prop::sample::select(AgentColor::ALL.to_vec()));
+        let claim = prop::option::of(prop::sample::select(vec![
+            ClaimMode::Assigned,
+            ClaimMode::Unassigned,
+        ]));
+        (label, color, claim).prop_map(|(label, color, claim)| AgentChange {
+            label,
+            color,
+            claim,
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn r_3_3_88_edits_apply_exactly_and_keep_the_rest(
+            name in prop::sample::select(vec!["claude", "bot", "x.y", "copilot"]),
+            changes in prop::collection::vec(arb_change(), 1..5),
+        ) {
+            // R-3.3.88: after any edits the file reads back with exactly those values for that
+            // agent, every other agent and key as before, and the lines before `# Agents` kept.
+            let mut text = COMMENTED.to_owned();
+            let before = VaultConfig::parse(COMMENTED).unwrap();
+            let (mut label, mut color, mut claim) = (None::<String>, None::<AgentColor>, before.agent_modes.get(name).copied());
+            for c in &changes {
+                text = edit_agent(&text, name, c).unwrap();
+                match &c.label { Keep => {} Remove => label = None, Set(l) => label = Some(l.clone()) }
+                match c.color { Keep => {} Remove => color = None, Set(k) => color = Some(k) }
+                if let Some(m) = c.claim { claim = Some(m); }
+                // Idempotent: the same edit again changes nothing.
+                prop_assert_eq!(edit_agent(&text, name, c).unwrap(), text.clone());
+            }
+            let after = VaultConfig::parse(&text).unwrap();
+            prop_assert_eq!(after.agent_label(name), label.as_deref());
+            prop_assert_eq!(after.agent_colors.get(name).copied(), color);
+            prop_assert_eq!(after.agent_modes.get(name).copied(), claim);
+            prop_assert!(text.starts_with("# My vault\nname = \"Personal\"   # shown in the sidebar\ntimezone = \"UTC\"\n"));
+            prop_assert_eq!(&after.name, &before.name);
+            prop_assert_eq!(&after.extra, &before.extra);
+            for other in before.agent_names().filter(|n| *n != name) {
+                prop_assert_eq!(after.agents.as_ref().and_then(|t| t.get(other)), before.agents.as_ref().and_then(|t| t.get(other)));
             }
         }
     }

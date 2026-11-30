@@ -1263,6 +1263,24 @@ fn from_cache_uses_the_callers_config() {
     assert_eq!(loaded.query(&rq("vault:personal"), "sam", &UTC).len(), 0);
 }
 
+#[test]
+fn set_config_takes_in_a_new_name_without_reindexing() {
+    // R-3.3.88: a vault renamed in config.toml answers `vault:` by its new name at once.
+    let mut ix = vault();
+    assert!(
+        !ix.set_config(ix.config().clone()),
+        "the same settings change nothing"
+    );
+    let renamed = IndexConfig {
+        vault: "Renamed".into(),
+        ..ix.config().clone()
+    };
+    assert!(ix.set_config(renamed.clone()));
+    assert_eq!(ix.config(), &renamed);
+    assert_ne!(ix.query(&rq("vault:renamed is:open"), "sam", &UTC).len(), 0);
+    assert_eq!(ix.query(&rq("vault:personal"), "sam", &UTC).len(), 0);
+}
+
 /// An edit to a cache's JSON.
 type CacheEdit = Box<dyn Fn(&mut serde_json::Value)>;
 

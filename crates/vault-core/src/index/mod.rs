@@ -142,6 +142,17 @@ impl Index {
         &self.config
     }
 
+    /// Takes in new settings (R-3.3.88: a changed `config.toml`). Everything that depends on
+    /// them (status spelling and order, `vault:` terms, the views folder) is read from them at
+    /// query time, so nothing indexed has to be parsed again. Returns whether they changed.
+    pub fn set_config(&mut self, config: IndexConfig) -> bool {
+        if self.config == config {
+            return false;
+        }
+        self.config = config;
+        true
+    }
+
     /// Adds or replaces a file. A file whose content hash is unchanged is not parsed again;
     /// a path that is not markdown (`.md`) is ignored and reported as unchanged (R-3.2.19).
     pub fn upsert(&mut self, path: VaultPath, content: impl Into<String>) -> Upsert {

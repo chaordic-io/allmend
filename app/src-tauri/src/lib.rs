@@ -75,6 +75,8 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
             core::core_list_notes,
             core::core_list_views,
             core::core_list_assignees,
+            core::core_list_agents,
+            core::core_set_agent,
             core::core_read_note,
             core::core_parse_note,
             core::core_backlinks,

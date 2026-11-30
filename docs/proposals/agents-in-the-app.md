@@ -864,6 +864,13 @@ follow in the first update. The recommendation is to keep all of it: the visuals
   and any row whose program or file isn't found to be editable (decision
   2026-11-29-connect-edits-a-config-file-where-the-command-can-t-undo-and).
 
+- **Step 4** (2026-11-30): identity in `config.toml` (`label`, `color`, the colour generated from
+  the name; a minimal edit through `toml_edit` in vault-core, re-read on refresh; R-3.3.88; decision
+  2026-11-30-agent-names-and-colours-are-edited-in-config-toml-in-place-t), `list_agents` and
+  `set_agent` with their bridges (R-3.10.33, within the §3.5 budget, a test), the Agents page with
+  its sidebar badge (R-3.6.82), `HistoryFilter.actor` and the Changes feed by agent (R-3.6.83),
+  "Last edited by" on notes (R-3.6.84).
+
 ## Q-a. Answers
 
 Product owner, 2026-11-29: "Agree with everything." Every recommended answer in §Q; the full scope

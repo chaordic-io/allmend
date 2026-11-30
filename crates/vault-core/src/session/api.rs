@@ -1197,6 +1197,11 @@ pub struct HistoryFilter {
     /// or `apps` (other apps: `external` edits the watcher saw). `system` changes are listed
     /// only unfiltered (R-3.10.7).
     pub actor_kind: Option<String>,
+    /// Only changes by this actor (`agent:claude`): an agent in any letter case of its name,
+    /// as claims fold it (review question vault-core-session#2), anyone else exactly (R-3.10.7,
+    /// R-3.10.33); with `actor_kind`, both apply.
+    #[serde(default)]
+    pub actor: Option<Actor>,
     /// Only changes that touched this note.
     pub path: Option<VaultPath>,
     /// Only changes in review mode not yet marked as reviewed (R-3.6.23), applied before `limit`.
@@ -1205,4 +1210,70 @@ pub struct HistoryFilter {
     /// At most this many (newest first), after every other filter; the feed pages by asking for
     /// more (R-3.6.23).
     pub limit: Option<usize>,
+}
+
+/// One agent known in a vault, for the Agents page (R-3.3.88, R-3.10.33).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSummary {
+    /// The vault id.
+    pub vault: String,
+    /// Its name, as in `agent:<name>`.
+    pub name: String,
+    /// Its display name, `[agents.<name>] label`, when set.
+    pub label: Option<String>,
+    /// Its colour: `[agents.<name>] color`, else the one generated from its name.
+    pub color: crate::vault::AgentColor,
+    /// Whether `config.toml` sets the colour.
+    pub color_set: bool,
+    /// Its claim mode (R-3.3.79).
+    pub claim: crate::vault::ClaimMode,
+    /// Whether `config.toml` has an `[agents.<name>]` table for it.
+    pub configured: bool,
+    /// When it last used the vault on this device (R-3.3.83), if it has.
+    pub presence: Option<AgentPresence>,
+    /// When it last changed the vault, RFC 3339, if history has a change by it.
+    pub last_change: Option<String>,
+    /// Open tasks it holds, the hold not stale.
+    pub working: Vec<TaskRow>,
+    /// Open tasks it holds whose hold is stale.
+    pub stale: Vec<TaskRow>,
+    /// The decisions its open tasks wait on, each with those tasks.
+    pub waiting: Vec<WaitingDecision>,
+    /// Open tasks given to it that it doesn't hold and that wait on no decision.
+    pub assigned: Vec<TaskRow>,
+    /// How many there are of each, the lists holding at most 50.
+    pub counts: AgentCounts,
+}
+
+/// An agent's presence on this device (R-3.3.83).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentPresence {
+    /// When it was last seen, RFC 3339.
+    pub last_seen: String,
+    /// The MCP client's name, when it gave one.
+    pub client: Option<String>,
+    /// Whether its server offers only the read tools.
+    pub read_only: bool,
+}
+
+/// A decision a person is to answer (R-3.6.71) and the agent's tasks waiting on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingDecision {
+    /// The open blocker assigned to nobody, or to no agent.
+    pub decision: TaskRow,
+    /// The agent's open tasks it blocks, in path order.
+    pub waiting: Vec<TaskRow>,
+}
+
+/// How many tasks each section of an agent's card has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentCounts {
+    /// Held, not stale.
+    pub working: usize,
+    /// Held, stale.
+    pub stale: usize,
+    /// Distinct decisions waiting on a person.
+    pub waiting: usize,
+    /// Given, not held, waiting on no decision.
+    pub assigned: usize,
 }

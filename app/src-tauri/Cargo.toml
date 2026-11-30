@@ -40,7 +40,7 @@ dirs = "7.0.0"
 # Connect (R-3.6.76, src/connect/): the minimal edits of other apps' config files: TOML through
 # toml_edit (already in the build), YAML read back with the workspace's
 # yaml-rust2, the plan's diff (diffy) and the file hashes (sha2, hex), all in the lockfile already.
-toml_edit = "0.25.21"
+toml_edit.workspace = true
 yaml-rust2.workspace = true
 diffy.workspace = true
 sha2.workspace = true

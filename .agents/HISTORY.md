@@ -107,3 +107,7 @@ end-to-end and smoke numbers). Example:
 - 2026-11-29 20:58: step 1b, CLI note and file commands with --as (R-3.3.84–86, guide v13), verified
   (review 0 open; gate 1134 app; e2e web 139 + desktop 68; smoke; AppImage 20:57) and committed.
   Agent-task protocol deferred until after the release; its prior art reviewed.
+
+- 2026-11-30 00:06: agents in the app steps 2+3 (Connect engine, Settings → Agents; R-3.3.87,
+  R-3.6.75–81) verified after three review rounds (symlinks, non-UTF-8 profiles, damaged records,
+  unknown rows) and committed: gate 1193 app; e2e web 139 + desktop 69; smoke; AppImage 00:04.
