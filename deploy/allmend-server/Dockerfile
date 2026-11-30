@@ -10,17 +10,23 @@
 # one, resolve the new digest (`docker buildx imagetools inspect <image>:<tag>`, or the registry's
 # manifest endpoint) and update it here.
 
-# Rust as in rust-toolchain.toml, on Debian 12 (the runtime's glibc).
+# Rust as in rust-toolchain.toml, on Debian 12 (the runtime's glibc). There is no official
+# rust:1.100.1 image yet, so the 1.100.0 image installs 1.100.1 with rustup (minimal profile, no
+# cross targets; rustup checks the download against the channel manifest). Once a
+# rust:1.100.1-slim-bookworm image exists, use it and drop the install
+# (docs/decisions/2026-11-30-rust-1-100-1-everywhere-the-server-image-installs-it-until-a.md).
 FROM docker.io/library/rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS build
+ENV RUSTUP_TOOLCHAIN=1.100.1
+RUN rustup toolchain install 1.100.1 --profile minimal
 WORKDIR /src
 COPY . .
 # rust-toolchain.toml also asks for the client cross targets (WASM, Android, iOS, ...); the server
-# needs none of them, so use the image's identical toolchain instead of downloading them. The
-# cache mounts keep the crate registry and build output between builds (BuildKit and Buildah).
+# needs none of them, so build with the minimal toolchain installed above instead of downloading
+# them. The cache mounts keep the crate registry and build output between builds (BuildKit and Buildah).
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     rm -f rust-toolchain.toml \
- && rustc --version | grep -q '^rustc 1\.100\.0 ' \
+ && rustc --version | grep -q '^rustc 1\.100\.1 ' \
  && cargo build --locked --release -p allmend-server \
  && install -D -m 0755 target/release/allmend-server /out/allmend-server \
  && install -d -m 0755 /out/data /out/etc

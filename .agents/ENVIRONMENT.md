@@ -3,9 +3,9 @@
 ## Where the agent runs
 
 - **The container or VM:** a rig sandbox (Docker container, https://github.com/wfaler/rig) configured
-  by `.rig.yml`, on a Linux host (CachyOS). The repo is mounted at `/workspace`. rig keeps Claude's
+  by `.rig.yml`, on a Linux host (CachyOS until 2026-11-30, then Ubuntu 26.04; the container is Debian 12). The repo is mounted at `/workspace`. rig keeps Claude's
   state in `.rig/claude` (git-ignored).
-- **Docker:** really rootless Podman 6.2.1 on the host, behind the Docker API. This container is on
+- **Docker:** really rootless Podman on the host (6.2.1 on CachyOS, 5.7.0 since 2026-11-30), behind the Docker API. This container is on
   the `podman` network (10.88.0.3).
   - Bind mounts resolve against host paths, so a scratch file mounted with `-v` is not found. Copy
     files in with `docker cp` or testcontainers' `with_copy_to`.
@@ -29,6 +29,13 @@
 2. `mise install` (rust, node, uv), Docker or Podman (the tests start containers), Tauri 2's Linux
    packages (webkit2gtk 4.1 and its dev packages), `webkit2gtk-driver` and glibc locale sources for the
    desktop e2e, `xvfb-run` without a display; see the sections below for the details and quirks.
+   Then, in a NEW shell in the repo, `mise env` must show the repo's `RUSTUP_TOOLCHAIN`: a shell started
+   before `mise trust` keeps the global config's (e.g. `rust = "latest"`), which overrides
+   `rust-toolchain.toml`. The variable also stops rustup installing that file's components and
+   targets, and `mise install` doesn't add them, so add them by hand:
+   `rustup component add --toolchain <ver> clippy rustfmt llvm-tools-preview` and
+   `rustup target add --toolchain <ver> <the targets in rust-toolchain.toml>`. Without them clippy
+   fails with "can't find crate for `core`" for wasm32-unknown-unknown (2026-11-30).
 3. The discipline plugin: opening the repo in Claude Code offers to install it from
    `.claude/settings.json` (marketplace `chaordic`, GitHub `chaordic-io/discipline`). If not:
    `/plugin marketplace add chaordic-io/discipline`, `/plugin install discipline@chaordic`, then

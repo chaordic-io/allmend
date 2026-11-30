@@ -136,3 +136,9 @@ end-to-end and smoke numbers). Example:
   10/30 s, default 2 s; owner); presence `mount` and a card note; a clearer ownership error. Found and
   fixed: an editor save after an outside edit of a note history never saw was refused on every retry
   (R-3.6.20). Gate green; e2e web 141 + desktop 72; smoke; AppImage 11:30.
+
+- 2026-11-30 (evening): the session moved to a new computer (Ubuntu 26.04 host, Podman 5.7.0). Setup
+  trap: a shell started before `mise trust` kept the global `RUSTUP_TOOLCHAIN`, which also skipped
+  rust-toolchain.toml's targets (ENVIRONMENT.md). Rust 1.100.0 → 1.100.1 (owner); the server image
+  installs it in the 1.100.0 base until an official image exists (decision 2026-11-30-rust-1-100-1-…).
+  Gate green (Rust 1870, app 1347, wasm-js 65); smoke.

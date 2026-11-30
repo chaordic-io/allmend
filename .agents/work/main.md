@@ -10,9 +10,10 @@ owns: []
 
 ## Continuation point (start here)
 
-The session moved to another computer on 2026-11-30 after step 7 (commit a320ad8; the owner pushes from their own machine, the sandbox has no GitHub key). Set up
-the machine first (.agents/ENVIRONMENT.md "Setting up on another computer"), run `make check`, then
-continue with **agents step 6, the activity core** (docs/proposals/agents-in-the-app.md §6, step 6).
+Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
+"Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
+Continue with **agents step 6, the activity core** (docs/proposals/agents-in-the-app.md §3.5, §6
+step 6): spec first, then core events + cache + property tests + benchmarks, then Changes wording.
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
@@ -73,6 +74,5 @@ nothing
 
 ## State
 
-- Last commits: a320ad8 (agents step 7, BYO sandbox), c253608 (agents step 5), 4fcea09,
-  8b541ee, ca9c3a9, 1e1542a, 2f94798, d0b86fd. History: .agents/HISTORY.md.
+- Last commits: e0a228c (handover), a320ad8 (agents step 7). History: .agents/HISTORY.md.
 - Review: 173/173 unit-lens pairs current, 0 open findings.

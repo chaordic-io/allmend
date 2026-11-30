@@ -1,6 +1,6 @@
 # Tool versions for local work and CI (jdx/mise-action reads this file). One place for every tool.
 [tools]
-rust = "1.100.0"   # components and targets: rust-toolchain.toml
+rust = "1.100.1"   # components and targets: rust-toolchain.toml
 node = "26.13.1"
 uv = "0.13.9"      # runs the pinned `discipline check` in the gate (fetches its own Python)
 "aqua:EmbarkStudios/cargo-deny" = "0.22.1"   # licences, advisories (RustSec), bans, sources
