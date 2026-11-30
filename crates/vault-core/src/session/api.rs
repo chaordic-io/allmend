@@ -1189,6 +1189,29 @@ pub struct ChangeEntry {
     /// otherwise.
     #[serde(default)]
     pub overwrote: Option<Overwrite>,
+    /// What it did to the note's tasks (R-3.3.95, R-3.10.35), in order.
+    #[serde(default)]
+    pub events: Vec<ActivityEvent>,
+}
+
+/// One event of a change's activity (R-3.10.35).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityEvent {
+    /// What happened to the task.
+    pub kind: crate::history::EventKind,
+    /// The task's `@id`, if it has one.
+    pub task: Option<String>,
+    /// The task's title as of the change.
+    pub title: String,
+    /// The new status or due date (as written), or the assignee added (`assigned`) or taken off
+    /// (`unassigned`); `None` when cleared or for other kinds.
+    pub value: Option<String>,
+    /// For a blocker event, the `@blocked-by` value.
+    pub blocker: Option<String>,
+    /// The blocker's title in the vault now, if a task has that id.
+    pub blocker_title: Option<String>,
+    /// For `blocker_added`: the blocker is a decision a person is to answer now (R-3.6.71).
+    pub asks: bool,
 }
 
 /// What an outside write replaced (R-3.10.32): the Changes feed flags it with Restore.

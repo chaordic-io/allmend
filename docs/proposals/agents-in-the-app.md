@@ -880,6 +880,17 @@ follow in the first update. The recommendation is to keep all of it: the visuals
   its sidebar badge (R-3.6.82), `HistoryFilter.actor` and the Changes feed by agent (R-3.6.83),
   "Last edited by" on notes (R-3.6.84).
 
+- **Step 6** (2026-11-30): the activity of a change in `crates/vault-core/src/history/activity/`
+  (R-3.3.95: events from the record's two versions, tasks matched by the merge's own matcher run
+  two-way, `merge::match_tasks`), cached per UTC day in `.allmend/local/activity/` (R-3.3.96;
+  decision 2026-11-30-activity-is-computed-per-change-from-its-two-versions-cached), within the
+  budget (a test); `ChangeEntry.events` with the blocker's title and `asks` looked up when listed
+  (R-3.10.35; "Waiting on you"'s rule, one helper); the Changes feed's task-aware lines in 12
+  locales, at most 5 per change (R-3.6.89). Beyond §3.5's list: `removed`, `edited`, `due` (06's
+  example) and `released`, so no task change is silent. Assumed: "asks" from the vault now rather
+  than "in the same group"; the 5-line limit; the cold budget 400 ms instead of 200 ms (parsing
+  alone takes about 210 ms; measured 307 ms).
+
 ## Q-a. Answers
 
 Product owner, 2026-11-29: "Agree with everything." Every recommended answer in §Q; the full scope

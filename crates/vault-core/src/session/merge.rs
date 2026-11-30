@@ -217,6 +217,7 @@ mod tests {
             undoable: true,
             reviewed: true,
             overwrote: None,
+            events: Vec::new(),
         }
     }
 

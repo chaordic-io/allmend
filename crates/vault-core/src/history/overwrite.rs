@@ -352,6 +352,15 @@ impl OverwriteScan<'_> {
         Ok(self.texts.get(&hash).is_some_and(Option::is_some))
     }
 
+    /// The text of version `hash`, read once per scan; `None` when it can't be read (the
+    /// Changes feed's activity reads through this, R-3.10.35).
+    pub fn text(&mut self, hash: ContentHash) -> Option<String> {
+        match self.load(hash) {
+            Ok(true) => self.texts.get(&hash).cloned().flatten(),
+            Ok(false) | Err(_) => None,
+        }
+    }
+
     /// What change `id` overwrote (R-3.3.81): the earlier changes to the same note at most
     /// the window before it whose added text it removed, confirmed by the merge.
     ///

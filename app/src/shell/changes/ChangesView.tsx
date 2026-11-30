@@ -6,10 +6,10 @@ import { useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";
 import { EmptyState } from "../EmptyState";
 import { CoreErrorMessage, useReportError } from "../CoreErrorMessage";
-import { formatInstant } from "../format";
+import { formatDateValue, formatInstant } from "../format";
 import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
-import { ActorName, ChangeText, changeText, parseActor } from "./describe";
+import { ActorName, ChangeText, changeText, EventLines, parseActor, type EventWords } from "./describe";
 import { groupChanges, type ChangeGroup } from "./group";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { AgentMark } from "../agents/AgentMark";
@@ -29,7 +29,27 @@ const FILTER_LABELS = {
 /** The feed lists this many changes at first, and this many more each time older ones are asked for (R-3.6.23). */
 export const CHANGES_PAGE = 200;
 
-function Entry({ entry }: { readonly entry: ChangeEntry }) {
+/** The name an agent is shown by in the feed: its card's display name, else its name as written (R-3.6.83). */
+function shownAgent(colors: ReturnType<typeof colorsByName>, name: string): string {
+  const identity = colors.get(agentKey(name));
+  return shownAgentName({ name: identity?.name ?? name, label: identity?.label ?? null });
+}
+
+/** How the feed's event lines name assignees and dates (R-3.6.89): an agent by its display name, a person by the handle written, a date in the chosen format. */
+function useEventWords(colors: ReturnType<typeof colorsByName>): EventWords {
+  const t = useT();
+  const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
+  return {
+    who: (handle) => {
+      const { kind, name } = parseActor(handle);
+      return kind.toLowerCase() === "agent" && name !== "" ? t("actor.agent", { name: shownAgent(colors, name) }) : handle;
+    },
+    date: (value) => formatDateValue(intl, value, dateFormat),
+  };
+}
+
+function Entry({ entry, words }: { readonly entry: ChangeEntry; readonly words: EventWords }) {
   const t = useT();
   const intl = useIntl();
   const core = useCore();
@@ -45,6 +65,7 @@ function Entry({ entry }: { readonly entry: ChangeEntry }) {
       <p className="change__items">
         <ChangeText entry={entry} />
       </p>
+      <EventLines events={entry.events} words={words} />
       {entry.overwrote !== null && <OverwriteFlag entry={entry} overwrote={entry.overwrote} />}
       <div className="change__actions">
         {!entry.reviewed && (
@@ -124,9 +145,10 @@ function Group({ group, colors }: { readonly group: ChangeGroup; readonly colors
   const intl = useIntl();
   const { preference: dateFormat } = useDateFormat();
   const headingId = useId();
+  const words = useEventWords(colors);
   const { kind, name } = parseActor(group.actor);
   const identity = colors.get(agentKey(name));
-  const agent = kind === "agent" ? shownAgentName({ name: identity?.name ?? name, label: identity?.label ?? null }) : null;
+  const agent = kind === "agent" ? shownAgent(colors, name) : null;
   return (
     <section className="change-group" aria-labelledby={headingId}>
       <h2 id={headingId} className="change-group__title">
@@ -145,7 +167,7 @@ function Group({ group, colors }: { readonly group: ChangeGroup; readonly colors
       </h2>
       <ul className="change-group__entries">
         {group.entries.map((entry) => (
-          <Entry key={entry.id} entry={entry} />
+          <Entry key={entry.id} entry={entry} words={words} />
         ))}
       </ul>
     </section>

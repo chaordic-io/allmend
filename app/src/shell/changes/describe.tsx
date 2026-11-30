@@ -1,4 +1,4 @@
-import type { Actor, ChangeEntry } from "../../core/types";
+import type { ActivityEvent, Actor, ChangeEntry } from "../../core/types";
 import { useT } from "../../i18n/useT";
 
 /** An actor string split into its kind and name (`agent:Claude` → agent, Claude; R-3.4.27). */
@@ -50,4 +50,77 @@ export function changeText(t: ReturnType<typeof useT>, entry: ChangeEntry): stri
 export function ChangeText({ entry }: { readonly entry: ChangeEntry }) {
   const t = useT();
   return <>{changeText(t, entry)}</>;
+}
+
+/** How a feed line names an assignee and a date: the caller knows the agents and the date format. */
+export interface EventWords {
+  /** An `@assign` handle as the feed shows it (an agent by its display name, R-3.3.88). */
+  readonly who: (handle: string) => string;
+  /** A `@due` value as written, in the locale's format (R-3.6.7). */
+  readonly date: (value: string) => string;
+}
+
+/**
+ * One event of a change's activity as a sentence in the UI's language (R-3.6.89). The task is
+ * named by its title, else its id; a blocker by its title in the vault now, else its id; a new
+ * blocker that is a person's decision reads "asked for a decision".
+ */
+export function eventText(t: ReturnType<typeof useT>, words: EventWords, event: ActivityEvent): string {
+  const title = event.title !== "" ? event.title : (event.task ?? "…");
+  const blocker = event.blocker_title ?? event.blocker ?? "…";
+  const value = event.value;
+  switch (event.kind) {
+    case "created":
+      return t("change.event.created", { title });
+    case "removed":
+      return t("change.event.removed", { title });
+    case "completed":
+      return t("change.event.completed", { title });
+    case "reopened":
+      return t("change.event.reopened", { title });
+    case "cancelled":
+      return t("change.event.cancelled", { title });
+    case "status":
+      return value === null ? t("change.event.statusCleared", { title }) : t("change.event.status", { title, status: value });
+    case "assigned":
+      return t("change.event.assigned", { title, who: words.who(value ?? "") });
+    case "unassigned":
+      return t("change.event.unassigned", { title, who: words.who(value ?? "") });
+    case "blocker_added":
+      return event.asks ? t("change.event.asked", { blocker }) : t("change.event.blockerAdded", { title, blocker });
+    case "blocker_removed":
+      return t("change.event.blockerRemoved", { title, blocker });
+    case "due":
+      return value === null ? t("change.event.dueRemoved", { title }) : t("change.event.due", { title, date: words.date(value) });
+    case "outcome":
+      return t("change.event.outcome", { title });
+    case "edited":
+      return t("change.event.edited", { title });
+    case "claimed":
+      return t("change.event.claimed", { title });
+    case "released":
+      return t("change.event.released", { title });
+  }
+}
+
+/** The most event lines a change shows; the rest are counted (R-3.6.89; assumed 2026-11-30, not confirmed). */
+export const EVENT_LINES = 5;
+
+/** A change's events as lines under its sentence, at most {@link EVENT_LINES}, then "and N more changes" (R-3.6.89). */
+export function EventLines({ events, words }: { readonly events: readonly ActivityEvent[]; readonly words: EventWords }) {
+  const t = useT();
+  if (events.length === 0) return null;
+  const shown = events.slice(0, EVENT_LINES);
+  const rest = events.length - shown.length;
+  return (
+    <ul className="change__events">
+      {shown.map((event, i) => (
+        // Events have no id; their order within a change never changes.
+        <li key={i} className={event.asks ? "change__event change__event--asks" : "change__event"}>
+          {eventText(t, words, event)}
+        </li>
+      ))}
+      {rest > 0 && <li className="change__event change__event--more">{t("change.event.more", { count: rest })}</li>}
+    </ul>
+  );
 }

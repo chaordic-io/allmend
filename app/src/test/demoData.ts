@@ -1,6 +1,6 @@
 // A demo vault for component tests and the screenshot page (test-only). Everything here is the
 // structured data the core would return; the note text and its spans come from NoteBuilder.
-import type { ChangeEntry, Conflict, ContextEntry, NotePath, ProjectStatus, ProjectSummary, Span, TaskId, TaskRow, VaultId } from "../core/types";
+import type { ActivityEvent, ChangeEntry, Conflict, ContextEntry, NotePath, ProjectStatus, ProjectSummary, Span, TaskId, TaskRow, VaultId } from "../core/types";
 import { addDays, localDate } from "../shell/tasks/dates";
 import { agentOf, createFakeCore, detailOf, emptyPreview, keyOf, okResult, refOf, task, VAULT, withName, type FakeCore } from "./fakeCore";
 import { folder } from "./fakeFolders";
@@ -122,7 +122,25 @@ export function demoSubtasks(): TaskRow[] {
 export function demoHistory(): ChangeEntry[] {
   const now = Date.now();
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
-  const entry = (id: string, actor: string, minutes: number, op: ChangeEntry["op"], path: NotePath, undoable = true): ChangeEntry => ({
+  const event = (kind: ActivityEvent["kind"], title: string, extra: Partial<ActivityEvent> = {}): ActivityEvent => ({
+    kind,
+    task: null,
+    title,
+    value: null,
+    blocker: null,
+    blocker_title: null,
+    asks: false,
+    ...extra,
+  });
+  const entry = (
+    id: string,
+    actor: string,
+    minutes: number,
+    op: ChangeEntry["op"],
+    path: NotePath,
+    undoable = true,
+    events: readonly ActivityEvent[] = [],
+  ): ChangeEntry => ({
     id,
     vault: VAULT.id,
     actor,
@@ -132,9 +150,16 @@ export function demoHistory(): ChangeEntry[] {
     undoable,
     reviewed: true,
     overwrote: null,
+    events,
   });
   return [
-    entry("c-3", "agent:Claude", 4, "modify", PROJECT_PATH),
+    // What a change did to tasks, worded per locale (R-3.6.89).
+    entry("c-3", "agent:Claude", 4, "modify", PROJECT_PATH, true, [
+      event("completed", "Pick hosting"),
+      event("outcome", "Pick hosting"),
+      event("blocker_added", "Publish the page", { blocker: "t-dns1", blocker_title: "Which domain do we launch on?", asks: true }),
+      event("due", "Draft copy", { value: "2026-12-04" }),
+    ]),
     entry("c-2", "agent:Claude", 9, "modify", "Landing page.md" as NotePath),
     entry("c-1", "app", 95, "modify", "Inbox.md" as NotePath, false),
     entry("c-0", "external", 240, "create", "daily/2026-11-25.md" as NotePath),
@@ -207,8 +232,8 @@ export function withHandoff(core: FakeCore): void {
   core.data.search = [...core.data.search, { kind: "notes", vault: VAULT.id, path: "CMS comparison.md" as NotePath, label: "CMS comparison", insert: "CMS comparison" }];
   const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const base = { vault: VAULT.id, op: "modify" as const, paths: ["Inbox.md" as NotePath], reviewed: true };
-  const edited: ChangeEntry = { ...base, id: "c-5", actor: "app", at: at(6), undoable: false, overwrote: null };
-  const overwriting: ChangeEntry = { ...base, id: "c-6", actor: "agent:Claude", at: at(2), undoable: true, overwrote: { changes: [{ id: edited.id, actor: edited.actor, at: edited.at }], restored: false } };
+  const edited: ChangeEntry = { ...base, id: "c-5", actor: "app", at: at(6), undoable: false, overwrote: null, events: [] };
+  const overwriting: ChangeEntry = { ...base, id: "c-6", actor: "agent:Claude", at: at(2), undoable: true, events: [], overwrote: { changes: [{ id: edited.id, actor: edited.actor, at: edited.at }], restored: false } };
   core.data.history = [overwriting, edited, ...core.data.history];
 }
 
@@ -244,7 +269,7 @@ export function withAgents(core: FakeCore): void {
     agentOf("codex", { color: "indigo", presence: { last_seen: since(6 * 60), client: "codex-mcp-client", read_only: false, mount: "9p" }, last_change: since(5 * 60), stale: [stale], assigned: [given] }),
   ];
   const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-  const base = { vault: VAULT.id, reviewed: true, undoable: true, overwrote: null };
+  const base = { vault: VAULT.id, reviewed: true, undoable: true, overwrote: null, events: [] };
   core.data.history = [
     { ...base, id: "c-a3", actor: "agent:claude", at: at(4), op: "modify", paths: [PROJECT_PATH] },
     { ...base, id: "c-a2", actor: "agent:claude", at: at(7), op: "create", paths: ["Launch announcement.md" as NotePath] },

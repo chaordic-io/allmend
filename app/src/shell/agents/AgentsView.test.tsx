@@ -296,4 +296,14 @@ describe("R-3.6.82, R-3.3.83: a sandboxed agent's note", () => {
     expect(lastCheck(["v54"], "bot")).toBeNull();
     window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
   });
+
+  it("finds a check under any spelling the cards group as one agent (agentKey)", () => {
+    window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
+    // Saved under a decomposed spelling, looked up under the composed one, and Greek final sigma.
+    rememberCheck("v1", "Cafe\u0301", PASS, new Date("2026-11-30T10:00:00Z"));
+    expect(lastCheck(["v1"], "CAF\u00C9")?.allPass).toBe(true);
+    rememberCheck("v1", "\u0391\u03A3", PASS, new Date("2026-11-30T11:00:00Z"));
+    expect(lastCheck(["v1"], "\u03B1\u03C3")?.allPass).toBe(true);
+    window.localStorage.removeItem(SANDBOX_CHECKS_KEY);
+  });
 });

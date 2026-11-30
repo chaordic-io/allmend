@@ -142,3 +142,13 @@ end-to-end and smoke numbers). Example:
   rust-toolchain.toml's targets (ENVIRONMENT.md). Rust 1.100.0 → 1.100.1 (owner); the server image
   installs it in the 1.100.0 base until an official image exists (decision 2026-11-30-rust-1-100-1-…).
   Gate green (Rust 1870, app 1347, wasm-js 65); smoke.
+  Moved from the work file (already reported 2026-11-30): Decided on the owner's behalf earlier (told 2026-11-30): Wayland `--gui`; CLI token out of the
+  vault (publishing pass); deb/rpm put `allmend` in /usr/bin; `--as` records presence.
+
+- 2026-11-30 13:45: agents step 6, the activity of a change (R-3.3.95, R-3.3.96, R-3.10.35, R-3.6.89;
+  decision 2026-11-30-activity-is-computed-per-change-from-its-two-versions-cached): task events from
+  each record's two versions, matched by the merge's own matcher; cached per UTC day; the Changes
+  feed's task lines in 12 locales. Review loop: 9 found, 7 fixed (an unreadable version was cached as
+  "no events" for good), 2 rejected. Assumed: cold budget 400 ms (parsing alone ~210 ms), "asks" from
+  the vault now, 5 lines per change. The disk filled twice (98 GB); the owner extended it to 914 GB.
+  Gate green (Rust 1894, app 1373); e2e web 141 + desktop 72; smoke; bundles; AppImage.

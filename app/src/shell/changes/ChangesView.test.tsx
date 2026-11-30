@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { IntlProvider } from "react-intl";
+import { createIntl, IntlProvider } from "react-intl";
 import { describe, expect, it, vi } from "vitest";
 import { CoreProvider } from "../../core/CoreProvider";
 import { CoreError } from "../../core/errors";
@@ -18,6 +18,7 @@ import { AppStateProvider, type AppState } from "../AppState";
 import { ToastProvider } from "../Toast";
 import { CHANGES_PAGE, ChangesView } from "./ChangesView";
 import { SharedAgents } from "../agents/SharedAgents";
+import { formatDateValue } from "../format";
 
 describe("R-3.6.23: Show older changes", () => {
   it("starts again at the first page in another scope", async () => {
@@ -230,5 +231,59 @@ describe("R-3.6.83: the feed filtered to one agent", () => {
     render(wrap(core, "agent:ghost"));
     expect(await screen.findByRole("combobox", { name: en["changes.filterActor"] })).toHaveValue("agent:ghost");
     expect(history.mock.calls[0]?.[1]).toMatchObject({ actor: "agent:ghost" });
+  });
+});
+
+describe("R-3.6.89: each change lists what it did to tasks", () => {
+  const view = (core: ReturnType<typeof createDemoCore>, locale: string, messages: Record<string, string>) =>
+    render(
+      <IntlProvider locale={locale} messages={messages}>
+        <CoreProvider core={core}>
+          <PlatformProvider platform={createFakePlatform()}>
+            <ToastProvider>
+              <AppStateProvider value={appStateOf(VAULT, { kind: "all" })}>
+                <SharedAgents>
+                  <ChangesView />
+                </SharedAgents>
+              </AppStateProvider>
+            </ToastProvider>
+          </PlatformProvider>
+        </CoreProvider>
+      </IntlProvider>,
+    );
+
+  it("under the change's sentence, a person's decision as a question, the date in the locale's format", async () => {
+    const core = createDemoCore();
+    view(core, "en-US", en);
+    const asked = await screen.findByText("Asked for a decision: “Which domain do we launch on?”");
+    const change = present(asked.closest<HTMLElement>("li.change"));
+    const lines = within(change).getAllByRole("listitem").map((li) => li.textContent);
+    expect(lines.slice(0, 3)).toEqual(["Completed “Pick hosting”", "Wrote the outcome of “Pick hosting”", "Asked for a decision: “Which domain do we launch on?”"]);
+    // As the feed's date lines and the task's own due date show it (R-3.6.7).
+    const date = formatDateValue(createIntl({ locale: "en-US", messages: en }), "2026-12-04");
+    expect(lines[3]).toBe(`Set the due date of “Draft copy” to ${date}`);
+  });
+
+  it("is worded for the market", async () => {
+    const core = createDemoCore();
+    view(core, "de-DE", de);
+    expect(await screen.findByText("Um eine Entscheidung gebeten: „Which domain do we launch on?“")).toBeInTheDocument();
+    expect(screen.getByText("„Pick hosting“ erledigt")).toBeInTheDocument();
+  });
+
+  it("names an agent assignee by its display name", async () => {
+    const core = createDemoCore();
+    withAgents(core);
+    const first = present(core.data.history[0]);
+    core.data.history = [
+      {
+        ...first,
+        id: "c-assign",
+        events: [{ kind: "assigned", task: null, title: "Draft copy", value: "agent:CLAUDE", blocker: null, blocker_title: null, asks: false }],
+      },
+      ...core.data.history,
+    ];
+    view(core, "en-US", en);
+    expect(await screen.findByText("Assigned “Draft copy” to Claude (agent)")).toBeInTheDocument();
   });
 });

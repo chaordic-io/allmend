@@ -37,7 +37,7 @@ use jiff::{Timestamp, ZonedDateTime};
 
 use crate::format::ParsedNote;
 use crate::history::overwrite::OverwriteScan;
-use crate::history::{Actor, ActorKind, ChangeFilter, ChangeRecord};
+use crate::history::{Actor, ActorKind, ChangeFilter, ChangeRecord, EventKind, TaskEvent};
 use crate::ids::TaskId;
 use crate::index::{BacklinkTarget, Index, IndexConfig, LinkRef, LinkTarget, TaskRef as IndexTask};
 use crate::model::{DateValue, Span};
@@ -49,9 +49,9 @@ use crate::vault::{ContentHash, Fs, Stamp, Vault, VaultConfig, VaultEnv, VaultEr
 pub use access::{Applied, NoteWrite, OpFn, RETRIES, SessionError, WriteMode};
 pub use agents::AGENT_SECTION_LIMIT;
 use api::{
-    Backlink, BacklinkTask, ChangeEntry, HistoryFilter, NoteDocument, NoteSummary, ProjectBrief,
-    ProjectSummary, SearchHit, SearchKind, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
-    TaskRow, TitleMark, TitleMarkKind, VaultLocation, VaultSummary,
+    ActivityEvent, Backlink, BacklinkTask, ChangeEntry, HistoryFilter, NoteDocument, NoteSummary,
+    ProjectBrief, ProjectSummary, SearchHit, SearchKind, TaskAddress, TaskDetail, TaskQuery,
+    TaskQueryResult, TaskRow, TitleMark, TitleMarkKind, VaultLocation, VaultSummary,
 };
 pub use attach::{MAX_ATTACHMENT_BYTES, attachment_folder, attachment_name, embed_link};
 pub use capture_save::PreparedCapture;
@@ -934,14 +934,42 @@ impl Session {
         })?;
         // One scan for the whole page: the log indexed once, each version read once.
         let mut scan = history.overwrite_scan(self.vault.config().overwrite_window());
-        Ok(records
+        let (records, mut entries): (Vec<ChangeRecord>, Vec<ChangeEntry>) = records
             .into_iter()
             .rev()
             .filter(|r| kind.is_none_or(|k| k(&r.actor)))
-            .map(|r| self.entry(&r, &mut scan))
-            .filter(|e| !filter.unreviewed || !e.reviewed)
+            .map(|r| {
+                let e = self.entry(&r, &mut scan);
+                (r, e)
+            })
+            .filter(|(_, e)| !filter.unreviewed || !e.reviewed)
             .take(filter.limit.unwrap_or(usize::MAX))
-            .collect())
+            .unzip();
+        // The page's activity in one call (R-3.3.95, R-3.3.96), the blockers looked up now.
+        let activity = history.activity_reading(&records, &mut |hash| scan.text(*hash));
+        for (entry, events) in entries.iter_mut().zip(activity) {
+            entry.events = events.into_iter().map(|e| self.activity_event(e)).collect();
+        }
+        Ok(entries)
+    }
+
+    /// An event of a change's activity in the session's shape (R-3.10.35): a blocker's title
+    /// and whether it asks a person, as the vault is now.
+    fn activity_event(&self, e: TaskEvent) -> ActivityEvent {
+        let blocker = e
+            .blocker
+            .as_deref()
+            .and_then(|b| self.index.resolve_blocker(b));
+        ActivityEvent {
+            asks: e.kind == EventKind::BlockerAdded
+                && blocker.as_ref().is_some_and(agents::asks_a_person),
+            blocker_title: blocker.map(|b| b.title().to_owned()),
+            kind: e.kind,
+            task: e.task,
+            title: e.title,
+            value: e.value,
+            blocker: e.blocker,
+        }
     }
 
     fn entry(&self, r: &ChangeRecord, scan: &mut OverwriteScan<'_>) -> ChangeEntry {
@@ -961,6 +989,7 @@ impl Session {
             undoable: latest == Some(r.after),
             reviewed: true,
             overwrote: self.overwrite_of(r, scan),
+            events: Vec::new(),
         }
     }
 }

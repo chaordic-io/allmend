@@ -51,3 +51,9 @@ project belongs in the plugin's way of working instead. -->
 - Gates slow or tests time out under load: look for orphaned test binaries first
   (`ps -eo pid,ppid,etime,time,cmd --sort=-time`, PPID 1 under target/). A `core_bridge` test binary
   from a crashed session had spun for two days (12 CPU-hours) on 2026-11-29 and slowed every gate.
+- `npx tsc --noEmit` in `app/` checks nothing: the root tsconfig has `"files": []` and only project
+  references. Use `npx tsc -b` (what the gate runs); 2026-11-30, a missing field in test fixtures
+  passed `--noEmit` and failed at runtime.
+- The AppImage check created no files on a second run with the same folder (2026-11-30): the first
+  run had remembered the folder in `~/.config/app.allmend/mounts.json`, and R-3.6.33 never
+  re-initialises a remembered folder. Run checks with a fresh `XDG_CONFIG_HOME` and folder.

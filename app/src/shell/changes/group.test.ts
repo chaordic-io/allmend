@@ -15,6 +15,7 @@ const entry = (i: number, actor: Actor, minutesAgo: number, paths: string[], rev
   undoable: true,
   reviewed,
   overwrote: null,
+  events: [],
 });
 
 const feed = fc

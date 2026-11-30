@@ -1045,6 +1045,43 @@ export interface ChangeEntry {
   readonly reviewed: boolean;
   /** When this outside write removed text another author's change of the last few minutes added (R-3.3.81, R-3.10.32): the feed flags it with Restore. */
   readonly overwrote: Overwrite | null;
+  /** What it did to the note's tasks, in order (R-3.3.95, R-3.10.35). */
+  readonly events: readonly ActivityEvent[];
+}
+
+/** history::EventKind: what a change did to one task (R-3.3.95). */
+export type EventKind =
+  | "created"
+  | "removed"
+  | "completed"
+  | "reopened"
+  | "cancelled"
+  | "status"
+  | "assigned"
+  | "unassigned"
+  | "blocker_added"
+  | "blocker_removed"
+  | "due"
+  | "outcome"
+  | "edited"
+  | "claimed"
+  | "released";
+
+/** session::api `ActivityEvent` (R-3.10.35). */
+export interface ActivityEvent {
+  readonly kind: EventKind;
+  /** The task's `@id`, if it has one. */
+  readonly task: string | null;
+  /** The task's title as of the change. */
+  readonly title: string;
+  /** The new status or due date (as written), or the assignee added (`assigned`) or taken off (`unassigned`); null when cleared or for other kinds. */
+  readonly value: string | null;
+  /** For a blocker event, the `@blocked-by` value. */
+  readonly blocker: string | null;
+  /** The blocker's title in the vault now, if a task has that id. */
+  readonly blocker_title: string | null;
+  /** For `blocker_added`: the blocker is a decision a person is to answer now (R-3.6.71). */
+  readonly asks: boolean;
 }
 
 /** session::api `Overwrite`: what an outside write replaced (R-3.10.32). */

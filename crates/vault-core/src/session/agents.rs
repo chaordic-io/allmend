@@ -27,6 +27,13 @@ fn agent_of(handle: &str) -> Option<&str> {
     (prefix.eq_ignore_ascii_case("agent:") && !name.is_empty()).then_some(name)
 }
 
+/// Whether blocker `d` is a decision a person is to answer (R-3.6.71): open, and assigned to
+/// nobody or to nobody who is an agent. The Agents page's "Waiting on you" and the activity's
+/// `asks` (R-3.10.35) both read it here.
+pub(super) fn asks_a_person(d: &IndexTask<'_>) -> bool {
+    d.status() == TaskStatus::Open && !d.assignees().any(|a| agent_of(a).is_some())
+}
+
 /// What one agent's card is built from while the tasks are read.
 #[derive(Default)]
 struct Card {
@@ -210,7 +217,7 @@ impl Session {
             let Some(d) = self.index.resolve_blocker(&b.id) else {
                 continue;
             };
-            if d.status() != TaskStatus::Open || d.assignees().any(|a| agent_of(a).is_some()) {
+            if !asks_a_person(&d) {
                 continue;
             }
             if !out

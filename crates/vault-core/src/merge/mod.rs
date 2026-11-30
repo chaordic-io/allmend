@@ -25,7 +25,7 @@ mod task;
 mod tests;
 
 pub use binary::{BinaryMerge, conflict_copy_path, merge_binary};
-pub use doc::SIMILARITY_THRESHOLD;
+pub use doc::{NoteVersion, SIMILARITY_THRESHOLD, match_versions};
 
 use serde::{Deserialize, Serialize};
 

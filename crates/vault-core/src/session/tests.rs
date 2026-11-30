@@ -2079,14 +2079,19 @@ fn app_type_fields(name: &str) -> Vec<String> {
     fields
 }
 
-/// The `kind`s of a tagged union type in app/src/core/types.ts, sorted.
-fn app_union_kinds(name: &str) -> Vec<String> {
+/// The body of `export type name = ...;` in app/src/core/types.ts.
+fn app_type_body(name: &str) -> &'static str {
     let ts = include_str!("../../../../app/src/core/types.ts");
     let start = ts
         .find(&format!("export type {name} ="))
         .unwrap_or_else(|| panic!("no type {name} in types.ts"));
     let body = &ts[start..];
-    let body = &body[..body.find(";\n").unwrap()];
+    &body[..body.find(";\n").unwrap()]
+}
+
+/// The `kind`s of a tagged union type in app/src/core/types.ts, sorted.
+fn app_union_kinds(name: &str) -> Vec<String> {
+    let body = app_type_body(name);
     let mut kinds: Vec<String> = body
         .split("readonly kind: \"")
         .skip(1)
@@ -2574,6 +2579,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
     );
 }
 
+mod activity;
 mod agents;
 mod blockers;
 mod claims;

@@ -2,6 +2,7 @@
 // device settings, never in a vault, so an agent's card can say whether its sandbox was checked.
 import type { SandboxCheckResult } from "../../platform/agents";
 import { readDeviceSetting, writeDeviceSetting } from "../../platform/deviceSettings";
+import { agentKey } from "./agents";
 
 export const SANDBOX_CHECKS_KEY = "sandbox-checks";
 /** The most checks remembered; the oldest go first. */
@@ -15,7 +16,8 @@ export interface RememberedCheck {
   readonly locksShared: boolean;
 }
 
-const keyOf = (vault: string, agent: string) => `${vault}\n${agent.toLowerCase()}`;
+/** The cards are grouped by `agentKey`, so a check is kept under the same fold (E1). */
+const keyOf = (vault: string, agent: string) => `${vault}\n${agentKey(agent)}`;
 
 function load(): Record<string, RememberedCheck> {
   try {

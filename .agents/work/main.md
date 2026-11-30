@@ -12,15 +12,15 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Continue with **agents step 6, the activity core** (docs/proposals/agents-in-the-app.md §3.5, §6
-step 6): spec first, then core events + cache + property tests + benchmarks, then Changes wording.
+Agents step 6 committed. Next: the German "Agenten" fix (In progress), then **context packs L1 + L2**
+(queue row 2).
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
   `Wille Faler <wfaler@chaordic.io>`, no attribution line; push only when the owner says so.
 - Verified point = review loop until clean (standing permission) → `make check` → `make app-e2e-web`,
   `make app-e2e-desktop`, `make smoke`, `make bundles` → the AppImage starts on an empty folder
-  (`APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/release/bundle/appimage/Allmend_0.1.0_amd64.AppImage <emptydir>`
+  (`XDG_CONFIG_HOME=$(mktemp -d) APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/release/bundle/appimage/Allmend_0.1.0_amd64.AppImage $(mktemp -d)`
   exits 124 and creates `.allmend`, `AGENTS.md`, `Inbox.md`, `views`).
 - A blocking product question takes the recommended answer, marked `(assumed <date>, not confirmed)`
   in the spec and reported; tell the owner what was decided for them when they are at the keyboard.
@@ -33,7 +33,6 @@ step 6): spec first, then core events + cache + property tests + benchmarks, the
 
 | # | Step | Est. | Where |
 |---|---|---|---|
-| 1 | Agents step 6: activity core (events, cache, task-aware Changes wording) | 4 h | proposals/agents-in-the-app.md |
 | 2 | Context packs L1 + L2: read log in `allmend mcp`, similar-task suggestions, "Forget what agents read", timeline events (packs are text + links: decision 2026-11-30-a-context-pack-is-text-and-links-…) | 4.5 h | proposals/context-packs.md §6 |
 | 3 | Agents step 8: Agents page part 2 (today/week, timeline, 7-day bars, live updates, setup help) | 3.5 h | agents-in-the-app.md |
 | 4 | Agents step 9: e2e journeys, screenshots, then TEST BUILD 3c, commit | 4.5 h | |
@@ -52,9 +51,7 @@ README: each step updates it for what it built (claims only what exists).
 ## Open for the owner (none blocking; report at check-in)
 
 - 23 review questions (`discipline review questions`) and 69 assumptions (`discipline assumptions`),
-  each with its recommendation. Recent ones: context packs (2026-11-30), the Give dialog's Add check,
-  step 7's Q-7.1 warn not block / Q-7.2 check offered not required / Q-7.3 synchronized shares named
-  unsupported / no MCP check tool; the lease lock's timings (10 s lease, 1 s renewal).
+  each with its recommendation (recent: context packs, step 7's Q-7.1–7.3, the lease timings).
 - Two product decisions made by an agent alone, to confirm (`discipline check` warns): context-packs-are-assembled-… (partly superseded), the-sidebar-s-projects-filter-is-a-menu-button.
 - Q app-shell#7: real agent CLIs in CI (recommended: Claude Code + Copilot CLI only, pinned).
 - Not tracked elsewhere: touch-screen row actions (recommend selected row only); `[[Note\|text]]` in
@@ -65,14 +62,13 @@ README: each step updates it for what it built (claims only what exists).
   plan's 3 (private/launch.md).
 - Unverified on real machines: Docker Desktop (macOS, Windows/WSL 2) lock and change behaviour
   (docs/spikes/2026-11-30-sandbox-mounts.md); the Windows terminal line for Claude Code in Give.
-- Decided on the owner's behalf earlier (told 2026-11-30): Wayland `--gui`; CLI token out of the
-  vault (publishing pass); deb/rpm put `allmend` in /usr/bin; `--as` records presence.
 
 ## In progress
 
-nothing
+The German "Agenten" fix: de-DE/de-CH say "Agents" (nav.agents, agents.title, agentsPage.list,
+changes.filterAgents); files app/src/i18n/locales/de-DE.json, de-CH.json and a test.
 
 ## State
 
-- Last commits: e0a228c (handover), a320ad8 (agents step 7). History: .agents/HISTORY.md.
-- Review: 173/173 unit-lens pairs current, 0 open findings.
+- Last commits: (step 6, this commit), dd3d480 (Rust 1.100.1), a320ad8 (agents step 7).
+- Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

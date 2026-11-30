@@ -6,12 +6,14 @@
 //! The vault's write path ([`crate::vault::Vault`]) appends; this module reads, filters, groups
 //! the records into the changes feed ([`feed`]) and compacts them ([`compact`]).
 
+pub mod activity;
 pub mod actor;
 pub mod compact;
 pub mod feed;
 pub mod overwrite;
 pub mod tail;
 
+pub use activity::{EventKind, TaskEvent};
 pub use actor::{Actor, ActorError, ActorKind};
 pub use compact::{CompactReport, Retention, compact_records};
 pub use feed::{FeedGroup, group_feed};
@@ -426,6 +428,7 @@ impl LogState {
 pub struct History {
     fs: Arc<dyn Fs>,
     state: Mutex<LogState>,
+    activity: activity::ActivityCache,
 }
 
 impl fmt::Debug for History {
@@ -458,6 +461,7 @@ impl History {
         Self {
             fs,
             state: Mutex::new(LogState::default()),
+            activity: activity::ActivityCache::default(),
         }
     }
 
@@ -512,6 +516,40 @@ impl History {
     pub fn records(&self) -> Result<Vec<ChangeRecord>, FsError> {
         self.refresh()?;
         Ok(self.state().records.clone())
+    }
+
+    /// The activity of each of `records`, in order (R-3.3.95, R-3.3.96): from the cache in
+    /// `.allmend/local/activity/` where it holds, else computed from the records' versions and
+    /// cached, each version read once. A version whose blob can't be read gives no task events;
+    /// nothing here fails.
+    #[must_use]
+    pub fn activity(&self, records: &[ChangeRecord]) -> Vec<Vec<TaskEvent>> {
+        let mut read: HashMap<ContentHash, Option<String>> = HashMap::new();
+        self.activity_reading(records, &mut |hash| {
+            read.entry(*hash)
+                .or_insert_with(|| self.text_of(hash))
+                .clone()
+        })
+    }
+
+    /// [`History::activity`], reading versions through `read` (the Changes feed's page shares
+    /// one scan, so each version is read once, R-3.3.81).
+    #[must_use]
+    pub fn activity_reading(
+        &self,
+        records: &[ChangeRecord],
+        read: &mut dyn FnMut(&ContentHash) -> Option<String>,
+    ) -> Vec<Vec<TaskEvent>> {
+        self.activity.activity(self.fs.as_ref(), records, read)
+    }
+
+    /// The text of version `hash`, decoded as the overwrite scan decodes it; `None` when its
+    /// blob can't be read.
+    fn text_of(&self, hash: &ContentHash) -> Option<String> {
+        self.blob(hash)
+            .ok()
+            .flatten()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// Every agent that made a change, with the time of its newest one (R-3.3.88), after a

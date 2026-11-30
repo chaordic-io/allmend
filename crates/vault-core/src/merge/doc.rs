@@ -315,6 +315,45 @@ fn match_side(base: &Doc<'_>, side: &Doc<'_>, other: &Doc<'_>) -> Vec<Option<usi
     out
 }
 
+/// One version of a note, parsed once so it can be matched against the version before it and
+/// the one after it (R-3.3.95: consecutive changes of a note share a version).
+pub struct NoteVersion<'a> {
+    doc: Doc<'a>,
+    src: &'a str,
+}
+
+impl<'a> NoteVersion<'a> {
+    /// Parses `src` as the note at `path`.
+    #[must_use]
+    pub fn new(path: &VaultPath, src: &'a str) -> Self {
+        Self {
+            doc: Doc::new(path, src),
+            src,
+        }
+    }
+
+    /// The parsed note.
+    #[must_use]
+    pub fn note(&self) -> &ParsedNote {
+        &self.doc.note
+    }
+
+    /// The text it was parsed from.
+    #[must_use]
+    pub fn src(&self) -> &'a str {
+        self.src
+    }
+}
+
+/// Per task of `after`, the task of `before` it is (R-3.4.3), matched two-way from versions
+/// already parsed: the merge's own matcher against an empty other side, so a sync merge and the
+/// activity of a change agree on which task is which.
+#[must_use]
+pub fn match_versions(before: &NoteVersion<'_>, after: &NoteVersion<'_>) -> Vec<Option<usize>> {
+    let none = Doc::new(&before.doc.note.path, "");
+    match_side(&before.doc, &after.doc, &none)
+}
+
 /// What tasks are grouped by when matching equal keys: a text, and maybe a section.
 type MatchKey = (String, Option<Vec<String>>);
 type KeyFn = dyn Fn(&Doc<'_>, usize) -> MatchKey;

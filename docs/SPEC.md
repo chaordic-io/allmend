@@ -1609,6 +1609,43 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   your own user (Docker: `--user "$(id -u):$(id -g)"`; rootless Podman: `--userns=keep-id`)".
   The exit code stays 3 (R-3.3.53) and nothing is written (docs/spikes/2026-11-30-sandbox-mounts.md,
   experiment D and recommendation 5).
+- **R-3.3.95** The activity of a change (docs/proposals/agents-in-the-app.md §3.5, step 6): what a
+  history record did to the tasks of its note, as **events**, computed by the one parser from the
+  record's before- and after-version (a `create` has no before, a `delete` no after; a rename that
+  only moved the file has none). Tasks are matched as the merge matches them (R-3.4.3), two-way: by
+  `@id`, then the identical line, the same title in the same section, the same title anywhere, a
+  similar title in the same section. Per task, in the after-version's order (removed tasks after,
+  in the before-version's): `created` (no match before), `removed` (no match after); for a matched
+  task, `completed`, `reopened` or `cancelled` when its checkbox changed (to done, to open, to
+  cancelled); `status` when its `@status` (R-3.1.65) changed, with the new value or none;
+  `assigned` and `unassigned`, one per `@assign` handle added or taken off (compared ignoring the
+  letter case of an `agent:` name, R-3.3.88); `blocker_added` and `blocker_removed`, one per
+  `@blocked-by` value added or taken off (R-3.1.70); `due`, with the new `@due` as written or none;
+  `outcome` when its Outcome (R-3.1.71) appeared or changed; and `edited` when the task's lines
+  changed in any other way and no other event names it. A created task also gets the `assigned`,
+  `blocker_added`, `due` and `outcome` events of what it carries; a created task that is already
+  done or cancelled is `created`, then `completed` or `cancelled`. A record with a claim note (R-3.3.79) adds `claimed` or
+  `released` for that task first. Each event names the task by `@id` (or none) and its title as of
+  the version that has it (the after-version, for a removed task the before-version). A file that
+  isn't a note (no `.md` name, R-3.1.59), a version whose blob is missing gives no task
+  events. Whether a change created, edited, renamed or deleted the note is the record's `op`, not
+  an event. A record that compaction merged (R-3.3.12) gives the events from its first before to
+  its last after. The events are a function of the record and its two versions only, so they never
+  change once computed.
+- **R-3.3.96** Activity is cached in `.allmend/local/activity/` (never synced, R-3.3.9): one file
+  per UTC day of the records' times, `<YYYY-MM-DD>.jsonl`, one line per record `{ id, before,
+  after, v, events }`, `v` the version of the rules of R-3.3.95 that computed it. A line counts
+  only for the record with that id, before and after and the current `v`; otherwise, or when the
+  line can't be read, the activity is computed again and appended. A record one of whose versions couldn't be read is
+  not cached (the read may succeed later, R-3.3.95). Lines are appended without the
+  vault's write lock (the cache is derived: a torn or doubled line is skipped or ignored, never
+  trusted). A day's file is read only when a change of that day is asked for, and once per
+  process. A record compaction merged (R-3.3.12) has other versions, so the lines of the records
+  it replaced stop counting and are left. Deleting the folder loses nothing but the time to
+  compute it again; a cache that can't be read or written is not an error. Budgets, for 5,000 changes of one week on notes of 40 tasks
+  (release build): computing and counting them under 400 ms with an empty cache (assumed 2026-11-30, not
+  confirmed: the proposal's 200 ms is below parsing each version once, about 210 ms; measured
+  307 ms), under 20 ms with a warm one; a benchmark test fails over budget.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -2055,7 +2092,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   once the file has moved past it). Filters: by actor kind (people, agents, devices and other apps,
   as R-3.10.7 maps them) or one agent (R-3.6.83) and unreviewed only; the core applies both before it limits the list. The
   feed shows the newest 200 changes and "Show older changes" adds 200 more each time, offered while
-  older ones exist. Not built yet: the text diff (the core's history entries carry no diff). Changes
+  older ones exist. Each change lists what it did to tasks (R-3.6.89). Not built yet: the text diff (the core's history entries carry no diff). Changes
   in review mode carry an "Unreviewed" badge and "Mark as reviewed"; the Changes item in the sidebar
   shows their count; an outside write over someone's recent change is flagged with Restore
   (R-3.6.72)
@@ -2954,6 +2991,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   named volume (Q-7.3; assumed 2026-11-30, not confirmed), and on Windows keep the vault on the
   Windows drive the app uses; run Check connection; remote sandboxes (GitHub Codespaces, cloud
   agents) can't see the vault on this computer and are used through sync once the app has it.
+- **R-3.6.89** The Changes feed's task-aware wording (06 "Changes feed"; R-3.3.95,
+  R-3.10.35): under each change's sentence, a line per event of its activity, worded per locale
+  with the task's title in quotation marks: added, removed, completed, reopened, cancelled, took,
+  let go of a task; set or cleared its status; assigned it to or took it from a person or agent
+  (an agent by its display name, R-3.3.88); made it wait on another task or stopped (the
+  other task by its title, else its id), or, when that other task asks a person (R-3.10.35),
+  "asked for a decision: <title>"; set its due date (to the date in the locale's format,
+  R-3.6.7) or removed it; wrote its outcome; edited it. At most 5 lines per change, then "and N more
+  changes" (assumed 2026-11-30, not confirmed); a change without events shows only its sentence.
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -3634,6 +3680,18 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   panel reads `attached` alone, R-3.6.85). On R-3.2.28's 10,000-note vault a warm pack takes under
   100 ms (a release build; a test fails over it). The desktop shell's command is
   `core_get_task_context { task, options }`, the web binding's `getTaskContext(task, options)`.
+- **R-3.10.35** Activity in the session's shapes (R-3.3.95, R-3.3.96): each `ChangeEntry` of
+  `history` carries `events`, each `{ kind, task, title, value, blocker, blocker_title, asks }`:
+  `kind` one of R-3.3.95's (`created`, `removed`, `completed`, `reopened`, `cancelled`, `status`,
+  `assigned`, `unassigned`, `blocker_added`, `blocker_removed`, `due`, `outcome`, `edited`,
+  `claimed`, `released`), `task` the `@id` or null, `title`, `value` the new status or due date, or
+  the assignee added (`assigned`) or taken off (`unassigned`) (null when cleared or for other kinds), `blocker` the `@blocked-by` value of a blocker
+  event. `blocker_title` and `asks` are looked up when listed, not cached: the blocker's title in
+  the vault now (null when no task has that id), and `asks` true when the event is `blocker_added`
+  and that task is open and assigned to nobody or to no agent, the decision a person is to answer
+  as R-3.10.31 and the Agents page's "Waiting on you" read it (assumed 2026-11-30, not confirmed:
+  the proposal said "in the same group"; the vault now is what "Waiting on you" shows). An entry
+  whose activity can't be computed (a blob can't be read) has no events and is still listed.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

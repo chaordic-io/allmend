@@ -17,6 +17,9 @@
     moment ("address already in use"), and testcontainers leaks the container whose start failed.
     Publish only the ports needed, use unique container names, and on exactly that error remove the
     container and retry.
+- **Disk:** the volume is shared with the host. At 98 GB it filled up twice on 2026-11-30 (a full
+  gate builds about 30 GB of `target/`, bundles more); the owner extended it to 914 GB the same day.
+  If it ever runs low again: everything under `target/` is derived and can be deleted between stages.
 - **Command sandbox:** network access to GitHub works (git ls-remote, uvx fetching from GitHub).
 - **Tool versions:** pinned in `mise.toml` (rust, node, uv); run `mise install` after a fresh container.
   `.rig.yml` also installs node, python, go and rust globally; `mise.toml` wins inside the repo.
@@ -74,7 +77,9 @@ mobile through the app stores.
   reaches allmend-server at its container address. It no longer publishes on 0.0.0.0 (review finding
   infra#1). Another podman network's container IPs are not reachable from here, and a port
   published on the gateway address (10.88.0.1:…) never starts.
-- **Checking the AppImage:** `APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/release/bundle/appimage/Allmend_0.1.0_amd64.AppImage <empty dir>`;
+- **Checking the AppImage:** `XDG_CONFIG_HOME=$(mktemp -d) APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/release/bundle/appimage/Allmend_0.1.0_amd64.AppImage $(mktemp -d)`
+  (a fresh config and a fresh folder each time: the app remembers folders in `mounts.json` and,
+  rightly, never re-initialises a remembered one that lost its `.allmend/`, R-3.6.33);
   exit 124 (the timeout) and the vault's files in the folder is a pass. Expected noise: the binfmt
   bypass's "child exited with code 15" (the timeout's SIGTERM) and tauri_utils' "`APPDIR` or
   `APPIMAGE` … not detected as an AppImage" (extract-and-run runs it outside `/tmp/.mount_*`, which
