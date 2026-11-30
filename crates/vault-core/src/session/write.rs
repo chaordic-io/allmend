@@ -178,6 +178,7 @@ impl Session {
             | Op::SetDueTime { .. }
             | Op::SetStatus { .. }
             | Op::AddBlocker { .. }
+            | Op::EnsureId { .. }
             | Op::RemoveBlocker { .. }
             | Op::SetProject { .. }
             | Op::Move { .. }
@@ -243,6 +244,10 @@ impl Session {
             }
             Op::SetStatus { task, status } => {
                 self.set_task_status(task, status.as_deref(), actor, result)?;
+            }
+            Op::EnsureId { task } => {
+                let at = self.locate(task)?;
+                self.run_on(&at, &|s, g| ops::ensure_id(s, &at, g), actor, result)?;
             }
             Op::AddBlocker { task, blocker } => {
                 let at = self.locate(task)?;

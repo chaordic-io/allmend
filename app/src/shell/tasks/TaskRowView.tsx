@@ -11,6 +11,8 @@ import { PRIORITIES, priorityClass } from "./priority";
 import type { StatusPick } from "./statusMenu";
 import { StatusChip, TaskStatusMenu } from "./StatusMenu";
 import { TitleText } from "./TitleText";
+import { TitleInput } from "./TitleInput";
+import { useOpenTaskNote } from "./titleLinks";
 import { BlockedChip } from "./Blockers";
 import { HoldChip } from "./Hold";
 import { canRelease, canTake } from "./claims";
@@ -53,6 +55,8 @@ export interface RowActions {
   readonly onPriority: (priority: Priority | null) => void;
   readonly onProject: () => void;
   readonly onOpenNote: () => void;
+  /** "Copy link" (R-3.6.100). */
+  readonly onCopyLink: () => void;
   readonly onPromote: () => void;
   readonly onDelete: () => void;
   /** "Take this" (R-3.6.70): offered on an open task nobody holds. */
@@ -151,6 +155,7 @@ export function TaskRowView({
   const cancelled = row.status === "cancelled";
   const today = localDate(new Date());
   const title = row.title;
+  const openTaskNote = useOpenTaskNote();
   return (
     <div className={`task${selected ? " task--selected" : ""}${hold === undefined ? "" : ` task--hold-${hold}`}${done ? " task--done" : ""}${cancelled ? " task--cancelled" : ""}`} onMouseDown={onSelect}>
       {fold?.kind === "parent" && (
@@ -183,21 +188,7 @@ export function TaskRowView({
       </button>
       <div className="task__body">
         {editing ? (
-          <input
-            className="task__edit"
-            aria-label={t("task.editTitle")}
-            defaultValue={title}
-            // Focus moves into the field the user just asked to edit.
-            ref={(field) => {
-              field?.focus();
-            }}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key === "Enter") onRename(event.currentTarget.value);
-              if (event.key === "Escape") onCancelEdit();
-            }}
-            onBlur={onCancelEdit}
-          />
+          <TitleInput row={row} onEnter={onRename} onEscape={onCancelEdit} onBlur={onCancelEdit} />
         ) : (
           // A click on the title edits it, the space after the text included; a click on one of
           // its links opens the link instead (R-3.6.13). The edit button lies under the text,
@@ -207,7 +198,7 @@ export function TaskRowView({
             <button type="button" tabIndex={-1} className="task__title-edit" aria-label={t("task.editTitleOf", { title })} />
             <span className="task__title-text">
               {cancelled && <span className="visually-hidden">{t("task.cancelledPrefix")} </span>}
-              <TitleText title={title} marks={row.title_marks} onLink={onOpenLink} />
+              <TitleText title={title} marks={row.title_marks} onLink={onOpenLink} place={row} onOpenNote={openTaskNote} />
             </span>
           </div>
         )}
@@ -282,6 +273,7 @@ export function TaskRowView({
             ...(canRelease(row) ? [{ key: "release", label: t("task.releaseClaim"), onSelect: actions.onRelease }] : []),
             ...(actions.onGive !== undefined && row.status === "open" ? [{ key: "give", label: t("give.action"), onSelect: actions.onGive }] : []),
             { key: "note", label: t("detail.openNote"), onSelect: actions.onOpenNote },
+            { key: "copyLink", label: t("link.copy"), onSelect: actions.onCopyLink },
             ...(actions.onCompleteSubtasks !== undefined && row.progress !== null && row.progress.done < row.progress.total
               ? [{ key: "subtasks", label: t("task.completeSubtasks"), onSelect: actions.onCompleteSubtasks }]
               : []),

@@ -7,6 +7,7 @@ import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
 import type { ApplyResult, FileKind, NotePath, Op, ProjectStatus, VaultSummary } from "../../core/types";
+import { offerLink, useCopyLink } from "../links/copyLink";
 import { useList, useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
 import { useAppState, useInVault } from "../AppState";
@@ -169,6 +170,7 @@ export function NotesTree({
   readonly onNavigate?: () => void;
 }) {
   const t = useT();
+  const copyLink = useCopyLink();
   const intl = useIntl();
   const core = useCore();
   const toast = useToast();
@@ -569,6 +571,8 @@ export function NotesTree({
         : []),
       [t("notes.rename"), () => { setDialog({ kind: "rename", target }); }],
       [t("notes.moveTo"), () => { setDialog({ kind: "move", target }); }],
+      // "Copy link" (R-3.6.100): a note's link, to paste into another note or a task.
+      ...(target.kind === "note" ? ([[t("link.copy"), () => { copyLink({ kind: "note", vault: vault.id, path: target.path as NotePath }); }]] as const) : []),
       [t("notes.delete"), () => { setDialog({ kind: "delete", target }); }],
     ];
     return target.kind === "folder" ? [...make, ...own] : own;
@@ -674,7 +678,9 @@ export function NotesTree({
                 }}
                 onDragStart={(event) => {
                   setDragged(row.path);
-                  event.dataTransfer.effectAllowed = "move";
+                  // It moves onto a folder, and links where it is dropped onto a note's text (R-3.6.100).
+                  if (row.kind === "note") offerLink(event.dataTransfer, { kind: "note", vault: vault.id, path: row.path });
+                  event.dataTransfer.effectAllowed = row.kind === "note" ? "linkMove" : "move";
                   event.dataTransfer.setData(NOTE_DRAG, row.path);
                 }}
                 onDragEnd={() => {

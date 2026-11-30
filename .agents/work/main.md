@@ -12,8 +12,8 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Test build 3c committed (agents in the app done). Next: **friendlier linking** (queue row 5;
-docs/proposals/friendlier-linking.md §6: step 0 decisions + spec, then steps 1–7).
+Test build 3c and friendlier linking committed (steps 0–7, verified 2026-11-30). Next: the
+**notes round** (queue row 6): write its proposal first. Follow-up: preview cards show quoted callouts raw.
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
@@ -33,7 +33,6 @@ docs/proposals/friendlier-linking.md §6: step 0 decisions + spec, then steps 1�
 
 | # | Step | Est. | Where |
 |---|---|---|---|
-| 5 | Friendlier linking (its step 1: `[[` suggestions miss tasks without @id, session/mod.rs `suggest`; a same-titled note may link the first one, R-3.1.49) | 9.5 h | proposals/friendlier-linking.md |
 | 6 | Notes round: templates, "Today's note", note embeds, outline panel, bookmarks, KaTeX math, tabs + split view (proposal to write first) | 23 h | decision 2026-11-30-first-release-adds-templates-… |
 | 7 | LikeC4 diagrams in notes (proposal to write first) | 8 h | |
 | 8 | Version history + retention, then TEST BUILD 4 | 15.5 h | proposals/version-history.md |
@@ -47,12 +46,13 @@ README: each step updates it for what it built (claims only what exists).
 
 ## Open for the owner (none blocking; report at check-in)
 
-- 23 review questions (`discipline review questions`) and 69 assumptions (`discipline assumptions`),
+- 23 review questions (incl. Q app-shell#7: real agent CLIs in CI) (`discipline review questions`) and 69 assumptions (`discipline assumptions`),
   each with its recommendation (recent: context packs, step 7's Q-7.1–7.3, the lease timings).
 - Two product decisions made by an agent alone, to confirm (`discipline check` warns): context-packs-are-assembled-… (partly superseded), the-sidebar-s-projects-filter-is-a-menu-button.
 - New, assumed (2026-11-30): the read log switched off stops only new entries; earlier reads stay
   until pruned or Forget (review question vault-core-session#9, R-3.6.90).
-- Q app-shell#7: real agent CLIs in CI (recommended: Claude Code + Copilot CLI only, pinned).
+- New, assumed (2026-11-30): an editor task card has "Open note" only (R-3.6.97); a `|` in a web address written into a table cell becomes `%7C`
+  (review question delta1#2, R-3.10.38); step 8's timeline place/limit, bar design, help page.
 - Not tracked elsewhere: touch-screen row actions (recommend selected row only); `[[Note\|text]]` in
   table cells; `create_task` fields and a typed `@blocked-by` unchecked; an in-app fix for duplicate
   ids; claim modes on agent tokens (server); native reads (de "Abhängige Aufgaben", "Stockt",
@@ -68,5 +68,5 @@ nothing
 
 ## State
 
-- Last commits: (test build 3c, this commit), 605753a (step 8), a39d371 (L1 + L2).
+- Last commits: friendlier linking (this commit), 8e3d6ff (test build 3c), 605753a (step 8).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

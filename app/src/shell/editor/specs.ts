@@ -29,6 +29,11 @@ export type DecoSpec =
    * and the brackets and target around a wiki link's text (`[[Note|` and `]]`, R-3.1.23).
    */
   | { readonly type: "delim"; readonly from: number; readonly to: number }
+  /**
+   * A link to a note, task or web address: a chip off the cursor, its syntax when the cursor is
+   * inside or beside it (R-3.6.96). Its `mark` spec styles the syntax then.
+   */
+  | { readonly type: "link"; readonly from: number; readonly to: number; readonly link: LinkRef; readonly heading: string | null; readonly text: string | null }
   /** A plain list item's marker, shown as a bullet. */
   | { readonly type: "bullet"; readonly from: number; readonly to: number }
   | { readonly type: "query"; readonly from: number; readonly to: number; readonly query: string }
@@ -163,11 +168,11 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     const { from, to } = map.range(link.span);
     const ref = { kind: link.kind, syntax: link.syntax, target: link.target };
     specs.push({ type: "mark", from, to, cls: "cm-link", target: link.target, link: ref });
-    // `[[Note|text]]` shows its text, the target only on the cursor's line (R-3.1.23); an
-    // embed's text is its alt text instead.
-    if (link.syntax === "wiki" && link.kind !== "embed" && link.text_span !== undefined) {
-      const shown = map.range(link.text_span);
-      if (from < shown.from && shown.to < to) specs.push({ type: "delim", from, to: shown.from }, { type: "delim", from: shown.to, to });
+    // A link to a note, task or web address is a chip off the cursor (R-3.6.96): its text, else
+    // what it points at; an embed keeps its drawing (R-3.6.36).
+    if (link.kind !== "embed" && link.image !== true) {
+      const text = link.text?.trim();
+      specs.push({ type: "link", from, to, link: ref, heading: link.heading ?? null, text: text === undefined || text === "" ? null : text });
     }
     // A remote image shows as a link to it, never loaded (R-3.6.36).
     if ((link.kind === "embed" && isFileTarget(link.target)) || (link.kind === "external" && link.image === true)) {
@@ -199,12 +204,14 @@ function tableSpecs(parsed: ParsedNote, text: string, map: OffsetMap, specs: rea
     if (block.table === undefined) continue;
     const { from, to } = map.range(block.span);
     const inside = (s: DecoSpec) => s.type !== "line" && s.from < to && s.to > from;
-    const replacing = specs.filter((s): s is Replacing => inside(s) && (s.type === "delim" || s.type === "hide" || s.type === "embed"));
+    const replacing = specs.filter((s): s is Replacing => inside(s) && (s.type === "delim" || s.type === "hide" || s.type === "embed" || s.type === "link"));
     const marks = specs.filter((s): s is Mark => inside(s) && s.type === "mark");
     const rows = block.table.rows.map((row) =>
       row.cells.map((cell) => {
         const range = map.range(cell);
-        const parts = lineParts(text, range.from, range.to, replacing, marks, true).map((part) => (part.kind === "text" && part.from !== undefined ? { ...part, from: part.from - from } : part));
+        const parts = lineParts(text, range.from, range.to, replacing, marks, true).map((part) =>
+          (part.kind === "text" || part.kind === "link") && part.from !== undefined ? { ...part, from: part.from - from } : part,
+        );
         return { from: range.from - from, to: range.to - from, parts };
       }),
     );

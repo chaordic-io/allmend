@@ -77,7 +77,8 @@ describe("R-3.6.50: the formatting toolbar", () => {
       ["format.italic", "*one*\n"],
       ["format.strikethrough", "~~one~~\n"],
       ["format.code", "`one`\n"],
-      ["format.link", "[one]()\n"],
+      // Link opens the "Link to…" picker now (R-3.6.50 as amended, R-3.6.98; decision
+      // 2026-11-30-linking-is-made-friendlier-…): ./LinkPicker.test.tsx.
       ["format.bullets", "- one\n"],
       ["format.numbers", "1. one\n"],
       ["format.task", "- [ ] one\n"],
@@ -219,12 +220,13 @@ describe("R-3.6.50: the formatting toolbar", () => {
 });
 
 describe("R-3.6.50: the shortcuts", () => {
-  it("formats with Mod+B, Mod+I, Mod+K, Mod+Alt+1/2/3 and Mod+Shift+8/7/9", async () => {
+  it("formats with Mod+B, Mod+I, Mod+Alt+1/2/3 and Mod+Shift+8/7/9", async () => {
     const { editor, select, text, parsed } = await openText("word\n");
     const cases: [KeyboardEventInit, string, number?][] = [
       [{ key: "b", ctrlKey: true }, "**word**\n"],
       [{ key: "i", ctrlKey: true }, "*word*\n"],
-      [{ key: "k", ctrlKey: true }, "[word]()\n"],
+      // Mod+K opens the "Link to…" picker now (R-3.6.50 as amended, R-3.6.98; decision
+      // 2026-11-30-linking-is-made-friendlier-…): ./LinkPicker.test.tsx.
       [{ key: "1", ctrlKey: true, altKey: true }, "# word\n"],
       [{ key: "2", ctrlKey: true, altKey: true }, "## word\n"],
       [{ key: "3", ctrlKey: true, altKey: true }, "### word\n"],

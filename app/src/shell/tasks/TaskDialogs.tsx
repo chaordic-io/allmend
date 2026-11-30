@@ -21,8 +21,14 @@ export function DueDialog({
   vault,
   onPick,
   onClose,
+  title,
+  clearable = true,
 }: {
   readonly initial: PlainDate | null;
+  /** Whether "No due date" is offered: not when the date isn't a task's ("/date" in prose). */
+  readonly clearable?: boolean;
+  /** The dialog's title and the field's label when it picks some other date ("/date" in a note, R-3.6.99). */
+  readonly title?: string;
   /** The task's vault, whose `week_start` the grid starts its weeks on. */
   readonly vault?: string;
   readonly onPick: (due: PlainDate | null) => void;
@@ -48,11 +54,11 @@ export function DueDialog({
         }}
       >
         <h2 id={titleId} className="dialog__title">
-          {t("task.dueTitle")}
+          {title ?? t("task.dueTitle")}
         </h2>
         <DatePicker
           inline
-          label={t("task.due")}
+          label={title ?? t("task.due")}
           value={value}
           weekStart={weekStart}
           onChange={(due, how) => {
@@ -64,15 +70,17 @@ export function DueDialog({
           }}
         />
         <div className="dialog__actions">
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              onPick(null);
-            }}
-          >
-            {t("task.dueClear")}
-          </button>
+          {clearable && (
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                onPick(null);
+              }}
+            >
+              {t("task.dueClear")}
+            </button>
+          )}
           <button type="submit" className="button button--primary">
             {t("task.dueSave")}
           </button>

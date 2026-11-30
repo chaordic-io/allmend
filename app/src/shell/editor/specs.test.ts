@@ -1,3 +1,4 @@
+import type { LinkSpecData } from "./linkChips";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { coreParse } from "../../test/coreParse";
@@ -22,6 +23,7 @@ const hooks: LivePreviewHooks = {
   renderEmbed: () => () => undefined, renderDiagram: () => () => undefined,
   codeLabels: { language: "Code language", plain: "Plain text" },
   onOpenLink: () => undefined,
+  chipView: (spec: LinkSpecData) => ({ kind: "note" as const, text: spec.text ?? spec.link.target, check: null, marks: [], label: spec.link.target }),
 };
 
 describe("R-3.6.19: live preview from the core's spans", () => {
@@ -97,10 +99,13 @@ describe("R-3.6.19: live preview from the core's spans", () => {
       });
       return { widgets, replaced };
     };
-    // Away: 2 checkboxes, 1 chip, the query widget; the heading marker, 2 list markers and the id are hidden.
-    expect(count(away)).toEqual({ widgets: 4, replaced: 4 });
-    // On the task's line its marker, checkbox, chip and id show as text.
-    expect(count(onTask)).toEqual({ widgets: 2, replaced: 2 });
+    // Away: 2 checkboxes, 1 chip, the query widget and the link's chip (R-3.6.96: a link off the
+    // cursor is a chip; decision 2026-11-30-linking-is-made-friendlier-…); the heading marker, 2
+    // list markers and the id are hidden.
+    expect(count(away)).toEqual({ widgets: 5, replaced: 4 });
+    // On the task's line its marker, checkbox, chip and id show as text; the link on another line
+    // stays a chip (R-3.6.96: only the link the cursor is in or beside unfolds).
+    expect(count(onTask)).toEqual({ widgets: 3, replaced: 2 });
     // Raw source: nothing.
     expect(count(away, true)).toEqual({ widgets: 0, replaced: 0 });
   });
@@ -142,22 +147,28 @@ describe("R-3.6.36: embeds of files", () => {
 describe("R-3.1.23: a wiki link's text after `|`", () => {
   const linked = () => new NoteBuilder("Plan.md", "Plan").paragraph("See ", { link: "Landing page", text: "the landing ✨ page" }, " or ", { link: "Plain" }).build();
 
-  it("shows the text off the cursor's line, the target and brackets hidden; as typed on it", () => {
+  it("R-3.6.96: shows each link as a chip with its text, unfolding only the link the cursor is in or beside", () => {
+    // Before R-3.6.96 (decision 2026-11-30-linking-is-made-friendlier-…) the brackets and target
+    // were hidden and the text stayed; now the whole link is a chip off the cursor.
     const { text, parsed } = linked();
     const doc = `${text}end`;
-    const shown = (cursor: number) => {
+    const chips = (cursor: number) => {
       const state = EditorState.create({ doc, selection: EditorSelection.cursor(cursor) });
-      const hidden: string[] = [];
+      const out: string[] = [];
       decorate(state, buildSpecs(parsed, text), false, hooks).between(0, doc.length, (from, to, deco) => {
-        const spec = deco.spec as { widget?: unknown; class?: string };
-        if (spec.widget === undefined && from < to && spec.class === undefined) hidden.push(doc.slice(from, to));
+        const spec = deco.spec as { widget?: { view?: { text: string } } };
+        if (spec.widget?.view !== undefined) out.push(`${doc.slice(from, to)} → ${spec.widget.view.text}`);
       });
-      return hidden;
+      return out;
     };
-    // Off the line: `[[Landing page|` and `]]` go, the text stays (a plain link is untouched).
-    expect(shown(doc.length)).toEqual(["[[Landing page|", "]]"]);
-    // On the line: nothing is hidden.
-    expect(shown(0)).toEqual([]);
+    // Off both links: each is a chip, the first showing its own text.
+    expect(chips(doc.length)).toEqual(["[[Landing page|the landing ✨ page]] → the landing ✨ page", "[[Plain]] → Plain"]);
+    // Inside the first link, or at its edge, only it unfolds; the other on the same line stays a chip.
+    const start = text.indexOf("[[Landing");
+    expect(chips(start + 3)).toEqual(["[[Plain]] → Plain"]);
+    expect(chips(start)).toEqual(["[[Plain]] → Plain"]);
+    // Before it, not touching it: both are chips.
+    expect(chips(0)).toHaveLength(2);
   });
 
   it("keeps the whole link marked with its target, so a click still opens the note", () => {

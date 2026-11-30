@@ -1,14 +1,15 @@
 // R-3.6.52: Print and Save as PDF. The menu items, Mod+P and the palette open the system's print
 // dialog (window.print, stubbed here) with the print view shown: a note as it reads in the
 // normal view, a task list as shown, under a header with its name, vault and the print date.
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { IntlProvider } from "react-intl";
 import userEvent from "@testing-library/user-event";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CoreError } from "../../core/errors";
-import type { NotePath, VaultId, VaultSummary } from "../../core/types";
+import type { LinkState, NotePath, TaskStatus, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { task, type FakeCore } from "../../test/fakeCore";
@@ -18,6 +19,8 @@ import { cssRule } from "../../test/css";
 import { present, ready, renderApp } from "../../test/render";
 import { settle as settleApp } from "../../test/settle";
 import { buildSpecs } from "../editor/specs";
+import { linkKey } from "../editor/linkChips";
+import { NotePrint } from "./PrintViews";
 import { printLayout, type PrintItem } from "./layout";
 import { settle } from "./printing";
 
@@ -92,6 +95,8 @@ function lineText(item: PrintItem): string {
           return p.text;
         case "target":
           return ` (${p.target})`;
+        case "link":
+          return p.text ?? p.link.target;
         case "checkbox":
           return p.checked ? "[x]" : "[ ]";
         case "chip":
@@ -114,7 +119,9 @@ describe("R-3.6.52: a note's print layout, from the core's parse", () => {
     expect(items.map(lineText)).toEqual([
       "Plan",
       "",
-      "See the page (Landing page) and bold.",
+      // A note link prints as its chip reads, without its target in brackets (§Q12 of decision
+      // 2026-11-30-linking-is-made-friendlier-…; R-3.6.52; it printed "the page (Landing page)").
+      "See the page and bold.",
       "[ ] Draft <due> ",
       "[x] Done",
       "• item",
@@ -159,13 +166,34 @@ describe("R-3.6.52: a note's print layout, from the core's parse", () => {
     // The lazy line `after` is a row (GFM); a cell's `\|` prints as `|`.
     expect(cells).toEqual([
       ["A", "B"],
-      ["[[Landing page]]", "c | d"],
+      ["Landing page", "c | d"],
       ["after", ""],
     ]);
   });
 
   it("prints an embed in place of its link", () => {
     expect(layout("![[photo.png]]\n").map(lineText)).toEqual(["<embed photo.png>"]);
+  });
+
+  it("prints a link to a closed task, done or cancelled, with a checked box, as its row prints (R-3.6.96)", () => {
+    // Regression (review): a cancelled task's link printed with an empty box, as if still open.
+    const text = "[[@t-a]] [[@t-b]] [[@t-c]]\n";
+    const state = (title: string, status: TaskStatus): LinkState => ({ kind: "task", path: "a.md" as NotePath, line: 1, title, status, status_name: null, blocked: false, held_by: [] });
+    const key = (id: string) => linkKey({ kind: "task", syntax: "wiki", target: id });
+    const states = new Map([
+      [key("t-a"), state("Open one", "open")],
+      [key("t-b"), state("Done one", "done")],
+      [key("t-c"), state("Dropped one", "cancelled")],
+    ]);
+    render(
+      <IntlProvider locale="en-US" messages={en}>
+        <NotePrint vault={"v" as VaultId} path={"a.md" as NotePath} text={text} parsed={coreParse("a.md", text)} linkStates={states} />
+      </IntlProvider>,
+    );
+    const boxes = (title: string) => present(screen.getByText(title, { exact: false }).closest(".print-link")).querySelector(".print-checkbox");
+    expect(boxes("Open one")).not.toHaveClass("print-checkbox--checked");
+    expect(boxes("Done one")).toHaveClass("print-checkbox--checked");
+    expect(boxes("Dropped one")).toHaveClass("print-checkbox--checked");
   });
 
   it("waits for images and loading blocks before the dialog opens, up to a limit", async () => {
@@ -280,7 +308,9 @@ describe("R-3.6.52: printing a note", () => {
     expect(core.data.notes[PROJECT_PATH]?.text).not.toContain("const a = 1;");
     expect(view.textContent).toContain("A task the query block lists");
     expect(view.querySelector(".tok-keyword")?.textContent).toBe("const");
-    expect(view.textContent).toContain("the page\u00a0(Landing page)");
+    // A note link prints as its chip's text (§Q12; R-3.6.52); it used to add its target in brackets.
+    expect(view.textContent).toContain("See the page.");
+    expect(view.textContent).not.toContain("(Landing page)");
     expect(view.querySelector("img.attachment-image")?.getAttribute("src")).toBe("https://example.com/chart.png");
     expect(within(view).queryAllByRole("button")).toEqual([]);
   });

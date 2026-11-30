@@ -3,7 +3,8 @@
 // clickable, tokens are chips, `@id` is hidden and `query` blocks render as live task lists.
 import { type EditorState, type Extension, MapMode, RangeSetBuilder, StateEffect, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
-import type { Alignment, LinkKind, LinkRef, LinkSyntax, Token } from "../../core/types";
+import type { Alignment, LinkKind, LinkRef, LinkState, LinkSyntax, Token } from "../../core/types";
+import { LinkChipWidget, linkKey, linkStatesField, setLinkStates, type ChipView, type LinkSpecData } from "./linkChips";
 import { CODE_LANGUAGES, highlightRuns, pickerChoice } from "./codeHighlight";
 import type { InlinePart } from "./inlineParts";
 import type { DecoSpec, TableCellSpec } from "./specs";
@@ -33,6 +34,8 @@ export interface LivePreviewHooks {
    * Ctrl/Cmd-click does (R-3.6.19), since CodeMirror delivers no click inside a widget.
    */
   readonly onOpenLink: (link: LinkRef) => void;
+  /** What a link's chip shows and says, from its state (R-3.6.96). */
+  readonly chipView: (spec: LinkSpecData, state: LinkState | undefined) => ChipView;
 }
 
 class CheckboxWidget extends WidgetType {
@@ -285,6 +288,8 @@ class CodeBlockWidget extends WidgetType {
 export function cellOffset(cell: TableCellSpec, part: number | null, offset: number): number {
   const at = part === null ? undefined : cell.parts[part];
   if (at?.kind === "text" && at.from !== undefined) return Math.min(at.from + Math.max(0, Math.min(offset, at.text.length)), cell.to);
+  // A link's chip: the cursor goes to the link's start, which unfolds it (R-3.6.96).
+  if (at?.kind === "link" && at.from !== undefined) return at.from;
   return cell.to;
 }
 
@@ -311,13 +316,17 @@ class TableWidget extends WidgetType {
   readonly alignments: readonly Alignment[];
   readonly rows: readonly (readonly TableCellSpec[])[];
   readonly hooks: LivePreviewHooks;
+  readonly states: ReadonlyMap<string, LinkState>;
   private readonly key: string;
-  constructor(alignments: readonly Alignment[], rows: readonly (readonly TableCellSpec[])[], hooks: LivePreviewHooks) {
+  constructor(alignments: readonly Alignment[], rows: readonly (readonly TableCellSpec[])[], hooks: LivePreviewHooks, states: ReadonlyMap<string, LinkState>) {
     super();
     this.alignments = alignments;
     this.rows = rows;
     this.hooks = hooks;
-    this.key = JSON.stringify([alignments, rows]);
+    this.states = states;
+    // The states of its links are part of what it shows: a new state redraws the grid.
+    const keys = rows.flatMap((row) => row.flatMap((cell) => cell.parts.flatMap((p) => (p.kind === "link" ? [linkKey({ ...p.link, heading: p.heading })] : []))));
+    this.key = JSON.stringify([alignments, rows, keys.map((k) => states.get(k) ?? null)]);
   }
   override eq(other: TableWidget): boolean {
     return other.key === this.key;
@@ -431,6 +440,11 @@ class TableWidget extends WidgetType {
         chip.textContent = this.hooks.chipLabel(part.token);
         return chip;
       }
+      case "link": {
+        // The same chip as in the text (R-3.6.96).
+        const view = this.hooks.chipView(part, this.states.get(linkKey({ ...part.link, heading: part.heading })));
+        return new LinkChipWidget(view, markAttributes(part.link.target, part.link)).toDOM();
+      }
       case "bullet":
       case "checkbox":
       case "target":
@@ -498,11 +512,17 @@ function touchesActive(state: EditorState, from: number, to: number, active: Set
   return false;
 }
 
+/** Whether a selection range is inside `[from, to]` or at either edge: that link shows its syntax (R-3.6.96). */
+function cursorAt(state: EditorState, from: number, to: number): boolean {
+  return state.selection.ranges.some((r) => r.to >= from && r.from <= to);
+}
+
 /** The decorations for the current state: pure, so it is tested without a DOM. */
 export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: boolean, hooks: LivePreviewHooks): DecorationSet {
   if (raw) return Decoration.none;
   const length = state.doc.length;
   const active = activeLines(state);
+  const states = state.field(linkStatesField, false) ?? new Map<string, LinkState>();
   const ranges: { from: number; to: number; deco: Decoration; replace?: boolean; block?: boolean }[] = [];
   for (const spec of specs) {
     if (spec.from > length || (spec.type !== "line" && spec.to > length)) continue;
@@ -535,6 +555,13 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
           replace: live,
         });
         break;
+      case "link":
+        // Only the link the cursor is inside or beside unfolds, not its whole line (R-3.6.96).
+        if (!cursorAt(state, spec.from, spec.to)) {
+          const view = hooks.chipView(spec, states.get(linkKey({ ...spec.link, heading: spec.heading })));
+          ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new LinkChipWidget(view, markAttributes(spec.link.target, spec.link)) }), replace: true });
+        }
+        break;
       case "bullet":
         ranges.push({ from: spec.from, to: spec.to, deco: live ? Decoration.replace({ widget: BULLET }) : Decoration.mark({ class: "cm-syntax" }), replace: live });
         break;
@@ -559,7 +586,7 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
         break;
       case "table":
         // On the cursor's lines the table shows as typed, its cells' markup styled by their marks.
-        if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new TableWidget(spec.alignments, spec.rows, hooks), block: true }), replace: true, block: true });
+        if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new TableWidget(spec.alignments, spec.rows, hooks, states), block: true }), replace: true, block: true });
         break;
       case "query":
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new QueryWidget(spec.query, hooks), block: true }), replace: true });
@@ -592,6 +619,26 @@ interface PreviewState {
   readonly decorations: DecorationSet;
 }
 
+/** A link spec: a link that shows as a chip off the cursor (R-3.6.96). */
+export type LinkSpec = Extract<DecoSpec, { type: "link" }>;
+
+const linksOf = (specs: readonly DecoSpec[]): readonly LinkSpec[] => specs.filter((s): s is LinkSpec => s.type === "link");
+
+/** The note's link specs, kept where the text puts them, for what acts on the link at the cursor (R-3.6.97). */
+export const linkSpecsField = StateField.define<readonly LinkSpec[]>({
+  create: () => [],
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setSpecs)) return linksOf(effect.value);
+    return tr.docChanged ? linksOf(mapSpecs(value, tr)) : value;
+  },
+});
+
+/** The link the position is inside or beside (as a chip unfolds, R-3.6.96): the one it is inside first. */
+export function linkAt(state: EditorState, pos: number): LinkSpec | null {
+  const links = state.field(linkSpecsField, false) ?? [];
+  return links.find((l) => l.from < pos && pos < l.to) ?? links.find((l) => l.from === pos || l.to === pos) ?? null;
+}
+
 /** The live-preview extension. */
 export function livePreview(hooks: LivePreviewHooks, initial: readonly DecoSpec[]): Extension {
   const field = StateField.define<PreviewState>({
@@ -599,14 +646,16 @@ export function livePreview(hooks: LivePreviewHooks, initial: readonly DecoSpec[
     update(value, tr) {
       let { specs, raw } = value;
       specs = mapSpecs(specs, tr);
+      let states = false;
       for (const effect of tr.effects) {
         if (effect.is(setSpecs)) specs = effect.value;
         if (effect.is(setRaw)) raw = effect.value;
+        if (effect.is(setLinkStates)) states = true;
       }
-      if (specs === value.specs && raw === value.raw && !tr.selection) return value;
+      if (specs === value.specs && raw === value.raw && !tr.selection && !states) return value;
       return { specs, raw, decorations: decorate(tr.state, specs, raw, hooks) };
     },
     provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
   });
-  return field;
+  return [field, linkSpecsField.init(() => linksOf(initial))];
 }

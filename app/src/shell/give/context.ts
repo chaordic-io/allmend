@@ -58,15 +58,17 @@ export function contextLink(item: ContextItem): string | null {
 /**
  * The item of `candidates` an Attach pick names, by what it resolves to rather than its link's
  * text (a suggestion inserts a note by its title, the list writes it by its path): a task hit by
- * its `@id`, a heading hit by its note's path and the heading, a note hit by its path and no
- * heading; undefined when none does.
+ * its `@id`, or by where it is (a task the pack lists from before it was given an id, R-3.6.21),
+ * a heading hit by its note's path and the heading, a note hit by its path and no heading;
+ * undefined when none does.
  */
-export function pickedItem<I extends ContextItem>(hit: Pick<SearchHit, "kind" | "path" | "insert">, candidates: readonly I[]): I | undefined {
+export function pickedItem<I extends ContextItem>(hit: Pick<SearchHit, "kind" | "path" | "insert" | "task">, candidates: readonly I[]): I | undefined {
   const fold = (text: string) => text.trim().toLocaleLowerCase();
+  const at = hit.task ?? null;
   return candidates.find((i) => {
     switch (hit.kind) {
       case "tasks":
-        return i.kind === "task" && i.id !== null && `@${i.id}` === hit.insert;
+        return i.kind === "task" && ((i.id !== null && `@${i.id}` === hit.insert) || (at !== null && i.path === at.path && i.line === at.line));
       case "headings":
         // A heading hit inserts `<note title>#<heading>`.
         return i.kind === "note" && i.path === hit.path && i.heading !== null && fold(hit.insert).endsWith(`#${fold(i.heading)}`);

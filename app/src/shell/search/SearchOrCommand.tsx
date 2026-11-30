@@ -16,6 +16,7 @@ import { CoreErrorMessage } from "../CoreErrorMessage";
 import { Dialog } from "../Dialog";
 import { RECENT_LIMIT, useRecentNotes } from "../notes/recent";
 import { GLYPHS } from "../format";
+import { groupChoices, GroupedList, ListOption, type Indexed } from "../GroupedList";
 import { useLoad, type Load } from "../useLoad";
 
 /** How many notes the field lists. */
@@ -216,26 +217,24 @@ export function SearchOrCommand({
 
   const failure = <T,>(load: Load<Answer<T>>): CoreError | null => (load.status === "ready" && !load.value.ok ? load.value.error : null);
   const failed = !wanted ? null : empty ? failure(notes) : failure(found);
-  const indexed = choices.map((c, i) => ({ c, i }));
-  const groups = [
-    { key: "recent", label: t("notes.recent"), items: indexed.filter(({ c }) => c.kind === "note" && c.recent) },
-    { key: "notes", label: t("nav.notes"), items: indexed.filter(({ c }) => c.kind === "note" && !c.recent) },
-    { key: "tasks", label: t("sidebar.tasks"), items: indexed.filter(({ c }) => c.kind === "task") },
-    { key: "navigate", label: t("palette.group.navigate"), items: indexed.filter(({ c }) => c.kind === "command" && c.command.group === "navigate") },
-    { key: "actions", label: t("palette.group.actions"), items: indexed.filter(({ c }) => c.kind === "command" && c.command.group === "actions") },
-  ].filter((g) => g.items.length > 0);
-  const last = indexed.find(({ c }) => c.kind === "search");
+  const groups = groupChoices(choices, [
+    { key: "recent", label: t("notes.recent"), test: (c) => c.kind === "note" && c.recent },
+    { key: "notes", label: t("nav.notes"), test: (c) => c.kind === "note" && !c.recent },
+    { key: "tasks", label: t("sidebar.tasks"), test: (c) => c.kind === "task" },
+    { key: "navigate", label: t("palette.group.navigate"), test: (c) => c.kind === "command" && c.command.group === "navigate" },
+    { key: "actions", label: t("palette.group.actions"), test: (c) => c.kind === "command" && c.command.group === "actions" },
+  ]);
+  const lastAt = choices.findIndex((c) => c.kind === "search");
+  const lastChoice = choices[lastAt];
   const nothing = failed === null && !searching && groups.length === 0;
 
-  const option = ({ c, i }: { readonly c: Choice; readonly i: number }) => (
-    <div
+  const option = ({ c, i }: Indexed<Choice>) => (
+    <ListOption
       key={c.kind === "command" ? `command:${c.command.id}` : c.kind === "search" ? "search" : `${c.kind}:${c.vault}:${c.path}:${c.kind === "task" ? String(c.line) : ""}`}
       id={optionId(i)}
-      role="option"
-      aria-selected={i === selected}
+      selected={i === selected}
       className={`palette__option${c.kind === "note" || c.kind === "task" ? " palette__option--hit" : ""}${c.kind === "search" ? " palette__option--search" : ""}`}
-      onMouseDown={(event) => {
-        event.preventDefault();
+      onPick={() => {
         run(c);
       }}
     >
@@ -269,7 +268,7 @@ export function SearchOrCommand({
           </span>
         </>
       )}
-    </div>
+    </ListOption>
   );
 
   return (
@@ -295,19 +294,19 @@ export function SearchOrCommand({
         }}
         onKeyDown={onKeyDown}
       />
-      <div id={listId} role="listbox" aria-label={t("palette.title")} className="palette__list">
-        {failed !== null && <CoreErrorMessage error={failed} />}
-        {nothing && <p className="palette__empty">{t(wanted ? "palette.nothing" : "palette.empty")}</p>}
-        {groups.map((group) => (
-          <div key={group.key} role="group" aria-label={group.label}>
-            <p className="palette__group" aria-hidden="true">
-              {group.label}
-            </p>
-            {group.items.map(option)}
-          </div>
-        ))}
-        {last !== undefined && option(last)}
-      </div>
+      <GroupedList
+        id={listId}
+        label={t("palette.title")}
+        groups={groups}
+        option={option}
+        before={
+          <>
+            {failed !== null && <CoreErrorMessage error={failed} />}
+            {nothing && <p className="palette__empty">{t(wanted ? "palette.nothing" : "palette.empty")}</p>}
+          </>
+        }
+        last={lastChoice === undefined ? undefined : option({ c: lastChoice, i: lastAt })}
+      />
     </Dialog>
   );
 }

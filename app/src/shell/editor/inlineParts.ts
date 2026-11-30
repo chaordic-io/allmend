@@ -18,10 +18,12 @@ export type InlinePart =
   | { readonly kind: "checkbox"; readonly checked: boolean }
   | { readonly kind: "chip"; readonly token: Token }
   | { readonly kind: "bullet" }
-  | { readonly kind: "embed"; readonly link: LinkRef; readonly alt: string };
+  | { readonly kind: "embed"; readonly link: LinkRef; readonly alt: string }
+  /** A link to a note, task or web address: a chip (R-3.6.96), its text in print. `from` (positioned): where it starts. */
+  | { readonly kind: "link"; readonly link: LinkRef; readonly heading: string | null; readonly text: string | null; readonly from?: number };
 
 /** What replaces syntax in a line. */
-export type Replacing = Extract<DecoSpec, { type: "checkbox" | "chip" | "hide" | "delim" | "bullet" | "embed" }>;
+export type Replacing = Extract<DecoSpec, { type: "checkbox" | "chip" | "hide" | "delim" | "bullet" | "embed" | "link" }>;
 /** A style or a link over text. */
 export type Mark = Extract<DecoSpec, { type: "mark" }>;
 
@@ -35,6 +37,8 @@ function replacement(spec: Replacing): InlinePart | null {
       return { kind: "bullet" };
     case "embed":
       return { kind: "embed", link: spec.link, alt: spec.alt };
+    case "link":
+      return { kind: "link", link: spec.link, heading: spec.heading, text: spec.text };
     case "hide":
     case "delim":
       return null;
@@ -68,7 +72,7 @@ export function lineParts(text: string, from: number, to: number, replacing: rea
       // A replacement shows once, at its start.
       if (over.from === start || start === from) {
         const part = replacement(over);
-        if (part !== null) parts.push(part);
+        if (part !== null) parts.push(part.kind === "link" && positioned ? { ...part, from: over.from } : part);
       }
     } else {
       const over = here.filter((m) => m.from <= start && end <= m.to);

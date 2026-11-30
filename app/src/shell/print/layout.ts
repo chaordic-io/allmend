@@ -60,6 +60,7 @@ export function printLayout(text: string, specs: readonly DecoSpec[]): PrintItem
       case "delim":
       case "bullet":
       case "embed":
+      case "link":
         replacing.push(spec);
         break;
     }

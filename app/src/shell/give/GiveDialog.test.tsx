@@ -298,6 +298,92 @@ describe("R-3.6.85: the Give dialog's Context section", () => {
     expect(core.applied[0]?.ops[0]).toMatchObject({ kind: "set_context", add: ["[[Work/CMS comparison]]", "[[Meeting notes]]"], remove: [] });
   });
 
+  describe("attaching a task without an @id (R-3.6.21)", () => {
+    /** The demo, a search for `label` that finds an id-less task at `line` of the task's note, and the id `ensure_id` gives it. */
+    function idlessTask(label: string, line: (row: TaskRow) => number) {
+      const { core, row } = demo();
+      const at = { vault: row.vault, path: row.path, line: line(row), id: null };
+      core.data.search = [{ kind: "tasks", vault: row.vault, path: row.path, label, insert: "", task: at }];
+      core.result = (ops) => (ops[0]?.kind === "ensure_id" ? okResult({ task: { ...at, id: "t-new1" as TaskId } }) : okResult());
+      return { core, row, at };
+    }
+
+    async function attach(dialog: HTMLElement, typed: string, option: RegExp) {
+      await userEvent.click(within(dialog).getByRole("button", { name: en["give.attach"] }));
+      await userEvent.type(within(dialog).getByRole("combobox", { name: en["give.attachSearch"] }), typed);
+      await userEvent.click(await within(dialog).findByRole("option", { name: option }));
+    }
+
+    it("gives it an id first and attaches it by that id", async () => {
+      const { core, row, at } = idlessTask("Call the printer", (r) => r.line + 9);
+      const dialog = await openGive(core, row);
+      await attach(dialog, "printer", /Call the printer/u);
+      expect(await within(context(dialog)).findByText("Call the printer")).toBeInTheDocument();
+      expect(core.applied.map((a) => a.ops)).toEqual([[{ kind: "ensure_id", task: at }]]);
+      await userEvent.click(within(dialog).getByRole("radio", { name: /^Claude/u }));
+      await userEvent.click(within(dialog).getByRole("button", { name: en["give.give"] }));
+      await within(dialog).findByText(/^Given to Claude\./u);
+      expect(core.applied[1]?.ops[0]).toMatchObject({ kind: "set_context", add: ["[[@t-new1]]"] });
+    });
+
+    it("pins one the pack lists already, found by where it is, and lists it once", async () => {
+      // Regression: matched by its new id only, which the pack's item doesn't have, the task
+      // was added a second time.
+      const { core, row } = idlessTask("Ask Sam which CMS the agency knows", (r) => r.line + 5);
+      const key = keyOf(refOf(row));
+      const pack = present(core.data.contexts[key]);
+      const ask = withName({ kind: "task", path: row.path, line: row.line + 5, id: null, heading: null, title: "Ask Sam which CMS the agency knows", reason: { kind: "linked" }, tier: "linked", text: "" } as const);
+      core.data.contexts[key] = { ...pack, items: [...pack.items, ask] };
+      const dialog = await openGive(core, row);
+      await attach(dialog, "Ask Sam", /Ask Sam which CMS/u);
+      await waitFor(() => {
+        expect(within(item(dialog, "Ask Sam which CMS the agency knows")).getByRole("img", { name: en["give.pinned"] })).toBeInTheDocument();
+      });
+      expect(within(context(dialog)).getAllByText("Ask Sam which CMS the agency knows")).toHaveLength(1);
+      expect(within(context(dialog)).queryByText(en["give.reason.addedNow"])).toBeNull();
+    });
+
+    it("adds nothing when the task picked is the one being given", async () => {
+      const { core, row } = idlessTask("Pick a CMS", (r) => r.line);
+      const dialog = await openGive(core, row);
+      await attach(dialog, "Pick a CMS", /Pick a CMS/u);
+      await waitFor(() => {
+        expect(core.applied).toHaveLength(1);
+      });
+      expect(within(context(dialog)).queryByText(en["give.reason.addedNow"])).toBeNull();
+    });
+
+    it("offers two such tasks of one note as two options (review finding app-ui#2)", async () => {
+      // Regression: both had the key `tasks:<path>:`, and React warned of the duplicate.
+      const { core, row, at } = idlessTask("Call the printer", (r) => r.line + 9);
+      core.data.search = [
+        { kind: "tasks", vault: row.vault, path: row.path, label: "Call the printer", insert: "", task: at },
+        { kind: "tasks", vault: row.vault, path: row.path, label: "Call the printer again", insert: "", task: { ...at, line: at.line + 1 } },
+      ];
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        const dialog = await openGive(core, row);
+        await userEvent.click(within(dialog).getByRole("button", { name: en["give.attach"] }));
+        await userEvent.type(within(dialog).getByRole("combobox", { name: en["give.attachSearch"] }), "printer");
+        await waitFor(() => {
+          expect(within(dialog).getAllByRole("option")).toHaveLength(2);
+        });
+        expect(errors.mock.calls.filter((c) => String(c[0]).includes("same key"))).toEqual([]);
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it("says why when it can't be given an id, and attaches nothing", async () => {
+      const { core, row } = idlessTask("Call the printer", (r) => r.line + 9);
+      core.failNext("applyOps", new CoreError("conflict"));
+      const dialog = await openGive(core, row);
+      await attach(dialog, "printer", /Call the printer/u);
+      expect(await screen.findByText(en["error.conflict"])).toBeInTheDocument();
+      expect(within(context(dialog)).queryByText(en["give.reason.addedNow"])).toBeNull();
+    });
+  });
+
   it("picks a suggestion from the keyboard, closes the suggestions on Escape, and unpins", async () => {
     const { core, row } = demo();
     const dialog = await openGive(core, row);

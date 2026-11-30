@@ -1,19 +1,16 @@
 // R-3.6.70: the claim helpers: holders named as the app names assignees, whom a write went over
 // (the "moved underneath" notice), and when "Take this" and "Release claim" apply.
 import fc from "fast-check";
-import { createIntl } from "react-intl";
 import { describe, expect, it } from "vitest";
 import { CoreError, type ClaimRefusal } from "../../core/errors";
 import type { Hold, Op } from "../../core/types";
+import { intlFor } from "../../test/intl";
 import en from "../../i18n/locales/en-US.json";
-import type { MessageKey } from "../../i18n/messages";
 import { refOf, task } from "../../test/fakeCore";
 import { errorReason } from "../errors";
 import { canRelease, canTake, holderNames, movedUnderneath, sameHolders } from "./claims";
 
-const intl = createIntl({ locale: "en-US", messages: en });
-const t = (key: MessageKey, values?: Record<string, string | number>) => intl.formatMessage({ id: key }, values);
-const list = (items: readonly string[]) => intl.formatList(items, { type: "conjunction" });
+const { t, list } = intlFor("en-US", en);
 const hold = (by: readonly string[], stale = false): Hold => ({ by, instance: null, since: null, stale });
 
 describe("R-3.6.70: holders", () => {

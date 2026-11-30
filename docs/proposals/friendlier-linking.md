@@ -427,4 +427,25 @@ to 17, is accepted.
 
 ## Built
 
+- **Steps 0–1** (2026-11-30): the decision (2026-11-30-linking-is-made-friendlier-…) and the spec
+  (R-3.10.38, R-3.6.96 to R-3.6.100; R-3.6.19, R-3.6.21, R-3.6.50, R-3.6.52 amended). The core in
+  `crates/vault-core/src/session/links.rs`: `link_for` builds a link and checks it by parsing and
+  resolving it (so a written link never points elsewhere: a property test), `link_target` (title,
+  else file name, else path), `link_states` (2,000 links within budget), `link_preview`;
+  `Op::EnsureId`; `suggest` writes through `link_target` (the duplicate-title regression) and offers
+  tasks without an id with their address. Both bridges; `insertFor` in the app gives a picked task
+  its id before linking (the editor's `[[@`, the Give dialog). *(convention)* The pure
+  `format_link` became `link_for` in the session: checking resolution needs the vault.
+
+- **Step 4** (2026-11-30): "Link to…" (`app/src/shell/links/LinkPicker.tsx`, its rows in
+  `pickerRows.ts`, the editor's side in `app/src/shell/editor/linkPick.ts`) for Mod+K and the Link
+  button, with "Change link…"/"Remove link" on a link; `[[`, `[[@` and Mod+K while a task title is
+  edited (`TitleInput.tsx`, the `[[` field shared with the Outcome field, `useLinkSuggest.tsx`);
+  title chips from one `link_states` per list (`titleChips.tsx`; the core's `LinkQuery.from` and
+  `TitleMark.heading`/`text`), the card on hover and, in the detail panel, on focus
+  (`useHoverCard.ts`, shared with the editor). The UI conventions it took are in R-3.6.98, marked
+  assumed. *(convention)* The editor's `[[` completion keeps CodeMirror's own list, through the
+  same `suggest`, `link_target` and `insertFor`; the picker's grouped list is the one field's
+  (`GroupedList.tsx`).
+
 <!-- Conventions taken during the build, so they can be revisited. -->

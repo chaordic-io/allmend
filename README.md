@@ -21,7 +21,11 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   up however you like. The app's index and search are rebuilt from the files; nothing you see lives
   only in a database.
 - **Notes and tasks in one place.** A task is a checkbox line in any note, with a due date, priority,
-  assignee or recurrence written as short tokens. Notes link to each other with `[[links]]`.
+  assignee or recurrence written as short tokens. Notes and tasks link to each other with
+  `[[links]]`, which you never have to type: Ctrl/Cmd+K (or the Link button) finds the note or task
+  to link to, a link reads as a chip showing what it points at (a task's chip shows whether it is
+  done), and pausing on one shows a preview. Typing `/` at the start of a line offers headings,
+  lists, tasks, tables, diagrams and links.
 - **Agents as colleagues.** Assign a task to `agent:claude`. The agent claims it, so no other agent
   or instance takes it too, marks what it waits on, and hands you a decision as a task with options.
   You tick your choice and complete the question; the agent reads your answer and carries on.

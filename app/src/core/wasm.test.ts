@@ -178,6 +178,28 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     await expect(core.readNote("nope" as VaultId, "a.md" as NotePath)).rejects.toMatchObject({ code: "notFound" });
   });
 
+  it("hands link writes, chip states and previews to the vault's module as given (R-3.10.38)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    const from = "Inbox.md" as NotePath;
+    const to = { kind: "note", path: "Plan.md" as NotePath, heading: "Budget" } as const;
+    const query = { kind: "task", syntax: "wiki", target: "t-1a2b" } as const;
+    expect(await core.linkFor(v, from, to, "the plan", true)).toBe("[[Plan]]");
+    expect(await core.linkStates(v, from, [query])).toEqual([{ kind: "missing" }]);
+    expect(await core.linkPreview(v, from, query)).toEqual({ kind: "web", address: "https://example.org" });
+    expect(fake.vaults[0]?.links).toEqual([
+      ["linkFor", from, to, "the plan", true],
+      ["linkStates", from, [query]],
+      ["linkPreview", from, query],
+    ]);
+    const nope = "nope" as VaultId;
+    await expect(core.linkFor(nope, from, to, null, false)).rejects.toMatchObject({ code: "notFound" });
+    await expect(core.linkStates(nope, from, [query])).rejects.toMatchObject({ code: "notFound" });
+    await expect(core.linkPreview(nope, from, query)).rejects.toMatchObject({ code: "notFound" });
+    expect(fake.vaults[0]?.links).toHaveLength(3);
+  });
+
   it("writes through the client, reports flush conflicts and replayed notes as changes, and maps core errors", async () => {
     const fake = fakeModule({ conflicts: ["a.md"], replayed: [{ path: "b.md", conflicts: [] }] });
     const core = createWasmCore(() => Promise.resolve(fake.module));

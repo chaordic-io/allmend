@@ -137,10 +137,10 @@ test("R-3.6.47: at 390 px a click on the next row lands on the first try, also a
   // One click on row 1's title selects it and edits its title.
   const second = await titleAt(1);
   await app.clickAt(second.x, second.y);
-  await app.waitFor({ role: "textbox", name: "Task title" });
+  await app.waitFor({ role: "combobox", name: "Task title" });
   expect(await selected()).toBe(1);
   await app.press("Escape");
-  await expect.poll(() => app.exists({ role: "textbox", name: "Task title" })).toBe(false);
+  await expect.poll(() => app.exists({ role: "combobox", name: "Task title" })).toBe(false);
   // Row 1's due-date dialog, opened from its button and closed: focus returns to the button.
   await app.click({ role: "button", name: `Due date of “${second.title}”` });
   await app.waitFor({ role: "dialog", name: /.+/ });
@@ -149,7 +149,7 @@ test("R-3.6.47: at 390 px a click on the next row lands on the first try, also a
   // One click on row 2's title selects it and edits its title.
   const third = await titleAt(2);
   await app.clickAt(third.x, third.y);
-  await app.waitFor({ role: "textbox", name: "Task title" });
+  await app.waitFor({ role: "combobox", name: "Task title" });
   expect(await selected()).toBe(2);
 });
 

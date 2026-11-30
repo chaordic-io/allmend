@@ -21,9 +21,10 @@ use vault_core::paths::{VaultPath, is_attachment};
 use vault_core::query::Assignee;
 use vault_core::session::api::{
     AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, CapturePreview, CaptureRequest,
-    CaptureResult, ChangeEntry, FolderEntry, HistoryFilter, NoteDocument, NoteSummary, Op,
-    ProjectSummary, ReadsFilter, SearchHit, SearchKind, SearchRequest, SearchResult, StatusChoice,
-    TaskAddress, TaskDetail, TaskQuery, TaskQueryResult, VaultLocation, VaultSummary,
+    CaptureResult, ChangeEntry, FolderEntry, HistoryFilter, LinkPreview, LinkQuery, LinkState,
+    LinkTo, NoteDocument, NoteSummary, Op, ProjectSummary, ReadsFilter, SearchHit, SearchKind,
+    SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
+    VaultLocation, VaultSummary,
 };
 use vault_core::session::{ApiError, ContextOptions, ContextPack, Session, merge};
 use vault_core::vault::{
@@ -1298,6 +1299,62 @@ pub fn core_resolve_link(
         .get(&vault)?
         .session()
         .resolve_link(&note_path(&from)?, &link))
+}
+
+/// The text of a link from `from` to `to`, checked to resolve back (R-3.10.38).
+///
+/// # Errors
+/// An unknown vault or note; as the session's `link_for`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_link_for(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    from: String,
+    to: LinkTo,
+    text: Option<String>,
+    in_table_cell: bool,
+) -> Result<String, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .link_for(&note_path(&from)?, &to, text.as_deref(), in_table_cell)
+}
+
+/// What each link written in `from` points at now, for chips (R-3.10.38).
+///
+/// # Errors
+/// An unknown vault or note.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_link_states(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    from: String,
+    links: Vec<LinkQuery>,
+) -> Result<Vec<LinkState>, ApiError> {
+    Ok(vaults
+        .get(&vault)?
+        .session()
+        .link_states(&note_path(&from)?, &links))
+}
+
+/// What a link's preview card shows (R-3.10.38), or none.
+///
+/// # Errors
+/// An unknown vault or note.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_link_preview(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    from: String,
+    link: LinkQuery,
+) -> Result<Option<LinkPreview>, ApiError> {
+    Ok(vaults
+        .get(&vault)?
+        .session()
+        .link_preview(&note_path(&from)?, &link))
 }
 
 /// Notes, headings and tasks matching text, across the scope: the suggestion search

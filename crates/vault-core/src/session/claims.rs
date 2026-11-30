@@ -464,6 +464,34 @@ impl Session {
     /// unchanged for the vault's `claim_stale_minutes`; `None` when nobody holds it.
     #[must_use]
     pub fn hold(&self, path: &VaultPath, index: usize) -> Option<Hold> {
+        let mut hold = self.hold_by(path, index)?;
+        let id = self.notes.get(path)?.tasks.get(index)?.id();
+        let cutoff = self
+            .vault
+            .clock()
+            .now()
+            .checked_sub(self.vault.config().claim_stale())
+            .unwrap_or(Timestamp::MIN);
+        hold.stale = match &id {
+            Some(id) => !self.task_changed_since(path, id, cutoff),
+            // No `@id` to follow: the note's last recorded change stands for the task's.
+            None => self
+                .vault
+                .history()
+                .list(&ChangeFilter {
+                    since: Some(cutoff),
+                    path: Some(path.clone()),
+                    ..ChangeFilter::default()
+                })
+                .is_ok_and(|r| r.is_empty()),
+        };
+        Some(hold)
+    }
+
+    /// Who holds the task at `index` of `path`, as [`Session::hold`] gives it but without
+    /// working out `stale` (always `false`): no version of the note is read, for chips
+    /// (R-3.10.38).
+    pub(super) fn hold_by(&self, path: &VaultPath, index: usize) -> Option<Hold> {
         let note = self.notes.get(path)?;
         let task = note.tasks.get(index)?;
         if task.status != TaskStatus::Open {
@@ -487,27 +515,7 @@ impl Session {
             .as_ref()
             .filter(|id| self.has_claim_note(id))
             .and_then(|id| self.standing_claim(path, id, note, &rules));
-        let mut hold = hold_of(task, standing.as_ref(), &rules)?;
-        let cutoff = self
-            .vault
-            .clock()
-            .now()
-            .checked_sub(self.vault.config().claim_stale())
-            .unwrap_or(Timestamp::MIN);
-        hold.stale = match &id {
-            Some(id) => !self.task_changed_since(path, id, cutoff),
-            // No `@id` to follow: the note's last recorded change stands for the task's.
-            None => self
-                .vault
-                .history()
-                .list(&ChangeFilter {
-                    since: Some(cutoff),
-                    path: Some(path.clone()),
-                    ..ChangeFilter::default()
-                })
-                .is_ok_and(|r| r.is_empty()),
-        };
-        Some(hold)
+        hold_of(task, standing.as_ref(), &rules)
     }
 
     /// Who held a task in the version the write `written` replaced (R-3.10.30), without

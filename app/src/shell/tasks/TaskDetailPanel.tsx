@@ -14,12 +14,15 @@ import { formatInstant, GLYPHS } from "../format";
 import { useLoad, type Load } from "../useLoad";
 import { TaskFields, TitleField } from "./TaskFields";
 import { TitleText } from "./TitleText";
+import { TitleLinkStates, useTitleLinkStates } from "./titleChips";
+import { useOpenTaskNote, useOpenTitleLink } from "./titleLinks";
 import { BlockerSections } from "./Blockers";
 import { isOpened, refOf, useTaskActions, type OpenedTask } from "./useTaskActions";
 import { canRelease, canTake, holdShown } from "./claims";
 import { HoldChip } from "./Hold";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { TaskContext } from "../give/TaskContext";
+import { useCopyLink } from "../links/copyLink";
 
 /** Whether `task` is the address `before` with an `@id` it didn't have: the same place, an id given by a write. */
 const gainedId = (before: TaskRef, task: TaskRef) => before.id === null && task.id !== null && before.vault === task.vault && before.path === task.path && before.line === task.line;
@@ -46,6 +49,7 @@ export function TaskDetailPanel({
   readonly onOpenTask: (task: OpenedTask) => void;
 }) {
   const t = useT();
+  const copyLink = useCopyLink();
   const intl = useIntl();
   const { preference: dateFormat } = useDateFormat();
   const core = useCore();
@@ -72,6 +76,14 @@ export function TaskDetailPanel({
           ? { status: "ready", value: loaded.value.value }
           : { status: "error", error: new CoreError("notFound") };
 
+  // The title's links: one `linkStates` for them (R-3.6.96); a task link opens its details here, a
+  // PDF in the viewer, as a row's do (R-3.6.13).
+  const titleStates = useTitleLinkStates(detail.status === "ready" ? [detail.value.task] : []);
+  const openTitleLink = useOpenTitleLink(onOpenTask, (_vault, path) => {
+    setViewing(path);
+  });
+  const openTaskNote = useOpenTaskNote();
+
   return (
     <aside className="detail" aria-labelledby={titleId}>
       <div className="detail__bar">
@@ -87,9 +99,21 @@ export function TaskDetailPanel({
       )}
       {detail.status === "ready" && (
         <>
-          <TitleField row={detail.value.task} apply={apply} titleId={titleId}>
-            <TitleText title={detail.value.task.title} marks={detail.value.task.title_marks} />
-          </TitleField>
+          <TitleLinkStates states={titleStates}>
+            <TitleField row={detail.value.task} apply={apply} titleId={titleId}>
+              {/* Its links are chips that open, reached by Tab, with their card on focus (R-3.6.96, R-3.6.97). */}
+              <TitleText
+                title={detail.value.task.title}
+                marks={detail.value.task.title_marks}
+                place={detail.value.task}
+                focusable
+                onLink={(link) => {
+                  openTitleLink(detail.value.task, link);
+                }}
+                onOpenNote={openTaskNote}
+              />
+            </TitleField>
+          </TitleLinkStates>
           <TaskFields detail={detail.value} apply={apply} />
           <dl className="fields">
             <dt>{t("detail.location")}</dt>
@@ -202,6 +226,16 @@ export function TaskDetailPanel({
               }
             >
               {t("detail.promote")}
+            </button>
+            {/* "Copy link" (R-3.6.100). */}
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                copyLink({ kind: "task", task: refOf(detail.value.task) });
+              }}
+            >
+              {t("link.copy")}
             </button>
           </div>
         </>

@@ -2073,12 +2073,12 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   chip reads "New project: Name", and saving one says the project was made (§Q7 of
   docs/proposals/projects-tasks-notes-ux.md, docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md). Saving sends the text, the ignored spans and that grammar's locale; the core writes the line.
 - **R-3.6.19** The note editor (CodeMirror 6) decorates only from the core's parse: heading lines,
-  checkboxes, tokens as chips worded per locale, `@id` hidden, links and tags marked, code and
+  checkboxes, tokens as chips worded per locale, `@id` hidden, links as chips (R-3.6.96) and tags marked, code and
   frontmatter lines styled, bold, italic, strikethrough and code spans styled with their delimiters
   hidden (R-3.1.63), a wiki link with text (`[[Note|text]]`, R-3.1.23) showing only its text,
   `query` blocks as live task lists. The core's UTF-8 byte spans are
   converted to UTF-16 per text and never split a character. The lines the cursor is on show their
-  raw syntax; a Source button shows the raw text everywhere. Clicking a checkbox completes or reopens
+  raw syntax, except a link, which unfolds only when the cursor is inside or beside it (R-3.6.96); a Source button shows the raw text everywhere. Clicking a checkbox completes or reopens
   the task through the core; Ctrl/Cmd-click on a link opens the linked note, on a web address
   (http or https) opens it in the browser as a task title's link does, on a link the core can't
   resolve says "“<target>” isn't in this vault" as a task title's link does (docs/decisions/2026-11-28-afternoon-answers-editor-missing-links-vault-restore-verification-pairs.md; R-3.6.13; docs/decisions/2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables.md), and on a task link
@@ -2099,7 +2099,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   takes in another program's version, R-3.10.1); overlapping edits keep both in a conflict
   callout (R-3.4.13).
 - **R-3.6.21** Typing `[[` in the editor offers notes and headings from the core's search, and `[[@`
-  offers tasks; a choice completes the link.
+  offers tasks, those without an id too (one is given when chosen, `EnsureId`); a choice completes
+  the link through `link_target`, so it resolves to the note chosen even when another note has the
+  same title (R-3.10.38).
 - **R-3.6.22** Beside the note, a panel lists what links to it (open tasks before done ones), and the
   note's conflict cards show above its text.
 - **R-3.6.23** The Changes feed groups the core's history by actor, with entries less than 15 minutes
@@ -2412,8 +2414,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   Insert table (R-3.6.66; it inserts, so it never shows pressed). Each is a
   plain text edit in the editor, saved as typing is: an inline style wraps the selection (each line's
   selected text, without the spaces around it; an empty selection gets the pair with the cursor
-  inside) or, when the selection is in that style, removes its delimiters; Link makes `[text]()` with
-  the cursor where the address goes, or turns a link the selection is in back into its text; a
+  inside) or, when the selection is in that style, removes its delimiters; Link (and Mod+K) opens the
+  "Link to…" picker (R-3.6.98), or on a link offers "Change link…" and "Remove link"; a
   heading, list or quote applies to the selected lines (the cursor's line), and a list kind or quote
   every line already has is taken away (a task line is never made a heading). A button shows pressed
   when the core's parse says the format is there: the heading level of the selected lines, the style
@@ -2460,7 +2462,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   do, Done or All, unless its query fixes it) and "Printed" with the date in the user's date format
   (R-3.6.7); then a note as it reads in the normal view (from the core's parse of its text as it is
   now, unsaved edits included: headings, lists, tasks as checkboxes, tokens as chips, `@id` hidden,
-  markup hidden, a link with text followed by its target in brackets, images and other embeds,
+  markup hidden, a note or task link as its chip's text (a task link with a checkbox glyph for its state), a web link with text followed by its address in brackets (R-3.6.96), images and other embeds,
   Mermaid diagrams drawn in the light theme, code blocks highlighted, tables as grids (R-3.6.65), `query` blocks as their task
   lists), or a task list as shown (its groups, and each task's checkbox, title, due date, priority
   and project or note). No sidebar, toolbars, buttons, menus or hover actions; images and diagrams
@@ -3067,6 +3069,74 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   run with your account's access. It claims only what is built: no generated sandbox and no
   network allowlist (decision 2026-11-29-sandboxed-agents-mean-bring-your-own-sandbox-…) (assumed
   2026-11-30, not confirmed: where the page lives and what it says).
+- **R-3.6.96** Link chips (friendlier-linking §3.2, §3.7; decision 2026-11-30-linking-is-made-friendlier-chips-a-preview-card-one-picker-a): off the cursor, the live view
+  draws each wiki link and each markdown link to a note, task or web address as a chip: a note chip
+  (note icon and the link's text, else the note's title, `Title › Heading` for a heading link), a
+  task chip (a checkbox showing open, done or cancelled, the text or the task's title, and "Blocked",
+  its status and "Taken by <name>", worded as the task row's hold chip (R-3.6.70; assumed 2026-11-30, not confirmed), when they apply; the checkbox shows state only), a web chip (globe
+  icon and the text), a missing link (the target as written, dashed, a warning icon). The cursor
+  steps over a chip as one character until it enters; only the link the cursor is inside or beside
+  shows its syntax, the rest of the line keeps its chips. A chip is at most about 40 characters wide
+  and ellipsizes; its accessible name says the kind, the full text and the state ("Note: Q3 plan",
+  "Task: Send invoice, done, blocked", "Missing link: “Foo” isn't in this vault"); colours from
+  theme tokens at 4.5:1 in both themes. A drawn table cell (R-3.6.65) and a task title (R-3.6.13)
+  show the same chips, a list sending one `link_states` for all its titles. The editor asks for the
+  states only when the set of targets changed or the vault's revision did. Source mode shows the raw
+  text.
+- **R-3.6.97** The preview card (friendlier-linking §3.3): after 400 ms of hover on a chip, or of the
+  cursor resting in or beside a link, and on focus of a title link in the detail panel: a note's
+  title, folder and first lines (R-3.10.38) with "Open"; a task's state, title, due, priority,
+  status, assignees, "Blocked by …" and note, with "Open" and "Open note"; a web address with "Open
+  in browser", nothing fetched. In a note's editor, where no details panel is, a task's card has
+  "Open note" only, which opens its note at the task's line as Ctrl/Cmd+click does (assumed
+  2026-11-30, not confirmed). It stays while the pointer is over it, Escape closes it, it never
+  takes focus (WCAG 1.4.13), no animation under reduced motion. Opening: Ctrl/Cmd+click and the
+  card's "Open" as before, and Mod+Enter in the editor opens the link at the cursor.
+- **R-3.6.98** "Link to…", one picker (friendlier-linking §3.4, §3.7): Mod+K and the toolbar's Link
+  button in a note's text, and Mod+K while a task title is edited, open a combobox over a listbox at
+  the selection with labelled groups: Notes (ranked as the one search field ranks them, at most 8),
+  Projects, Headings (when the text has a `#`), Tasks (open first, then done and cancelled, at most
+  5; a task without an id gets one when picked, `EnsureId`). The selected text becomes the link's
+  text unless it equals what the chip shows; with none, the link goes in at the cursor. "Create
+  note “<text>”" is the last row when no note matches the text exactly: the note is made in the
+  folder of the note being edited (from a task title, of the task's note), then linked, one undo
+  step for the text. A typed `http`/`https` address offers "Link to <address>". On a link, Mod+K
+  and the button offer "Change link…" (the picker, keeping the text) and "Remove link" (its text
+  stays). A selection with `[`, `]` or a line break says why it can't be a link's text; in a table
+  cell the link is written without text, and the picker says so. `[[` and `[[@` keep working, through
+  the same rows. Built so (code in app/src/shell/links/, app/src/shell/editor/linkPick.ts): the
+  picker's text field starts with the selection (when it has no line break), selected, so typing
+  replaces it; with nothing typed it lists the vault's first notes and its projects, tasks only once
+  something is typed; Projects are those whose title has every typed word (ignoring case and
+  accents), by title, a project's index note listed there and not under Notes; Headings come once
+  a word follows the `#`, from the notes the part before it finds; "Create note" is offered unless
+  a listed note's or project's title equals the text ignoring case and accents, and never for a
+  text with `#`, `|`, `[` or `]`, which no link can name; a click outside closes the picker,
+  leaving focus where it went (in a task title, back on the title); in a task title the picker has no "Change link…" or "Remove link"
+  (the title is edited as text);
+  the title field is a combobox (its `[[` suggestions); task-title chips show the preview card after
+  a hover's pause in list rows too, where a task's card has "Open" (its details) and "Open note"
+  (its note at its line), and the detail panel's title is an edit button under its text, labelled
+  by it, so its links are reached by Tab after it; a list over several vaults sends one
+  `link_states` per vault (assumed 2026-11-30, not confirmed).
+- **R-3.6.99** The "/" menu (friendlier-linking §3.5): typing "/" at a line's start (after
+  indentation, a list, quote or task marker) or after a space or tab opens a menu, never in a code
+  block, inline code, frontmatter, a link, an address or mid-word. The "/" is written as typed;
+  picking an item replaces it and the filter after it with the item's edit; Escape, a space,
+  Backspace past the "/" or a filter matching nothing closes the menu and leaves the text as typed.
+  Items, each an existing action: Link…, Link to a task…, Task, Heading 1–3, Bulleted list, Numbered
+  list, Quote, Code block, Diagram (a Mermaid fence), Table (R-3.6.66), Date (on a task line the
+  date picker sets its due date; elsewhere the picked date is written as `YYYY-MM-DD`). Filtered by
+  words, ignoring case and accents, against each item's name and its per-locale keywords from the
+  catalogues.
+- **R-3.6.100** "Copy link" and drag to link (friendlier-linking §3.6): "Copy link" in the tree's
+  note menu, a note's "…" menu, a task row's menu, the detail panel and the preview card copies plain
+  text `[[<link_target>]]` or `[[@id]]` (an id given first, `EnsureId`) and says "Link copied". A
+  note dragged from the tree or a task from a list onto a note's text is linked at the drop point
+  (`dropEffect` link); nothing moves. Every task row drags for this; a list that doesn't reorder or
+  reschedule (R-3.6.46) offers the drag as a link only and takes no drop of it. A note or task from
+  another vault is not linked: the editor says links work only within one vault (assumed
+  2026-11-30, not confirmed).
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -3782,6 +3852,35 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   attachments and other files are not notes), the week adding up its days; `asked` the distinct
   blockers it added that ask a person now (R-3.10.35), distinct over the whole week for `week`. Computed from the activity cache (R-3.3.96); the Agents page's first paint from a
   warm cache is under 100 ms for a week of 5,000 changes (a benchmark test).
+- **R-3.10.38** Links in the session's shapes (docs/proposals/friendlier-linking.md §3.1; decision 2026-11-30-linking-is-made-friendlier-chips-a-preview-card-one-picker-a):
+  the core alone writes link syntax. `link_for(from, to, text, in_table_cell)` gives `[[T]]`,
+  `[[T|text]]` (text only when it differs from what the chip would show anyway, R-3.6.96),
+  `[[T#Heading]]`, `[[@id]]`/`[[@id|text]]`, or `[text](https://…)` for a web address, and is
+  checked before it is given: parsed and resolved from `from`, it points at `to`, or it is
+  refused; a text with `[`, `]` or a line break is `invalid` with field `text` (R-3.1.23), an
+  address that isn't `http`/`https` or has spaces or brackets `invalid` with field `address`, a
+  note no `[[…]]` can name (`#`, `|` or a bracket in its title, file name and path) `invalid`; in
+  a table cell no text is written, and a `|` in an address is written `%7C` (R-3.1.69; review
+  question delta1#2, assumed 2026-11-30, not confirmed). `link_target(note)` gives what to write inside `[[…]]` so the link resolves
+  back to that note through R-3.1.49: its title when the title resolves to it, else its file name
+  without `.md` when that does, else its path without `.md`; `suggest`, the picker, "Copy link" and
+  drag write through it, so a picked link always points at the picked note. `Op::EnsureId { task }`
+  gives a task without an `@id` one (`ops::task::ensure_id`): one line-local write as the actor,
+  recorded in history; `suggest` lists tasks without an id too, with their `TaskRef`.
+  `link_states(from, links)` gives, per link, from the index alone (no file read): for a note its
+  path and title (and whether a heading it names is found), for a task its title, status, shown
+  status, blocked (R-3.10.29), its holder (R-3.10.30) and its note, for a file its kind, anything
+  else `missing`; 2,000 links under 20 ms (a benchmark test). A link's query may name the note it
+  is written in (`from`), so a task list asks once for all its titles' links, each resolved from
+  its own note; a task title's mark (`TitleMark`) carries its link's heading and own text, for the
+  title's chip (R-3.6.96). `link_preview(from, link)` gives, on
+  hover or focus only, a note's first lines as plain text parts (at most 5 lines or 300 characters
+  of its body after the title, embeds named, not drawn) or a task's detail as `get_task` gives it.
+  A part (`PreviewPart`) is `text`, a `link` with the words its chip shows (its text, else the
+  note's or task's title, `Title › Heading` for a heading) or an `embed` with its file's name;
+  markup delimiters, heading, list and quote markers, checkboxes and task tokens are left out,
+  and code blocks, thematic breaks and HTML comments skipped. A file's kind is the notes tree's
+  (R-3.10.14), and a heading is found as lint finds it (letter case and Unicode form ignored).
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

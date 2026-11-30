@@ -18,10 +18,12 @@ import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { matchTaskKey, nextPriority } from "./taskKeys";
 import { firstLink, useOpenTitleLink } from "./titleLinks";
 import { TaskRowView, type RowFold } from "./TaskRowView";
+import { TitleLinkStates, useTitleLinkStates } from "./titleChips";
 import { rememberedFolds, rememberFolds } from "./statusMemory";
 import { rowKey, subtreeKeys, taskTree, type TreeRow } from "./tree";
 import { useVirtualList } from "./useVirtualList";
 import { usePressHold } from "./pressHold";
+import { offerLink, useCopyLink } from "../links/copyLink";
 import { isOpened, openedOf, refOf, useChooseStatus, useTaskActions, useUndoToast, type OpenedTask } from "./useTaskActions";
 
 type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage" | "give"; readonly row: TaskRow };
@@ -179,6 +181,7 @@ export function TaskList({
   const inVault = useInVault();
   const { vaults } = useAppState();
   const t = useT();
+  const copyLink = useCopyLink();
   const intl = useIntl();
   const today = localDate(new Date());
   // R-3.6.67: the parents folded in this list, as the user chose them on this device; the others
@@ -384,289 +387,304 @@ export function TaskList({
   // never does, whatever drag the list still remembers.
   const ownDrag = (event: React.DragEvent): boolean => Array.from(event.dataTransfer.types).includes(TASK_DRAG_TYPE);
 
+  const titleStates = useTitleLinkStates(rows);
+
   const closeOverlay = () => {
     setOverlay({ kind: "none" });
     list.current?.focus();
   };
 
   return (
-    <div className={`tasks${detail === null ? "" : " tasks--detail"}`}>
-      {/* A tree for assistive technology (R-3.6.67): each row's level, place among its siblings
-          and, for a parent, whether its subtasks are shown. */}
-      <ul
-        ref={list}
-        className="task-list"
-        role="tree"
-        aria-label={label}
-        aria-activedescendant={activeId}
-        tabIndex={0}
-        onKeyDown={onKeyDown}
-        onMouseDownCapture={(event) => {
-          if (event.button !== 0) return;
-          // The rows whose actions are on their own line now: the selected one, and the one
-          // focus is in (a row's button, as a click or a closed dialog leaves it).
-          const lines: string[] = [];
-          const chosen = shown[index];
-          if (chosen !== undefined) lines.push(`task-${rowKey(chosen)}`);
-          const focusedRow = document.activeElement?.closest('[role="treeitem"]');
-          if (focusedRow !== null && focusedRow !== undefined && list.current?.contains(focusedRow) === true) lines.push(focusedRow.id);
-          hold.press(lines);
-        }}
-      >
-        {virtual.runs.flatMap((run) => [
-          ...(run.before > 0 ? [<li key={`before:${String(run.start)}`} role="presentation" aria-hidden="true" className="task-spacer" style={{ height: run.before }} />] : []),
-          ...items.list.slice(run.start, run.end).map((item) => {
-            if (item.kind === "heading") {
-              const heading = item.heading;
-              const text = headingText(heading);
-              const first = shown[item.row];
-              const defaults = addTo === undefined ? undefined : headingDefaults(heading, addTo.defaults, today);
-              // A project heading's tasks go to that project's vault (an "All vaults" list).
-              const vault = heading.kind === "project" && first !== undefined ? (vaults?.find((v) => v.id === first.vault) ?? addTo?.vault ?? null) : (addTo?.vault ?? null);
-              const target = rescheduleTo(heading) !== undefined;
+    // One `linkStates` for all the titles' links (R-3.6.96), not one per row.
+    <TitleLinkStates states={titleStates}>
+      <div className={`tasks${detail === null ? "" : " tasks--detail"}`}>
+        {/* A tree for assistive technology (R-3.6.67): each row's level, place among its siblings
+            and, for a parent, whether its subtasks are shown. */}
+        <ul
+          ref={list}
+          className="task-list"
+          role="tree"
+          aria-label={label}
+          aria-activedescendant={activeId}
+          tabIndex={0}
+          onKeyDown={onKeyDown}
+          onMouseDownCapture={(event) => {
+            if (event.button !== 0) return;
+            // The rows whose actions are on their own line now: the selected one, and the one
+            // focus is in (a row's button, as a click or a closed dialog leaves it).
+            const lines: string[] = [];
+            const chosen = shown[index];
+            if (chosen !== undefined) lines.push(`task-${rowKey(chosen)}`);
+            const focusedRow = document.activeElement?.closest('[role="treeitem"]');
+            if (focusedRow !== null && focusedRow !== undefined && list.current?.contains(focusedRow) === true) lines.push(focusedRow.id);
+            hold.press(lines);
+          }}
+        >
+          {virtual.runs.flatMap((run) => [
+            ...(run.before > 0 ? [<li key={`before:${String(run.start)}`} role="presentation" aria-hidden="true" className="task-spacer" style={{ height: run.before }} />] : []),
+            ...items.list.slice(run.start, run.end).map((item) => {
+              if (item.kind === "heading") {
+                const heading = item.heading;
+                const text = headingText(heading);
+                const first = shown[item.row];
+                const defaults = addTo === undefined ? undefined : headingDefaults(heading, addTo.defaults, today);
+                // A project heading's tasks go to that project's vault (an "All vaults" list).
+                const vault = heading.kind === "project" && first !== undefined ? (vaults?.find((v) => v.id === first.vault) ?? addTo?.vault ?? null) : (addTo?.vault ?? null);
+                const target = rescheduleTo(heading) !== undefined;
+                return (
+                  // A heading between rows: presentation, so the tree's rows stay its only items.
+                  <li
+                    key={item.key}
+                    ref={virtual.enabled ? virtual.measure : undefined}
+                    data-vkey={item.key}
+                    role="presentation"
+                    className={`task-group task-group--${heading.kind}${target ? " task-drop-day" : ""}`}
+                    onDragOver={(event) => {
+                      if (ownDrag(event) && target) event.preventDefault();
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      if (ownDrag(event)) drop({ row: null, group: heading });
+                      else setDragging(null);
+                    }}
+                  >
+                    <span className="task-group__title">{text}</span>
+                    {defaults !== undefined && adding !== item.key && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="icon-button task-group__add"
+                        aria-label={t("addTask.openIn", { group: text })}
+                        onClick={() => {
+                          setAdding(item.key);
+                        }}
+                      >
+                        <span aria-hidden="true">{GLYPHS.add}</span>
+                      </button>
+                    )}
+                    {defaults !== undefined && adding === item.key && (
+                      <div className="task-group__form">
+                        <AddTaskRow
+                          vault={vault}
+                          defaults={defaults}
+                          group={text}
+                          open
+                          onClose={() => {
+                            setAdding(null);
+                            list.current?.focus();
+                          }}
+                        />
+                      </div>
+                    )}
+                  </li>
+                );
+              }
+              const i = item.index;
+              const row = shown[i];
+              const place = tree[i];
+              if (row === undefined || place === undefined) return null;
+              const fold: RowFold | undefined = !anyParent
+                ? undefined
+                : place.children === 0
+                  ? { kind: "leaf" }
+                  : {
+                      kind: "parent",
+                      expanded: place.expanded,
+                      onToggle: () => {
+                        setSelected(i);
+                        setFolded(row, place.expanded);
+                      },
+                    };
+              const dropClass = canMove(row) ? "task-drop" : canDrop(row, i) ? "task-drop-day" : "";
               return (
-                // A heading between rows: presentation, so the tree's rows stay its only items.
                 <li
                   key={item.key}
+                  id={`task-${rowKey(row)}`}
                   ref={virtual.enabled ? virtual.measure : undefined}
                   data-vkey={item.key}
-                  role="presentation"
-                  className={`task-group task-group--${heading.kind}${target ? " task-drop-day" : ""}`}
+                  role="treeitem"
+                  aria-selected={i === index}
+                  aria-level={place.level}
+                  aria-setsize={place.setsize}
+                  aria-posinset={place.posinset}
+                  aria-expanded={place.children === 0 ? undefined : place.expanded}
+                  // Every row drags to be linked in a note's text (R-3.6.100); only where the list
+                  // reorders or reschedules does it also move (R-3.6.46).
+                  draggable
+                  className={[dropClass, place.level > 1 ? "task-row--sub" : ""].filter((c) => c !== "").join(" ") || undefined}
+                  style={place.level > 1 ? ({ "--task-level": String(place.level - 1) } as React.CSSProperties) : undefined}
+                  onDragStart={(event) => {
+                    offerLink(event.dataTransfer, { kind: "task", task: refOf(row) });
+                    if (!(reorderable || reschedule)) {
+                      // A link only: the list takes no drop of it (a drop here would change nothing the user sees).
+                      event.dataTransfer.effectAllowed = "link";
+                      return;
+                    }
+                    event.dataTransfer.setData(TASK_DRAG_TYPE, rowKey(row));
+                    setDragging(row);
+                  }}
+                  onDragEnd={() => {
+                    setDragging(null);
+                  }}
                   onDragOver={(event) => {
-                    if (ownDrag(event) && target) event.preventDefault();
+                    if (ownDrag(event) && canDrop(row, i)) event.preventDefault();
                   }}
                   onDrop={(event) => {
                     event.preventDefault();
-                    if (ownDrag(event)) drop({ row: null, group: heading });
-                    else setDragging(null);
+                    if (!ownDrag(event)) {
+                      setDragging(null);
+                      return;
+                    }
+                    if (dragging === null || !canDrop(row, i)) return;
+                    drop({ row, group: items.groupOf[i] });
                   }}
                 >
-                  <span className="task-group__title">{text}</span>
-                  {defaults !== undefined && adding !== item.key && (
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      className="icon-button task-group__add"
-                      aria-label={t("addTask.openIn", { group: text })}
-                      onClick={() => {
-                        setAdding(item.key);
-                      }}
-                    >
-                      <span aria-hidden="true">{GLYPHS.add}</span>
-                    </button>
-                  )}
-                  {defaults !== undefined && adding === item.key && (
-                    <div className="task-group__form">
-                      <AddTaskRow
-                        vault={vault}
-                        defaults={defaults}
-                        group={text}
-                        open
-                        onClose={() => {
-                          setAdding(null);
-                          list.current?.focus();
-                        }}
-                      />
-                    </div>
-                  )}
+                  <TaskRowView
+                    row={row}
+                    fold={fold}
+                    breadcrumb={place.breadcrumb}
+                    selected={i === index}
+                    hold={hold.holdOf(`task-${rowKey(row)}`)}
+                    editing={editing !== null && sameRef(editing, refOf(row))}
+                    onSelect={() => {
+                      setSelected(i);
+                    }}
+                    onToggle={() => void toggle(row)}
+                    onOpen={() => {
+                      setSelected(i);
+                      setDetail(openedOf(row));
+                    }}
+                    onRename={(title) => {
+                      setEditing(null);
+                      list.current?.focus();
+                      if (title.trim() === "" || title === row.title) return;
+                      // The opened panel follows the task by its title when it has no `@id`: it moves to
+                      // the new title with the rename (the core writes it trimmed). Only the panel open
+                      // at rename time moves: one opened while the write runs keeps its own task.
+                      const opened = detail !== null && isOpened(detail, row) ? detail : null;
+                      void apply(row, [{ kind: "set_title", task: refOf(row), title }]).then((result) => {
+                        if (result !== null && opened !== null) setDetail((d) => (d === opened ? { ...opened, title: title.trim() } : d));
+                      });
+                    }}
+                    onCancelEdit={() => {
+                      setEditing(null);
+                    }}
+                    onOpenLink={(link) => {
+                      setSelected(i);
+                      openLink(row, link);
+                    }}
+                    onEdit={() => {
+                      setSelected(i);
+                      setEditing(refOf(row));
+                    }}
+                    statusOpen={statusMenu === rowKey(row)}
+                    onStatusOpenChange={(open) => {
+                      setStatusMenu(open ? rowKey(row) : null);
+                      // Closed by a choice or Escape: the list's keys go on from the row.
+                      if (!open && statusMenu === rowKey(row)) list.current?.focus();
+                    }}
+                    actions={{
+                      onDate: () => {
+                        setSelected(i);
+                        setOverlay({ kind: "due", row });
+                      },
+                      onStatus: (pick) => {
+                        setSelected(i);
+                        void chooseStatus(row, pick);
+                      },
+                      onPriority: (priority) => void apply(row, [{ kind: "set_priority", task: refOf(row), priority }]),
+                      onProject: () => {
+                        setSelected(i);
+                        setOverlay({ kind: "triage", row });
+                      },
+                      onOpenNote: () => {
+                        navigate(formatHash({ section: "notes", path: row.path, line: row.line, ...inVault(row.vault) }));
+                      },
+                      onCopyLink: () => {
+                        copyLink({ kind: "task", task: refOf(row) });
+                      },
+                      onPromote: () =>
+                        void apply(row, [{ kind: "promote_to_note", task: refOf(row) }]).then((result) => {
+                          const created = result?.created ?? null;
+                          if (created !== null) navigate(formatHash({ section: "notes", path: created, ...inVault(row.vault) }));
+                        }),
+                      // R-3.6.70: the conditional claim; a refusal says why in the app's words.
+                      onTake: () => void apply(row, [{ kind: "claim_task", task: refOf(row) }]),
+                      onRelease: () => void apply(row, [{ kind: "release_claim", task: refOf(row) }]),
+                      // R-3.6.85: the agent, the context and the ready prompt.
+                      onGive: () => {
+                        setSelected(i);
+                        setOverlay({ kind: "give", row });
+                      },
+                      // R-3.6.67: one change, undone by the toast's Undo.
+                      onCompleteSubtasks: () =>
+                        void apply(row, [{ kind: "complete_subtasks", task: refOf(row) }]).then((result) => {
+                          if (result !== null) undoToast(row.vault, result, t("task.subtasksCompleted"));
+                        }),
+                      // Undoable through history: the toast's Undo restores the line (06 "Task views").
+                      onDelete: () =>
+                        void apply(row, [{ kind: "delete_task", task: refOf(row) }]).then((result) => {
+                          if (result === null) return;
+                          if (detail !== null && isOpened(detail, row)) setDetail(null);
+                          undoToast(row.vault, result, t("task.deleted"));
+                        }),
+                    }}
+                  >
+                    {below?.(row, place.index)}
+                  </TaskRowView>
                 </li>
               );
-            }
-            const i = item.index;
-            const row = shown[i];
-            const place = tree[i];
-            if (row === undefined || place === undefined) return null;
-            const fold: RowFold | undefined = !anyParent
-              ? undefined
-              : place.children === 0
-                ? { kind: "leaf" }
-                : {
-                    kind: "parent",
-                    expanded: place.expanded,
-                    onToggle: () => {
-                      setSelected(i);
-                      setFolded(row, place.expanded);
-                    },
-                  };
-            const dropClass = canMove(row) ? "task-drop" : canDrop(row, i) ? "task-drop-day" : "";
-            return (
-              <li
-                key={item.key}
-                id={`task-${rowKey(row)}`}
-                ref={virtual.enabled ? virtual.measure : undefined}
-                data-vkey={item.key}
-                role="treeitem"
-                aria-selected={i === index}
-                aria-level={place.level}
-                aria-setsize={place.setsize}
-                aria-posinset={place.posinset}
-                aria-expanded={place.children === 0 ? undefined : place.expanded}
-                draggable={reorderable || reschedule}
-                className={[dropClass, place.level > 1 ? "task-row--sub" : ""].filter((c) => c !== "").join(" ") || undefined}
-                style={place.level > 1 ? ({ "--task-level": String(place.level - 1) } as React.CSSProperties) : undefined}
-                onDragStart={(event) => {
-                  event.dataTransfer.effectAllowed = "move";
-                  event.dataTransfer.setData(TASK_DRAG_TYPE, rowKey(row));
-                  setDragging(row);
-                }}
-                onDragEnd={() => {
-                  setDragging(null);
-                }}
-                onDragOver={(event) => {
-                  if (ownDrag(event) && canDrop(row, i)) event.preventDefault();
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  if (!ownDrag(event)) {
-                    setDragging(null);
-                    return;
-                  }
-                  if (dragging === null || !canDrop(row, i)) return;
-                  drop({ row, group: items.groupOf[i] });
-                }}
-              >
-                <TaskRowView
-                  row={row}
-                  fold={fold}
-                  breadcrumb={place.breadcrumb}
-                  selected={i === index}
-                  hold={hold.holdOf(`task-${rowKey(row)}`)}
-                  editing={editing !== null && sameRef(editing, refOf(row))}
-                  onSelect={() => {
-                    setSelected(i);
-                  }}
-                  onToggle={() => void toggle(row)}
-                  onOpen={() => {
-                    setSelected(i);
-                    setDetail(openedOf(row));
-                  }}
-                  onRename={(title) => {
-                    setEditing(null);
-                    list.current?.focus();
-                    if (title.trim() === "" || title === row.title) return;
-                    // The opened panel follows the task by its title when it has no `@id`: it moves to
-                    // the new title with the rename (the core writes it trimmed). Only the panel open
-                    // at rename time moves: one opened while the write runs keeps its own task.
-                    const opened = detail !== null && isOpened(detail, row) ? detail : null;
-                    void apply(row, [{ kind: "set_title", task: refOf(row), title }]).then((result) => {
-                      if (result !== null && opened !== null) setDetail((d) => (d === opened ? { ...opened, title: title.trim() } : d));
-                    });
-                  }}
-                  onCancelEdit={() => {
-                    setEditing(null);
-                  }}
-                  onOpenLink={(link) => {
-                    setSelected(i);
-                    openLink(row, link);
-                  }}
-                  onEdit={() => {
-                    setSelected(i);
-                    setEditing(refOf(row));
-                  }}
-                  statusOpen={statusMenu === rowKey(row)}
-                  onStatusOpenChange={(open) => {
-                    setStatusMenu(open ? rowKey(row) : null);
-                    // Closed by a choice or Escape: the list's keys go on from the row.
-                    if (!open && statusMenu === rowKey(row)) list.current?.focus();
-                  }}
-                  actions={{
-                    onDate: () => {
-                      setSelected(i);
-                      setOverlay({ kind: "due", row });
-                    },
-                    onStatus: (pick) => {
-                      setSelected(i);
-                      void chooseStatus(row, pick);
-                    },
-                    onPriority: (priority) => void apply(row, [{ kind: "set_priority", task: refOf(row), priority }]),
-                    onProject: () => {
-                      setSelected(i);
-                      setOverlay({ kind: "triage", row });
-                    },
-                    onOpenNote: () => {
-                      navigate(formatHash({ section: "notes", path: row.path, line: row.line, ...inVault(row.vault) }));
-                    },
-                    onPromote: () =>
-                      void apply(row, [{ kind: "promote_to_note", task: refOf(row) }]).then((result) => {
-                        const created = result?.created ?? null;
-                        if (created !== null) navigate(formatHash({ section: "notes", path: created, ...inVault(row.vault) }));
-                      }),
-                    // R-3.6.70: the conditional claim; a refusal says why in the app's words.
-                    onTake: () => void apply(row, [{ kind: "claim_task", task: refOf(row) }]),
-                    onRelease: () => void apply(row, [{ kind: "release_claim", task: refOf(row) }]),
-                    // R-3.6.85: the agent, the context and the ready prompt.
-                    onGive: () => {
-                      setSelected(i);
-                      setOverlay({ kind: "give", row });
-                    },
-                    // R-3.6.67: one change, undone by the toast's Undo.
-                    onCompleteSubtasks: () =>
-                      void apply(row, [{ kind: "complete_subtasks", task: refOf(row) }]).then((result) => {
-                        if (result !== null) undoToast(row.vault, result, t("task.subtasksCompleted"));
-                      }),
-                    // Undoable through history: the toast's Undo restores the line (06 "Task views").
-                    onDelete: () =>
-                      void apply(row, [{ kind: "delete_task", task: refOf(row) }]).then((result) => {
-                        if (result === null) return;
-                        if (detail !== null && isOpened(detail, row)) setDetail(null);
-                        undoToast(row.vault, result, t("task.deleted"));
-                      }),
-                  }}
-                >
-                  {below?.(row, place.index)}
-                </TaskRowView>
-              </li>
-            );
-          }),
-        ])}
-        {virtual.after > 0 && <li role="presentation" aria-hidden="true" className="task-spacer" style={{ height: virtual.after }} />}
-      </ul>
-      {/* The keys it names include Mod+Enter, ⌘ on macOS and the catalogue's Ctrl elsewhere (R-3.6.14). */}
-      <p className="visually-hidden">{t("tasks.keysHint", { mod: keyboard === "mac" ? "⌘" : t("shortcut.mod") })}</p>
-      {detail !== null && (
-        <TaskDetailPanel
-          task={follow(detail, rows)}
-          opened={detail}
-          onClose={() => {
-            setDetail(null);
-            list.current?.focus();
-          }}
-          onNavigate={navigate}
-          onOpenTask={setDetail}
-        />
-      )}
-      {viewing !== null && (
-        <PdfViewer
-          vault={viewing.vault}
-          path={viewing.path}
-          onClose={() => {
-            setViewing(null);
-            list.current?.focus();
-          }}
-        />
-      )}
-      {overlay.kind === "due" && (
-        <DueDialog
-          initial={overlay.row.due}
-          vault={overlay.row.vault}
-          onClose={closeOverlay}
-          onPick={(due) => {
-            closeOverlay();
-            void apply(overlay.row, [{ kind: "set_due", task: refOf(overlay.row), due }]);
-          }}
-        />
-      )}
-      {overlay.kind === "give" && <GiveDialog row={overlay.row} onClose={closeOverlay} />}
-      {overlay.kind === "triage" && (
-        <ProjectDialog
-          vault={overlay.row.vault}
-          onClose={closeOverlay}
-          onPick={(project) => {
-            closeOverlay();
-            void apply(overlay.row, [{ kind: "set_project", task: refOf(overlay.row), project: project.key }]);
-          }}
-        />
-      )}
-    </div>
+            }),
+          ])}
+          {virtual.after > 0 && <li role="presentation" aria-hidden="true" className="task-spacer" style={{ height: virtual.after }} />}
+        </ul>
+        {/* The keys it names include Mod+Enter, ⌘ on macOS and the catalogue's Ctrl elsewhere (R-3.6.14). */}
+        <p className="visually-hidden">{t("tasks.keysHint", { mod: keyboard === "mac" ? "⌘" : t("shortcut.mod") })}</p>
+        {detail !== null && (
+          <TaskDetailPanel
+            task={follow(detail, rows)}
+            opened={detail}
+            onClose={() => {
+              setDetail(null);
+              list.current?.focus();
+            }}
+            onNavigate={navigate}
+            onOpenTask={setDetail}
+          />
+        )}
+        {viewing !== null && (
+          <PdfViewer
+            vault={viewing.vault}
+            path={viewing.path}
+            onClose={() => {
+              setViewing(null);
+              list.current?.focus();
+            }}
+          />
+        )}
+        {overlay.kind === "due" && (
+          <DueDialog
+            initial={overlay.row.due}
+            vault={overlay.row.vault}
+            onClose={closeOverlay}
+            onPick={(due) => {
+              closeOverlay();
+              void apply(overlay.row, [{ kind: "set_due", task: refOf(overlay.row), due }]);
+            }}
+          />
+        )}
+        {overlay.kind === "give" && <GiveDialog row={overlay.row} onClose={closeOverlay} />}
+        {overlay.kind === "triage" && (
+          <ProjectDialog
+            vault={overlay.row.vault}
+            onClose={closeOverlay}
+            onPick={(project) => {
+              closeOverlay();
+              void apply(overlay.row, [{ kind: "set_project", task: refOf(overlay.row), project: project.key }]);
+            }}
+          />
+        )}
+      </div>
+    </TitleLinkStates>
   );
 }

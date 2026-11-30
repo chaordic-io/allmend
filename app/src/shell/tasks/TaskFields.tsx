@@ -17,6 +17,7 @@ import { refOf, useChooseStatus } from "./useTaskActions";
 import { PRIORITIES, priorityOf } from "./priority";
 import { currentPick } from "./statusMenu";
 import { TaskStatusMenu, useStatusLabel } from "./StatusMenu";
+import { TitleInput } from "./TitleInput";
 
 type Apply = (row: TaskRow, ops: readonly Op[]) => Promise<unknown>;
 
@@ -254,41 +255,37 @@ function ListField({
 
 /** The panel's title, edited in place on click (Enter or leaving the field saves, Escape cancels). */
 export function TitleField({ row, apply, titleId, children }: { readonly row: TaskRow; readonly apply: Apply; readonly titleId: string; readonly children: React.ReactNode }) {
-  const t = useT();
   const [editing, setEditing] = useState(false);
   const save = (value: string) => {
     setEditing(false);
     if (value.trim() !== "" && value !== row.title) void apply(row, [{ kind: "set_title", task: refOf(row), title: value }]);
   };
   return (
-    <h2 id={titleId} className="detail__title">
+    // The panel is named by the title's text: the heading while it is edited.
+    <h2 id={editing ? titleId : undefined} className="detail__title">
       {editing ? (
-        <input
-          className="task__edit"
-          aria-label={t("task.editTitle")}
-          defaultValue={row.title}
-          ref={(field) => {
-            field?.focus();
+        <TitleInput
+          row={row}
+          onEnter={save}
+          onEscape={() => {
+            setEditing(false);
           }}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-            if (event.key === "Enter") save(event.currentTarget.value);
-            if (event.key === "Escape") setEditing(false);
-          }}
-          onBlur={(event) => {
-            save(event.currentTarget.value);
-          }}
+          onBlur={save}
         />
       ) : (
-        <button
-          type="button"
-          className="detail__title-button"
+        // A click on the title edits it; its links open, and are reached by Tab (R-3.6.97). The
+        // edit button lies under the text, as in a row, so no link sits inside a button.
+        <span
+          className="task__title detail__title-view"
           onClick={() => {
             setEditing(true);
           }}
         >
-          {children}
-        </button>
+          <button type="button" className="task__title-edit" aria-labelledby={titleId} />
+          <span id={titleId} className="task__title-text">
+            {children}
+          </span>
+        </span>
       )}
     </h2>
   );

@@ -18,9 +18,11 @@ mod context;
 mod error;
 mod file_ops;
 mod files;
+mod links;
 mod lists;
 pub mod merge;
 mod overwrites;
+mod preview;
 mod projects;
 mod reads;
 mod search;
@@ -854,7 +856,10 @@ impl Session {
     }
 
     /// The suggestion search (R-3.2.24, R-3.10.5): `[[` autocomplete and the capture pickers,
-    /// notes by title and text, headings, and tasks with an `@id` (only those can be linked).
+    /// notes by title and text, headings, and tasks with or without an `@id` (R-3.6.21). A
+    /// hit's `insert` always resolves back to what it names (R-3.10.38): a note or heading no
+    /// `[[…]]` can name is left out; a task without an `@id` has an empty `insert` and its
+    /// address in `task`, to give it one with `Op::EnsureId` when it is chosen.
     /// Ranked search is [`Session::search`] (R-3.2.29).
     #[must_use]
     pub fn suggest(&self, text: &str, kinds: &[SearchKind]) -> Vec<SearchHit> {
@@ -862,41 +867,52 @@ impl Session {
         let mut out = Vec::new();
         if kinds.contains(&SearchKind::Notes) {
             for h in self.index.search(text, Ix::Notes) {
+                // What resolves back to this note, not to another of the same title (R-3.6.21).
+                let Some(insert) = self.link_target(&h.path) else {
+                    continue;
+                };
                 out.push(SearchHit {
                     kind: SearchKind::Notes,
                     vault: self.id.clone(),
-                    insert: h.title.clone(),
+                    insert,
                     label: h.title,
                     path: h.path,
+                    task: None,
                 });
             }
         }
         if kinds.contains(&SearchKind::Headings) {
             for h in self.index.search_headings(text) {
+                // A heading with `#`, `|` or a bracket would make a link that points elsewhere.
+                if !links::wiki_safe(&h.text) {
+                    continue;
+                }
+                let Some(target) = self.link_target(&h.path) else {
+                    continue;
+                };
                 out.push(SearchHit {
                     kind: SearchKind::Headings,
                     vault: self.id.clone(),
-                    insert: format!("{}#{}", h.note_title, h.text),
+                    insert: format!("{target}#{}", h.text),
                     label: h.text,
                     path: h.path,
+                    task: None,
                 });
             }
         }
         if kinds.contains(&SearchKind::Tasks) {
             for h in self.index.search(text, Ix::Tasks) {
-                let Some(id) = h
-                    .task
-                    .and_then(|i| self.index.task(&h.path, i))
-                    .and_then(|t| t.id().cloned())
-                else {
+                let Some(t) = h.task.and_then(|i| self.index.task(&h.path, i)) else {
                     continue;
                 };
+                // A task without an id is offered too: it is given one when chosen (R-3.6.21).
                 out.push(SearchHit {
                     kind: SearchKind::Tasks,
                     vault: self.id.clone(),
-                    insert: format!("@{id}"),
+                    insert: t.id().map_or_else(String::new, |id| format!("@{id}")),
                     label: h.title,
                     path: h.path,
+                    task: Some(self.address(&t)),
                 });
             }
         }
@@ -1074,6 +1090,8 @@ fn title_marks(note: &ParsedNote, index: usize) -> Vec<TitleMark> {
                     syntax: l.syntax,
                     target: l.target.clone(),
                 }),
+                heading: l.heading.clone(),
+                text: l.text.clone(),
             })
         })
         .chain(
@@ -1086,6 +1104,8 @@ fn title_marks(note: &ParsedNote, index: usize) -> Vec<TitleMark> {
                         span: to_title(o.span)?,
                         target: o.tag.as_str().to_owned(),
                         link: None,
+                        heading: None,
+                        text: None,
                     })
                 }),
         )

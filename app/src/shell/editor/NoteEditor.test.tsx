@@ -1,10 +1,10 @@
 import { cssRule } from "../../test/css";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { startCompletion } from "@codemirror/autocomplete";
+import { acceptCompletion, moveCompletionSelection, startCompletion } from "@codemirror/autocomplete";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { NotePath, TaskId, VaultId } from "../../core/types";
 import { App } from "../../App";
@@ -19,6 +19,7 @@ import { settle } from "../../test/settle";
 import { ERROR_MESSAGES } from "../errors";
 import { freshModel } from "./editorFormat";
 import { linkContext } from "../linkContext";
+import { LINK_DRAG } from "../links/copyLink";
 import { SAVE_DELAY_MS } from "./NoteEditor";
 
 // The demo project is a folder whose note is its index.md (R-3.1.36,
@@ -31,7 +32,7 @@ async function missingLink(editor: EditorView, root: ShadowRoot): Promise<HTMLEl
     editor.dispatch({ changes: { from: editor.state.doc.length, insert: "\nSee [[Nowhere]].\n" }, selection: EditorSelection.cursor(0) });
   });
   return waitFor(() => {
-    const found = [...root.querySelectorAll<HTMLElement>(".cm-link")].find((l) => l.textContent === "[[Nowhere]]");
+    const found = [...root.querySelectorAll<HTMLElement>(".cm-link")].find((l) => l.dataset["target"] === "Nowhere");
     if (found === undefined) throw new Error("no link");
     return found;
   });
@@ -70,7 +71,10 @@ describe("R-3.6.19: the editor's live preview", () => {
     expect(chips.some((c) => c.startsWith("Due "))).toBe(true);
     expect(root.querySelectorAll(".cm-checkbox")).toHaveLength(3);
     expect(root.querySelector(".cm-content")?.textContent).not.toContain("@id(");
-    expect([...root.querySelectorAll(".cm-link")].map((l) => l.textContent)).toContain("[[Landing page]]");
+    // A link off the cursor is a chip named by what it is (R-3.6.96; it used to show `[[Landing page]]`).
+    const chip = present([...root.querySelectorAll<HTMLElement>(".cm-link-chip")].find((l) => l.dataset["target"] === "Landing page"));
+    expect(chip).toHaveAttribute("role", "link");
+    expect(chip.getAttribute("aria-label")).toContain("Landing page");
     expect(root.querySelector(".cm-tag")?.textContent).toBe("#web");
     expect(root.querySelector(".cm-heading-1")).not.toBeNull();
   });
@@ -266,7 +270,8 @@ describe("R-3.6.19: the editor's live preview", () => {
 
   /** Ctrl-clicks the `[[Landing page]]` link and waits for the address to become `hash`. */
   async function ctrlClickLandingPage(root: ShadowRoot, hash: string) {
-    const link = [...root.querySelectorAll<HTMLElement>(".cm-link")].find((l) => l.textContent === "[[Landing page]]");
+    // The link is a chip (R-3.6.96): found by its target.
+    const link = [...root.querySelectorAll<HTMLElement>(".cm-link")].find((l) => l.dataset["target"] === "Landing page");
     if (link === undefined) throw new Error("no link");
     fireEvent.click(link, { ctrlKey: true });
     await waitFor(() => {
@@ -305,7 +310,7 @@ describe("R-3.6.19: the editor's live preview", () => {
 
   it("stays on the note when the core resolves a link to nothing", async () => {
     const { root } = await openNote();
-    const link = [...root.querySelectorAll<HTMLElement>(".cm-link")].find((l) => l.textContent === "[[Q1 review]]");
+    const link = [...root.querySelectorAll<HTMLElement>(".cm-link")].find((l) => l.dataset["target"] === "Q1 review");
     if (link === undefined) throw new Error("no link");
     const before = window.location.hash;
     fireEvent.click(link, { ctrlKey: true });
@@ -822,6 +827,73 @@ describe("R-3.6.21: [[ autocomplete", () => {
       expect([...root.querySelectorAll(".cm-completionLabel")].map((l) => l.textContent)).toEqual(["Meeting agenda"]);
     });
   });
+
+  describe("a task without an @id (R-3.6.21, R-3.10.38)", () => {
+    const at = { vault: "v-personal" as VaultId, path: "Inbox.md" as NotePath, line: 3, id: null };
+    const idless = { kind: "tasks" as const, vault: at.vault, path: at.path, label: "Pick a date", insert: "", task: at };
+
+    /** `ensure_id` gives the task the id `t-pick`. */
+    const givesId = (c: ReturnType<typeof createDemoCore>) => {
+      c.result = (ops) => (ops[0]?.kind === "ensure_id" ? okResult({ task: { ...at, id: "t-pick" as TaskId } }) : okResult());
+    };
+
+    /** Opens the note, types `[[@Pick` on a new last line and waits for the suggestion. */
+    async function typeTaskLink(prepare: Parameters<typeof openNote>[3] = () => undefined) {
+      const opened = await openNote(NOTE_HASH, false, createFakePlatform(), prepare);
+      opened.core.data.search = [idless];
+      const end = opened.editor.state.doc.length;
+      act(() => {
+        opened.editor.dispatch({ changes: { from: end, insert: "\n[[@Pick" }, selection: EditorSelection.cursor(end + 8) });
+        startCompletion(opened.editor);
+      });
+      await waitFor(() => {
+        expect([...opened.root.querySelectorAll(".cm-completionLabel")].map((l) => l.textContent)).toEqual(["Pick a date"]);
+      });
+      // CodeMirror takes no accept within its interaction delay (75 ms) of showing the list.
+      await new Promise((done) => setTimeout(done, 100));
+      return { ...opened, end };
+    }
+
+    it("is given an id when picked, and linked by it with the cursor after the link", async () => {
+      const { editor, core, end } = await typeTaskLink(givesId);
+      act(() => {
+        acceptCompletion(editor);
+      });
+      await waitFor(() => {
+        expect(editor.state.doc.sliceString(end)).toBe("\n[[@t-pick]]");
+      });
+      expect(core.applied.map((a) => a.ops)).toContainEqual([{ kind: "ensure_id", task: at }]);
+      expect(editor.state.selection.main.head).toBe(editor.state.doc.length);
+    });
+
+    it("keeps what was typed while the id was being given", async () => {
+      const { editor, core, end } = await typeTaskLink(givesId);
+      act(() => {
+        acceptCompletion(editor);
+        editor.dispatch({ changes: { from: editor.state.doc.length, insert: " x" } });
+      });
+      await waitFor(() => {
+        expect(core.applied.map((a) => a.ops)).toContainEqual([{ kind: "ensure_id", task: at }]);
+      });
+      await settle();
+      expect(editor.state.doc.sliceString(end)).toBe("\n[[@Pick x");
+    });
+
+    it("says why in the language shown now when the id can't be given, and leaves the text alone", async () => {
+      // Regression: the toast was worded with the language the editor was made in.
+      const { editor, core, end, rerender, platform } = await typeTaskLink();
+      rerender(<App core={core} platform={platform} keyboard="other" languages={["de-DE"]} />);
+      await waitFor(() => {
+        expect(document.documentElement.lang).toBe("de-DE");
+      });
+      core.failNext("applyOps", new CoreError("conflict"));
+      act(() => {
+        acceptCompletion(editor);
+      });
+      expect(await screen.findByText(de[ERROR_MESSAGES.conflict])).toBeInTheDocument();
+      expect(editor.state.doc.sliceString(end)).toBe("\n[[@Pick");
+    });
+  });
 });
 
 // Regression (2026-11-30): at 390 px the title bar never wrapped, so a note's title was squeezed
@@ -854,5 +926,428 @@ describe("R-3.6.84: an open note says who edited it last", () => {
     expect(await screen.findByText(en["list.loading"])).toBeInTheDocument();
     await settle();
     expect(container.querySelector(".note__edited")).toBeNull();
+  });
+});
+
+describe("R-3.6.97: the preview card", () => {
+  const chipOf = (root: ShadowRoot, target: string) => present([...root.querySelectorAll<HTMLElement>(".cm-link-chip")].find((c) => c.dataset["target"] === target));
+  const cardName = (target: string) => en["link.card.label"].replace("{target}", target);
+  /** Hovers the chip until its card shows (after 400 ms). */
+  const hover = async (root: ShadowRoot, target: string) => {
+    fireEvent.mouseOver(chipOf(root, target));
+    return screen.findByRole("group", { name: cardName(target) }, { timeout: 2000 });
+  };
+
+  it("shows a note's title, folder and first lines after a pause on its chip, stays while the pointer is on it, and Open opens it", async () => {
+    const { root, core } = await openNote(NOTE_HASH, false, createFakePlatform(), (c) => {
+      c.data.linkPreviews["Landing page"] = { kind: "note", path: "Landing page.md" as NotePath, title: "Landing page", folder: "web", lines: [[{ kind: "text", text: "Hero, pricing and " }, { kind: "link", text: "FAQ" }]] };
+    });
+    core.data.search = [];
+    const card = await hover(root, "Landing page");
+    expect(card).toHaveTextContent("Landing page");
+    expect(card).toHaveTextContent("web");
+    expect(card).toHaveTextContent("Hero, pricing and FAQ");
+    // The pointer moves off the chip onto the card: it stays (WCAG 1.4.13).
+    fireEvent.mouseOut(chipOf(root, "Landing page"));
+    fireEvent.mouseEnter(card);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    expect(card).toBeInTheDocument();
+    // Its button is the pointer's: it takes no focus.
+    const open = within(card).getByRole("button", { name: en["link.card.open"] });
+    expect(open).toHaveAttribute("tabindex", "-1");
+    fireEvent.click(open);
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/Landing%20page.md");
+    });
+  });
+
+  it("asks for the chips' states again on a new revision, and redraws them (R-3.6.96)", async () => {
+    const { root, core } = await openNote();
+    await waitFor(() => {
+      expect(chipOf(root, "Landing page")).toHaveClass("cm-link-chip--missing");
+    });
+    const linkStates = vi.spyOn(core, "linkStates");
+    // Made elsewhere meanwhile: the note now exists.
+    core.data.linkStates["Landing page"] = { kind: "note", path: "Landing page.md" as NotePath, title: "Landing page", heading_found: null };
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: "v-personal" as VaultId, paths: ["Landing page.md" as NotePath] });
+    });
+    await waitFor(() => {
+      expect(chipOf(root, "Landing page")).toHaveClass("cm-link-chip--note");
+    });
+    expect(linkStates).toHaveBeenCalled();
+  });
+
+  it("goes when the pointer leaves the chip, and on Escape", async () => {
+    const { root, editor } = await openNote(NOTE_HASH, false, createFakePlatform(), (c) => {
+      c.data.linkPreviews["Landing page"] = { kind: "note", path: "Landing page.md" as NotePath, title: "Landing page", folder: null, lines: [] };
+    });
+    const card = await hover(root, "Landing page");
+    fireEvent.mouseOut(chipOf(root, "Landing page"));
+    await waitFor(() => {
+      expect(card).not.toBeInTheDocument();
+    });
+    await hover(root, "Landing page");
+    editor.focus();
+    fireEvent.keyDown(editor.contentDOM, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: cardName("Landing page") })).toBeNull();
+    });
+  });
+
+  it("a task's card: its state, title, due, status and note, with Open note; a web link's address with Open in browser; a missing link says so", async () => {
+    let row = task("Placeholder");
+    const { root } = await openNote(NOTE_HASH, false, createFakePlatform(), (c) => {
+      row = present(Object.values(c.data.tasks).flat().find((r) => r.due !== null && r.status === "open"));
+      c.data.linkPreviews["Landing page"] = { kind: "task", task: detailOf({ ...row, status_name: "In review" }) };
+      c.data.linkPreviews["Q1 review"] = { kind: "web", address: "https://example.org/q1" };
+    });
+    const taskCard = await hover(root, "Landing page");
+    expect(taskCard).toHaveTextContent(row.title);
+    expect(taskCard).toHaveTextContent("In review");
+    expect(taskCard.querySelector(".chip--due")).not.toBeNull();
+    expect(taskCard).toHaveTextContent(row.note_title);
+    expect(within(taskCard).getByRole("button", { name: en["detail.openNote"] })).toBeInTheDocument();
+    fireEvent.mouseOut(chipOf(root, "Landing page"));
+    const webCard = await hover(root, "Q1 review");
+    expect(webCard).toHaveTextContent("https://example.org/q1");
+    expect(within(webCard).getByRole("button", { name: en["link.card.openBrowser"] })).toBeInTheDocument();
+    // Nothing is fetched for it: the card shows only what the core said.
+    expect(webCard.querySelector("img, iframe")).toBeNull();
+    fireEvent.mouseOut(chipOf(root, "Q1 review"));
+    await waitFor(() => {
+      expect(webCard).not.toBeInTheDocument();
+    });
+  });
+
+  it("says a link that points nowhere isn't in this vault", async () => {
+    const { root } = await openNote();
+    const card = await hover(root, "Landing page");
+    expect(card).toHaveTextContent("Missing link: “Landing page” isn’t in this vault");
+  });
+
+  it("Mod+Enter opens the link at the cursor", async () => {
+    const { editor, core } = await openNote();
+    core.data.search = [];
+    const at = editor.state.doc.toString().indexOf("[[Landing page]]");
+    act(() => {
+      editor.dispatch({ selection: EditorSelection.cursor(at + 3) });
+    });
+    editor.focus();
+    fireEvent.keyDown(editor.contentDOM, { key: "Enter", ctrlKey: true });
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/Landing%20page.md");
+    });
+  });
+});
+
+describe("R-3.6.99: the \"/\" menu", () => {
+  /** Types `text` at the end of the note on a new line, as typing does (so the menu can open). */
+  const typeAtEnd = (editor: EditorView, text: string, newLine = true) => {
+    for (const ch of `${newLine ? "\n" : ""}${text}`) {
+      act(() => {
+        const end = editor.state.doc.length;
+        editor.dispatch({ changes: { from: end, insert: ch }, selection: EditorSelection.cursor(end + 1), userEvent: "input.type" });
+      });
+    }
+  };
+  /** Picks the selected item, once CodeMirror takes a pick (75 ms after the list shows, its `interactionDelay`). */
+  const accept = async (editor: EditorView) => {
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    // Async: what the pick starts (the date picker's load) lands inside act.
+    await act(async () => {
+      expect(acceptCompletion(editor)).toBe(true);
+      await Promise.resolve();
+    });
+  };
+  /** Waits until the editor's text is saved, so no save lands while the test types in a dialog. */
+  const saved = async (core: ReturnType<typeof createDemoCore>, editor: EditorView) => {
+    await waitFor(
+      () => {
+        expect(core.data.notes[PROJECT_PATH]?.text).toBe(editor.state.doc.toString());
+      },
+      { timeout: SAVE_DELAY_MS + 2000 },
+    );
+  };
+  const labels = (root: ShadowRoot) => [...root.querySelectorAll(".cm-completionLabel")].map((l) => l.textContent);
+
+  it("opens on a \"/\" at a line's start with every item, filters as you type, and runs the picked one in place of the \"/\"", async () => {
+    const { root, editor } = await openNote();
+    const before = editor.state.doc.toString();
+    typeAtEnd(editor, "/");
+    await waitFor(() => {
+      expect(labels(root)).toEqual(["Link…", "Link to a task…", "Task", "Heading 1", "Heading 2", "Heading 3", "Bulleted list", "Numbered list", "Quote", "Code block", "Diagram", "Table", "Date"]);
+    });
+    typeAtEnd(editor, "merm", false);
+    await waitFor(() => {
+      expect(labels(root)).toEqual(["Diagram"]);
+    });
+    await accept(editor);
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toBe(`${before}\n\`\`\`mermaid\n\n\`\`\``);
+    });
+  });
+
+  it("leaves prose as typed: mid-word, a filter matching nothing, and a space close it", async () => {
+    const { root, editor } = await openNote();
+    const before = editor.state.doc.toString();
+    typeAtEnd(editor, "and/or");
+    typeAtEnd(editor, "/zzz");
+    typeAtEnd(editor, "a / b");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(labels(root)).toEqual([]);
+    expect(editor.state.doc.toString()).toBe(`${before}\nand/or\n/zzz\na / b`);
+  });
+
+  it("stays shut in code", async () => {
+    const { root, editor } = await openNote();
+    typeAtEnd(editor, "```");
+    typeAtEnd(editor, "/");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(labels(root)).toEqual([]);
+  });
+
+  it("\"Link…\" opens the link picker in place of the \"/\"", async () => {
+    const { root, editor } = await openNote();
+    const before = editor.state.doc.toString();
+    typeAtEnd(editor, "/");
+    await waitFor(() => {
+      expect(labels(root)[0]).toBe("Link…");
+    });
+    await accept(editor);
+    expect(await screen.findByRole("dialog", { name: en["link.picker.title"] })).toBeInTheDocument();
+    expect(editor.state.doc.toString()).toBe(`${before}\n`);
+  });
+
+  it("\"Link to a task…\" types `[[@` and opens the task suggestions", async () => {
+    const { root, editor } = await openNote();
+    const before = editor.state.doc.toString();
+    typeAtEnd(editor, "/");
+    await waitFor(() => {
+      expect(labels(root)[1]).toBe("Link to a task…");
+    });
+    // CodeMirror takes a move 75 ms after the list shows (its `interactionDelay`).
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    act(() => {
+      expect(moveCompletionSelection(true)(editor)).toBe(true);
+    });
+    await accept(editor);
+    expect(editor.state.doc.toString()).toBe(`${before}\n[[@`);
+    await waitFor(() => {
+      expect(labels(root)).toContain("Pick a CMS");
+    });
+  });
+
+  /** Types "Due: /date" on a new line, picks "Date" and waits for its dialog; the text before. */
+  const dateOffTask = async () => {
+    const opened = await openNote();
+    const { root, editor, core } = opened;
+    const before = editor.state.doc.toString();
+    typeAtEnd(editor, "Due: /date");
+    await waitFor(() => {
+      expect(labels(root)).toEqual(["Date"]);
+    });
+    await accept(editor);
+    await saved(core, editor);
+    const dialog = await screen.findByRole("dialog", { name: en["slash.dateTitle"] });
+    // Its date order loads as it opens (useTypedDateOrder): in before it is used.
+    await settle();
+    return { ...opened, before, dialog };
+  };
+
+  it("/date writes the picked date as YYYY-MM-DD off a task's line", async () => {
+    const { editor, core, before, dialog } = await dateOffTask();
+    fireEvent.change(within(dialog).getByLabelText(en["slash.dateTitle"]), { target: { value: "2026-12-24" } });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["task.dueSave"] }));
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toBe(`${before}\nDue: 2026-12-24`);
+    });
+    await saved(core, editor);
+  });
+
+  it("/date off a task's line offers no \"No due date\": there is nothing to clear", async () => {
+    const { editor, core, before, dialog } = await dateOffTask();
+    // Regression (review): the task's "No due date" button showed here and did nothing.
+    expect(within(dialog).queryByRole("button", { name: en["task.dueClear"] })).toBeNull();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(editor.hasFocus).toBe(true);
+    expect(editor.state.doc.toString()).toBe(`${before}\nDue: `);
+    await saved(core, editor);
+  });
+
+  /** The fake can't parse a written note (fakeCore `write_note`): its reads get the real core's parse. */
+  const parsedReads = (core: ReturnType<typeof createDemoCore>) => {
+    const read = core.readNote.bind(core);
+    vi.spyOn(core, "readNote").mockImplementation(async (vault, path) => {
+      const doc = await read(vault, path);
+      return { ...doc, parsed: coreParse(path, doc.text) };
+    });
+  };
+  /** Types " /date" at the end of the note's first task's line and picks "Date"; its line. */
+  const dateOnTask = async (root: ShadowRoot, editor: EditorView) => {
+    const line = editor.state.doc.toString().split("\n").findIndex((l) => l.startsWith("- [ ] ")) + 1;
+    const at = editor.state.doc.line(line).to;
+    act(() => {
+      editor.dispatch({ changes: { from: at, insert: " /" }, selection: EditorSelection.cursor(at + 2), userEvent: "input.type" });
+    });
+    for (const ch of "date") {
+      act(() => {
+        const pos = editor.state.selection.main.head;
+        editor.dispatch({ changes: { from: pos, insert: ch }, selection: EditorSelection.cursor(pos + 1), userEvent: "input.type" });
+      });
+    }
+    await waitFor(() => {
+      expect(labels(root)).toEqual(["Date"]);
+    });
+    await accept(editor);
+    return line;
+  };
+
+  it("/date on a task's line opens on its due date, and \"No due date\" clears it", async () => {
+    const { root, editor, core } = await openNote();
+    parsedReads(core);
+    const line = await dateOnTask(root, editor);
+    const dialog = await screen.findByRole("dialog", { name: en["task.dueTitle"] });
+    await settle();
+    // Regression (review): it opened empty, and its "No due date" cleared nothing.
+    expect(within(dialog).getByLabelText<HTMLInputElement>(en["task.dueTitle"]).value).not.toBe("");
+    await userEvent.click(within(dialog).getByRole("button", { name: en["task.dueClear"] }));
+    await waitFor(() => {
+      expect(core.applied.flatMap((a) => a.ops).find((op) => op.kind === "set_due")).toMatchObject({ kind: "set_due", due: null, task: { line } });
+    });
+    expect(editor.hasFocus).toBe(true);
+  });
+
+  it("/date on a task's line sets its due date through the core", async () => {
+    const { root, editor, core } = await openNote();
+    // The dialog opens once the saved note is read back.
+    parsedReads(core);
+    const line = await dateOnTask(root, editor);
+    await saved(core, editor);
+    // The fake can't parse a written note (fakeCore `write_note`): it gets the real core's parse.
+    const stored = present(core.data.notes[PROJECT_PATH]);
+    core.data.notes[PROJECT_PATH] = { ...stored, parsed: coreParse(PROJECT_PATH, stored.text) };
+    const dialog = await screen.findByRole("dialog", { name: en["task.dueTitle"] });
+    // Its date order loads as it opens (useTypedDateOrder): in before it is used.
+    await settle();
+    fireEvent.change(within(dialog).getByLabelText(en["task.dueTitle"]), { target: { value: "2026-12-24" } });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["task.dueSave"] }));
+    await waitFor(() => {
+      expect(core.applied.flatMap((a) => a.ops).find((op) => op.kind === "set_due")).toMatchObject({ kind: "set_due", due: "2026-12-24", task: { line } });
+    });
+  });
+});
+
+describe("R-3.6.100: Copy link and drag to link", () => {
+  it("copies the note's link from its … menu and says so", async () => {
+    const user = userEvent.setup();
+    await openNote();
+    await user.click(screen.getByRole("button", { name: en["print.noteMenu"] }));
+    await user.click(screen.getByRole("menuitem", { name: en["link.copy"] }));
+    expect(await screen.findByText(en["link.copied"])).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe("[[index]]");
+  });
+
+  it("says the link couldn't be copied when the core can't write it, never that it was", async () => {
+    const user = userEvent.setup();
+    const { core } = await openNote();
+    core.failNext("linkFor", new CoreError("io"));
+    await user.click(screen.getByRole("button", { name: en["print.noteMenu"] }));
+    await user.click(screen.getByRole("menuitem", { name: en["link.copy"] }));
+    expect(await screen.findByText(en["link.copyFailed"])).toBeInTheDocument();
+    expect(screen.queryByText(en["link.copied"])).toBeNull();
+  });
+
+  it("says the link couldn't be copied where there is no clipboard (outside a secure context)", async () => {
+    const user = userEvent.setup();
+    await openNote();
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    try {
+      await user.click(screen.getByRole("button", { name: en["print.noteMenu"] }));
+      await user.click(screen.getByRole("menuitem", { name: en["link.copy"] }));
+      expect(await screen.findByText(en["link.copyFailed"])).toBeInTheDocument();
+      expect(screen.queryByText(en["link.copied"])).toBeNull();
+    } finally {
+      if (clipboard === undefined) Reflect.deleteProperty(navigator, "clipboard");
+      else Object.defineProperty(navigator, "clipboard", clipboard);
+    }
+  });
+
+  /** A drop onto the note's text, of a note or task dragged to be linked. */
+  const dropLink = (editor: EditorView, source: object) => {
+    const raw = JSON.stringify(source);
+    const dataTransfer = { types: [LINK_DRAG], files: [], dropEffect: "none", getData: (type: string) => (type === LINK_DRAG ? raw : "") };
+    act(() => {
+      fireEvent.dragOver(editor.contentDOM, { dataTransfer });
+      fireEvent.drop(editor.contentDOM, { dataTransfer });
+    });
+    return dataTransfer;
+  };
+
+  it("links a note dropped onto the text where it lands, moving nothing", async () => {
+    const { editor, core } = await openNote();
+    const end = editor.state.doc.length;
+    // jsdom lays nothing out: the drop lands at the text's end, as a browser would measure it.
+    vi.spyOn(editor, "posAtCoords").mockReturnValue(end);
+    const data = dropLink(editor, { kind: "note", vault: "v-personal", path: "Plans/Q1 plan.md" });
+    expect(data.dropEffect).toBe("link");
+    await waitFor(() => {
+      expect(editor.state.doc.toString().slice(end)).toBe("[[Q1 plan]]");
+    });
+    // Nothing moved: no op but the save of the text.
+    expect(core.applied.flatMap((a) => a.ops).filter((op) => op.kind !== "write_note")).toEqual([]);
+  });
+
+  it("puts the link at the cursor when the text changed while the core wrote it", async () => {
+    const { editor, core } = await openNote();
+    vi.spyOn(editor, "posAtCoords").mockReturnValue(editor.state.doc.length);
+    let write: (link: string) => void = () => undefined;
+    vi.spyOn(core, "linkFor").mockReturnValue(
+      new Promise((resolve) => {
+        write = resolve;
+      }),
+    );
+    dropLink(editor, { kind: "note", vault: "v-personal", path: "Plans/Q1 plan.md" });
+    // Typed on meanwhile: the drop point may be inside other text now.
+    act(() => {
+      editor.dispatch({ changes: { from: 0, insert: "See " }, selection: EditorSelection.cursor(4), userEvent: "input.type" });
+    });
+    await act(async () => {
+      write("[[Q1 plan]]");
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(editor.state.doc.toString().startsWith("See [[Q1 plan]]")).toBe(true);
+    });
+  });
+
+  it("gives a dropped task without an id one, and a new revision so it shows everywhere", async () => {
+    const { editor, core } = await openNote();
+    vi.spyOn(editor, "posAtCoords").mockReturnValue(editor.state.doc.length);
+    const at = { vault: "v-personal" as VaultId, path: "Inbox.md" as NotePath, line: 3, id: null };
+    core.result = () => ({ ...okResult(), task: { ...at, id: "t-9z9z" as TaskId } });
+    // The backlinks are asked for again on each revision.
+    await settle();
+    const backlinks = vi.spyOn(core, "backlinks");
+    dropLink(editor, { kind: "task", task: at });
+    await waitFor(() => {
+      expect(editor.state.doc.toString().endsWith("[[@t-9z9z]]")).toBe(true);
+    });
+    // Regression (review): the drop gave the id but no new revision.
+    await waitFor(() => {
+      expect(backlinks).toHaveBeenCalled();
+    });
+  });
+
+  it("says a note from another vault can't be linked here, and changes nothing", async () => {
+    const { editor } = await openNote();
+    const before = editor.state.doc.toString();
+    dropLink(editor, { kind: "note", vault: "v-team", path: "Elsewhere.md" });
+    expect(await screen.findByText(en["link.otherVault"])).toBeInTheDocument();
+    expect(editor.state.doc.toString()).toBe(before);
   });
 });

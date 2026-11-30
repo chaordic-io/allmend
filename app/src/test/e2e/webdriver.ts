@@ -71,6 +71,11 @@ export class WebDriverSession {
     return request<T>(`${this.url}/session/${this.id}${path}`, method, body);
   }
 
+  /** The window as a PNG (WebDriver "Take Screenshot": base64). */
+  async screenshot(): Promise<Buffer> {
+    return Buffer.from(await this.call<string>("GET", "/screenshot"), "base64");
+  }
+
   /** Runs a script in the page; `arguments` are passed through. */
   execute<T>(script: string, args: readonly unknown[] = []): Promise<T> {
     return this.call<T>("POST", "/execute/sync", { script, args });

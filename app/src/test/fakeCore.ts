@@ -25,6 +25,8 @@ import type {
   DateOrder,
   FolderEntry,
   Hold,
+  LinkPreview,
+  LinkState,
   LinkTarget,
   NewVault,
   NotePath,
@@ -113,6 +115,10 @@ export interface FakeData {
   /** The read log on this device (R-3.3.97): on, and how many reads it holds; `forgetReads` empties it. */
   readLog: { on: boolean; reads: number };
   backlinks: Record<string, Backlink[]>;
+  /** What `linkStates` answers per link target (R-3.10.38), the core's states given; any other target is missing. */
+  linkStates: Record<string, LinkState>;
+  /** What `linkPreview` answers per link target; any other is none. */
+  linkPreviews: Record<string, LinkPreview>;
   /** What `resolveLink` answers, by `<vault>|<from>|<target>`: the core's resolution, given. */
   links: Record<string, LinkTarget>;
   search: SearchHit[];
@@ -289,6 +295,13 @@ const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 
 export const okResult = (extra: Partial<ApplyResult> = {}): ApplyResult => ({ files: [], change: "c-applied", next: null, created: null, merges: [], changes: [], ...extra });
 
+/** A task with no id (Inbox.md, line 3), and `core` set so its next write gives it `t-9z9z` (`ensure_id`). */
+export function idlessTask(core: FakeCore): TaskRef {
+  const at: TaskRef = { vault: VAULT.id, path: "Inbox.md" as NotePath, line: 3, id: null };
+  core.result = () => ({ ...okResult(), task: { ...at, id: "t-9z9z" as TaskId } });
+  return at;
+}
+
 // Like vault-core's `Grammar::for_locale`: only these grammars exist, any other locale is refused.
 const GRAMMARS = ["en-us", "en-gb"];
 function refuseWithoutGrammar(locale: string): void {
@@ -352,6 +365,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     readLog: { on: true, reads: 0 },
     backlinks: {},
     links: {},
+    linkStates: {},
+    linkPreviews: {},
     search: [],
     ranked: {},
     rankedWords: {},
@@ -594,6 +609,17 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     parseNote: (path, text) => answer("parseNote", () => coreParse(path, text)),
     backlinks: (_vault, path) => answer("backlinks", () => data.backlinks[path] ?? []),
     resolveLink: (vault, from, link) => answer("resolveLink", () => data.links[`${vault}|${from}|${link.target}`] ?? null),
+    // As the core writes them (R-3.10.38): a note by its file name, text only when it differs.
+    linkFor: (_vault, _from, to, text, inTableCell) =>
+      answer("linkFor", () => {
+        if (text !== null && /[[\]\n\r]/u.test(text)) throw new CoreError("invalid", "a link's text can't hold [, ] or a line break", "text");
+        const shown = inTableCell ? null : text;
+        if (to.kind === "web") return `[${shown ?? to.address}](${to.address})`;
+        const inner = to.kind === "task" ? `@${to.id}` : `${(to.path.split("/").at(-1) ?? "").replace(/\.md$/u, "")}${to.heading === undefined || to.heading === null ? "" : `#${to.heading}`}`;
+        return shown === null ? `[[${inner}]]` : `[[${inner}|${shown}]]`;
+      }),
+    linkStates: (_vault, _from, links) => answer("linkStates", () => links.map((l): LinkState => data.linkStates[l.target] ?? { kind: "missing" })),
+    linkPreview: (_vault, _from, link) => answer("linkPreview", () => data.linkPreviews[link.target] ?? null),
     // As the core names an added file (session `add_attachment`): `attachments/<name>`, ` 2`, ` 3`…
     // before the extension when taken, the same bytes reused. The fake takes names as given.
     addAttachment: (vault, note, fileName, bytes) =>

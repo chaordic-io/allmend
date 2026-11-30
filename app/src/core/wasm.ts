@@ -62,6 +62,9 @@ export interface WebVaultLike {
   readNote(note: string): unknown;
   backlinks(note: string): unknown;
   resolveLink(from: string, link: unknown): unknown;
+  linkFor(from: string, to: unknown, text: string | null, inTableCell: boolean): unknown;
+  linkStates(from: string, links: unknown): unknown;
+  linkPreview(from: string, link: unknown): unknown;
   addAttachment(note: string, fileName: string, bytes: Uint8Array): unknown;
   addFile(folder: string, fileName: string, bytes: Uint8Array): unknown;
   readFile(path: string): unknown;
@@ -306,6 +309,9 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     parseNote: (path, text) => call(async () => (await wasm()).parseNote(path, text) as never),
     backlinks: (vault, path) => call(() => read(get(vault), (v) => v.backlinks(path))),
     resolveLink: (vault, from, link) => call(() => read(get(vault), (v) => v.resolveLink(from, link))),
+    linkFor: (vault, from, to, text, inTableCell) => call(() => read(get(vault), (v) => v.linkFor(from, to, text, inTableCell))),
+    linkStates: (vault, from, links) => call(() => read(get(vault), (v) => v.linkStates(from, links))),
+    linkPreview: (vault, from, link) => call(() => read(get(vault), (v) => v.linkPreview(from, link))),
     addAttachment: (vault, note, fileName, bytes) => call(() => write(get(vault), (v) => v.addAttachment(note, fileName, bytes))),
     addFile: (vault, folder, fileName, bytes) => call(() => write(get(vault), (v) => v.addFile(folder, fileName, bytes))),
     readFile: (vault, path) => call(() => read<Uint8Array>(get(vault), (v) => v.readFile(path))),

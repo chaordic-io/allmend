@@ -109,3 +109,12 @@ describe("the desktop driver and a stale element", () => {
     await expect(app.click(link)).rejects.toThrow("javascript error: boom");
   });
 });
+
+describe("the desktop driver's screenshot", () => {
+  it("takes the window as WebDriver's base64 PNG and gives its bytes", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    const { app, requests } = await driver(() => ok(png.toString("base64")));
+    expect(await app.screenshot()).toEqual(png);
+    expect(requests.at(-1)).toMatchObject({ method: "GET", path: "/session/s/screenshot" });
+  });
+});

@@ -607,10 +607,12 @@ describe("R-3.6.36: Ctrl/Cmd-click on a plain link to a file", () => {
       },
       { timeout: 3000 },
     );
+    // A link off the cursor is a chip (R-3.6.96); it keeps `cm-link` and its target, so it is
+    // found by the target the raw `[[target]]` names.
     const link = (text: string) =>
       present(
         [...root.querySelectorAll<HTMLElement>(".cm-link")].find(
-          (l) => l.textContent === text,
+          (l) => l.textContent === text || `[[${l.dataset["target"] ?? ""}]]` === text,
         ),
       );
     return { core, opened, link };
@@ -691,7 +693,8 @@ describe("R-3.6.65: embeds and links in a drawn table cell", () => {
   it("opens a cell's link on Ctrl/Cmd-click, and a plain click puts the cursor in the cell", async () => {
     const { root, editor, text } = await openTable();
     const before = editor.state.selection.main.head;
-    const link = () => present([...root.querySelectorAll(".cm-table .cm-link")].find((l) => l.textContent === "[[attachments/r.pdf]]"));
+    // The cell's link is a chip (R-3.6.96), found by its target.
+    const link = () => present([...root.querySelectorAll<HTMLElement>(".cm-table .cm-link")].find((l) => l.dataset["target"] === "attachments/r.pdf"));
     expect(fireEvent.mouseDown(link(), { ctrlKey: true })).toBe(false);
     expect(await screen.findByRole("dialog", { name: "r.pdf" })).toBeInTheDocument();
     expect(editor.state.selection.main.head).toBe(before);

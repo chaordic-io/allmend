@@ -531,6 +531,43 @@ impl WebVault {
         read_session!(self, |s| to_js(&s.resolve_link(&p, &l)))
     }
 
+    /// `linkFor`: the text of a link from the note `from` to `to` (`{kind: "note", path,
+    /// heading?}`, `{kind: "task", id}`, `{kind: "web", address}`), with `text` when it adds
+    /// something, none in a table cell; checked to resolve back (R-3.10.38).
+    #[wasm_bindgen(js_name = linkFor)]
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
+    pub fn link_for(
+        &self,
+        from: &str,
+        to: JsValue,
+        text: Option<String>,
+        in_table_cell: bool,
+    ) -> Result<JsValue, JsValue> {
+        let p = path(from)?;
+        let t: vault_core::session::api::LinkTo = from_js(to)?;
+        read_session!(self, |s| to_js(
+            &s.link_for(&p, &t, text.as_deref(), in_table_cell)
+                .map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `linkStates`: what each link (`{kind, syntax, target, heading?}`) written in `from`
+    /// points at now, for chips (R-3.10.38).
+    #[wasm_bindgen(js_name = linkStates)]
+    pub fn link_states(&self, from: &str, links: JsValue) -> Result<JsValue, JsValue> {
+        let p = path(from)?;
+        let l: Vec<vault_core::session::api::LinkQuery> = from_js(links)?;
+        read_session!(self, |s| to_js(&s.link_states(&p, &l)))
+    }
+
+    /// `linkPreview`: what a link's preview card shows (R-3.10.38), or `null`.
+    #[wasm_bindgen(js_name = linkPreview)]
+    pub fn link_preview(&self, from: &str, link: JsValue) -> Result<JsValue, JsValue> {
+        let p = path(from)?;
+        let l: vault_core::session::api::LinkQuery = from_js(link)?;
+        read_session!(self, |s| to_js(&s.link_preview(&p, &l)))
+    }
+
     /// `addAttachment`: copies a file into the attachments folder (R-3.10.10) and returns
     /// `{path, link}`; the note is not changed (the editor inserts `link`). Writes to memory;
     /// call `flush` afterwards.

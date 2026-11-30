@@ -103,6 +103,14 @@ pub struct TitleMark {
     /// (R-3.6.13); left out of the JSON for a tag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<crate::index::LinkRef>,
+    /// A link's heading part, if any, so its chip can show `Title › Heading` (R-3.6.96); left
+    /// out of the JSON otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// A link's own text (`[[Note|text]]`, `[text](…)`), if any, which its chip shows in place
+    /// of the title (R-3.6.96); left out of the JSON otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 /// A project, briefly.
@@ -608,8 +616,156 @@ pub struct SearchHit {
     pub path: VaultPath,
     /// The note title, heading or task title.
     pub label: String,
-    /// What to write inside `[[…]]`.
+    /// What to write inside `[[…]]`; empty for a task without an `@id`, which is given one
+    /// when chosen (`Op::EnsureId`, R-3.6.21).
     pub insert: String,
+    /// For a task: where it is, so one without an `@id` can be given one.
+    #[serde(default)]
+    pub task: Option<TaskAddress>,
+}
+
+/// What a link is to point at (R-3.10.38).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LinkTo {
+    /// A note, or a heading in it.
+    Note {
+        /// The note.
+        path: VaultPath,
+        /// A heading of it.
+        #[serde(default)]
+        heading: Option<String>,
+    },
+    /// A task, by its `@id`.
+    Task {
+        /// The task's id.
+        id: TaskId,
+    },
+    /// A web address (`http` or `https`).
+    Web {
+        /// The address.
+        address: String,
+    },
+}
+
+/// A link as the app has it from the core's parse, to get its state (R-3.10.38).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkQuery {
+    /// What kind of link it is.
+    pub kind: crate::model::LinkKind,
+    /// How it was written.
+    pub syntax: crate::model::LinkSyntax,
+    /// The target as the parse gives it (without the heading part).
+    pub target: String,
+    /// The heading part, if any.
+    #[serde(default)]
+    pub heading: Option<String>,
+    /// The note it is written in, when not the call's `from`: a task list asks for all its
+    /// titles' links in one call though they are written in different notes (R-3.6.96).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<VaultPath>,
+}
+
+/// What a link points at now, for its chip (R-3.10.38).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LinkState {
+    /// A note.
+    Note {
+        /// Its path.
+        path: VaultPath,
+        /// Its title.
+        title: String,
+        /// For a heading link: whether the note has that heading.
+        heading_found: Option<bool>,
+    },
+    /// A task.
+    Task {
+        /// Its note.
+        path: VaultPath,
+        /// Its line, 1-based.
+        line: u32,
+        /// Its title.
+        title: String,
+        /// Open, done or cancelled.
+        status: crate::model::TaskStatus,
+        /// The status an open task shows (R-3.1.65).
+        status_name: Option<String>,
+        /// Blocked by an open task (R-3.10.29).
+        blocked: bool,
+        /// Who holds it (R-3.10.30); empty when nobody does.
+        held_by: Vec<String>,
+    },
+    /// A file that is not a note.
+    File {
+        /// Its path.
+        path: VaultPath,
+        /// Its kind, as the notes tree gives it (R-3.10.14).
+        file_kind: FileKind,
+    },
+    /// A web address.
+    Web {
+        /// The address.
+        address: String,
+    },
+    /// Nothing in the vault.
+    Missing,
+}
+
+/// What a link's preview card shows (R-3.10.38).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LinkPreview {
+    /// A note's title, folder and first lines.
+    Note {
+        /// Its path.
+        path: VaultPath,
+        /// Its title.
+        title: String,
+        /// Its folder, `None` at the top.
+        folder: Option<String>,
+        /// Its first lines after the title, each as plain text parts.
+        lines: Vec<Vec<PreviewPart>>,
+    },
+    /// A task's detail.
+    Task {
+        /// As `get_task` gives it.
+        task: Box<TaskDetail>,
+    },
+    /// A file.
+    File {
+        /// Its path.
+        path: VaultPath,
+        /// Its kind, as the notes tree gives it (R-3.10.14).
+        file_kind: FileKind,
+    },
+    /// A web address; nothing is fetched.
+    Web {
+        /// The address.
+        address: String,
+    },
+}
+
+/// A piece of a preview card's line (R-3.10.38): the note's text as the core parsed it, markup
+/// and task tokens left out, a link as the words its chip shows, an embed by its file's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PreviewPart {
+    /// Plain text.
+    Text {
+        /// The text.
+        text: String,
+    },
+    /// A link: its text, else what it points at (a note's title, a task's title, an address).
+    Link {
+        /// What it shows.
+        text: String,
+    },
+    /// An embed, named, not drawn.
+    Embed {
+        /// The embedded file's name.
+        name: String,
+    },
 }
 
 /// What a ranked search returns (R-3.2.29): notes, tasks or both.
@@ -791,6 +947,12 @@ pub enum Op {
         task: TaskAddress,
         /// A status of the vault, or `None` for no status.
         status: Option<String>,
+    },
+    /// Give the task an `@id` when it has none (R-3.10.38): a line-local write, in history; the
+    /// result's `task` carries the id.
+    EnsureId {
+        /// The task.
+        task: TaskAddress,
     },
     /// Make `blocker` a blocker of `task` (R-3.10.29): `@blocked-by(<its id>)` on the task's
     /// line, the blocker given an `@id` when it has none.

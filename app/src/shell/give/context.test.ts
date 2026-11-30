@@ -2,7 +2,7 @@
 import fc from "fast-check";
 import { createIntl } from "react-intl";
 import { describe, expect, it } from "vitest";
-import type { ContextReason, NotePath } from "../../core/types";
+import type { ContextReason, NotePath, VaultId } from "../../core/types";
 import deDE from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
 import itIT from "../../i18n/locales/it-IT.json";
@@ -57,6 +57,16 @@ describe("R-3.6.85: context items as links and names", () => {
     expect(pickedItem({ kind: "notes", path: "Plans/Budget.md" as NotePath, insert: "Budget" }, all)).toBeUndefined();
     expect(pickedItem({ kind: "headings", path: "Work/CMS comparison.md" as NotePath, insert: "CMS comparison#Events" }, all)).toBeUndefined();
     expect(pickedItem({ kind: "notes", path: "CMS comparison.md" as NotePath, insert: "CMS comparison" }, all)).toBeUndefined();
+  });
+
+  it("finds a task the pack lists without an @id by where it is, once it was given one (R-3.6.21)", () => {
+    // Regression: an id-less task picked in Attach was matched by its new id only, which the
+    // pack's item doesn't have yet, so the task was listed twice.
+    const idless = withName({ kind: "task" as const, path: "Inbox.md" as NotePath, id: null, heading: null, line: 5, title: "Check catering" });
+    const at = { vault: "v1" as VaultId, path: "Inbox.md" as NotePath, line: 5, id: null };
+    expect(pickedItem({ kind: "tasks", path: "Inbox.md" as NotePath, insert: "@t-new1", task: at }, [idless])).toBe(idless);
+    expect(pickedItem({ kind: "tasks", path: "Inbox.md" as NotePath, insert: "@t-new1", task: { ...at, line: 6 } }, [idless])).toBeUndefined();
+    expect(pickedItem({ kind: "tasks", path: "Inbox.md" as NotePath, insert: "@t-new1", task: { ...at, path: "Other.md" as NotePath } }, [idless])).toBeUndefined();
   });
 
   it("names an item for exclude as the core does: a task by its id or path:line, a section by path#heading, else its path", () => {

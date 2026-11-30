@@ -13,7 +13,8 @@ import { createDemoCore, withHandoff } from "../../test/demoData";
 import { detailOf, keyOf, refOf, task } from "../../test/fakeCore";
 import { present, rowOf, showInbox } from "../../test/render";
 import { linkContext } from "../linkContext";
-import { insertLink, outcomePrefill } from "./Outcome";
+import { outcomePrefill } from "./Outcome";
+import { insertLink } from "../links/useLinkSuggest";
 
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 const lastOps = (core: { applied: { ops: readonly Op[] }[] }) => core.applied.at(-1)?.ops ?? [];

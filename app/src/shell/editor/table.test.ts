@@ -32,17 +32,18 @@ describe("R-3.6.65: tables in the live view", () => {
     const spec = tableSpec(TEXT);
     expect(TEXT.slice(spec.from, spec.to)).toBe("| Name | **Due** | Cost |\n|:--|:-:|--:|\n| Café [[Plan]] | `a\\|b` | 3 \\| 4 |\n| - [ ] not a task |");
     expect(spec.alignments).toEqual(["left", "center", "right"]);
-    const texts = spec.rows.map((row) => row.map((cell) => cell.parts.map((p) => (p.kind === "text" ? p.text : p.kind)).join("")));
-    // Delimiters and a cell's `\|` backslash are hidden; a missing cell is empty.
+    const texts = spec.rows.map((row) => row.map((cell) => cell.parts.map((p) => (p.kind === "text" ? p.text : `<${p.kind}>`)).join("")));
+    // Delimiters and a cell's `\|` backslash are hidden; a missing cell is empty; a link is a chip
+    // part (R-3.6.96; decision 2026-11-30-linking-is-made-friendlier-…; it was its raw text).
     expect(texts).toEqual([
       ["Name", "Due", "Cost"],
-      ["Café [[Plan]]", "a|b", "3 | 4"],
+      ["Café <link>", "a|b", "3 | 4"],
       ["- [ ] not a task", "", ""],
     ]);
     const due = spec.rows[0]?.[1]?.parts[0];
     expect(due?.kind === "text" ? due.classes : []).toContain("cm-strong");
-    const link = spec.rows[1]?.[0]?.parts.find((p) => p.kind === "text" && p.link !== undefined);
-    expect(link?.kind === "text" ? [link.text, link.link?.target] : []).toEqual(["[[Plan]]", "Plan"]);
+    const link = spec.rows[1]?.[0]?.parts.find((p) => p.kind === "link");
+    expect(link?.kind === "link" ? [link.link.target, link.from] : []).toEqual(["Plan", TEXT.indexOf("[[Plan]]") - spec.from]);
     // Offsets count from the table's start, so a cell's range is its text.
     const cost = spec.rows[1]?.[2];
     expect(cost === undefined ? "" : TEXT.slice(spec.from + cost.from, spec.from + cost.to)).toBe("3 \\| 4");
@@ -60,11 +61,12 @@ describe("R-3.6.65: tables in the live view", () => {
     expect(heads.map((th) => (th as HTMLElement).style.textAlign)).toEqual(["left", "center", "right"]);
     expect(table?.querySelector("thead .cm-strong")?.textContent).toBe("Due");
     const rows = [...(table?.querySelectorAll("tbody tr") ?? [])].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent));
+    // The link is the same chip as in the text (R-3.6.96): its target as written until its state comes.
     expect(rows).toEqual([
-      ["Café [[Plan]]", "a|b", "3 | 4"],
+      ["Café Plan", "a|b", "3 | 4"],
       ["- [ ] not a task", "", ""],
     ]);
-    expect(table?.querySelector("td .cm-link")?.getAttribute("data-target")).toBe("Plan");
+    expect(table?.querySelector("td .cm-link-chip")?.getAttribute("data-target")).toBe("Plan");
     expect([...(table?.querySelectorAll("td .cm-inline-code") ?? [])].map((c) => c.textContent).join("")).toBe("a|b");
     // The pipes are not shown as text.
     expect(view.contentDOM.textContent).not.toContain("|:--|");

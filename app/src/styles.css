@@ -1927,6 +1927,283 @@ svg {
   cursor: pointer;
 }
 
+/* Link chips (R-3.6.96): a link off the cursor shows what it points at, never its syntax. The
+   whole name is in the accessible name and the title; the text ellipsizes at about 40 characters. */
+.cm-link-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  max-width: 40ch;
+  padding: 0 0.375em;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--text);
+  text-decoration: none;
+  vertical-align: baseline;
+  line-height: 1.4;
+}
+
+.cm-link-chip__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+}
+
+.cm-link-chip__icon {
+  flex: none;
+  width: 0.85em;
+  height: 0.85em;
+  align-self: center;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 1.5h5l3 3v10H4z'/%3E%3Cpath d='M9 1.5v3h3M6 8h4M6 11h4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.cm-link-chip--web .cm-link-chip__icon {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.5'/%3E%3Cpath d='M1.5 8h13M8 1.5c2 2 2 11 0 13M8 1.5c-2 2-2 11 0 13'/%3E%3C/svg%3E");
+}
+
+.cm-link-chip--file .cm-link-chip__icon {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 5.5l-5 5a1.8 1.8 0 0 1-2.5-2.5l5.5-5.5a3 3 0 0 1 4.2 4.2L7.5 12.5'/%3E%3C/svg%3E");
+}
+
+.cm-link-chip--missing {
+  background: transparent;
+  outline: 1px dashed var(--danger);
+  outline-offset: -1px;
+  color: var(--danger);
+}
+
+.cm-link-chip--missing .cm-link-chip__icon {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 1.5l6.5 12h-13z'/%3E%3Cpath d='M8 6v3.5M8 11.5v.5'/%3E%3C/svg%3E");
+}
+
+/* A task chip's box shows its state only (R-3.6.96): it is no control. */
+.cm-link-chip__check {
+  flex: none;
+  position: relative;
+  width: 0.8em;
+  height: 0.8em;
+  align-self: center;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+
+.cm-link-chip__check--done::after {
+  content: "";
+  position: absolute;
+  inset: 0.08em 0.22em 0.2em;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.cm-link-chip__check--cancelled::after {
+  content: "";
+  position: absolute;
+  left: 0.1em;
+  right: 0.1em;
+  top: 50%;
+  border-top: 1.5px solid currentColor;
+}
+
+.cm-link-chip__check--done ~ .cm-link-chip__text,
+.cm-link-chip__check--cancelled ~ .cm-link-chip__text {
+  text-decoration-line: line-through;
+  color: var(--muted);
+}
+
+.cm-link-chip__mark {
+  flex: none;
+  padding: 0 0.3em;
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8em;
+}
+
+/* The editor's suggestion lists (`[[`, `[[@`, the "/" menu, R-3.6.21, R-3.6.99): the app's type
+   and theme tokens instead of CodeMirror's monospace and bright blue. */
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete {
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  max-height: 18em;
+  font-family: inherit;
+}
+
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: 0.3em 0.625em;
+  border-radius: 6px;
+  color: var(--text);
+}
+
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+/* No item has a type icon: its space would only indent the names. */
+.cm-editor .cm-tooltip-autocomplete .cm-completionIcon {
+  display: none;
+}
+
+.cm-editor .cm-tooltip-autocomplete .cm-completionDetail {
+  margin-inline-start: 0.75em;
+  color: var(--muted);
+  font-style: normal;
+}
+
+/* The preview card (R-3.6.97): below its link, never taking focus; a fade only for those who
+   don't ask for reduced motion. */
+.link-card {
+  position: fixed;
+  z-index: 40;
+  width: 320px;
+  max-width: calc(100vw - 8px);
+  box-sizing: border-box;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .link-card {
+    animation: link-card-in 120ms ease-out;
+  }
+}
+
+@keyframes link-card-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.link-card p {
+  margin: 0 0 0.25rem;
+}
+
+.link-card__title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.link-card__folder,
+.link-card__address {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.link-card__line {
+  overflow-wrap: anywhere;
+}
+
+.link-card__embed {
+  color: var(--muted);
+}
+
+.link-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+.link-card__missing {
+  color: var(--danger);
+}
+
+.link-card__open {
+  margin-top: 0.25rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.link-card__open:hover {
+  background: var(--accent-soft);
+}
+
+/* A task's card beside a list: "Open" (its details) and "Open note" (R-3.6.97). */
+.link-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+/* "Link to…" (R-3.6.98): a combobox over grouped rows below the selection, as wide as the card,
+   whose placement it shares. */
+.link-picker {
+  position: fixed;
+  z-index: 45;
+  width: 320px;
+  max-width: calc(100vw - 8px);
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.link-picker__list {
+  max-height: min(60vh, 360px);
+}
+
+.link-picker__note {
+  margin: 6px 4px 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.link-picker__note--refused {
+  color: var(--danger);
+}
+
+.link-picker__task {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+}
+
+/* "Change link…" and "Remove link" on a link: the row menu's look, below the selection when two items fit there. */
+.link-picker__menu {
+  position: fixed;
+  inset-inline-end: auto;
+  z-index: 45;
+}
+
+/* A title being edited: its `[[` suggestions below it. */
+.title-input {
+  display: block;
+}
+
+/* In print a link is its chip's text (R-3.6.52). */
+.print-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+}
+
 .cm-tag {
   color: var(--accent);
 }
@@ -3200,15 +3477,6 @@ svg {
 
 .chip--new {
   outline: 1px dashed var(--accent);
-}
-
-.detail__title-button {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  text-align: start;
-  cursor: text;
 }
 
 .fields--edit dd {

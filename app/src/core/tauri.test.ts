@@ -57,6 +57,9 @@ describe("the Tauri core adapter", () => {
     await core.parseNote("Inbox.md" as NotePath, "# Inbox\n");
     await core.backlinks(vault, "Inbox.md" as NotePath);
     await core.resolveLink(vault, "Inbox.md" as NotePath, { kind: "note", syntax: "wiki", target: "Plan" });
+    await core.linkFor(vault, "Inbox.md" as NotePath, { kind: "note", path: "Plan.md" as NotePath, heading: null }, "the plan", false);
+    await core.linkStates(vault, "Inbox.md" as NotePath, [{ kind: "note", syntax: "wiki", target: "Plan" }]);
+    await core.linkPreview(vault, "Inbox.md" as NotePath, { kind: "task", syntax: "wiki", target: "t-1a2b" });
     await core.addAttachment(vault, "Inbox.md" as NotePath, "a.png", new Uint8Array([1]));
     await core.addFile(vault, "Work", "a.pdf", new Uint8Array([1]));
     await core.readFile(vault, "attachments/a.png" as NotePath);
@@ -108,6 +111,10 @@ describe("the Tauri core adapter", () => {
     // R-3.10.33: an agent's change goes as given; `null` removes a key, a missing one leaves it.
     expect(args["core_list_agents"]).toEqual({ scope: all });
     expect(args["core_set_agent"]).toEqual({ vault, name: "claude", change: { label: "Claude", color: null } });
+    // R-3.10.38: links are written and read in one note of one vault.
+    expect(args["core_link_for"]).toEqual({ vault, from: "Inbox.md", to: { kind: "note", path: "Plan.md", heading: null }, text: "the plan", inTableCell: false });
+    expect(args["core_link_states"]).toEqual({ vault, from: "Inbox.md", links: [{ kind: "note", syntax: "wiki", target: "Plan" }] });
+    expect(args["core_link_preview"]).toEqual({ vault, from: "Inbox.md", link: { kind: "task", syntax: "wiki", target: "t-1a2b" } });
     // R-3.10.37, R-3.10.36: the Agents page's activity and reads, by scope.
     expect(args["core_agent_activity"]).toEqual({ scope: all });
     expect(args["core_agent_reads"]).toEqual({ scope: all, filter: { actor: "agent:claude" } });

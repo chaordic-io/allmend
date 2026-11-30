@@ -1,3 +1,4 @@
+import type { LinkSpecData } from "./linkChips";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
@@ -12,6 +13,7 @@ describe("R-3.6.19: query widgets", () => {
       chipLabel: () => "",
       checkboxLabel: () => "",
       renderEmbed: () => () => undefined, renderDiagram: () => () => undefined, codeLabels: { language: "Code language", plain: "Plain text" }, onOpenLink: () => undefined,
+  chipView: (spec: LinkSpecData) => ({ kind: "note" as const, text: spec.text ?? spec.link.target, check: null, marks: [], label: spec.link.target }),
       renderQuery: () => {
         next += 1;
         const id = next;
@@ -64,7 +66,7 @@ describe("R-3.6.19: links carry what the core needs to resolve them", () => {
   it("marks a link's element with its kind and syntax", () => {
     const parent = document.createElement("div");
     document.body.append(parent);
-    const hooks: LivePreviewHooks = { onToggleTask: () => undefined, chipLabel: () => "", checkboxLabel: () => "", renderQuery: () => () => undefined, renderEmbed: () => () => undefined, renderDiagram: () => () => undefined, codeLabels: { language: "Code language", plain: "Plain text" }, onOpenLink: () => undefined };
+    const hooks: LivePreviewHooks = { onToggleTask: () => undefined, chipLabel: () => "", checkboxLabel: () => "", renderQuery: () => () => undefined, renderEmbed: () => () => undefined, renderDiagram: () => () => undefined, codeLabels: { language: "Code language", plain: "Plain text" }, onOpenLink: () => undefined, chipView: (spec: LinkSpecData) => ({ kind: "note" as const, text: spec.text ?? spec.link.target, check: null, marks: [], label: spec.link.target }) };
     const spec = { type: "mark" as const, from: 7, to: 15, cls: "cm-link", target: "Plan", link: { kind: "note" as const, syntax: "wiki" as const, target: "Plan" } };
     const view = new EditorView({
       state: EditorState.create({ doc: "x\n\nSee [[Plan]] here", selection: EditorSelection.cursor(0), extensions: livePreview(hooks, [spec]) }),
@@ -82,7 +84,7 @@ describe("R-3.6.19: done tasks", () => {
   it("are struck through although the hidden list marker starts where the task's mark does", () => {
     const parent = document.createElement("div");
     document.body.append(parent);
-    const hooks: LivePreviewHooks = { onToggleTask: () => undefined, chipLabel: () => "", checkboxLabel: () => "", renderQuery: () => () => undefined, renderEmbed: () => () => undefined, renderDiagram: () => () => undefined, codeLabels: { language: "Code language", plain: "Plain text" }, onOpenLink: () => undefined };
+    const hooks: LivePreviewHooks = { onToggleTask: () => undefined, chipLabel: () => "", checkboxLabel: () => "", renderQuery: () => () => undefined, renderEmbed: () => () => undefined, renderDiagram: () => () => undefined, codeLabels: { language: "Code language", plain: "Plain text" }, onOpenLink: () => undefined, chipView: (spec: LinkSpecData) => ({ kind: "note" as const, text: spec.text ?? spec.link.target, check: null, marks: [], label: spec.link.target }) };
     const text = "a\n- [x] Ship it";
     const line = 2;
     const specs = [

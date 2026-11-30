@@ -100,19 +100,41 @@ export function requestParse(view: EditorView, parser: Parser): Promise<void> {
   return own.running;
 }
 
-/** Runs a command on a current parse: now, or once the core has parsed the latest edit. */
-function withModel(view: EditorView, parser: Parser, command: (state: EditorState, model: ParseModel) => TransactionSpec | null, attempts = 3): boolean {
+/**
+ * Runs `run` on a current parse: now, or once the core has parsed the latest edit. `onGiveUp`
+ * runs instead when no current parse comes after a few tries (the core's parse keeps failing), so
+ * a caller waiting on it always hears back.
+ */
+export function whenParsed(
+  view: EditorView,
+  parser: Parser,
+  run: (state: EditorState, model: ParseModel) => void,
+  onGiveUp: () => void = () => undefined,
+  attempts = 3,
+): void {
   const model = freshModel(view.state);
   if (model !== null) {
-    const spec = command(view.state, model);
+    run(view.state, model);
+    return;
+  }
+  void requestParse(view, parser).then(() => {
+    if (freshModel(view.state) !== null) whenParsed(view, parser, run, onGiveUp, 0);
+    else if (attempts > 0) whenParsed(view, parser, run, onGiveUp, attempts - 1);
+    else onGiveUp();
+  });
+}
+
+/** Runs a command on a current parse: now, or once the core has parsed the latest edit. */
+function withModel(view: EditorView, parser: Parser, command: (state: EditorState, model: ParseModel) => TransactionSpec | null): boolean {
+  const dispatch = (state: EditorState, model: ParseModel): boolean => {
+    const spec = command(state, model);
     if (spec === null) return false;
     view.dispatch({ ...spec, userEvent: "input.format" });
     return true;
-  }
-  void requestParse(view, parser).then(() => {
-    if (freshModel(view.state) !== null) withModel(view, parser, command, 0);
-    else if (attempts > 0) withModel(view, parser, command, attempts - 1);
-  });
+  };
+  const model = freshModel(view.state);
+  if (model !== null) return dispatch(view.state, model);
+  whenParsed(view, parser, dispatch);
   return true;
 }
 
@@ -224,8 +246,11 @@ export function runFormat(view: EditorView, parser: Parser, action: FormatAction
   });
 }
 
-/** The shortcuts (R-3.6.50) and the list keys (R-3.6.51), ahead of the default keymap. */
-export function formatKeymap(parser: Parser): Extension {
+/**
+ * The shortcuts (R-3.6.50) and the list keys (R-3.6.51), ahead of the default keymap. `onLink`
+ * is Mod+K: the "Link to…" picker (R-3.6.98); without it Mod+K toggles a link as the Link action does.
+ */
+export function formatKeymap(parser: Parser, onLink?: (view: EditorView) => boolean): Extension {
   const run = (action: FormatAction) => (view: EditorView) => runFormat(view, parser, action);
   return [
     parseField,
@@ -234,7 +259,7 @@ export function formatKeymap(parser: Parser): Extension {
       keymap.of([
         { key: "Mod-b", run: run({ kind: "inline", style: "strong" }) },
         { key: "Mod-i", run: run({ kind: "inline", style: "emphasis" }) },
-        { key: "Mod-k", run: run({ kind: "link" }) },
+        { key: "Mod-k", run: onLink ?? run({ kind: "link" }) },
         { key: "Mod-Alt-1", run: run({ kind: "heading", level: 1, toggle: true }) },
         { key: "Mod-Alt-2", run: run({ kind: "heading", level: 2, toggle: true }) },
         { key: "Mod-Alt-3", run: run({ kind: "heading", level: 3, toggle: true }) },

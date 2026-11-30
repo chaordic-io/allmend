@@ -3,10 +3,16 @@
 // refreshes fail as a test asks.
 import type { ClientLike, WasmModule, WebVaultLike } from "../core/wasm";
 
-export function fakeVault(id: string): WebVaultLike & { calls: string[]; previews: unknown[][] } {
+export function fakeVault(id: string): WebVaultLike & { calls: string[]; previews: unknown[][]; links: unknown[][] } {
   const calls: string[] = [];
   /** Each capturePreview's arguments, as the module got them. */
   const previews: unknown[][] = [];
+  /** Each linkFor, linkStates and linkPreview call: its name, then its arguments as the module got them. */
+  const links: unknown[][] = [];
+  const linkCall = (name: string, args: unknown[], value: unknown) => {
+    links.push([name, ...args]);
+    return record(name, value);
+  };
   const record = (name: string, value: unknown) => {
     calls.push(name);
     return value;
@@ -14,6 +20,7 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
   return {
     calls,
     previews,
+    links,
     summary: () => ({ id, name: id, location: { kind: "browser" } }),
     queryTasks: (q) => record("queryTasks", (q as { kind: string }).kind === "query" ? { ok: false, error: { kind: "unknown_key", start: 0, end: 1 } } : { ok: true, tasks: [{ title: `${id} task` }] }),
     getTask: () => record("getTask", { task: { title: "t" } }),
@@ -25,6 +32,9 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     listAgents: () => record("listAgents", [{ vault: id, name: "claude" }]),
     agentActivity: () => record("agentActivity", [{ vault: id, name: "claude", days: [], week: { completed: 1, created: 0, edited: 0, asked: 0 } }]),
     agentReads: () => record("agentReads", []),
+    linkFor: (...args) => linkCall("linkFor", args, "[[Plan]]"),
+    linkStates: (...args) => linkCall("linkStates", args, [{ kind: "missing" }]),
+    linkPreview: (...args) => linkCall("linkPreview", args, { kind: "web", address: "https://example.org" }),
     // The agent's name goes into the call's name, so a test sees what the module was handed.
     setAgent: (name) => record(`setAgent ${name}`, undefined),
     readNote: (n) => record("readNote", { text: n }),

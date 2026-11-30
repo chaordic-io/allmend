@@ -51,8 +51,9 @@ const note = fc
   });
 
 type Replacing = Extract<DecoSpec, { type: "checkbox" | "chip" | "hide" | "delim" | "bullet" | "embed" }>;
-const REPLACING = new Set(["checkbox", "chip", "hide", "delim", "bullet", "embed"]);
-const SHOWN = new Set(["checkbox", "chip", "bullet", "embed"]);
+// A link prints as its chip reads (R-3.6.96): a replacement shown once, like a chip.
+const REPLACING = new Set(["checkbox", "chip", "hide", "delim", "bullet", "embed", "link"]);
+const SHOWN = new Set(["checkbox", "chip", "bullet", "embed", "link"]);
 
 /** Each source line: its text's start and end (before `\r\n` or `\n`). */
 function sourceLines(text: string): { from: number; to: number }[] {

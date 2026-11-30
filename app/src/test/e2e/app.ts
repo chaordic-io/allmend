@@ -35,6 +35,8 @@ export interface AppDriver {
   reload(): Promise<void>;
   /** The page's address hash, e.g. `#/today`. */
   hash(): Promise<string>;
+  /** The window as it looks now, as a PNG: for the visual check of UI work, attached to the report. */
+  screenshot(): Promise<Buffer>;
   /** Runs a script in the page; returns its JSON-able result. */
   evaluate<T>(script: string): Promise<T>;
   close(): Promise<void>;

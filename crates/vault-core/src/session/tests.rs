@@ -53,15 +53,18 @@ fn session(files: &[(&str, &str)]) -> (Session, Arc<MemoryFs>) {
 
 /// A session over `fs` holding `files`.
 fn session_on<F: Fs + 'static>(fs: Arc<F>, files: &[(&str, &str)]) -> (Session, Arc<F>) {
-    let mut s = Session::init(
-        "v1",
-        fs.clone(),
-        VaultConfig::new("Personal", "UTC"),
-        &APP,
-        env(),
-    )
-    .unwrap()
-    .with_now(now());
+    session_configured(fs, VaultConfig::new("Personal", "UTC"), files)
+}
+
+/// A session over `fs` with `config`, holding `files`.
+fn session_configured<F: Fs + 'static>(
+    fs: Arc<F>,
+    config: VaultConfig,
+    files: &[(&str, &str)],
+) -> (Session, Arc<F>) {
+    let mut s = Session::init("v1", fs.clone(), config, &APP, env())
+        .unwrap()
+        .with_now(now());
     let mut ops = Vec::new();
     for (p, text) in files {
         let expected = s.read_note(&vp(p)).ok().map(|d| d.hash);
@@ -538,15 +541,17 @@ fn notes_backlinks_and_search() {
         .map(|h| h.insert)
         .collect();
     assert_eq!(heads, ["Notes#Ideas"]);
+    // A task without an id is offered too, with where it is, and given an id when chosen
+    // (R-3.6.21 as changed by decision 2026-11-30-linking-is-made-friendlier-chips-a-preview-card-one-picker-a,
+    // §Q10; it used to be left out).
     let tasks: Vec<_> = s
         .suggest("ask", &[SearchKind::Tasks])
         .into_iter()
-        .map(|h| h.insert)
+        .map(|h| (h.insert, h.task.map(|t| (t.path, t.id))))
         .collect();
     assert_eq!(
         tasks,
-        Vec::<String>::new(),
-        "a task without an id cannot be linked"
+        [(String::new(), Some((vp("projects/Web/index.md"), None)))]
     );
     let tasks: Vec<_> = s
         .suggest("cms", &[SearchKind::Tasks])
@@ -2589,6 +2594,7 @@ mod file_ops;
 mod files;
 mod handoff;
 mod line_endings;
+mod links;
 mod lists;
 mod overwrites;
 mod people;

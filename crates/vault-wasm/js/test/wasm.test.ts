@@ -344,6 +344,64 @@ describe("vault-wasm in Node", () => {
     expect(vault.resolveLink("Inbox.md", { kind: "task", syntax: "wiki", target: "t-8f2k" })).toEqual({ task: ["areas/web/tasks.md", 0] });
   });
 
+  it("writes links, gives their chips' states and preview cards in the app's shapes (R-3.10.38)", async () => {
+    const { vault, storage, client } = await fresh();
+    const plan = "# Plan\n\nSee **this** and [[Inbox]].\n\n## Budget\n\n- [ ] Book the venue @id(t-book)\n";
+    await storage.write("Plan.md", new TextEncoder().encode(plan));
+    await storage.write("photo.heic", new Uint8Array([1, 2, 3]));
+    await client.refresh();
+    // linkFor: the tagged `LinkTo`, `text` null or a string, `inTableCell`.
+    expect(vault.linkFor("Inbox.md", { kind: "note", path: "Plan.md" }, null, false)).toBe("[[Plan]]");
+    expect(vault.linkFor("Inbox.md", { kind: "note", path: "Plan.md", heading: undefined }, "the plan", false)).toBe("[[Plan|the plan]]");
+    expect(vault.linkFor("Inbox.md", { kind: "note", path: "Plan.md", heading: "Budget" }, null, false)).toBe("[[Plan#Budget]]");
+    expect(vault.linkFor("Inbox.md", { kind: "note", path: "Plan.md" }, "the plan", true)).toBe("[[Plan]]");
+    expect(vault.linkFor("Inbox.md", { kind: "task", id: "t-book" }, null, false)).toBe("[[@t-book]]");
+    expect(vault.linkFor("Inbox.md", { kind: "web", address: "https://example.org" }, "Example", false)).toBe("[Example](https://example.org)");
+    expect(thrown(() => vault.linkFor("Inbox.md", { kind: "note", path: "Plan.md" }, "a[b", false))).toMatchObject({ code: "invalid", field: "text" });
+    expect(thrown(() => vault.linkFor("Inbox.md", { kind: "note", path: "Nope.md" }, null, false))).toMatchObject({ code: "notFound" });
+    expect(thrown(() => vault.linkFor("Inbox.md", { kind: "task", id: "t-none" }, null, false))).toMatchObject({ code: "notFound" });
+    expect(thrown(() => vault.linkFor("Inbox.md", { kind: "folder", path: "x" }, null, false))).toMatchObject({ code: "invalid" });
+    // linkStates: one state per link, in order, with null (not undefined) where the app's types say so.
+    expect(
+      vault.linkStates("Inbox.md", [
+        { kind: "note", syntax: "wiki", target: "Plan" },
+        { kind: "note", syntax: "wiki", target: "Plan", heading: "budget" },
+        { kind: "note", syntax: "wiki", target: "Plan", heading: "Nope" },
+        { kind: "task", syntax: "wiki", target: "t-book" },
+        { kind: "note", syntax: "wiki", target: "photo.heic" },
+        { kind: "external", syntax: "markdown", target: "https://example.org" },
+        { kind: "note", syntax: "wiki", target: "Nowhere" },
+      ]),
+    ).toEqual([
+      { kind: "note", path: "Plan.md", title: "Plan", heading_found: null },
+      { kind: "note", path: "Plan.md", title: "Plan", heading_found: true },
+      { kind: "note", path: "Plan.md", title: "Plan", heading_found: false },
+      { kind: "task", path: "Plan.md", line: 7, title: "Book the venue", status: "open", status_name: null, blocked: false, held_by: [] },
+      { kind: "file", path: "photo.heic", file_kind: "image" },
+      { kind: "web", address: "https://example.org" },
+      { kind: "missing" },
+    ]);
+    expect(thrown(() => vault.linkStates("Inbox.md", [{ kind: "nope", syntax: "wiki", target: "Plan" }]))).toMatchObject({ code: "invalid" });
+    // linkPreview: plain text parts, `folder: null` at the top, a task's detail, null for nothing.
+    expect(vault.linkPreview("Inbox.md", { kind: "note", syntax: "wiki", target: "Plan" })).toEqual({
+      kind: "note",
+      path: "Plan.md",
+      title: "Plan",
+      folder: null,
+      lines: [
+        [{ kind: "text", text: "See this and " }, { kind: "link", text: "Inbox" }, { kind: "text", text: "." }],
+        [{ kind: "text", text: "Budget" }],
+        [{ kind: "text", text: "Book the venue" }],
+      ],
+    });
+    expect(vault.linkPreview("Inbox.md", { kind: "task", syntax: "wiki", target: "t-book" })).toMatchObject({
+      kind: "task",
+      task: { task: { title: "Book the venue" } },
+    });
+    expect(vault.linkPreview("Inbox.md", { kind: "note", syntax: "wiki", target: "photo.heic" })).toEqual({ kind: "file", path: "photo.heic", file_kind: "image" });
+    expect(vault.linkPreview("Inbox.md", { kind: "note", syntax: "wiki", target: "Nowhere" })).toBeNull();
+  });
+
   it("reads the browser's time zone for times typed in a capture and stores them in UTC (R-3.1.62)", async () => {
     // The zone comes from Intl's resolved time zone (bindings.rs browser_zone); Node follows TZ.
     const before = process.env.TZ;

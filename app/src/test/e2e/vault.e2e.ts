@@ -271,7 +271,7 @@ test("R-3.6.13, R-3.6.14: a link in a task's title opens its note, the rest of t
   const { app, vault } = await launch();
   await app.click({ role: "link", name: "Inbox" });
   await vault.write("Inbox.md", `${await vault.read("Inbox.md")}- [ ] Read [[Landing page]] again\n`);
-  await app.waitFor({ role: "link", name: "Landing page" }, 15_000);
+  await app.waitFor({ role: "link", name: "Note: Landing page" }, 15_000);
   const title = "document.querySelector('a.mark-link--open').closest('.task__title')";
   // A click on the text before the link, and on the space after the text, edits the title.
   for (const at of [
@@ -280,19 +280,19 @@ test("R-3.6.13, R-3.6.14: a link in a task's title opens its note, the rest of t
   ]) {
     const point = await app.evaluate<{ x: number; y: number }>(at);
     await app.clickAt(point.x, point.y);
-    await app.waitFor({ role: "textbox", name: "Task title" });
+    await app.waitFor({ role: "combobox", name: "Task title" });
     await app.press("Escape");
-    await expect.poll(() => app.exists({ role: "textbox", name: "Task title" })).toBe(false);
+    await expect.poll(() => app.exists({ role: "combobox", name: "Task title" })).toBe(false);
   }
   // A click on the link opens the note instead.
-  await app.click({ role: "link", name: "Landing page" });
+  await app.click({ role: "link", name: "Note: Landing page" });
   await app.waitFor({ role: "textbox", name: "Text of Landing page" });
-  expect(await app.exists({ role: "textbox", name: "Task title" })).toBe(false);
+  expect(await app.exists({ role: "combobox", name: "Task title" })).toBe(false);
   // Back in the Inbox (the open note put the sidebar on its Notes tab), Mod+Enter on the selected
   // task opens its first link.
   await showTasks(app);
   await app.click({ role: "link", name: "Inbox" });
-  await app.waitFor({ role: "link", name: "Landing page" });
+  await app.waitFor({ role: "link", name: "Note: Landing page" });
   // Select the task by a click on its title text (edit, then Escape), not by counting rows.
   await selectAt(app, title);
   await app.press(`${MOD}+Enter`);
@@ -312,9 +312,9 @@ async function selectAt(app: AppDriver, element: string): Promise<void> {
     `var r = (${element}).querySelector('.task__title-text').getBoundingClientRect(); return { x: r.left + 3, y: r.top + r.height / 2 };`,
   );
   await app.clickAt(at.x, at.y);
-  await app.waitFor({ role: "textbox", name: "Task title" });
+  await app.waitFor({ role: "combobox", name: "Task title" });
   await app.press("Escape");
-  await expect.poll(() => app.exists({ role: "textbox", name: "Task title" })).toBe(false);
+  await expect.poll(() => app.exists({ role: "combobox", name: "Task title" })).toBe(false);
   await app.evaluate<null>("document.querySelector('.task-list').focus(); return null;");
 }
 

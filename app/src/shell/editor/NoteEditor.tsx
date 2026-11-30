@@ -2,7 +2,7 @@
 // checkboxes, `[[` autocomplete, a raw-source toggle, the backlinks panel, conflict cards, and
 // external edits merged in without losing the cursor. Loaded lazily (review-context: performance).
 import { EditedBy } from "../agents/EditedBy";
-import { autocompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, startCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { Annotation, Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -12,7 +12,7 @@ import { IntlProvider, useIntl } from "react-intl";
 import type { CoreApi } from "../../core/api";
 import { CoreProvider, useCore } from "../../core/CoreProvider";
 import { CoreError, toCoreError } from "../../core/errors";
-import type { ContentHash, LinkRef, NoteDocument, NotePath, TaskId, VaultId, VaultSummary } from "../../core/types";
+import type { ApplyResult, ContentHash, LinkRef, NoteDocument, NotePath, Op, PlainDate, Task, TaskId, TaskRef, VaultId, VaultSummary } from "../../core/types";
 import type { PlatformApi } from "../../platform/api";
 import { PlatformProvider, usePlatform } from "../../platform/PlatformProvider";
 import { addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf } from "../attachments/attach";
@@ -26,19 +26,28 @@ import { AppStateProvider, useAppState, useInVault, type AppState } from "../App
 import { ConflictCard } from "../ConflictCard";
 import { EmptyState } from "../EmptyState";
 import { registerEditor } from "./openEditor";
-import { CoreErrorMessage } from "../CoreErrorMessage";
+import { CoreErrorMessage, useReportError } from "../CoreErrorMessage";
 import { ERROR_MESSAGES } from "../errors";
 import { ToastBridge, useToast, type ToastMessage } from "../Toast";
 import { useLoad } from "../useLoad";
 import { TaskQueryView } from "../views/TaskSection";
 import { chipLabel } from "./chips";
-import { formatKeymap, freshModel, freshParse, requestParse, runFormat, setParse, type Parser } from "./editorFormat";
+import { formatKeymap, freshModel, freshParse, requestParse, runFormat, setParse, whenParsed, type FormatAction, type Parser } from "./editorFormat";
+import { insertDiagram, slashBlocked, slashMatches, slashStarts, type SlashId } from "./slashMenu";
+import { DueDialog } from "../tasks/TaskDialogs";
+import { linkInsertSpec, linkRequest, type LinkRequest } from "./linkPick";
+import { LinkPicker } from "../links/LinkPicker";
+import { useHoverCard } from "../links/useHoverCard";
 import { FormatToolbar } from "./FormatToolbar";
 import { findInNote, findLabels, openFindFromPage } from "./findPanel";
 import { formatState, PLAIN, type FormatState } from "./formatting";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { mountDiagram } from "./diagram";
 import { linkOf, livePreview, setRaw, setSpecs } from "./livePreview";
+import { chipView, linkKey, linkStatesField, linkStatesSync, refreshLinkStates } from "./linkChips";
+import { linkCard, type CardAnchor } from "./linkCard";
+import { LinkCard } from "../links/LinkCard";
+import { LINK_DRAG, linkSourceOf, linkTextFor, useCopyLink, vaultOf } from "../links/copyLink";
 import { minimalChange } from "./merge";
 import { editorShadow } from "./shadow";
 import { useCompletionToast } from "../tasks/useTaskActions";
@@ -50,11 +59,15 @@ import { useRegisterPrintable, type Printable } from "../print/printing";
 import { NotePrint } from "../print/PrintViews";
 import { usePrintItems } from "../print/usePrint";
 import { RowMenu } from "../tasks/RowMenu";
+import { insertFor } from "../links/insertFor";
 import { linkContext } from "../linkContext";
 import { OutcomeBridge, useAskOutcome, useCompleteOp } from "../tasks/Outcome";
 
 /** Marks changes that came from the core, so they aren't saved back. */
 const fromCore = Annotation.define<boolean>();
+
+/** What a change to a line's task does: its op, and what follows the result (see `taskOpRef`). */
+type TaskChange = (ref: TaskRef, task: Task) => Promise<{ readonly op: Op; readonly after?: (result: ApplyResult) => void } | null>;
 
 function sameFormat(a: FormatState, b: FormatState): boolean {
   return (Object.keys(a) as (keyof FormatState)[]).every((key) => a[key] === b[key]);
@@ -136,6 +149,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const intl = useIntl();
   const { preference: dateFormat } = useDateFormat();
   const core = useCore();
+  const reportError = useReportError();
   const platform = usePlatform();
   const appState = useAppState();
   const inVault = useInVault();
@@ -174,6 +188,16 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   useEffect(() => {
     tRef.current = t;
   }, [t]);
+  /** The error toast as the language is now: the completion that reports with it is made with the editor. */
+  const reportErrorRef = useRef(reportError);
+  useEffect(() => {
+    reportErrorRef.current = reportError;
+  }, [reportError]);
+  /** A new vault revision, for the drop that gives a task an id: the handler is made with the editor. */
+  const bumpRef = useRef(bump);
+  useEffect(() => {
+    bumpRef.current = bump;
+  }, [bump]);
   /** What the chips are labelled with: the language and date format as they are now (R-3.6.5). */
   const chipFormat = useRef({ intl, dateFormat });
   useEffect(() => {
@@ -186,6 +210,102 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const widgetContext = useRef<WidgetContext>({ core, platform, state: appState, intl, toast, askOutcome });
   /** The PDF open in the viewer (R-3.6.37). */
   const [viewing, setViewing] = useState<NotePath | null>(null);
+  /** The preview card (R-3.6.97): its link, where it goes, and what asked for it. */
+  const { card, setCard, leave: leaveCard, pointer: cardPointer, close: closeCard } = useHoverCard<"hover" | "cursor">();
+  /** The "Link to…" picker (R-3.6.98): what it was asked for at the selection, and where it goes. */
+  const [picker, setPicker] = useState<{ readonly request: LinkRequest; readonly anchor: CardAnchor } | null>(null);
+  /** Opens the "Link to…" picker at the editor's selection, from the core's parse of its text (R-3.6.98). */
+  const openPickerRef = useRef<(editor: EditorView) => void>(() => undefined);
+  useEffect(() => {
+    openPickerRef.current = (editor) => {
+      const current = parser.current;
+      if (current === null) return;
+      whenParsed(editor, current, (editorState, model) => {
+        const parsed = freshParse(editorState);
+        if (parsed === null) return;
+        const request = linkRequest(editorState, model, parsed);
+        const at = editor.coordsAtPos(request.from) ?? editor.coordsAtPos(editorState.selection.main.head);
+        const box = editor.contentDOM.getBoundingClientRect();
+        setCard(null);
+        setPicker({ request, anchor: at === null ? { left: box.left, top: box.top, bottom: box.top } : { left: at.left, top: at.top, bottom: at.bottom } });
+      });
+    };
+  });
+  /**
+   * Changes the task on a line through the core (a checkbox, "/date" on a task line): `change`
+   * makes the op for it, or null for none, and what to do with the result. Unsaved text is saved
+   * first and the note re-read after, keeping what was typed meanwhile (E13).
+   */
+  const taskOpRef = useRef<(line: number, change: TaskChange) => void>(() => undefined);
+  /**
+   * "/date" (R-3.6.99): off a task's line, where the picked date goes as text; on one, the task's
+   * due date the dialog opens on, and `answer`, which takes the picked date (null clears it) or
+   * `undefined` for none.
+   */
+  const [dateAsk, setDateAsk] = useState<
+    | { readonly task: false; readonly at: number }
+    | { readonly task: true; readonly due: PlainDate | null; readonly answer: (date: PlainDate | null | undefined) => void }
+    | null
+  >(null);
+  /** Runs a "/" item once its "/" and filter are gone (R-3.6.99): each an existing action. */
+  const slashRef = useRef<(editor: EditorView, id: SlashId, at: number, task: boolean) => void>(() => undefined);
+  useEffect(() => {
+    slashRef.current = (editor, id, at, task) => {
+      const format = (action: FormatAction) => {
+        if (parser.current !== null) runFormat(editor, parser.current, action);
+      };
+      const level = { heading1: 1, heading2: 2, heading3: 3 } as const;
+      switch (id) {
+        case "link":
+          openPickerRef.current(editor);
+          return;
+        case "taskLink":
+          // The task suggestions `[[@` gives (R-3.6.21).
+          editor.dispatch({ changes: { from: at, insert: "[[@" }, selection: { anchor: at + 3 }, userEvent: "input.complete" });
+          startCompletion(editor);
+          return;
+        case "heading1":
+        case "heading2":
+        case "heading3":
+          format({ kind: "heading", level: level[id] });
+          return;
+        case "task":
+        case "bullets":
+        case "numbers":
+          format({ kind: "list", list: id === "task" ? "task" : id === "bullets" ? "bullet" : "ordered" });
+          return;
+        case "quote":
+          format({ kind: "quote" });
+          return;
+        case "code":
+          format({ kind: "codeBlock" });
+          return;
+        case "table":
+          format({ kind: "table" });
+          return;
+        case "diagram":
+          editor.dispatch({ ...insertDiagram(editor.state), userEvent: "input.format", scrollIntoView: true });
+          return;
+        case "date":
+          if (!task) {
+            setDateAsk({ task: false, at });
+            return;
+          }
+          // On a task's line the date is its due date, set by the core: the dialog opens on the
+          // one it has, and "No due date" clears it.
+          taskOpRef.current(editor.state.doc.lineAt(at).number, async (ref) => {
+            const { task: row } = await core.getTask(ref);
+            const date = await new Promise<PlainDate | null | undefined>((answer) => {
+              setDateAsk({ task: true, due: row.due, answer });
+            });
+            return date === undefined ? null : { op: { kind: "set_due", task: ref, due: date } };
+          });
+          return;
+      }
+    };
+  });
+  /** Opens a link as Ctrl/Cmd+click does; set once the editor is made. */
+  const openInEditorRef = useRef<(link: LinkRef) => void>(() => undefined);
   /** The remote images loaded while this note is open (R-3.6.36): forgotten when it closes. */
   const embedNote = useRef({ vault: vault.id, path, onOpenPdf: setViewing, remote: new Map() as RemoteLoads });
   const openLink = useOpenResolvedLink();
@@ -278,9 +398,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   // What a clicked checkbox does; the widgets call the latest version through this ref.
   const toggleRef = useRef<(task: number, line: number) => void>(() => undefined);
   useEffect(() => {
-    // The widget's task index is in the parse it was drawn from, which may be stale: unused.
-    toggleRef.current = (_task: number, lineNumber: number) => {
-      const toggle = async () => {
+    taskOpRef.current = (lineNumber, change) => {
+      const run = async () => {
         const editsBefore = edits.current;
         // The clicked task is known by its line's text, which a merge keeps, not by its line
         // number, which a merge can move (R-3.10.6).
@@ -305,21 +424,34 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         }
         const { task, at } = found;
         const ref = { vault: vault.id, path, line: task.location.line, id: taskId(current.parsed, at) as TaskId | null };
-        const completing = task.status === "open";
-        // A task others wait on asks for an Outcome first (R-3.6.71); Cancel completes nothing.
-        const op = completing ? await completeOp(ref, null) : { kind: "reopen" as const, task: ref };
-        if (op === null) {
+        const made = await change(ref, task);
+        if (made === null) {
           applyIfUntouched(current, editsBefore);
           return;
         }
-        const result = await core.applyOps(vault.id, [op]);
+        const result = await core.applyOps(vault.id, [made.op]);
         bump();
-        if (completing) completed(vault.id, result);
-        // Typed on while the toggle ran: the editor keeps those keystrokes (E13).
+        made.after?.(result);
+        // Typed on while the change ran: the editor keeps those keystrokes (E13).
         applyIfUntouched(await core.readNote(vault.id, path), editsBefore);
       };
-      toggle().catch((raw: unknown) => {
+      run().catch((raw: unknown) => {
         setSaveError(toCoreError(raw));
+      });
+    };
+    // The widget's task index is in the parse it was drawn from, which may be stale: unused.
+    toggleRef.current = (_task: number, lineNumber: number) => {
+      taskOpRef.current(lineNumber, async (ref, task) => {
+        const completing = task.status === "open";
+        // A task others wait on asks for an Outcome first (R-3.6.71); Cancel completes nothing.
+        const op = completing ? await completeOp(ref, null) : { kind: "reopen" as const, task: ref };
+        if (op === null) return null;
+        return {
+          op,
+          after: (result) => {
+            if (completing) completed(vault.id, result);
+          },
+        };
       });
     };
   });
@@ -412,6 +544,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         const shadow = editorShadow(host.current);
         // Ctrl/Cmd-click on a link, in the text or in a drawn table cell, opens it.
         const openInEditor = (link: LinkRef) => {
+          setCard(null);
           // The core resolves the link (R-3.2.22) in this note's vault; the UI never does.
           // A task link opens the note the task is written in at the task's line, as
           // "where it is written" does in the detail panel (R-3.6.19); a note that can't
@@ -430,6 +563,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             },
           });
         };
+        openInEditorRef.current = openInEditor;
         // Every edit is parsed by the core at once, apart from the save's pause (R-3.6.49).
         const reparse: Parser = {
           parse: (text) => core.parseNote(path, text),
@@ -448,7 +582,11 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               history(),
               // Find and replace (R-3.6.56): its Mod+F before the default keys.
               findInNote(findLabels(t)),
-              formatKeymap(reparse),
+              // Mod+K opens the "Link to…" picker (R-3.6.98).
+              formatKeymap(reparse, (editorView) => {
+                openPickerRef.current(editorView);
+                return true;
+              }),
               keymap.of([...defaultKeymap, ...historyKeymap]),
               EditorView.lineWrapping,
               labelCompartment.current.of(EditorView.contentAttributes.of({ "aria-label": tRef.current("editor.label", { title: note.parsed.title }) })),
@@ -483,6 +621,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                     },
                   },
                   onOpenLink: openInEditor,
+                  chipView: (spec, state) => chipView(spec, state, tRef.current, (items) => chipFormat.current.intl.formatList(items, { type: "conjunction" })),
                   renderDiagram: (container, code) => mountDiagram(container, code, { image: tRef.current("diagram.image"), failed: tRef.current("diagram.failed"), elkUnavailable: tRef.current("diagram.elkUnavailable") }),
                   renderQuery: (container, query) => {
                     widgetId += 1;
@@ -503,8 +642,62 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 // parse of the editor's LF text, asked for once the editor is made.
                 note.text.includes("\r") ? [] : buildSpecs(note.parsed, note.text),
               ),
+              // The chips' states, asked for when a parse's links change (R-3.6.96).
+              linkStatesSync((links) => core.linkStates(vault.id, path, links), note.text.includes("\r") ? null : note.parsed),
+              // The preview card's triggers, Escape and Mod+Enter (R-3.6.97).
+              linkCard({
+                show: (link, anchor, source) => {
+                  setCard({ link, anchor, source });
+                },
+                leave: leaveCard,
+                close: closeCard,
+                open: openInEditor,
+              }),
               autocompletion({
                 override: [
+                  // The "/" menu (R-3.6.99): offered where a "/" starts something, never in code,
+                  // frontmatter, a link, an address or mid-word; anything else types as before.
+                  async (context: CompletionContext): Promise<CompletionResult | null> => {
+                    const typed = context.matchBefore(/\/[^\s/]*$/u);
+                    if (typed === null) return null;
+                    const line = context.state.doc.lineAt(typed.from);
+                    if (!slashStarts(context.state.sliceDoc(line.from, typed.from))) return null;
+                    const current = parser.current;
+                    const editing = context.view ?? view.current;
+                    if (current === null || editing === null) return null;
+                    // Where it is, from the core's parse of the text with the "/" in it.
+                    const parsed = await new Promise<ReturnType<typeof freshParse>>((resolve) => {
+                      // No parse to be had: the query settles with no menu, so the next "/" starts one.
+                      whenParsed(
+                        editing,
+                        current,
+                        (state) => {
+                          resolve(state.doc === context.state.doc ? freshParse(state) : null);
+                        },
+                        () => {
+                          resolve(null);
+                        },
+                      );
+                    });
+                    if (parsed === null || context.aborted) return null;
+                    if (slashBlocked(parsed, context.state.doc.toString(), typed.from)) return null;
+                    const items = slashMatches(typed.text.slice(1), (key) => tRef.current(key), chipFormat.current.intl.locale);
+                    // A filter matching nothing closes the menu: the "/" stays as typed.
+                    if (items.length === 0) return null;
+                    const task = parsed.tasks.some((t) => t.location.line === line.number);
+                    return {
+                      from: typed.from,
+                      filter: false,
+                      options: items.map((item) => ({
+                        label: tRef.current(item.name),
+                        apply: (editor: EditorView, _completion: unknown, from: number, to: number) => {
+                          // The "/" and its filter go; the item's edit takes their place.
+                          editor.dispatch({ changes: { from, to }, selection: { anchor: from }, userEvent: "input.complete" });
+                          slashRef.current(editor, item.id, from, task);
+                        },
+                      })),
+                    };
+                  },
                   async (context: CompletionContext): Promise<CompletionResult | null> => {
                     const lineStart = context.state.doc.lineAt(context.pos).from;
                     const found = linkContext(context.state.sliceDoc(lineStart, context.pos));
@@ -517,7 +710,23 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                       options: hits.map((hit) => ({
                         label: hit.label,
                         detail: tRef.current(hit.kind === "tasks" ? "editor.hitTask" : hit.kind === "headings" ? "editor.hitHeading" : "editor.hitNote"),
-                        apply: `${hit.insert}]]`,
+                        // A task without an id is given one first (R-3.6.21); the link goes in where
+                        // the completion was, unless the text changed meanwhile.
+                        apply:
+                          hit.insert !== ""
+                            ? `${hit.insert}]]`
+                            : (view: EditorView, _completion: unknown, from: number, to: number) => {
+                                const before = view.state.doc;
+                                void insertFor(core, hit).then(
+                                  (insert) => {
+                                    if (view.state.doc !== before) return;
+                                    view.dispatch({ changes: { from, to, insert: `${insert}]]` }, selection: { anchor: from + insert.length + 2 } });
+                                  },
+                                  (raw: unknown) => {
+                                    reportErrorRef.current(raw);
+                                  },
+                                );
+                              },
                       })),
                     };
                   },
@@ -550,7 +759,39 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   attachRef.current(files, true);
                   return true;
                 },
+                // A note dragged from the tree or a task from a list is linked where it is dropped
+                // (R-3.6.100): nothing moves.
+                dragover: (event) => {
+                  if (!Array.from(event.dataTransfer?.types ?? []).includes(LINK_DRAG)) return false;
+                  event.preventDefault();
+                  if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "link";
+                  return true;
+                },
                 drop: (event, editorView) => {
+                  const source = linkSourceOf(event.dataTransfer);
+                  if (source !== null) {
+                    event.preventDefault();
+                    // A link resolves only in its own vault (R-3.2.22).
+                    if (vaultOf(source) !== vault.id) {
+                      toastRef.current({ text: tRef.current("link.otherVault") });
+                      return true;
+                    }
+                    const at = editorView.posAtCoords({ x: event.clientX, y: event.clientY }) ?? editorView.state.selection.main.head;
+                    const before = editorView.state.doc;
+                    linkTextFor(core, source, () => { bumpRef.current(); }, path).then(
+                      (link) => {
+                        // Typed on while the core wrote the link: it goes in at the cursor instead.
+                        const pos = editorView.state.doc === before ? at : editorView.state.selection.main.head;
+                        const from = Math.min(pos, editorView.state.doc.length);
+                        editorView.dispatch({ changes: { from, insert: link }, selection: { anchor: from + link.length }, userEvent: "input.drop" });
+                        editorView.focus();
+                      },
+                      (raw: unknown) => {
+                        reportErrorRef.current(raw);
+                      },
+                    );
+                    return true;
+                  }
                   const files = [...(event.dataTransfer?.files ?? [])];
                   if (files.length === 0) return false;
                   event.preventDefault();
@@ -665,6 +906,12 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     for (const widget of embeds.current.values()) renderEmbedWidget(widget, widgetContext.current, embedNote.current);
   }, [core, platform, appState, intl, toast, askOutcome, t]);
 
+  // A new revision of the vault may change what the chips' links point at (a task completed
+  // elsewhere): ask for their states again (R-3.6.96).
+  useEffect(() => {
+    view.current?.dispatch({ effects: refreshLinkStates.of(null) });
+  }, [revision]);
+
   // What printing the note prints (R-3.6.52): its text as it is now, unsaved edits included, as
   // the core parses it.
   const printable = useMemo<Printable | null>(
@@ -674,7 +921,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             prepare: async () => {
               const text = view.current?.state.doc.toString() ?? doc.current?.text ?? "";
               const parsed = await core.parseNote(path, text);
-              return { title: parsed.title, vault: vault.name, body: <NotePrint vault={vault.id} path={path} text={text} parsed={parsed} remote={embedNote.current.remote} /> };
+              return { title: parsed.title, vault: vault.name, body: <NotePrint vault={vault.id} path={path} text={text} parsed={parsed} remote={embedNote.current.remote} linkStates={view.current?.state.field(linkStatesField, false) ?? new Map()} /> };
             },
           }
         : null,
@@ -682,6 +929,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   );
   useRegisterPrintable(printable);
   const printItems = usePrintItems();
+  const copyLink = useCopyLink();
 
   const backlinks = useLoad(() => core.backlinks(vault.id, path), [core, vault.id, path, revision]);
   // This note's conflict cards (R-3.6.22): its vault's, not another vault's note at the same path.
@@ -734,7 +982,22 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             {t("editor.raw")}
           </button>
           {state === "ready" && (
-            <RowMenu label={t("print.noteMenu")} items={printItems} className="note__more" tabbable>
+            <RowMenu
+              label={t("print.noteMenu")}
+              items={[
+                // "Copy link" (R-3.6.100): this note's link, to paste into another note or a task.
+                {
+                  key: "copyLink",
+                  label: t("link.copy"),
+                  onSelect: () => {
+                    copyLink({ kind: "note", vault: vault.id, path });
+                  },
+                },
+                ...printItems,
+              ]}
+              className="note__more"
+              tabbable
+            >
               <span aria-hidden="true">{GLYPHS.more}</span>
             </RowMenu>
           )}
@@ -756,12 +1019,87 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             onAction={(action) => {
               const editor = view.current;
               if (editor === null || parser.current === null) return;
+              // The Link button opens the "Link to…" picker as Mod+K does (R-3.6.98).
+              if (action.kind === "link") {
+                openPickerRef.current(editor);
+                return;
+              }
               runFormat(editor, parser.current, action);
               editor.focus();
             }}
           />
         )}
         <div ref={host} className="note__editor" />
+        {card !== null && (
+          <LinkCard
+            key={linkKey(card.link)}
+            vault={vault.id}
+            from={path}
+            link={card.link}
+            anchor={card.anchor}
+            onOpen={() => {
+              openInEditorRef.current(card.link);
+            }}
+            onPointer={cardPointer}
+          />
+        )}
+        {picker !== null && (
+          <LinkPicker
+            vault={vault.id}
+            from={path}
+            anchor={picker.anchor}
+            text={picker.request.text}
+            inTableCell={picker.request.inTableCell}
+            onLink={picker.request.onLink}
+            onInsert={(link) => {
+              const editor = view.current;
+              setPicker(null);
+              if (editor === null) return;
+              editor.dispatch(linkInsertSpec(editor.state, picker.request, link));
+              editor.focus();
+            }}
+            onRemove={() => {
+              const editor = view.current;
+              setPicker(null);
+              if (editor === null || parser.current === null) return;
+              // Today's unlink: the link goes, its text stays (R-3.6.50).
+              runFormat(editor, parser.current, { kind: "link" });
+              editor.focus();
+            }}
+            onClose={(refocus) => {
+              setPicker(null);
+              if (refocus) view.current?.focus();
+            }}
+          />
+        )}
+        {dateAsk !== null && (
+          <DueDialog
+            initial={dateAsk.task ? dateAsk.due : null}
+            clearable={dateAsk.task}
+            vault={vault.id}
+            title={dateAsk.task ? t("task.dueTitle") : t("slash.dateTitle")}
+            onClose={() => {
+              if (dateAsk.task) dateAsk.answer(undefined);
+              setDateAsk(null);
+              view.current?.focus();
+            }}
+            onPick={(date) => {
+              const ask = dateAsk;
+              setDateAsk(null);
+              const editor = view.current;
+              editor?.focus();
+              if (ask.task) {
+                ask.answer(date);
+                return;
+              }
+              // Off a task's line the date goes in as `YYYY-MM-DD` text, portable and readable
+              // by agents; there is no date to clear.
+              if (editor === null || date === null) return;
+              const at = Math.min(ask.at, editor.state.doc.length);
+              editor.dispatch({ changes: { from: at, insert: date }, selection: { anchor: at + date.length }, userEvent: "input" });
+            }}
+          />
+        )}
         {viewing !== null && (
           <PdfViewer
             vault={vault.id}

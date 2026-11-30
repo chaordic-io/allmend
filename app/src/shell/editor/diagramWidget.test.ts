@@ -1,3 +1,4 @@
+import type { LinkSpecData } from "./linkChips";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
@@ -24,6 +25,7 @@ function editor(text: string, specs: ReturnType<typeof buildSpecs>, at: number) 
     },
     codeLabels: { language: "Code language", plain: "Plain text" },
     onOpenLink: () => undefined,
+  chipView: (spec: LinkSpecData) => ({ kind: "note" as const, text: spec.text ?? spec.link.target, check: null, marks: [], label: spec.link.target }),
   };
   const parent = document.createElement("div");
   document.body.append(parent);

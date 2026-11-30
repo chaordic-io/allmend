@@ -57,3 +57,7 @@ project belongs in the plugin's way of working instead. -->
 - The AppImage check created no files on a second run with the same folder (2026-11-30): the first
   run had remembered the folder in `~/.config/app.allmend/mounts.json`, and R-3.6.33 never
   re-initialises a remembered folder. Run checks with a fresh `XDG_CONFIG_HOME` and folder.
+- A change of a control's role or name (a title field made a combobox, links made chips named
+  "Note: …") breaks e2e specs that select by role and name. A delegated agent said the specs
+  needed no change, and 11 e2e runs failed (2026-11-30). Grep `test/e2e` for the old role and name
+  in the same change, and run the affected e2e journeys before calling it done.

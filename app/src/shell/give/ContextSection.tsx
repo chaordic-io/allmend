@@ -11,7 +11,8 @@ import type { MessageKey } from "../../i18n/messages";
 import { SuggestionOption } from "../tasks/SuggestionOption";
 import { useList, useT } from "../../i18n/useT";
 import { arrowStep } from "../commands";
-import { CoreErrorMessage } from "../CoreErrorMessage";
+import { CoreErrorMessage, useReportError } from "../CoreErrorMessage";
+import { insertFor } from "../links/insertFor";
 import { errorReason } from "../errors";
 import { useLoad, type Load } from "../useLoad";
 import { contextLink, contextName, itemKey, pickedItem, reasonText, type ContextItem } from "./context";
@@ -304,6 +305,7 @@ function AddNote({ onAdd }: { readonly onAdd: (text: string) => void }) {
 function Attach({ task, onPick }: { readonly task: TaskRef; readonly onPick: (item: AddedItem, hit: SearchHit) => void }) {
   const t = useT();
   const core = useCore();
+  const reportError = useReportError();
   const inputId = useId();
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -333,10 +335,19 @@ function Attach({ task, onPick }: { readonly task: TaskRef; readonly onPick: (it
   };
   const pick = (hit: SearchHit | undefined) => {
     if (hit === undefined) return;
-    onPick({ key: `s:${hit.insert}`, link: `[[${hit.insert}]]`, title: hit.label }, hit);
-    setText("");
-    setHits([]);
-    input.current?.focus();
+    // A task without an id is given one first, so it is attached by its id (R-3.6.21).
+    void insertFor(core, hit).then(
+      (insert) => {
+        // The hit as it is now: with the id it was just given.
+        onPick({ key: `s:${insert}`, link: `[[${insert}]]`, title: hit.label }, { ...hit, insert });
+        setText("");
+        setHits([]);
+        input.current?.focus();
+      },
+      (raw: unknown) => {
+        reportError(raw);
+      },
+    );
   };
   if (!open)
     return (
@@ -395,7 +406,7 @@ function Attach({ task, onPick }: { readonly task: TaskRef; readonly onPick: (it
       />
       <ul id={listId} role="listbox" aria-label={t("give.attachSuggestions")} className="outcome__list" hidden={!shown}>
         {hits.map((hit, i) => (
-            <SuggestionOption key={`${hit.kind}:${hit.path}:${hit.insert}`} hit={hit} id={optionId(i)} selected={i === selected} onPick={pick} />
+            <SuggestionOption key={`${hit.kind}:${hit.path}:${String(hit.task?.line ?? "")}:${hit.insert}`} hit={hit} id={optionId(i)} selected={i === selected} onPick={pick} />
           ))}
       </ul>
       {text.trim() !== "" && !shown && <p className="dialog__note">{t("give.attachNone")}</p>}

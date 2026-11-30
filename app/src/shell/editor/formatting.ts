@@ -53,7 +53,7 @@ interface FenceInfo {
   readonly code: string;
 }
 
-interface LinkInfo {
+export interface LinkInfo {
   readonly from: number;
   readonly to: number;
   readonly wiki: boolean;
@@ -197,6 +197,11 @@ function innermostStyle(model: ParseModel, kind: InlineKind, from: number, to: n
 
 function linkAt(model: ParseModel, from: number, to: number): LinkInfo | undefined {
   return model.links.find((link) => inside(from, to, link.from, link.to));
+}
+
+/** The link the main selection is in (as the Link button shows pressed), if any. */
+export function selectedLink(state: EditorState, model: ParseModel): LinkInfo | undefined {
+  return linkAt(model, state.selection.main.from, state.selection.main.to);
 }
 
 /**

@@ -21,8 +21,12 @@ import type {
   FileInfo,
   FolderEntry,
   HistoryFilter,
+  LinkPreview,
+  LinkQuery,
   LinkRef,
+  LinkState,
   LinkTarget,
+  LinkTo,
   NewVault,
   NoteDocument,
   NotePath,
@@ -120,6 +124,12 @@ export interface CoreApi {
   backlinks(vault: VaultId, path: NotePath): Promise<readonly Backlink[]>;
   /** What a link written in the note `from` points at (R-3.2.22), or null when nothing matches. */
   resolveLink(vault: VaultId, from: NotePath, link: LinkRef): Promise<LinkTarget | null>;
+  /** The text of a link from `from` to `to`, with `text` when it adds something (none in a table cell), checked to resolve back (R-3.10.38). */
+  linkFor(vault: VaultId, from: NotePath, to: LinkTo, text: string | null, inTableCell: boolean): Promise<string>;
+  /** What each link written in `from` points at now, for chips (R-3.10.38): one call per parse. */
+  linkStates(vault: VaultId, from: NotePath, links: readonly LinkQuery[]): Promise<readonly LinkState[]>;
+  /** What a link's preview card shows (R-3.10.38), or null for a link that points nowhere. */
+  linkPreview(vault: VaultId, from: NotePath, link: LinkQuery): Promise<LinkPreview | null>;
   /** Titles, headings and tasks matching what's typed, for `[[` autocomplete and the capture pickers (R-3.2.24). */
   suggest(scope: VaultScope, text: string, kinds: readonly SearchKind[]): Promise<readonly SearchHit[]>;
   /**

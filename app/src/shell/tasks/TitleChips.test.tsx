@@ -1,0 +1,229 @@
+// Links in task titles as chips (R-3.6.96, R-3.6.97, R-3.6.98; docs/proposals/friendlier-linking.md
+// §3.7): the same chips as the editor from one `linkStates` per list, the preview card on hover and,
+// in the detail panel, on focus; `[[` and Mod+K while a title is edited.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { LinkRef, LinkState, NotePath, TaskId, TaskRow, TitleMark } from "../../core/types";
+import en from "../../i18n/locales/en-US.json";
+import { formatHash } from "../../routing/routes";
+import { coreParse } from "../../test/coreParse";
+import { createDemoCore } from "../../test/demoData";
+import { detailOf, keyOf, okResult, refOf, task, VAULT, type FakeCore } from "../../test/fakeCore";
+import { renderApp } from "../../test/render";
+import { CARD_DELAY_MS } from "../editor/linkCard";
+
+const words = (key: keyof typeof en, values: Record<string, string>) => Object.entries(values).reduce((s, [k, v]) => s.replace(`{${k}}`, v), en[key]);
+
+/** The mark the core gives a link written as `written` in `title`. */
+function mark(title: string, written: string, link: LinkRef, extra: Partial<TitleMark> = {}): TitleMark {
+  const start = title.indexOf(written);
+  return { kind: "link", span: { start, end: start + written.length }, target: link.target, link, ...extra };
+}
+
+const PLAN: LinkRef = { kind: "note", syntax: "wiki", target: "Plan" };
+const SHIP: LinkRef = { kind: "task", syntax: "wiki", target: "t-ship" };
+const SHIP_ROW = task("Ship it", { path: "projects/Site.md" as NotePath, line: 3, id: "t-ship" as TaskId, note_title: "Site", status: "done" });
+const STATES: Record<string, LinkState> = {
+  Plan: { kind: "note", path: "work/Q3 plan.md" as NotePath, title: "Q3 plan", heading_found: true },
+  "t-ship": { kind: "task", path: SHIP_ROW.path, line: SHIP_ROW.line, title: "Ship it", status: "done", status_name: null, blocked: false, held_by: [] },
+};
+
+function rows(): TaskRow[] {
+  const read = "Read [[Plan]]";
+  const head = "Check [[Plan#Budget]] then [[@t-ship|shipping]]";
+  const daily = "Review [[Plan]]";
+  return [
+    task(read, { title_marks: [mark(read, "[[Plan]]", PLAN)] }),
+    task(head, { title_marks: [mark(head, "[[Plan#Budget]]", PLAN, { heading: "Budget" }), mark(head, "[[@t-ship|shipping]]", SHIP, { text: "shipping" })] }),
+    task(daily, { path: "daily/2026-11-30.md" as NotePath, title_marks: [mark(daily, "[[Plan]]", PLAN)] }),
+  ];
+}
+
+async function inbox(prepare: (core: FakeCore) => void = () => undefined) {
+  const core = createDemoCore({ conflicts: false });
+  const listed = rows();
+  core.data.tasks["inbox"] = listed;
+  core.data.linkStates = { ...STATES };
+  for (const row of [...listed, SHIP_ROW]) core.data.details[keyOf(refOf(row))] = detailOf(row);
+  core.data.links[`${VAULT.id}|Inbox.md|t-ship`] = { task: [SHIP_ROW.path, 0] };
+  // The linked task in its own note: what the link's task opens.
+  const site = "# Site\n\n- [x] Ship it @id(t-ship)\n";
+  core.data.notes[SHIP_ROW.path] = { text: site, parsed: coreParse(SHIP_ROW.path, site), hash: "h-site" };
+  core.data.linkPreviews["t-ship"] = { kind: "task", task: detailOf(SHIP_ROW) };
+  core.data.linkPreviews["Plan"] = { kind: "note", path: "work/Q3 plan.md" as NotePath, title: "Q3 plan", folder: "work", lines: [[{ kind: "text", text: "Goals for the quarter" }]] };
+  prepare(core);
+  const states = vi.spyOn(core, "linkStates");
+  window.location.hash = "#/inbox";
+  renderApp({ core });
+  const list = await screen.findByRole("tree", { name: en["nav.inbox"] });
+  await within(list).findAllByRole("link", { name: words("link.chip.note", { text: "Q3 plan" }) });
+  return { core, list, states };
+}
+
+describe("R-3.6.96: links in task titles are the editor's chips", () => {
+  it("a list asks for all its titles' links in one call, each from the note its title is in", async () => {
+    const { states } = await inbox();
+    expect(states).toHaveBeenCalledTimes(1);
+    const [vault, , asked] = states.mock.calls[0] ?? [];
+    expect(vault).toBe(VAULT.id);
+    expect(asked?.map((q) => [q.target, q.heading ?? null, q.from])).toEqual([
+      ["Plan", null, "Inbox.md"],
+      ["Plan", "Budget", "Inbox.md"],
+      ["t-ship", null, "Inbox.md"],
+      ["Plan", null, "daily/2026-11-30.md"],
+    ]);
+  });
+
+  it("shows what a link points at: a note's title, `Title › Heading`, a task's box and the link's own text", async () => {
+    const { list } = await inbox();
+    expect(within(list).getAllByRole("link", { name: words("link.chip.note", { text: "Q3 plan" }) })).toHaveLength(2);
+    expect(within(list).getByRole("link", { name: words("link.chip.note", { text: "Q3 plan › Budget" }) })).toHaveClass("cm-link-chip", "cm-link-chip--note");
+    const ship = within(list).getByRole("link", { name: `${words("link.chip.task", { text: "shipping" })}, ${en["link.chip.done"]}` });
+    expect(ship).toHaveTextContent("shipping");
+    expect(ship.querySelector(".cm-link-chip__check--done")).not.toBeNull();
+    // In a row the chips stay out of Tab: the row's keys open them (R-3.6.14).
+    expect(ship).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("asks again when the vault changes, still once for the list", async () => {
+    const { core, states } = await inbox();
+    core.data.linkStates["Plan"] = { kind: "missing" };
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: ["work/Q3 plan.md" as NotePath] });
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("link", { name: words("link.chip.missing", { target: "Plan" }) })).toHaveLength(2);
+    });
+    expect(states).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the preview card after a hover's pause; its task card opens the details or the note", async () => {
+    const { list } = await inbox();
+    const ship = within(list).getByRole("link", { name: /shipping/ });
+    fireEvent.mouseEnter(ship);
+    const card = await screen.findByRole("group", { name: words("link.card.label", { target: "t-ship" }) }, { timeout: CARD_DELAY_MS + 2000 });
+    expect(within(card).getByRole("button", { name: en["link.card.open"] })).toBeInTheDocument();
+    await userEvent.click(within(card).getByRole("button", { name: en["detail.openNote"] }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe(formatHash({ section: "notes", path: SHIP_ROW.path, line: SHIP_ROW.line }));
+    });
+  });
+});
+
+describe("R-3.6.97: the detail panel's title links", () => {
+  async function panel() {
+    const view = await inbox();
+    await userEvent.click(within(view.list).getByRole("button", { name: words("task.openDetails", { title: "Check [[Plan#Budget]] then [[@t-ship|shipping]]" }) }));
+    const aside = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("aside.detail");
+      if (found === null) throw new Error("no detail panel");
+      return found;
+    });
+    const ship = await within(aside).findByRole("link", { name: /shipping/ });
+    return { ...view, aside, ship };
+  }
+
+  it("are reached by Tab and show their card on focus; Escape closes only the card", async () => {
+    const { aside, ship } = await panel();
+    expect(ship).toHaveAttribute("tabindex", "0");
+    expect(ship.closest("button")).toBeNull();
+    act(() => {
+      ship.focus();
+    });
+    const card = await screen.findByRole("group", { name: words("link.card.label", { target: "t-ship" }) });
+    expect(card).toBeInTheDocument();
+    fireEvent.keyDown(ship, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: words("link.card.label", { target: "t-ship" }) })).toBeNull();
+    });
+    expect(aside).toBeInTheDocument();
+  });
+
+  it("a task card's Open shows that task's details in the same panel", async () => {
+    const { aside, ship } = await panel();
+    act(() => {
+      ship.focus();
+    });
+    const card = await screen.findByRole("group", { name: words("link.card.label", { target: "t-ship" }) });
+    await userEvent.click(within(card).getByRole("button", { name: en["link.card.open"] }));
+    await waitFor(() => {
+      expect(within(aside).getByRole("button", { name: "Ship it" })).toBeInTheDocument();
+    });
+  });
+
+  it("a click on the title outside its links still edits it", async () => {
+    const { aside } = await panel();
+    await userEvent.click(within(aside).getByText(/^Check/));
+    expect(within(aside).getByRole("combobox", { name: en["task.editTitle"] })).toHaveValue("Check [[Plan#Budget]] then [[@t-ship|shipping]]");
+  });
+});
+
+describe("R-3.6.98: links while a title is edited", () => {
+  async function editing(title = "Water the plants", prepare: (core: FakeCore) => void = () => undefined) {
+    const view = await inbox((core) => {
+      core.data.tasks["inbox"] = [...rows(), task(title)];
+      prepare(core);
+    });
+    await userEvent.click(within(view.list).getByRole("button", { name: words("task.editTitleOf", { title }) }));
+    const field = within(view.list).getByRole("combobox", { name: en["task.editTitle"] });
+    return { ...view, field };
+  }
+
+  it("`[[` suggests notes, `[[@` tasks; a task without an id gets one when picked", async () => {
+    const { field, core } = await editing("Water", (core) => {
+      core.data.search = [
+        { kind: "notes", vault: VAULT.id, path: "Garden.md" as NotePath, label: "Garden", insert: "Garden" },
+        { kind: "tasks", vault: VAULT.id, path: "Inbox.md" as NotePath, label: "Buy seeds", insert: "", task: { vault: VAULT.id, path: "Inbox.md" as NotePath, line: 40, id: null } },
+      ];
+      core.result = () => okResult({ task: { vault: VAULT.id, path: "Inbox.md" as NotePath, line: 40, id: "t-seed" as TaskId } });
+    });
+    // `[[[[` types `[[` (user-event's escape).
+    await userEvent.type(field, " the [[[[gar");
+    const listbox = await screen.findByRole("listbox", { name: en["link.suggestions"] });
+    await within(listbox).findByRole("option", { name: /Garden/ });
+    await userEvent.keyboard("{Enter}");
+    expect(field).toHaveValue("Water the [[Garden]]");
+    await userEvent.type(field, " for [[[[@buy");
+    await within(listbox).findByRole("option", { name: /Buy seeds/ });
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(field).toHaveValue("Water the [[Garden]] for [[@t-seed]]");
+    });
+    expect(core.applied.at(-1)?.ops[0]).toMatchObject({ kind: "ensure_id" });
+  });
+
+  it("Mod+K opens the picker at the selection; the link goes in as the core writes it, and the edit goes on", async () => {
+    const { field, core } = await editing("Water the plants", (core) => {
+      core.data.ranked["plants"] = [{ kind: "note", vault: VAULT.id, path: "Garden.md" as NotePath, line: 1, title: "Garden", snippet: "", highlights: [], score: 1, task: null }];
+    });
+    act(() => {
+      (field as HTMLInputElement).setSelectionRange(10, 16);
+    });
+    await userEvent.keyboard("{Control>}k{/Control}");
+    const dialog = await screen.findByRole("dialog", { name: en["link.picker.title"] });
+    expect(screen.queryByRole("dialog", { name: en["palette.title"] })).toBeNull();
+    await within(dialog).findByRole("option", { name: /Garden/ });
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(field).toHaveValue("Water the [[Garden|plants]]");
+    });
+    await waitFor(() => {
+      expect(field).toHaveFocus();
+    });
+    await userEvent.keyboard("{Enter}");
+    expect(core.applied.at(-1)?.ops[0]).toMatchObject({ kind: "set_title", title: "Water the [[Garden|plants]]" });
+  });
+
+  it("Escape in the picker goes back to the title, still being edited", async () => {
+    const { field } = await editing();
+    field.focus();
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await screen.findByRole("dialog", { name: en["link.picker.title"] });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(field).toHaveFocus();
+    });
+    expect(field).toHaveValue("Water the plants");
+  });
+});

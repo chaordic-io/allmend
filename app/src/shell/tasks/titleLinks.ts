@@ -4,6 +4,8 @@
 // in the browser (openLink.ts). The core resolves the link (R-3.2.22); the UI only reads the kind
 // the core gave it.
 import { useCallback } from "react";
+import { formatHash } from "../../routing/routes";
+import { useInVault } from "../AppState";
 import type { LinkRef, NotePath, TaskId, TaskRow, TitleMark, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { useOpenResolvedLink } from "../openLink";
@@ -61,5 +63,16 @@ export function useOpenTitleLink(onTask: (task: OpenedTask) => void, onPdf: (vau
       });
     },
     [openResolved, toast, t, onTask, onPdf],
+  );
+}
+
+/** A linked task's note, at the task's line: a task card's "Open note" beside a list (R-3.6.97). */
+export function useOpenTaskNote(): (task: Pick<TaskRow, "vault" | "path" | "line">) => void {
+  const inVault = useInVault();
+  return useCallback(
+    (task) => {
+      window.location.hash = formatHash({ section: "notes", path: task.path, line: task.line, ...inVault(task.vault) });
+    },
+    [inVault],
   );
 }

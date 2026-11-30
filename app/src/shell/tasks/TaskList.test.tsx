@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
@@ -8,6 +8,8 @@ import { cssMedia, cssRule } from "../../test/css";
 import { createDemoCore } from "../../test/demoData";
 import { okResult } from "../../test/fakeCore";
 import { scrolledIntoView } from "../../test/setup";
+import { dragData, expectNoMove } from "../../test/drag";
+import { LINK_DRAG } from "../links/copyLink";
 import { present, renderApp } from "../../test/render";
 import { TOAST_MS } from "../Toast";
 import { addDays, localDate } from "./dates";
@@ -42,15 +44,6 @@ const say = (key: keyof typeof en, values: Record<string, string> = {}) => Objec
 const lastOps = (core: { applied: { ops: readonly Op[] }[] }) => core.applied.at(-1)?.ops ?? [];
 
 /** A drag's data as a browser keeps it: what `setData` sets is listed in `types`. */
-function dragData(types: string[] = []) {
-  return {
-    effectAllowed: "",
-    types,
-    setData(type: string) {
-      types.push(type);
-    },
-  };
-}
 
 describe("R-3.6.30: grouped lists", () => {
   it("head Upcoming's overdue tasks as overdue, above the days to come", async () => {
@@ -183,7 +176,8 @@ describe("R-3.6.13: task rows", () => {
     fireEvent.mouseUp(titleOf(1));
     expect(taskOf(0)).toHaveClass("task--hold-line");
     fireEvent.click(titleOf(1));
-    expect(await within(list).findByRole("textbox", { name: en["task.editTitle"] })).toBeInTheDocument();
+    // The title field is a combobox: it suggests links (R-3.6.98, friendlier-linking §Q13).
+    expect(await within(list).findByRole("combobox", { name: en["task.editTitle"] })).toBeInTheDocument();
     // Then the rows follow selection and focus.
     await waitFor(() => {
       expect(list.querySelector(".task--hold-line, .task--hold-off")).toBeNull();
@@ -217,7 +211,8 @@ describe("R-3.6.13: task rows", () => {
     expect(taskOf(2)).toHaveClass("task--hold-off");
     fireEvent.mouseUp(present(rows()[2]));
     fireEvent.click(present(rows()[2]?.querySelector(".task__title-text")));
-    expect(await within(list).findByRole("textbox", { name: en["task.editTitle"] })).toBeInTheDocument();
+    // The title field is a combobox: it suggests links (R-3.6.98, friendlier-linking §Q13).
+    expect(await within(list).findByRole("combobox", { name: en["task.editTitle"] })).toBeInTheDocument();
     await waitFor(() => {
       expect(list.querySelector(".task--hold-line, .task--hold-off")).toBeNull();
     });
@@ -236,7 +231,11 @@ describe("R-3.6.13: task rows", () => {
     window.location.hash = "#/inbox";
     renderApp({ core: createDemoCore({ conflicts: false }) });
     // In the list: the sidebar's notes tree has a "Landing page" too (R-3.6.41).
-    expect(await within(await screen.findByRole("main")).findByText("Landing page")).toHaveClass("mark-link");
+    // R-3.6.96 (decision 2026-11-30-linking-is-made-friendlier-…): the link is a chip as in the
+    // editor, its text in the chip's text part.
+    const text = await within(await screen.findByRole("main")).findByText("Landing page");
+    expect(text).toHaveClass("cm-link-chip__text");
+    expect(text.closest(".mark-link")).toHaveClass("cm-link-chip");
   });
 });
 
@@ -283,7 +282,8 @@ describe("R-3.6.14: keyboard", () => {
     const { core, list } = await openToday();
     list.focus();
     await userEvent.keyboard("e");
-    const field = screen.getByRole("textbox", { name: en["task.editTitle"] });
+    // The title field is a combobox: it suggests links (R-3.6.98, friendlier-linking §Q13).
+    const field = screen.getByRole("combobox", { name: en["task.editTitle"] });
     expect(field).toHaveFocus();
     // Typing in the field never triggers list keys or app shortcuts.
     await userEvent.clear(field);
@@ -292,7 +292,8 @@ describe("R-3.6.14: keyboard", () => {
     list.focus();
     await userEvent.keyboard("e");
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("textbox", { name: en["task.editTitle"] })).toBeNull();
+    // The title field is a combobox: it suggests links (R-3.6.98, friendlier-linking §Q13).
+    expect(screen.queryByRole("combobox", { name: en["task.editTitle"] })).toBeNull();
     expect(core.applied).toHaveLength(1);
   });
 
@@ -619,13 +620,30 @@ describe("R-3.6.16: drag to reorder", () => {
     expect(core.applied).toHaveLength(0);
   });
 
+  it("a row of a list that moves it (or reschedules it, in Upcoming) carries its link too: dropped on a note's text it links (R-3.6.100)", async () => {
+    const { list } = await openProject();
+    const expectLinkAndMove = (row: HTMLElement) => {
+      const data = dragData();
+      fireEvent.dragStart(row, { dataTransfer: data });
+      expect(data.effectAllowed).toBe("linkMove");
+      expect(data.types).toEqual(expect.arrayContaining([LINK_DRAG, "application/x-vault-task"]));
+      fireEvent.dragEnd(row);
+    };
+    expectLinkAndMove(present(within(list).getAllByRole("treeitem")[0]));
+    cleanup();
+    window.location.hash = "#/upcoming";
+    renderApp({ core: createDemoCore({ conflicts: false }) });
+    const upcoming = await screen.findByRole("tree", { name: en["nav.upcoming"] });
+    expectLinkAndMove(present(within(upcoming).getAllByRole("treeitem")[0]));
+  });
+
   it("is not offered in a sorted or grouped list, where a drop would change nothing the user sees", async () => {
     // Regression: in Upcoming (sort: due, p; group: due) a drop moved the line in the file, and the
     // list put the task back in date order.
     const { core, list } = await openToday();
     const rows = within(list).getAllByRole("treeitem");
     const [first, , third] = rows as [HTMLElement, HTMLElement, HTMLElement];
-    for (const row of rows) expect(row).toHaveAttribute("draggable", "false");
+    for (const row of rows) expectNoMove(row);
     const data = dragData();
     fireEvent.dragStart(third, { dataTransfer: data });
     expect(first).not.toHaveClass("task-drop");
@@ -640,7 +658,7 @@ describe("R-3.6.16: drag to reorder", () => {
     const core = createDemoCore({ conflicts: false });
     core.data.sorts["project:website"] = ["title"];
     const { list } = await openProject(core);
-    for (const row of within(list).getAllByRole("treeitem")) expect(row).toHaveAttribute("draggable", "false");
+    for (const row of within(list).getAllByRole("treeitem")) expectNoMove(row);
   });
 });
 
@@ -762,7 +780,8 @@ async function renameFromItsPanel(core: ReturnType<typeof createDemoCore>, title
   expect(await screen.findByRole("complementary", { name: title })).toBeInTheDocument();
   list.focus();
   await userEvent.keyboard("e");
-  const field = screen.getByRole("textbox", { name: en["task.editTitle"] });
+  // The title field is a combobox: it suggests links (R-3.6.98, friendlier-linking §Q13).
+  const field = screen.getByRole("combobox", { name: en["task.editTitle"] });
   await userEvent.clear(field);
   await userEvent.type(field, `${renamed}{Enter}`);
 }

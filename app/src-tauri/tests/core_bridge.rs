@@ -3106,3 +3106,65 @@ fn r_3_10_36_r_3_10_37_the_agents_activity_and_reads_cross_the_bridge() -> TestR
     );
     Ok(())
 }
+
+#[test]
+fn r_3_10_38_links_are_written_and_read_across_the_bridge() -> TestResult {
+    // R-3.10.38: a link written for a note resolves back to it; chips and cards read the index;
+    // a task without an id is given one by `ensure_id` (R-3.6.21).
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let note = f.invoke("core_read_note", json!({ "vault": id, "path": "Inbox.md" }))?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [
+            { "kind": "write_note", "vault": id, "path": "Inbox.md", "expected": note["hash"], "text": "# Inbox\n- [ ] Pay rent\n" },
+            { "kind": "write_note", "vault": id, "path": "Plan.md", "expected": null, "text": "# Plan\n\nFirst line.\n" },
+        ] }),
+    )?;
+    let link = f.invoke(
+        "core_link_for",
+        json!({ "vault": id, "from": "Inbox.md", "to": { "kind": "note", "path": "Plan.md" }, "text": "the plan", "inTableCell": false }),
+    )?;
+    assert_eq!(link, "[[Plan|the plan]]");
+    assert_eq!(
+        f.error_code(
+            "core_link_for",
+            json!({ "vault": id, "from": "Inbox.md", "to": { "kind": "note", "path": "Plan.md" }, "text": "a ]", "inTableCell": false })
+        ),
+        Some(json!("invalid"))
+    );
+    let states = f.invoke(
+        "core_link_states",
+        json!({ "vault": id, "from": "Inbox.md", "links": [{ "kind": "note", "syntax": "wiki", "target": "Plan" }, { "kind": "note", "syntax": "wiki", "target": "Nowhere" }] }),
+    )?;
+    assert_eq!(states[0]["kind"], "note");
+    assert_eq!(states[0]["title"], "Plan");
+    assert_eq!(states[1]["kind"], "missing");
+    let card = f.invoke(
+        "core_link_preview",
+        json!({ "vault": id, "from": "Inbox.md", "link": { "kind": "note", "syntax": "wiki", "target": "Plan" } }),
+    )?;
+    // Each line as plain text parts (R-3.10.38, friendlier-linking §3.1), not source text.
+    assert_eq!(
+        card["lines"],
+        json!([[{ "kind": "text", "text": "First line." }]])
+    );
+    // `[[@` offers the task without an id; `ensure_id` gives it one, in the file.
+    let hits = f.invoke(
+        "core_suggest",
+        json!({ "scope": { "kind": "all" }, "text": "Pay rent", "kinds": ["tasks"] }),
+    )?;
+    assert_eq!(hits[0]["insert"], "");
+    let result = f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "ensure_id", "task": hits[0]["task"] }] }),
+    )?;
+    let given = result["task"]["id"].as_str().unwrap_or_default().to_owned();
+    assert!(given.starts_with("t-"), "{result}");
+    let text = std::fs::read_to_string(f.root.join("Inbox.md"))?;
+    assert!(
+        text.contains(&format!("- [ ] Pay rent @id({given})")),
+        "{text}"
+    );
+    Ok(())
+}

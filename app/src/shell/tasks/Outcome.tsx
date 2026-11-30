@@ -4,12 +4,10 @@
 // as `Outcome: …` in the same change as the completion (R-3.1.71, R-3.10.31).
 import { createContext, use, useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { useCore } from "../../core/CoreProvider";
-import type { Op, SearchHit, TaskDetail, TaskRef, VaultId } from "../../core/types";
-import { SuggestionOption } from "./SuggestionOption";
+import type { Op, TaskDetail, TaskRef, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { arrowStep } from "../commands";
 import { Dialog } from "../Dialog";
-import { linkContext } from "../linkContext";
+import { useLinkSuggest } from "../links/useLinkSuggest";
 
 /** What the dialog is asked about. */
 export interface OutcomeRequest {
@@ -29,9 +27,6 @@ type Ask = (request: OutcomeRequest) => Promise<OutcomeChoice>;
 
 const Context = createContext<Ask | null>(null);
 
-/** How many `[[` suggestions the field offers at once, as the capture pickers do. */
-export const OUTCOME_SUGGESTIONS = 8;
-
 /**
  * The field's first text (R-3.6.71, assumed 2026-11-29, not confirmed): the task's Outcome when
  * it has one (completing it again edits it), else its ticked options, the titles of its done
@@ -45,69 +40,18 @@ export function outcomePrefill(detail: Pick<TaskDetail, "outcome" | "subtasks">)
     .join("; ");
 }
 
-/** The text with the `[[` being typed before `caret` completed as `[[insert]]`, and the caret after it. */
-export function insertLink(text: string, caret: number, insert: string): { text: string; caret: number } | null {
-  const found = linkContext(text.slice(0, caret));
-  if (found === null) return null;
-  const rest = text.slice(caret);
-  // A `]]` typed already right after the caret is the link's own.
-  const tail = rest.startsWith("]]") ? rest.slice(2) : rest;
-  const before = `${text.slice(0, found.offset)}${insert}]]`;
-  return { text: `${before}${tail}`, caret: before.length };
-}
-
 /** The dialog: an optional one-line Outcome, Complete, Skip (complete, no Outcome) and Cancel. */
 export function OutcomeDialog({ request, onDone }: { readonly request: OutcomeRequest; readonly onDone: (choice: OutcomeChoice) => void }) {
   const t = useT();
-  const core = useCore();
   const titleId = useId();
   const inputId = useId();
   const hintId = useId();
-  const listId = useId();
-  const input = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState(request.prefill);
-  const [caret, setCaret] = useState(request.prefill.length);
-  const [hits, setHits] = useState<{ readonly query: string; readonly list: readonly SearchHit[] }>({ query: "", list: [] });
-  const [active, setActive] = useState(0);
-  const asked = useRef(0);
-  const link = linkContext(text.slice(0, caret));
-  // Only the answer for the `[[` being typed now is offered.
-  const shown = link !== null && !link.tasks && hits.query === link.query ? hits.list : [];
-  const selected = Math.min(active, Math.max(shown.length - 1, 0));
-  const optionId = (i: number) => `${listId}-${String(i)}`;
-
-  const edit = (next: string, at: number) => {
-    setText(next);
-    setCaret(at);
-    setActive(0);
-    const found = linkContext(next.slice(0, at));
-    if (found === null || found.tasks) return;
-    asked.current += 1;
-    const id = asked.current;
-    // Links resolve in the task's vault only (R-3.2.22), so only its notes are offered.
-    core.suggest({ kind: "vault", vault: request.vault }, found.query, ["notes", "headings"]).then(
-      (list) => {
-        if (id === asked.current) setHits({ query: found.query, list: list.slice(0, OUTCOME_SUGGESTIONS) });
-      },
-      () => {
-        // Without suggestions the link is typed by hand; it is still written as typed.
-        if (id === asked.current) setHits({ query: found.query, list: [] });
-      },
-    );
-  };
-  const pick = (hit: SearchHit | undefined) => {
-    if (hit === undefined) return;
-    const next = insertLink(text, caret, hit.insert);
-    if (next === null) return;
-    edit(next.text, next.caret);
-    requestAnimationFrame(() => {
-      input.current?.setSelectionRange(next.caret, next.caret);
-    });
-  };
+  // Notes and headings only: an Outcome links what was decided, not other tasks.
+  const suggest = useLinkSuggest({ vault: request.vault, initial: request.prefill, tasks: false, label: t("outcome.suggestions") });
+  const text = suggest.text;
   const cancel = () => {
     onDone({ kind: "cancel" });
   };
-  const open = shown.length > 0;
   return (
     <Dialog labelledBy={titleId} onClose={cancel} className="dialog--outcome" initialFocus=".outcome__input">
       <form
@@ -127,45 +71,15 @@ export function OutcomeDialog({ request, onDone }: { readonly request: OutcomeRe
         </label>
         <input
           id={inputId}
-          ref={input}
+          {...suggest.field}
           type="text"
           className="outcome__input"
-          autoComplete="off"
-          role="combobox"
-          aria-expanded={open}
-          aria-controls={listId}
-          aria-autocomplete="list"
           aria-describedby={hintId}
-          aria-activedescendant={open ? optionId(selected) : undefined}
-          value={text}
-          onChange={(event) => {
-            edit(event.target.value, event.target.selectionStart ?? event.target.value.length);
-          }}
-          onSelect={(event) => {
-            setCaret(event.currentTarget.selectionStart ?? 0);
-          }}
           onKeyDown={(event) => {
-            if (!open) return;
-            const next = arrowStep(event.key, selected, shown.length);
-            if (next !== null) {
-              event.preventDefault();
-              setActive(next);
-            } else if (event.key === "Enter" || event.key === "Tab") {
-              event.preventDefault();
-              pick(shown[selected]);
-            } else if (event.key === "Escape") {
-              // Closes the suggestions, not the dialog.
-              event.preventDefault();
-              event.stopPropagation();
-              setHits({ query: "", list: [] });
-            }
+            suggest.onKeyDown(event);
           }}
         />
-        <ul id={listId} role="listbox" aria-label={t("outcome.suggestions")} className="outcome__list" hidden={!open}>
-          {shown.map((hit, i) => (
-            <SuggestionOption key={`${hit.kind}:${hit.path}:${hit.insert}`} hit={hit} id={optionId(i)} selected={i === selected} onPick={pick} />
-          ))}
-        </ul>
+        {suggest.listbox}
         <p id={hintId} className="dialog__note">
           {t("outcome.hint")}
         </p>

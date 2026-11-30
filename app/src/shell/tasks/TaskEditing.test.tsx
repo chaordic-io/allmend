@@ -6,11 +6,13 @@ import userEvent from "@testing-library/user-event";
 import { createIntl } from "react-intl";
 import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { Op, TaskRow } from "../../core/types";
+import type { Op, TaskId, TaskRow } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
 import { keyOf, okResult, refOf, task, type FakeCore } from "../../test/fakeCore";
+import { dragData, expectNoMove } from "../../test/drag";
 import { present, renderApp } from "../../test/render";
+import { settle } from "../../test/settle";
 import { restoreZoneAfterEach } from "../../test/zone";
 import { formatNumericDate } from "../../i18n/dateFormat";
 import { ERROR_MESSAGES } from "../errors";
@@ -42,15 +44,6 @@ async function open(hash: string, prepare: (core: FakeCore) => void = () => unde
 }
 
 /** A drag's data as a browser keeps it: what `setData` sets is listed in `types`. */
-function dragData(types: string[] = []) {
-  return {
-    effectAllowed: "",
-    types,
-    setData(type: string) {
-      types.push(type);
-    },
-  };
-}
 
 describe("06 \"Add task\": a capture row in every list, with the list's defaults", () => {
   it("adds to Today with today's date, and stays open for the next task", async () => {
@@ -239,7 +232,7 @@ describe("R-3.6.45: the status toggle", () => {
     expect(within(done as HTMLElement).getByText("Done today 5:52 PM")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: en["addTask.open"] })).toBeNull();
     // Done rows are never dragged (R-3.6.46 applies to To do only).
-    for (const row of screen.getAllByRole("treeitem")) expect(row).toHaveAttribute("draggable", "false");
+    for (const row of screen.getAllByRole("treeitem")) expectNoMove(row);
     await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
     expect(await screen.findByText("Dentist")).toBeInTheDocument();
     expect(screen.getByText("Send the newsletter")).toBeInTheDocument();
@@ -274,7 +267,7 @@ describe("R-3.6.45: the status toggle", () => {
     expect(screen.getAllByRole("treeitem")[0]).toHaveAttribute("draggable", "true");
     await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
     await waitFor(() => {
-      expect(screen.getAllByRole("treeitem")[0]).toHaveAttribute("draggable", "false");
+      expectNoMove(present(screen.getAllByRole("treeitem")[0]));
     });
   });
 });
@@ -336,7 +329,7 @@ describe("R-3.6.46: drag to reschedule in Upcoming", () => {
 
   it("is not offered in Today (sorted and grouped by project)", async () => {
     await open("#/today");
-    for (const row of screen.getAllByRole("treeitem")) expect(row).toHaveAttribute("draggable", "false");
+    for (const row of screen.getAllByRole("treeitem")) expectNoMove(row);
   });
 });
 
@@ -344,7 +337,8 @@ describe("06 \"Task views\": row actions and editing the title in place", () => 
   it("edits the title on a click, sets the priority and opens the date picker from the row", async () => {
     const { core } = await open("#/today");
     await userEvent.click(screen.getByRole("button", { name: say("task.editTitleOf", { title: "Water the plants" }) }));
-    const field = screen.getByRole("textbox", { name: en["task.editTitle"] });
+    // The title field is a combobox: it suggests links (R-3.6.98, friendlier-linking §Q13).
+    const field = screen.getByRole("combobox", { name: en["task.editTitle"] });
     await userEvent.clear(field);
     await userEvent.type(field, "Water the ferns{Enter}");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Water the ferns" });
@@ -360,13 +354,28 @@ describe("06 \"Task views\": row actions and editing the title in place", () => 
     expect(screen.getByRole("dialog", { name: en["task.dueTitle"] })).toBeInTheDocument();
   });
 
+  it("R-3.6.100: copies a task's link from the … menu, its id given first when it has none", async () => {
+    const user = userEvent.setup();
+    const { core } = await open("#/today");
+    const row = present(Object.values(core.data.tasks).flat().find((r) => r.title === "Water the plants"));
+    core.result = () => ({ ...okResult(), task: { vault: row.vault, path: row.path, line: row.line, id: "t-9z9z" as TaskId } });
+    await user.click(screen.getByRole("button", { name: say("task.action.more", { title: "Water the plants" }) }));
+    await user.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: en["link.copy"] }));
+    expect(await screen.findByText(en["link.copied"])).toBeInTheDocument();
+    const id = row.id ?? "t-9z9z";
+    expect(await navigator.clipboard.readText()).toBe(`[[@${id}]]`);
+    // Given an id first only when it had none (ensure_id, R-3.6.100).
+    expect(core.applied.flatMap((a) => a.ops).some((op) => op.kind === "ensure_id")).toBe(row.id === null);
+  });
+
   it("deletes a task from the … menu, undoable from the toast", async () => {
     const { core } = await open("#/today");
     await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: "Water the plants" }) }));
     const menu = screen.getByRole("menu");
     // Take this (R-3.6.70: an open task nobody holds), Give this to an agent (an open task,
     // R-3.6.85 adds it to the menu), Open note, Promote to note, Delete.
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    // "Copy link" (R-3.6.100) is one more item before Delete, which stays last.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(within(menu).getByRole("menuitem", { name: en["task.delete"] })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(lastOps(core)[0]).toMatchObject({ kind: "delete_task" });
@@ -427,6 +436,13 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     return { ...view, panel, update, repeat };
   }
 
+  /** Clicks the panel's title to edit it; the field. */
+  async function editTitle(panel: HTMLElement, title: string) {
+    await userEvent.click(within(panel).getByRole("button", { name: title }));
+    // The title field is a combobox: it suggests links (R-3.6.98, friendlier-linking §Q13).
+    return within(panel).getByRole("combobox", { name: en["task.editTitle"] });
+  }
+
   it("saves the dates, time and priority", async () => {
     const { core, panel, update } = await panelFor("Pick a CMS #web");
     const next = addDays(today(), 2);
@@ -449,14 +465,49 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
 
   it("edits the title in place and moves the task to a project", async () => {
     const { core, panel } = await panelFor("Water the plants");
-    await userEvent.click(within(panel).getByRole("button", { name: "Water the plants" }));
-    const field = within(panel).getByRole("textbox", { name: en["task.editTitle"] });
+    const field = await editTitle(panel, "Water the plants");
     await userEvent.clear(field);
     await userEvent.type(field, "Water all plants{Enter}");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Water all plants" });
     await userEvent.click(within(panel).getByRole("button", { name: say("detail.changeProject", { project: en["detail.none"] }) }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Garden" }));
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_project", project: "garden" });
+  });
+
+  it("Mod+K while the title is edited opens the picker without saving the half-edited title; Escape goes back to the edit", async () => {
+    // Here leaving the field saves (unlike a row's, where it cancels): the picker taking focus must not.
+    const { core, panel } = await panelFor("Water the plants");
+    const field = await editTitle(panel, "Water the plants");
+    await userEvent.type(field, " now");
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await screen.findByRole("dialog", { name: en["link.picker.title"] });
+    expect(core.applied.flatMap((a) => a.ops).some((op) => op.kind === "set_title")).toBe(false);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(field).toHaveFocus();
+    });
+    expect(field).toHaveValue("Water the plants now");
+    expect(core.applied.flatMap((a) => a.ops).some((op) => op.kind === "set_title")).toBe(false);
+    await userEvent.keyboard("{Enter}");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Water the plants now" });
+  });
+
+  it.each([null, "t-have" as TaskId])("R-3.6.100: copies the task's link from the panel, its id given first only when it has none (id %s)", async (id) => {
+    const user = userEvent.setup();
+    const { core, panel } = await panelFor("Water the plants", (c, row) => {
+      const listed = present(c.data.tasks["today"]);
+      c.data.tasks["today"] = listed.map((r) => (r === row ? { ...r, id } : r));
+      const key = keyOf(refOf(row));
+      c.data.details[key] = { ...present(c.data.details[key]), task: { ...row, id } };
+      c.result = () => ({ ...okResult(), task: { ...refOf(row), id: "t-9z9z" as TaskId } });
+    });
+    await user.click(within(panel).getByRole("button", { name: en["link.copy"] }));
+    // The copy runs on after the click: giving the id bumps the vault revision and the shell reloads.
+    // Let that land inside act, or React warns about an update outside it.
+    await settle();
+    expect(await screen.findByText(en["link.copied"])).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(`[[@${id ?? "t-9z9z"}]]`);
+    expect(core.applied.flatMap((a) => a.ops).some((op) => op.kind === "ensure_id")).toBe(id === null);
   });
 
   it("adds and removes assignees and reminders", async () => {

@@ -262,6 +262,10 @@ export interface TitleMark {
   readonly target: string;
   /** A link as `resolveLink` takes it, so a click can open it (R-3.6.13); absent on a tag. */
   readonly link?: LinkRef;
+  /** A link's heading part, for its chip's `Title › Heading` (R-3.6.96); absent when none. */
+  readonly heading?: string | null;
+  /** A link's own text (`[[Note|text]]`, `[text](…)`), which its chip shows (R-3.6.96); absent when none. */
+  readonly text?: string | null;
 }
 
 /** session::api `TaskRow`. */
@@ -726,9 +730,64 @@ export interface SearchHit {
   readonly path: NotePath;
   /** The note title, heading text or task title. */
   readonly label: string;
-  /** What to write inside `[[…]]`: `Note`, `Note#Heading`, or a task's `@id` link. */
+  /** What to write inside `[[…]]`: `Note`, `Note#Heading`, or a task's `@id` link; empty for a task without an id, given one when chosen (R-3.6.21). */
   readonly insert: string;
+  /** For a task: where it is, so one without an id can be given one (`ensure_id`); absent or null for notes and headings. */
+  readonly task?: TaskRef | null;
 }
+
+/** session::api `LinkTo`: what a link is to point at (R-3.10.38). */
+export type LinkTo =
+  | { readonly kind: "note"; readonly path: NotePath; readonly heading?: string | null }
+  | { readonly kind: "task"; readonly id: TaskId }
+  | { readonly kind: "web"; readonly address: string };
+
+/** session::api `LinkQuery`: a link as the parse gives it, to get its state (R-3.10.38). */
+export interface LinkQuery {
+  readonly kind: LinkRef["kind"];
+  readonly syntax: LinkRef["syntax"];
+  readonly target: string;
+  readonly heading?: string | null;
+  /** The note it is written in, when not the call's `from`: a task list asks for all its titles' links at once (R-3.6.96). */
+  readonly from?: NotePath | null;
+}
+
+/** session::api `LinkState`: what a link points at now, for its chip (R-3.10.38). */
+export type LinkState =
+  | { readonly kind: "note"; readonly path: NotePath; readonly title: string; readonly heading_found: boolean | null }
+  | {
+      readonly kind: "task";
+      readonly path: NotePath;
+      readonly line: number;
+      readonly title: string;
+      readonly status: TaskStatus;
+      readonly status_name: string | null;
+      readonly blocked: boolean;
+      readonly held_by: readonly string[];
+    }
+  | { readonly kind: "file"; readonly path: NotePath; readonly file_kind: FileKind }
+  | { readonly kind: "web"; readonly address: string }
+  | { readonly kind: "missing" };
+
+/** session::api `PreviewPart`: a piece of a preview card's line, as the core parsed the note (R-3.10.38): plain text, a link as its chip names it, an embed by its file's name. */
+export type PreviewPart =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "link"; readonly text: string }
+  | { readonly kind: "embed"; readonly name: string };
+
+/** session::api `LinkPreview`: what a link's preview card shows (R-3.10.38). */
+export type LinkPreview =
+  | {
+      readonly kind: "note";
+      readonly path: NotePath;
+      readonly title: string;
+      readonly folder: string | null;
+      /** Its first lines after the title (at most 5 lines, 300 characters), each as parts. */
+      readonly lines: readonly (readonly PreviewPart[])[];
+    }
+  | { readonly kind: "task"; readonly task: TaskDetail }
+  | { readonly kind: "file"; readonly path: NotePath; readonly file_kind: FileKind }
+  | { readonly kind: "web"; readonly address: string };
 
 /** session::api `SearchScope`: what a ranked search returns (R-3.2.29). */
 export type SearchScope = "all" | "notes" | "tasks";
@@ -798,6 +857,8 @@ export type Op =
   | { readonly kind: "cancel"; readonly task: TaskRef }
   /** R-3.1.66: a status the vault defines, or null (no status); either reopens a closed task first. */
   | { readonly kind: "set_status"; readonly task: TaskRef; readonly status: string | null }
+  /** R-3.10.38, R-3.6.21: gives the task an `@id` when it has none (one line-local write, in history); the result's `task` carries the id. */
+  | { readonly kind: "ensure_id"; readonly task: TaskRef }
   /** R-3.10.29: `@blocked-by(<the blocker's id>)` on the task's line; the blocker gets an `@id` when it has none. */
   | { readonly kind: "add_blocker"; readonly task: TaskRef; readonly blocker: TaskRef }
   /** R-3.10.29: removes every `@blocked-by(<id>)` from the task's line. */
