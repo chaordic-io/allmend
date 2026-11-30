@@ -1212,6 +1212,8 @@ pub struct ActivityEvent {
     pub blocker_title: Option<String>,
     /// For `blocker_added`: the blocker is a decision a person is to answer now (R-3.6.71).
     pub asks: bool,
+    /// For `context`: the bullets added to the task's `Context:` list, in written order.
+    pub context: Vec<String>,
 }
 
 /// What an outside write replaced (R-3.10.32): the Changes feed flags it with Restore.
@@ -1258,6 +1260,45 @@ pub struct HistoryFilter {
     /// At most this many (newest first), after every other filter; the feed pages by asking for
     /// more (R-3.6.23).
     pub limit: Option<usize>,
+}
+
+/// Which reads to list for the Agents timeline (R-3.10.36).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadsFilter {
+    /// RFC 3339; only reads at or after it.
+    #[serde(default)]
+    pub since: Option<String>,
+    /// Only this actor's reads (`agent:claude`, the name in any letter case).
+    #[serde(default)]
+    pub actor: Option<String>,
+}
+
+/// One actor's reads for one task on one UTC day (R-3.10.36).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentReads {
+    /// Who read: `agent:<name>`.
+    pub actor: String,
+    /// The task held while reading, if any.
+    pub task: Option<String>,
+    /// That task's title in the vault now, if a task has that id.
+    pub task_title: Option<String>,
+    /// The UTC day, `YYYY-MM-DD`.
+    pub day: String,
+    /// The reads, oldest first.
+    pub reads: Vec<ReadItem>,
+}
+
+/// One read in [`AgentReads`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadItem {
+    /// When, RFC 3339 in UTC.
+    pub time: String,
+    /// What was read.
+    pub kind: crate::vault::reads::ReadKind,
+    /// The note, for `note` and `backlinks`.
+    pub path: Option<String>,
+    /// The task's `@id`, for `task` and `context`.
+    pub id: Option<String>,
 }
 
 /// One agent known in a vault, for the Agents page (R-3.3.88, R-3.10.33).

@@ -58,6 +58,7 @@ const ev = (kind: ActivityEvent["kind"], extra: Partial<ActivityEvent> = {}): Ac
   blocker: null,
   blocker_title: null,
   asks: false,
+  context: [],
   ...extra,
 });
 const words: EventWords = { who: (h) => (h.startsWith("agent:") ? `${h.slice(6)} (agent)` : h), date: (v) => `<${v}>` };
@@ -84,6 +85,8 @@ describe("R-3.6.89: each event of a change worded per locale", () => {
     [ev("due", { value: "2026-12-04" }), "Set the due date of “Pick hosting” to <2026-12-04>"],
     [ev("due"), "Removed the due date of “Pick hosting”"],
     [ev("outcome"), "Wrote the outcome of “Pick hosting”"],
+    [ev("context", { context: ["[[Venues]]", "Call before noon"] }), "Gave “Pick hosting” context: 2 items"],
+    [ev("context", { context: ["[[Venues]]"] }), "Gave “Pick hosting” context: 1 item"],
     [ev("edited"), "Edited “Pick hosting”"],
     [ev("claimed"), "Took “Pick hosting”"],
     [ev("released"), "Released “Pick hosting”"],

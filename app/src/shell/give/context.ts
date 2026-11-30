@@ -106,6 +106,8 @@ export function reasonText(t: T, list: List, reason: ContextReason): string {
       return t("give.reason.sibling");
     case "waiting":
       return t("give.reason.waiting");
+    case "readBySimilar":
+      return t("give.reason.readBySimilar", { count: reason.tasks });
     case "matches":
       return t("give.reason.matches", { words: list(reason.words.map((word) => t("give.word", { word }))) });
     case "changed":

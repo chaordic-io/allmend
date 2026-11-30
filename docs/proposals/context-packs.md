@@ -450,4 +450,11 @@ spec rules they create are marked `(assumed 2026-11-30, not confirmed)`:
 
 Steps 5a–5c built 2026-11-30 (decision 2026-11-30-context-packs-are-assembled-by-fixed-rules-and-the-chosen-co.md
 lists the conventions). Not built yet: the recall eval of §5 (a fixture vault of 10 tasks), the
-100,000-note benchmark, L1, L2.
+100,000-note benchmark.
+
+Steps L1 and L2 built 2026-11-30 (decision 2026-11-30-the-read-log-is-written-by-the-stdio-mcp-…):
+the read log in `allmend mcp` (R-3.3.97; on by default, §Q5 (a), confirmed by the owner), pruned at
+open; suggestions "read by agents on N similar tasks" first in the related tier (R-3.10.34);
+Settings → Agents' switch and "Forget what agents read" (R-3.6.90); the activity's `context` event
+and `agent_reads` for the timeline (R-3.3.95, R-3.10.36). The timeline that shows them is
+agents-in-the-app step 8.

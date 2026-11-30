@@ -6,53 +6,21 @@
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 
 mod common;
+mod stdio;
 
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
 use rmcp::model::{CallToolRequestParams, ReadResourceRequestParams};
-use test_support::LogBuffer;
 use vault_core::history::Actor;
-use vault_core::ids::SeededIdGen;
-use vault_core::vault::{ManualClock, NativeFs, Vault, VaultConfig, VaultEnv, presence};
+use vault_core::vault::{ManualClock, NativeFs, Vault, presence};
 use vault_mcp::{GUIDE_URI, McpServer, VaultService, actor_for};
-
-const NOW: &str = "2026-11-25T10:00:00Z";
-
-/// The log of this test binary: only the failure-path test may warn.
-fn logs() -> &'static LogBuffer {
-    static LOGS: OnceLock<LogBuffer> = OnceLock::new();
-    LOGS.get_or_init(|| {
-        let buffer = LogBuffer::default();
-        let writer = buffer.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::WARN)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::set_global_default(subscriber).unwrap();
-        buffer
-    })
-}
 
 /// A vault in `dir` and the clock its server sees.
 fn vault(dir: &Path) -> (Vault, Arc<ManualClock>) {
-    let clock = Arc::new(ManualClock::new(NOW.parse::<Timestamp>().unwrap()));
-    let env = |seed| VaultEnv {
-        clock: Arc::clone(&clock) as _,
-        id_gen: Box::new(SeededIdGen::new(seed)),
-    };
-    let fs = || Arc::new(NativeFs::new(dir));
-    Vault::init(
-        fs(),
-        VaultConfig::new("Test vault", "Europe/London"),
-        &Actor::System,
-        env(7),
-    )
-    .unwrap();
-    (Vault::open(fs(), env(11)).unwrap(), clock)
+    stdio::vault_in(dir, "Europe/London", &[])
 }
 
 /// The presence `name` left, waiting for it a while: `initialized` is a notification, which
@@ -79,7 +47,7 @@ async fn list_tools(client: &common::Client) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn r_3_3_83_initialized_alone_notes_presence_named_after_the_client() {
-    logs();
+    stdio::logs();
     let dir = tempfile::tempdir().unwrap();
     let (v, _clock) = vault(dir.path());
     // Without `--as`, presence is the sanitised `clientInfo` name (R-3.3.41).
@@ -92,7 +60,7 @@ async fn r_3_3_83_initialized_alone_notes_presence_named_after_the_client() {
     let p = presence_of(dir.path(), &name)
         .await
         .expect("noted on `initialized`");
-    assert_eq!(p.last_seen, NOW.parse::<Timestamp>().unwrap());
+    assert_eq!(p.last_seen, stdio::NOW.parse::<Timestamp>().unwrap());
     assert_eq!(p.client.as_deref(), Some("Code-agent-2"));
     assert!(p.read_only);
     // How the server reached the vault's folder (R-3.3.83).
@@ -101,16 +69,11 @@ async fn r_3_3_83_initialized_alone_notes_presence_named_after_the_client() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn r_3_3_83_requests_note_presence_at_most_once_a_minute() {
-    logs();
+    stdio::logs();
     let dir = tempfile::tempdir().unwrap();
     let (v, clock) = vault(dir.path());
-    let server = McpServer::stdio(
-        VaultService::new(v),
-        false,
-        Some(Actor::Agent("helper".into())),
-    );
-    let client = common::connect_to(server, "some client").await;
-    let start = NOW.parse::<Timestamp>().unwrap();
+    let client = stdio::helper_client(VaultService::new(v)).await;
+    let start = stdio::NOW.parse::<Timestamp>().unwrap();
     assert_eq!(seen_at(presence_of(dir.path(), "helper").await), start);
     // Within the minute: no new write, whatever the request.
     clock.advance(SignedDuration::from_secs(30));
@@ -158,18 +121,13 @@ fn clock_now(clock: &ManualClock) -> Timestamp {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn r_3_3_83_a_folder_that_cannot_be_written_costs_one_warning_per_run() {
-    let logs = logs();
+    let logs = stdio::logs();
     let dir = tempfile::tempdir().unwrap();
     let (v, clock) = vault(dir.path());
     // The presence folder can't be made: a file stands where it would be.
     let agents = dir.path().join(presence::PRESENCE_DIR);
     std::fs::write(&agents, b"not a folder").unwrap();
-    let server = McpServer::stdio(
-        VaultService::new(v),
-        false,
-        Some(Actor::Agent("helper".into())),
-    );
-    let client = common::connect_to(server, "some client").await;
+    let client = stdio::helper_client(VaultService::new(v)).await;
     for _ in 0..3 {
         list_tools(&client).await;
         clock.advance(SignedDuration::from_secs(61));

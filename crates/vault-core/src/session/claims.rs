@@ -371,9 +371,19 @@ impl Session {
     /// Whether history has a claim note of the task `id`: one look at the records added since the
     /// last call, so a list's rows skip history for tasks never claimed.
     fn has_claim_note(&self, id: &TaskId) -> bool {
+        self.with_claimed(|tasks| tasks.contains(id))
+            .unwrap_or(true)
+    }
+
+    /// Runs `f` on every task id history has a claim note of, brought up to date with one look
+    /// at the records added since the last call; `None` when history can't be read.
+    fn with_claimed<R>(
+        &self,
+        f: impl FnOnce(&std::collections::HashSet<TaskId>) -> R,
+    ) -> Option<R> {
         let history = self.vault.history();
         if history.refresh().is_err() {
-            return true;
+            return None;
         }
         let mut claimed = self.claimed.lock().unwrap_or_else(PoisonError::into_inner);
         let found = history
@@ -389,7 +399,51 @@ impl Session {
             claimed.seen = read.seen;
             claimed.last = read.last;
         }
-        claimed.tasks.contains(id)
+        Some(f(&claimed.tasks))
+    }
+
+    /// The open task the identity `by` (`agent:claude`, in any letter case) holds as `instance`
+    /// by a standing claim (R-3.3.79: the holder is the claim's identity and instance), the
+    /// latest claimed of several; `None` when it holds none. What the read log ties a read to
+    /// (R-3.3.97). Only tasks with a claim note are looked at.
+    #[must_use]
+    pub fn held_task(&self, by: &str, instance: &str) -> Option<TaskId> {
+        let (claim_status, statuses) = self.claim_settings();
+        let rules = ClaimRules {
+            claim_status: claim_status.as_deref(),
+            statuses: &statuses,
+        };
+        let mut held: Option<(Timestamp, TaskId)> = None;
+        let ids: Vec<TaskId> = self.with_claimed(|tasks| tasks.iter().cloned().collect())?;
+        for id in ids {
+            let Some(t) = self.index.task_by_id(&id) else {
+                continue;
+            };
+            let path = t.note_path();
+            let Some(note) = self.notes.get(path) else {
+                continue;
+            };
+            if note
+                .tasks
+                .get(t.position())
+                .is_none_or(|task| task.status != TaskStatus::Open)
+            {
+                continue;
+            }
+            let Some(claim) = self.standing_claim(path, &id, note, &rules) else {
+                continue;
+            };
+            if claim.instance.as_deref() == Some(instance)
+                && claim
+                    .by
+                    .as_deref()
+                    .is_some_and(|b| crate::model::fold::eq_folded(b, by))
+                && held.as_ref().is_none_or(|(at, _)| claim.at > *at)
+            {
+                held = Some((claim.at, id));
+            }
+        }
+        held.map(|(_, id)| id)
     }
 
     /// Whether the task `id` of `path` changed at or after `since`, by history (R-3.3.79): a

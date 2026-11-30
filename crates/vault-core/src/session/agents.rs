@@ -21,7 +21,7 @@ use crate::vault::presence;
 pub const AGENT_SECTION_LIMIT: usize = 50;
 
 /// The agent a handle names (`agent:claude` → `claude`, the prefix in any letter case), if any.
-fn agent_of(handle: &str) -> Option<&str> {
+pub(super) fn agent_of(handle: &str) -> Option<&str> {
     let prefix = handle.get(..6)?;
     let name = handle.get(6..)?;
     (prefix.eq_ignore_ascii_case("agent:") && !name.is_empty()).then_some(name)

@@ -21,6 +21,7 @@ mod lists;
 pub mod merge;
 mod overwrites;
 mod projects;
+mod reads;
 mod search;
 mod views;
 mod write;
@@ -969,6 +970,7 @@ impl Session {
             title: e.title,
             value: e.value,
             blocker: e.blocker,
+            context: e.context,
         }
     }
 

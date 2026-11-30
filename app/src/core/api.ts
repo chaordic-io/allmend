@@ -97,6 +97,12 @@ export interface CoreApi {
   listAgents(scope: VaultScope): Promise<readonly AgentSummary[]>;
   /** An agent's `label`, `color` or `claim` in the vault's `config.toml`, written as the app (R-3.3.88). */
   setAgent(vault: VaultId, name: string, change: AgentChange): Promise<void>;
+  /** Whether the read log is on for every vault in scope on this device (R-3.3.97, R-3.6.90); the web keeps none. */
+  readsEnabled(scope: VaultScope): Promise<boolean>;
+  /** Turns the read log on or off in every vault in scope on this device (R-3.6.90). */
+  setReadsEnabled(scope: VaultScope, on: boolean): Promise<void>;
+  /** "Forget what agents read" in every vault in scope (R-3.6.90): how many reads were forgotten. */
+  forgetReads(scope: VaultScope): Promise<number>;
   readNote(vault: VaultId, path: NotePath): Promise<NoteDocument>;
   /**
    * The core's parse of text the editor holds, not yet saved (R-3.6.49): what `readNote` gives

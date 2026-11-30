@@ -27,6 +27,16 @@ fn env() -> VaultEnv {
     }
 }
 
+/// A reopening on 2027-01-10, past history's compaction window of everything [`env`] wrote.
+fn later() -> VaultEnv {
+    VaultEnv {
+        clock: Arc::new(ManualClock::new(
+            "2027-01-10T10:00:00Z".parse::<Timestamp>().unwrap(),
+        )),
+        id_gen: Box::new(SeededIdGen::new(8)),
+    }
+}
+
 fn claude() -> Actor {
     Actor::Agent("claude".into())
 }
@@ -1095,12 +1105,6 @@ fn r_3_3_12_opening_a_vault_compacts_old_history() {
         expected = Some(h(&body));
     }
     let before = vault.history().records().unwrap().len();
-    let later = || VaultEnv {
-        clock: Arc::new(ManualClock::new(
-            "2027-01-10T10:00:00Z".parse::<Timestamp>().unwrap(),
-        )),
-        id_gen: Box::new(SeededIdGen::new(8)),
-    };
     let reopened = Vault::open(fs.clone(), later()).unwrap();
     let after = reopened.history().records().unwrap();
     assert!(after.len() < before, "{before} -> {}", after.len());
@@ -1239,13 +1243,7 @@ fn r_3_3_60_opening_without_compaction_leaves_history_as_it_is() {
         .write(&note, Some(&h("v0\n")), &text("v1\n"), &claude())
         .unwrap();
     let before = vault.history().records().unwrap();
-    let later = VaultEnv {
-        clock: Arc::new(ManualClock::new(
-            "2027-01-10T10:00:00Z".parse::<Timestamp>().unwrap(),
-        )),
-        id_gen: Box::new(SeededIdGen::new(8)),
-    };
-    let reopened = Vault::open_without_compaction(fs, later).unwrap();
+    let reopened = Vault::open_without_compaction(fs, later()).unwrap();
     assert_eq!(reopened.history().records().unwrap(), before);
     assert!(
         reopened.compact_history_if_due().unwrap().is_some(),
@@ -1727,4 +1725,35 @@ fn r_3_3_88_edit_agent_gives_up_as_busy_when_the_file_keeps_changing() {
         vault.config().agent_color("claude"),
         AgentColor::generated("claude")
     );
+}
+
+#[test]
+fn r_3_3_97_opening_a_vault_prunes_reads_older_than_30_days() {
+    // R-3.3.97: the read log keeps history's 30 days; opening the vault removes older day files.
+    let dir = tempfile::tempdir().unwrap();
+    let fs: Arc<dyn Fs> = Arc::new(NativeFs::new(dir.path()));
+    Vault::init(
+        Arc::clone(&fs),
+        VaultConfig::new("Personal", "UTC"),
+        &Actor::System,
+        env(),
+    )
+    .unwrap();
+    let read = |day: &str| reads::Read {
+        time: format!("{day}T10:00:00Z").parse().unwrap(),
+        actor: "agent:claude".into(),
+        instance: None,
+        kind: reads::ReadKind::Note,
+        path: Some("Inbox.md".into()),
+        id: None,
+        task: None,
+    };
+    reads::record(fs.as_ref(), &read("2026-12-01")).unwrap();
+    reads::record(fs.as_ref(), &read("2027-01-09")).unwrap();
+    let _reopened = Vault::open(Arc::clone(&fs), later()).unwrap();
+    let days: Vec<String> = reads::day_files(fs.as_ref())
+        .into_iter()
+        .map(|(d, _)| d)
+        .collect();
+    assert_eq!(days, ["2027-01-09"]);
 }

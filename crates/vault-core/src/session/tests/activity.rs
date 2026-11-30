@@ -145,7 +145,8 @@ fn r_3_10_35_the_shape_the_app_reads() {
             "value": "2026-12-04",
             "blocker": null,
             "blocker_title": null,
-            "asks": false
+            "asks": false,
+            "context": []
         }])
     );
 }
@@ -179,6 +180,7 @@ fn r_3_10_35_event_kinds_are_the_app_s() {
         EventKind::BlockerRemoved,
         EventKind::Due,
         EventKind::Outcome,
+        EventKind::Context,
         EventKind::Edited,
         EventKind::Claimed,
         EventKind::Released,
@@ -197,6 +199,7 @@ fn r_3_10_35_event_kinds_are_the_app_s() {
             | EventKind::BlockerRemoved
             | EventKind::Due
             | EventKind::Outcome
+            | EventKind::Context
             | EventKind::Edited
             | EventKind::Claimed
             | EventKind::Released => {}

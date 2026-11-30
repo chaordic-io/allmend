@@ -1,6 +1,7 @@
 //! The MCP server: tools, resources and prompts over [`VaultService`] (R-3.3.40 to R-3.3.47).
 
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -18,10 +19,11 @@ use vault_core::history::Actor;
 use vault_core::history::actor::sanitised_name;
 use vault_core::paths::VaultPath;
 use vault_core::session::Session;
+use vault_core::vault::reads;
 use vault_core::vault::{VaultConfig, presence, work_on_task_prompt};
 
 use crate::guide::{GUIDE_URI, full_guide};
-use crate::service::{TOOLS, VaultService, vault_json};
+use crate::service::{TOOLS, VaultService, read_target, vault_json};
 use crate::{ToolError, args};
 
 /// The prompts the server offers: name, description and the text it returns.
@@ -256,16 +258,27 @@ pub trait Resolver: Send + Sync + 'static {
     /// tool or resource call or listing): stdio
     /// notes its presence (R-3.3.83). Nothing by default. Blocking.
     fn seen(&self, _client: Option<&str>) {}
+
+    /// A read tool (`get_task`, `get_task_context`, `read_note`, `get_backlinks`) answered
+    /// `caller` with `result` for `args`: stdio notes it in this device's read log (R-3.3.97).
+    /// Nothing by default (`allmend-server` keeps no read log). Blocking.
+    fn read(&self, _caller: &Caller, _tool: &str, _args: &Value, _result: &Value) {}
 }
 
+/// The tools whose successful calls the read log notes (R-3.3.97).
+const READ_TOOLS: [&str; 4] = ["get_task", "get_task_context", "read_note", "get_backlinks"];
+
 /// Stdio: one vault, reloaded before each request, the actor from `allmend mcp --as` or else
-/// `clientInfo` (R-3.3.41, R-3.3.82), its presence noted on this device (R-3.3.83).
+/// `clientInfo` (R-3.3.41, R-3.3.82), its presence noted on this device (R-3.3.83), and its
+/// reads in the read log (R-3.3.97).
 struct StdioResolver {
     service: VaultService,
     read_only: bool,
     actor: Option<Actor>,
     /// When this server last wrote its presence, and whether a failed write was logged.
     presence: Mutex<(Option<jiff::Timestamp>, bool)>,
+    /// Whether a failed read-log write was logged (once per run, R-3.3.97).
+    read_log_failed: AtomicBool,
 }
 
 impl StdioResolver {
@@ -329,6 +342,45 @@ impl Resolver for StdioResolver {
             if !last.1 {
                 last.1 = true;
                 tracing::warn!("could not note the agent's presence: {error}");
+            }
+        }
+    }
+
+    fn read(&self, caller: &Caller, tool: &str, args: &Value, result: &Value) {
+        if !matches!(caller.actor, Actor::Agent(_)) {
+            return;
+        }
+        let (fs, time, task, (kind, path, id)) = {
+            let handle = self.service.handle();
+            let session = handle.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(target) = read_target(&session, tool, args, result) else {
+                return;
+            };
+            let task = caller
+                .instance
+                .as_deref()
+                .and_then(|i| session.held_task(&caller.actor.to_string(), i))
+                .map(|t| t.to_string());
+            (
+                Arc::clone(session.vault().fs()),
+                session.vault().clock().now(),
+                task,
+                target,
+            )
+        };
+        let read = reads::Read {
+            time,
+            actor: caller.actor.to_string(),
+            instance: caller.instance.clone(),
+            kind,
+            path,
+            id,
+            task,
+        };
+        if let Err(error) = reads::record(fs.as_ref(), &read) {
+            // The log is device state: a folder the agent can't write costs one warning per run.
+            if !self.read_log_failed.swap(true, Ordering::Relaxed) {
+                tracing::warn!("could not note what the agent read: {error}");
             }
         }
     }
@@ -442,6 +494,7 @@ impl McpServer {
             read_only,
             actor,
             presence: Mutex::new((None, false)),
+            read_log_failed: AtomicBool::new(false),
         }))
     }
 
@@ -582,7 +635,13 @@ impl ServerHandler for McpServer {
             let _entered = span.enter();
             resolver.seen(client_name(&context.peer).as_deref());
             let caller = resolver.caller(&context)?;
-            dispatch(&caller, &name, args)
+            // Only a read tool's arguments are kept for the read log (R-3.3.97).
+            let kept = READ_TOOLS.contains(&name.as_str()).then(|| args.clone());
+            let outcome = dispatch(&caller, &name, args);
+            if let (Some(args), Ok(result)) = (&kept, &outcome) {
+                resolver.read(&caller, &name, args, result);
+            }
+            outcome
         })
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;

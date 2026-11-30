@@ -130,6 +130,7 @@ export function demoHistory(): ChangeEntry[] {
     blocker: null,
     blocker_title: null,
     asks: false,
+    context: [],
     ...extra,
   });
   const entry = (

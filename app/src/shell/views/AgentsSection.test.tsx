@@ -407,3 +407,129 @@ describe("R-3.6.87: Check for changes by other programs", () => {
     window.localStorage.removeItem(CHANGE_CHECK_STORAGE_KEY);
   });
 });
+
+describe("R-3.6.90: what agents read", () => {
+  async function open(on: boolean, reads: number) {
+    window.location.hash = "#/settings";
+    const core = createDemoCore({ conflicts: false });
+    core.data.readLog = { on, reads };
+    const platform = createFakePlatform("desktop");
+    renderApp({ core, platform });
+    const section = await screen.findByRole("region", { name: en["agents.title"] });
+    const name = en["agents.readLog.label"].replace("{product}", "Allmend");
+    return { core, platform, section, box: await within(section).findByRole("checkbox", { name }) };
+  }
+
+  /** Confirms "Forget what agents read" in its dialog. */
+  async function forgetAll(section: HTMLElement) {
+    await userEvent.click(within(section).getByRole("button", { name: en["agents.readLog.forget"] }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: en["agents.readLog.forgetConfirm"] }));
+  }
+
+  it("reads the switch again when a vault is opened on the same page", async () => {
+    // Review finding app-ui-tasks#1: a vault opened with the log off turns the switch off, so
+    // turning it on there is offered.
+    const { core, platform, box } = await open(true, 0);
+    await waitFor(() => {
+      expect(box).toBeChecked();
+    });
+    core.data.readLog.on = false;
+    platform.picked = "/home/me/Work";
+    await userEvent.click(screen.getByRole("button", { name: en["vault.open"] }));
+    await waitFor(() => {
+      expect(box).not.toBeChecked();
+    });
+  });
+
+  it("reports a switch it can't read, and leaves it disabled", async () => {
+    window.location.hash = "#/settings";
+    const core = createDemoCore({ conflicts: false });
+    core.failNext("readsEnabled", new CoreError("io"));
+    renderApp({ core, platform: createFakePlatform("desktop") });
+    const section = await screen.findByRole("region", { name: en["agents.title"] });
+    expect(await within(section).findByRole("alert")).toHaveTextContent(en["error.io"]);
+    const name = en["agents.readLog.label"].replace("{product}", "Allmend");
+    expect(within(section).getByRole("checkbox", { name })).toBeDisabled();
+  });
+
+  it("reports a switch it can't change, and shows the vaults as they are after it", async () => {
+    const { core, section, box } = await open(true, 0);
+    await waitFor(() => {
+      expect(box).toBeChecked();
+    });
+    // The change failed part way: some vaults have the log off now.
+    core.failNext("setReadsEnabled", new CoreError("io"));
+    core.data.readLog.on = false;
+    await userEvent.click(box);
+    expect(await within(section).findByRole("alert")).toHaveTextContent(en["error.io"]);
+    await waitFor(() => {
+      expect(box).not.toBeChecked();
+    });
+  });
+
+  it("keeps the switch as it was when the change failed in every vault", async () => {
+    const { core, section, box } = await open(true, 0);
+    await waitFor(() => {
+      expect(box).toBeChecked();
+    });
+    core.failNext("setReadsEnabled", new CoreError("io"));
+    await userEvent.click(box);
+    expect(await within(section).findByRole("alert")).toHaveTextContent(en["error.io"]);
+    expect(box).toBeChecked();
+    expect(core.data.readLog.on).toBe(true);
+  });
+
+  it("reports reads it can't forget, and says nothing of how many", async () => {
+    const { core, section } = await open(true, 3);
+    core.failNext("forgetReads", new CoreError("io"));
+    await forgetAll(section);
+    expect(await within(section).findByRole("alert")).toHaveTextContent(en["error.io"]);
+    expect(within(section).queryByRole("status")).toBeNull();
+    expect(core.data.readLog.reads).toBe(3);
+  });
+
+  it("shows the switch as the vaults have it, and turns the log off and on again", async () => {
+    const { core, box } = await open(true, 0);
+    await waitFor(() => {
+      expect(box).toBeChecked();
+    });
+    await userEvent.click(box);
+    await waitFor(() => {
+      expect(box).not.toBeChecked();
+    });
+    expect(core.data.readLog.on).toBe(false);
+    await userEvent.click(box);
+    await waitFor(() => {
+      expect(box).toBeChecked();
+    });
+    expect(core.data.readLog.on).toBe(true);
+  });
+
+  it("starts off where a vault has it off", async () => {
+    const { box } = await open(false, 0);
+    await waitFor(() => {
+      expect(box).toBeEnabled();
+    });
+    expect(box).not.toBeChecked();
+  });
+
+  it("asks before forgetting, then says how many reads it forgot", async () => {
+    const { core, section } = await open(true, 3);
+    const forget = within(section).getByRole("button", { name: en["agents.readLog.forget"] });
+    // Cancel forgets nothing.
+    await userEvent.click(forget);
+    const dialog = await screen.findByRole("dialog", { name: en["agents.readLog.forgetTitle"] });
+    expect(within(dialog).getByText(en["agents.readLog.forgetBody"])).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: en["capture.cancel"] }));
+    expect(core.data.readLog.reads).toBe(3);
+    // Forget does, and says so.
+    await userEvent.click(forget);
+    const again = await screen.findByRole("dialog", { name: en["agents.readLog.forgetTitle"] });
+    await userEvent.click(within(again).getByRole("button", { name: en["agents.readLog.forgetConfirm"] }));
+    expect(await within(section).findByText("Forgot 3 reads.")).toBeInTheDocument();
+    expect(core.data.readLog.reads).toBe(0);
+    // Nothing left: it says there was nothing to forget.
+    await forgetAll(section);
+    expect(await within(section).findByText("There was nothing to forget.")).toBeInTheDocument();
+  });
+});

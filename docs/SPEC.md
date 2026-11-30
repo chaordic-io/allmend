@@ -1621,9 +1621,11 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   `assigned` and `unassigned`, one per `@assign` handle added or taken off (compared ignoring the
   letter case of an `agent:` name, R-3.3.88); `blocker_added` and `blocker_removed`, one per
   `@blocked-by` value added or taken off (R-3.1.70); `due`, with the new `@due` as written or none;
-  `outcome` when its Outcome (R-3.1.71) appeared or changed; and `edited` when the task's lines
-  changed in any other way and no other event names it. A created task also gets the `assigned`,
-  `blocker_added`, `due` and `outcome` events of what it carries; a created task that is already
+  `outcome` when its Outcome (R-3.1.71) appeared or changed; `context` when bullets were added to
+  its `Context:` list (R-3.1.72), with each added bullet's text in `context` (context-packs.md §3.7,
+  step L2); and `edited` when the task's lines changed in any other way and no other event names
+  it. A created task also gets the `assigned`,
+  `blocker_added`, `due`, `outcome` and `context` events of what it carries; a created task that is already
   done or cancelled is `created`, then `completed` or `cancelled`. A record with a claim note (R-3.3.79) adds `claimed` or
   `released` for that task first. Each event names the task by `@id` (or none) and its title as of
   the version that has it (the after-version, for a removed task the before-version). A file that
@@ -1643,9 +1645,23 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   process. A record compaction merged (R-3.3.12) has other versions, so the lines of the records
   it replaced stop counting and are left. Deleting the folder loses nothing but the time to
   compute it again; a cache that can't be read or written is not an error. Budgets, for 5,000 changes of one week on notes of 40 tasks
-  (release build): computing and counting them under 400 ms with an empty cache (assumed 2026-11-30, not
-  confirmed: the proposal's 200 ms is below parsing each version once, about 210 ms; measured
-  307 ms), under 20 ms with a warm one; a benchmark test fails over budget.
+  (release build): computing and counting them under 400 ms with an empty cache (the proposal's 200 ms is
+  below parsing each version once, about 210 ms; measured 307 ms; product owner, 2026-11-30), under
+  20 ms with a warm one; a benchmark test fails over budget.
+- **R-3.3.97** The read log (docs/proposals/context-packs.md §3.5, step L1; on by default, §Q5 (a),
+  product owner 2026-11-30): when `get_task`, `get_task_context`, `read_note` or `get_backlinks`
+  succeeds in `allmend mcp` (stdio, on this device) for an agent actor (R-3.3.82, R-3.3.41), it
+  appends one line to `.allmend/local/reads/<YYYY-MM-DD>.jsonl` (the UTC day): `{time, actor,
+  instance, kind, path, id, task}`, `kind` `task` (`get_task`, its `id`), `context`
+  (`get_task_context`, its `id`), `note` (`read_note`, its `path`) or `backlinks` (`get_backlinks`,
+  its `path`), and `task` the `@id` of the open task this instance holds by a standing claim
+  (R-3.3.79), the latest claimed of several, or none. Only paths and ids, never a note's text. The
+  log is device state like presence (R-3.3.83): never listed, watched, synced or in history; a line
+  that can't be read is skipped; a folder that can't be written costs one warning per run and
+  nothing else. It is off on this device while `.allmend/local/reads/off` exists (R-3.6.90). When
+  the vault opens, beside history compaction (R-3.3.12), day files older than 30 days are removed
+  (one that can't be removed is removed at a later open). `allmend-server`'s remote MCP keeps no read log. An agent that reads the files directly
+  (a shell, its own file tools) leaves no trace: the log covers reads through Allmend only.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -2999,7 +3015,20 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   other task by its title, else its id), or, when that other task asks a person (R-3.10.35),
   "asked for a decision: <title>"; set its due date (to the date in the locale's format,
   R-3.6.7) or removed it; wrote its outcome; edited it. At most 5 lines per change, then "and N more
-  changes" (assumed 2026-11-30, not confirmed); a change without events shows only its sentence.
+  changes" (product owner, 2026-11-30); a change without events shows only its sentence.
+- **R-3.6.90** "What agents read" in Settings → Agents (desktop; R-3.3.97, R-3.10.36), for every
+  open vault on this device: a switch "Keep a log of what agents read through Allmend on this
+  device", on by default, shown on only while every open vault has it on (so turning it on is
+  offered where one is off), with "Only which notes and tasks, never their text. Kept 30 days and
+  used to suggest notes for similar tasks. Agents that open files directly leave no trace. Turned
+  off, nothing new is logged; what is already logged stays until you forget it." (off stops only
+  new entries: reads logged before still feed suggestions and the timeline until pruned or
+  forgotten; review question vault-core-session#9, assumed 2026-11-30, not confirmed); and
+  "Forget what agents read", which asks once ("Forget what agents read?", "Everything agents read
+  on this device is forgotten. Suggestions from it start again from nothing.", Cancel / Forget) and
+  then says how many reads it forgot ("There was nothing to forget." for none). The web keeps no
+  read log. The Changes feed words a `context` event as "Gave “<title>” context: <n> items"
+  (R-3.6.89).
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -3658,7 +3687,10 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `decisions/` folder, and its done tasks with an Outcome, newest first, each followed by the notes
   in the project its Outcome links to: the project's decision notes, §Q4 (a) (assumed 2026-11-30,
   not confirmed)); **neighbours** (its parent, its siblings, the tasks waiting on it, by title);
-  **related** (ranked search, R-3.2.29, for each of the title's first six words of at least four
+  **related** (first the notes agents read through Allmend while working on similar tasks that were
+  then completed (R-3.3.97, the last 30 days): a similar task shares the task's project, a link or a
+  tag; scored by how many such tasks read the note, then by path, each "read by agents on <n>
+  similar tasks"; then ranked search, R-3.2.29, for each of the title's first six words of at least four
   letters or digits, eight hits each: notes and done tasks, the task's own note and the task left
   out, those with an Outcome first, then by summed score, path and line, each naming its words);
   **recent** (changes of the last 7 days to the task's note and the notes listed, newest first,
@@ -3681,17 +3713,25 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   100 ms (a release build; a test fails over it). The desktop shell's command is
   `core_get_task_context { task, options }`, the web binding's `getTaskContext(task, options)`.
 - **R-3.10.35** Activity in the session's shapes (R-3.3.95, R-3.3.96): each `ChangeEntry` of
-  `history` carries `events`, each `{ kind, task, title, value, blocker, blocker_title, asks }`:
+  `history` carries `events`, each `{ kind, task, title, value, blocker, blocker_title, asks, context }`:
   `kind` one of R-3.3.95's (`created`, `removed`, `completed`, `reopened`, `cancelled`, `status`,
-  `assigned`, `unassigned`, `blocker_added`, `blocker_removed`, `due`, `outcome`, `edited`,
-  `claimed`, `released`), `task` the `@id` or null, `title`, `value` the new status or due date, or
+  `assigned`, `unassigned`, `blocker_added`, `blocker_removed`, `due`, `outcome`, `context`,
+  `edited`, `claimed`, `released`), `task` the `@id` or null, `title`, `value` the new status or due date, or
   the assignee added (`assigned`) or taken off (`unassigned`) (null when cleared or for other kinds), `blocker` the `@blocked-by` value of a blocker
-  event. `blocker_title` and `asks` are looked up when listed, not cached: the blocker's title in
+  event, `context` the added bullets' texts of a `context` event (empty otherwise). `blocker_title` and `asks` are looked up when listed, not cached: the blocker's title in
   the vault now (null when no task has that id), and `asks` true when the event is `blocker_added`
   and that task is open and assigned to nobody or to no agent, the decision a person is to answer
-  as R-3.10.31 and the Agents page's "Waiting on you" read it (assumed 2026-11-30, not confirmed:
-  the proposal said "in the same group"; the vault now is what "Waiting on you" shows). An entry
+  as R-3.10.31 and the Agents page's "Waiting on you" read it (product owner, 2026-11-30: the vault
+  now, as "Waiting on you" shows it, not "in the same group"). An entry
   whose activity can't be computed (a blob can't be read) has no events and is still listed.
+- **R-3.10.36** The read log in the session's shapes (R-3.3.97): `reads_enabled()` and
+  `set_reads_enabled(on)` (the per-device switch, writing or removing `.allmend/local/reads/off`);
+  `forget_reads()` removes every day file and gives how many lines it removed; `agent_reads(filter
+  { since?, actor? })` gives the log grouped for the Agents timeline: per actor, task and UTC day,
+  newest first, `{ actor, task, task_title, day, reads: [{ time, kind, path, id }] }`, `task` null
+  for reads outside a claim, `task_title` the task's title in the vault now (null when no task has
+  that id). Reads are listed only from day files of the last 30 days. Writing a read, for
+  `allmend mcp`, is `vault::reads::record`.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

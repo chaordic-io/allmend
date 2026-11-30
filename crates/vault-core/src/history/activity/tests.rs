@@ -223,6 +223,28 @@ fn r_3_3_95_created_tasks_carry_their_fields_and_removed_ones_their_old_title() 
 }
 
 #[test]
+fn r_3_3_95_context_given_lists_the_bullets_added() {
+    // R-3.3.95, context-packs.md §3.7: the bullets added to a task's Context list, not those
+    // already there; a created task with a list gets them all.
+    let before = "- [ ] Draft shortlist @id(t-aaaa)\n  Context:\n    - [[Venues]]\n";
+    let after = "- [ ] Draft shortlist @id(t-aaaa)\n  Context:\n    - [[Venues]]\n    - [[Budget]] \u{2014} the cap\n    - Call before noon\n";
+    let out = ev(Some(before), Some(after));
+    assert_eq!(show(&out), ["Context Draft shortlist"]);
+    assert_eq!(
+        out[0].context,
+        ["[[Budget]] \u{2014} the cap", "Call before noon"]
+    );
+    let created = ev(Some(""), Some(before));
+    assert_eq!(
+        show(&created),
+        ["Created Draft shortlist", "Context Draft shortlist"]
+    );
+    assert_eq!(created[1].context, ["[[Venues]]"]);
+    // Taking a bullet off is an edit.
+    assert_eq!(kinds(after, before), ["Edited Draft shortlist"]);
+}
+
+#[test]
 fn r_3_3_95_tasks_match_as_the_merge_matches_them() {
     // R-3.4.3: a task that gains an id is the same task; a renamed one in the same section by
     // a similar title too.

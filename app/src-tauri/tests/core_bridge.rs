@@ -2944,3 +2944,74 @@ fn r_3_6_87_the_change_check_setting_crosses_the_bridge() -> TestResult {
     );
     Ok(())
 }
+
+/// Notes `n` reads in the read log of the vault at `root`, as `allmend mcp` does (R-3.3.97).
+fn record_reads(root: &Path, n: usize) -> TestResult {
+    use vault_core::vault::reads::{self, Read, ReadKind};
+    let fs = vault_core::vault::NativeFs::new(root);
+    for k in 0..n {
+        let read = Read {
+            time: "2026-11-30T10:00:00Z".parse::<jiff::Timestamp>()?
+                + jiff::SignedDuration::from_hours(i64::try_from(k)? * 24),
+            actor: "agent:claude".into(),
+            instance: None,
+            kind: ReadKind::Note,
+            path: Some("Inbox.md".into()),
+            id: None,
+            task: None,
+        };
+        reads::record(&fs, &read)?;
+    }
+    Ok(())
+}
+
+// R-3.6.90, R-3.3.97: the read log's switch and "Forget what agents read" across the bridge, over
+// every open vault: the switch reads off while any vault has it off, a change and a forget reach
+// every vault in scope, and the forgotten reads are summed (review finding app-shell#1).
+#[test]
+fn r_3_6_90_the_read_log_commands_cover_every_vault_in_scope() -> TestResult {
+    let f = Fixture::new()?;
+    let first = f.open()?;
+    let other = second_vault(&f, "Team")?;
+    let second = f.open_folder(&other)?;
+    let all = json!({ "kind": "all" });
+    let one = |id: &str| json!({ "kind": "vault", "vault": id });
+    let enabled = |scope: Value| f.invoke("core_reads_enabled", json!({ "scope": scope }));
+    assert_eq!(enabled(all.clone())?, json!(true));
+    f.invoke(
+        "core_set_reads_enabled",
+        json!({ "scope": one(&second), "on": false }),
+    )?;
+    assert_eq!(enabled(all.clone())?, json!(false));
+    assert_eq!(enabled(one(&first))?, json!(true));
+    assert_eq!(enabled(one(&second))?, json!(false));
+    f.invoke(
+        "core_set_reads_enabled",
+        json!({ "scope": all.clone(), "on": true }),
+    )?;
+    assert_eq!(enabled(one(&first))?, json!(true));
+    assert_eq!(enabled(one(&second))?, json!(true));
+    // Forgetting: the reads of both vaults, summed; then nothing is left.
+    record_reads(&f.root, 2)?;
+    record_reads(&other, 3)?;
+    let forget = |scope: Value| f.invoke("core_forget_reads", json!({ "scope": scope }));
+    assert_eq!(forget(all.clone())?, json!(5));
+    assert_eq!(forget(all)?, json!(0));
+    // One vault's alone.
+    record_reads(&f.root, 1)?;
+    record_reads(&other, 4)?;
+    assert_eq!(forget(one(&second))?, json!(4));
+    assert_eq!(forget(one(&first))?, json!(1));
+    // An unknown vault.
+    for (cmd, args) in [
+        ("core_reads_enabled", json!({ "scope": one("nope") })),
+        (
+            "core_set_reads_enabled",
+            json!({ "scope": one("nope"), "on": true }),
+        ),
+        ("core_forget_reads", json!({ "scope": one("nope") })),
+    ] {
+        assert_eq!(f.error_code(cmd, args), Some(json!("notFound")), "{cmd}");
+    }
+    Ok(())
+}

@@ -10,7 +10,9 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 |---|---|---|---|---|---|
 | 2026-11-30 | [Writers also take a lock directory with a lease, so the write lock holds across VM mounts](decisions/2026-11-30-writers-also-take-a-lock-directory-with-a-lease-so-the-write.md) | technical | together (product owner) | format, sync |  |
 | 2026-11-30 | [The watcher reports what changed on disk](decisions/2026-11-30-the-watcher-reports-what-changed-on-disk.md) | technical | agent | format, sync |  |
+| 2026-11-30 | [The read log is written by the stdio MCP server per vault and day; its suggestions lead the related tier](decisions/2026-11-30-the-read-log-is-written-by-the-stdio-mcp-server-per-vault-an.md) | technical | agent | agents, mcp |  |
 | 2026-11-30 | [The pitch: a shared workspace that works the way you already do](decisions/2026-11-30-the-pitch-a-shared-workspace-that-works-the-way-you-already-.md) | product | together (product owner) | product, docs |  |
+| 2026-11-30 | [The owner confirms the recommendations of 2026-11-30: step 6's assumptions, Agenten in German, the read log on by default](decisions/2026-11-30-the-owner-confirms-the-recommendations-of-2026-11-30-step-6-.md) | product | people (product owner) | agents, ux |  |
 | 2026-11-30 | [The first release presents the local app; the sync server is listed as in the repository, not in the release](decisions/2026-11-30-the-first-release-presents-the-local-app-the-sync-server-is-.md) | product | people (product owner) | docs, release |  |
 | 2026-11-30 | [The app also checks for changes on a timer](decisions/2026-11-30-the-app-also-checks-for-changes-on-a-timer.md) | technical | together (product owner) | sync, ux |  |
 | 2026-11-30 | [Rust 1.100.1 everywhere; the server image installs it until an official image exists](decisions/2026-11-30-rust-1-100-1-everywhere-the-server-image-installs-it-until-a.md) | technical | people (product owner) | tooling |  |

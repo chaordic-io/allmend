@@ -58,6 +58,24 @@ describe("R-3.6.6: message catalogues", () => {
     for (const [key, message] of Object.entries(read("de-CH"))) expect(message, key).not.toContain("ß");
   });
 
+  it("French puts a no-break space before a colon and a narrow one before ? ! ;", () => {
+    // An ordinary space there lets the line break before the sign, which French typography never does.
+    for (const [key, message] of Object.entries(read("fr-FR"))) {
+      expect(message, key).not.toMatch(/[ \u202f]:/);
+      expect(message, key).not.toMatch(/[ \u00a0][?!;]/);
+    }
+  });
+
+  it("German declines Agent as a German noun, never the English plural (product owner, 2026-11-30)", () => {
+    // der Agent, des/dem/den Agenten, die Agenten: "Agents", "des Agents" or "den Agent" read as English.
+    for (const locale of ["de-DE", "de-CH"]) {
+      for (const [key, message] of Object.entries(read(locale))) {
+        expect(message, `${locale} ${key}`).not.toMatch(/\bAgents\b/);
+        expect(message, `${locale} ${key}`).not.toMatch(/\b(des|eines|den|dem|einen|einem|jeden|keinen|beim|vom|zum) Agent\b/);
+      }
+    }
+  });
+
   it("every translation is written for its market, not left in English", () => {
     for (const locale of LOCALES.filter((l) => !l.startsWith("en-"))) {
       const catalogue = read(locale);

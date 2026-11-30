@@ -48,6 +48,9 @@ describe("the Tauri core adapter", () => {
     await core.listAssignees(all);
     await core.listAgents(all);
     await core.setAgent(vault, "claude", { label: "Claude", color: null });
+    await core.readsEnabled(all);
+    await core.setReadsEnabled(all, false);
+    await core.forgetReads(all);
     await core.readNote(vault, "Inbox.md" as NotePath);
     await core.parseNote("Inbox.md" as NotePath, "# Inbox\n");
     await core.backlinks(vault, "Inbox.md" as NotePath);
@@ -103,6 +106,10 @@ describe("the Tauri core adapter", () => {
     // R-3.10.33: an agent's change goes as given; `null` removes a key, a missing one leaves it.
     expect(args["core_list_agents"]).toEqual({ scope: all });
     expect(args["core_set_agent"]).toEqual({ vault, name: "claude", change: { label: "Claude", color: null } });
+    // R-3.10.36: the read log's switch and Forget go to every vault in scope.
+    expect(args["core_reads_enabled"]).toEqual({ scope: all });
+    expect(args["core_set_reads_enabled"]).toEqual({ scope: all, on: false });
+    expect(args["core_forget_reads"]).toEqual({ scope: all });
     // R-3.10.34: the pack's options go as the dialog sends them (snake_case, as the core reads them).
     expect(args["core_get_task_context"]).toEqual({ task: ref, options: { exclude: ["Venue.md"], include: ["attached"] } });
   });

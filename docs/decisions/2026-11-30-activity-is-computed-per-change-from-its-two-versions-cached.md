@@ -35,7 +35,8 @@ timeline and bars (step 8) and the Changes feed's task-aware wording (06 "Change
   (`merge::NoteVersion`, `match_versions`); a task whose line and description are unchanged is
   skipped before any field is read. Measured on 2026-11-30 (release, 5,000 changes of 40-task
   notes): 580 ms cold before, 307 ms after; warm 1 ms.
-- **The cold budget is 400 ms, not the proposal's 200 ms** (assumed, for the owner to confirm):
+- **The cold budget is 400 ms, not the proposal's 200 ms** (confirmed by the product owner, 2026-11-30, decision
+  2026-11-30-the-owner-confirms-the-recommendations-…):
   parsing the 5,000 versions once costs about 210 ms alone. Cold happens once per change (then
   cached for good); the Changes feed computes at most 200 at a time (about 12 ms).
 

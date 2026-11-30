@@ -104,6 +104,8 @@ export interface FakeData {
   assignees: string[];
   /** What `listAgents` answers (R-3.10.33), the core's cards given; `setAgent` changes them. */
   agents: AgentSummary[];
+  /** The read log on this device (R-3.3.97): on, and how many reads it holds; `forgetReads` empties it. */
+  readLog: { on: boolean; reads: number };
   backlinks: Record<string, Backlink[]>;
   /** What `resolveLink` answers, by `<vault>|<from>|<target>`: the core's resolution, given. */
   links: Record<string, LinkTarget>;
@@ -339,6 +341,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     views: [],
     assignees: [],
     agents: [],
+    readLog: { on: true, reads: 0 },
     backlinks: {},
     links: {},
     search: [],
@@ -529,6 +532,17 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     listFolders: (vault, root) => answer("listFolders", () => listFolders(data, vault, root)),
     listAssignees: () => answer("listAssignees", () => data.assignees),
     listAgents: (scope) => answer("listAgents", () => data.agents.filter((a) => scope.kind === "all" || a.vault === scope.vault)),
+    readsEnabled: () => answer("readsEnabled", () => data.readLog.on),
+    setReadsEnabled: (_scope, on) =>
+      answer("setReadsEnabled", () => {
+        data.readLog = { ...data.readLog, on };
+      }),
+    forgetReads: () =>
+      answer("forgetReads", () => {
+        const forgotten = data.readLog.reads;
+        data.readLog = { ...data.readLog, reads: 0 };
+        return forgotten;
+      }),
     setAgent: (vault, name, change) =>
       answer("setAgent", () => {
         core.agentChanges.push({ vault, name, change });

@@ -547,6 +547,8 @@ export type ContextReason =
   | { readonly kind: "parent" }
   | { readonly kind: "sibling" }
   | { readonly kind: "waiting" }
+  /** `tasks`: how many similar tasks, since completed, agents read it while working on (R-3.10.34). */
+  | { readonly kind: "readBySimilar"; readonly tasks: number }
   | { readonly kind: "matches"; readonly words: readonly string[] }
   | { readonly kind: "changed" }
   | { readonly kind: "rules" };
@@ -1063,6 +1065,7 @@ export type EventKind =
   | "blocker_removed"
   | "due"
   | "outcome"
+  | "context"
   | "edited"
   | "claimed"
   | "released";
@@ -1082,6 +1085,8 @@ export interface ActivityEvent {
   readonly blocker_title: string | null;
   /** For `blocker_added`: the blocker is a decision a person is to answer now (R-3.6.71). */
   readonly asks: boolean;
+  /** For `context`: the bullets added to the task's `Context:` list, in written order. */
+  readonly context: readonly string[];
 }
 
 /** session::api `Overwrite`: what an outside write replaced (R-3.10.32). */

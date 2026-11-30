@@ -737,7 +737,7 @@ fn r_3_10_34_a_pack_stays_within_its_time_on_a_large_vault() {
         for k in 1..10 {
             let _ = writeln!(
                 t,
-                "- [x] Decide part {k} @done(2026-11-{k:02})\n  Outcome: chose [[Note {}]]",
+                "- [x] Decide part {k} @done(2026-11-{k:02}) @id(t-dp{k:02})\n  Outcome: chose [[Note {}]]",
                 100 + k
             );
         }
@@ -749,6 +749,29 @@ fn r_3_10_34_a_pack_stays_within_its_time_on_a_large_vault() {
         write(&mut s, text(k, ""), &APP);
     }
     write(&mut s, text(40, "    - [[Note 17]]\n"), &claude);
+    // A month of heavy agent use in the read log, which the related tier reads on every pack
+    // (R-3.3.97): 300 note reads a day over many tasks, the project's done tasks among them.
+    for day in 0..30 {
+        for n in 0..300_i64 {
+            let task = if n % 10 == 0 {
+                format!("t-dp{:02}", 1 + n % 9)
+            } else {
+                format!("t-x{:03}", n % 997)
+            };
+            let read = crate::vault::reads::Read {
+                time: NOW
+                    - jiff::SignedDuration::from_hours(24 * day)
+                    - jiff::SignedDuration::from_secs(n),
+                actor: "agent:claude".into(),
+                instance: Some("one".into()),
+                kind: crate::vault::reads::ReadKind::Note,
+                path: Some(format!("area{}/note{}.md", n * 31 % 20, n * 31)),
+                id: None,
+                task: Some(task),
+            };
+            crate::vault::reads::record(s.vault.fs().as_ref(), &read).unwrap();
+        }
+    }
     let address = at("Launch/index.md", 9);
     // Warm: the search index built, as after the app's first search.
     s.get_task_context(&address, &ContextOptions::default())
@@ -759,6 +782,12 @@ fn r_3_10_34_a_pack_stays_within_its_time_on_a_large_vault() {
         .unwrap();
     let took = start.elapsed();
     assert!(p.items.iter().any(|i| i.tier == ContextTier::Related));
+    assert!(
+        p.items
+            .iter()
+            .any(|i| matches!(i.reason, ContextReason::ReadBySimilar { .. })),
+        "the read log's suggestions are in the timed pack"
+    );
     assert!(p.items.iter().any(|i| i.tier == ContextTier::Project));
     let attached: Vec<_> = p
         .items
@@ -1353,4 +1382,66 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn r_3_10_34_context_reasons_are_the_app_s() {
+    // Every `ContextReason` as it crosses to the app is in types.ts's `ContextReason`, and no
+    // more (review finding vault-core-session#1). The match makes a new variant fail to compile
+    // until it is listed here.
+    let project = || "Website".to_owned();
+    let all = [
+        ContextReason::Task,
+        ContextReason::Attached { by: None },
+        ContextReason::Blocker,
+        ContextReason::BlockerNote,
+        ContextReason::Linked,
+        ContextReason::LinksHere,
+        ContextReason::ProjectOverview { project: project() },
+        ContextReason::ProjectDecision { project: project() },
+        ContextReason::ProjectOutcome { project: project() },
+        ContextReason::Parent,
+        ContextReason::Sibling,
+        ContextReason::Waiting,
+        ContextReason::ReadBySimilar { tasks: 2 },
+        ContextReason::Matches { words: Vec::new() },
+        ContextReason::Changed,
+        ContextReason::Rules,
+    ];
+    for r in &all {
+        match r {
+            ContextReason::Task
+            | ContextReason::Attached { .. }
+            | ContextReason::Blocker
+            | ContextReason::BlockerNote
+            | ContextReason::Linked
+            | ContextReason::LinksHere
+            | ContextReason::ProjectOverview { .. }
+            | ContextReason::ProjectDecision { .. }
+            | ContextReason::ProjectOutcome { .. }
+            | ContextReason::Parent
+            | ContextReason::Sibling
+            | ContextReason::Waiting
+            | ContextReason::ReadBySimilar { .. }
+            | ContextReason::Matches { .. }
+            | ContextReason::Changed
+            | ContextReason::Rules => {}
+        }
+    }
+    let mut kinds: Vec<String> = all
+        .iter()
+        .map(|r| {
+            serde_json::to_value(r).unwrap()["kind"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, app_union_kinds("ContextReason"));
+    // The count crosses as a number, under the name the app reads.
+    assert_eq!(
+        serde_json::to_value(ContextReason::ReadBySimilar { tasks: 2 }).unwrap(),
+        serde_json::json!({ "kind": "readBySimilar", "tasks": 2 })
+    );
 }

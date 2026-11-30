@@ -15,6 +15,7 @@ mod hash;
 pub mod presence;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod probe;
+pub mod reads;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scan;
 mod templates;
@@ -466,6 +467,9 @@ impl Vault {
     /// Storage errors.
     pub fn compact_history_if_due(&self) -> Result<Option<CompactReport>, VaultError> {
         let now = self.inner.clock.now();
+        // The read log keeps the same 30 days (R-3.3.97). Device state: a day file that can't be
+        // removed now is removed at the next open, and never stops this one.
+        let _ = reads::prune(self.inner.fs.as_ref(), now);
         Ok(self
             .inner
             .history

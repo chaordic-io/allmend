@@ -222,6 +222,8 @@ describe("R-3.6.85: each reason in the UI's words, with its arguments", () => {
     [{ kind: "parent" }, "The task’s parent"],
     [{ kind: "sibling" }, "In the same parent task"],
     [{ kind: "waiting" }, "Waits on this task"],
+    [{ kind: "readBySimilar", tasks: 1 }, "Read by agents on 1 similar task"],
+    [{ kind: "readBySimilar", tasks: 3 }, "Read by agents on 3 similar tasks"],
     [{ kind: "matches", words: ["budget", "venue", "date"] }, "Mentions “budget”, “venue”, and “date”"],
     [{ kind: "changed" }, "Changed recently"],
     [{ kind: "rules" }, "Your rules for agents"],

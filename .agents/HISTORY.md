@@ -152,3 +152,12 @@ end-to-end and smoke numbers). Example:
   "no events" for good), 2 rejected. Assumed: cold budget 400 ms (parsing alone ~210 ms), "asks" from
   the vault now, 5 lines per change. The disk filled twice (98 GB); the owner extended it to 914 GB.
   Gate green (Rust 1894, app 1373); e2e web 141 + desktop 72; smoke; bundles; AppImage.
+
+- 2026-11-30 15:00: the owner confirmed the open recommendations ("Otherwise, take your
+  recommendations": step 6's three assumptions, German "Agenten", the read log on by default;
+  decision 2026-11-30-the-owner-confirms-…). Context packs L1 + L2 (R-3.3.97, R-3.6.90, R-3.10.36,
+  the `context` activity event; decision 2026-11-30-the-read-log-is-written-by-the-stdio-mcp-…).
+  German declines "Agent" (about 30 strings); fr-FR's spaces before : ? ! ; fixed (75 strings); both
+  pinned by catalogue tests. Review: 15 found, 13 fixed (the Give dialog lacked the new reason's
+  wording; held_task ignored the identity), 1 rejected, 1 question taken as recommended (assumed).
+  Gate green (Rust 1918, app 1387); e2e web 141 + desktop 72; smoke; bundles; AppImage.

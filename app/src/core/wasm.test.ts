@@ -195,6 +195,12 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     // An agent's settings (R-3.3.88) are a write through the client too.
     await core.setAgent(v, "claude", { claim: "unassigned" });
     expect(fake.vaults[0]?.calls).toContain("setAgent claude");
+    // The web keeps no read log (R-3.3.97): off, the switch and Forget touch no vault.
+    const calls = fake.vaults[0]?.calls.length;
+    expect(await core.readsEnabled({ kind: "all" })).toBe(false);
+    await core.setReadsEnabled({ kind: "all" }, true);
+    expect(await core.forgetReads({ kind: "all" })).toBe(0);
+    expect(fake.vaults[0]?.calls.length).toBe(calls);
     // Adding an attachment is a write: it goes through the client, with the file's bytes as given.
     expect(await core.addAttachment(v, "a.md" as NotePath, "x.png", new Uint8Array([1, 2]))).toEqual({ path: "attachments/x.png", link: "![[attachments/x.png]]", note: "a.md", size: 2 });
     expect(events.at(-1)).toEqual({ kind: "vaultChanged", vault: v, paths: ["a.md"] });

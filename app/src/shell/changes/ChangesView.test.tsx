@@ -279,7 +279,7 @@ describe("R-3.6.89: each change lists what it did to tasks", () => {
       {
         ...first,
         id: "c-assign",
-        events: [{ kind: "assigned", task: null, title: "Draft copy", value: "agent:CLAUDE", blocker: null, blocker_title: null, asks: false }],
+        events: [{ kind: "assigned", task: null, title: "Draft copy", value: "agent:CLAUDE", blocker: null, blocker_title: null, asks: false, context: [] }],
       },
       ...core.data.history,
     ];

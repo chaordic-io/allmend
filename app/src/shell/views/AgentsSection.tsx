@@ -1,8 +1,9 @@
-// Settings → Agents (SPEC R-3.6.78, R-3.6.81, R-3.6.87): the agents connected from this device,
-// "Connect an agent", "Use `allmend` in my terminal" and "Check for changes by other programs". The web build has no connect engine and says to
-// connect from the desktop app.
+// Settings → Agents (SPEC R-3.6.78, R-3.6.81, R-3.6.87, R-3.6.90): the agents connected from this device,
+// "Connect an agent", "Use `allmend` in my terminal", "Check for changes by other programs" and what agents read.
+// The web build has no connect engine and says to connect from the desktop app.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { useT } from "../../i18n/useT";
@@ -10,9 +11,11 @@ import { CHANGE_CHECK_CHOICES, type AgentConnection, type AgentsApi, type Change
 import { applyChangeCheck, parseChangeCheck, readChangeCheck } from "../../platform/changeCheck";
 import { usePlatform } from "../../platform/PlatformProvider";
 import { CLI_NAME, PRODUCT_NAME } from "../../product";
+import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { lockedReason } from "../errors";
 import { formatInstant, GLYPHS } from "../format";
+import { ChoiceDialog } from "../notes/NotesDialogs";
 import { AGENT_PREFIX, ConnectDialog } from "./ConnectDialog";
 
 type RowAction = "disconnect" | "undo" | "forget";
@@ -216,6 +219,116 @@ function ChangeCheckSetting({ agents }: { readonly agents: AgentsApi }) {
   );
 }
 
+/** Every open vault: the read log is device state, kept in each vault this device has open. */
+const ALL_VAULTS = { kind: "all" } as const;
+
+/**
+ * "What agents read" (R-3.6.90, R-3.3.97): the switch for this device's read log in every open
+ * vault, on by default, and "Forget what agents read", asked once, then saying how many it forgot.
+ */
+function ReadLogSetting() {
+  const t = useT();
+  const core = useCore();
+  const id = useId();
+  const helpId = useId();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [forgotten, setForgotten] = useState<number | null>(null);
+  const [error, setError] = useState<CoreError | null>(null);
+  // Read again whenever the open vaults change (opened, closed, tried again on this same page)
+  // and after a change that failed, which may have changed some vaults and not others: the
+  // switch is on only while every open vault has it on (R-3.6.90).
+  const { vaults } = useAppState();
+  const [failures, setFailures] = useState(0);
+  useEffect(() => {
+    let current = true;
+    core.readsEnabled(ALL_VAULTS).then(
+      (value) => {
+        if (current) setOn(value);
+      },
+      (raw: unknown) => {
+        if (current) setError(toCoreError(raw));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [core, vaults, failures]);
+  return (
+    <div className="agents__terminal">
+      <h3 id={id} className="agents__subtitle">
+        {t("agents.readLog.title")}
+      </h3>
+      <label className="field-check">
+        <input
+          type="checkbox"
+          aria-describedby={helpId}
+          checked={on === true}
+          disabled={on === null}
+          onChange={(event) => {
+            const next = event.target.checked;
+            setError(null);
+            setForgotten(null);
+            core.setReadsEnabled(ALL_VAULTS, next).then(
+              () => {
+                setOn(next);
+              },
+              (raw: unknown) => {
+                setError(toCoreError(raw));
+                setFailures((n) => n + 1);
+              },
+            );
+          }}
+        />
+        <span>{t("agents.readLog.label", { product: PRODUCT_NAME })}</span>
+      </label>
+      <p id={helpId} className="list__detail">
+        {t("agents.readLog.help")}
+      </p>
+      <button
+        type="button"
+        className="button"
+        onClick={() => {
+          setError(null);
+          setForgotten(null);
+          setAsking(true);
+        }}
+      >
+        {t("agents.readLog.forget")}
+      </button>
+      {forgotten !== null && (
+        <p className="detail__empty" role="status">
+          {t("agents.readLog.forgotten", { count: forgotten })}
+        </p>
+      )}
+      {error !== null && <CoreErrorMessage error={error} />}
+      {asking && (
+        <ChoiceDialog
+          title={t("agents.readLog.forgetTitle")}
+          body={() => <p>{t("agents.readLog.forgetBody")}</p>}
+          onClose={() => {
+            setAsking(false);
+          }}
+          action={
+            <button
+              type="button"
+              className="button button--primary"
+              onClick={() => {
+                setAsking(false);
+                core.forgetReads(ALL_VAULTS).then(setForgotten, (raw: unknown) => {
+                  setError(toCoreError(raw));
+                });
+              }}
+            >
+              {t("agents.readLog.forgetConfirm")}
+            </button>
+          }
+        />
+      )}
+    </div>
+  );
+}
+
 function DesktopAgents({ agents }: { readonly agents: AgentsApi }) {
   const t = useT();
   const [connections, setConnections] = useState<readonly AgentConnection[] | null>(null);
@@ -323,6 +436,7 @@ function DesktopAgents({ agents }: { readonly agents: AgentsApi }) {
       </button>
       <Terminal agents={agents} onError={setError} />
       <ChangeCheckSetting agents={agents} />
+      <ReadLogSetting />
       {connecting && (
         <ConnectDialog
           agents={agents}

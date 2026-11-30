@@ -294,6 +294,10 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
       call(async () => {
         await write(get(vault), (v) => v.setAgent(name, change));
       }),
+    // The web runs no `allmend mcp`, so it keeps no read log (R-3.3.97): always off, nothing to forget.
+    readsEnabled: () => Promise.resolve(false),
+    setReadsEnabled: () => Promise.resolve(),
+    forgetReads: () => Promise.resolve(0),
     readNote: (vault, path) => call(() => read(get(vault), (v) => v.readNote(path))),
     parseNote: (path, text) => call(async () => (await wasm()).parseNote(path, text) as never),
     backlinks: (vault, path) => call(() => read(get(vault), (v) => v.backlinks(path))),

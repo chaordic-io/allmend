@@ -1126,6 +1126,52 @@ pub fn core_set_agent(
         .set_agent(&name, &change, &ACTOR)
 }
 
+/// Whether the read log is on for every vault in scope on this device (R-3.3.97, R-3.6.90):
+/// off when any of them has it off, so turning it on is always offered where one is off.
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_reads_enabled(vaults: State<'_, Vaults>, scope: Scope) -> Result<bool, ApiError> {
+    Ok(vaults
+        .scoped(&scope)?
+        .iter()
+        .all(|open| open.session().reads_enabled()))
+}
+
+/// Turns the read log on or off in every vault in scope on this device (R-3.6.90).
+///
+/// # Errors
+/// An unknown vault; storage errors (the vaults before it keep the change).
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_set_reads_enabled(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+    on: bool,
+) -> Result<(), ApiError> {
+    for open in vaults.scoped(&scope)? {
+        open.session().set_reads_enabled(on)?;
+    }
+    Ok(())
+}
+
+/// "Forget what agents read" in every vault in scope on this device (R-3.6.90): how many reads
+/// were forgotten.
+///
+/// # Errors
+/// An unknown vault; storage errors.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_forget_reads(vaults: State<'_, Vaults>, scope: Scope) -> Result<usize, ApiError> {
+    let mut forgotten = 0;
+    for open in vaults.scoped(&scope)? {
+        forgotten += open.session().forget_reads()?;
+    }
+    Ok(forgotten)
+}
+
 /// A note with the core's parse.
 ///
 /// # Errors

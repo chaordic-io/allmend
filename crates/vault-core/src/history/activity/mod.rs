@@ -25,7 +25,7 @@ pub const ACTIVITY_DIR: &str = concat!(vault_dir!(), "/local/activity");
 
 /// The version of R-3.3.95's rules. Raised whenever they change, so every cached line is
 /// computed again.
-pub const RULES_VERSION: u32 = 1;
+pub const RULES_VERSION: u32 = 2;
 
 /// What a change did to one task (R-3.3.95).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -55,6 +55,8 @@ pub enum EventKind {
     Due,
     /// Its Outcome appeared or changed.
     Outcome,
+    /// Bullets were added to its `Context:` list (R-3.1.72); they are in [`TaskEvent::context`].
+    Context,
     /// Its lines changed in a way no other event names.
     Edited,
     /// The record claimed it (R-3.3.79).
@@ -79,6 +81,9 @@ pub struct TaskEvent {
     /// For a blocker event, the `@blocked-by` value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocker: Option<String>,
+    /// For a `context` event, the added bullets' texts, in written order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context: Vec<String>,
 }
 
 impl TaskEvent {
@@ -89,6 +94,7 @@ impl TaskEvent {
             title: title.to_owned(),
             value: None,
             blocker: None,
+            context: Vec::new(),
         }
     }
 
@@ -99,6 +105,11 @@ impl TaskEvent {
 
     fn with_blocker(mut self, blocker: &str) -> Self {
         self.blocker = Some(blocker.to_owned());
+        self
+    }
+
+    fn with_context(mut self, context: Vec<String>) -> Self {
+        self.context = context;
         self
     }
 }
@@ -163,6 +174,7 @@ fn events_between(
             title,
             value: None,
             blocker: None,
+            context: Vec::new(),
         });
     }
     let Some((b, a)) = pair else {
@@ -229,6 +241,13 @@ impl<'a> Side<'a> {
     fn outcome(self) -> Option<String> {
         self.note.outcome(self.index).map(|o| o.text)
     }
+
+    /// The task's `Context:` entries (R-3.1.72), none without a list.
+    fn context(self) -> Vec<String> {
+        self.note
+            .context(self.index)
+            .map_or_else(Vec::new, |c| c.entries())
+    }
 }
 
 /// The task's `@due` as written, trimmed: the first one with a value.
@@ -274,6 +293,10 @@ fn created(note: &ParsedNote, index: usize, task: &Task, out: &mut Vec<TaskEvent
     }
     if note.outcome(index).is_some() {
         out.push(TaskEvent::new(EventKind::Outcome, task, title));
+    }
+    let context = note.context(index).map_or_else(Vec::new, |c| c.entries());
+    if !context.is_empty() {
+        out.push(TaskEvent::new(EventKind::Context, task, title).with_context(context));
     }
 }
 
@@ -324,6 +347,15 @@ fn changed(before: Side<'_>, after: Side<'_>, out: &mut Vec<TaskEvent>) {
     let outcome = after.outcome();
     if outcome.is_some() && outcome != before.outcome() {
         out.push(TaskEvent::new(EventKind::Outcome, a, title));
+    }
+    let had = before.context();
+    let added: Vec<String> = after
+        .context()
+        .into_iter()
+        .filter(|e| !had.contains(e))
+        .collect();
+    if !added.is_empty() {
+        out.push(TaskEvent::new(EventKind::Context, a, title).with_context(added));
     }
     if out.len() == start {
         out.push(TaskEvent::new(EventKind::Edited, a, title));

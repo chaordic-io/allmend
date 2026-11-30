@@ -887,9 +887,8 @@ follow in the first update. The recommendation is to keep all of it: the visuals
   budget (a test); `ChangeEntry.events` with the blocker's title and `asks` looked up when listed
   (R-3.10.35; "Waiting on you"'s rule, one helper); the Changes feed's task-aware lines in 12
   locales, at most 5 per change (R-3.6.89). Beyond §3.5's list: `removed`, `edited`, `due` (06's
-  example) and `released`, so no task change is silent. Assumed: "asks" from the vault now rather
-  than "in the same group"; the 5-line limit; the cold budget 400 ms instead of 200 ms (parsing
-  alone takes about 210 ms; measured 307 ms).
+  example) and `released`, so no task change is silent. Confirmed by the owner (2026-11-30): "asks"
+  from the vault now, 5 lines per change, the cold budget 400 ms (parsing alone takes about 210 ms).
 
 ## Q-a. Answers
 

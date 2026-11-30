@@ -31,6 +31,7 @@ use vault_core::session::{
     Session, SessionError, WriteMode,
 };
 use vault_core::sync::{ConfirmError, SyncClient};
+use vault_core::vault::reads::ReadKind;
 use vault_core::vault::{ContentHash, UndoOutcome, Vault, VaultConfig, VaultError};
 
 use crate::ToolError;
@@ -1346,14 +1347,51 @@ fn list_attachments(s: &Session, a: &args::ListAttachments) -> Result<Value, Too
     Ok(json!({ "attachments": attachments }))
 }
 
-fn get_backlinks(s: &Session, a: &args::NoteRef) -> Result<Value, ToolError> {
-    let target = match (&a.path, &a.id) {
+/// What `get_backlinks` is asked about: a task by id, or a note by path or note id.
+fn backlink_target(s: &Session, a: &args::NoteRef) -> Result<BacklinkTarget, ToolError> {
+    Ok(match (&a.path, &a.id) {
         (None, Some(id)) if id.trim_start_matches('@').starts_with("t-") => {
             BacklinkTarget::Task(task_id(id)?)
         }
         _ => BacklinkTarget::Note(note_path(s, a)?),
-    };
+    })
+}
+
+fn get_backlinks(s: &Session, a: &args::NoteRef) -> Result<Value, ToolError> {
+    let target = backlink_target(s, a)?;
     Ok(json!({ "backlinks": s.index().backlinks(&target) }))
+}
+
+/// What a read tool that answered `args` read, for the read log (R-3.3.97): its kind, and the
+/// note's path or the task's `@id` as the tool resolved them (a task id without its `@` or
+/// spaces, a note asked by note id as its path, a path in its normal form); `None` for any
+/// other tool, or a target that no longer resolves.
+pub(crate) fn read_target(
+    s: &Session,
+    tool: &str,
+    args: &Value,
+    result: &Value,
+) -> Option<(ReadKind, Option<String>, Option<String>)> {
+    let task = || {
+        let id = args.get("id").and_then(Value::as_str)?;
+        task_id(id).ok().map(|id| id.to_string())
+    };
+    match tool {
+        "get_task" => Some((ReadKind::Task, None, Some(task()?))),
+        "get_task_context" => Some((ReadKind::Context, None, Some(task()?))),
+        "read_note" => {
+            let path = result.get("path").and_then(Value::as_str)?;
+            Some((ReadKind::Note, Some(path.to_owned()), None))
+        }
+        "get_backlinks" => {
+            let a: args::NoteRef = serde_json::from_value(args.clone()).ok()?;
+            Some(match backlink_target(s, &a).ok()? {
+                BacklinkTarget::Task(id) => (ReadKind::Backlinks, None, Some(id.to_string())),
+                BacklinkTarget::Note(path) => (ReadKind::Backlinks, Some(path.to_string()), None),
+            })
+        }
+        _ => None,
+    }
 }
 
 fn agenda(s: &Session, a: &args::Agenda, actor: &Actor) -> Result<Value, ToolError> {

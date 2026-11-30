@@ -56,8 +56,8 @@ export function NameDialog({
   );
 }
 
-/** A titled dialog with its body and Cancel, then `action` (Move and Delete share it). */
-function ChoiceDialog({
+/** A titled dialog with its body and Cancel, then `action` (Move and Delete share it, as does "Forget what agents read"). */
+export function ChoiceDialog({
   title,
   body,
   action,

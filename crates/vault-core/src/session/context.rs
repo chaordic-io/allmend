@@ -20,9 +20,12 @@ use crate::format::{ContextItem, ParsedNote};
 use crate::history::ChangeFilter;
 use crate::ids::TaskId;
 use crate::index::{BacklinkTarget, LinkTarget};
+use crate::model::fold::fold;
 use crate::model::{LinkKind, TaskStatus};
 use crate::ops::TaskRef;
 use crate::paths::VaultPath;
+use crate::query::TaskView as _;
+use crate::vault::reads::{self, ReadKind};
 use crate::vault::{GUIDE_END as GUIDE_END_MARKER, GUIDE_START as GUIDE_START_MARKER};
 
 /// How far back "changed recently" looks, in days.
@@ -167,6 +170,12 @@ pub enum ContextReason {
     Sibling,
     /// A task that waits on this one.
     Waiting,
+    /// Agents read it through Allmend while working on `tasks` similar tasks that were then
+    /// completed (R-3.3.97).
+    ReadBySimilar {
+        /// How many such tasks.
+        tasks: usize,
+    },
     /// Ranked search found the task's words in it.
     Matches {
         /// The words, in the order searched.
@@ -196,6 +205,8 @@ impl ContextReason {
             Self::Parent => "the task's parent".to_owned(),
             Self::Sibling => "in the same parent task".to_owned(),
             Self::Waiting => "waits on this task".to_owned(),
+            Self::ReadBySimilar { tasks: 1 } => "read by agents on 1 similar task".to_owned(),
+            Self::ReadBySimilar { tasks } => format!("read by agents on {tasks} similar tasks"),
             Self::Matches { words } => format!(
                 "matches {}",
                 words
@@ -501,6 +512,7 @@ impl Session {
             self.neighbours(&mut c, note, at);
         }
         if wanted(ContextTier::Related) {
+            self.read_by_similar(&mut c, at);
             self.related(&mut c, note, at, &task.title);
         }
         if wanted(ContextTier::Recent) {
@@ -1004,6 +1016,69 @@ impl Session {
                     ContextTier::Neighbours,
                     ContextReason::Waiting,
                 ));
+            }
+        }
+    }
+
+    /// The notes agents read through Allmend while working on tasks similar to `at` that were
+    /// then completed (R-3.10.34's related tier, R-3.3.97): a similar task shares the task's
+    /// project, a link or a tag. Ranked by how many such tasks read the note, then by path; the
+    /// task's own note left out. The last 30 days of this device's read log.
+    fn read_by_similar(&self, c: &mut Candidates, at: &TaskRef) {
+        let Some(me) = self.index.task(&at.path, at.index) else {
+            return;
+        };
+        let own = me.id().map(TaskId::as_str);
+        let project = me.project();
+        // Tags match in any letter case, as they do everywhere (R-3.2.8).
+        let tags: HashSet<String> = me.tags().map(fold).collect();
+        let links: HashSet<&str> = me.links().collect();
+        let similar_to_me = |id: &str| -> bool {
+            let Some(t) = TaskId::parse(id)
+                .ok()
+                .and_then(|id| self.index.task_by_id(&id))
+            else {
+                return false;
+            };
+            t.status() == TaskStatus::Done
+                && (project.is_some() && t.project() == project
+                    || t.tags().any(|x| tags.contains(&fold(x)))
+                    || t.links().any(|x| links.contains(x)))
+        };
+        let now = self.vault.clock().now();
+        let mut similar: BTreeMap<String, bool> = BTreeMap::new();
+        let mut by_note: BTreeMap<VaultPath, HashSet<String>> = BTreeMap::new();
+        for r in reads::recent(self.vault.fs().as_ref(), now) {
+            let (ReadKind::Note, Some(task), Some(path)) = (r.kind, r.task, r.path) else {
+                continue;
+            };
+            if Some(task.as_str()) == own {
+                continue;
+            }
+            let Ok(path) = VaultPath::new(&path) else {
+                continue;
+            };
+            if path == at.path {
+                continue;
+            }
+            let yes = *similar
+                .entry(task.clone())
+                .or_insert_with(|| similar_to_me(&task));
+            if yes {
+                by_note.entry(path).or_default().insert(task);
+            }
+        }
+        let mut ranked: Vec<(usize, VaultPath)> =
+            by_note.into_iter().map(|(p, t)| (t.len(), p)).collect();
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (tasks, path) in ranked {
+            if let Some(e) = self.note_entry(
+                &path,
+                None,
+                ContextTier::Related,
+                ContextReason::ReadBySimilar { tasks },
+            ) {
+                c.push(e);
             }
         }
     }

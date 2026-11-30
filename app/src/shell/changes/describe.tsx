@@ -94,6 +94,8 @@ export function eventText(t: ReturnType<typeof useT>, words: EventWords, event: 
       return value === null ? t("change.event.dueRemoved", { title }) : t("change.event.due", { title, date: words.date(value) });
     case "outcome":
       return t("change.event.outcome", { title });
+    case "context":
+      return t("change.event.context", { title, count: event.context.length });
     case "edited":
       return t("change.event.edited", { title });
     case "claimed":
@@ -103,7 +105,7 @@ export function eventText(t: ReturnType<typeof useT>, words: EventWords, event: 
   }
 }
 
-/** The most event lines a change shows; the rest are counted (R-3.6.89; assumed 2026-11-30, not confirmed). */
+/** The most event lines a change shows; the rest are counted (R-3.6.89; product owner, 2026-11-30). */
 export const EVENT_LINES = 5;
 
 /** A change's events as lines under its sentence, at most {@link EVENT_LINES}, then "and N more changes" (R-3.6.89). */
