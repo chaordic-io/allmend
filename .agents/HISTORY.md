@@ -103,3 +103,7 @@ end-to-end and smoke numbers). Example:
 - 2026-11-29 20:05: one search field (decision 2026-11-29-one-search-field-…) verified and committed:
   review 0 open; gate (1132 app); e2e web 139 + desktop 68; smoke; AppImage 20:03. Proposals written:
   friendlier-linking (accepted), context-packs, agent-scorecards, agent-task-protocol.
+
+- 2026-11-29 20:58: step 1b, CLI note and file commands with --as (R-3.3.84–86, guide v13), verified
+  (review 0 open; gate 1134 app; e2e web 139 + desktop 68; smoke; AppImage 20:57) and committed.
+  Agent-task protocol deferred until after the release; its prior art reviewed.

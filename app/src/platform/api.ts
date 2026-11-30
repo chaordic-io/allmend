@@ -3,6 +3,7 @@
 // errors are reported.
 import type { CoreError } from "../core/errors";
 import type { NotePath, VaultId } from "../core/types";
+import type { AgentsApi } from "./agents";
 
 /** The shell's answer to `app_info` (app/src-tauri/src/commands.rs). */
 export interface AppInfo {
@@ -52,6 +53,12 @@ export interface PlatformApi {
    * on the web.
    */
   openWebLink(url: string): Promise<void>;
+  /**
+   * Connect: the agent apps on this computer, the connections made from this device, and
+   * `allmend` in the terminal (R-3.6.75 to R-3.6.81). Desktop only; absent on the web, which says
+   * to connect agents from the desktop app.
+   */
+  readonly agents?: AgentsApi;
   /** Called when the global quick-capture hotkey fires. */
   onQuickCapture(listener: () => void): () => void;
   /**

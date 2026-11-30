@@ -1308,6 +1308,225 @@ svg {
   background: var(--surface);
 }
 
+/* Settings → Agents (R-3.6.78, R-3.6.81). */
+.agent-row {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.agent-row__about {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-row__name,
+.connect__path {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.agent-row__state {
+  color: var(--warn);
+}
+
+.agent-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agents__terminal {
+  margin-top: 16px;
+}
+
+.agents__subtitle {
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+
+.agents__terminal .button {
+  margin-top: 8px;
+}
+
+/* The Connect dialog (R-3.6.78 to R-3.6.80): it scrolls inside itself, and long lines wrap or
+ * scroll inside their box, so it fits a phone's width. */
+.dialog--connect {
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.connect__step {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+
+.connect__step:focus {
+  outline: none;
+}
+
+.connect__choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connect__choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.connect__choice:hover {
+  border-color: var(--accent);
+}
+
+.connect__choice-name {
+  font-weight: 600;
+}
+
+.connect__choice-detail {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.connect__badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.75rem;
+}
+
+.connect__field {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.connect__label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.connect__name {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.connect__prefix {
+  padding-left: 10px;
+  color: var(--muted);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.connect__input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px 8px 2px;
+  border: 0;
+  background: transparent;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.connect__access {
+  border: 0;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.connect__radio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.connect__notice,
+.connect__hint {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.connect__block {
+  margin: 0 0 12px;
+}
+
+.connect__block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.connect__code {
+  max-height: 16rem;
+  margin: 4px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--code-bg);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.connect__diff-line {
+  display: block;
+}
+
+.connect__diff-line--add {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+}
+
+.connect__diff-line--del {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
+.connect__steps {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.connect__substep {
+  margin: 8px 0;
+  font-size: 0.9375rem;
+}
+
+.connect__status {
+  margin: 0 0 12px;
+}
+
+.button--small {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 0.8125rem;
+}
+
 .list__row--actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

@@ -9,6 +9,8 @@ import type { NotePath } from "../../core/types";
 import { createDemoCore, withClosed, withHandoff } from "../demoData";
 import { VAULT } from "../fakeCore";
 import { createFakePlatform } from "../render";
+import { loadMessages, type MessageKey } from "../../i18n/messages";
+import { resolveLocale } from "../../i18n/locales";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("no #root");
@@ -36,8 +38,40 @@ core.data.ranked["lan"] = [
   hit("task", "projects/Website relaunch/index.md", 7, "Draft copy for Landing page"),
   hit("task", "Inbox.md", 3, "Plan the landing page launch"),
 ];
+// `?agents`: Settings → Agents with the fake engine's two connections (R-3.6.78); with a value, the
+// Connect dialog clicked through to that step for Claude Code: `review` (the command it runs),
+// `sandbox` (Use in your sandbox, R-3.6.80) or `waiting` (the live check, R-3.6.79).
+const agents = params.get("agents");
+if (agents !== null) window.location.hash = "#/settings";
 createRoot(root).render(
   <StrictMode>
     <App core={core} platform={createFakePlatform("desktop")} keyboard="other" languages={languages} />
   </StrictMode>,
 );
+if (agents !== null && agents !== "") {
+  const messages = await loadMessages(resolveLocale(languages));
+  const text = (key: MessageKey) => messages[key];
+  /** Clicks the first button (inside the dialog once it is open) whose text starts with `label`. */
+  const click = async (label: string, inDialog = true) => {
+    for (let tries = 0; tries < 200; tries += 1) {
+      const scope = inDialog ? document.querySelector("[role=dialog]") : document;
+      const button = [...(scope?.querySelectorAll("button") ?? [])].find((b) => b.textContent.startsWith(label));
+      if (button !== undefined && !button.disabled) {
+        button.click();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`demo: no button ${label}`);
+  };
+  await click(text("agents.connect"), false);
+  await click("Claude Code");
+  if (agents === "sandbox") {
+    await click(text("connect.how.sandbox"));
+    await click(text("connect.next"));
+  } else {
+    await click(text("connect.how.connect"));
+    await click(text("connect.review"));
+    if (agents === "waiting") await click(text("connect.connect"));
+  }
+}

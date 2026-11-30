@@ -1,0 +1,120 @@
+{
+  "overview": {
+    "cli": "/home/me/.local/share/allmend/bin/allmend",
+    "targets": [
+      { "id": "claude-code", "name": "Claude Code", "defaultAgent": "claude", "detected": true, "connect": "command", "configPath": null, "sandbox": true, "hint": "newSession" },
+      { "id": "cursor", "name": "Cursor", "defaultAgent": "cursor", "detected": true, "connect": "file", "configPath": "/home/me/.cursor/mcp.json", "sandbox": false, "hint": "restart" },
+      { "id": "copilot", "name": "GitHub Copilot (CLI and VS Code)", "defaultAgent": "copilot", "detected": false, "connect": "file", "configPath": "/home/me/.copilot/mcp-config.json", "sandbox": true, "hint": "trust" },
+      { "id": "codex", "name": "Codex CLI", "defaultAgent": "codex", "detected": false, "connect": "file", "configPath": "/home/me/.codex/config.toml", "sandbox": true, "hint": "newSession" },
+      { "id": "gemini", "name": "Gemini CLI", "defaultAgent": "gemini", "detected": false, "connect": "command", "configPath": null, "sandbox": true, "hint": "newSession" },
+      { "id": "claude-desktop", "name": "Claude Desktop", "defaultAgent": "claude-desktop", "detected": false, "connect": "file", "configPath": "/home/me/.config/Claude/claude_desktop_config.json", "sandbox": false, "hint": "restart" },
+      { "id": "openclaw", "name": "OpenClaw", "defaultAgent": "openclaw", "detected": false, "connect": "command", "configPath": null, "sandbox": false, "hint": "newSession" },
+      { "id": "hermes", "name": "Hermes Agent", "defaultAgent": "hermes", "detected": false, "connect": "file", "configPath": "/home/me/.hermes/config.yaml", "sandbox": true, "hint": "reload" },
+      { "id": "goose", "name": "Goose", "defaultAgent": "goose", "detected": false, "connect": "file", "configPath": "/home/me/.config/goose/config.yaml", "sandbox": false, "hint": "restart" }
+    ]
+  },
+  "planFile": {
+    "target": "cursor",
+    "vault": "/home/me/Personal",
+    "agent": "cursor",
+    "readOnly": false,
+    "serverName": "allmend-personal",
+    "line": "/home/me/.local/share/allmend/bin/allmend mcp --vault /home/me/Personal --as agent:cursor",
+    "setup": "{\n  \"mcpServers\": {\n    \"allmend-personal\": {\n      \"command\": \"/home/me/.local/share/allmend/bin/allmend\",\n      \"args\": [\"mcp\", \"--vault\", \"/home/me/Personal\", \"--as\", \"agent:cursor\"]\n    }\n  }\n}",
+    "change": {
+      "kind": "file",
+      "path": "/home/me/.cursor/mcp.json",
+      "created": false,
+      "diff": "--- /home/me/.cursor/mcp.json\n+++ /home/me/.cursor/mcp.json\n {\n   \"mcpServers\": {\n-    \"other\": { \"command\": \"other\" }\n+    \"other\": { \"command\": \"other\" },\n+    \"allmend-personal\": {\n+      \"command\": \"/home/me/.local/share/allmend/bin/allmend\",\n+      \"args\": [\"mcp\", \"--vault\", \"/home/me/Personal\", \"--as\", \"agent:cursor\"]\n+    }\n   }\n }\n"
+    },
+    "copyReason": null,
+    "token": "t-file-1"
+  },
+  "planCommand": {
+    "target": "claude-code",
+    "vault": "/home/me/Personal",
+    "agent": "claude",
+    "readOnly": false,
+    "serverName": "allmend-personal",
+    "line": "/home/me/.local/share/allmend/bin/allmend mcp --vault /home/me/Personal --as agent:claude",
+    "setup": "{\n  \"mcpServers\": {\n    \"allmend-personal\": {\n      \"command\": \"/home/me/.local/share/allmend/bin/allmend\",\n      \"args\": [\"mcp\", \"--vault\", \"/home/me/Personal\", \"--as\", \"agent:claude\"]\n    }\n  }\n}",
+    "change": {
+      "kind": "command",
+      "command": "claude mcp add --scope local allmend-personal -- /home/me/.local/share/allmend/bin/allmend mcp --vault /home/me/Personal --as agent:claude",
+      "folder": "/home/me/Personal"
+    },
+    "copyReason": null,
+    "token": "t-command-1"
+  },
+  "planCopy": {
+    "target": "other",
+    "vault": "/home/me/Personal",
+    "agent": "helper",
+    "readOnly": true,
+    "serverName": "allmend-personal",
+    "line": "/home/me/.local/share/allmend/bin/allmend mcp --vault /home/me/Personal --as agent:helper --read-only",
+    "setup": "{\n  \"mcpServers\": {\n    \"allmend-personal\": {\n      \"command\": \"/home/me/.local/share/allmend/bin/allmend\",\n      \"args\": [\"mcp\", \"--vault\", \"/home/me/Personal\", \"--as\", \"agent:helper\", \"--read-only\"]\n    }\n  }\n}",
+    "change": null,
+    "copyReason": "unconfirmed",
+    "token": "t-copy-1"
+  },
+  "sandbox": {
+    "cli": "/home/me/.local/share/allmend/bin/allmend",
+    "staticBuilds": ["allmend-x86_64-unknown-linux-musl", "allmend-aarch64-unknown-linux-musl"],
+    "vaultFolder": "/home/me/Personal",
+    "mount": "/vault",
+    "line": "allmend mcp --vault /vault --as agent:claude",
+    "setup": "claude mcp add --scope user allmend-personal -- allmend mcp --vault /vault --as agent:claude",
+    "setupKind": "command"
+  },
+  "connections": [
+    {
+      "id": "c-1",
+      "target": "claude-code",
+      "targetName": "Claude Code",
+      "vault": "/home/me/Personal",
+      "vaultName": "Personal",
+      "agent": "claude",
+      "readOnly": false,
+      "serverName": "allmend-personal",
+      "how": "command",
+      "path": null,
+      "connectedAt": "2026-11-28T09:12:00Z",
+      "state": "connected",
+      "canUndo": false,
+      "lastSeen": "2026-11-29T08:30:00Z"
+    },
+    {
+      "id": "c-2",
+      "target": "cursor",
+      "targetName": "Cursor",
+      "vault": "/home/me/Personal",
+      "vaultName": "Personal",
+      "agent": "cursor",
+      "readOnly": true,
+      "serverName": "allmend-personal",
+      "how": "file",
+      "path": "/home/me/.cursor/mcp.json",
+      "connectedAt": "2026-11-29T07:45:00Z",
+      "state": "connected",
+      "canUndo": true,
+      "lastSeen": null
+    }
+  ],
+  "connected": { "kind": "connected", "connection": {
+    "id": "c-3", "target": "cursor", "targetName": "Cursor", "vault": "/home/me/Personal", "vaultName": "Personal", "agent": "cursor",
+    "readOnly": false, "serverName": "allmend-personal", "how": "file", "path": "/home/me/.cursor/mcp.json",
+    "connectedAt": "2026-11-29T10:00:00Z", "state": "connected", "canUndo": true, "lastSeen": null } },
+  "changedSincePlan": { "kind": "changedSincePlan" },
+  "failed": { "kind": "failed", "output": "error: unknown option '--scope'\n" },
+  "disconnectFailed": { "outcome": "failed", "output": "claude: command not found\n" },
+  "terminalAvailable": { "state": "available", "at": "/home/me/.zshrc", "change": "# >>> allmend >>>\nexport PATH=\"/home/me/.local/share/allmend/bin:$PATH\"\n# <<< allmend <<<\n", "kind": "profile" },
+  "terminalAdded": { "state": "added", "at": "/home/me/.zshrc", "change": "# >>> allmend >>>\nexport PATH=\"/home/me/.local/share/allmend/bin:$PATH\"\n# <<< allmend <<<\n", "kind": "profile" },
+  "terminalOnPath": { "state": "onPath", "at": "/usr/bin/allmend", "change": null, "kind": "profile" },
+  "terminalNoCli": { "state": "noCli", "at": null, "change": null, "kind": "profile" },
+  "terminalReadOnly": { "state": "readOnly", "at": "/home/me/.zshrc", "change": "# >>> allmend >>>\nexport PATH=\"/home/me/.local/share/allmend/bin:$PATH\"\n# <<< allmend <<<\n", "kind": "profile" },
+  "terminalUnreadable": { "state": "unreadable", "at": "/home/me/.zshrc", "change": "# >>> allmend >>>\nexport PATH=\"/home/me/.local/share/allmend/bin:$PATH\"\n# <<< allmend <<<\n", "kind": "profile" },
+  "recordsMovedAside": { "movedAside": { "path": "/home/me/.config/allmend/connections.json", "kept": "/home/me/.config/allmend/connections.json.damaged-20261129T172705Z" }, "lockedPath": null, "locked": null },
+  "recordsLocked": { "movedAside": null, "lockedPath": "/home/me/.config/allmend/connections.json", "locked": "newerVersion" },
+  "terminalWindows": { "state": "available", "at": "Path", "change": "C:\\Users\\me\\AppData\\Local\\Allmend\\bin", "kind": "userPath" }
+}

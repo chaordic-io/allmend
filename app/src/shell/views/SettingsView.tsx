@@ -11,6 +11,7 @@ import { THEME_PREFERENCES, type ThemePreference } from "../../theme/theme";
 import { useTheme } from "../../theme/ThemeProvider";
 import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
+import { AgentsSection } from "./AgentsSection";
 
 /** The last part of a folder's path, `\\` or `/` separated: the name an unavailable vault is shown by. */
 function folderName(folder: string): string {
@@ -28,7 +29,7 @@ const DATE_FORMAT_LABELS: Readonly<Record<DateFormat, MessageKey>> = {
 
 const THEME_LABELS = { system: "theme.system", light: "theme.light", dark: "theme.dark" } as const;
 
-/** Settings: the mounted vaults, the language, the theme, and the sync server (phase 2). */
+/** Settings: the mounted vaults, the agents (R-3.6.78), the language, the date format, the theme, and the sync server (phase 2). */
 export function SettingsView() {
   const t = useT();
   const platform = usePlatform();
@@ -83,6 +84,7 @@ export function SettingsView() {
         {/* Only where no vault can be kept at all: a browser that keeps one in its storage can. */}
         {!platform.canPickFolder && !platform.browserStorage && <p className="detail__empty">{t("vault.none.unsupported")}</p>}
       </section>
+      <AgentsSection />
       <section className="settings__section" aria-labelledby={languageId}>
         <h2 id={languageId}>{t("language.label")}</h2>
         <select

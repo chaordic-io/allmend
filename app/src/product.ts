@@ -3,3 +3,5 @@
  * A name, so it is the same in every locale.
  */
 export const PRODUCT_NAME = "Allmend";
+/** The command-line program's name, which people type; a name, never translated. */
+export const CLI_NAME = "allmend";

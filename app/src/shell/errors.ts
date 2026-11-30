@@ -1,5 +1,6 @@
-import type { ClaimRefusal, CoreError, CoreErrorCode } from "../core/errors";
+import type { ClaimRefusal, ConnectionsLock, CoreError, CoreErrorCode } from "../core/errors";
 import type { MessageKey } from "../i18n/messages";
+import { PRODUCT_NAME } from "../product";
 import { fileStem } from "./notes/tree";
 import { holderNames, type ListFormat } from "./tasks/claims";
 
@@ -37,6 +38,14 @@ function claimReason(t: Translate, list: ListFormat, refusal: ClaimRefusal): str
 }
 
 /**
+ * R-3.6.77: why the record of connections can't be changed now, naming the file. A state, as the
+ * standing notice in Settings → Agents says it; a refused action adds that nothing was changed.
+ */
+export function lockedReason(t: Translate, path: string, why: ConnectionsLock): string {
+  return t(why === "unreadable" ? "error.connectionsUnreadable" : "error.connectionsNewer", { path, product: PRODUCT_NAME });
+}
+
+/**
  * What went wrong, in the user's words: a refusal the app words itself (R-3.10.3) says what it
  * is about; any other error says what its code means. `list` joins names as the locale does.
  */
@@ -48,6 +57,8 @@ export function errorReason(t: Translate, list: ListFormat, error: CoreError): s
   if (refusal?.kind === "duplicateBlockerId") {
     return t("error.duplicateBlockerId", { id: refusal.id });
   }
+  if (refusal?.kind === "readOnly") return t("error.readOnly", { path: refusal.path });
+  if (refusal?.kind === "connectionsLocked") return `${lockedReason(t, refusal.path, refusal.why)} ${t("error.nothingChanged")}`;
   if (refusal?.kind === "claimRefused") return claimReason(t, list, refusal.reason);
   return t(ERROR_MESSAGES[error.code]);
 }

@@ -33,8 +33,9 @@ describe("R-3.6.25: Settings offers the language", () => {
     expect(options.slice(1).map((o) => o.getAttribute("lang"))).toEqual([...LOCALES]);
     expect(select).toHaveValue("system");
     const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    // Date format sits after the language (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
-    expect(headings).toEqual([en["settings.vaults"], en["language.label"], en["dateFormat.label"], en["theme.label"], en["settings.server"]]);
+    // Date format sits after the language (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md);
+    // the agents come right after the vaults (R-3.6.25, R-3.6.78), which this expected before them.
+    expect(headings).toEqual([en["settings.vaults"], en["agents.title"], en["language.label"], en["dateFormat.label"], en["theme.label"], en["settings.server"]]);
   });
 
   it("names System in the UI's current language", async () => {

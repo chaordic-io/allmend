@@ -1,0 +1,606 @@
+// The Connect dialog (SPEC R-3.6.78 to R-3.6.80; docs/proposals/agents-in-the-app.md §3.2): choose
+// the agent, how it connects, the vault, its name and access, then review the planned change and
+// connect, or follow the sandbox or Copy setup steps; then the live check. What the engine names
+// (products, commands, paths, file contents) is shown as it comes, never translated.
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { toCoreError, type CoreError } from "../../core/errors";
+import type { VaultId } from "../../core/types";
+import type { MessageKey } from "../../i18n/messages";
+import { useT } from "../../i18n/useT";
+import type { AgentPlan, AgentsApi, AgentsOverview, AgentTarget, CopyReason, Hint, PlanRequest, SandboxSetup } from "../../platform/agents";
+import { CLI_NAME, PRODUCT_NAME } from "../../product";
+import { useAppState } from "../AppState";
+import { CoreErrorMessage } from "../CoreErrorMessage";
+import { Dialog } from "../Dialog";
+
+/** Every setup names the agent `agent:<name>` (R-3.6.75); never translated. */
+export const AGENT_PREFIX = "agent:";
+/** Between a choice's parts, so its accessible name reads as words, not "Claude CodeFound…". */
+const SPACE = " ";
+
+/** How long the live check waits before it adds the row's hint (R-3.6.79). */
+export const HINT_AFTER_MS = 120_000;
+/** How often the live check asks for the agent's presence (R-3.6.79). */
+export const POLL_MS = 1_000;
+
+type How = "connect" | "sandbox" | "copy";
+/** The agent chosen: a row of the engine's table, or "Another agent". */
+type Choice = AgentTarget | "other";
+
+type Step =
+  | { readonly kind: "agent" }
+  | { readonly kind: "how" }
+  | { readonly kind: "details" }
+  | { readonly kind: "review"; readonly plan: AgentPlan; readonly changed: boolean; readonly failed: string | null }
+  | { readonly kind: "copy"; readonly plan: AgentPlan }
+  | { readonly kind: "sandbox"; readonly setup: SandboxSetup }
+  | { readonly kind: "check" };
+
+const HINTS: Readonly<Record<Hint, MessageKey>> = {
+  restart: "connect.hint.restart",
+  newSession: "connect.hint.newSession",
+  reload: "connect.hint.reload",
+  trust: "connect.hint.trust",
+};
+
+const COPY_REASONS: Readonly<Record<CopyReason, MessageKey>> = {
+  unconfirmed: "connect.copyReason.unconfirmed",
+  noCli: "connect.copyReason.noCli",
+  unreadable: "connect.copyReason.unreadable",
+  readOnly: "connect.copyReason.readOnly",
+};
+
+/** The ways a choice connects (R-3.6.78): Connect where the row connects on this OS and there is a
+ * CLI to point at, the sandbox for the rows that run in one, Copy setup always. */
+export function waysOf(choice: Choice, cli: string | null): readonly How[] {
+  if (choice === "other") return ["copy"];
+  return [...(choice.connect !== "copy" && cli !== null ? (["connect"] as const) : []), ...(choice.sandbox ? (["sandbox"] as const) : []), "copy"];
+}
+
+/** A block of text (a path, a command, a setup) with a button that copies it. */
+export function Copyable({ label, text, children }: { readonly label: string; readonly text: string; readonly children?: ReactNode }) {
+  const t = useT();
+  const labelId = useId();
+  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
+  return (
+    <div className="connect__block">
+      <div className="connect__block-head">
+        <span id={labelId} className="connect__label">
+          {label}
+        </span>
+        <button
+          type="button"
+          className="button button--small"
+          aria-describedby={labelId}
+          onClick={() => {
+            // A webview without the clipboard API (or one that refuses it) says so, and the text stays selectable.
+            // The DOM types promise a clipboard, but a page outside a secure context has none.
+            const clipboard = navigator.clipboard as Clipboard | undefined;
+            const write = clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"));
+            write.then(
+              () => {
+                setCopied("yes");
+              },
+              () => {
+                setCopied("failed");
+              },
+            );
+          }}
+        >
+          {t("connect.copy")}
+        </button>
+      </div>
+      <pre className="connect__code" aria-labelledby={labelId}>
+        {children ?? text}
+      </pre>
+      <p className="dialog__note" role="status">
+        {copied === "yes" ? t("connect.copied") : copied === "failed" ? t("connect.copyFailed") : ""}
+      </p>
+    </div>
+  );
+}
+
+/** A unified diff as text, its added and removed lines marked (the text itself keeps + and -). */
+function Diff({ diff, label }: { readonly diff: string; readonly label: string }) {
+  const lines = diff.endsWith("\n") ? diff.slice(0, -1).split("\n") : diff.split("\n");
+  return (
+    <pre className="connect__code connect__diff" aria-label={label}>
+      {lines.map((line, index) => {
+        const header = line.startsWith("+++") || line.startsWith("---");
+        const shown = line + "\n";
+        const mark = header ? "" : line.startsWith("+") ? " connect__diff-line--add" : line.startsWith("-") ? " connect__diff-line--del" : "";
+        return (
+          // A diff's lines repeat and never move: their place is their identity.
+          <span key={index} className={`connect__diff-line${mark}`}>
+            {shown}
+          </span>
+        );
+      })}
+    </pre>
+  );
+}
+
+/**
+ * The live check (R-3.6.79): waits for the agent's presence in the vault newer than the check's
+ * start, asked every second; after two minutes it adds the row's hint and keeps waiting.
+ */
+function LiveCheck({
+  agents,
+  vault,
+  agent,
+  waiting,
+  hint,
+  onDone,
+  headingRef,
+  headingId,
+}: {
+  readonly agents: AgentsApi;
+  readonly vault: VaultId;
+  readonly agent: string;
+  /** Who is waited for: the product name, or `agent:<name>` for another agent. */
+  readonly waiting: string;
+  readonly hint: string;
+  readonly onDone: () => void;
+  readonly headingRef: React.RefObject<HTMLHeadingElement | null>;
+  readonly headingId: string;
+}) {
+  const t = useT();
+  const [seen, setSeen] = useState(false);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (seen) return;
+    const started = Date.now();
+    let active = true;
+    const poll = setInterval(() => {
+      agents.presence(vault, agent).then(
+        (at) => {
+          if (active && at !== null && Date.parse(at) > started) setSeen(true);
+        },
+        // A presence that can't be read is asked again a second later; a shell failure is
+        // reported by the platform adapter.
+        () => undefined,
+      );
+    }, POLL_MS);
+    const later = setTimeout(() => {
+      setLate(true);
+    }, HINT_AFTER_MS);
+    return () => {
+      active = false;
+      clearInterval(poll);
+      clearTimeout(later);
+    };
+  }, [seen, agents, vault, agent]);
+  const prompt = t("connect.check.prompt", { product: PRODUCT_NAME });
+  return (
+    <>
+      <h3 ref={headingRef} id={headingId} className="connect__step" tabIndex={-1}>
+        {seen ? t("connect.check.connected") : t("connect.step.check", { name: waiting })}
+      </h3>
+      <p role="status" className="connect__status">
+        {seen ? t("connect.check.connectedDetail", { name: waiting, agent: `${AGENT_PREFIX}${agent}` }) : t("connect.check.waiting")}
+      </p>
+      {!seen && (
+        <>
+          <Copyable label={t("connect.check.ask")} text={prompt} />
+          {late && <p className="connect__hint">{hint}</p>}
+        </>
+      )}
+      <div className="dialog__actions">
+        <button type="button" className="button button--primary" onClick={onDone}>
+          {seen ? t("connect.done") : t("connect.close")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+export function ConnectDialog({ agents, onClose, onConnected }: { readonly agents: AgentsApi; readonly onClose: () => void; readonly onConnected: () => void }) {
+  const t = useT();
+  const { vaults, vault: current } = useAppState();
+  const titleId = useId();
+  const stepId = useId();
+  const nameId = useId();
+  const nameErrorId = useId();
+  const vaultId = useId();
+  const accessId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [overview, setOverview] = useState<AgentsOverview | null>(null);
+  const [step, setStepState] = useState<Step>({ kind: "agent" });
+  const [moved, setMoved] = useState(0);
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const [how, setHow] = useState<How>("copy");
+  const folders = (vaults ?? []).filter((v) => v.location.kind === "folder");
+  const [vault, setVault] = useState<VaultId | null>((current?.location.kind === "folder" ? current.id : folders[0]?.id) ?? null);
+  const [name, setName] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
+  const [nameError, setNameError] = useState(false);
+  const [error, setError] = useState<CoreError | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** Where the sandbox mounts the vault, once its setup is shown. */
+  const [mount, setMount] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    agents.overview().then(
+      (loaded) => {
+        if (!active) return;
+        setOverview(loaded);
+        // The first step's heading takes focus once it is there.
+        setMoved((n) => n + 1);
+      },
+      (raw: unknown) => {
+        if (active) setError(toCoreError(raw));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [agents]);
+
+  // Each new step's heading takes focus, so a screen reader says where the dialog is now.
+  useEffect(() => {
+    if (moved > 0) heading.current?.focus();
+  }, [moved]);
+  const setStep = (next: Step) => {
+    setStepState(next);
+    setError(null);
+    setMoved((n) => n + 1);
+  };
+
+  const cli = overview?.cli ?? null;
+  const target = choice === "other" ? null : choice;
+  const targetName = target?.name ?? null;
+  const ways = choice === null ? [] : waysOf(choice, cli);
+  const vaultSummary = folders.find((v) => v.id === vault) ?? null;
+  const folder = vaultSummary?.location.kind === "folder" ? vaultSummary.location.path : "";
+  const request = (): PlanRequest | null => (choice === null || vault === null ? null : { target: choice === "other" ? "other" : choice.id, vault, agent: name, readOnly });
+
+  const pick = (next: Choice) => {
+    setChoice(next);
+    setName(next === "other" ? "" : next.defaultAgent);
+    setNameError(false);
+    const options = waysOf(next, cli);
+    if (options.length === 1) {
+      setHow("copy");
+      setStep({ kind: "details" });
+    } else {
+      setStep({ kind: "how" });
+    }
+  };
+
+  /** Runs an engine call; an invalid name is shown at the name field, any other error as an alert. */
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (raw: unknown) {
+      const failure = toCoreError(raw);
+      if (failure.code === "invalid" && failure.field === "agent") setNameError(true);
+      else setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const plan = (changed: boolean) =>
+    run(async () => {
+      const asked = request();
+      if (asked === null) return;
+      if (how === "sandbox") {
+        const setup = await agents.sandbox(asked);
+        setNameError(false);
+        setMount(setup.mount);
+        setStep({ kind: "sandbox", setup });
+        return;
+      }
+      const planned = await agents.plan(asked);
+      setNameError(false);
+      setStep(how === "connect" ? { kind: "review", plan: planned, changed, failed: null } : { kind: "copy", plan: planned });
+    });
+
+  const connect = (planned: AgentPlan) =>
+    run(async () => {
+      const asked = request();
+      if (asked === null) return;
+      const outcome = await agents.connect(asked, planned.token);
+      if (outcome.kind === "connected") {
+        onConnected();
+        setStep({ kind: "check" });
+      } else if (outcome.kind === "changedSincePlan") {
+        // The file changed since it was shown: the user reviews the change as it is now (R-3.6.76).
+        const again = await agents.plan(asked);
+        setStep({ kind: "review", plan: again, changed: true, failed: null });
+      } else {
+        setStepState({ kind: "review", plan: planned, changed: false, failed: outcome.output });
+      }
+    });
+
+  const back = (to: Step) => (
+    <button type="button" className="button" onClick={() => {
+      setStep(to);
+    }}>
+      {t("connect.back")}
+    </button>
+  );
+  const backToDetails = back({ kind: "details" });
+  const stepHeading = (key: MessageKey, values?: Record<string, string>) => (
+    <h3 ref={heading} id={stepId} className="connect__step" tabIndex={-1}>
+      {t(key, values)}
+    </h3>
+  );
+  const copyStep = (planned: AgentPlan) => (
+    <>
+      <Copyable label={t("connect.copy.line")} text={planned.line} />
+      <Copyable label={t("connect.copy.setup")} text={planned.setup} />
+    </>
+  );
+  const checkButton = (
+    <button type="button" className="button button--primary" onClick={() => {
+      setStep({ kind: "check" });
+    }}>
+      {t("connect.checkConnection")}
+    </button>
+  );
+
+  let body: ReactNode;
+  if (overview === null) {
+    body = error === null ? <p role="status">{t("connect.loading")}</p> : null;
+  } else if (step.kind === "agent") {
+    const found = overview.targets.filter((row) => row.detected);
+    const rest = overview.targets.filter((row) => !row.detected);
+    const option = (row: AgentTarget) => (
+      <li key={row.id}>
+        <button type="button" className="connect__choice" onClick={() => {
+          pick(row);
+        }}>
+          <span className="connect__choice-name">{row.name}</span>{SPACE}
+          {row.detected && <span className="connect__badge">{t("connect.found")}</span>}
+        </button>
+      </li>
+    );
+    body = (
+      <>
+        {stepHeading("connect.step.agent")}
+        <ul className="connect__choices" aria-labelledby={stepId}>
+          {found.map(option)}
+          {rest.map(option)}
+          <li>
+            <button type="button" className="connect__choice" onClick={() => {
+              pick("other");
+            }}>
+              <span className="connect__choice-name">{t("connect.other")}</span>{SPACE}
+              <span className="connect__choice-detail">{t("connect.other.detail")}</span>
+            </button>
+          </li>
+        </ul>
+      </>
+    );
+  } else if (step.kind === "how") {
+    const detail = (way: How) =>
+      way === "connect"
+        ? target?.connect === "file"
+          ? t("connect.how.connect.file", { product: PRODUCT_NAME, path: target.configPath ?? "" })
+          : t("connect.how.connect.command", { product: PRODUCT_NAME, target: targetName ?? "" })
+        : way === "sandbox"
+          ? t("connect.how.sandbox.detail")
+          : t("connect.how.copy.detail");
+    const label: Record<How, MessageKey> = { connect: "connect.how.connect", sandbox: "connect.how.sandbox", copy: "connect.how.copy" };
+    body = (
+      <>
+        {stepHeading("connect.step.how", { target: targetName ?? "" })}
+        <ul className="connect__choices" aria-labelledby={stepId}>
+          {ways.map((way) => (
+            <li key={way}>
+              <button type="button" className="connect__choice" onClick={() => {
+                setHow(way);
+                setStep({ kind: "details" });
+              }}>
+                <span className="connect__choice-name">{t(label[way])}</span>{SPACE}
+                {way === "sandbox" && <span className="connect__badge">{t("connect.recommended")}</span>}{SPACE}
+                <span className="connect__choice-detail">{detail(way)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="dialog__actions">{back({ kind: "agent" })}</div>
+      </>
+    );
+  } else if (step.kind === "details") {
+    body = (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void plan(false);
+        }}
+      >
+        {stepHeading("connect.step.details")}
+        {folders.length === 0 && <p className="dialog__note dialog__note--error">{t("connect.noVault")}</p>}
+        {folders.length === 1 && vaultSummary !== null && <p className="connect__field">{t("agents.vault", { vault: vaultSummary.name })}</p>}
+        {folders.length > 1 && (
+          <div className="connect__field">
+            <label htmlFor={vaultId} className="connect__label">
+              {t("connect.vault")}
+            </label>
+            <select id={vaultId} className="settings__select" value={vault ?? ""} onChange={(event) => {
+              setVault(event.target.value as VaultId);
+            }}>
+              {folders.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="connect__field">
+          <label htmlFor={nameId} className="connect__label">
+            {t("connect.name")}
+          </label>
+          <div className="connect__name">
+            <span className="connect__prefix" aria-hidden="true">
+              {AGENT_PREFIX}
+            </span>
+            <input
+              id={nameId}
+              className="connect__input"
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              value={name}
+              aria-invalid={nameError}
+              aria-describedby={nameError ? nameErrorId : undefined}
+              onChange={(event) => {
+                setName(event.target.value);
+                setNameError(false);
+              }}
+            />
+          </div>
+          {nameError && (
+            <p id={nameErrorId} className="dialog__note dialog__note--error">
+              {t("connect.name.invalid")}
+            </p>
+          )}
+        </div>
+        <fieldset className="connect__field connect__access">
+          <legend id={accessId} className="connect__label">
+            {t("connect.access")}
+          </legend>
+          <label className="connect__radio">
+            <input type="radio" name="access" checked={!readOnly} onChange={() => {
+              setReadOnly(false);
+            }} />
+            {t("agents.access.edit")}
+          </label>
+          <label className="connect__radio">
+            <input type="radio" name="access" checked={readOnly} onChange={() => {
+              setReadOnly(true);
+            }} />
+            {t("agents.access.read")}
+          </label>
+        </fieldset>
+        <div className="dialog__actions">
+          {back(ways.length > 1 ? { kind: "how" } : { kind: "agent" })}
+          <button type="submit" className="button button--primary" disabled={busy || vault === null}>
+            {how === "connect" ? t("connect.review") : t("connect.next")}
+          </button>
+        </div>
+      </form>
+    );
+  } else if (step.kind === "review") {
+    const planned = step.plan;
+    const change = planned.change;
+    body = (
+      <>
+        {stepHeading("connect.step.review")}
+        {step.changed && <p className="connect__notice" role="status">{t("connect.review.changed")}</p>}
+        {change === null ? (
+          <>
+            <p className="connect__notice">
+              {t(COPY_REASONS[planned.copyReason ?? "unconfirmed"], { product: PRODUCT_NAME, target: targetName ?? "", command: CLI_NAME })}
+            </p>
+            {copyStep(planned)}
+          </>
+        ) : change.kind === "file" ? (
+          <>
+            <p className="connect__field">
+              <span className="connect__label">{t("connect.review.file")}</span> <code className="connect__path">{change.path}</code>
+              {change.created && <span className="connect__badge">{t("connect.review.created")}</span>}
+            </p>
+            <Diff diff={change.diff} label={t("connect.review.diff", { path: change.path })} />
+            <p className="dialog__note">{t("connect.review.secret")}</p>
+          </>
+        ) : (
+          <>
+            <Copyable label={t("connect.review.command")} text={change.command} />
+            {change.folder !== null && (
+              <p className="connect__field">
+                {t("connect.review.folder")} <code className="connect__path">{change.folder}</code>
+              </p>
+            )}
+          </>
+        )}
+        {step.failed !== null && (
+          <div role="alert">
+            <p className="dialog__note dialog__note--error">{t("connect.review.failed")}</p>
+            <pre className="connect__code">{step.failed}</pre>
+          </div>
+        )}
+        <div className="dialog__actions">
+          {backToDetails}
+          {change === null ? (
+            checkButton
+          ) : (
+            <button type="button" className="button button--primary" disabled={busy} onClick={() => void connect(planned)}>
+              {busy ? t("connect.connecting") : t("connect.connect")}
+            </button>
+          )}
+        </div>
+      </>
+    );
+  } else if (step.kind === "copy") {
+    body = (
+      <>
+        {stepHeading("connect.step.copy")}
+        {copyStep(step.plan)}
+        <div className="dialog__actions">
+          {backToDetails}
+          {checkButton}
+        </div>
+      </>
+    );
+  } else if (step.kind === "sandbox") {
+    const setup = step.setup;
+    const mapping = setup.vaultFolder + " → " + setup.mount;
+    body = (
+      <>
+        {stepHeading("connect.step.sandbox")}
+        <ol className="connect__steps">
+          <li>
+            <h4 className="connect__substep">{t("connect.sandbox.get", { command: CLI_NAME })}</h4>
+            {setup.cli !== null && <Copyable label={t("connect.sandbox.cli")} text={setup.cli} />}
+            <Copyable label={t("connect.sandbox.builds")} text={setup.staticBuilds.join("\n")} />
+          </li>
+          <li>
+            <h4 className="connect__substep">{t("connect.sandbox.mount", { mount: setup.mount })}</h4>
+            <Copyable label={t("connect.sandbox.folder")} text={setup.vaultFolder}>
+              {mapping}
+            </Copyable>
+          </li>
+          <li>
+            <h4 className="connect__substep">{t("connect.sandbox.setup", { target: targetName ?? "" })}</h4>
+            <Copyable label={t("connect.sandbox.setupBlock")} text={setup.setup} />
+            <Copyable label={t("connect.copy.line")} text={setup.line} />
+          </li>
+        </ol>
+        <div className="dialog__actions">
+          {backToDetails}
+          {checkButton}
+        </div>
+      </>
+    );
+  } else if (vault !== null) {
+    const waiting = targetName ?? `${AGENT_PREFIX}${name}`;
+    // In a sandbox the vault is at its mount, not at the folder on this computer.
+    const where = how === "sandbox" && mount !== null ? mount : folder;
+    const hint = target === null ? t("connect.hint.other") : t(HINTS[target.hint], { target: target.name, folder: where });
+    body = <LiveCheck agents={agents} vault={vault} agent={name} waiting={waiting} hint={hint} onDone={onClose} headingRef={heading} headingId={stepId} />;
+  }
+
+  return (
+    <Dialog labelledBy={titleId} onClose={onClose} className="dialog--connect">
+      <h2 id={titleId} className="dialog__title">
+        {t("connect.title")}
+      </h2>
+      {body}
+      {error !== null && <CoreErrorMessage error={error} />}
+      {step.kind !== "check" && (
+        <div className="dialog__actions connect__close">
+          <button type="button" className="button" onClick={onClose}>
+            {t("connect.cancel")}
+          </button>
+        </div>
+      )}
+    </Dialog>
+  );
+}

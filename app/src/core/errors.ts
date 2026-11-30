@@ -6,6 +6,14 @@ import type { Hold } from "./types";
 export const CORE_ERROR_CODES = ["unavailable", "notFound", "conflict", "invalid", "io", "internal"] as const;
 export type CoreErrorCode = (typeof CORE_ERROR_CODES)[number];
 
+/** Why the record of connections can't be changed now (R-3.6.77): the one list the refusal and `records` both read. */
+export const CONNECTIONS_LOCKS = ["unreadable", "newerVersion"] as const;
+export type ConnectionsLock = (typeof CONNECTIONS_LOCKS)[number];
+
+function isConnectionsLock(value: unknown): value is ConnectionsLock {
+  return CONNECTIONS_LOCKS.some((lock) => lock === value);
+}
+
 /**
  * A refusal the app says in its own words (the core's ApiError `refusal`, R-3.10.3): a
  * language-neutral kind and the names its message needs.
@@ -24,6 +32,19 @@ export type CoreRefusal =
       readonly kind: "duplicateBlockerId";
       /** The duplicate id. */
       readonly id: string;
+    }
+  | {
+      /** `readOnly`: a file the app would write is read-only, so it was left as it is (R-3.6.76, R-3.6.81). */
+      readonly kind: "readOnly";
+      /** The file, at the end of its symbolic links. */
+      readonly path: string;
+    }
+  | {
+      /** `connectionsLocked`: the record of connections can't be changed now, so nothing was written (R-3.6.77). */
+      readonly kind: "connectionsLocked";
+      /** The record's file. */
+      readonly path: string;
+      readonly why: ConnectionsLock;
     }
   | {
       /** `claimRefused`: "Take this" (or an agent's claim) was refused (R-3.10.30), `reason` says why. */
@@ -100,6 +121,12 @@ function refusalIn(raw: unknown): CoreRefusal | undefined {
   }
   if (raw.kind === "duplicateBlockerId" && "id" in raw && typeof raw.id === "string") {
     return { kind: "duplicateBlockerId", id: raw.id };
+  }
+  if (raw.kind === "readOnly" && "path" in raw && typeof raw.path === "string") {
+    return { kind: "readOnly", path: raw.path };
+  }
+  if (raw.kind === "connectionsLocked" && "path" in raw && "why" in raw && typeof raw.path === "string" && isConnectionsLock(raw.why)) {
+    return { kind: "connectionsLocked", path: raw.path, why: raw.why };
   }
   if (raw.kind === "claimRefused") {
     const reason = claimRefusalIn(raw);

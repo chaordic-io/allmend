@@ -51,6 +51,31 @@ pub enum Refusal {
         #[serde(flatten)]
         reason: Box<crate::ops::ClaimRefusal>,
     },
+    /// A file the app would write is read-only (or, on Unix, in a read-only folder, such as the
+    /// Nix store), so it was left as it is (R-3.6.76, R-3.6.81): `path` is that file.
+    ReadOnly {
+        /// The file, at the end of its symbolic links.
+        path: String,
+    },
+    /// The app's record of what Connect changed (`connections.json`) can't be changed now, so
+    /// Connect, Disconnect, Undo and Forget wrote nothing (R-3.6.77): `path` is that file, `why`
+    /// says why.
+    ConnectionsLocked {
+        /// The file.
+        path: String,
+        /// Why it can't be changed.
+        why: Locked,
+    },
+}
+
+/// Why the app's record of connections can't be changed now (R-3.6.77).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Locked {
+    /// It exists but can't be read (permissions, a folder in its place, a link that loops).
+    Unreadable,
+    /// A newer version of the app wrote it.
+    NewerVersion,
 }
 
 impl ApiError {
@@ -259,6 +284,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(e).unwrap()["refusal"],
             serde_json::json!({ "kind": "duplicateBlockerId", "id": "t-dupe" })
+        );
+        // R-3.6.76: a read-only file left as it is, named.
+        let e = ApiError::conflict("no").with_refusal(Refusal::ReadOnly {
+            path: "/home/a/.cursor/mcp.json".into(),
+        });
+        assert_eq!(
+            serde_json::to_value(e).unwrap()["refusal"],
+            serde_json::json!({ "kind": "readOnly", "path": "/home/a/.cursor/mcp.json" })
         );
     }
 }

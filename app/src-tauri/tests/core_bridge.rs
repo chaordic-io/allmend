@@ -232,6 +232,32 @@ impl Fixture {
     fn open(&self) -> Result<String, String> {
         self.open_folder(&self.root)
     }
+
+    /// Makes Connect's commands work in a home, records file and CLI of this fixture's own,
+    /// never the developer's (their `~/.cursor`, the app's real `connections.json`); returns the
+    /// home.
+    fn isolate_connect(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        use vault_app::connect::{Connect, engine::Env, targets::Os};
+        let base = self.root.parent().ok_or("a fixture folder")?;
+        let home = base.join("home");
+        let bin = base.join("bin");
+        std::fs::create_dir_all(&home)?;
+        std::fs::create_dir_all(&bin)?;
+        let env = Env::isolated(
+            Os::current(),
+            &home,
+            &[
+                ("PATH", bin.as_os_str()),
+                ("SHELL", std::ffi::OsStr::new("/bin/zsh")),
+            ],
+        );
+        self.app.state::<Connect>().isolate(
+            env,
+            base.join("connections.json"),
+            Some(bin.join("allmend")),
+        );
+        Ok(home)
+    }
 }
 
 fn titles(result: &Value) -> Vec<String> {
@@ -969,10 +995,16 @@ fn ui_core_commands() -> Vec<String> {
 /// The shell command names the UI's platform adapter calls (`SHELL_COMMANDS` in
 /// `app/src/platform/tauri.ts`): every quoted value in that object.
 fn ui_shell_commands() -> Vec<String> {
+    ui_command_object("SHELL_COMMANDS")
+}
+
+/// Every quoted value in the object `export const <name> = { … } as const` of
+/// `app/src/platform/tauri.ts`.
+fn ui_command_object(name: &str) -> Vec<String> {
     let source = include_str!("../../src/platform/tauri.ts");
     let start = source
-        .find("export const SHELL_COMMANDS = {")
-        .unwrap_or_else(|| panic!("SHELL_COMMANDS is in platform/tauri.ts"));
+        .find(&format!("export const {name} = {{"))
+        .unwrap_or_else(|| panic!("{name} is in platform/tauri.ts"));
     let block = &source[start..];
     let block = &block[..block.find("} as const").unwrap_or(block.len())];
     block
@@ -981,6 +1013,27 @@ fn ui_shell_commands() -> Vec<String> {
         .step_by(2)
         .map(str::to_owned)
         .collect()
+}
+
+/// The names in the shell's invoke handler (`generate_handler!` in `src/lib.rs`).
+fn registered(name: &str) -> bool {
+    let handlers = include_str!("../src/lib.rs");
+    let handlers = &handlers[handlers.find("generate_handler![").unwrap_or(0)..];
+    handlers.contains(&format!("::{name},"))
+}
+
+// R-3.6.75: every connect command the UI's adapter calls (`AGENT_COMMANDS`) is registered.
+#[test]
+fn every_agent_command_the_ui_calls_is_registered() {
+    let names = ui_command_object("AGENT_COMMANDS");
+    assert_eq!(names.len(), 13, "{names:?}");
+    for name in &names {
+        assert!(name.starts_with("agents_"), "{name}");
+        assert!(
+            registered(name),
+            "{name} is not in the shell's invoke handler"
+        );
+    }
 }
 
 // R-3.6.35, R-3.10.13: the shell registers every shell command the UI's platform adapter calls,
@@ -999,11 +1052,9 @@ fn every_shell_command_the_ui_calls_is_registered() -> TestResult {
     ] {
         assert!(names.iter().any(|n| n == expected), "{expected}: {names:?}");
     }
-    let handlers = include_str!("../src/lib.rs");
-    let handlers = &handlers[handlers.find("generate_handler![").unwrap_or(0)..];
     for name in &names {
         assert!(
-            handlers.contains(&format!("::{name},")),
+            registered(name),
             "{name} is not in the shell's invoke handler"
         );
     }
@@ -2113,5 +2164,474 @@ fn r_3_6_36_remote_images_load_through_the_shell_over_https_only() -> TestResult
             "{url}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn r_3_6_75_connects_commands_cross_the_bridge_as_the_ui_calls_them() -> TestResult {
+    // The shapes app/src/platform/tauri.ts decodes (the contract of Settings → Agents):
+    // camelCase fields, the request as one `request` argument, ApiError rejections.
+    let f = Fixture::new()?;
+    f.isolate_connect()?;
+    let vault = f.open()?;
+    let overview = f.invoke("agents_overview", json!({}))?;
+    assert!(overview["cli"].is_null() || overview["cli"].is_string());
+    let targets = overview["targets"].as_array().ok_or("targets")?;
+    assert_eq!(targets.len(), vault_app::connect::targets::TARGETS.len());
+    for t in targets {
+        for key in [
+            "id",
+            "name",
+            "defaultAgent",
+            "detected",
+            "connect",
+            "configPath",
+            "sandbox",
+            "hint",
+        ] {
+            assert!(t.get(key).is_some(), "{key} in {t}");
+        }
+    }
+    let request = json!({ "target": "other", "vault": vault, "agent": "helper", "readOnly": true });
+    let plan = f.invoke("agents_plan", json!({ "request": request }))?;
+    assert_eq!(plan["serverName"], "allmend-personal");
+    assert_eq!(plan["readOnly"], true);
+    assert_eq!(plan["change"], Value::Null);
+    assert!(
+        plan["line"]
+            .as_str()
+            .ok_or("line")?
+            .ends_with("--as agent:helper --read-only")
+    );
+    assert!(plan["token"].is_string() && plan["setup"].is_string());
+    let sandbox = f.invoke("agents_sandbox", json!({ "request": request }))?;
+    assert_eq!(sandbox["mount"], "/vault");
+    assert_eq!(sandbox["setupKind"], "json");
+    let bad =
+        json!({ "target": "cursor", "vault": vault, "agent": "two words", "readOnly": false });
+    let refused = f
+        .call("agents_plan", json!({ "request": bad }))
+        .err()
+        .ok_or("refused")?;
+    assert_eq!(
+        (refused["code"].clone(), refused["field"].clone()),
+        (json!("invalid"), json!("agent"))
+    );
+    // The live check: no presence, then the agent's first call (R-3.3.83, R-3.6.79).
+    let seen = f.invoke(
+        "agents_presence",
+        json!({ "vault": vault, "agent": "helper" }),
+    )?;
+    assert_eq!(seen, json!({ "lastSeen": null }));
+    let dir = f.root.join(".allmend/local/agents");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("helper.json"),
+        r#"{"name":"helper","last_seen":"2026-11-29T20:00:00Z","client":null,"read_only":false,"instance":null}"#,
+    )?;
+    let seen = f.invoke(
+        "agents_presence",
+        json!({ "vault": vault, "agent": "helper" }),
+    )?;
+    assert_eq!(seen, json!({ "lastSeen": "2026-11-29T20:00:00Z" }));
+    let terminal = f.invoke("agents_terminal", json!({}))?;
+    assert!(
+        ["onPath", "added", "available", "noCli"]
+            .contains(&terminal["state"].as_str().ok_or("state")?)
+    );
+    Ok(())
+}
+
+/// The values of the list `export const <name> = [ … ] as const` in app/src/platform/agents.ts.
+fn ui_list(name: &str) -> Vec<String> {
+    let source = include_str!("../../src/platform/agents.ts");
+    let start = source
+        .find(&format!("export const {name} = ["))
+        .unwrap_or_else(|| panic!("{name} is in platform/agents.ts"));
+    let block = &source[start..];
+    let block = &block[..block.find("] as const").unwrap_or(block.len())];
+    block
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn r_3_6_75_the_values_the_ui_decodes_are_the_ones_the_shell_sends() -> TestResult {
+    // The UI rejects a value outside its lists (a TypeError, the whole Agents list gone), so
+    // each list is the shell's own: a row added to targets.rs alone fails here.
+    use vault_app::connect::{engine::copy_reason, targets::TARGETS, terminal::states};
+    let ids: Vec<&str> = TARGETS.iter().map(|t| t.id).collect();
+    assert_eq!(ui_list("TARGET_IDS"), ids);
+    assert_eq!(ui_list("COPY_REASONS"), copy_reason::ALL);
+    assert_eq!(ui_list("TERMINAL_STATES"), states::ALL);
+    let hints = ui_list("HINTS");
+    let f = Fixture::new()?;
+    f.isolate_connect()?;
+    let overview = f.invoke("agents_overview", json!({}))?;
+    let sent = overview["targets"].as_array().ok_or("targets")?;
+    for t in sent {
+        assert!(hints.iter().any(|h| t["hint"] == h.as_str()), "{t}");
+    }
+    // The UI's tests decode the fixture: its rows say what the shell says of each row (the
+    // folder, whether the app is here and so how it connects depend on the machine).
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../src/platform/fixtures/agents.json"))?;
+    for row in fixture["overview"]["targets"]
+        .as_array()
+        .ok_or("fixture targets")?
+    {
+        let shell = sent
+            .iter()
+            .find(|t| t["id"] == row["id"])
+            .ok_or("a row the shell has")?;
+        for key in ["name", "defaultAgent", "sandbox", "hint"] {
+            assert_eq!(row[key], shell[key], "{key} of {}", row["id"]);
+        }
+    }
+    Ok(())
+}
+
+/// The keys of a JSON object, sorted.
+fn keys(v: &Value) -> Vec<String> {
+    let mut k: Vec<String> = v
+        .as_object()
+        .map_or_else(Vec::new, |o| o.keys().cloned().collect());
+    k.sort();
+    k
+}
+
+#[test]
+fn r_3_6_77_connect_undo_disconnect_and_forget_cross_the_bridge_as_the_ui_calls_them() -> TestResult
+{
+    // The replies keep the shapes of app/src/platform/fixtures/agents.json, which the UI's
+    // decoders are tested against, and the arguments are the ones platform/tauri.ts sends:
+    // `{request: {...request, token}}` and `{id}`.
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../src/platform/fixtures/agents.json"))?;
+    let f = Fixture::new()?;
+    let home = f.isolate_connect()?;
+    let vault = f.open()?;
+    let file = home.join(".cursor/mcp.json");
+    std::fs::create_dir_all(file.parent().ok_or("folder")?)?;
+    std::fs::write(&file, "{\"mcpServers\": {}}")?;
+    let request =
+        json!({ "target": "cursor", "vault": vault, "agent": "cursor", "readOnly": false });
+    let connect = |f: &Fixture| -> Result<Value, Box<dyn std::error::Error>> {
+        let plan = f.invoke("agents_plan", json!({ "request": request }))?;
+        assert_eq!(keys(&plan), keys(&fixture["planFile"]));
+        let mut with_token = request.clone();
+        with_token["token"] = plan["token"].clone();
+        Ok(f.invoke("agents_connect", json!({ "request": with_token }))?)
+    };
+    let reply = connect(&f)?;
+    assert_eq!(keys(&reply), keys(&fixture["connected"]));
+    assert_eq!(reply["kind"], "connected");
+    assert_eq!(
+        keys(&reply["connection"]),
+        keys(&fixture["connected"]["connection"])
+    );
+    assert_eq!(reply["connection"]["state"], "connected");
+    let id = reply["connection"]["id"].clone();
+    let listed = f.invoke("agents_connections", json!({}))?;
+    let listed = listed.as_array().ok_or("a list")?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(keys(&listed[0]), keys(&fixture["connections"][0]));
+    assert_eq!(listed[0]["canUndo"], true);
+    // A stale token: review again.
+    let mut stale = request.clone();
+    stale["token"] = json!("t-stale");
+    assert_eq!(
+        f.invoke("agents_connect", json!({ "request": stale }))?,
+        fixture["changedSincePlan"]
+    );
+    assert_eq!(
+        f.invoke("agents_undo", json!({ "id": id }))?,
+        json!({ "outcome": "restored" })
+    );
+    assert_eq!(std::fs::read_to_string(&file)?, "{\"mcpServers\": {}}");
+    let id = connect(&f)?["connection"]["id"].clone();
+    assert_eq!(
+        f.invoke("agents_disconnect", json!({ "id": id }))?,
+        json!({ "outcome": "removed" })
+    );
+    let id = connect(&f)?["connection"]["id"].clone();
+    assert_eq!(f.invoke("agents_forget", json!({ "id": id }))?, Value::Null);
+    assert_eq!(f.invoke("agents_connections", json!({}))?, json!([]));
+    let missing = f
+        .call("agents_forget", json!({ "id": id }))
+        .err()
+        .ok_or("refused")?;
+    assert_eq!(missing["code"], "notFound");
+    Ok(())
+}
+
+#[test]
+fn r_3_6_77_a_record_of_a_row_this_build_doesnt_have_is_still_listed() -> TestResult {
+    // Written by a newer version or by hand: listed under its id; `how` is one of the contract's
+    // two. Review question app-shell#4: its state is `unknown` and Disconnect is refused with the
+    // record kept (it used to answer `gone` and drop the record without looking at the other
+    // app); Forget is the way to drop it.
+    let f = Fixture::new()?;
+    let home = f.isolate_connect()?;
+    let records = home.parent().ok_or("base")?.join("connections.json");
+    std::fs::write(
+        &records,
+        serde_json::to_string(&json!({ "version": 1, "connections": [{
+            "id": "c-new", "target": "vscode", "vault": "/v", "vault_name": "V", "agent": "code",
+            "read_only": false, "server": "allmend-v", "how": "extension", "file": null,
+            "entry": null, "backup": null, "created": false, "hash_after": null,
+            "connected_at": "2026-11-29T10:00:00Z"
+        }] }))?,
+    )?;
+    let listed = f.invoke("agents_connections", json!({}))?;
+    let row = &listed.as_array().ok_or("a list")?[0];
+    assert_eq!(
+        (
+            &row["target"],
+            &row["targetName"],
+            &row["how"],
+            &row["state"],
+            &row["canUndo"]
+        ),
+        (
+            &json!("vscode"),
+            &json!("vscode"),
+            &json!("command"),
+            &json!("unknown"),
+            &json!(false)
+        )
+    );
+    let before = std::fs::read_to_string(&records)?;
+    assert_eq!(
+        f.invoke("agents_disconnect", json!({ "id": "c-new" }))?,
+        json!({ "outcome": "unknown" })
+    );
+    assert_eq!(std::fs::read_to_string(&records)?, before);
+    let listed = f.invoke("agents_connections", json!({}))?;
+    assert_eq!(listed.as_array().ok_or("a list")?.len(), 1);
+    assert_eq!(
+        f.invoke("agents_forget", json!({ "id": "c-new" }))?,
+        Value::Null
+    );
+    assert_eq!(f.invoke("agents_connections", json!({}))?, json!([]));
+    Ok(())
+}
+
+#[test]
+fn r_3_6_77_a_damaged_record_file_is_moved_aside_and_told_once() -> TestResult {
+    // Review question app-shell#8: it used to read as "no records" and the next Connect saved
+    // over it, losing the only way back for the edits it recorded.
+    let f = Fixture::new()?;
+    let home = f.isolate_connect()?;
+    let base = home.parent().ok_or("base")?;
+    let records = base.join("connections.json");
+    std::fs::write(&records, "{ \"version\": 1, \"connections\": [ damaged")?;
+    let state = f.invoke("agents_records", json!({}))?;
+    let kept = state["movedAside"]["kept"]
+        .as_str()
+        .ok_or("kept")?
+        .to_owned();
+    assert_eq!(
+        state["movedAside"]["path"],
+        json!(records.display().to_string())
+    );
+    assert!(
+        kept.starts_with(&format!("{}.damaged-", records.display())),
+        "{kept}"
+    );
+    assert_eq!(state["locked"], Value::Null);
+    assert_eq!(
+        std::fs::read_to_string(&kept)?,
+        "{ \"version\": 1, \"connections\": [ damaged"
+    );
+    assert!(!records.exists());
+    // Told once.
+    assert_eq!(
+        f.invoke("agents_records", json!({}))?,
+        json!({ "movedAside": null, "lockedPath": null, "locked": null })
+    );
+    // A Connect after it starts a new file and leaves the kept one alone.
+    let vault = f.open()?;
+    let file = home.join(".cursor/mcp.json");
+    std::fs::create_dir_all(file.parent().ok_or("folder")?)?;
+    std::fs::write(&file, "{\"mcpServers\": {}}")?;
+    let request =
+        json!({ "target": "cursor", "vault": vault, "agent": "cursor", "readOnly": false });
+    let plan = f.invoke("agents_plan", json!({ "request": request }))?;
+    let mut with_token = request.clone();
+    with_token["token"] = plan["token"].clone();
+    assert_eq!(
+        f.invoke("agents_connect", json!({ "request": with_token }))?["kind"],
+        "connected"
+    );
+    assert!(records.is_file());
+    assert_eq!(
+        std::fs::read_to_string(&kept)?,
+        "{ \"version\": 1, \"connections\": [ damaged"
+    );
+    // Moved aside by another command first: the next look still tells it.
+    std::fs::write(&records, "not json")?;
+    assert_eq!(f.invoke("agents_connections", json!({}))?, json!([]));
+    assert!(f.invoke("agents_records", json!({}))?["movedAside"].is_object());
+    Ok(())
+}
+
+/// The refusal of a change while `connections.json` is locked, checked to have written nothing.
+fn refuses_every_change(f: &Fixture, home: &Path, records: &Path, why: &str) -> TestResult {
+    let before = std::fs::symlink_metadata(records)?.is_dir();
+    let bytes = if before {
+        None
+    } else {
+        Some(std::fs::read(records)?)
+    };
+    let state = f.invoke("agents_records", json!({}))?;
+    assert_eq!(
+        state,
+        json!({
+            "movedAside": null,
+            "lockedPath": records.display().to_string(),
+            "locked": why
+        })
+    );
+    let vault = f.open()?;
+    let request =
+        json!({ "target": "cursor", "vault": vault, "agent": "cursor", "readOnly": false });
+    // A plan only reads: shown, so Copy setup still works.
+    let plan = f.invoke("agents_plan", json!({ "request": request }))?;
+    let mut with_token = request.clone();
+    with_token["token"] = plan["token"].clone();
+    let refusal = json!({
+        "kind": "connectionsLocked", "path": records.display().to_string(), "why": why
+    });
+    let refused = [
+        f.call("agents_connect", json!({ "request": with_token })),
+        f.call("agents_disconnect", json!({ "id": "c-1" })),
+        f.call("agents_undo", json!({ "id": "c-1" })),
+        f.call("agents_forget", json!({ "id": "c-1" })),
+    ];
+    for reply in refused {
+        let error = reply.err().ok_or("refused")?;
+        assert_eq!(
+            (&error["code"], &error["refusal"]),
+            (&json!("unavailable"), &refusal)
+        );
+    }
+    // Nothing written: not the other app's file, not the records.
+    assert!(!home.join(".cursor").exists());
+    match bytes {
+        Some(bytes) => assert_eq!(std::fs::read(records)?, bytes),
+        None => assert!(records.is_dir()),
+    }
+    let parent = records.parent().ok_or("folder")?;
+    for entry in std::fs::read_dir(parent)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        assert!(!name.starts_with("connections.json."), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn r_3_6_77_an_unreadable_record_file_refuses_every_change() -> TestResult {
+    let f = Fixture::new()?;
+    let home = f.isolate_connect()?;
+    let records = home.parent().ok_or("base")?.join("connections.json");
+    // A folder where the file should be: reading fails for every user, root included.
+    std::fs::create_dir_all(records.join("inside"))?;
+    refuses_every_change(&f, &home, &records, "unreadable")
+}
+
+#[test]
+fn r_3_6_77_a_record_file_from_a_newer_version_refuses_every_change() -> TestResult {
+    let f = Fixture::new()?;
+    let home = f.isolate_connect()?;
+    let records = home.parent().ok_or("base")?.join("connections.json");
+    std::fs::write(
+        &records,
+        serde_json::to_string(&json!({ "version": 2, "connections": [{
+            "id": "c-1", "target": "cursor", "vault": "/v", "vault_name": "V", "agent": "cursor",
+            "read_only": false, "server": "allmend-v", "how": "file", "file": "/h/mcp.json",
+            "entry": null, "backup": null, "created": false, "hash_after": null,
+            "connected_at": "2026-11-29T10:00:00Z", "kind_of_thing": "v2 only"
+        }] }))?,
+    )?;
+    // Still listed, as far as this build reads it.
+    let listed = f.invoke("agents_connections", json!({}))?;
+    assert_eq!(listed.as_array().map(Vec::len), Some(1));
+    refuses_every_change(&f, &home, &records, "newerVersion")
+}
+
+#[cfg(unix)]
+#[test]
+fn r_3_6_77_connect_changes_nothing_when_the_records_cant_be_saved() -> TestResult {
+    // Regression: the other app's file was changed first and the records saved after, so a
+    // folder the records can't be written in left a connection nothing recorded.
+    use std::os::unix::fs::PermissionsExt as _;
+    let f = Fixture::new()?;
+    let home = f.isolate_connect()?;
+    let vault = f.open()?;
+    let base = home.parent().ok_or("base")?.to_path_buf();
+    let file = home.join(".cursor/mcp.json");
+    std::fs::create_dir_all(file.parent().ok_or("folder")?)?;
+    std::fs::write(&file, "{\"mcpServers\": {}}")?;
+    let request =
+        json!({ "target": "cursor", "vault": vault, "agent": "cursor", "readOnly": false });
+    let plan = f.invoke("agents_plan", json!({ "request": request }))?;
+    let mut with_token = request.clone();
+    with_token["token"] = plan["token"].clone();
+    // Write bits for others but not for this user, who owns it: root could still write it.
+    std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o577))?;
+    if std::fs::File::create(base.join(".probe")).is_ok() {
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755))?;
+        eprintln!("skipped: running as root, who may write any folder");
+        return Ok(());
+    }
+    let refused = f.call("agents_connect", json!({ "request": with_token }));
+    std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755))?;
+    assert_eq!(refused.err().ok_or("refused")?["code"], "io");
+    assert_eq!(std::fs::read_to_string(&file)?, "{\"mcpServers\": {}}");
+    let left: Vec<_> = std::fs::read_dir(file.parent().ok_or("folder")?)?.collect();
+    assert_eq!(left.len(), 1, "no backup, no copy");
+    assert!(!base.join("connections.json").exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn r_3_6_76_a_failed_command_and_the_terminal_steps_cross_the_bridge() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../src/platform/fixtures/agents.json"))?;
+    let f = Fixture::new()?;
+    let home = f.isolate_connect()?;
+    let vault = f.open()?;
+    // A stand-in `openclaw` whose command fails.
+    let program = home.parent().ok_or("base")?.join("bin/openclaw");
+    std::fs::write(&program, "#!/bin/sh\necho 'no gateway' >&2; exit 3\n")?;
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
+    let request =
+        json!({ "target": "openclaw", "vault": vault, "agent": "claw", "readOnly": false });
+    let plan = f.invoke("agents_plan", json!({ "request": request }))?;
+    let mut with_token = request.clone();
+    with_token["token"] = plan["token"].clone();
+    let failed = f.invoke("agents_connect", json!({ "request": with_token }))?;
+    assert_eq!(keys(&failed), keys(&fixture["failed"]));
+    assert!(
+        failed["output"]
+            .as_str()
+            .ok_or("output")?
+            .contains("no gateway")
+    );
+    // "Use allmend in my terminal": add, then Undo, in the fixture's home.
+    let available = f.invoke("agents_terminal", json!({}))?;
+    assert_eq!(keys(&available), keys(&fixture["terminalAvailable"]));
+    assert_eq!(available["state"], "available");
+    let added = f.invoke("agents_terminal_add", json!({}))?;
+    assert_eq!(added["state"], "added");
+    assert!(std::fs::read_to_string(home.join(".zshrc"))?.contains("# >>> allmend >>>"));
+    let undone = f.invoke("agents_terminal_undo", json!({}))?;
+    assert_eq!(undone["state"], "available");
     Ok(())
 }

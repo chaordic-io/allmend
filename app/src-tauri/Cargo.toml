@@ -37,12 +37,29 @@ tracing-subscriber.workspace = true
 # The app's config folder before the app is built, as Tauri itself resolves it (`dirs`, already
 # in the build through tauri): `--capture` hands over to a running app first (instance.rs).
 dirs = "7.0.0"
+# Connect (R-3.6.76, src/connect/): the minimal edits of other apps' config files: TOML through
+# toml_edit (already in the build), YAML read back with the workspace's
+# yaml-rust2, the plan's diff (diffy) and the file hashes (sha2, hex), all in the lockfile already.
+toml_edit = "0.25.21"
+yaml-rust2.workspace = true
+diffy.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+proptest.workspace = true
+# Reads back the TOML Connect writes with a parser other than the one that wrote it.
+toml = { workspace = true, features = ["parse", "serde", "std"] }
 test-support.workspace = true
 # The mock runtime drives commands through the real IPC layer without a window system.
 tauri = { version = "2.12.7", features = ["test"] }
+
+# Connect (R-3.6.76, engine.rs `may_write`): whether this user may write another app's config
+# file and folder (access(2), safe, as unsafe code is forbidden); already in the build.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2.4.1"

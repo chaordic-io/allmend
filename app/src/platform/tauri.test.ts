@@ -3,8 +3,9 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../core/errors";
 import type { NotePath, VaultId } from "../core/types";
+import agentsFixture from "./fixtures/agents.json";
 import fixture from "./fixtures/app-info.json";
-import { createTauriPlatform, QUICK_CAPTURE_EVENT, remoteImageBlob, SHELL_COMMANDS } from "./tauri";
+import { AGENT_COMMANDS, createTauriPlatform, QUICK_CAPTURE_EVENT, remoteImageBlob, SHELL_COMMANDS } from "./tauri";
 import { createWebPlatform } from "./web";
 
 afterEach(() => {
@@ -265,5 +266,87 @@ describe("R-3.6.36: remote images through the shell", () => {
 
   it("is absent on the web, which shows the address itself", () => {
     expect(createWebPlatform(true, { can: () => false, pick: () => Promise.reject(new Error("none")) }).loadRemoteImage).toBeUndefined();
+  });
+});
+
+describe("the connect engine through the shell (R-3.6.75 to R-3.6.81)", () => {
+  const request = { target: "cursor", vault: "/home/me/Personal" as VaultId, agent: "cursor", readOnly: false } as const;
+
+  it("calls each command with the contract's arguments and decodes its reply", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    const replies: Record<string, unknown> = {
+      [AGENT_COMMANDS.overview]: agentsFixture.overview,
+      [AGENT_COMMANDS.plan]: agentsFixture.planFile,
+      [AGENT_COMMANDS.sandbox]: agentsFixture.sandbox,
+      [AGENT_COMMANDS.connect]: agentsFixture.connected,
+      [AGENT_COMMANDS.connections]: agentsFixture.connections,
+      [AGENT_COMMANDS.records]: agentsFixture.recordsLocked,
+      [AGENT_COMMANDS.disconnect]: { outcome: "changed" },
+      [AGENT_COMMANDS.undo]: { outcome: "restored" },
+      [AGENT_COMMANDS.forget]: null,
+      [AGENT_COMMANDS.presence]: { lastSeen: "2026-11-29T10:00:00Z" },
+      [AGENT_COMMANDS.terminal]: agentsFixture.terminalAvailable,
+      [AGENT_COMMANDS.terminalAdd]: agentsFixture.terminalAdded,
+      [AGENT_COMMANDS.terminalUndo]: agentsFixture.terminalAvailable,
+    };
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      return replies[cmd];
+    });
+    const agents = createTauriPlatform().agents;
+    if (agents === undefined) throw new Error("the desktop has the connect engine");
+    expect(await agents.overview()).toEqual(agentsFixture.overview);
+    expect(await agents.plan(request)).toEqual(agentsFixture.planFile);
+    expect(await agents.sandbox(request)).toEqual(agentsFixture.sandbox);
+    expect(await agents.connect(request, "t-1")).toEqual(agentsFixture.connected);
+    expect(await agents.connections()).toEqual(agentsFixture.connections);
+    expect(await agents.records()).toEqual({ movedAside: null, locked: { path: agentsFixture.recordsLocked.lockedPath, why: "newerVersion" } });
+    expect(await agents.disconnect("c-1")).toEqual({ outcome: "changed" });
+    expect(await agents.undo("c-2")).toBe("restored");
+    await agents.forget("c-1");
+    expect(await agents.presence("/home/me/Personal" as VaultId, "cursor")).toBe("2026-11-29T10:00:00Z");
+    expect(await agents.terminal()).toEqual(agentsFixture.terminalAvailable);
+    expect(await agents.terminalAdd()).toEqual(agentsFixture.terminalAdded);
+    expect(await agents.terminalUndo()).toEqual(agentsFixture.terminalAvailable);
+    const args = (cmd: string) => calls.find((c) => c.cmd === cmd)?.args;
+    expect(args(AGENT_COMMANDS.plan)).toEqual({ request });
+    expect(args(AGENT_COMMANDS.sandbox)).toEqual({ request });
+    expect(args(AGENT_COMMANDS.connect)).toEqual({ request: { ...request, token: "t-1" } });
+    expect(args(AGENT_COMMANDS.disconnect)).toEqual({ id: "c-1" });
+    expect(args(AGENT_COMMANDS.undo)).toEqual({ id: "c-2" });
+    expect(args(AGENT_COMMANDS.forget)).toEqual({ id: "c-1" });
+    expect(args(AGENT_COMMANDS.presence)).toEqual({ vault: "/home/me/Personal", agent: "cursor" });
+    expect(calls.map((c) => c.cmd)).toEqual(Object.values(AGENT_COMMANDS));
+  });
+
+  it("rejects a refusal with the shell's code and field, unreported", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Tauri rejects invoke with the command's serialized error value, not an Error
+      if (cmd === AGENT_COMMANDS.plan) throw { code: "invalid", message: "not a valid agent name", field: "agent" };
+      return null;
+    });
+    const refused = createTauriPlatform().agents?.plan({ ...request, agent: "my agent" });
+    await expect(refused).rejects.toBeInstanceOf(CoreError);
+    await expect(refused).rejects.toMatchObject({ code: "invalid", field: "agent" });
+    expect(calls).toEqual([AGENT_COMMANDS.plan]);
+  });
+
+  it("rejects a malformed reply as an internal error, and reports it", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      return cmd === AGENT_COMMANDS.connections ? [{ id: 1 }] : null;
+    });
+    await expect(createTauriPlatform().agents?.connections()).rejects.toMatchObject({ code: "internal" });
+    await vi.waitFor(() => {
+      expect(calls.map((c) => c.cmd)).toEqual([AGENT_COMMANDS.connections, SHELL_COMMANDS.reportError]);
+    });
+    expect(calls[1]?.args).toMatchObject({ code: "internal", operation: AGENT_COMMANDS.connections });
+  });
+
+  it("is absent on the web, which connects no agent", () => {
+    expect(createWebPlatform(true, { can: () => false, pick: () => Promise.reject(new Error("none")) }).agents).toBeUndefined();
   });
 });

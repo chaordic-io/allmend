@@ -9,6 +9,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-11-29 | [Wayland gets allmend add --gui and the CLI token leaves the vault folder before the first release](decisions/2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va.md) | product | together (product owner (delegated)) | ux, security |  |
+| 2026-11-29 | [Undo restores the shared backup only while it holds that Connect's copy](decisions/2026-11-29-undo-restores-the-shared-backup-only-while-it-holds-that-con.md) | technical | agent | ux, agents |  |
 | 2026-11-29 | [The task query takes a limit, used by the blocker search](decisions/2026-11-29-the-task-query-takes-a-limit-used-by-the-blocker-search.md) | technical | agent | ux, queries |  |
 | 2026-11-29 | [The sidebar lists active projects; the Notes menu shows closed ones; the Projects page sets status](decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md) | product | people (product owner) | ux |  |
 | 2026-11-29 | [The product is renamed to Allmend](decisions/2026-11-29-the-product-is-renamed-to-allmend.md) | product | people (product owner) | brand |  |
@@ -20,6 +21,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-29 | [Overwrite detection compares line multisets of versions history keeps](decisions/2026-11-29-overwrite-detection-compares-line-multisets-of-versions-hist.md) | technical | agent | history, ux |  |
 | 2026-11-29 | [One search field for search, quick open and commands; the notes tree filters by typing](decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md) | product | together (product owner) | ux |  |
 | 2026-11-29 | [Narrow task rows keep their layout while the pointer is down](decisions/2026-11-29-narrow-task-rows-keep-their-layout-while-the-pointer-is-down.md) | technical | agent | ux |  |
+| 2026-11-29 | [Connect edits a config file where the command can't undo, and one Copilot file serves Copilot CLI and VS Code](decisions/2026-11-29-connect-edits-a-config-file-where-the-command-can-t-undo-and.md) | technical | agent | ux, agents |  |
+| 2026-11-29 | [Connect checks whether this user may write a config file with access(2)](decisions/2026-11-29-connect-checks-whether-this-user-may-write-a-config-file-wit.md) | technical | agent | ux, agents |  |
 | 2026-11-29 | [Capture requests reach a running app over loopback with a token](decisions/2026-11-29-capture-requests-reach-a-running-app-over-loopback-with-a-to.md) | technical | agent | ux, desktop |  |
 | 2026-11-29 | [Blocked is a state worked out from @blocked-by, never a status](decisions/2026-11-29-blocked-is-a-state-worked-out-from-blocked-by-never-a-status.md) | technical | agent | format, query |  |
 | 2026-11-29 | [Agents in the app ship in the first release, local agents first](decisions/2026-11-29-agents-in-the-app-ship-in-the-first-release-local-agents-fir.md) | product | together (product owner) | ux, agents |  |

@@ -1,0 +1,344 @@
+// R-3.6.78, R-3.6.81: Settings → Agents from the fake connect engine's fixtures
+// (app/src/platform/fixtures/agents.json).
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { CoreError, toCoreError } from "../../core/errors";
+import en from "../../i18n/locales/en-US.json";
+import { decodeTerminal } from "../../platform/agents";
+import { createDemoCore } from "../../test/demoData";
+import { AGENTS_FIXTURE, callsOf, type FakeAgents } from "../../test/fakeAgents";
+import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
+
+async function openSettings(platform: FakePlatform = createFakePlatform("desktop")) {
+  window.location.hash = "#/settings";
+  renderApp({ core: createDemoCore({ conflicts: false }), platform });
+  const section = await screen.findByRole("region", { name: en["agents.title"] });
+  return { section, platform, agents: present(platform.agents) };
+}
+
+/** A connection's row, by its product name. */
+const rowOf = async (section: HTMLElement, target: string) => within(section).findByRole("listitem", { name: new RegExp(`^${target} `) });
+
+/** Forget on Claude Code's row drops its record (c-1) and only it. */
+async function forgetsClaudeCode(section: HTMLElement, row: HTMLElement, agents: FakeAgents) {
+  await userEvent.click(within(row).getByRole("button", { name: en["agents.forget"] }));
+  expect(callsOf(agents, "forget")).toEqual([{ id: "c-1" }]);
+  await within(section).findByRole("listitem", { name: /^Cursor / });
+  expect(within(section).queryByRole("listitem", { name: /^Claude Code / })).toBeNull();
+}
+
+describe("R-3.6.78: the connected agents", () => {
+  it("comes right after the vaults and lists each connection with its agent, vault, access, how and last seen", async () => {
+    const { section } = await openSettings();
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings.slice(0, 2)).toEqual([en["settings.vaults"], en["agents.title"]]);
+    const claude = await rowOf(section, "Claude Code");
+    expect(claude).toHaveTextContent("agent:claude");
+    expect(claude).toHaveTextContent("Vault: Personal");
+    expect(claude).toHaveTextContent(en["agents.access.edit"]);
+    expect(claude).toHaveTextContent(en["agents.row.command"]);
+    expect(claude).toHaveTextContent(/Last seen .*2026/);
+    // A command connection's Undo is its Disconnect (R-3.6.77): no Undo of its own.
+    expect(within(claude).queryByRole("button", { name: en["agents.undo"] })).toBeNull();
+    const cursor = await rowOf(section, "Cursor");
+    expect(cursor).toHaveTextContent("agent:cursor");
+    expect(cursor).toHaveTextContent(en["agents.access.read"]);
+    expect(cursor).toHaveTextContent("In /home/me/.cursor/mcp.json");
+    expect(cursor).toHaveTextContent(en["agents.row.notSeen"]);
+    expect(within(cursor).getByRole("button", { name: en["agents.undo"] })).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: en["agents.connect"] })).toBeInTheDocument();
+  });
+
+  it("disconnects a connection, which leaves the list", async () => {
+    const { section, agents } = await openSettings();
+    await userEvent.click(within(await rowOf(section, "Claude Code")).getByRole("button", { name: en["agents.disconnect"] }));
+    expect(callsOf(agents, "disconnect")).toEqual([{ id: "c-1" }]);
+    await within(section).findByRole("listitem", { name: /^Cursor / });
+    expect(within(section).queryByRole("listitem", { name: /^Claude Code / })).toBeNull();
+  });
+
+  it("leaves a key changed by hand alone, says so, and offers Forget", async () => {
+    const { section, agents } = await openSettings();
+    agents.disconnectOutcome = "changed";
+    await userEvent.click(within(await rowOf(section, "Claude Code")).getByRole("button", { name: en["agents.disconnect"] }));
+    expect(await within(section).findByText(en["agents.disconnect.changed"].replace("{target}", "Claude Code"))).toBeInTheDocument();
+    const row = await rowOf(section, "Claude Code");
+    expect(await within(row).findByText(en["agents.row.changed"])).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: en["agents.disconnect"] })).toBeNull();
+    await forgetsClaudeCode(section, row, agents);
+  });
+
+  it("shows the output of a remove command that failed, keeps the record and offers Forget", async () => {
+    const { section, agents } = await openSettings();
+    agents.disconnectOutcome = "failed";
+    await userEvent.click(within(await rowOf(section, "Claude Code")).getByRole("button", { name: en["agents.disconnect"] }));
+    const row = await rowOf(section, "Claude Code");
+    const alert = await within(row).findByRole("alert");
+    expect(alert).toHaveTextContent("Disconnecting didn’t work: Claude Code’s command failed");
+    expect(alert).toHaveTextContent("error: unknown option '--scope'");
+    await forgetsClaudeCode(section, row, agents);
+  });
+
+  it("shows a connection whose key is gone, with Forget only", async () => {
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    agents.connectionsData = agents.connectionsData.map((c) => (c.id === "c-1" ? { ...c, state: "gone" } : c));
+    const { section } = await openSettings(platform);
+    const row = await rowOf(section, "Claude Code");
+    expect(row).toHaveTextContent("No longer in Claude Code’s setup");
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([en["agents.forget"]]);
+  });
+
+  it("undoes a file connection, and says when the file changed since", async () => {
+    const { section, agents } = await openSettings();
+    agents.undoOutcome = "changed";
+    await userEvent.click(within(await rowOf(section, "Cursor")).getByRole("button", { name: en["agents.undo"] }));
+    expect(callsOf(agents, "undo")).toEqual([{ id: "c-2" }]);
+    expect(await within(section).findByText(en["agents.undo.changed"].replace("{path}", "/home/me/.cursor/mcp.json"))).toBeInTheDocument();
+    agents.undoOutcome = "restored";
+    await userEvent.click(within(await rowOf(section, "Cursor")).getByRole("button", { name: en["agents.undo"] }));
+    await within(section).findByRole("listitem", { name: /^Claude Code / });
+    expect(within(section).queryByRole("listitem", { name: /^Cursor / })).toBeNull();
+  });
+
+  it("waits for a slow Disconnect: it says so, and its buttons wait too, so a second click sends nothing", async () => {
+    const { section, agents } = await openSettings();
+    // The fake's Disconnect, answering only once `finish` is called.
+    const disconnect = agents.disconnect.bind(agents);
+    const calls: string[] = [];
+    let finish: () => void = () => undefined;
+    agents.disconnect = (id) => {
+      calls.push(id);
+      return new Promise((resolve, reject) => {
+        finish = () => {
+          disconnect(id).then(resolve, reject);
+        };
+      });
+    };
+    const row = await rowOf(section, "Claude Code");
+    const button = within(row).getByRole("button", { name: en["agents.disconnect"] });
+    await userEvent.click(button);
+    expect(await within(row).findByRole("status")).toHaveTextContent(en["agents.disconnecting"]);
+    expect(button).toBeDisabled();
+    // Every row waits: the record is one file, changed one action at a time.
+    for (const other of within(await rowOf(section, "Cursor")).getAllByRole("button")) expect(other).toBeDisabled();
+    await userEvent.click(button);
+    expect(calls).toEqual(["c-1"]);
+    finish();
+    await waitFor(() => {
+      expect(within(section).queryByRole("listitem", { name: /^Claude Code / })).toBeNull();
+    });
+    expect(within(section).queryByRole("alert")).toBeNull();
+    for (const other of within(await rowOf(section, "Cursor")).getAllByRole("button")) expect(other).toBeEnabled();
+  });
+
+  it("lists a connection of an agent app this build doesn't know, under its id", async () => {
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    agents.connectionsData = [...agents.connectionsData, { ...present(agents.connectionsData[0]), id: "c-9", target: "vscode", targetName: "vscode" }];
+    const { section } = await openSettings(platform);
+    expect(await rowOf(section, "vscode")).toHaveTextContent("agent:claude");
+    expect(await rowOf(section, "Cursor")).toBeInTheDocument();
+  });
+
+  it("says a row this build doesn't have can't be disconnected here, offers only Forget, and Forget drops it", async () => {
+    // Review question app-shell#4: the shell lists it as "unknown" and refuses its Disconnect.
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    agents.connectionsData = [...agents.connectionsData, { ...present(agents.connectionsData[0]), id: "c-9", target: "vscode", targetName: "vscode", state: "unknown", canUndo: false }];
+    const { section } = await openSettings(platform);
+    const row = await rowOf(section, "vscode");
+    expect(row).toHaveTextContent("This version of Allmend can’t disconnect vscode. Update Allmend, or remove the connection from this list with Forget; vscode’s setup stays as it is.");
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([en["agents.forget"]]);
+    await userEvent.click(within(row).getByRole("button", { name: en["agents.forget"] }));
+    expect(callsOf(agents, "forget")).toEqual([{ id: "c-9" }]);
+    await waitFor(() => {
+      expect(within(section).queryByRole("listitem", { name: /^vscode / })).toBeNull();
+    });
+    expect(callsOf(agents, "disconnect")).toEqual([]);
+  });
+
+  it("keeps a connection whose Disconnect the engine refused as a row it doesn't have, says why and offers Forget", async () => {
+    // A list read before the record changed: the refusal leaves the record, and the row says why.
+    const { section, agents } = await openSettings();
+    agents.disconnectOutcome = "unknown";
+    await userEvent.click(within(await rowOf(section, "Claude Code")).getByRole("button", { name: en["agents.disconnect"] }));
+    const said = en["agents.row.unknown"].replaceAll("{product}", "Allmend").replaceAll("{target}", "Claude Code");
+    expect(await within(section).findByText(said)).toBeInTheDocument();
+    const row = await rowOf(section, "Claude Code");
+    expect(within(row).queryByRole("button", { name: en["agents.disconnect"] })).toBeNull();
+    await forgetsClaudeCode(section, row, agents);
+  });
+
+  it("says when none is connected", async () => {
+    const platform = createFakePlatform("desktop");
+    present(platform.agents).connectionsData = [];
+    const { section } = await openSettings(platform);
+    expect(await within(section).findByText(en["agents.none"])).toBeInTheDocument();
+  });
+
+  it("reports an action the engine refused, in words", async () => {
+    const { section, agents } = await openSettings();
+    agents.disconnect = () => Promise.reject(new CoreError("io", "can't write"));
+    await userEvent.click(within(await rowOf(section, "Claude Code")).getByRole("button", { name: en["agents.disconnect"] }));
+    expect(await within(section).findByRole("alert")).toHaveTextContent(en["error.io"]);
+  });
+
+  it("names a file made read-only since, for Disconnect and Undo, instead of saying to try again", async () => {
+    // Regression: the refusal read "changed somewhere else in the meantime. Try again.", which can never work.
+    const { section, agents } = await openSettings();
+    const readOnly = () => Promise.reject(toCoreError({ code: "conflict", message: "read-only", refusal: { kind: "readOnly", path: "/nix/store/abc-mcp.json" } }));
+    const said = en["error.readOnly"].replace("{path}", "/nix/store/abc-mcp.json");
+    agents.disconnect = readOnly;
+    await userEvent.click(within(await rowOf(section, "Cursor")).getByRole("button", { name: en["agents.disconnect"] }));
+    expect(await within(section).findByRole("alert")).toHaveTextContent(said);
+    expect(within(section).getByRole("alert")).not.toHaveTextContent(en["error.conflict"]);
+    agents.undo = readOnly;
+    await userEvent.click(within(await rowOf(section, "Cursor")).getByRole("button", { name: en["agents.undo"] }));
+    expect(await within(section).findByRole("alert")).toHaveTextContent(said);
+    expect(await rowOf(section, "Cursor")).toBeInTheDocument();
+  });
+
+  it("says once that a damaged list of connections was kept aside (R-3.6.77)", async () => {
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    const { path, kept } = AGENTS_FIXTURE.recordsMovedAside.movedAside;
+    agents.recordsData = { movedAside: { path, kept }, locked: null };
+    const { section } = await openSettings(platform);
+    const said = en["agents.records.movedAside"].replace("{product}", "Allmend").replace("{path}", path).replace("{kept}", kept);
+    expect(await within(section).findByText(said)).toBeInTheDocument();
+    // Told once: the shell answers it a single time, and a reload keeps the notice up meanwhile.
+    await userEvent.click(within(await rowOf(section, "Claude Code")).getByRole("button", { name: en["agents.disconnect"] }));
+    await waitFor(() => {
+      expect(callsOf(agents, "records").length).toBeGreaterThan(1);
+    });
+    expect(within(section).getByText(said)).toBeInTheDocument();
+    expect(agents.recordsData.movedAside).toBeNull();
+  });
+
+  it("says why connections can't be changed now, and names it when an action is refused (R-3.6.77)", async () => {
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    const path = AGENTS_FIXTURE.recordsLocked.lockedPath;
+    agents.recordsData = { movedAside: null, locked: { path, why: "newerVersion" } };
+    const { section } = await openSettings(platform);
+    const newer = en["error.connectionsNewer"].replace("{product}", "Allmend").replace("{path}", path);
+    expect(await within(section).findByText(newer)).toBeInTheDocument();
+    const unreadable = en["error.connectionsUnreadable"].replace("{product}", "Allmend").replace("{path}", path);
+    agents.undo = () => Promise.reject(toCoreError({ code: "unavailable", message: "locked", refusal: { kind: "connectionsLocked", path, why: "unreadable" } }));
+    await userEvent.click(within(await rowOf(section, "Cursor")).getByRole("button", { name: en["agents.undo"] }));
+    expect(await within(section).findByRole("alert")).toHaveTextContent(unreadable);
+    expect(within(section).getByRole("alert")).not.toHaveTextContent(en["error.unavailable"]);
+  });
+
+  it("reads the records again after a refused action, so the standing notice follows the refusal's reason (R-3.6.77)", async () => {
+    // Regression: only a successful action re-read the records, so a refusal of a record locked
+    // since the section opened left the notice missing, or saying an older reason.
+    const { section, agents } = await openSettings();
+    const path = AGENTS_FIXTURE.recordsLocked.lockedPath;
+    const state = en["error.connectionsUnreadable"].replace("{product}", "Allmend").replace("{path}", path);
+    expect(await rowOf(section, "Cursor")).toBeInTheDocument();
+    expect(within(section).queryByText(state)).toBeNull();
+    agents.recordsData = { movedAside: null, locked: { path, why: "unreadable" } };
+    agents.undo = () => Promise.reject(toCoreError({ code: "unavailable", message: "locked", refusal: { kind: "connectionsLocked", path, why: "unreadable" } }));
+    await userEvent.click(within(await rowOf(section, "Cursor")).getByRole("button", { name: en["agents.undo"] }));
+    // The refusal says nothing was changed; the standing notice states only why, as a state.
+    expect(await within(section).findByRole("alert")).toHaveTextContent(`${state} ${en["error.nothingChanged"]}`);
+    expect(await within(section).findByText(state)).toHaveAttribute("role", "status");
+  });
+
+  it("says so when the records can't be read at all, and still lists the connections", async () => {
+    const platform = createFakePlatform("desktop");
+    present(platform.agents).records = () => Promise.reject(new CoreError("unavailable", "home folder unknown"));
+    const { section } = await openSettings(platform);
+    expect(await within(section).findByRole("alert")).toHaveTextContent(en["error.unavailable"]);
+    expect(await rowOf(section, "Claude Code")).toBeInTheDocument();
+    expect(await rowOf(section, "Cursor")).toBeInTheDocument();
+  });
+
+  it("on the web, says to connect from the desktop app instead", async () => {
+    window.location.hash = "#/settings";
+    renderApp({ core: createDemoCore({ conflicts: false }), platform: createFakePlatform("web") });
+    const section = await screen.findByRole("region", { name: en["agents.title"] });
+    expect(section).toHaveTextContent(en["agents.webOnly"]);
+    expect(within(section).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("R-3.6.81: Use allmend in my terminal", () => {
+  const terminal = async (section: HTMLElement) => within(section).findByRole("group", { name: "Use allmend in my terminal" });
+
+  it("shows the exact lines before adding them, adds them, and undoes them", async () => {
+    const { section, agents } = await openSettings();
+    const group = await terminal(section);
+    expect(group).toHaveTextContent("these lines go at the end of /home/me/.zshrc");
+    expect(group).toHaveTextContent("# >>> allmend >>>");
+    await userEvent.click(within(group).getByRole("button", { name: en["agents.terminal.add"] }));
+    expect(callsOf(agents, "terminalAdd")).toEqual([null]);
+    expect(await within(group).findByText("Added to /home/me/.zshrc. Terminals you open from now on find allmend.")).toBeInTheDocument();
+    await userEvent.click(within(group).getByRole("button", { name: en["agents.undo"] }));
+    expect(callsOf(agents, "terminalUndo")).toEqual([null]);
+    expect(await within(group).findByRole("button", { name: en["agents.terminal.add"] })).toBeInTheDocument();
+  });
+
+  it("names a shell file made read-only since when Undo leaves it, instead of saying to try again", async () => {
+    const { section, agents } = await openSettings();
+    const group = await terminal(section);
+    await userEvent.click(within(group).getByRole("button", { name: en["agents.terminal.add"] }));
+    agents.terminalUndo = () => Promise.reject(toCoreError({ code: "conflict", message: "read-only", refusal: { kind: "readOnly", path: "/home/me/.zshrc" } }));
+    await userEvent.click(await within(group).findByRole("button", { name: en["agents.undo"] }));
+    expect(await within(section).findByRole("alert")).toHaveTextContent(en["error.readOnly"].replace("{path}", "/home/me/.zshrc"));
+  });
+
+  it("says where allmend is when it is on PATH already, and that there is none in a build without it", async () => {
+    const platform = createFakePlatform("desktop");
+    present(platform.agents).terminalData = decodeTerminal(AGENTS_FIXTURE.terminalOnPath);
+    const { section } = await openSettings(platform);
+    const group = await terminal(section);
+    expect(group).toHaveTextContent("allmend is already on your PATH: /usr/bin/allmend");
+    expect(within(group).queryByRole("button")).toBeNull();
+  });
+
+  it("on Windows, says the folder is added to the user's Path, not lines to a file", async () => {
+    const platform = createFakePlatform("desktop");
+    present(platform.agents).terminalData = decodeTerminal(AGENTS_FIXTURE.terminalWindows);
+    const { section, agents } = await openSettings(platform);
+    const group = await terminal(section);
+    expect(group).toHaveTextContent("So that your terminal finds allmend, this folder is added to your user Path:");
+    expect(group).not.toHaveTextContent("these lines");
+    expect(group).toHaveTextContent("C:\\Users\\me\\AppData\\Local\\Allmend\\bin");
+    await userEvent.click(within(group).getByRole("button", { name: en["agents.terminal.add"] }));
+    expect(callsOf(agents, "terminalAdd")).toEqual([null]);
+    expect(await within(group).findByText("Added to your user Path. Terminals you open from now on find allmend.")).toBeInTheDocument();
+  });
+
+  it("shows the lines to add by hand, with no button, when the shell's file can't be written", async () => {
+    // A ~/.zshrc linked into the read-only Nix store (home-manager), or a link that loops.
+    const platform = createFakePlatform("desktop");
+    present(platform.agents).terminalData = decodeTerminal(AGENTS_FIXTURE.terminalReadOnly);
+    const { section } = await openSettings(platform);
+    const group = await terminal(section);
+    expect(group).toHaveTextContent("/home/me/.zshrc can’t be written to (it’s read-only, or a link that loops), so add these lines to your shell setup yourself:");
+    expect(group).toHaveTextContent("export PATH=\"/home/me/.local/share/allmend/bin:$PATH\"");
+    expect(within(group).queryByRole("button")).toBeNull();
+  });
+
+  it("says the shell's file can't be read, not that it is read-only, and shows the lines to add by hand", async () => {
+    const platform = createFakePlatform("desktop");
+    present(platform.agents).terminalData = decodeTerminal(AGENTS_FIXTURE.terminalUnreadable);
+    const { section } = await openSettings(platform);
+    const group = await terminal(section);
+    expect(group).toHaveTextContent("/home/me/.zshrc can’t be read, so it’s left as it is. Add these lines to your shell setup yourself:");
+    expect(group).not.toHaveTextContent("read-only");
+    expect(group).toHaveTextContent("export PATH=\"/home/me/.local/share/allmend/bin:$PATH\"");
+    expect(within(group).queryByRole("button")).toBeNull();
+  });
+
+  it("says the build carries no allmend", async () => {
+    const platform = createFakePlatform("desktop");
+    present(platform.agents).terminalData = decodeTerminal(AGENTS_FIXTURE.terminalNoCli);
+    const { section } = await openSettings(platform);
+    expect(await terminal(section)).toHaveTextContent("This copy of the app doesn’t include the allmend program.");
+  });
+});

@@ -1397,6 +1397,10 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   <path> <name>`, `allmend file move <path> <folder>` and `allmend file delete <path>` are
   `rename_file`, `move_file` and `delete_file` (R-3.10.25) on a file that is not a note, named by
   its vault path (a note is exit 1), printing and giving JSON as R-3.3.85 says.
+- **R-3.3.87** `allmend claim`, `release` and `next` as an agent (`--as agent:<name>`, `next
+  --for agent:<name>`) note its presence as the note and file commands do (R-3.3.84: `client`
+  null, `read_only` false, `instance` from `--instance`), so the app sees a CLI-only agent the way
+  it sees an MCP one (docs/proposals/agents-in-the-app.md step 2). A person's handle notes none.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -1845,7 +1849,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   cards: both versions with who and when, and Keep mine, Keep theirs and Keep both, which the core
   resolves.
 - **R-3.6.25** Settings lists the mounted vaults (close one; open a folder where the platform can),
-  then the language (R-3.6.5), the date format ("Follow language", the default, or one of
+  then the agents (R-3.6.78), the language (R-3.6.5), the date format ("Follow language", the default, or one of
   `27.11.2026`, `27/11/2026`, `11/27/2026`, `2026-11-27`, each option showing today's date in it;
   remembered on the device and applied at once, R-3.6.7; quick capture reads numeric dates in its
   order, sent to the core as `date_order`, R-3.7.12; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md), the theme (R-3.6.8), and says that connecting to a sync server comes
@@ -2500,6 +2504,109 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   since its mount moves with every launch). A copy that can't be made (on Windows, one an agent
   is running) is a warning and is tried again at the next start. Tauri's packaging puts a sidecar beside the app's program, so the deb and rpm install the CLI as `/usr/bin/allmend`, on `PATH` from the install on, as system packages are expected to; the AppImage, dmg and msi put it on `PATH` only on request (§Q9 (a); product owner's standing instruction, 2026-11-29, decision 2026-11-29-wayland-gets-allmend-add-gui-…). Each release also builds the CLI as static Linux programs (musl, x86_64 and
   aarch64) with SHA-256 sums, for the sandboxes people bring (a container, a VM), checked to link no shared library and to work with an empty environment.
+- **R-3.6.75** Connect's targets are data (docs/proposals/agents-in-the-app.md §3.2, step 2;
+  E4): one row per agent app in `app/src-tauri/src/connect/targets.rs` with its product name, the
+  default agent name, how it is detected, how it is connected on each OS and how it is
+  disconnected, and whether it can run in the user's own sandbox. A new agent app is one row; the
+  engine has no branch per app. Each row connects in one of three ways: **its own command**
+  (Claude Code `claude mcp add --scope local <server> -- <line>` run in the vault folder and `claude
+  mcp remove --scope local <server>`; Gemini CLI `gemini mcp add -s user <server> <line>` and
+  `gemini mcp remove -s user <server>`; OpenClaw `openclaw mcp set <server> '<json>'` and
+  `openclaw mcp unset <server>`), **a config file** Connect edits (Claude Desktop
+  `claude_desktop_config.json` and Cursor `~/.cursor/mcp.json`, `mcpServers`; GitHub Copilot
+  `$COPILOT_HOME/mcp-config.json`, default `~/.copilot/mcp-config.json`, `mcpServers` with `type:
+  "local"`, the file Copilot CLI and VS Code's agent mode both read, so one row serves both;
+  Codex CLI `$CODEX_HOME/config.toml`, default `~/.codex/config.toml`, a `[mcp_servers.<server>]`
+  table; Hermes Agent `$HERMES_HOME/config.yaml`, `mcp_servers`; Goose `config.yaml`,
+  `extensions` with `type: stdio`), at the path the row gives for this OS and the app's own
+  override variable when set, or **Copy setup** where the row has no confirmed way on this OS
+  (Codex CLI on Windows; VS Code's own profile file, whose path isn't confirmed, is not used;
+  docs/decisions/2026-11-29-connect-edits-a-config-file-where-the-command-can-t-undo-and.md). A
+  row is detected when one of its programs is on `PATH` (or in the usual install folders:
+  `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, since an app started from the desktop
+  may not get the shell's `PATH`) or one of its folders exists; nothing else of another app is
+  read. Detected rows come first. Every setup names the agent `agent:<name>` (`--as`, R-3.3.82),
+  checked as R-3.3.8 says; the default is the row's (`claude`, `claude-desktop`, `copilot`,
+  `codex`, `gemini`, `cursor`, `openclaw`, `hermes`, `goose`; §Q5 (a)). The server it adds is
+  `allmend-<vault>` (the vault's name in lower case, every run of other characters one `-`, at
+  most 40 bytes; `allmend` when nothing is left) and runs the per-user copy of the CLI (R-3.6.74)
+  as `mcp --vault <vault folder> --as agent:<name>`, plus `--read-only` when the user chose "Can
+  only read" (§Q6 (a): "Can edit" is the default). A build that carries no CLI points at the
+  `allmend` beside the app's program, and with neither Connect offers Copy setup only. No setup
+  holds a secret: stdio MCP needs none.
+- **R-3.6.76** A connection is planned before anything changes (§3.2 step 3): for a config file,
+  its path and a line diff of the file as it is and as it would be; for a command, the exact
+  command and the folder it runs in; and the server line and config block for Copy setup. A file
+  edit inserts or replaces the one key `<server>` under the row's table and keeps every other
+  byte of the file: JSON (without comments; a file with comments or that isn't JSON is refused
+  and Copy setup offered), TOML (`toml_edit`, which keeps the rest as written) and YAML (a block
+  mapping edited by lines, then parsed back: the result must equal the file's own data plus the
+  entry, else the edit is refused). A file that doesn't exist is created with only the entry, its
+  folder too. Connecting re-reads the file and refuses when it changed since the plan was shown
+  (the user reviews again). Before the write the file is copied to `<file>.allmend-backup`; the
+  write is atomic (a copy beside it, then a rename) and keeps the file's permissions. A command
+  runs with the folder of its program added to `PATH` (an npm-installed CLI needs its `node`) and
+  at most 60 s; a command that fails or times out changes nothing on our side and its output is
+  shown. Connecting a vault again on the same row replaces our entry (a command row removes ours
+  first, since its command refuses a name it has; when that remove worked and the add then
+  fails, the old record is dropped, since our entry is gone from the other app). Either way the outcome is an expected one, logged as a warning at most, never an error.
+  A config file that is a symbolic link (GNU stow, yadm, home-manager, a dotfiles repository) is written through: the chain is followed to its end, that file is replaced atomically in its own folder with the backup beside it, and the link stays a link (Connect, Disconnect and Undo alike); a chain that loops is refused (`unreadable`), and a target that is read-only (or, on Unix, in a read-only folder, such as the Nix store) is never written: Copy setup with reason `readOnly` (assumed 2026-11-29, not confirmed).
+- **R-3.6.77** What Connect changed is recorded in `connections.json` in the app's config folder
+  on this device, never in a vault: per connection the row, the vault folder and name, the agent's
+  name, its access, the server name, how it was connected (command or file), the file and the
+  entry written, the backup and its SHA-256, the file's SHA-256 after the write, and when. **Undo**,
+  offered while the file still has the hash Connect left and the backup still has the hash this
+  Connect gave it (every Connect and Disconnect of a file writes the one backup; decision
+  2026-11-29-undo-restores-the-shared-backup-only-while-it-holds-that-con), restores the backup (or
+  removes the file Connect created, and the folders it made for it while they are empty); Undo of connecting a vault again brings back the record that
+  Connect replaced. A command connection's Undo is its Disconnect. **Disconnect**
+  removes only our key, as a minimal edit with a new backup, and only while the key still holds
+  the entry we wrote; a key changed by hand is shown as such and left alone, and a key already
+  gone only drops the record. A command connection runs the row's remove command. **Forget**
+  drops a record without touching the other app.
+  A record of a row this build doesn't have (written by a newer version or by hand) is listed as "can't be disconnected by this version" with Forget only, and its Disconnect is refused (`unknown`) with nothing done and the record kept, so only Forget drops it (review question app-shell#4) (assumed 2026-11-29, not confirmed).
+  For a symbolic link the record also keeps the file written at its end (`link_target`), and Undo applies only while the link still leads there; Undo of a file Connect created through a dangling link removes that file and leaves the link (assumed 2026-11-29, not confirmed).
+  `connections.json` is never saved over what it can't read (review question app-shell#8): a file that isn't JSON of this shape is moved aside to `connections.json.damaged-<UTC time>` (never deleted) before anything is saved, and Settings → Agents says so once; while it can't be read (any error but "not found") or a newer version wrote it (`version` above the one this build writes), Connect, Disconnect, Undo and Forget refuse with the reason ("Can't change connections now: …"), shown in Settings → Agents, and nothing is written; a save keeps the fields this build doesn't know, at the top and in each record (assumed 2026-11-29, not confirmed).
+- **R-3.6.78** Settings → Agents (docs/proposals/agents-in-the-app.md §3.2, step 3), after the
+  vaults: the connected agents (row, agent name, vault, access, how, the file or "through its own
+  command", last seen from presence R-3.3.83; Disconnect, Undo while it applies, Forget once
+  disconnecting can't), "Connect an agent", and "Use `allmend` in my terminal" (R-3.6.81). The
+  Connect dialog: choose the agent (detected ones first and marked, then the rest, then "Another
+  agent"), choose how (**Connect** with one button where the row connects on this OS; **Use in
+  your sandbox**, marked recommended, for the rows that run in one; **Copy setup** always), the
+  vault when several are open, the agent's name (`agent:` and the editable default) and access
+  ("Can edit", "Can only read"), then review the planned change and connect. It is a modal
+  dialog: focus moves into it and stays there, Escape closes it, every step has a heading and its
+  controls are labelled, the diff is text a screen reader reads. The web build shows "Connect
+  agents from the desktop app; connecting from here comes with sync." instead. Product names,
+  commands and file contents are never translated.
+- **R-3.6.79** The live check (§3.2 step 5): after connecting, or "Check connection" after the
+  sandbox or Copy setup steps, the dialog says "Waiting for <name>…" with one thing to ask the
+  agent ("What's in my Allmend inbox?", in the UI language), and turns to "Connected" when the
+  agent's presence (R-3.3.83, R-3.3.87) in that vault is newer than the check's start, polled every
+  second. After two minutes it adds the row's hint (restart Claude Desktop, Cursor or Goose; start
+  a new Claude Code, Codex or Gemini session in the vault folder; `/reload mcp` in Hermes Agent;
+  trust the folder in Copilot CLI) and keeps waiting until the user closes it.
+- **R-3.6.80** "Use in your sandbox" (decision 2026-11-29-sandboxed-agents-mean-bring-your-own-…):
+  three steps, each copyable. 1: get the self-contained `allmend` into the sandbox: the per-user
+  copy's path on this computer (mount it read-only on a Linux host) or, for any Linux sandbox, the
+  static builds each release carries (`allmend-x86_64-unknown-linux-musl`,
+  `allmend-aarch64-unknown-linux-musl`, with SHA-256 sums; the download address comes with the
+  first release, assumed 2026-11-29, not confirmed). 2: mount only the vault, read-write, at
+  `/vault` (the folder shown). 3: the agent's MCP setup inside the sandbox, from the same row:
+  its command or config block, with `allmend mcp --vault /vault --as agent:<name>` (Claude Code at
+  user scope there, since the sandbox's folder is its own). Then "Check connection" (R-3.6.79).
+  The choice's line says only what the steps set up ("Shows the steps to run the agent in your own sandbox with only this vault mounted."), never that the agent sees nothing else: the sandbox is the user's, the app doesn't enforce it (assumed 2026-11-29, not confirmed).
+- **R-3.6.81** "Use `allmend` in my terminal" (§Q9 (a)): when `allmend` is already on `PATH`
+  (the deb and rpm install it, R-3.6.74) it says where; else it shows the change and makes it on
+  request: on Linux and macOS a marked block (`# >>> allmend >>>` … `# <<< allmend <<<`) adding the
+  copy's folder to `PATH` at the end of the login shell's file (`~/.zshrc` for zsh, `~/.bashrc`
+  for bash on Linux and `~/.bash_profile` on macOS, `~/.config/fish/conf.d/allmend.fish` for fish,
+  else `~/.profile`), with a backup; on Windows the folder appended to the user's `Path`, read
+  and written in the registry as stored (`%VARS%` unexpanded, its value kind kept), and the
+  setting says a folder is added to the user's Path rather than lines to a file. Undo removes
+  exactly that block or that entry. It applies to terminals opened afterwards.
+  A shell file that is a symbolic link is written through to its target, the backup beside the target, and the link stays (Undo too); when the target is read-only (home-manager's Nix store), the link loops or the file can't be read, nothing is written: the setting shows the lines to add by hand, without a button, saying which applies (a file that can't be read is said as such, state `unreadable`) (assumed 2026-11-29, not confirmed).
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.

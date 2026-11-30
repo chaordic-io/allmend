@@ -600,3 +600,58 @@ fn r_3_4_30_next_claim_refuses_a_claim_the_server_cannot_confirm() {
     assert!(!log.contains("\"action\":\"claim\""), "{log}");
     shared.server.assert_no_error_lines();
 }
+
+#[test]
+fn r_3_3_87_claim_release_and_next_note_the_agents_presence() {
+    // R-3.3.87: `claim`, `release` and `next` as an agent note its presence as the note
+    // commands do (R-3.3.83, R-3.3.84): `client` null, `read_only` false, `instance` from
+    // `--instance`; as a person, none.
+    let (home, dir) = local_vault();
+    let (h, d) = (home.path(), dir.path());
+    let presence = |name: &str| -> Option<Value> {
+        fs::read_to_string(d.join(format!(".allmend/local/agents/{name}.json")))
+            .ok()
+            .map(|t| serde_json::from_str(&t).unwrap())
+    };
+    ok(h, d, &["next", "--for", "agent:scout"]);
+    let seen = presence("scout").expect("next notes presence");
+    assert_eq!(seen["name"], "scout");
+    assert_eq!(seen["instance"], Value::Null);
+    assert_eq!(seen["client"], Value::Null);
+    assert_eq!(seen["read_only"], false);
+    ok(
+        h,
+        d,
+        &[
+            "claim",
+            "t-bugs",
+            "--as",
+            "agent:claude",
+            "--instance",
+            "laptop-1",
+        ],
+    );
+    let seen = presence("claude").expect("claim notes presence");
+    assert_eq!(seen["instance"], "laptop-1");
+    fs::remove_file(d.join(".allmend/local/agents/claude.json")).unwrap();
+    ok(
+        h,
+        d,
+        &[
+            "release",
+            "t-bugs",
+            "--as",
+            "agent:claude",
+            "--instance",
+            "laptop-1",
+        ],
+    );
+    assert!(presence("claude").is_some(), "release notes presence");
+    // A person's claim is no agent's presence.
+    ok(h, d, &["claim", "t-docs", "--as", "sam"]);
+    let names: Vec<String> = fs::read_dir(d.join(".allmend/local/agents"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+}

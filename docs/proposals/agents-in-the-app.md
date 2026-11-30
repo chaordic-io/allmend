@@ -354,8 +354,9 @@ except the one config file it is asked to change *(convention)*.
 **The flow, per target:**
 
 1. **Choose how:** "Run sandboxed (recommended)" or "Connect directly", where both exist. The
-   sandboxed choice says why in one line: "The agent can see this vault and nothing else on your
-   computer."
+   sandboxed choice says why in one line: "Shows the steps to run the agent in your own sandbox
+   with only this vault mounted." (reworded 2026-11-29 from "The agent can see this vault and
+   nothing else", which the app can't enforce in a sandbox the user brings; review app-ui-tasks#4)
 2. **Name and access:** the agent's name (default `claude`, `claude-desktop`, `copilot`,
    `codex`, `gemini`, `cursor`, `vscode`, `openclaw`, `hermes` or `goose`, editable; §Q5), shown with its generated mark and colour (§3.3). Then "Can edit" or
    "Can only read" (`--read-only`; §Q6).
@@ -851,6 +852,17 @@ follow in the first update. The recommendation is to keep all of it: the visuals
   (`crates/vault-core/src/vault/presence.rs`, R-3.3.83); `allmend add --gui` and the app's
   `--capture` hand-over (R-3.6.73; decision 2026-11-29-capture-requests-reach-a-running-app-over-loopback-with-a-to).
   The deb and rpm put `allmend` on `PATH` as `/usr/bin/allmend` (assumed, R-3.6.74; §Q9).
+- **Steps 2 and 3** (2026-11-29): the Connect engine in `app/src-tauri/src/connect/` (the
+  targets table as data, detection, plans as a diff or the exact command, minimal JSON/TOML/YAML
+  edits with a backup, Undo, Disconnect, `connections.json`; R-3.6.75 to R-3.6.77), tested
+  against the real Claude Code and Gemini CLIs in a temporary home and with real files for the
+  rest; Settings → Agents, the Connect dialog, "Use in your sandbox", Copy setup, the live check
+  and "Use `allmend` in my terminal" (R-3.6.78 to R-3.6.81); `claim`, `release` and `next` note
+  presence (R-3.3.87). One button: Claude Code, GitHub Copilot (CLI and VS Code, one row: they
+  share `~/.copilot/mcp-config.json`), Codex CLI (Linux, macOS), Gemini CLI, Claude Desktop,
+  Cursor, OpenClaw, Hermes Agent, Goose; Copy setup: Codex CLI on Windows (its path unconfirmed),
+  and any row whose program or file isn't found to be editable (decision
+  2026-11-29-connect-edits-a-config-file-where-the-command-can-t-undo-and).
 
 ## Q-a. Answers
 

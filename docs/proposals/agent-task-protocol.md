@@ -707,3 +707,10 @@ tracker or a coordination format for shared work items.
 **Deferred (2026-11-29):** product owner: "I think open-agent task protocol can wait. Also, we should
 research if any existing efforts exist, such that we do not jump the gun." Not built before the
 first release; a prior-art review comes first (see "Prior art").
+
+**Backlog (2026-11-29):** product owner: "It might be worth deferring the writing of it until we have
+battle-tested our approach with real users. It's a candidate for it, but can probably go quite far
+down the backlog." Agreed. Picked up only when (1) real users have used the conventions long enough
+that they've stopped changing, and (2) someone outside (an agent maker, a tool reading vaults) asks
+for it. Until then, a design note only: name task states and MCP tools so they map onto A2A and MCP
+(see "Prior art").

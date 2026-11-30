@@ -1,0 +1,434 @@
+// R-3.6.78 to R-3.6.80: the Connect dialog's steps on each path, against the fake connect engine
+// (app/src/test/fakeAgents.ts).
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { VaultId, VaultSummary } from "../../core/types";
+import en from "../../i18n/locales/en-US.json";
+import { createDemoCore } from "../../test/demoData";
+import { callsOf, type FakeAgents } from "../../test/fakeAgents";
+import { VAULT } from "../../test/fakeCore";
+import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
+import { HINT_AFTER_MS, POLL_MS } from "./ConnectDialog";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+type User = ReturnType<typeof userEvent.setup>;
+
+async function openConnect({ platform = createFakePlatform("desktop"), vaults }: { platform?: FakePlatform; vaults?: VaultSummary[] } = {}) {
+  window.location.hash = "#/settings";
+  const core = createDemoCore({ conflicts: false });
+  if (vaults !== undefined) core.data.vaults = vaults;
+  const user: User = vi.isFakeTimers() ? userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) }) : userEvent.setup();
+  renderApp({ core, platform });
+  const open = await screen.findByRole("button", { name: en["agents.connect"] });
+  await user.click(open);
+  const dialog = await screen.findByRole("dialog", { name: en["connect.title"] });
+  await within(dialog).findByRole("heading", { name: en["connect.step.agent"] });
+  return { dialog, user, open, agents: present(platform.agents) };
+}
+
+const choose = (dialog: HTMLElement, name: RegExp | string) => within(dialog).getByRole("button", { name: typeof name === "string" ? new RegExp(`^${name}`) : name });
+
+/** Picks the agent and the way, and waits for the name and access step. */
+async function toDetails(dialog: HTMLElement, user: User, target: string, way?: string) {
+  await user.click(choose(dialog, target));
+  if (way !== undefined) {
+    await within(dialog).findByRole("heading", { name: new RegExp(`^How should`) });
+    await user.click(choose(dialog, way));
+  }
+  await within(dialog).findByRole("heading", { name: en["connect.step.details"] });
+}
+
+const PLAN_REQUEST = (target: string, agent: string, readOnly = false) => ({ target, vault: VAULT.id, agent, readOnly });
+
+describe("R-3.6.78: the Connect dialog", () => {
+  it("is a modal dialog: focus moves into it, and Escape closes it and gives focus back", async () => {
+    const { dialog, user, open } = await openConnect();
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(open).toHaveFocus();
+  });
+
+  it("lists the agents found on this computer first and marked, then the rest, then Another agent", async () => {
+    const { dialog } = await openConnect();
+    const names = within(within(dialog).getByRole("list", { name: en["connect.step.agent"] }))
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(names[0]).toBe(`Claude Code ${en["connect.found"]}`);
+    expect(names[1]).toBe(`Cursor ${en["connect.found"]}`);
+    expect(names.slice(2, -1).every((n) => !n.includes(en["connect.found"]))).toBe(true);
+    expect(names.at(-1)).toMatch(new RegExp(`^${en["connect.other"]}`));
+    expect(names).toHaveLength(10);
+  });
+
+  it("connects Claude Code by its own command: the exact command and folder, then the live check", async () => {
+    const { dialog, user, agents } = await openConnect();
+    await user.click(choose(dialog, "Claude Code"));
+    const ways = within(await within(dialog).findByRole("list", { name: "How should Claude Code connect?" })).getAllByRole("button");
+    expect(ways.map((b) => b.textContent.split(" ")[0])).toEqual(["Connect", "Use", "Copy"]);
+    expect(ways[1]).toHaveTextContent(en["connect.recommended"]);
+    await user.click(choose(dialog, en["connect.how.connect"]));
+    await within(dialog).findByRole("heading", { name: en["connect.step.details"] });
+    // The default name comes from the engine; "Can edit" is the default access.
+    expect(within(dialog).getByRole("textbox", { name: en["connect.name"] })).toHaveValue("claude");
+    expect(within(dialog).getByRole("radio", { name: en["agents.access.edit"] })).toBeChecked();
+    expect(dialog).toHaveTextContent("agent:");
+    // One vault open: named, no picker.
+    expect(within(dialog).getByText("Vault: Personal")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    const review = await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    expect(review).toHaveFocus();
+    expect(within(dialog).getByText(/^claude mcp add --scope local allmend-personal -- /)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(`${en["connect.review.folder"]} /home/me/Personal`);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
+    expect(await within(dialog).findByRole("heading", { name: "Waiting for Claude Code…" })).toBeInTheDocument();
+    expect(callsOf(agents, "plan")).toEqual([PLAN_REQUEST("claude-code", "claude")]);
+    expect(callsOf(agents, "connect")).toEqual([{ ...PLAN_REQUEST("claude-code", "claude"), token: "t-1" }]);
+    expect(within(dialog).getByText("What’s in my Allmend inbox?")).toBeInTheDocument();
+  });
+
+  it("connects Cursor by its file: the path, the diff as text, and that nothing secret is written", async () => {
+    const { dialog, user, agents } = await openConnect();
+    await user.click(choose(dialog, "Cursor"));
+    const ways = within(await within(dialog).findByRole("list", { name: "How should Cursor connect?" })).getAllByRole("button");
+    // No sandbox for a desktop app.
+    expect(ways.map((b) => b.textContent.split(" ")[0])).toEqual(["Connect", "Copy"]);
+    expect(ways[0]).toHaveTextContent("Adds Allmend to /home/me/.cursor/mcp.json. You see the change first.");
+    await user.click(present(ways[0]));
+    await within(dialog).findByRole("heading", { name: en["connect.step.details"] });
+    await user.click(within(dialog).getByRole("radio", { name: en["agents.access.read"] }));
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    expect(dialog).toHaveTextContent("/home/me/.cursor/mcp.json");
+    expect(within(dialog).queryByText(en["connect.review.created"])).toBeNull();
+    const diff = within(dialog).getByLabelText("Change to /home/me/.cursor/mcp.json");
+    // Text a screen reader reads, + and - kept; the marks are only styling.
+    expect(diff.textContent).toContain('+    "allmend-personal": {');
+    expect(diff.textContent).toContain('-    "other": { "command": "other" }');
+    expect(diff.textContent).toContain("--read-only");
+    expect(diff.querySelectorAll(".connect__diff-line--add").length).toBeGreaterThan(1);
+    expect(diff.querySelectorAll(".connect__diff-line--del")).toHaveLength(1);
+    expect(within(dialog).getByText(en["connect.review.secret"])).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Cursor…" });
+    expect(callsOf(agents, "connect")).toEqual([{ ...PLAN_REQUEST("cursor", "cursor", true), token: "t-1" }]);
+    // The new connection is in Settings behind the dialog, in place of the vault's earlier Cursor
+    // connection (connecting a vault again on a row replaces its record, R-3.6.76).
+    await waitFor(() => {
+      expect(callsOf(agents, "connections").length).toBeGreaterThan(1);
+    });
+    expect(screen.getAllByRole("listitem", { name: /^Cursor / })).toHaveLength(1);
+  });
+
+  it("marks a file Connect would create", async () => {
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    const plan = agents.plan.bind(agents);
+    agents.plan = async (request) => {
+      const planned = await plan(request);
+      return planned.change?.kind === "file" ? { ...planned, change: { ...planned.change, created: true } } : planned;
+    };
+    const { dialog, user } = await openConnect({ platform });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    expect(await within(dialog).findByText(en["connect.review.created"])).toBeInTheDocument();
+  });
+
+  it("shows an invalid agent name at the field, from the engine's error", async () => {
+    const { dialog, user, agents } = await openConnect();
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    const name = within(dialog).getByRole("textbox", { name: en["connect.name"] });
+    await user.clear(name);
+    await user.type(name, "my agent");
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    expect(await within(dialog).findByText(en["connect.name.invalid"])).toBeInTheDocument();
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveAccessibleDescription(en["connect.name.invalid"]);
+    expect(callsOf(agents, "plan")).toEqual([]);
+    await user.clear(name);
+    await user.type(name, "my-agent");
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    expect(callsOf(agents, "plan")).toEqual([PLAN_REQUEST("cursor", "my-agent")]);
+  });
+
+  it("R-3.6.76: a file changed since the review is planned again and shown again", async () => {
+    const { dialog, user, agents } = await openConnect();
+    agents.connectOutcomes.push("changedSincePlan");
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    await user.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
+    expect(await within(dialog).findByText(en["connect.review.changed"])).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { name: en["connect.step.review"] })).toBeInTheDocument();
+    expect(callsOf(agents, "plan")).toHaveLength(2);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Cursor…" });
+    // The second connect passes the new plan's token.
+    expect(callsOf(agents, "connect").map((c) => (c as { token: string }).token)).toEqual(["t-1", "t-2"]);
+  });
+
+  it("R-3.6.76: a command that failed shows its output and stays on the review", async () => {
+    const { dialog, user, agents } = await openConnect();
+    agents.connectOutcomes.push("failed");
+    await toDetails(dialog, user, "Claude Code", en["connect.how.connect"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    await user.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(en["connect.review.failed"]);
+    expect(alert).toHaveTextContent("error: unknown option '--scope'");
+    expect(within(dialog).getByRole("button", { name: en["connect.connect"] })).toBeEnabled();
+  });
+
+  it("offers Copy setup in the review when the engine can't change the file, saying why", async () => {
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    const plan = agents.plan.bind(agents);
+    agents.plan = async (request) => ({ ...(await plan(request)), change: null, copyReason: "unreadable" });
+    const { dialog, user } = await openConnect({ platform });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    expect(await within(dialog).findByText("Allmend can’t read Cursor’s setup file or can’t change it safely, so copy the setup in yourself.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/"mcpServers"/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: en["connect.connect"] })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: en["connect.checkConnection"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Cursor…" });
+  });
+
+  it("says a read-only setup file (a link into the Nix store) is why Copy setup is offered", async () => {
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    const plan = agents.plan.bind(agents);
+    agents.plan = async (request) => ({ ...(await plan(request)), change: null, copyReason: "readOnly" });
+    const { dialog, user } = await openConnect({ platform });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    expect(await within(dialog).findByText("Cursor’s setup file is read-only (a link into the Nix store, for example), so copy the setup in yourself.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: en["connect.connect"] })).toBeNull();
+  });
+
+  it("offers no Connect where the build has no CLI to point at, or the row has no confirmed way", async () => {
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    agents.overviewData = { cli: null, targets: agents.overviewData.targets };
+    const { dialog, user } = await openConnect({ platform });
+    await user.click(choose(dialog, "Claude Code"));
+    const ways = within(await within(dialog).findByRole("list", { name: "How should Claude Code connect?" })).getAllByRole("button");
+    expect(ways.map((b) => b.textContent.split(" ")[0])).toEqual(["Use", "Copy"]);
+  });
+
+  it("goes straight to name and access where Copy setup is the only way", async () => {
+    const platform = createFakePlatform("desktop");
+    const agents = present(platform.agents);
+    agents.overviewData = { ...agents.overviewData, targets: agents.overviewData.targets.map((t) => (t.id === "claude-desktop" ? { ...t, connect: "copy" } : t)) };
+    const { dialog, user } = await openConnect({ platform });
+    await toDetails(dialog, user, "Claude Desktop");
+    expect(within(dialog).getByRole("button", { name: en["connect.next"] })).toBeInTheDocument();
+  });
+
+  it("picks the vault when several are open, folder vaults only", async () => {
+    const work: VaultSummary = { ...VAULT, id: "v-work" as VaultId, name: "Work", location: { kind: "folder", path: "/home/me/Work" } };
+    const browser: VaultSummary = { ...VAULT, id: "v-browser" as VaultId, name: "Browser", location: { kind: "browser" } };
+    const { dialog, user, agents } = await openConnect({ vaults: [VAULT, work, browser] });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    const select = within(dialog).getByRole("combobox", { name: en["connect.vault"] });
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Personal", "Work"]);
+    await user.selectOptions(select, "Work");
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    expect(callsOf(agents, "plan")).toEqual([{ ...PLAN_REQUEST("cursor", "cursor"), vault: "v-work" }]);
+  });
+});
+
+describe("R-3.6.80: Use in your sandbox", () => {
+  it("describes the choice as the steps it gives, never as isolation the app enforces", async () => {
+    // Review question app-ui-tasks#4: the sandbox is the user's own (decision
+    // 2026-11-29-sandboxed-agents-mean-bring-your-own-…), so the copy claims only the steps.
+    expect(en["connect.how.sandbox.detail"]).toBe("Shows the steps to run the agent in your own sandbox with only this vault mounted.");
+    const { dialog, user } = await openConnect();
+    await user.click(choose(dialog, "Claude Code"));
+    await within(dialog).findByRole("heading", { name: /^How should/ });
+    expect(choose(dialog, en["connect.how.sandbox"])).toHaveTextContent(en["connect.how.sandbox.detail"]);
+    expect(dialog.textContent).not.toMatch(/nothing else/i);
+  });
+
+  it("gives three copyable steps: the program, the vault at /vault, the setup inside; then the check", async () => {
+    const { dialog, user, agents } = await openConnect();
+    await toDetails(dialog, user, "Claude Code", en["connect.how.sandbox"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.sandbox"] });
+    expect(callsOf(agents, "sandbox")).toEqual([PLAN_REQUEST("claude-code", "claude")]);
+    const steps = within(present(dialog.querySelector("ol"))).getAllByRole("listitem");
+    expect(steps).toHaveLength(3);
+    const [get, mount, setup] = steps;
+    expect(get).toHaveTextContent("Get allmend into the sandbox");
+    expect(get).toHaveTextContent("/home/me/.local/share/allmend/bin/allmend");
+    expect(get).toHaveTextContent("allmend-x86_64-unknown-linux-musl");
+    expect(get).toHaveTextContent("allmend-aarch64-unknown-linux-musl");
+    // No download address: none exists before the first release (R-3.6.80, assumed 2026-11-29).
+    expect(get?.textContent).not.toMatch(/https?:/);
+    expect(mount).toHaveTextContent("Mount only the vault, read-write, at /vault");
+    expect(mount).toHaveTextContent("/home/me/Personal → /vault");
+    expect(setup).toHaveTextContent("Set up Claude Code inside the sandbox");
+    expect(setup).toHaveTextContent("claude mcp add --scope user allmend-personal -- allmend mcp --vault /vault --as agent:claude");
+    for (const step of steps) expect(within(step).getAllByRole("button", { name: en["connect.copy"] }).length).toBeGreaterThan(0);
+    // The mount's copy button copies the folder, not the arrow.
+    await user.click(within(present(mount)).getByRole("button", { name: en["connect.copy"] }));
+    expect(await navigator.clipboard.readText()).toBe("/home/me/Personal");
+    await user.click(within(dialog).getByRole("button", { name: en["connect.checkConnection"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Claude Code…" });
+    expect(callsOf(agents, "connect")).toEqual([]);
+  });
+});
+
+describe("R-3.6.80: a read-only agent in the sandbox", () => {
+  it("gets a setup that keeps --read-only, as the engine's does", async () => {
+    const { dialog, user, agents } = await openConnect();
+    await toDetails(dialog, user, "Claude Code", en["connect.how.sandbox"]);
+    await user.click(within(dialog).getByRole("radio", { name: en["agents.access.read"] }));
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.sandbox"] });
+    expect(callsOf(agents, "sandbox")).toEqual([PLAN_REQUEST("claude-code", "claude", true)]);
+    const setup = within(present(dialog.querySelector("ol"))).getAllByRole("listitem").at(-1);
+    expect(within(present(setup)).getByText(/^claude mcp add .* -- allmend mcp --vault \/vault --as agent:claude --read-only$/)).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.78: going back", () => {
+  it("goes back from the name and access step to how, for a row with several ways", async () => {
+    const { dialog, user } = await openConnect();
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    expect(await within(dialog).findByRole("heading", { name: "How should Cursor connect?" })).toBeInTheDocument();
+  });
+
+  it("goes back to the agents for Another agent, which has one way only", async () => {
+    const { dialog, user } = await openConnect();
+    await toDetails(dialog, user, en["connect.other"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    expect(await within(dialog).findByRole("heading", { name: en["connect.step.agent"] })).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.78: a copy the webview refuses", () => {
+  /** Opens Copy setup for Cursor and clicks the first copy button. */
+  async function copyOnce(prepare: () => void) {
+    const { dialog, user } = await openConnect();
+    await toDetails(dialog, user, "Cursor", en["connect.how.copy"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.copy"] });
+    prepare();
+    await user.click(present(within(dialog).getAllByRole("button", { name: en["connect.copy"] })[0]));
+    return dialog;
+  }
+
+  it("says so when the clipboard refuses, and leaves the text to select", async () => {
+    const dialog = await copyOnce(() => {
+      vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+    });
+    expect(await within(dialog).findByText(en["connect.copyFailed"])).toBeInTheDocument();
+    expect(within(dialog).queryByText(en["connect.copied"])).toBeNull();
+    expect(within(dialog).getByText(/--as agent:cursor$/)).toBeInTheDocument();
+  });
+
+  it("says so when there is no clipboard at all", async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    try {
+      const dialog = await copyOnce(() => {
+        Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+      });
+      expect(await within(dialog).findByText(en["connect.copyFailed"])).toBeInTheDocument();
+    } finally {
+      if (original !== undefined) Object.defineProperty(navigator, "clipboard", original);
+    }
+  });
+});
+
+describe("R-3.6.78: Copy setup", () => {
+  it("shows the server line and the setup block, each copyable, then the check", async () => {
+    const { dialog, user, agents } = await openConnect();
+    await toDetails(dialog, user, "Cursor", en["connect.how.copy"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.copy"] });
+    const line = "/home/me/.local/share/allmend/bin/allmend mcp --vault /home/me/Personal --as agent:cursor";
+    expect(within(dialog).getByText(line)).toBeInTheDocument();
+    const copies = within(dialog).getAllByRole("button", { name: en["connect.copy"] });
+    expect(copies).toHaveLength(2);
+    await user.click(present(copies[0]));
+    expect(await navigator.clipboard.readText()).toBe(line);
+    expect(await within(dialog).findByText(en["connect.copied"])).toBeInTheDocument();
+    await user.click(present(copies[1]));
+    expect(await navigator.clipboard.readText()).toContain('"allmend-personal"');
+    await user.click(within(dialog).getByRole("button", { name: en["connect.checkConnection"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Cursor…" });
+    expect(callsOf(agents, "connect")).toEqual([]);
+  });
+
+  it("Another agent: Copy setup only, its name typed by the user, waited for as agent:<name>", async () => {
+    const { dialog, user, agents } = await openConnect();
+    await toDetails(dialog, user, en["connect.other"]);
+    const name = within(dialog).getByRole("textbox", { name: en["connect.name"] });
+    expect(name).toHaveValue("");
+    await user.type(name, "helper");
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.copy"] });
+    expect(callsOf(agents, "plan")).toEqual([PLAN_REQUEST("other", "helper")]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.checkConnection"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for agent:helper…" });
+  });
+});
+
+describe("R-3.6.79: the live check", () => {
+  /** Opens the dialog with the clock faked, and goes to the live check for Cursor's Copy setup. */
+  async function check(): Promise<{ dialog: HTMLElement; agents: FakeAgents }> {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { dialog, user, agents } = await openConnect();
+    await toDetails(dialog, user, "Cursor", en["connect.how.copy"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await user.click(await within(dialog).findByRole("button", { name: en["connect.checkConnection"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Cursor…" });
+    return { dialog, agents };
+  }
+
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it("turns to Connected once presence is newer than the check's start, polled every second", async () => {
+    const { dialog, agents } = await check();
+    const key = `${VAULT.id} cursor`;
+    // Seen before the check started: not this connection.
+    agents.seen.set(key, new Date(Date.now() - 60_000).toISOString());
+    await advance(POLL_MS);
+    expect(within(dialog).getByRole("heading", { name: "Waiting for Cursor…" })).toBeInTheDocument();
+    const polled = callsOf(agents, "presence").length;
+    expect(polled).toBeGreaterThan(0);
+    expect(callsOf(agents, "presence")[0]).toEqual({ vault: VAULT.id, agent: "cursor" });
+    agents.seen.set(key, new Date(Date.now() + 10).toISOString());
+    await advance(POLL_MS);
+    expect(await within(dialog).findByRole("heading", { name: en["connect.check.connected"] })).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("Cursor reached the vault as agent:cursor.");
+    // Polling stops once connected.
+    const after = callsOf(agents, "presence").length;
+    await advance(POLL_MS * 3);
+    expect(callsOf(agents, "presence")).toHaveLength(after);
+  });
+
+  it("adds the row's hint after two minutes, and keeps waiting", async () => {
+    const { dialog, agents } = await check();
+    await advance(HINT_AFTER_MS - POLL_MS);
+    expect(within(dialog).queryByText(/Nothing yet/)).toBeNull();
+    await advance(POLL_MS);
+    expect(await within(dialog).findByText("Nothing yet? Quit Cursor and open it again: it reads its setup when it starts.")).toBeInTheDocument();
+    const polled = callsOf(agents, "presence").length;
+    await advance(POLL_MS * 2);
+    expect(callsOf(agents, "presence").length).toBeGreaterThan(polled);
+    expect(within(dialog).getByRole("heading", { name: "Waiting for Cursor…" })).toBeInTheDocument();
+  });
+});

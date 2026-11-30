@@ -916,7 +916,10 @@ describe("R-3.6.14: a long list renders only the rows in view", () => {
     await waitFor(() => {
       expect(lastOps(core)[0]).toMatchObject({ task: { line: 403 } });
     });
-  });
+    // 400 key presses walk far past the rows the list draws, one re-render each: about 2 s alone, and
+    // CPU-bound, so it gets its own limit instead of the 5 s default (it timed out at 5.9 s under a
+    // gate's load, 2026-11-29).
+  }, 30_000);
 
   it("renders the rows a scroll brings into view, with their group's heading", async () => {
     renderApp({ core: longCore() });

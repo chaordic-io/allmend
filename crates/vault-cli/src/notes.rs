@@ -34,20 +34,26 @@ fn acting(s: &Session, who: &AsArgs) -> Result<Actor, Failure> {
     };
     let actor = mcp_actor(text.trim())?;
     if let Actor::Agent(name) = &actor {
-        let record = presence::Presence {
-            name: name.clone(),
-            last_seen: s.vault().clock().now(),
-            client: None,
-            read_only: false,
-            instance: who.instance.clone(),
-        };
-        // Presence is only "last used" on this device: a folder that can't be written costs a
-        // warning and nothing else, as for `allmend mcp` (R-3.3.83).
-        if let Err(error) = presence::record(s.vault().fs().as_ref(), &record) {
-            tracing::warn!("could not note the agent's presence: {error}");
-        }
+        note_presence(s, name, who.instance.as_deref());
     }
     Ok(actor)
+}
+
+/// Notes the agent `name`'s use of the CLI as its presence on this device (R-3.3.83, R-3.3.84,
+/// R-3.3.87), with `client` null, `read_only` false and `instance` from `--instance`.
+/// Presence is only "last used" on this device: a folder that can't be written costs a warning
+/// and nothing else, as for `allmend mcp`.
+pub(crate) fn note_presence(s: &Session, name: &str, instance: Option<&str>) {
+    let record = presence::Presence {
+        name: name.to_owned(),
+        last_seen: s.vault().clock().now(),
+        client: None,
+        read_only: false,
+        instance: instance.map(str::to_owned),
+    };
+    if let Err(error) = presence::record(s.vault().fs().as_ref(), &record) {
+        tracing::warn!("could not note the agent's presence: {error}");
+    }
 }
 
 /// The note `note` names (R-3.3.84): by path, then file name, then title, ignoring letter case,

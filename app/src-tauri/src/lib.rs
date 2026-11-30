@@ -5,6 +5,7 @@
 pub mod attach;
 pub mod cli_copy;
 pub mod commands;
+pub mod connect;
 pub mod core;
 pub mod instance;
 pub mod quick_capture;
@@ -53,6 +54,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         .manage(core::ZoneWatch::default())
         .manage(attach::FileOpener::default())
         .manage(instance::PendingCapture::default())
+        .manage(connect::Connect::default())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             instance::take_capture_request,
@@ -95,6 +97,19 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
             attach::core_list_attachments,
             attach::core_file_info,
             attach::core_open_file,
+            connect::agents_overview,
+            connect::agents_plan,
+            connect::agents_sandbox,
+            connect::agents_connect,
+            connect::agents_connections,
+            connect::agents_records,
+            connect::agents_disconnect,
+            connect::agents_undo,
+            connect::agents_forget,
+            connect::agents_presence,
+            connect::agents_terminal,
+            connect::agents_terminal_add,
+            connect::agents_terminal_undo,
         ])
 }
 

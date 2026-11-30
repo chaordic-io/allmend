@@ -24,6 +24,12 @@ describe("toCoreError", () => {
     expect(toCoreError({ code: "invalid", refusal: duplicate }).refusal).toEqual(duplicate);
     expect(toCoreError({ code: "invalid", refusal: { kind: "duplicateBlockerId", id: 7 } }).refusal).toBeUndefined();
     expect(toCoreError({ code: "invalid", refusal: { kind: "duplicateBlockerId" } }).refusal).toBeUndefined();
+    const readOnly = { kind: "readOnly", path: "/home/a/.cursor/mcp.json" };
+    expect(toCoreError({ code: "conflict", refusal: readOnly }).refusal).toEqual(readOnly);
+    expect(toCoreError({ code: "conflict", refusal: { kind: "readOnly", path: 1 } }).refusal).toBeUndefined();
+    const locked = { kind: "connectionsLocked", path: "/home/a/.config/allmend/connections.json", why: "newerVersion" };
+    expect(toCoreError({ code: "unavailable", refusal: locked }).refusal).toEqual(locked);
+    expect(toCoreError({ code: "unavailable", refusal: { ...locked, why: "later" } }).refusal).toBeUndefined();
   });
 
   it("R-3.10.30: keeps a claimRefused refusal with each reason's names, and drops a malformed one", () => {

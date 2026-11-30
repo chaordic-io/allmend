@@ -3,17 +3,20 @@ import { App } from "../App";
 import type { NotePath, VaultId, VaultScope, VaultSummary } from "../core/types";
 import type { PlatformApi } from "../platform/api";
 import type { Platform } from "../shortcuts/keymap";
+import { createFakeAgents, type FakeAgents } from "./fakeAgents";
 import { createFakeCore, type FakeCore } from "./fakeCore";
 import { settle } from "./settle";
 import type { AppState } from "../shell/AppState";
 import en from "../i18n/locales/en-US.json";
 
-export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemoteImage"> {
+export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemoteImage" | "agents"> {
   picked: string | null;
   /** Desktop only: a test sets it to see which files were opened in the system app. */
   openFile?: (vault: VaultId, path: NotePath) => Promise<void>;
   /** Desktop only: a test sets it to answer remote image loads as the shell would. */
   loadRemoteImage?: (url: string) => Promise<Blob>;
+  /** Desktop only: the connect engine, its fixture data and its calls (R-3.6.75 to R-3.6.81). */
+  agents?: FakeAgents;
   /** The web addresses `openWebLink` was asked to open, in order. */
   readonly openedLinks: string[];
   /** The errors reported through `reportError`, with their operation. */
@@ -31,6 +34,7 @@ export function createFakePlatform(kind: "desktop" | "web" = "desktop"): FakePla
     picked: "/home/me/Personal",
     appInfo: () => Promise.resolve(null),
     pickFolder: () => Promise.resolve(platform.picked),
+    ...(kind === "desktop" ? { agents: createFakeAgents() } : {}),
     openedLinks: [],
     openWebLink: (url) => {
       platform.openedLinks.push(url);

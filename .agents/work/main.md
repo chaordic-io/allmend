@@ -42,34 +42,30 @@ STOP before app sync (owner).
 
 ## In progress
 
-- Committed today: d0b86fd (rename), 2f94798 (agents 0+1), 1e1542a (one search field, 20:05).
-  Step 1b BUILT (gate green): R-3.3.84–86, note + file commands with --as (guide v13); assumed:
-  --as on note/file commands records presence (follow-up in step 2: claim/release/next too). Review: 7
-  fixed + 1 fixed by me (stdin before the vault), 0 open. NOW: checks; commit; then agents 2+3
-  (brief scratchpad/aia-23-brief.md).
-  Queue given 20:14: stop ~Fri 02:00
-  without the protocol, which waits until after the release (owner 2026-11-29: "can wait … research
-  if any existing efforts exist"); prior art done (proposal §Prior art): claims exist elsewhere
-  (Beads, TASKS.md, .tasks, Claude Code teams); the decision handoff + Outcome is new; recommended:
-  an Allmend profile + an MCP extension (app.allmend/tasks), states mapped to A2A/MCP, not a new
-  protocol. After the release.
-- Then, in order: 1b CLI note commands with `--as` (show/write/append/edit/
-  rename/move/delete) → 2+3 Connect engine + dialog (incl. "Use in your sandbox") → 4 Agents page 1
-  → 5 Give this to an agent → 7 mount spike (BYO sandbox: decision 2026-11-29-sandboxed-agents-mean-
-  bring-your-own-…) → 6 activity core → 8 Agents page 2 → 9 e2e/screens → TEST BUILD 3c → commit.
-  Every step fully verified (correctness over swiftness).
+- Committed today: d0b86fd (rename), 2f94798 (agents 0+1), 1e1542a (one search field), ca9c3a9
+  (CLI note/file commands). Agents 2+3 BUILT (gate green, 1170 app): R-3.3.87, R-3.6.75–81; decision
+  2026-11-29-connect-edits-a-config-file-…; real-CLI tests (Claude Code, Gemini ran); assumed: no
+  static-CLI download URL yet, Windows PATH untested, empty mcpServers after Disconnect, product
+  names in the live check, Agents after Vaults, shell rc by $SHELL. UI nit: the dialog's Cancel on
+  its own row. Review: 19 fixed, app-shell partial (re-review), 3 questions: #4 sandbox copy
+  overclaims → reword (building); #6 symlinked configs replaced by files → write through the link
+  (building); #7 real CLIs in CI (licence/supply chain: OWNER's; recommend Claude Code + Copilot
+  CLI only, pinned). #4 and #6 BUILT (gate green, 1182 app; links written through, loops refused,
+  read-only → Copy setup with `readOnly`). Review 2: 10 fixed (incl. a non-UTF-8 shell profile
+  wiped by the PATH button). Q app-shell#8 built: a damaged connections.json is moved aside, an
+  unreadable/newer one locks Connect/Disconnect/Undo/Forget; terminal `unreadable` state. TaskList
+  400-key test given a 30 s limit. Review 3: 12 fixed, all units complete; Q app-shell#4 (Disconnect
+  of an unknown row dropped the record) → built: `unknown` state + outcome, Forget only (gate
+  green, 1193 app). Review clean (173/173). NOW: checks (first desktop run of agents.e2e.ts); commit.
+- Then: 4 Agents page 1 → 5 Give this to an agent + context packs (no LLM of ours) → 7 mount spike
+  (BYO sandbox) → 6 activity core → context packs part 2 → 8 Agents page 2 → 9 e2e/screens → TEST
+  BUILD 3c → friendlier linking (its step 1: today's `[[` suggestions miss tasks without @id,
+  session/mod.rs:823; a same-titled note may link the first one, R-3.1.49) → LikeC4 → version
+  history → procedures → insights → scorecards → publishing pass. Every step fully verified.
+  Stop ~Thu evening (queue given 21:44). Protocol: backlog (after real-user testing).
 - REPORT at the owner's next check-in: decided on their behalf: Wayland `--gui`, CLI token out of
-  the vault (publishing pass), deb/rpm put `allmend` in /usr/bin (decision 2026-11-29-wayland-…);
-  commits: d0b86fd (3b), 2f94798 (agents in the app 0+1). Open, not blocking: the 60 choices; launch plan's 3 Qs (private/); crate
-  rename to allmend-* (decide in the publishing pass).
-- Proposals: context-packs.md (agents step 5 → ~8 h; +4.5 h after steps 6/8) and
-  agent-scorecards.md (~12 h, after insights), recommendations taken; agent-task-protocol.md
-  deferred until after the release.
-- Linking UX: docs/proposals/friendlier-linking.md WRITTEN (accepted, 8 steps ~7.5 h) → right after
-  agents in the app, before LikeC4. Its step 1 first: check/fix today's `[[` suggestions (tasks
-  without @id left out, session/mod.rs:823; picking a same-titled note may link the first one,
-  R-3.1.49 — regression tests). Context packs: no LLM of ours (graph + search +
-  history + budget; the agent's model widens it via get_task_context).
+  the vault (publishing pass), deb/rpm put `allmend` in /usr/bin; `--as` records presence. Open,
+  not blocking: the 60 choices; launch plan's 3 Qs (private/); crate rename (publishing pass).
 
 ## State
 

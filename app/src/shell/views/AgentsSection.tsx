@@ -1,0 +1,305 @@
+// Settings → Agents (SPEC R-3.6.78, R-3.6.81): the agents connected from this device, "Connect an
+// agent", and "Use `allmend` in my terminal". The web build has no connect engine and says to
+// connect from the desktop app.
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useIntl } from "react-intl";
+import { toCoreError, type CoreError } from "../../core/errors";
+import { useDateFormat } from "../../i18n/I18nProvider";
+import { useT } from "../../i18n/useT";
+import type { AgentConnection, AgentsApi, RecordsState, TerminalPath } from "../../platform/agents";
+import { usePlatform } from "../../platform/PlatformProvider";
+import { CLI_NAME, PRODUCT_NAME } from "../../product";
+import { CoreErrorMessage } from "../CoreErrorMessage";
+import { lockedReason } from "../errors";
+import { formatInstant, GLYPHS } from "../format";
+import { AGENT_PREFIX, ConnectDialog } from "./ConnectDialog";
+
+type RowAction = "disconnect" | "undo" | "forget";
+
+function ConnectionRow({
+  connection,
+  failed,
+  busy,
+  pending,
+  onAction,
+}: {
+  readonly connection: AgentConnection;
+  /** The output of a remove command that just failed (the record is kept; Forget drops it). */
+  readonly failed: string | null;
+  /** An action on some connection is running: every row's buttons wait for it. */
+  readonly busy: boolean;
+  /** The action running on this row, if any. */
+  readonly pending: RowAction | null;
+  readonly onAction: (action: RowAction) => void;
+}) {
+  const t = useT();
+  const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
+  const titleId = useId();
+  const { state } = connection;
+  const actor = AGENT_PREFIX + connection.agent;
+  return (
+    <li className="list__row agent-row" aria-labelledby={titleId}>
+      <div className="agent-row__about">
+        <span id={titleId} className="list__title">
+          {connection.targetName} <code className="agent-row__name">{actor}</code>
+        </span>
+        <span className="list__detail">
+          {t("agents.vault", { vault: connection.vaultName })}
+          {GLYPHS.separator}
+          {connection.readOnly ? t("agents.access.read") : t("agents.access.edit")}
+        </span>
+        <span className="list__detail agent-row__how">
+          {connection.how === "file" && connection.path !== null ? t("agents.row.file", { path: connection.path }) : t("agents.row.command")}
+        </span>
+        <span className="list__detail">
+          {connection.lastSeen === null ? t("agents.row.notSeen") : t("agents.row.lastSeen", { time: formatInstant(intl, connection.lastSeen, dateFormat) })}
+        </span>
+        {state === "changed" && <span className="list__detail agent-row__state">{t("agents.row.changed")}</span>}
+        {state === "gone" && <span className="list__detail agent-row__state">{t("agents.row.gone", { target: connection.targetName })}</span>}
+        {/* A row this build doesn't have: Disconnect isn't offered, Forget is (review question app-shell#4). */}
+        {state === "unknown" && <span className="list__detail agent-row__state">{t("agents.row.unknown", { product: PRODUCT_NAME, target: connection.targetName })}</span>}
+        {pending === "disconnect" && (
+          <span className="list__detail" role="status">
+            {t("agents.disconnecting")}
+          </span>
+        )}
+        {failed !== null && (
+          <div role="alert">
+            <p className="list__detail agent-row__state">{t("agents.disconnect.failed", { target: connection.targetName })}</p>
+            <pre className="connect__code">{failed}</pre>
+          </div>
+        )}
+      </div>
+      <div className="agent-row__actions">
+        {state === "connected" && (
+          <button type="button" className="button" disabled={busy} onClick={() => {
+            onAction("disconnect");
+          }}>
+            {t("agents.disconnect")}
+          </button>
+        )}
+        {connection.canUndo && (
+          <button type="button" className="button" disabled={busy} onClick={() => {
+            onAction("undo");
+          }}>
+            {t("agents.undo")}
+          </button>
+        )}
+        {(state !== "connected" || failed !== null) && (
+          <button type="button" className="button" disabled={busy} onClick={() => {
+            onAction("forget");
+          }}>
+            {t("agents.forget")}
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** "Use `allmend` in my terminal" (R-3.6.81): where it is, or the change and a button to make it. */
+function Terminal({ agents, onError }: { readonly agents: AgentsApi; readonly onError: (error: CoreError) => void }) {
+  const t = useT();
+  const headingId = useId();
+  const [path, setPath] = useState<TerminalPath | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    agents.terminal().then(
+      (found) => {
+        if (active) setPath(found);
+      },
+      (raw: unknown) => {
+        if (active) onError(toCoreError(raw));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [agents, onError]);
+  const change = (work: () => Promise<TerminalPath>) => {
+    setBusy(true);
+    work().then(setPath, (raw: unknown) => {
+      onError(toCoreError(raw));
+    }).finally(() => {
+      setBusy(false);
+    });
+  };
+  if (path === null) return null;
+  const at = path.at ?? "";
+  // On Windows the change is a folder added to the user's Path, not lines at the end of a file.
+  const userPath = path.kind === "userPath";
+  return (
+    <div className="agents__terminal" role="group" aria-labelledby={headingId}>
+      <h3 id={headingId} className="agents__subtitle">
+        {t("agents.terminal.title", { command: CLI_NAME })}
+      </h3>
+      {path.state === "onPath" && <p className="list__detail">{t("agents.terminal.onPath", { command: CLI_NAME, at })}</p>}
+      {path.state === "noCli" && <p className="list__detail">{t("agents.terminal.noCli", { command: CLI_NAME })}</p>}
+      {(path.state === "readOnly" || path.state === "unreadable") && (
+        <>
+          <p className="list__detail">{t(path.state === "readOnly" ? "agents.terminal.readOnly" : "agents.terminal.unreadable", { at })}</p>
+          {path.change !== null && <pre className="connect__code">{path.change}</pre>}
+        </>
+      )}
+      {path.state === "available" && (
+        <>
+          <p className="list__detail">{t(userPath ? "agents.terminal.available.userPath" : "agents.terminal.available", { command: CLI_NAME, at })}</p>
+          {path.change !== null && <pre className="connect__code">{path.change}</pre>}
+          <button type="button" className="button" disabled={busy} onClick={() => {
+            change(() => agents.terminalAdd());
+          }}>
+            {t("agents.terminal.add")}
+          </button>
+        </>
+      )}
+      {path.state === "added" && (
+        <>
+          <p className="list__detail" role="status">
+            {t(userPath ? "agents.terminal.added.userPath" : "agents.terminal.added", { command: CLI_NAME, at })}
+          </p>
+          {path.change !== null && <pre className="connect__code">{path.change}</pre>}
+          <button type="button" className="button" disabled={busy} onClick={() => {
+            change(() => agents.terminalUndo());
+          }}>
+            {t("agents.undo")}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function DesktopAgents({ agents }: { readonly agents: AgentsApi }) {
+  const t = useT();
+  const [connections, setConnections] = useState<readonly AgentConnection[] | null>(null);
+  const [error, setError] = useState<CoreError | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** A damaged record moved aside (told once, kept while the section is open) and whether changes are refused now (R-3.6.77). */
+  const [movedAside, setMovedAside] = useState<RecordsState["movedAside"]>(null);
+  const [locked, setLocked] = useState<RecordsState["locked"]>(null);
+  /** The connection whose remove command just failed, and what it said. */
+  const [failed, setFailed] = useState<{ readonly id: string; readonly output: string } | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  /** The action running, if any: a command row's Disconnect can take up to a minute (R-3.6.76). */
+  const [pending, setPending] = useState<{ readonly id: string; readonly action: RowAction } | null>(null);
+  /** Set at once, before the disabled buttons render: a double click sends one call. */
+  const running = useRef(false);
+  const reload = useCallback(() => {
+    agents.records().then(
+      (state) => {
+        if (state.movedAside !== null) setMovedAside(state.movedAside);
+        setLocked(state.locked);
+      },
+      (raw: unknown) => {
+        setError(toCoreError(raw));
+      },
+    );
+    agents.connections().then(setConnections, (raw: unknown) => {
+      setError(toCoreError(raw));
+    });
+  }, [agents]);
+  useEffect(() => {
+    reload();
+  }, [reload]);
+  const act = (connection: AgentConnection, action: RowAction) => {
+    // One at a time: a second click on a slow Disconnect would fail on the record the first
+    // one removed, and its error would hide that the first one worked.
+    if (running.current) return;
+    running.current = true;
+    setPending({ id: connection.id, action });
+    setError(null);
+    setNotice(null);
+    setFailed(null);
+    const done =
+      action === "disconnect"
+        ? agents.disconnect(connection.id).then((outcome) => {
+            // Changed by hand: left alone, and the record kept so it can be forgotten (R-3.6.77).
+            if (outcome.outcome === "changed") setNotice(t("agents.disconnect.changed", { target: connection.targetName }));
+            // The other app's own remove command failed: its output is shown, and Forget offered.
+            if (outcome.outcome === "failed") setFailed({ id: connection.id, output: outcome.output });
+          })
+        : action === "undo"
+          ? agents.undo(connection.id).then((outcome) => {
+              if (outcome === "changed") setNotice(t("agents.undo.changed", { path: connection.path ?? connection.targetName }));
+            })
+          : agents.forget(connection.id);
+    // Read the records again after a refusal too: the reason changes are refused (R-3.6.77) may have
+    // started, changed or ended since the section opened, and the standing notice follows it.
+    done
+      .then(reload, (raw: unknown) => {
+        setError(toCoreError(raw));
+        reload();
+      })
+      .finally(() => {
+        running.current = false;
+        setPending(null);
+      });
+  };
+  return (
+    <>
+      {movedAside !== null && (
+        <p className="detail__empty" role="status">
+          {t("agents.records.movedAside", { product: PRODUCT_NAME, path: movedAside.path, kept: movedAside.kept })}
+        </p>
+      )}
+      {locked !== null && (
+        <p className="section__status section__status--error" role="status">
+          {lockedReason(t, locked.path, locked.why)}
+        </p>
+      )}
+      {connections !== null && connections.length === 0 && <p className="detail__empty">{t("agents.none")}</p>}
+      {connections !== null && connections.length > 0 && (
+        <ul className="list">
+          {connections.map((connection) => (
+            <ConnectionRow
+              key={connection.id}
+              connection={connection}
+              failed={failed?.id === connection.id ? failed.output : null}
+              busy={pending !== null}
+              pending={pending?.id === connection.id ? pending.action : null}
+              onAction={(action) => {
+              act(connection, action);
+            }} />
+          ))}
+        </ul>
+      )}
+      {notice !== null && (
+        <p className="detail__empty" role="status">
+          {notice}
+        </p>
+      )}
+      {error !== null && <CoreErrorMessage error={error} />}
+      <button type="button" className="button button--primary" onClick={() => {
+        setConnecting(true);
+      }}>
+        {t("agents.connect")}
+      </button>
+      <Terminal agents={agents} onError={setError} />
+      {connecting && (
+        <ConnectDialog
+          agents={agents}
+          onClose={() => {
+            setConnecting(false);
+            reload();
+          }}
+          onConnected={reload}
+        />
+      )}
+    </>
+  );
+}
+
+/** Settings → Agents, after the vaults (R-3.6.25, R-3.6.78). */
+export function AgentsSection() {
+  const t = useT();
+  const { agents } = usePlatform();
+  const headingId = useId();
+  return (
+    <section className="settings__section" aria-labelledby={headingId}>
+      <h2 id={headingId}>{t("agents.title")}</h2>
+      {agents === undefined ? <p className="detail__empty">{t("agents.webOnly")}</p> : <DesktopAgents agents={agents} />}
+    </section>
+  );
+}

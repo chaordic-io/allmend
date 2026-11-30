@@ -25,12 +25,17 @@ fn who(
     as_: Option<&str>,
     instance: Option<&str>,
 ) -> Result<(Actor, Claimant), Failure> {
+    let given = instance;
     let instance = instance.map_or_else(|| new_instance(s), str::to_owned);
     match as_.map(str::trim) {
         Some(h) if h.starts_with("agent:") => {
             let actor: Actor = h
                 .parse()
                 .map_err(|e: vault_core::history::ActorError| fail(2, e.to_string()))?;
+            // An agent's use is its presence on this device, as for the note commands (R-3.3.87).
+            if let Actor::Agent(name) = &actor {
+                crate::notes::note_presence(s, name, given);
+            }
             let claimant = s.claimant(&actor, None, Some(&instance));
             Ok((actor, claimant))
         }

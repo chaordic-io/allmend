@@ -50,6 +50,11 @@ export interface LaunchOptions {
   readonly privateWindow?: boolean;
   /** Web only: the browser's viewport, for a journey at a phone's width (R-3.6.47). */
   readonly viewport?: { readonly width: number; readonly height: number };
+  /**
+   * Desktop only: the app's home folder (HOME and ALLMEND_TEST_HOME), for a journey that lets Connect edit another
+   * app's config file there (R-3.6.75), never the developer's own.
+   */
+  readonly home?: string;
 }
 
 const tauriDriverBinary = process.env["TAURI_DRIVER"] ?? join(appRoot, "..", "target", "tools", "bin", "tauri-driver");
@@ -236,11 +241,12 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
         // A driver per journey: its fresh profile is what a fresh browser profile is on the web,
         // so nothing the app keeps on the device carries over from another journey. The app takes
         // its language from the environment, which the driver passes on.
-        const driver = await startTauriDriver(
-          tauriDriverBinary,
-          4444 + testInfo.workerIndex * 2,
-          options.locale === undefined ? {} : localeEnv(options.locale),
-        );
+        const driver = await startTauriDriver(tauriDriverBinary, 4444 + testInfo.workerIndex * 2, {
+          ...(options.locale === undefined ? {} : localeEnv(options.locale)),
+          // HOME moves the home folder on Linux and macOS; on Windows only the app's own
+          // variable does (the profile's known folder ignores HOME).
+          ...(options.home === undefined ? {} : { HOME: options.home, ALLMEND_TEST_HOME: options.home }),
+        });
         cleanups.push(() => driver.stop());
         app = await desktopApp(driver, appBinary, [folder.root]);
       } else {

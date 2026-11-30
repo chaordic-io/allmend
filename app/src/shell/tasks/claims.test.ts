@@ -93,4 +93,16 @@ describe("R-3.6.70: a refused claim in words", () => {
   it("a conflict without a refusal says what a conflict means", () => {
     expect(errorReason(t, list, new CoreError("conflict"))).toBe(en["error.conflict"]);
   });
+
+  it("R-3.6.76: a read-only file is named rather than told to try again (the same helper, other refusal)", () => {
+    const readOnly = new CoreError("conflict", "read-only", undefined, { kind: "readOnly", path: "/home/me/.zshrc" });
+    expect(errorReason(t, list, readOnly)).toBe("/home/me/.zshrc is read-only, so it was left as it is.");
+  });
+
+  it("R-3.6.77: a refusal of the locked record of connections names the file and why, and says nothing was changed", () => {
+    const path = "/home/me/.config/allmend/connections.json";
+    const locked = (why: "unreadable" | "newerVersion") => errorReason(t, list, new CoreError("unavailable", "locked", undefined, { kind: "connectionsLocked", path, why }));
+    expect(locked("unreadable")).toBe(`Can’t change connections now: Allmend can’t read its list of connections (${path}). Nothing was changed.`);
+    expect(locked("newerVersion")).toBe(`Can’t change connections now: the list of connections (${path}) was saved by a newer version of Allmend. Nothing was changed.`);
+  });
 });

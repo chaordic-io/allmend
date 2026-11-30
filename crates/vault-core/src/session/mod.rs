@@ -53,7 +53,7 @@ use api::{
 pub use attach::{MAX_ATTACHMENT_BYTES, attachment_folder, attachment_name, embed_link};
 pub use capture_save::PreparedCapture;
 pub use claims::{ClaimResult, ReleaseResult};
-pub use error::{ApiError, Refusal};
+pub use error::{ApiError, Locked, Refusal};
 pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
 
 /// The core's parse of text the editor holds, not yet saved (R-3.6.49): what `read_note` gives

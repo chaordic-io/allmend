@@ -1965,5 +1965,14 @@ fn r_3_3_84_note_write_and_append_outside_a_vault_say_so_without_reading_stdin()
         };
         let status = status.unwrap_or_else(|| panic!("{args:?} waited on stdin outside a vault"));
         assert_eq!(status.code(), Some(3), "{args:?}");
+        // The exit is the "no vault" one, and the expected outcome isn't logged as an error (E9).
+        let mut err = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut err).unwrap();
+        assert!(err.starts_with("error: no vault here"), "{args:?}: {err}");
+        assert_eq!(
+            test_support::error_log_lines(&err),
+            Vec::<&str>::new(),
+            "{args:?}"
+        );
     }
 }

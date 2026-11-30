@@ -52,6 +52,16 @@ and anything can be undone.
 - **The `allmend` CLI:** add, list, show, complete, edit, claim and release tasks; show, write,
   append to, edit, rename, move and delete notes; projects, folders, files and attachments; search,
   lint, history and undo; sync with a server.
+- **Connect an agent** (desktop app, Settings → Agents): pick the agent app and Allmend sets it up
+  with one button, after showing you the change: it runs the app's own command (Claude Code, Gemini
+  CLI, OpenClaw) or adds one entry to its config file, keeping the rest of the file and a backup
+  (GitHub Copilot for the CLI and VS Code, Codex CLI on Linux and macOS, Claude Desktop, Cursor,
+  Hermes Agent, Goose).
+  You name the agent and choose whether it can edit or only read; Undo and Disconnect remove only
+  what Allmend added. **Use in your sandbox** gives the three steps for an agent in a container or VM
+  you already use: the `allmend` program, mounting only the vault, and the agent's MCP line; what
+  the agent can see is up to how you run that sandbox. **Copy setup** covers any other MCP client. A live check shows when the agent's first call
+  arrives. "Use `allmend` in my terminal" puts the CLI on your `PATH`, with Undo.
 - **MCP for agents:** `allmend mcp` serves a vault over stdio to a local agent (Claude Code or any
   other MCP client), with tools to query, create, update, claim, release and complete tasks,
   and to read and edit notes. A read-only mode offers only the read tools.
