@@ -159,6 +159,8 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.parseNote("a.md" as NotePath, "# A\n")).toEqual({ path: "a.md", text: "# A\n" });
     // R-3.7.12: the module's grammar order, which needs no vault either.
     expect(await core.captureDateOrder("en-US")).toBe("mdy");
+    // R-3.6.85: the module's verdict on a note for the agent, which needs no vault either.
+    expect(await core.contextText("- Ask Sam")).toEqual({ kind: "text", text: "Ask Sam" });
     expect(await core.backlinks(v, "a.md" as NotePath)).toEqual([]);
     expect(await core.resolveLink(v, "a.md" as NotePath, { kind: "note", syntax: "wiki", target: "b" })).toEqual({ note: "a.md>b" });
     expect(await core.suggest(all, "x", ["notes"])).toEqual([{ label: "x" }]);
@@ -169,6 +171,8 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.listAttachments(v, "a.md" as NotePath)).toEqual([{ path: "attachments/a.png", size: 3, linkedFrom: ["a.md"] }]);
     expect(await core.fileInfo(v, "Work/a.pdf" as NotePath)).toEqual({ path: "Work/a.pdf", size: 3, linkedFrom: [] });
     expect(await core.getTask({ vault: v, path: "a.md" as NotePath, line: 1, id: null })).toEqual({ task: { title: "t" } });
+    // R-3.10.34: the task's context pack, with the options as the dialog sends them.
+    expect(await core.getTaskContext({ vault: v, path: "a.md" as NotePath, line: 1, id: null }, { exclude: ["Venue.md"] })).toEqual({ exclude: ["Venue.md"], items: [] });
     expect((await core.history(all, { limit: 1 })).map((e) => e.at)).toEqual(["2026-11-25T12:00:00Z"]);
     expect(await core.capturePreview("Call", [], "en-US")).toEqual({ title: "Call" });
     await expect(core.readNote("nope" as VaultId, "a.md" as NotePath)).rejects.toMatchObject({ code: "notFound" });

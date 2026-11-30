@@ -15,8 +15,9 @@ use crate::ops;
 use crate::paths::{VaultPath, is_attachment};
 use crate::vault::{NewContent, WriteOutcome};
 
-/// Whether a segment of `path` starts with `.` (R-3.1.68: hidden, as hidden folders are).
-fn is_hidden(path: &VaultPath) -> bool {
+/// Whether a segment of `path` starts with `.` (R-3.1.68: hidden, as hidden folders are):
+/// such a file is never a file op's target nor in a context pack.
+pub(super) fn is_hidden(path: &VaultPath) -> bool {
     path.segments().any(|s| s.starts_with('.'))
 }
 

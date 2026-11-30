@@ -1,8 +1,8 @@
 // A demo vault for component tests and the screenshot page (test-only). Everything here is the
 // structured data the core would return; the note text and its spans come from NoteBuilder.
-import type { ChangeEntry, Conflict, NotePath, ProjectStatus, ProjectSummary, Span, TaskId, TaskRow, VaultId } from "../core/types";
+import type { ChangeEntry, Conflict, ContextEntry, NotePath, ProjectStatus, ProjectSummary, Span, TaskId, TaskRow, VaultId } from "../core/types";
 import { addDays, localDate } from "../shell/tasks/dates";
-import { agentOf, createFakeCore, detailOf, emptyPreview, keyOf, okResult, refOf, task, VAULT, type FakeCore } from "./fakeCore";
+import { agentOf, createFakeCore, detailOf, emptyPreview, keyOf, okResult, refOf, task, VAULT, withName, type FakeCore } from "./fakeCore";
 import { folder } from "./fakeFolders";
 import { NoteBuilder } from "./noteBuilder";
 
@@ -252,6 +252,47 @@ export function withAgents(core: FakeCore): void {
     { ...base, id: "c-b1", actor: "agent:codex", at: at(5 * 60), op: "modify", paths: [PROJECT_PATH] },
     ...core.data.history,
   ];
+}
+
+/**
+ * A context pack for Today's first task, "Pick a CMS" (R-3.10.34, R-3.6.85): the task as text, a
+ * note attached in the app with the words after its link, a note the person wrote for the agent,
+ * and found links: a linked note, the project's overview and two related notes.
+ */
+export function withContextPack(core: FakeCore): void {
+  const first = core.data.tasks["today"]?.[0];
+  if (first === undefined) return;
+  const entry = (title: string, extra: Partial<ContextEntry>): ContextEntry => withName({
+    kind: "note",
+    path: `${title}.md` as NotePath,
+    line: null,
+    id: null,
+    heading: null,
+    title,
+    reason: { kind: "linked" },
+    tier: "linked",
+    text: "",
+    ...extra,
+  });
+  const note = "Keep the hosting we have; the agency prefers a headless CMS.";
+  const items: ContextEntry[] = [
+    entry(first.title.replace(/ #\w+$/u, ""), {
+      kind: "task",
+      path: first.path,
+      line: first.line,
+      id: first.id,
+      reason: { kind: "task" },
+      tier: "task",
+      text: "- [ ] Pick a CMS #web @due(…) @p(high)\n  Compare three options; agents may add notes here.\n  Context:\n    - [[Budget 2027]] — the numbers we agreed on\n    - Keep the hosting we have; the agency prefers a headless CMS.\n  - [ ] Ask Sam which CMS the agency knows",
+    }),
+    entry("Budget 2027", { reason: { kind: "attached", by: "app" }, tier: "attached", text: "the numbers we agreed on" }),
+    entry(note, { kind: "text", path: first.path, line: first.line + 4, reason: { kind: "attached", by: "app" }, tier: "attached", text: note }),
+    entry("Landing page", {}),
+    entry("Website relaunch", { path: PROJECT_PATH, reason: { kind: "projectOverview", project: "Website relaunch" }, tier: "project" }),
+    entry("CMS comparison", { path: "Work/CMS comparison.md" as NotePath, reason: { kind: "matches", words: ["CMS"] }, tier: "related" }),
+    entry("Meeting notes", { reason: { kind: "matches", words: ["CMS", "pick"] }, tier: "related" }),
+  ];
+  core.data.contexts[keyOf(refOf(first))] = { task: { id: first.id, path: first.path, line: first.line, title: first.title }, items };
 }
 
 /** The whole demo vault in a fake core. */

@@ -13,6 +13,7 @@ pub mod api;
 mod attach;
 mod capture_save;
 mod claims;
+mod context;
 mod error;
 mod file_ops;
 mod files;
@@ -55,6 +56,10 @@ use api::{
 pub use attach::{MAX_ATTACHMENT_BYTES, attachment_folder, attachment_name, embed_link};
 pub use capture_save::PreparedCapture;
 pub use claims::{ClaimResult, ReleaseResult};
+pub use context::{
+    CONTEXT_RECENT_DAYS, CONTEXT_TIER_CAP, ContextEntry, ContextKind, ContextOptions, ContextPack,
+    ContextReason, ContextTask, ContextTier,
+};
 pub use error::{ApiError, Locked, Refusal};
 pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
 
@@ -80,6 +85,24 @@ pub fn capture_date_order(locale: &str) -> Result<crate::capture::DateOrder, Api
     crate::capture::Grammar::for_locale(locale)
         .map(|g| g.date_order())
         .ok_or_else(|| ApiError::invalid(format!("no capture grammar for `{locale}` yet")))
+}
+
+/// What a text for whoever works on a task would be written as in its `Context:` list
+/// (R-3.1.72), as `format::context_text` writes it: what "Add a note for the agent" checks a
+/// text with before listing it (R-3.6.85), so a text Give would be refused for is never listed.
+/// Pure: needs no vault.
+#[must_use]
+pub fn context_text_check(text: &str) -> api::ContextTextCheck {
+    use crate::format::ContextError;
+    match crate::format::context_text(text) {
+        Ok(Some(text)) => api::ContextTextCheck::Text { text },
+        Ok(None) => api::ContextTextCheck::Empty,
+        Err(ContextError::LineBreak(_)) => api::ContextTextCheck::LineBreak,
+        Err(ContextError::NotText(t)) if crate::format::entry_link(&t).is_some() => {
+            api::ContextTextCheck::Link
+        }
+        Err(_) => api::ContextTextCheck::Markdown,
+    }
 }
 
 /// The tasks history's claim notes name, read up to its record `last` (`seen` records).

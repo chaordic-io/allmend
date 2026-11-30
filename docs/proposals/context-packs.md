@@ -1,10 +1,15 @@
 ---
 title: Context packs — hand an agent a task with the right notes, attached and assembled, written into the task
-status: proposal             # proposal | accepted | building | built | dropped
+status: building             # proposal | accepted | building | built | dropped
 date: 2026-11-29
 area: [mcp, ux]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions: [2026-11-30-context-packs-are-assembled-by-fixed-rules-and-the-chosen-co.md, 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links.md]
 ---
+
+> **2026-11-30:** the budget, outlines and the secret check below were replaced by the owner's
+> decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links: a pack is the
+> task and the person's text as text, everything else as links the agent follows itself. This
+> proposal is kept as the record.
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the user's
 > call. Statements about laws, standards or third-party behaviour cite a source; those marked
@@ -425,6 +430,24 @@ L1 and L2 follow step 8 and come before scorecards, which use them.
 
 <!-- Filled in when the user answers, with their words and the date. -->
 
+Not answered by the owner. Under the autonomous rule (product owner, 2026-11-29: "If decisions are
+needed that are blocking progress, take your recommendation, but keep going"), each of these is the
+**recommended answer taken under the autonomous rule, not confirmed by the owner** (2026-11-30); the
+spec rules they create are marked `(assumed 2026-11-30, not confirmed)`:
+
+1. (a) the chosen context is written into the task as a `Context:` list (R-3.1.72).
+2. (a) `Context:` and one bullet per link (R-3.1.72).
+3. (a) 24,000 characters, configurable per vault (`[context] budget`) and per call (R-3.10.34).
+4. (a) notes in the project's `decisions/` folder and the notes its done tasks' Outcomes link to.
+5. Not taken now: the read log is step L1.
+6. (a) items that look like secrets are left out, flagged, with "Include anyway" (`allow_secrets`).
+7. (a) people and agents alike, each write attributed (R-3.3.89).
+8. Not taken now: semantic search waits for the recall eval (§5), later.
+
 ## Built
 
 <!-- Conventions taken during the build, so they can be revisited. -->
+
+Steps 5a–5c built 2026-11-30 (decision 2026-11-30-context-packs-are-assembled-by-fixed-rules-and-the-chosen-co.md
+lists the conventions). Not built yet: the recall eval of §5 (a fixture vault of 10 tasks), the
+100,000-note benchmark, L1, L2.

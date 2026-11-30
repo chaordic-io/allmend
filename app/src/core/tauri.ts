@@ -18,6 +18,7 @@ export const CORE_COMMANDS = {
   forgetVault: "core_forget_vault",
   queryTasks: "core_query_tasks",
   getTask: "core_get_task",
+  getTaskContext: "core_get_task_context",
   listProjects: "core_list_projects",
   listNotes: "core_list_notes",
   listViews: "core_list_views",
@@ -40,6 +41,7 @@ export const CORE_COMMANDS = {
   restore: "core_restore",
   capturePreview: "core_capture_preview",
   captureDateOrder: "core_capture_date_order",
+  contextText: "core_context_text",
   capture: "core_capture",
   history: "core_history",
   acknowledge: "core_acknowledge",
@@ -71,6 +73,7 @@ export function createTauriCore(): CoreApi {
     // The status toggle's choice only when the list has one (R-3.6.45): the command's `status` is optional.
     queryTasks: (scope, query, status, assign) => call(c.queryTasks, { scope, query, ...(status === undefined ? {} : { status }), ...(assign === undefined ? {} : { assign }) }),
     getTask: (task) => call(c.getTask, { task }),
+    getTaskContext: (task, options) => call(c.getTaskContext, { task, options }),
     listProjects: (scope) => call(c.listProjects, { scope }),
     listNotes: (scope, limit) => call(c.listNotes, { scope, limit: limit ?? null }),
     listViews: (scope) => call(c.listViews, { scope }),
@@ -104,6 +107,7 @@ export function createTauriCore(): CoreApi {
     // `dateOrder`: the command's `date_order` (R-3.7.12).
     capturePreview: (text, ignored, locale, vault, dateOrder) => call(c.capturePreview, { text, ignored, locale, vault: vault ?? null, dateOrder: dateOrder ?? null }),
     captureDateOrder: (locale) => call(c.captureDateOrder, { locale }),
+    contextText: (text) => call(c.contextText, { text }),
     capture: (request) => call(c.capture, { request }),
     history: (scope, filter) => call(c.history, { scope, filter }),
     acknowledge: (vault, changes) => call(c.acknowledge, { vault, changes }),

@@ -9,6 +9,7 @@
 
 mod blockers;
 mod claim;
+mod context;
 mod create;
 mod links;
 mod project;
@@ -26,6 +27,7 @@ pub use claim::{
     ClaimPlan, ClaimRefusal, ClaimRules, Claimant, Hold, ReleasePlan, StandingClaim, claim_task,
     decide_claim, decide_release, hold_of, release_task, still_stands,
 };
+pub use context::{ContextChange, context_change, set_context, with_context};
 #[cfg(test)]
 pub(crate) use create::new_task_line;
 pub(crate) use create::require_note_path;
@@ -170,6 +172,10 @@ pub enum OpError {
     /// line would not read back as the Outcome.
     #[error(transparent)]
     InvalidOutcome(crate::format::OutcomeError),
+    /// The entries cannot be written as a task's context list (R-3.1.72): one has a line
+    /// break or starts with no link, or the list would not read back.
+    #[error(transparent)]
+    InvalidContext(crate::format::ContextError),
     /// The title cannot be written on a task line.
     #[error("`{0}` cannot be written as a task title")]
     InvalidTitle(String),

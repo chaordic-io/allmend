@@ -109,50 +109,18 @@ impl ParsedNote {
                 Err(refused())
             };
         }
-        let first_sub = task
-            .subtasks
-            .first()
-            .and_then(|&s| self.tasks.get(s))
-            .map_or(u32::MAX, |s| s.location.line);
-        let after = task
-            .description
-            .iter()
-            .take_while(|d| d.line < first_sub)
+        let after = self
+            .description_above_subtasks(index)
             .last()
             .map_or(task.location.line, |d| d.line);
-        let line = self.line(after).ok_or_else(refused)?;
-        let checkbox = {
-            let raw = &src[task.location.line_span.range()];
-            let lead = raw.len() - raw.trim_start_matches([' ', '\t']).len();
-            let bracket = raw.find('[').unwrap_or(lead);
-            format!("{}{}", &raw[..lead], " ".repeat(bracket - lead))
-        };
-        let mut indent = task.description.first().map_or_else(
-            || checkbox.clone(),
-            |d| {
-                let raw = &src[d.span.range()];
-                raw[..raw.len() - raw.trim_start_matches([' ', '\t']).len()].to_owned()
-            },
-        );
-        let mut insert = String::new();
-        if line.end == line.content_end {
-            // The line is the note's last, without a terminator.
-            insert.push('\n');
-        }
-        if self.joins_block(after, task.location.line) {
-            // Right under a table row or a quote the line would be another row or a lazy
-            // continuation of the quote; a blank line ends the block, and the item goes on
-            // (R-3.1.20: a description is every non-blank line of the item). After a blank
-            // line nothing continues lazily, so the line is at least at the checkbox column.
-            insert.push('\n');
-            if indent.len() < checkbox.len() {
-                indent = checkbox;
-            }
-        }
+        let place = self
+            .new_line_after(index, after, "\n", false)
+            .ok_or_else(refused)?;
+        let (indent, mut insert) = (place.indent, place.gap);
         insert.push_str(&indent);
         insert.push_str(&written);
         insert.push('\n');
-        let edit = Edit::insert(line.end, insert.clone());
+        let edit = Edit::insert(place.at, insert.clone());
         if self.reads_back(&edit, index, text) {
             return Ok(Some(edit));
         }
@@ -164,7 +132,7 @@ impl ParsedNote {
             .is_none_or(|l| src[l.start..l.content_end].trim().is_empty());
         if !below_blank {
             insert.push('\n');
-            let edit = Edit::insert(line.end, insert);
+            let edit = Edit::insert(place.at, insert);
             if self.reads_back(&edit, index, text) {
                 return Ok(Some(edit));
             }
@@ -176,26 +144,32 @@ impl ParsedNote {
     /// Outcome, with every task's title and parent, the blocks and the other description lines
     /// as they were (R-3.1.71).
     fn reads_back(&self, edit: &Edit, index: usize, text: &str) -> bool {
-        let Ok(after) = super::apply_edits(self.source(), std::slice::from_ref(edit)) else {
+        let Some(parsed) = self.applied_same_tasks(edit) else {
             return false;
         };
+        parsed.outcome(index).map(|o| o.text).as_deref() == Some(text)
+            && self.blocks_kept(&parsed, edit)
+            && self.descriptions_kept(&parsed, index)
+    }
+
+    /// This note with `edit` applied, read again, when every task kept its title and parent;
+    /// `None` otherwise (the description-line writers' first check, R-3.1.71, R-3.1.72).
+    pub(super) fn applied_same_tasks(&self, edit: &Edit) -> Option<Self> {
+        let after = super::apply_edits(self.source(), std::slice::from_ref(edit)).ok()?;
         let parsed = ParsedNote::parse(self.path.clone(), after);
-        let same_shape = parsed.tasks.len() == self.tasks.len()
+        let same = parsed.tasks.len() == self.tasks.len()
             && parsed
                 .tasks
                 .iter()
                 .zip(&self.tasks)
                 .all(|(a, b)| a.parent == b.parent && a.title == b.title);
-        same_shape
-            && parsed.outcome(index).map(|o| o.text).as_deref() == Some(text)
-            && self.blocks_kept(&parsed, edit)
-            && self.descriptions_kept(&parsed, index)
+        same.then_some(parsed)
     }
 
     /// Whether a line written right under line `above` would join the table or block quote
     /// `above` is in (R-3.1.64), one that starts below the task's line `task`: in its
     /// description.
-    fn joins_block(&self, above: u32, task: u32) -> bool {
+    pub(super) fn joins_block(&self, above: u32, task: u32) -> bool {
         self.blocks.iter().any(|b| {
             matches!(b.kind, super::BlockKind::Table | super::BlockKind::Quote)
                 && b.line > task
@@ -208,12 +182,18 @@ impl ParsedNote {
     /// line joins no table or quote, and no block takes in or loses a line because of it. A
     /// block that ended where the line is inserted still ends there; one that started there
     /// starts after it; an Outcome replaced inside a block stays in it.
-    fn blocks_kept(&self, after: &Self, edit: &Edit) -> bool {
+    pub(super) fn blocks_kept(&self, after: &Self, edit: &Edit) -> bool {
         let (from, to) = (edit.range.start, edit.range.end);
         let grown = edit.replacement.len();
         let moved = |p: usize| p - to + from + grown;
+        // A block that starts or ends inside the replaced bytes is not kept (a removed line
+        // was in it).
+        let inside = |p: usize| p > from && p < to;
         self.blocks.len() == after.blocks.len()
             && self.blocks.iter().zip(&after.blocks).all(|(a, b)| {
+                if inside(a.span.start) || inside(a.span.end) {
+                    return false;
+                }
                 let start = if a.span.start >= to {
                     moved(a.span.start)
                 } else {
@@ -231,20 +211,9 @@ impl ParsedNote {
     /// Whether every task's description in `after` is the one it had, apart from task
     /// `index`'s Outcome line: the new line takes in no line that was outside the item.
     fn descriptions_kept(&self, after: &Self, index: usize) -> bool {
-        let lines = |note: &Self, i: usize| -> Vec<String> {
-            let skip = if i == index {
-                note.outcome(i).map(|o| o.line)
-            } else {
-                None
-            };
-            note.tasks[i]
-                .description
-                .iter()
-                .filter(|d| Some(d.line) != skip)
-                .map(|d| d.text.clone())
-                .collect()
-        };
-        (0..self.tasks.len()).all(|i| lines(self, i) == lines(after, i))
+        self.other_descriptions_kept(after, index, &|note| {
+            note.outcome(index).map(|o| (o.line, o.line))
+        })
     }
 }
 
@@ -631,35 +600,23 @@ mod tests {
     }
 
     fn note_text() -> impl Strategy<Value = String> {
-        let line = prop_oneof![
-            Just("- [ ] Q".to_owned()),
-            Just("- [x] Done thing @id(t-aa1)".to_owned()),
-            Just("  - [ ] Option A".to_owned()),
-            Just("  - [x] Other: see [[Note]]".to_owned()),
-            Just("    - [ ] deep".to_owned()),
-            Just("  Context line".to_owned()),
-            Just("  - a bullet".to_owned()),
-            Just("  Outcome: earlier".to_owned()),
-            Just(String::new()),
-            Just("# Heading".to_owned()),
-            Just("Paragraph".to_owned()),
-            Just("  ```".to_owned()),
-            Just("  | a | b |".to_owned()),
-            Just("  | - | - |".to_owned()),
-            Just("  > quoted".to_owned()),
-        ];
-        (
-            prop::collection::vec(line, 1..10),
-            prop_oneof![Just("\n"), Just("\r\n")],
-        )
-            .prop_map(|(lines, end)| {
-                let mut text = String::from("- [ ] First\n");
-                for l in lines {
-                    text.push_str(&l);
-                    text.push_str(end);
-                }
-                text
-            })
+        crate::format::test_notes::note_from(vec![
+            "- [ ] Q",
+            "- [x] Done thing @id(t-aa1)",
+            "  - [ ] Option A",
+            "  - [x] Other: see [[Note]]",
+            "    - [ ] deep",
+            "  Context line",
+            "  - a bullet",
+            "  Outcome: earlier",
+            "",
+            "# Heading",
+            "Paragraph",
+            "  ```",
+            "  | a | b |",
+            "  | - | - |",
+            "  > quoted",
+        ])
     }
 
     proptest! {
@@ -683,18 +640,10 @@ mod tests {
                 prop_assert!(want.is_empty() || note.outcome(index).map(|o| o.text).as_deref() == Some(want));
                 return Ok(());
             };
-            let after = apply_edits(&text, std::slice::from_ref(&edit)).unwrap();
-            prop_assert_eq!(&after[..edit.range.start], &text[..edit.range.start]);
-            prop_assert_eq!(&after[after.len() - (text.len() - edit.range.end)..], &text[edit.range.end..]);
-            let back = parse(&after);
+            let (after, back) = crate::format::test_notes::applied_keeping_tasks(&text, &edit)?;
             prop_assert_eq!(back.outcome(index).map(|o| o.text), Some(outcome.trim().to_owned()));
-            prop_assert_eq!(back.tasks.len(), note.tasks.len());
-            for (i, (a, b)) in back.tasks.iter().zip(&note.tasks).enumerate() {
-                prop_assert_eq!(&a.title, &b.title);
-                prop_assert_eq!(a.parent, b.parent);
-                if i != index {
-                    prop_assert_eq!(back.outcome(i).map(|o| o.text), note.outcome(i).map(|o| o.text));
-                }
+            for i in (0..note.tasks.len()).filter(|&i| i != index) {
+                prop_assert_eq!(back.outcome(i).map(|o| o.text), note.outcome(i).map(|o| o.text));
             }
             // The blocks are the ones there were (R-3.1.64), each moved only by the lines the
             // edit inserted: the line joins no table or quote and takes in no line.

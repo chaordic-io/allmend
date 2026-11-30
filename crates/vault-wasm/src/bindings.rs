@@ -28,7 +28,7 @@ use vault_core::session::api::{
     CaptureRequest, ChangeEntry, HistoryFilter, NoteIntent, Op, SearchKind, SearchRequest,
     SearchResult, StatusChoice, TaskAddress, TaskQuery, TaskQueryResult,
 };
-use vault_core::session::{ApiError, Session, merge};
+use vault_core::session::{ApiError, ContextOptions, Session, merge};
 
 use crate::mirror::{Flush, FlushReport, MirrorFs, Pending, RefreshReport, Verdict};
 
@@ -306,6 +306,17 @@ pub fn capture_date_order(locale: &str) -> Result<JsValue, JsValue> {
     to_js(&vault_core::session::capture_date_order(locale).map_err(|e| err(&e))?)
 }
 
+/// `contextText`: what a text for whoever works on a task would be written as in its `Context:`
+/// list (R-3.1.72), which "Add a note for the agent" asks before listing it (R-3.6.85;
+/// `vault_core::session::context_text_check`). Needs no vault.
+///
+/// # Errors
+/// None in practice: the verdict always serialises.
+#[wasm_bindgen(js_name = contextText)]
+pub fn context_text(text: &str) -> Result<JsValue, JsValue> {
+    to_js(&vault_core::session::context_text_check(text))
+}
+
 /// `vaultDir`: a vault's own folder (`vault_core::vault::VAULT_DIR`), which the storage adapters'
 /// `VAULT_DIR` must equal (their test checks it). Needs no vault.
 #[wasm_bindgen(js_name = vaultDir)]
@@ -431,6 +442,17 @@ impl WebVault {
     pub fn get_task(&self, task: JsValue) -> Result<JsValue, JsValue> {
         let t: TaskAddress = from_js(task)?;
         read_session!(self, |s| to_js(&s.get_task(&t).map_err(|e| err(&e))?))
+    }
+
+    /// `getTaskContext`: a `TaskRef` and `ContextOptions` to the task's `ContextPack`
+    /// (R-3.10.34).
+    #[wasm_bindgen(js_name = getTaskContext)]
+    pub fn get_task_context(&self, task: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
+        let t: TaskAddress = from_js(task)?;
+        let o: ContextOptions = from_js(options)?;
+        read_session!(self, |s| to_js(
+            &s.get_task_context(&t, &o).map_err(|e| err(&e))?
+        ))
     }
 
     /// `listProjects`.

@@ -174,6 +174,11 @@ fn r_3_3_53_exit_codes_and_r_3_3_54_finding_the_vault() {
         3
     );
     assert_eq!(run_in(outside.path(), &["frobnicate"]).code, 2);
+    // A usage error is exit 2 before any vault is looked for (vault-cli#4): `edit` with nothing
+    // to change outside a vault is not "no vault".
+    let r = run_in(outside.path(), &["edit", "t-1"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+    assert!(r.err.contains("nothing to change"), "{}", r.err);
     let tmp = init();
     let dir = tmp.path();
     // Found from a subfolder without --vault.
@@ -1975,4 +1980,533 @@ fn r_3_3_84_note_write_and_append_outside_a_vault_say_so_without_reading_stdin()
             "{args:?}"
         );
     }
+}
+
+/// A POSIX command line of bare and single-quoted words (with `\'`) split into its words.
+fn posix_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' => words.extend(word.take()),
+            '\'' => {
+                let w = word.get_or_insert_with(String::new);
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    w.push(q);
+                }
+            }
+            '\\' => {
+                if let Some(n) = chars.next() {
+                    word.get_or_insert_with(String::new).push(n);
+                }
+            }
+            c => word.get_or_insert_with(String::new).push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+#[test]
+fn r_3_3_91_the_prompts_cli_fallback_leaves_out_what_the_person_removed() {
+    // Review questions app-ui-core#2 and vault-core-session#7: the command the ready prompt
+    // gives an agent without MCP runs as written and leaves out the one task the person removed
+    // (a task without an id, by `path:line`). A note is a link, never its content, so there is
+    // no secret check (decision
+    // 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links).
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("Plan.md"),
+        "# Plan\n- [ ] Parent\n  - [ ] Draft the shortlist, see [[Bob's keys]] @id(t-plan)\n  - [ ] Sibling one\n  - [ ] Sibling two\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Bob's keys.md"),
+        "# Keys\nghp_0123456789abcdefghijklmnopqrstuvwxyz\n",
+    )
+    .unwrap();
+    let prompt = vault_core::vault::work_on_task_prompt(
+        "t-plan",
+        "Draft the shortlist",
+        &["Plan.md:4".into()],
+    );
+    let command = prompt
+        .split("(without MCP, run `")
+        .nth(1)
+        .and_then(|r| r.split('`').next())
+        .unwrap();
+    let words = posix_words(command);
+    assert_eq!(words[0], "allmend");
+    let args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+    let v = json(dir, &args);
+    let titles: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert!(titles.contains(&"Keys"), "{titles:?}");
+    assert!(titles.contains(&"Sibling two"), "{titles:?}");
+    assert!(!titles.contains(&"Sibling one"), "{titles:?}");
+    assert!(titles.contains(&"Parent"), "{titles:?}");
+    // Without the choice the sibling is in. The Markdown names each found item as `--exclude`
+    // takes it, and gives no note's content.
+    let text = ok(dir, &["context", "t-plan"]);
+    assert!(
+        text.contains("\n## Found\n\n- Keys (Bob's keys.md) — linked from the task\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\n- Sibling one (Plan.md:4) — in the same parent task\n"),
+        "{text}"
+    );
+    assert!(!text.contains("ghp_"), "{text}");
+    assert!(text.contains("open the ones you need"), "{text}");
+}
+
+#[test]
+fn r_3_3_90_the_context_text_names_a_section_by_path_and_heading() {
+    // vault-cli#3, R-3.3.90: a section is named `path#heading`, as `--exclude` takes it; the
+    // note's text is not in the pack, however long.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("Plan.md"),
+        "# Plan\n- [ ] Draft the shortlist, see [[Long#Big part]] @id(t-plan)\n",
+    )
+    .unwrap();
+    let words = "venue words ".repeat(400);
+    std::fs::write(
+        dir.join("Long.md"),
+        format!("# Long\n\n## Big part\n\n{words}\n\n## Other\nSmall.\n"),
+    )
+    .unwrap();
+    let text = ok(dir, &["context", "t-plan"]);
+    assert!(
+        text.contains("\n- Long (Long.md#Big part) — linked from the task\n"),
+        "{text}"
+    );
+    assert!(!text.contains("venue words"), "{text}");
+    let without = ok(dir, &["context", "t-plan", "--exclude", "Long.md#Big part"]);
+    assert!(!without.contains("(Long.md#Big part)"), "{without}");
+}
+
+#[test]
+fn r_3_3_90_uncontext_matches_bullets_as_the_app_does() {
+    // vault-cli#5: `--uncontext` takes off a bullet by what its link resolves to from the task's
+    // note, whatever its spelling (a path for a link written by title), and a bullet without a
+    // link by its exact text, as the app's `set_context` does (one rule, in vault-core). Before,
+    // the CLI compared spellings, so `Plans/Budget 2027` left `[[Budget 2027]]` in place.
+    let tmp = init();
+    let dir = tmp.path();
+    let plan = "# Plan\n- [ ] Draft @id(t-plan)\n  Context:\n    - [[Budget 2027]] — the numbers\n    - ask Sam first\n    - [[Venue]]\n";
+    std::fs::write(dir.join("Plan.md"), plan).unwrap();
+    std::fs::create_dir_all(dir.join("Plans")).unwrap();
+    std::fs::write(dir.join("Plans/Budget 2027.md"), "# Budget 2027\n").unwrap();
+    std::fs::write(dir.join("Venue.md"), "# Venue\n").unwrap();
+    let out = ok(
+        dir,
+        &[
+            "edit",
+            "t-plan",
+            "--uncontext",
+            "Plans/Budget 2027",
+            "--uncontext",
+            "ask Sam first",
+        ],
+    );
+    assert_eq!(out, "Updated t-plan\n");
+    assert_eq!(
+        read(dir, "Plan.md"),
+        "# Plan\n- [ ] Draft @id(t-plan)\n  Context:\n    - [[Venue]]\n"
+    );
+    // An `--uncontext` that names no item: one warning, no change reported, nothing written.
+    let before = read(dir, "Plan.md");
+    let o = Command::new(BIN)
+        .current_dir(dir)
+        .env("ALLMEND_LOG", "warn")
+        .args(["edit", "t-plan", "--uncontext", "Nowhere"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    test_support::assert_one_warning(&err, "--uncontext Nowhere: ");
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        "Nothing changed in t-plan\n"
+    );
+    assert_eq!(read(dir, "Plan.md"), before);
+}
+
+#[test]
+fn r_3_1_72_edit_context_links_a_note_named_like_an_unlinked_bullet() {
+    // Review question delta2#1 (assumed 2026-11-30): the list is given back as read, so a bullet
+    // without a link stays as written, and `--context "[[Budget]]"` attaches the note although
+    // a bullet `Budget` is there. Before, the link was taken for that bullet and nothing was
+    // written.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("Plan.md"),
+        "# Plan\n- [ ] Draft @id(t-plan)\n  Context:\n    - Budget\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("Budget.md"), "# Budget\n").unwrap();
+    ok(dir, &["edit", "t-plan", "--context", "[[Budget]]"]);
+    assert_eq!(
+        read(dir, "Plan.md"),
+        "# Plan\n- [ ] Draft @id(t-plan)\n  Context:\n    - Budget\n    - [[Budget]]\n"
+    );
+}
+
+#[test]
+fn r_3_3_90_edit_context_text_writes_a_text_bullet_word_for_word() {
+    // Decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links:
+    // `--context-text` adds a summary as a bullet without a link through `update_task`'s
+    // `context_add_text` (a link inside it kept as text, a leading `- ` dropped as the bullet is
+    // one already); `allmend context` gives it as text, attributed to the actor in history;
+    // `--uncontext` takes it off by its exact text. Before, `--context "<text>"` made it a link.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Plan.md"), "# Plan\n- [ ] Draft @id(t-plan)\n").unwrap();
+    std::fs::write(dir.join("Budget.md"), "# Budget\n").unwrap();
+    let summary = "Venues near the station cost 2,000; see [[Budget]] — ask Sam";
+    let out = ok(
+        dir,
+        &[
+            "edit",
+            "t-plan",
+            "--context-text",
+            summary,
+            "--context-text",
+            "- Book by Friday",
+            "--context",
+            "Budget",
+        ],
+    );
+    assert_eq!(out, "Updated t-plan\n");
+    assert_eq!(
+        read(dir, "Plan.md"),
+        format!(
+            "# Plan\n- [ ] Draft @id(t-plan)\n  Context:\n    - [[Budget]]\n    - {summary}\n    - Book by Friday\n"
+        )
+    );
+    let v = json(dir, &["context", "t-plan", "--include", "attached"]);
+    let attached: Vec<(&str, &str, &str)> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["tier"] == "attached")
+        .map(|i| {
+            (
+                i["kind"].as_str().unwrap(),
+                i["text"].as_str().unwrap(),
+                i["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        attached,
+        [
+            ("note", "", "attached by cli"),
+            ("text", summary, "attached by cli"),
+            ("text", "Book by Friday", "attached by cli"),
+        ]
+    );
+    let text = ok(dir, &["context", "t-plan"]);
+    assert!(
+        text.contains(&format!("\n- {summary} — attached by cli\n")),
+        "{text}"
+    );
+    let history = json(dir, &["history", "--path", "Plan.md", "--actor", "cli"]);
+    assert_eq!(history["changes"].as_array().unwrap().len(), 1, "{history}");
+    // The same text again writes nothing; `--uncontext` takes a text off by its exact text.
+    assert_eq!(
+        ok(dir, &["edit", "t-plan", "--context-text", "Book by Friday"]),
+        "Nothing changed in t-plan\n"
+    );
+    ok(dir, &["edit", "t-plan", "--uncontext", summary]);
+    assert_eq!(
+        read(dir, "Plan.md"),
+        "# Plan\n- [ ] Draft @id(t-plan)\n  Context:\n    - [[Budget]]\n    - Book by Friday\n"
+    );
+    // A text that would read back as a link or a task is refused (exit 1), nothing written.
+    let before = read(dir, "Plan.md");
+    for bad in ["[[Budget]] has the numbers", "[ ] not a task"] {
+        let r = refused(dir, &["edit", "t-plan", "--context-text", bad], "", 1);
+        assert!(r.err.contains("cannot be written as text"), "{}", r.err);
+    }
+    assert_eq!(read(dir, "Plan.md"), before);
+}
+
+#[test]
+fn r_3_3_90_edit_context_and_the_context_command() {
+    // R-3.3.90: `--context` attaches (a name, an id or a link; one already there kept once),
+    // `--uncontext` takes off by link whatever the spelling; `allmend context` prints the
+    // pack with each item's reason.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("Plan.md"),
+        "# Plan\n- [ ] Draft the venue shortlist @id(t-plan)\n  Near the station.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Venue requirements.md"),
+        "# Venue requirements\n80 people.\n",
+    )
+    .unwrap();
+    ok(
+        dir,
+        &[
+            "edit",
+            "t-plan",
+            "--context",
+            "Venue requirements",
+            "--context",
+            "[[Plan]]",
+        ],
+    );
+    assert_eq!(
+        read(dir, "Plan.md"),
+        "# Plan\n- [ ] Draft the venue shortlist @id(t-plan)\n  Near the station.\n  Context:\n    - [[Venue requirements]]\n    - [[Plan]]\n"
+    );
+    ok(
+        dir,
+        &[
+            "edit",
+            "t-plan",
+            "--context",
+            "venue requirements",
+            "--uncontext",
+            "plan",
+        ],
+    );
+    assert_eq!(
+        read(dir, "Plan.md"),
+        "# Plan\n- [ ] Draft the venue shortlist @id(t-plan)\n  Near the station.\n  Context:\n    - [[Venue requirements]]\n"
+    );
+    let text = ok(dir, &["context", "t-plan"]);
+    assert!(
+        text.starts_with("# Context for Draft the venue shortlist (t-plan)\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "\n## Attached\n\n- Venue requirements (Venue requirements.md) — attached by cli\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("80 people."), "{text}");
+    let v = json(dir, &["context", "t-plan"]);
+    let tiers: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["tier"].as_str().unwrap())
+        .collect();
+    assert_eq!(tiers[..2], ["task", "attached"]);
+    let v = json(dir, &["context", "t-plan", "--include", "attached"]);
+    let tiers: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["tier"].as_str().unwrap())
+        .collect();
+    assert_eq!(tiers, ["task", "attached"]);
+    // An unknown id is exit 1 (not_found), a removed option a usage error (exit 2), nothing to
+    // edit exit 2: each an expected outcome, never logged as an error (E9), saying its cause.
+    let none = refused(dir, &["context", "t-none"], "", 1);
+    assert!(none.err.contains("t-none"), "{}", none.err);
+    for gone in ["--budget", "--expand", "--allow-secret"] {
+        refused(dir, &["context", "t-plan", gone, "x"], "", 2);
+    }
+    let tier = refused(dir, &["context", "t-plan", "--include", "all"], "", 1);
+    assert!(tier.err.contains("`all`"), "{}", tier.err);
+    let nothing = refused(dir, &["edit", "t-plan"], "", 2);
+    assert!(nothing.err.contains("nothing to change"), "{}", nothing.err);
+    assert!(nothing.err.contains("--context"), "{}", nothing.err);
+    // Taking off the last entry removes the list.
+    ok(
+        dir,
+        &["edit", "t-plan", "--uncontext", "[[Venue requirements]]"],
+    );
+    assert_eq!(
+        read(dir, "Plan.md"),
+        "# Plan\n- [ ] Draft the venue shortlist @id(t-plan)\n  Near the station.\n"
+    );
+}
+
+#[test]
+fn r_3_3_92_add_done_and_edit_write_as_the_agent_as_names() {
+    // R-3.3.92: `add`, `done` and `edit` take `--as agent:<name>` and `--instance` as the note
+    // commands do (R-3.3.84), so a CLI-only agent's task writes (its `--context-text` summary
+    // among them) are recorded as that agent, not `cli`.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Plan.md"), "# Plan\n- [ ] Draft @id(t-plan)\n").unwrap();
+    // The note written above is history's first change to it, by `external`.
+    let after_first = |dir: &Path| actors(dir, "Plan.md")[1..].to_vec();
+    let scout = ["--as", "agent:scout", "--instance", "box-1"];
+    let with = |args: &[&'static str]| {
+        let mut all = args.to_vec();
+        all.extend_from_slice(&scout);
+        all
+    };
+    let added = json(dir, &with(&["add", "Check", "the", "venue"]));
+    let id = added["task_id"].as_str().unwrap();
+    let shown = json(dir, &["show", id]);
+    let path = shown["path"].as_str().unwrap();
+    // `init` wrote the inbox as `cli`; the task is the agent's.
+    assert_eq!(actors(dir, path), ["cli", "agent:scout"], "{shown}");
+    // Its use is noted as its presence, with the instance (R-3.3.83).
+    let presence: Value =
+        serde_json::from_str(&read(dir, ".allmend/local/agents/scout.json")).unwrap();
+    assert_eq!(presence["name"], "scout");
+    assert_eq!(presence["instance"], "box-1");
+    assert_eq!(presence["client"], Value::Null);
+
+    ok(
+        dir,
+        &with(&[
+            "edit",
+            "t-plan",
+            "--context-text",
+            "Venues near the station",
+        ]),
+    );
+    assert_eq!(after_first(dir), ["agent:scout"]);
+    let v = json(dir, &["context", "t-plan", "--include", "attached"]);
+    let reasons: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["tier"] == "attached")
+        .map(|i| i["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, ["attached by agent:scout"]);
+    // `--context` reads the task first and writes with its rev: the same actor.
+    std::fs::write(dir.join("Budget.md"), "# Budget\n").unwrap();
+    ok(
+        dir,
+        &with(&[
+            "edit",
+            "t-plan",
+            "--context",
+            "Budget",
+            "--due",
+            "2026-12-01",
+        ]),
+    );
+    assert_eq!(after_first(dir), ["agent:scout", "agent:scout"]);
+    ok(
+        dir,
+        &with(&["done", "t-plan", "--outcome", "Booked the hall"]),
+    );
+    assert_eq!(
+        after_first(dir),
+        ["agent:scout", "agent:scout", "agent:scout"]
+    );
+    // Without `--as`, the actor is `cli`.
+    ok(dir, &["edit", "t-plan", "--title", "Draft it"]);
+    assert_eq!(actors(dir, "Plan.md").last().unwrap(), "cli");
+
+    assert_eq!(actors(dir, "Plan.md").len(), 5);
+}
+
+#[test]
+fn r_3_3_92_add_done_and_edit_refuse_anything_but_an_agent_and_write_nothing() {
+    // R-3.3.92: `--as` and `--instance` are checked as the note commands check them (R-3.3.84).
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Plan.md"), "# Plan\n- [ ] Draft @id(t-plan)\n").unwrap();
+    let added = json(dir, &["add", "Check", "--as", "agent:scout"]);
+    let shown = json(dir, &["show", added["task_id"].as_str().unwrap()]);
+    let path = shown["path"].as_str().unwrap();
+    // Checked as the note commands check it: anything but an agent is exit 1, `--instance`
+    // without `--as` exit 2, each for that reason and with no error logged (E9), and nothing
+    // is written either way: not the task's note, not the inbox a refused `add` would write
+    // to, not the agents' presence (review finding vault-cli#2).
+    let before = read(dir, "Plan.md");
+    let changes = actors(dir, "Plan.md");
+    let inbox = read(dir, path);
+    let presences = || {
+        let mut all: Vec<(String, String)> = std::fs::read_dir(dir.join(".allmend/local/agents"))
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                let text = std::fs::read_to_string(e.path()).unwrap();
+                (e.file_name().to_string_lossy().into_owned(), text)
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let seen = presences();
+    for (args, code, why) in [
+        (
+            vec!["edit", "t-plan", "--title", "X", "--as", "user:sam"],
+            1,
+            "--as takes an agent, `agent:<name>`, not `user:sam`",
+        ),
+        (
+            vec!["done", "t-plan", "--as", "scout"],
+            1,
+            "`scout` is not an actor",
+        ),
+        (
+            vec!["add", "Y", "--as", "cli"],
+            1,
+            "--as takes an agent, `agent:<name>`, not `cli`",
+        ),
+        (
+            vec!["edit", "t-plan", "--title", "X", "--instance", "box-1"],
+            2,
+            "--as",
+        ),
+        (vec!["done", "t-plan", "--instance", "box-1"], 2, "--as"),
+        (vec!["add", "Y", "--instance", "box-1"], 2, "--as"),
+        (
+            vec!["add", "--gui", "--as", "agent:scout"],
+            2,
+            "cannot be used with",
+        ),
+    ] {
+        let r = refused(dir, &args, "", code);
+        assert!(r.err.contains(why), "{args:?}: {}", r.err);
+    }
+    assert_eq!(read(dir, "Plan.md"), before);
+    assert_eq!(read(dir, path), inbox);
+    assert_eq!(presences(), seen);
+    assert_eq!(actors(dir, "Plan.md"), changes);
+}
+
+#[test]
+fn r_3_3_92_instance_without_as_is_a_usage_error_outside_a_vault_too() {
+    // R-3.3.92, R-3.3.84: `--instance` without `--as` is exit 2 anywhere, checked before the
+    // vault is opened. Regression (review finding vault-cli#1): `add`, `done` and `edit`
+    // checked it only after opening the vault, so outside one they exited 3 ("no vault here").
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        vec!["edit", "t-x", "--title", "X", "--instance", "b"],
+        vec!["done", "t-x", "--instance", "b"],
+        vec!["add", "Y", "--instance", "b"],
+        vec!["note", "show", "Inbox", "--instance", "b"],
+    ] {
+        let r = run_in(tmp.path(), &args);
+        assert_eq!(r.code, 2, "{args:?}: {}{}", r.out, r.err);
+        assert!(r.err.contains("--as"), "{args:?}: {}", r.err);
+        assert!(!r.err.contains("no vault"), "{args:?}: {}", r.err);
+        assert!(
+            test_support::error_log_lines(&r.err).is_empty(),
+            "{}",
+            r.err
+        );
+    }
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
 }

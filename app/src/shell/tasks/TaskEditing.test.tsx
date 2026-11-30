@@ -364,8 +364,9 @@ describe("06 \"Task views\": row actions and editing the title in place", () => 
     const { core } = await open("#/today");
     await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: "Water the plants" }) }));
     const menu = screen.getByRole("menu");
-    // Take this (R-3.6.70: an open task nobody holds), Open note, Promote to note, Delete.
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    // Take this (R-3.6.70: an open task nobody holds), Give this to an agent (an open task,
+    // R-3.6.85 adds it to the menu), Open note, Promote to note, Delete.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(within(menu).getByRole("menuitem", { name: en["task.delete"] })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(lastOps(core)[0]).toMatchObject({ kind: "delete_task" });

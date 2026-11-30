@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use vault_core::vault::{GUIDE_BODY, GUIDE_REFERENCE, GUIDE_RULES};
 
-use crate::server::PROMPTS;
+use crate::server::{PROMPTS, WORK_ON_TASK};
 use crate::service::TOOLS;
 
 /// The MCP resource that holds the full guide (R-3.3.74).
@@ -20,8 +20,8 @@ pub const GUIDE_CLI: &str = r#"## Command line
 
 Run `allmend <command> --help` for a command's options. Every command works on the vault at
 `--vault <path>`, else the nearest folder at or above the current one with a `.allmend/`
-folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli`; claims
-and every `note` and `file` command but `note new` take `--as agent:<name>` (and `--instance
+folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli`; claims,
+`add`, `done`, `edit` and every `note` and `file` command but `note new` take `--as agent:<name>` (and `--instance
 <name>` for one of several copies) to record them as that agent. A `<note>` is a note's path, file name or title, as
 a `[[link]]` names it.
 
@@ -32,7 +32,8 @@ a `[[link]]` names it.
 | `allmend ls [query]` | list tasks matching a query (default `is:open`) |
 | `allmend show <id>` | show one task |
 | `allmend done <id>` | complete a task; a recurring one gets its next instance |
-| `allmend edit <id>` | change a task: `--title`, `--due`, `--start`, `--p high\|medium\|low`, `--status <name>`, `--project`, `--set key=value`, `--unset key`, `--blocked-by <id>`, `--unblock <id>` (each repeatable) |
+| `allmend edit <id>` | change a task: `--title`, `--due`, `--start`, `--p high\|medium\|low`, `--status <name>`, `--project`, `--set key=value`, `--unset key`, `--blocked-by <id>`, `--unblock <id>`, `--context <link>`, `--uncontext <link>`, `--context-text <text>` (each repeatable; `--context` attaches a note or task to the task's `Context:` list, `--context-text` adds a summary or note to it as text, `--uncontext` takes off a link or a text by its exact text); `--as agent:<name>` (and `--instance <name>`) records the change as that agent |
+| `allmend context <id> [--exclude <name>] [--include <tier>]` | what to start a task with: the task and the text written for you in its `Context:` list, and links (never their content) to the notes and tasks attached to it and to what may matter (its blockers with their answers, its links, its project, its neighbours, related notes, recent changes, your rules for agents), each with why; open the ones you need (`allmend note show`, `allmend show`), it is a start, not a limit; `--exclude` leaves out a found item by its name (a path, `path#heading`, a task id, or `path:line` for a task without one); `--include attached` gives the task and its list alone; `--json` gives MCP `get_task_context`'s shape |
 | `allmend claim <id> [--as <who>] [--instance <name>] [--force]` | claim a task: set the vault's claim status and assign it, only if nobody else holds it (exit 7 with who holds it); with a sync server, only once the server has committed it (offline: exit 6) |
 | `allmend release <id> [--as <who>] [--instance <name>]` | release a claim: remove the claim status and the assignee the claim added; an agent releases only its own |
 | `allmend next --for <who> [--claim] [--instance <name>]` | the next task for an assignee (the first claimable open one by priority, then due date); `--claim` claims it |
@@ -93,7 +94,11 @@ pub fn full_guide() -> String {
         "\nResources: every note as `vault://<vault>/<path>`, and this guide as \
          `allmend://guide`. Prompts: ",
     );
-    let prompts: Vec<String> = PROMPTS.iter().map(|(n, _, _)| format!("`{n}`")).collect();
+    let prompts: Vec<String> = PROMPTS
+        .iter()
+        .map(|(n, _, _)| format!("`{n}`"))
+        .chain(std::iter::once(format!("`{} {{id}}`", WORK_ON_TASK.0)))
+        .collect();
     out.push_str(&prompts.join(", "));
     out.push_str(".\n\n");
     out.push_str(GUIDE_RULES);

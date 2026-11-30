@@ -1,6 +1,7 @@
 # Allmend
 
-**Where you and your agents get work done together, in files you own.**
+**A shared workspace for you and your agents, one that works the way you already do.**
+In plain files you own.
 
 Allmend is a notebook and task list for you and your AI agents, kept as plain markdown files on your
 own computer. It's open source and runs on Linux, macOS and Windows.
@@ -9,11 +10,12 @@ own computer. It's open source and runs on Linux, macOS and Windows.
 
 ## What it is
 
-Allmend is the notebook and task list you'd want for yourself: fast capture, projects, a proper
-editor, and everything kept as plain markdown files on your own computer. Your AI agents work in it
-too, as colleagues rather than features. Hand one a task with the notes it needs. It claims the task,
-does the work, and asks you when a decision is yours. Every change shows who made it, you or an agent,
-and anything can be undone.
+Most agent tools ask you to work the agent's way: in a chat window, a terminal or a dashboard of runs.
+Allmend turns that around. You keep notes and tasks the way you already do (fast capture, projects, a
+proper editor), and your AI agents come to where you work. You delegate to one the way you would to a
+colleague: assign it a task with the notes it needs. It claims the task, does the work, and when a
+decision is yours it asks you as a task; you tick your answer. Every change shows who made it, you
+or an agent, and anything can be undone. Everything stays plain markdown files on your own computer.
 
 - **Your files.** A vault is a folder of `.md` files. Open it in any editor, put it under git, back it
   up however you like. The app's index and search are rebuilt from the files; nothing you see lives
@@ -53,7 +55,7 @@ and anything can be undone.
   Spanish, Dutch, Swedish, Danish, Norwegian Bokmål and Finnish, with light and dark themes.
 - **The `allmend` CLI:** add, list, show, complete, edit, claim and release tasks; show, write,
   append to, edit, rename, move and delete notes; projects, folders, files and attachments; search,
-  lint, history and undo; sync with a server.
+  lint, history and undo.
 - **Connect an agent** (desktop app, Settings → Agents): pick the agent app and Allmend sets it up
   with one button, after showing you the change: it runs the app's own command (Claude Code, Gemini
   CLI, OpenClaw) or adds one entry to its config file, keeping the rest of the file and a backup
@@ -69,16 +71,25 @@ and anything can be undone.
   item), Stale (with Release claim) and Assigned, and its claim mode. Its display name and colour
   are kept in the vault's `config.toml` (`[agents.<name>] label`, `color`), so every device shows
   the same.
+- **Give this to an agent** (a task's "…" menu and its details): pick the agent and see the
+  context it will get: the task, what you attached and wrote for the agent, and links found by
+  fixed rules in your vault (what the task links to, its blockers, its project, related notes),
+  each with why it is there. Notes go as links, never copied in: the agent opens the ones it needs.
+  Pin, remove or attach notes and tasks, or add a note for the agent in your own words. Give assigns
+  the task and writes your choice under it as a `Context:` list, then shows a prompt to paste into
+  the agent (and, for Claude Code, the terminal line that starts it). An empty Agents page offers three starter tasks for an agent to
+  try, added only when you click.
 - **MCP for agents:** `allmend mcp` serves a vault over stdio to a local agent (Claude Code or any
   other MCP client), with tools to query, create, update, claim, release and complete tasks,
   and to read and edit notes. A read-only mode offers only the read tools.
-- **A self-hostable sync server, `allmend-server`:** accounts, device tokens, agent tokens per vault
-  (editor or viewer), the vault store on any S3-compatible storage, SQLite or Postgres for accounts,
-  and remote MCP over HTTP with OAuth 2.1, so an agent on another machine works on the same vault.
-  The CLI syncs with it (`allmend login`, `clone`, `sync`, `watch`); **the desktop app doesn't sync
-  yet** (see app sync below).
 - **A web build** of the app, running the same core in the browser as WebAssembly, on a folder you
-  pick (Chromium-based browsers) or in the browser's own storage. It doesn't sync with the server yet.
+  pick (Chromium-based browsers) or in the browser's own storage.
+
+### Also in the repository, not part of the first release
+
+A sync server, `allmend-server` (accounts, device and agent tokens, an S3-compatible vault store,
+remote MCP). Today only the CLI can sync with it (`allmend login`, `clone`, `sync`, `watch`); the
+desktop and web apps can't yet. It becomes part of a release with app sync (below).
 
 ## Where it's going
 
@@ -143,15 +154,21 @@ make image smoke      # the server's container image and its self-hosting smoke 
 - **`AGENTS.md`:** `allmend init` writes one into the vault. Allmend keeps only the block between its
   markers up to date; whatever you write outside it is yours. `allmend help agents` prints the full
   guide, which is also the MCP resource `allmend://guide`.
-- **MCP:** `allmend mcp --vault <path>` locally, or `/mcp` on your server for remote agents. Add
+- **MCP:** `allmend mcp --vault <path>` locally (the sync server also serves `/mcp` for remote
+  agents; it isn't part of the first release). Add
   `--as agent:<name>` to name the agent every write is attributed to (otherwise it is the name the
   agent's client gives itself); `allmend mcp` also notes when each agent was last seen, in the
   vault's device-local `.allmend/local/agents/`, which never syncs.
 - **CLI or plain files:** agents can run `allmend` commands, or edit the markdown directly and check
   it with `allmend lint`. An agent without MCP reads and writes notes with `allmend note show`,
   `write --if-rev <rev>` (refused when the note changed since), `append`, `edit --replace … --with …`,
-  `rename`, `move` and `delete`, each with `--as agent:<name>` so history names it.
+  `rename`, `move` and `delete`, each with `--as agent:<name>` so history names it; `allmend add`,
+  `done`, `edit`, `claim` and `release` take `--as agent:<name>` too.
   `allmend watch --as agent:<name>` attributes outside edits to that agent.
+- **A task's context:** the MCP tool `get_task_context` and `allmend context <id>` give an agent
+  the task and the person's notes for it as text, and links to what may matter, each with its
+  reason (`exclude` leaves out what the person removed); the agent opens the links it needs.
+  `allmend edit <id> --context <link>` attaches to the task's `Context:` list.
 
 ### The format in brief
 
@@ -167,9 +184,9 @@ list item with a checkbox and optional `@key(value)` tokens:
 only the lines it changes. The full format is in
 [`docs/spec/01-vault-format.md`](docs/spec/01-vault-format.md).
 
-## Self-hosting
+## Self-hosting (early, not part of the first release)
 
-[`deploy/README.md`](deploy/README.md) runs `allmend-server` with Docker Compose, next to SeaweedFS
+The sync server works with the CLI only until app sync ships. [`deploy/README.md`](deploy/README.md) runs `allmend-server` with Docker Compose, next to SeaweedFS
 as the S3-compatible store, and covers TLS, configuration, backups and checks.
 
 ## Contributing

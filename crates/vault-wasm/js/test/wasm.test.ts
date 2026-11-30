@@ -172,6 +172,37 @@ describe("vault-wasm in Node", () => {
     expect(thrown(() => vault.restore("c-0000000000000000000000"))).toMatchObject({ code: "notFound" });
   });
 
+  it("gives a task's context pack in the shape the app's types declare, with the core's error codes (R-3.10.34)", async () => {
+    const { vault, client } = await fresh();
+    await client.write((v) =>
+      v.applyOps([
+        { kind: "write_note", vault: "v1", path: "Plan.md", expected: null, text: "# Plan\n- [ ] Draft the shortlist @id(t-plan)\n  See [[Venue]].\n" },
+        { kind: "write_note", vault: "v1", path: "Venue.md", expected: null, text: "# Venue\n80 people.\n" },
+      ]),
+    );
+    const task = { vault: "v1", path: "Plan.md", line: 2, id: "t-plan" };
+    const pack = vault.getTaskContext(task, { exclude: [] }) as Record<string, unknown>;
+    // Text and links, no budget (decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links).
+    expect(Object.keys(pack).sort()).toEqual(["items", "task"]);
+    expect(pack.task).toEqual({ id: "t-plan", path: "Plan.md", line: 2, title: "Draft the shortlist" });
+    type Item = Record<string, unknown> & { tier: string; path: string; reason: { kind: string } };
+    const items = pack.items as Item[];
+    // Each item carries `name`, what `exclude` takes (SPEC R-3.3.89, R-3.10.34; review finding
+    // vault-core-session#2).
+    expect(Object.keys(items[0] ?? {}).sort()).toEqual(["heading", "id", "kind", "line", "name", "path", "reason", "text", "tier", "title"]);
+    expect(items[0]).toMatchObject({ kind: "task", tier: "task", reason: { kind: "task" }, id: "t-plan", name: "t-plan" });
+    // A linked note is a link: its content is not in the pack.
+    expect(items.find((i) => i.path === "Venue.md")).toMatchObject({ kind: "note", tier: "linked", reason: { kind: "linked" }, text: "", name: "Venue.md" });
+    // Left out by name: the note goes, and `include` keeps only the tiers named.
+    const without = vault.getTaskContext(task, { exclude: ["Venue.md"] }) as { items: Item[] };
+    expect(without.items.map((i) => i.path)).not.toContain("Venue.md");
+    const onlyTask = vault.getTaskContext(task, { include: ["attached"] }) as { items: Item[] };
+    expect(onlyTask.items.map((i) => i.tier)).toEqual(["task"]);
+    // Errors keep the core's codes and fields.
+    expect(thrown(() => vault.getTaskContext(task, { include: ["nope"] }))).toMatchObject({ code: "invalid", field: "include" });
+    expect(thrown(() => vault.getTaskContext({ vault: "v1", path: "Plan.md", line: 9, id: "t-gone" }, {}))).toMatchObject({ code: "notFound" });
+  });
+
   it("keeps a CRLF note's line endings when the editor saves LF text (R-3.1.4, R-3.6.20)", async () => {
     const { vault, storage, client } = await fresh();
     await client.flush();
@@ -558,6 +589,13 @@ describe("the bytes a flush writes", () => {
       const due = (order: string | null) => (vault.capturePreview("Pay rent 03/04/2027", [], locale, order as never) as { due: string }).due;
       expect(due(wasm.captureDateOrder(locale) as string)).toEqual(due(null));
     }
+  });
+  it("checks a note for the agent as the core writes it, without a vault (R-3.6.85)", () => {
+    expect(wasm.contextText("- Ask Sam ")).toEqual({ kind: "text", text: "Ask Sam" });
+    expect(wasm.contextText("-")).toEqual({ kind: "empty" });
+    expect(wasm.contextText("[[Budget]] has the numbers")).toEqual({ kind: "link" });
+    expect(wasm.contextText("> a quote")).toEqual({ kind: "markdown" });
+    expect(wasm.contextText("two\nlines")).toEqual({ kind: "line_break" });
   });
 
   // R-3.6.49: the editor re-parses on every edit, so the core's parse of a large note (2,000

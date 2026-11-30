@@ -540,6 +540,31 @@ fn reads_go_to_the_session() -> TestResult {
     Ok(())
 }
 
+// R-3.10.34: the task's context pack crosses the bridge with the options the dialog sends.
+#[test]
+fn r_3_10_34_the_context_pack_crosses_the_bridge() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    // R-3.10.34: the task's context pack, with the options the dialog sends.
+    let pack = f.invoke(
+        "core_get_task_context",
+        json!({
+            "task": { "vault": id, "path": "projects/Website relaunch/index.md", "line": 11, "id": "t-1a2b" },
+            "options": { "exclude": [] },
+        }),
+    )?;
+    // Text and links, no budget (decision
+    // 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links).
+    assert_eq!(
+        pack.as_object().map(serde_json::Map::len),
+        Some(2),
+        "{pack}"
+    );
+    assert_eq!(pack["items"][0]["tier"], "task");
+    assert_eq!(pack["task"]["title"], "Pick a CMS #web");
+    Ok(())
+}
+
 // R-3.10.18 to R-3.10.21, R-3.7.15, R-3.10.14: the calls the projects, tasks and notes work added
 // cross the bridge with the argument names the UI sends.
 #[test]
@@ -763,6 +788,30 @@ fn capture_ops_history_and_undo_write_the_files_as_the_app() -> TestResult {
         f.invoke("core_sync_status", json!({}))?,
         json!({ "state": "local" })
     );
+    Ok(())
+}
+
+#[test]
+fn r_3_6_85_a_note_for_the_agent_is_checked_without_a_vault() -> TestResult {
+    // R-3.6.85 (review question app-ui#2): the core's verdict on a text, as JSON.
+    let f = Fixture::new()?;
+    assert_eq!(
+        f.invoke("core_context_text", json!({ "text": "- Ask Sam " }))?,
+        json!({ "kind": "text", "text": "Ask Sam" })
+    );
+    for (text, kind) in [
+        ("-", "empty"),
+        ("[[Budget]] has the numbers", "link"),
+        ("[ ] a box", "markdown"),
+        ("> a quote", "markdown"),
+        ("two\nlines", "line_break"),
+    ] {
+        assert_eq!(
+            f.invoke("core_context_text", json!({ "text": text }))?,
+            json!({ "kind": kind }),
+            "{text}"
+        );
+    }
     Ok(())
 }
 

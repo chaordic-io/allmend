@@ -2577,6 +2577,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
 mod agents;
 mod blockers;
 mod claims;
+mod context;
 mod file_ops;
 mod files;
 mod handoff;

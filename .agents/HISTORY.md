@@ -111,3 +111,20 @@ end-to-end and smoke numbers). Example:
 - 2026-11-30 00:06: agents in the app steps 2+3 (Connect engine, Settings → Agents; R-3.3.87,
   R-3.6.75–81) verified after three review rounds (symlinks, non-UTF-8 profiles, damaged records,
   unknown rows) and committed: gate 1193 app; e2e web 139 + desktop 69; smoke; AppImage 00:04.
+
+- 2026-11-30 03:19: agents step 4, the Agents page (R-3.3.88, R-3.6.82–84, R-3.10.33), committed
+  4fcea09 after 3 review rounds. Its desktop e2e found that the app never re-read files written by
+  other Allmend processes (CLI, `allmend mcp`): the watcher reported only changes it recorded itself
+  (decision 2026-11-30-the-watcher-reports-what-changed-on-disk); also a watcher busy loop on its
+  own reads. Gate 1235 app; e2e web 141 + desktop 70; smoke; AppImage 03:17.
+
+- 2026-11-30 09:45: agents step 5, "Give this to an agent" + context packs, verified after 4 review
+  rounds and committed. Owner decisions mid-step: a context pack is TEXT and LINKS (the agent follows
+  links; no budget, no secret check; decision 2026-11-30-a-context-pack-is-text-and-links-…); a write
+  lock that holds across VM mounts (lock folder with a lease; the step-7 spike reproduced lost edits
+  under Docker Desktop-like mounts: old 448/1800 adds lost in the race test, new 0; decision
+  2026-11-30-writers-also-take-a-lock-directory-…); Give/Edit context send add/remove so no bullet is
+  lost; agents add text bullets (MCP context_add_text, CLI --context-text); `--as` on add/done/edit
+  (R-3.3.92); README: the sync server is not in the first release; the pitch "a shared workspace that
+  works the way you already do"; the notes round queued. Gate green; e2e web 141 + desktop 71; smoke;
+  AppImage 09:41.

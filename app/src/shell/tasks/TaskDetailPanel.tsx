@@ -19,11 +19,16 @@ import { isOpened, refOf, useTaskActions, type OpenedTask } from "./useTaskActio
 import { canRelease, canTake, holdShown } from "./claims";
 import { HoldChip } from "./Hold";
 import { useDateFormat } from "../../i18n/I18nProvider";
+import { TaskContext } from "../give/TaskContext";
+
+/** Whether `task` is the address `before` with an `@id` it didn't have: the same place, an id given by a write. */
+const gainedId = (before: TaskRef, task: TaskRef) => before.id === null && task.id !== null && before.vault === task.vault && before.path === task.path && before.line === task.line;
 
 /**
  * 06 "Task detail panel": the editable fields (each saves as it changes, §Q9), description,
  * subtasks, "Blocked by" and "Blocks" (R-3.6.69), backlinks, history; who holds it and since when
- * (the row's chip, R-3.6.70), "Take this" or "Release claim", promote to note.
+ * (the row's chip, R-3.6.70), "Take this" or "Release claim", promote to note; its Context and
+ * "Give this to an agent" (R-3.6.85).
  */
 export function TaskDetailPanel({
   task,
@@ -52,13 +57,17 @@ export function TaskDetailPanel({
   // The address each answer is for: opening another task (a blocker, R-3.6.69) shows it loading,
   // never the last task's details judged against the new one as "not found".
   const at = `${task.vault}\n${task.path}\n${String(task.line)}\n${task.id ?? ""}`;
-  const loaded = useLoad(() => core.getTask(task).then((value) => ({ at, value })), [core, at, revision]);
-  // Never show (or act on) another task that now sits at the old address.
+  const loaded = useLoad(() => core.getTask(task).then((value) => ({ at, ref: task, value })), [core, at, revision]);
+  // Never show (or act on) another task that now sits at the old address. The one task whose
+  // address changed only by the `@id` a write gave it (Give, R-3.10.34) stays shown while it loads
+  // again, so what is open in the panel (the Give dialog's ready prompt) stays open.
   const detail: Load<TaskDetail> =
     loaded.status !== "ready"
       ? loaded
       : loaded.value.at !== at
-        ? { status: "loading" }
+        ? gainedId(loaded.value.ref, task) && isOpened(opened, loaded.value.value.task)
+          ? { status: "ready", value: loaded.value.value }
+          : { status: "loading" }
         : isOpened(opened, loaded.value.value.task)
           ? { status: "ready", value: loaded.value.value }
           : { status: "error", error: new CoreError("notFound") };
@@ -115,6 +124,7 @@ export function TaskDetailPanel({
             </section>
           )}
           <BlockerSections detail={detail.value} apply={apply} onOpenTask={onOpenTask} />
+          <TaskContext row={detail.value.task} />
           {detail.value.attachments.length > 0 && (
             <section className="detail__section">
               <h3>{t("detail.attachments")}</h3>

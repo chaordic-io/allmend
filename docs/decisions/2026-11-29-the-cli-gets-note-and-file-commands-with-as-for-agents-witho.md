@@ -46,3 +46,14 @@ actor is `cli`, as for other CLI writes.
   CLI-only agent shows as seen on this device (assumed 2026-11-29, not confirmed). `--instance`
   without `--as` is invalid usage.
 - `--as` takes only `agent:<name>`, as `allmend mcp --as` does (R-3.3.82).
+
+## Follow-up 2026-11-30: `add`, `done` and `edit` take `--as` too
+
+Trigger: `allmend edit --context-text` (step 5) let a CLI-only agent add its findings to a task's
+`Context:` list, but `edit` had no `--as`, so the write was recorded as `cli` and the pack said
+"attached by the command line". Decided by an agent, as a technical gap in this decision: `add`,
+`done` and `edit`, the task-writing commands that had no `--as` (`claim`, `release` and `next`
+had their own, R-3.3.79), take the same `--as agent:<name>` and `--instance`, checked and noting
+presence exactly as here (R-3.3.92). `project status --complete-open`, `lint --fix`, `undo`,
+`attach`, `folder new`, `project new|mark|unmark` and `init` stay the actor `cli`: they are
+upkeep a person runs, not what an agent's work writes.

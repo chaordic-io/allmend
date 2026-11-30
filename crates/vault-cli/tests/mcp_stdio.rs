@@ -458,3 +458,40 @@ fn r_3_3_82_mcp_as_takes_only_an_agent() {
     }
     assert!(!tmp.path().join(".allmend/local/agents").exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_89_get_task_context_over_stdio_is_what_allmend_context_gives() {
+    // R-3.3.89, R-3.3.90: one pack, through MCP and through the CLI's `--json`.
+    within(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        init(dir);
+        std::fs::write(
+            dir.join("Plan.md"),
+            "# Plan\n- [ ] Draft it @id(t-plan)\n  See [[Notes]].\n  Context:\n    - [[Venue]]\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("Notes.md"), "# Notes\nSome.\n").unwrap();
+        std::fs::write(dir.join("Venue.md"), "# Venue\nBig.\n").unwrap();
+        let c = connect(dir, &["--read-only"], "stdio test").await;
+        let mcp = call(&c, "get_task_context", json!({ "id": "t-plan" })).await;
+        c.cancel().await.unwrap();
+        let o = StdCommand::new(BIN)
+            .args(["--json", "--vault"])
+            .arg(dir)
+            .args(["context", "t-plan"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let cli: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(cli, mcp);
+        let paths: Vec<&str> = mcp["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(&paths[..3], ["Plan.md", "Venue.md", "Notes.md"]);
+    })
+    .await;
+}

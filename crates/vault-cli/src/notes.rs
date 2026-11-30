@@ -19,17 +19,12 @@ use vault_mcp::{ToolError, VaultService};
 use crate::cli::{AsArgs, FileCommand, NoteCommand};
 use crate::commands::{Failure, create, fail, mcp_actor, open, print, read_upload};
 
-/// Who a note or file command writes as (R-3.3.84): `--as agent:<name>`, else the CLI's own
-/// actor `cli`. An agent's use is noted as its presence on this device (R-3.3.83), with
+/// Who a note or file command (R-3.3.84), or `add`, `done` or `edit` (R-3.3.92), writes as:
+/// `--as agent:<name>`, else the CLI's own actor `cli`. An agent's use is noted as its presence on this device (R-3.3.83), with
 /// `--instance`.
-fn acting(s: &Session, who: &AsArgs) -> Result<Actor, Failure> {
+pub(crate) fn acting(s: &Session, who: &AsArgs) -> Result<Actor, Failure> {
+    // `--instance` without `--as` is refused by clap (`AsArgs`), before the vault is opened.
     let Some(text) = who.as_.as_deref() else {
-        if who.instance.is_some() {
-            return Err(fail(
-                2,
-                "--instance names an agent's copy: give --as agent:<name> too",
-            ));
-        }
         return Ok(Actor::Cli);
     };
     let actor = mcp_actor(text.trim())?;

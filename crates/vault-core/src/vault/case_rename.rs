@@ -47,6 +47,16 @@ struct Move {
     to: VaultPath,
 }
 
+/// Whose step a put-back undoes: this writer's own, in this hold, which a lost lock never
+/// stops (R-3.3.7: the file goes back to where this writer found it), or one read from
+/// [`CASE_RENAME_RECORD`], which may be another writer's in-flight rename and so is refused
+/// once the lock is lost.
+#[derive(Clone, Copy)]
+enum Steps {
+    Own,
+    Recorded,
+}
+
 fn record_path() -> VaultPath {
     VaultPath::new(CASE_RENAME_RECORD).unwrap_or_else(|_| unreachable!())
 }
@@ -204,7 +214,7 @@ impl Vault {
                 return Err(VaultError::LocalPath(path.clone()));
             }
         }
-        self.locked(|| {
+        let done = self.locked(|| {
             self.put_back_pending()?;
             let fs = &self.inner.fs;
             let mut currents = Vec::with_capacity(files.len());
@@ -253,7 +263,15 @@ impl Vault {
                 records.push(record);
             }
             Ok(FolderCaseRename::Renamed(records))
-        })
+        });
+        // A lost lock is a conflict to retry, as for any write (R-3.3.7): the files were moved
+        // back, and nothing was recorded.
+        match (done, files.first()) {
+            (Err(VaultError::Fs(FsError::LockLost)), Some((file, _, _))) => {
+                Ok(FolderCaseRename::Conflict(file.clone()))
+            }
+            (done, _) => done,
+        }
     }
 
     /// The two steps of [`Vault::rename_folder_case_only`], and the check that the storage now
@@ -303,11 +321,12 @@ impl Vault {
     fn move_back(&self, moves: &[Move], arrived: usize, out: usize) {
         let fs = &self.inner.fs;
         let back = || -> Result<(), FsError> {
+            // Back along this writer's own steps: never refused for a lost lock (R-3.3.7).
             for m in moves[..arrived].iter().rev() {
-                fs.rename(&m.to, &m.temp)?;
+                fs.rename_back(&m.to, &m.temp)?;
             }
             for m in moves[..out].iter().rev() {
-                self.put_back(&m.temp, &m.from)?;
+                self.put_back(&m.temp, &m.from, Steps::Own)?;
             }
             Ok(())
         };
@@ -358,8 +377,9 @@ impl Vault {
         match fs.rename(&temp, to) {
             Ok(()) => {}
             Err(e) => {
-                // If this fails too, the record stays and the next open puts the file back.
-                fs.rename(&temp, from)?;
+                // Back to where it was, even with the lock lost (R-3.3.7: nothing is written);
+                // if this fails too, the record stays and the next open puts the file back.
+                fs.rename_back(&temp, from)?;
                 self.forget_case_rename();
                 return Err(e);
             }
@@ -412,7 +432,9 @@ impl Vault {
             };
             // Only ever a temporary file, back into the vault.
             if is_temp_name(temp.file_name()) && !is_local(from.as_str()) && fs.exists(&temp)? {
-                self.put_back(&temp, &from)?;
+                // Another writer's record maybe (this one's lock lost in a long hold, a
+                // new holder's rename in flight): checked, so it is refused (R-3.3.7).
+                self.put_back(&temp, &from, Steps::Recorded)?;
             }
         }
         match fs.remove(&record) {
@@ -422,11 +444,17 @@ impl Vault {
     }
 
     /// Renames `temp` to `from`, or to the first free `<stem> k.<ext>` beside it (R-3.1.59's
-    /// numbering, [`numbered`]).
-    fn put_back(&self, temp: &VaultPath, from: &VaultPath) -> Result<(), FsError> {
+    /// numbering, [`numbered`]). [`Steps::Own`] moves are never refused for a lost lock
+    /// ([`super::Fs::rename_back`]); [`Steps::Recorded`] ones are ([`super::Fs::rename`]).
+    fn put_back(&self, temp: &VaultPath, from: &VaultPath, steps: Steps) -> Result<(), FsError> {
+        let fs = &self.inner.fs;
         let mut to = from.clone();
         for k in 2..=1000 {
-            match self.inner.fs.rename(temp, &to) {
+            let moved = match steps {
+                Steps::Own => fs.rename_back(temp, &to),
+                Steps::Recorded => fs.rename(temp, &to),
+            };
+            match moved {
                 Err(FsError::AlreadyExists(_)) => {}
                 done => return done,
             }

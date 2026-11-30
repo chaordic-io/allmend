@@ -35,6 +35,23 @@ pub struct TaskById {
     pub id: String,
 }
 
+/// `get_task_context` (R-3.3.89).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetTaskContext {
+    /// The task's id, e.g. `t-8f2k`.
+    pub id: String,
+    /// Found items to leave out (what the person removed): notes by path (`Venue.md`),
+    /// sections as `path#heading` (`Budget.md#Events`), tasks by id (`t-8f2k`), a task without
+    /// an id as `path:line` (`Inbox.md:12`). A path leaves out the note, not the tasks in it.
+    /// The task and its `Context:` list are always given.
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    /// The tiers to give (`attached`, `answers`, `linked`, `project`, `neighbours`, `related`,
+    /// `recent`, `rules`); default all. The task itself is always given.
+    pub include: Option<Vec<String>>,
+}
+
 /// `claim_task` (R-3.3.79).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +124,21 @@ pub struct UpdateTask {
     /// Blocker ids to remove (`@blocked-by(<id>)`), whether or not a task still has them.
     #[serde(default)]
     pub remove_blocked_by: Vec<String>,
+    /// The task's whole `Context:` list, replacing the one it has: links (`[[Note]]`,
+    /// `[[Note#Heading]]`, `[[@t-…]]`, `[text](file.pdf)`), task ids or note names, each
+    /// optionally followed by ` — ` and why; `[]` removes the list. A bullet without a link is
+    /// kept only when given back exactly as `get_task` gave it; any other plain text is a note
+    /// name and `[[text]]` a link (give text in `context_add_text`). Add a note you found
+    /// essential to the list `get_task` gave, rather than dropping the others.
+    pub context: Option<Vec<String>>,
+    /// Text to add to the task's `Context:` list for whoever works on it next (a summary of
+    /// what you found, a note), one bullet without a link per entry, written word for word
+    /// after the list's bullets (after `context`'s when both are given) unless a bullet has
+    /// that text already; `get_task_context` gives it as text. One line each, starting with
+    /// words, not a link (attach a note through `context`); a leading `- ` is dropped, as the
+    /// bullet is one already. Anything else is `invalid_input`.
+    #[serde(default)]
+    pub context_add_text: Vec<String>,
     /// The rev of the task's note from `get_task` or `read_note`; if the note changed since, the
     /// call fails with the current rev and content.
     pub expected_rev: Option<String>,

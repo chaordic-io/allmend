@@ -140,7 +140,7 @@ impl Vault {
         actor: &Actor,
         undoes: &ChangeId,
     ) -> Result<WriteOutcome, VaultError> {
-        self.locked(|| {
+        self.locked_write(path, || {
             let current = self.fs().read(path)?;
             if hash_of(current.as_deref()).as_ref() != expected {
                 return self.conflict(path, current.as_deref());

@@ -8,8 +8,15 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-11-30 | [Writers also take a lock directory with a lease, so the write lock holds across VM mounts](decisions/2026-11-30-writers-also-take-a-lock-directory-with-a-lease-so-the-write.md) | technical | together (product owner) | format, sync |  |
 | 2026-11-30 | [The watcher reports what changed on disk](decisions/2026-11-30-the-watcher-reports-what-changed-on-disk.md) | technical | agent | format, sync |  |
+| 2026-11-30 | [The pitch: a shared workspace that works the way you already do](decisions/2026-11-30-the-pitch-a-shared-workspace-that-works-the-way-you-already-.md) | product | together (product owner) | product, docs |  |
+| 2026-11-30 | [The first release presents the local app; the sync server is listed as in the repository, not in the release](decisions/2026-11-30-the-first-release-presents-the-local-app-the-sync-server-is-.md) | product | people (product owner) | docs, release |  |
+| 2026-11-30 | [Give and Edit context send what to add and remove](decisions/2026-11-30-give-and-edit-context-send-what-to-add-and-remove.md) | technical | agent | ux, format |  |
+| 2026-11-30 | [First release adds templates, a daily-note button, note embeds, an outline panel, bookmarks, math and tabs](decisions/2026-11-30-first-release-adds-templates-a-daily-note-button-note-embeds.md) | product | people (product owner) | ux, notes |  |
+| 2026-11-30 | [Context packs are assembled by fixed rules and the chosen context is written into the task as a Context list](decisions/2026-11-30-context-packs-are-assembled-by-fixed-rules-and-the-chosen-co.md) | product | agent | mcp, ux, format |  |
 | 2026-11-30 | [Agent names and colours are edited in config.toml in place, through toml_edit in vault-core](decisions/2026-11-30-agent-names-and-colours-are-edited-in-config-toml-in-place-t.md) | technical | agent | ux, agents |  |
+| 2026-11-30 | [A context pack is text and links; the agent follows the links](decisions/2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links.md) | product | people (product owner) | mcp, ux |  |
 | 2026-11-29 | [Wayland gets allmend add --gui and the CLI token leaves the vault folder before the first release](decisions/2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va.md) | product | together (product owner (delegated)) | ux, security |  |
 | 2026-11-29 | [Undo restores the shared backup only while it holds that Connect's copy](decisions/2026-11-29-undo-restores-the-shared-backup-only-while-it-holds-that-con.md) | technical | agent | ux, agents |  |
 | 2026-11-29 | [The task query takes a limit, used by the blocker search](decisions/2026-11-29-the-task-query-takes-a-limit-used-by-the-blocker-search.md) | technical | agent | ux, queries |  |

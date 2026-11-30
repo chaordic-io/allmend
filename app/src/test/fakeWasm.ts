@@ -17,6 +17,7 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     summary: () => ({ id, name: id, location: { kind: "browser" } }),
     queryTasks: (q) => record("queryTasks", (q as { kind: string }).kind === "query" ? { ok: false, error: { kind: "unknown_key", start: 0, end: 1 } } : { ok: true, tasks: [{ title: `${id} task` }] }),
     getTask: () => record("getTask", { task: { title: "t" } }),
+    getTaskContext: (_task, options) => record("getTaskContext", { exclude: (options as { exclude?: readonly string[] }).exclude ?? [], items: [] }),
     listProjects: () => record("listProjects", [{ key: "p" }]),
     listNotes: () => record("listNotes", [{ path: "a.md" }]),
     listViews: () => record("listViews", []),
@@ -66,6 +67,7 @@ export function fakeModule(
   const module: WasmModule = {
     parseNote: (path, text) => ({ path, text }),
     captureDateOrder: (locale) => (locale === "en-US" ? "mdy" : "dmy"),
+    contextText: (text) => ({ kind: "text", text: text.replace(/^- /u, "") }),
     openOpfs: (id) => Promise.resolve({ opfs: id }),
     folderId: (storage) => Promise.resolve((storage as { folderId?: string }).folderId ?? "f0"),
     openVault: (id, storage, opts) => {

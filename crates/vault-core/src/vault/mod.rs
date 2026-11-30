@@ -40,7 +40,7 @@ pub use fs::{
 };
 pub use guide::{
     AGENTS_MD, GUIDE_BODY, GUIDE_END, GUIDE_ESSENTIALS, GUIDE_REFERENCE, GUIDE_RULES, GUIDE_START,
-    GUIDE_VERSION, GuideBlock, guide_block, refreshed_agents_md,
+    GUIDE_VERSION, GuideBlock, guide_block, refreshed_agents_md, work_on_task_prompt,
 };
 pub use hash::{ContentHash, HashParseError};
 pub use templates::{BY_PROJECT_MD, INBOX_MD, TODAY_MD, UPCOMING_MD};
@@ -631,6 +631,30 @@ impl Vault {
         }
     }
 
+    /// [`Vault::locked`] for a compare-and-swap write on `path`: one the lock was lost for
+    /// ([`FsError::LockLost`]) wrote nothing and is a conflict, which callers retry as any
+    /// other (R-3.3.7).
+    fn locked_write(
+        &self,
+        path: &VaultPath,
+        f: impl FnMut() -> Result<WriteOutcome, VaultError>,
+    ) -> Result<WriteOutcome, VaultError> {
+        match self.locked(f) {
+            Err(VaultError::Fs(FsError::LockLost)) => self.lost_lock(path),
+            other => other,
+        }
+    }
+
+    /// The conflict a write whose lock was lost reports: the file as it is now, read outside
+    /// the lock and recorded by whoever writes it next.
+    fn lost_lock(&self, path: &VaultPath) -> Result<WriteOutcome, VaultError> {
+        let current = self.inner.fs.read(path)?;
+        Ok(WriteOutcome::Conflict {
+            current_hash: hash_of(current.as_deref()),
+            current_content: lossy(current.as_deref()),
+        })
+    }
+
     /// Compare-and-swap write (R-3.3.5): if the file's hash is `expected` (`None`: it must not
     /// exist), writes `change` atomically and records it in history as `actor`'s; otherwise
     /// returns [`WriteOutcome::Conflict`] with the current content and writes nothing.
@@ -647,7 +671,7 @@ impl Vault {
         if is_local(path.as_str()) {
             return Err(VaultError::LocalPath(path.clone()));
         }
-        self.locked(|| {
+        self.locked_write(path, || {
             let current = self.inner.fs.read(path)?;
             if hash_of(current.as_deref()).as_ref() != expected {
                 return self.conflict(path, current.as_deref());
@@ -692,7 +716,7 @@ impl Vault {
             return Err(VaultError::LocalPath(path.clone()));
         }
         let merge = (!merge.is_empty()).then_some(merge);
-        self.locked(|| {
+        self.locked_write(path, || {
             let current = self.inner.fs.read(path)?;
             if hash_of(current.as_deref()).as_ref() != expected {
                 return self.conflict(path, current.as_deref());
@@ -827,7 +851,14 @@ impl Vault {
         }
         let mut last = (None, None);
         for _ in 0..=max_retries {
-            match self.locked(&attempt).map_err(RetryError::Vault)? {
+            let outcome = match self.locked(&attempt) {
+                // Nothing was written (R-3.3.7): another attempt, under the lock again.
+                Err(VaultError::Fs(FsError::LockLost)) => {
+                    Ok(self.lost_lock(path).map_err(RetryError::Vault)?)
+                }
+                other => other.map_err(RetryError::Vault)?,
+            };
+            match outcome {
                 Err(e) => return Err(RetryError::Op(e)),
                 Ok(WriteOutcome::Conflict {
                     current_hash,
@@ -871,7 +902,7 @@ impl Vault {
                 return Err(VaultError::LocalPath(path.clone()));
             }
         }
-        self.locked(|| {
+        self.locked_write(from, || {
             let current = self.inner.fs.read(from)?;
             if hash_of(current.as_deref()).as_ref() != Some(expected) {
                 return self.conflict(from, current.as_deref());

@@ -19,6 +19,8 @@ import type {
   ChangeEntry,
   Conflict,
   ContentHash,
+  ContextOptions,
+  ContextPack,
   CoreEvent,
   FolderEntry,
   Hold,
@@ -46,7 +48,31 @@ import type {
   VaultScope,
   VaultSummary,
 } from "../core/types";
-import { coreDateOrder, coreParse } from "./coreParse";
+import { coreContextText, coreDateOrder, coreParse } from "./coreParse";
+
+/** What the fake needs of a pack item to name it. */
+export interface ContextNamed {
+  readonly kind: string;
+  readonly path: string;
+  readonly id: string | null;
+  readonly heading: string | null;
+  readonly line: number | null;
+}
+
+/**
+ * The names `exclude` matches an item by, as vault-core's `ContextEntry::names` gives them
+ * (R-3.10.34): a task (and a text bullet) only by its id, or `path:line` without one; anything
+ * else by its path, and a section also as `path#heading`. The fake's stand-in for the core's rule.
+ */
+export function contextNames(item: ContextNamed): string[] {
+  if (item.kind === "task" || item.kind === "text") return [item.id ?? `${item.path}:${String(item.line ?? 0)}`];
+  return [item.path, ...(item.heading === null ? [] : [`${item.path}#${item.heading}`])];
+}
+
+/** `item` with the `name` the core's pack gives it: the most specific of its names. */
+export function withName<T extends ContextNamed>(item: T): T & { readonly name: string } {
+  return { ...item, name: contextNames(item).at(-1) ?? item.path };
+}
 
 export interface FakeNote {
   text: string;
@@ -101,6 +127,12 @@ export interface FakeData {
   folders: FolderEntry[];
   /** The folders `listFolders` leaves out without a root (views/, attachments). */
   hiddenFolders: string[];
+  /**
+   * The context packs `getTaskContext` answers (R-3.10.34), by task (`keyOf`), the core's pack given.
+   * The fake applies only `exclude` (named found items left out) and `include`; it ranks
+   * nothing. A task without one gets a pack with no items.
+   */
+  contexts: Record<string, ContextPack>;
 }
 
 export const VAULT: VaultSummary = {
@@ -196,6 +228,8 @@ export interface FakeCore extends CoreApi {
   readonly opened: { folder: string; created: NewVault | undefined }[];
   /** Every addAttachment call, in order. */
   readonly attached: { vault: VaultId; note: NotePath; fileName: string; size: number }[];
+  /** Every getTaskContext call, in order (R-3.10.34). */
+  readonly contextAsked: { task: TaskRef; options: ContextOptions }[];
   /** Every addFile call, in order (R-3.10.26). */
   readonly added: { vault: VaultId; folder: string; fileName: string; size: number }[];
   /** What capturePreview answers; the default has the text as title and no chips. */
@@ -318,6 +352,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     folders: [],
     // Project folders are listed like any folder (R-3.6.41, docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
     hiddenFolders: ["views", "attachments"],
+    contexts: {},
     ...structuredClone(initial),
   };
   const failures = new Map<keyof CoreApi, CoreError>();
@@ -403,6 +438,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     searched: [],
     attached: [],
     added: [],
+    contextAsked: [],
     preview: (text, ignored) => emptyPreview(text, ignored),
     result: () => okResult(),
     failNext: (method, error) => failures.set(method, error),
@@ -470,6 +506,22 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         const detail = data.details[keyOf(ref)];
         if (detail === undefined) throw new CoreError("notFound");
         return detail;
+      }),
+    getTaskContext: (ref, options) =>
+      answer("getTaskContext", (): ContextPack => {
+        core.contextAsked.push({ task: ref, options });
+        const pack = data.contexts[keyOf(ref)];
+        if (pack === undefined) {
+          const row = rowAt(ref.vault, ref);
+          if (row === undefined) throw new CoreError("notFound");
+          return { task: { id: row.id, path: row.path, line: row.line, title: row.title }, items: [] };
+        }
+        // As the core: `exclude` leaves out found items only; `include` keeps the tiers named.
+        const named = (item: ContextNamed) => contextNames(item).some((n) => options.exclude?.includes(n) === true);
+        const items = pack.items.filter(
+          (i) => (i.tier === "task" || options.include === undefined || options.include.includes(i.tier)) && (i.tier === "task" || i.tier === "attached" || !named(i)),
+        );
+        return { ...pack, items };
       }),
     listProjects: () => answer("listProjects", () => data.projects),
     listNotes: (_scope, limit) => answer("listNotes", () => (limit === undefined ? data.noteList : data.noteList.slice(0, limit))),
@@ -665,6 +717,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         refuseWithoutGrammar(locale);
         return coreDateOrder(locale);
       }),
+    // The real core's verdict (./coreParse.ts): the fake parses no markdown (E12).
+    contextText: (text) => answer("contextText", () => coreContextText(text)),
     capture: (request) =>
       answer("capture", () => {
         core.captured.push(request);

@@ -5,6 +5,7 @@
 
 mod concurrency;
 mod fs_contract;
+mod lock_perf;
 mod native;
 #[cfg(feature = "watch")]
 mod watcher;

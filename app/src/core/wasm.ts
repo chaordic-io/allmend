@@ -29,6 +29,8 @@ export interface WasmModule {
   parseNote(path: string, text: string): unknown;
   /** vault-wasm's `captureDateOrder` (R-3.7.12): needs no vault. */
   captureDateOrder(locale: string): unknown;
+  /** vault-wasm's `contextText` (R-3.6.85): needs no vault. */
+  contextText(text: string): unknown;
 }
 
 /** vault-wasm's `mergeTaskResults`, `mergeAssignees`, `mergeHistory` and `mergeSearchResults`. */
@@ -47,6 +49,7 @@ export interface WebVaultLike {
   /** `status`: the list's status toggle (R-3.6.45), or null for the query's own. */
   queryTasks(query: unknown, status: string | null, assign: unknown): unknown;
   getTask(task: unknown): unknown;
+  getTaskContext(task: unknown, options: unknown): unknown;
   listProjects(): unknown;
   /** `limit`: the first that many, in path order. */
   listNotes(limit?: number | null): unknown;
@@ -105,6 +108,7 @@ async function loadModule(): Promise<WasmModule> {
     },
     parseNote: (path, text) => glue.parseNote(path, text) as unknown,
     captureDateOrder: (locale) => glue.captureDateOrder(locale) as unknown,
+    contextText: (text) => glue.contextText(text) as unknown,
   };
 }
 
@@ -276,6 +280,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
         return (await wasm()).merge.taskResults(results) as never;
       }),
     getTask: (task) => call(() => read(get(task.vault), (v) => v.getTask(task))),
+    getTaskContext: (task, options) => call(() => read(get(task.vault), (v) => v.getTaskContext(task, options))),
     listProjects: (scope) => call(() => all(scope, (v) => v.listProjects())),
     listNotes: (scope, limit) =>
       call(async () => {
@@ -313,6 +318,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
         return read(first, (v) => v.capturePreview(text, ignored, locale, dateOrder ?? null));
       }),
     captureDateOrder: (locale) => call(async () => (await wasm()).captureDateOrder(locale) as never),
+    contextText: (text) => call(async () => (await wasm()).contextText(text) as never),
     capture: (request) => call(() => write(get(request.vault), (v) => v.capture(request))),
     listFolders: (vault, root) => call(() => read(get(vault), (v) => v.listFolders(root ?? null))),
     history: (scope, filter) =>

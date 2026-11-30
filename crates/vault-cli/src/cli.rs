@@ -44,8 +44,10 @@ pub enum Command {
         // R-3.6.73.
         /// Open quick capture in the desktop app instead (starting it if it isn't running), for
         /// a desktop shortcut where the app's global hotkey can't work (Wayland).
-        #[arg(long, conflicts_with_all = ["text", "locale"])]
+        #[arg(long, conflicts_with_all = ["text", "locale", "as_", "instance"])]
         gui: bool,
+        #[command(flatten)]
+        who: AsArgs,
     },
     /// List tasks matching a query (default `is:open`).
     Ls {
@@ -75,9 +77,17 @@ pub enum Command {
         /// tasks it blocks read in `show` and `get_task`.
         #[arg(long)]
         outcome: Option<String>,
+        #[command(flatten)]
+        who: AsArgs,
     },
     /// Change a task's title or fields.
-    Edit(EditArgs),
+    Edit(Box<EditArgs>),
+    // R-3.3.90.
+    /// What an agent starts a task with: the task, what was attached to it (its `Context:`
+    /// list: text as written, links as links), and links to what else may matter (its
+    /// blockers, its links, its project, its neighbours, related notes, recent changes, your
+    /// rules for agents), each with why. Open the links you need; it is a start, not a limit.
+    Context(ContextArgs),
     // R-3.3.79.
     /// Claim a task: set it In progress (the vault's claim status) and assign it, only if
     /// nobody else holds it; refused (exit 7) with who holds it otherwise. With a sync server,
@@ -431,15 +441,18 @@ pub enum FileCommand {
     },
 }
 
-/// Who a note or file command acts as (R-3.3.84).
-#[derive(Debug, clap::Args)]
+/// Who a write command acts as: the note and file commands (R-3.3.84) and `add`, `done` and
+/// `edit` (R-3.3.92).
+#[derive(Debug, Default, clap::Args)]
 pub struct AsArgs {
     /// The agent the write is recorded as, `agent:<name>` (default: the actor `cli`); its use
     /// is noted as the agent's presence on this device.
     #[arg(long = "as")]
     pub as_: Option<String>,
     /// The agent's copy, noted with its presence (needs `--as`).
-    #[arg(long)]
+    // A clap rule, so `--instance` without `--as` is exit 2 before any vault is opened, inside
+    // a vault or not (R-3.3.84, R-3.3.92; review finding vault-cli#1).
+    #[arg(long, requires = "as_")]
     pub instance: Option<String>,
 }
 
@@ -563,6 +576,36 @@ pub struct EditArgs {
     /// Remove a blocker, by id. Repeatable.
     #[arg(long = "unblock")]
     pub unblock: Vec<String>,
+    /// Attach a note or task to the task's `Context:` list: a link (`[[Note]]`,
+    /// `[[Note#Heading]]`), a task id or a note's name; one it has is kept once. Repeatable.
+    #[arg(long = "context")]
+    pub context: Vec<String>,
+    /// Take a note or task off the task's `Context:` list, by link, id or name, or a text
+    /// bullet by its exact text. Repeatable.
+    #[arg(long = "uncontext")]
+    pub uncontext: Vec<String>,
+    /// Add a text to the task's `Context:` list for whoever works on it (a summary, a note),
+    /// written word for word as a bullet without a link; one line, starting with words, not a
+    /// link (attach a note with `--context`); one the list has is kept once. Repeatable.
+    #[arg(long = "context-text", value_name = "TEXT", allow_hyphen_values = true)]
+    pub context_text: Vec<String>,
+    #[command(flatten)]
+    pub who: AsArgs,
+}
+
+/// `allmend context`'s arguments (R-3.3.90).
+#[derive(Debug, clap::Args)]
+pub struct ContextArgs {
+    /// The task id.
+    pub id: String,
+    /// A found item to leave out: a note's path, `path#heading`, a task id, or `path:line` for
+    /// a task without an id (a path leaves out the note, not the tasks in it). Repeatable.
+    #[arg(long)]
+    pub exclude: Vec<String>,
+    /// A tier to give (`attached`, `answers`, `linked`, `project`, `neighbours`, `related`,
+    /// `recent`, `rules`); default all. Repeatable.
+    #[arg(long)]
+    pub include: Vec<String>,
 }
 
 #[cfg(test)]
@@ -705,38 +748,126 @@ mod tests {
     }
 
     #[test]
+    fn r_3_3_92_every_task_writing_command_takes_as_and_instance() {
+        // R-3.3.92: what an agent's work writes to a task can be recorded as the agent, and
+        // the guide says which commands take `--as`.
+        let args = Args::command();
+        for name in ["add", "done", "edit", "claim", "release"] {
+            let longs: BTreeSet<&str> = args
+                .find_subcommand(name)
+                .unwrap()
+                .get_arguments()
+                .filter_map(clap::Arg::get_long)
+                .collect();
+            assert!(longs.contains("as") && longs.contains("instance"), "{name}");
+        }
+        let intro: String = vault_mcp::GUIDE_CLI
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            intro.contains("claims, `add`, `done`, `edit` and every `note` and `file` command")
+        );
+    }
+
+    #[test]
+    fn r_3_3_92_the_managed_block_s_as_sentence_names_only_commands_that_take_it() {
+        // Claims match the code (review finding vault-core-vault-history#1): the AGENTS.md
+        // block's "Working safely" names the commands that take `--as`, and each one does; it
+        // said "…, each with `--as`", which read as every command, `attach` and `undo` too.
+        let args = Args::command();
+        let body: String = vault_core::vault::GUIDE_BODY
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let (before, _) = body
+            .split_once(" take `--as agent:<your name>` so your changes carry your name.")
+            .unwrap();
+        let sentence = before.rsplit_once(". ").unwrap().1;
+        let named: Vec<&str> = sentence.split('`').skip(1).step_by(2).collect();
+        assert_eq!(named, ["add", "done", "edit"], "{sentence}");
+        for name in named {
+            let takes = args
+                .find_subcommand(name)
+                .unwrap()
+                .get_arguments()
+                .any(|a| a.get_long() == Some("as"));
+            assert!(takes, "`allmend {name}` has no --as");
+        }
+        assert!(!body.contains("…, each with `--as"));
+    }
+
+    #[test]
+    fn r_3_3_91_every_command_the_managed_block_names_is_the_cli_s() {
+        // Claims match the code (review finding vault-core-vault-history#1): every backticked
+        // `allmend …` in the AGENTS.md block (`allmend context <id>`, `allmend edit <id>
+        // --context "[[Note]]"`, …) is a command `allmend` has, its subcommands followed, with
+        // options it takes.
+        let args = Args::command();
+        let body: String = vault_core::vault::GUIDE_BODY
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let global: BTreeSet<&str> = args
+            .get_arguments()
+            .filter_map(clap::Arg::get_long)
+            .collect();
+        let mut checked = BTreeSet::new();
+        let mut note_spans = 0;
+        for span in body
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter_map(|s| s.strip_prefix("allmend "))
+        {
+            let mut words = span.split(' ').peekable();
+            let first = words.next().unwrap();
+            let mut cmd = args
+                .find_subcommand(first)
+                .unwrap_or_else(|| panic!("no `allmend {first}`: {span}"));
+            while let Some(sub) = words.peek().and_then(|w| cmd.find_subcommand(w)) {
+                cmd = sub;
+                words.next();
+            }
+            // A word after a command with subcommands names one (`allmend note show`).
+            if let Some(w) = words.peek().filter(|w| !w.starts_with(['-', '<'])) {
+                assert!(
+                    !cmd.has_subcommands(),
+                    "no `{} {w}`: {span}",
+                    cmd.get_name()
+                );
+            }
+            let longs: BTreeSet<&str> = cmd
+                .get_arguments()
+                .filter_map(clap::Arg::get_long)
+                .collect();
+            for flag in words.filter_map(|w| w.strip_prefix("--")) {
+                assert!(
+                    longs.contains(flag) || global.contains(flag),
+                    "`allmend {first}` has no --{flag}: {span}"
+                );
+            }
+            checked.insert(first);
+            note_spans += usize::from(first == "note");
+        }
+        for name in ["context", "edit", "show", "done", "note"] {
+            assert!(checked.contains(name), "{name} not named: {checked:?}");
+        }
+        assert!(note_spans >= 3, "{note_spans}");
+        assert!(body.contains("`allmend edit <id> --context \"[[Note]]\"`"));
+    }
+
+    #[test]
     fn r_3_3_84_the_managed_block_s_note_commands_are_the_cli_s() {
-        // Claims match the code (review finding vault-core-vault-history#1): every `allmend
-        // note …` the AGENTS.md block names is a note command, with options it takes, and every
-        // command its list names is one `note` has.
+        // Claims match the code (review finding vault-core-vault-history#1): every command the
+        // AGENTS.md block's list names is one `note` has. Each `allmend note …` span, with its
+        // options, is checked with every other `allmend …` span (r_3_3_91, vault-cli#6).
         let args = Args::command();
         let note = args.find_subcommand("note").unwrap();
         let body: String = vault_core::vault::GUIDE_BODY
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let spans: Vec<&str> = body.split('`').skip(1).step_by(2).collect();
-        let mut checked = 0;
-        for span in spans.iter().filter_map(|s| s.strip_prefix("allmend note ")) {
-            let mut words = span.split(' ');
-            let name = words.next().unwrap();
-            let sub = note
-                .find_subcommand(name)
-                .unwrap_or_else(|| panic!("no `note {name}`: {span}"));
-            let longs: BTreeSet<&str> = sub
-                .get_arguments()
-                .filter_map(clap::Arg::get_long)
-                .chain(args.get_arguments().filter_map(clap::Arg::get_long))
-                .collect();
-            for flag in words.filter_map(|w| w.strip_prefix("--")) {
-                assert!(
-                    longs.contains(flag),
-                    "`note {name}` has no --{flag}: {span}"
-                );
-            }
-            checked += 1;
-        }
-        assert!(checked >= 3, "{checked}");
         // The list after `allmend note show`: `write`, `append`, … up to the sentence's end.
         let list = body
             .split_once("`allmend note show`, ")

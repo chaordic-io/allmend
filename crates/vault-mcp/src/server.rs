@@ -18,7 +18,7 @@ use vault_core::history::Actor;
 use vault_core::history::actor::sanitised_name;
 use vault_core::paths::VaultPath;
 use vault_core::session::Session;
-use vault_core::vault::{VaultConfig, presence};
+use vault_core::vault::{VaultConfig, presence, work_on_task_prompt};
 
 use crate::guide::{GUIDE_URI, full_guide};
 use crate::service::{TOOLS, VaultService, vault_json};
@@ -42,6 +42,14 @@ pub const PROMPTS: [(&str, &str, &str); 3] = [
         "Triage my inbox. Call `query_tasks` with `project:none is:open`. For each task, propose a project key (see the projects in `query_tasks` results and notes with `type: project`) and, once I agree, call `update_task` with `fields: {\"project\": \"<key>\"}` or `move_task`. Keep every other token as it is and never remove `@id` tokens.",
     ),
 ];
+
+/// The prompt that hands an agent one task (R-3.3.91): its name and description. Its text is
+/// "Give this to an agent"'s ready prompt ([`work_on_task_prompt`]), for the task its `id`
+/// argument names.
+pub const WORK_ON_TASK: (&str, &str) = (
+    "work-on-task",
+    "Work on one task: read its context with get_task_context, claim it, ask for decisions through a blocker task, and complete it.",
+);
 
 /// The actor for a client (R-3.3.41): `agent:<clientInfo.name>` with whitespace and control
 /// characters replaced by `-`, cut at 128 bytes on a character boundary, or `agent:unknown`.
@@ -486,6 +494,7 @@ fn args_schema(name: &str) -> Arc<rmcp::model::JsonObject> {
     match name {
         "query_tasks" => s::<args::QueryTasks>(),
         "get_task" | "release_task" => s::<args::TaskById>(),
+        "get_task_context" => s::<args::GetTaskContext>(),
         "claim_task" => s::<args::ClaimTask>(),
         "create_task" => s::<args::CreateTask>(),
         "capture" => s::<args::Capture>(),
@@ -651,16 +660,76 @@ impl ServerHandler for McpServer {
                     .with_required(false);
                 Prompt::new(*name, Some(*description), Some(vec![focus]))
             })
+            .chain(std::iter::once({
+                let id = PromptArgument::new("id")
+                    .with_description("The task's id, e.g. `t-8f2k`.")
+                    .with_required(true);
+                let vault = PromptArgument::new("vault")
+                    .with_description("The vault's id; optional when you have one vault.")
+                    .with_required(false);
+                Prompt::new(WORK_ON_TASK.0, Some(WORK_ON_TASK.1), Some(vec![id, vault]))
+            }))
             .collect();
         std::future::ready(Ok(ListPromptsResult::with_all_items(prompts)))
     }
 
-    fn get_prompt(
+    async fn get_prompt(
         &self,
         request: GetPromptRequestParams,
-        _context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = Result<GetPromptResponse, ErrorData>> + Send + '_ {
-        std::future::ready(prompt(&request))
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, ErrorData> {
+        if request.name != WORK_ON_TASK.0 {
+            return prompt(&request);
+        }
+        // The task's title comes from its vault, read as a `get_task` call would (R-3.3.91).
+        let resolver = Arc::clone(&self.resolver);
+        let span = resolver.span(&context);
+        let arg = |k: &str| {
+            request
+                .arguments
+                .as_ref()
+                .and_then(|a| a.get(k))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let id = arg("id").ok_or_else(|| {
+            ErrorData::invalid_params("`work-on-task` needs the task's `id`", None)
+        })?;
+        let vault = arg("vault");
+        let task_id = id.clone();
+        let title = tokio::task::spawn_blocking(move || -> Result<String, ToolError> {
+            let _entered = span.enter();
+            resolver.seen(client_name(&context.peer).as_deref());
+            let caller = resolver.caller(&context)?;
+            let task = dispatch(
+                &caller,
+                "get_task",
+                json!({ "id": task_id, "vault": vault }),
+            )?;
+            Ok(task["task"]["title"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned())
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map_err(prompt_error)?;
+        let text = work_on_task_prompt(&id, &title, &[]);
+        let message = PromptMessage::new(Role::User, ContentBlock::text(text));
+        Ok(GetPromptResult::new(vec![message])
+            .with_description(WORK_ON_TASK.1)
+            .into())
+    }
+}
+
+/// A prompt's failure as a JSON-RPC error: the caller's own mistake (an unknown task, a bad
+/// argument) `invalid_params`, anything else (the vault failing, not initialised) an internal
+/// error; either way with the structured error attached, as `list_tools` gives it.
+fn prompt_error(e: ToolError) -> ErrorData {
+    let data = Some(json!({ "error": e }));
+    match e.code {
+        "not_found" | "invalid_input" => ErrorData::invalid_params(e.message, data),
+        _ => ErrorData::internal_error(e.message, data),
     }
 }
 
@@ -709,6 +778,23 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    #[test]
+    fn a_prompt_s_failure_keeps_its_code_and_tells_the_caller_s_mistake_from_a_server_failure() {
+        // vault-mcp#5: every failure was `invalid_params`, without its code.
+        use rmcp::model::ErrorCode;
+        for (code, expected) in [
+            ("not_found", ErrorCode::INVALID_PARAMS),
+            ("invalid_input", ErrorCode::INVALID_PARAMS),
+            ("vault_error", ErrorCode::INTERNAL_ERROR),
+            ("vault_not_initialised", ErrorCode::INTERNAL_ERROR),
+        ] {
+            let e = prompt_error(ToolError::new(code, "why"));
+            assert_eq!(e.code, expected, "{code}");
+            assert_eq!(e.message, "why");
+            assert_eq!(e.data.unwrap()["error"]["code"], code);
+        }
+    }
 
     #[test]
     fn r_3_3_46_a_vault_id_with_a_slash_is_encoded() {

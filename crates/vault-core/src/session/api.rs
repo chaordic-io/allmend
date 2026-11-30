@@ -909,6 +909,31 @@ pub enum Op {
         /// The lines, without indentation.
         lines: Vec<String>,
     },
+    /// Edit the task's `Context:` list (R-3.10.34, R-3.1.72), as "Give this to an agent" and
+    /// "Edit context" do (R-3.6.85): every bullet stays as written but those an entry of `remove`
+    /// names; each entry of `add` (a link, a task id or a note name, made an entry as
+    /// `context_entry` does) that names none of them is appended, then each text of `add_text`
+    /// as a bullet without a link. `assign` (`agent:<name>`) is
+    /// added to its `@assign` in the same change, the task given an `@id`.
+    SetContext {
+        /// The task.
+        task: TaskAddress,
+        /// Links to attach, in order.
+        #[serde(default)]
+        add: Vec<String>,
+        /// Text for the agent to add, each a bullet without a link, written as given (a note
+        /// for the agent, R-3.6.85), after `add`: trimmed, a leading list marker dropped; one
+        /// with a line break, or that would read back as a link, a task or a quote, `invalid`
+        /// (`format::context_text`).
+        #[serde(default)]
+        add_text: Vec<String>,
+        /// Links (or a bullet without a link, exactly as written) to take off.
+        #[serde(default)]
+        remove: Vec<String>,
+        /// An assignee to add with it.
+        #[serde(default)]
+        assign: Option<String>,
+    },
     /// Create a project folder with its `index.md` marked `type: project` (R-3.3.58) in
     /// `folder`; `created` is its `index.md`.
     CreateProject {
@@ -1276,4 +1301,27 @@ pub struct AgentCounts {
     pub waiting: usize,
     /// Given, not held, waiting on no decision.
     pub assigned: usize,
+}
+
+/// What a text for whoever works on a task would be written as (R-3.1.72), as "Add a note for
+/// the agent" asks before listing it (R-3.6.85): the verdict of `format::context_text`, so the
+/// app parses no markdown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ContextTextCheck {
+    /// Written as this bullet text: trimmed, a leading list marker taken off.
+    Text {
+        /// The bullet's text.
+        text: String,
+    },
+    /// Writes nothing: blank, or only list markers (`-`).
+    Empty,
+    /// Starts with a link to a note, a heading, a task or a file: it would be attached as that
+    /// link, not kept as text.
+    Link,
+    /// The bullet would read back as a task, a quote, a heading or other markdown, not as this
+    /// text.
+    Markdown,
+    /// Has a line break: a bullet is one line.
+    LineBreak,
 }

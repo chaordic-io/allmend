@@ -8,6 +8,8 @@
 //! hand (docs/decisions/2026-11-25-lossless-markdown-parsing-with-pulldown-cmark-offsets-and-a-.md).
 //! The binding rules are `docs/SPEC.md` R-3.1.4 to R-3.1.26 and R-3.1.31.
 
+mod context;
+mod describe;
 mod edit;
 mod frontmatter;
 pub(crate) mod inline;
@@ -15,8 +17,14 @@ mod line_endings;
 mod lines;
 mod outcome;
 mod task_line;
+#[cfg(test)]
+pub(crate) mod test_notes;
 pub(crate) use task_line::{token_starts_if_escaped, token_value_end};
 
+pub use context::{
+    CONTEXT_MARKER, ContextError, ContextItem, ContextList, context_entries_with, context_entry,
+    context_text, entry_link, link_key,
+};
 pub use edit::{Edit, EditError, FindReplaceError, apply_edits, find_replace_edits};
 pub use frontmatter::yaml_scalar;
 pub use line_endings::{dominant_ending, keep_line_endings, with_ending};

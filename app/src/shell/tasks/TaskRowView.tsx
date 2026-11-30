@@ -61,6 +61,8 @@ export interface RowActions {
   readonly onRelease: () => void;
   /** "Complete all subtasks" (R-3.6.67): offered on a parent with open subtasks. */
   readonly onCompleteSubtasks?: (() => void) | undefined;
+  /** "Give this to an agent" (R-3.6.85): offered on an open task. */
+  readonly onGive?: (() => void) | undefined;
 }
 
 /** R-3.6.13: a recurring task's chip: "↻ every Monday", the next instance's date in its tooltip. */
@@ -278,6 +280,7 @@ export function TaskRowView({
           items={[
             ...(canTake(row) ? [{ key: "take", label: t("task.take"), onSelect: actions.onTake }] : []),
             ...(canRelease(row) ? [{ key: "release", label: t("task.releaseClaim"), onSelect: actions.onRelease }] : []),
+            ...(actions.onGive !== undefined && row.status === "open" ? [{ key: "give", label: t("give.action"), onSelect: actions.onGive }] : []),
             { key: "note", label: t("detail.openNote"), onSelect: actions.onOpenNote },
             ...(actions.onCompleteSubtasks !== undefined && row.progress !== null && row.progress.done < row.progress.total
               ? [{ key: "subtasks", label: t("task.completeSubtasks"), onSelect: actions.onCompleteSubtasks }]

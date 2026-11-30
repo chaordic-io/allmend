@@ -184,6 +184,7 @@ impl Session {
             | Op::PromoteToNote { .. }
             | Op::DeleteTask { .. }
             | Op::SetDescription { .. }
+            | Op::SetContext { .. }
             | Op::Complete { .. }
             | Op::CompleteSubtasks { .. }
             | Op::Cancel { .. }
@@ -296,6 +297,25 @@ impl Session {
                 self.run_on(
                     &at,
                     &|s, _| ops::set_description(s, &at, lines),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::SetContext {
+                task,
+                add,
+                add_text,
+                remove,
+                assign,
+            } => {
+                let at = self.locate(task)?;
+                let assign = assign.as_deref();
+                if let Some(who) = assign {
+                    agent_assignee(who)?;
+                }
+                self.run_on(
+                    &at,
+                    &|s, g| ops::set_context(s, &at, add, add_text, remove, assign, g),
                     actor,
                     result,
                 )?;
@@ -710,4 +730,17 @@ fn field_changes(op: &Op) -> Result<Option<(&TaskAddress, Vec<FieldChange>)>, Ap
         }
         _ => None,
     })
+}
+
+/// `who` as "Give this to an agent" assigns it (R-3.10.34): an agent (`agent:<name>`), else
+/// `invalid` on `assign`.
+fn agent_assignee(who: &str) -> Result<(), ApiError> {
+    who.parse::<Actor>()
+        .ok()
+        .filter(|a| matches!(a, Actor::Agent(_)))
+        .map(|_| ())
+        .ok_or_else(|| {
+            ApiError::invalid(format!("`{who}` is not an agent (`agent:<name>`)"))
+                .with_field("assign")
+        })
 }

@@ -24,7 +24,7 @@ use vault_core::session::api::{
     SearchHit, SearchKind, SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail,
     TaskQuery, TaskQueryResult, VaultLocation, VaultSummary,
 };
-use vault_core::session::{ApiError, Session, merge};
+use vault_core::session::{ApiError, ContextOptions, ContextPack, Session, merge};
 use vault_core::vault::{
     AgentChange, NativeFs, OsIdGen, SystemClock, VAULT_DIR, VaultConfig, VaultEnv, WatchEvent,
     WatchOptions, Watcher,
@@ -947,6 +947,23 @@ pub fn core_get_task(vaults: State<'_, Vaults>, task: TaskAddress) -> Result<Tas
     vaults.get(&task.vault)?.session().get_task(&task)
 }
 
+/// A task's context pack (R-3.10.34): what "Give this to an agent" shows before it goes.
+///
+/// # Errors
+/// An unknown vault or task; options the pack refuses.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_get_task_context(
+    vaults: State<'_, Vaults>,
+    task: TaskAddress,
+    options: ContextOptions,
+) -> Result<ContextPack, ApiError> {
+    vaults
+        .get(&task.vault)?
+        .session()
+        .get_task_context(&task, &options)
+}
+
 /// Projects across the scope.
 ///
 /// # Errors
@@ -1088,6 +1105,16 @@ pub fn core_parse_note(path: String, text: String) -> Result<ParsedNote, ApiErro
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
 pub fn core_capture_date_order(locale: String) -> Result<vault_core::capture::DateOrder, ApiError> {
     vault_core::session::capture_date_order(&locale)
+}
+
+/// What a text for whoever works on a task would be written as in its `Context:` list
+/// (R-3.1.72), which "Add a note for the agent" asks before listing it (R-3.6.85). Needs no
+/// vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+#[must_use]
+pub fn core_context_text(text: String) -> vault_core::session::api::ContextTextCheck {
+    vault_core::session::context_text_check(&text)
 }
 
 /// What links to a note.

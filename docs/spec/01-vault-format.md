@@ -10,7 +10,7 @@ variations, and write the canonical form when the app itself changes a line.
 my-vault/
   .allmend/
     config.toml        # synced: vault settings
-    local/             # NOT synced: index.sqlite, sync state, caches
+    local/             # NOT synced: index.sqlite, sync state, caches, the write lock (SPEC R-3.3.7)
   AGENTS.md            # conventions for agents (its marked block is kept current; the rest is yours)
   Inbox.md             # default capture target (configurable)
   daily/2026-11-25.md  # daily notes (path template configurable)
@@ -209,6 +209,23 @@ Unknown `@key(value)` tokens are preserved and indexed as custom fields, so they
   line outside the item follows directly, so that it never takes that line in (SPEC R-3.1.71);
   an existing Outcome line is replaced from its marker on. Links in it (`[[Note]]`) are the task's links, so the note's backlinks name the
   task it answered.
+- **Context:** a description line `Context:` followed by bullets one level deeper, each a link
+  or a text for whoever works on the task (a summary, a note), lists the notes and tasks attached to the task for whoever works on it (SPEC R-3.1.72):
+
+  ```markdown
+  - [ ] Draft the venue shortlist @assign(agent:claude) @id(t-4k2m)
+    Find three venues for 80 people near the station.
+    Context:
+      - [[Venue requirements]]
+      - [[Budget 2027#Events]] — the events line
+      - [[@t-9a1b]]
+    - [ ] Check catering options
+  ```
+
+  The marker is always the English word `Context:`; a bullet that starts with a link attaches
+  it (an optional ` — ` and a reason after it), any other bullet is text, given word for word
+  (decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links); the list never holds a copy of a note. Allmend writes it above `Log:` and `Outcome:` and
+  the first subtask, and replaces it in place, each bullet it keeps written as its line was.
 - **Location vs. project:** every task is a line in some note (its *location*).
   Which project it belongs to is a separate question, answered by the rules under
   [Projects](#projects).

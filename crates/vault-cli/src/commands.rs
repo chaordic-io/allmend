@@ -18,7 +18,7 @@ use vault_core::session::{ApiError, MAX_ATTACHMENT_BYTES, Session};
 use vault_core::vault::{NativeFs, UndoOutcome, Vault, VaultConfig, VaultEnv, VaultError};
 use vault_mcp::{McpServer, ToolError, VaultService};
 
-use crate::cli::{Args, Command, EditArgs, FolderCommand, HistoryCommand, ProjectCommand};
+use crate::cli::{Args, AsArgs, Command, EditArgs, FolderCommand, HistoryCommand, ProjectCommand};
 use crate::output;
 use crate::remote;
 
@@ -216,9 +216,15 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             timezone,
         } => init(given, path, name, &timezone, json, out),
         Command::Add { gui: true, .. } => crate::gui::open_capture(),
-        Command::Add { text, locale, .. } => tool(
+        Command::Add {
+            text, locale, who, ..
+        } => call_as(
+            given,
+            &who,
             "capture",
             json!({ "text": text.join(" "), "locale": locale }),
+            json,
+            out,
             output::added,
         ),
         Command::Ls { query, sort, limit } => tool(
@@ -227,12 +233,30 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             output::tasks,
         ),
         Command::Show { id } => tool("get_task", json!({ "id": id }), output::task),
-        Command::Done { id, date, outcome } => tool(
+        Command::Done {
+            id,
+            date,
+            outcome,
+            who,
+        } => call_as(
+            given,
+            &who,
             "complete_task",
             json!({ "id": id, "date": date, "outcome": outcome }),
+            json,
+            out,
             output::done,
         ),
-        Command::Edit(edit) => tool("update_task", edit_args(edit)?, output::updated),
+        Command::Edit(edit) => edit_task(given, *edit, json, out),
+        Command::Context(c) => tool(
+            "get_task_context",
+            json!({
+                "id": c.id,
+                "exclude": c.exclude,
+                "include": (!c.include.is_empty()).then_some(c.include),
+            }),
+            output::context,
+        ),
         Command::Claim(a) => crate::claims::claim(given, &a, json, out),
         Command::Release(a) => crate::claims::release(given, &a, json, out),
         Command::Next {
@@ -281,8 +305,48 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
     }
 }
 
+/// `allmend edit` (R-3.3.57, R-3.3.90), as the actor `--as` names (R-3.3.92).
+fn edit_task(
+    given: Option<&Path>,
+    mut edit: EditArgs,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let who = std::mem::take(&mut edit.who);
+    // The arguments are checked before the vault is opened: a usage error is exit 2
+    // anywhere, inside a vault or not.
+    let (a, list) = edit_args(edit)?;
+    let service = open(given)?;
+    let actor = crate::notes::acting(&service.session(), &who)?;
+    let a = match list {
+        Some(list) => with_list(&service, a, &list)?,
+        None => a,
+    };
+    let v = service.call("update_task", a, &actor, false)?;
+    print(out, json, &v, output::updated)?;
+    Ok(0)
+}
+
+/// `name` called with `a` as the actor `who` names (`add`, `done`; R-3.3.92), printed with
+/// `text`: `--as agent:<name>` is that agent, noted as its presence on this device; none, `cli`.
+fn call_as(
+    given: Option<&Path>,
+    who: &AsArgs,
+    name: &str,
+    a: Value,
+    json: bool,
+    out: &mut dyn Write,
+    text: fn(&Value) -> String,
+) -> Result<u8, Failure> {
+    let service = open(given)?;
+    let actor = crate::notes::acting(&service.session(), who)?;
+    let v = service.call(name, a, &actor, false)?;
+    print(out, json, &v, text)?;
+    Ok(0)
+}
+
 /// `allmend edit` with no change (R-3.3.57).
-const NOTHING_TO_EDIT: &str = "nothing to change: give --title, --due, --start, --p, --project, --set, --unset, --blocked-by or --unblock";
+const NOTHING_TO_EDIT: &str = "nothing to change: give --title, --due, --start, --p, --project, --set, --unset, --blocked-by, --unblock, --context, --uncontext or --context-text";
 
 /// `allmend mcp` (R-3.3.40): the MCP server on stdio.
 fn mcp(
@@ -325,7 +389,7 @@ pub(crate) fn mcp_actor(text: &str) -> Result<Actor, Failure> {
 }
 
 /// `update_task`'s arguments for `edit` (R-3.3.57), or exit code 2 when it changes nothing.
-fn edit_args(edit: EditArgs) -> Result<Value, Failure> {
+fn edit_args(edit: EditArgs) -> Result<(Value, Option<ListChange>), Failure> {
     let EditArgs {
         id,
         title,
@@ -338,6 +402,10 @@ fn edit_args(edit: EditArgs) -> Result<Value, Failure> {
         unset,
         blocked_by,
         unblock,
+        context,
+        uncontext,
+        context_text,
+        who: _,
     } = edit;
     let named = [
         ("due", due),
@@ -360,17 +428,66 @@ fn edit_args(edit: EditArgs) -> Result<Value, Failure> {
         ));
     }
     let fields = fields(named, set, unset);
-    if fields.is_empty() && title.is_none() && blocked_by.is_empty() && unblock.is_empty() {
+    if fields.is_empty()
+        && title.is_none()
+        && blocked_by.is_empty()
+        && unblock.is_empty()
+        && context.is_empty()
+        && uncontext.is_empty()
+        && context_text.is_empty()
+    {
         return Err(fail(2, NOTHING_TO_EDIT));
     }
-    // Blockers by id (R-3.3.78).
-    Ok(json!({
+    // Blockers by id (R-3.3.78); text bullets as `update_task`'s `context_add_text` writes them
+    // (R-3.3.90), appended after the list, so they need no rev.
+    let args = json!({
         "id": id,
         "title": title,
         "fields": fields,
         "add_blocked_by": blocked_by,
         "remove_blocked_by": unblock,
-    }))
+        "context_add_text": context_text,
+    });
+    let list = (!context.is_empty() || !uncontext.is_empty()).then_some(ListChange {
+        attach: context,
+        detach: uncontext,
+    });
+    Ok((args, list))
+}
+
+/// What `edit --context` and `--uncontext` change in the task's `Context:` list (R-3.3.90).
+struct ListChange {
+    attach: Vec<String>,
+    detach: Vec<String>,
+}
+
+/// `args` (an `update_task` call for the task `args["id"]`) with the task's `Context:` list
+/// as read, `list`'s links added and taken off (R-3.3.90), written with the rev the task was
+/// read at, so a change in between is refused, not overwritten. The bullets are matched as the
+/// app's `set_context` matches them, by vault-core's one rule (vault-cli#5): a link by what it
+/// resolves to from the task's note, whatever its spelling; a bullet without a link by its exact
+/// text. Each `--uncontext` that names no bullet is one warning.
+fn with_list(service: &VaultService, mut args: Value, list: &ListChange) -> Result<Value, Failure> {
+    let task = service.call("get_task", json!({ "id": args["id"] }), &Actor::Cli, true)?;
+    let Some(rev) = task["rev"].as_str() else {
+        return Err(fail(1, "the task's note has no rev to write against"));
+    };
+    let id = args["id"].as_str().unwrap_or_default();
+    let change = {
+        let session = service.session();
+        let set = NoteSet::from_refs(session.notes(), session.config().inbox.clone());
+        let at = vault_core::ids::TaskId::parse(id.trim_start_matches('@'))
+            .ok()
+            .and_then(|i| set.find_task(&i))
+            .ok_or_else(|| fail(1, format!("no task has the id `{id}`")))?;
+        vault_core::ops::context_change(&set, &at, &list.attach, &list.detach)
+    };
+    for r in &change.unmatched {
+        tracing::warn!("--uncontext {r}: the task's Context: list has no such item");
+    }
+    args["context"] = json!(change.entries);
+    args["expected_rev"] = json!(rev);
+    Ok(args)
 }
 
 /// The `fields` of `update_task` from `edit`'s options (R-3.3.57): named options and
@@ -848,6 +965,8 @@ fn compact_history(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Res
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)] // tests: a panic is the failure report
+
     use super::*;
 
     /// `locale_from` over a fixed environment.
@@ -889,6 +1008,73 @@ mod tests {
         );
         assert_eq!(locale_in(&[]), vault_core::session::SEARCH_DEFAULT_LOCALE);
         assert_eq!(vault_core::session::SEARCH_DEFAULT_LOCALE, "en-US");
+    }
+
+    /// `edit <id>` with `--context`/`--uncontext` as given, everything else left out.
+    fn edit_of(id: &str, context: &[&str], uncontext: &[&str]) -> EditArgs {
+        let owned = |l: &[&str]| l.iter().map(|x| (*x).to_owned()).collect();
+        EditArgs {
+            id: id.to_owned(),
+            title: None,
+            due: None,
+            start: None,
+            p: None,
+            status: None,
+            project: None,
+            set: Vec::new(),
+            unset: Vec::new(),
+            blocked_by: Vec::new(),
+            unblock: Vec::new(),
+            context: owned(context),
+            uncontext: owned(uncontext),
+            context_text: Vec::new(),
+            who: AsArgs::default(),
+        }
+    }
+
+    #[test]
+    fn r_3_3_90_edit_context_writes_with_the_rev_it_read_so_a_change_between_is_refused() {
+        // vault-cli#1, R-3.3.90: the list is written with the rev the task was read at.
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        init(
+            Some(dir),
+            None,
+            Some("T".into()),
+            "UTC",
+            false,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let note = dir.join("Plan.md");
+        std::fs::write(&note, "- [ ] Plan @id(t-pla1)\n").unwrap();
+        std::fs::write(dir.join("Budget.md"), "# Budget\n").unwrap();
+        let service = open(Some(dir)).unwrap();
+        let (args, list) = edit_args(edit_of("t-pla1", &["Budget"], &[])).unwrap();
+        let args = with_list(&service, args, &list.unwrap()).unwrap();
+        let read = service
+            .call("get_task", json!({ "id": "t-pla1" }), &Actor::Cli, true)
+            .unwrap();
+        assert!(args["expected_rev"].is_string(), "{args}");
+        assert_eq!(args["expected_rev"], read["rev"]);
+        // The note changes between the read and the write: refused, nothing overwritten.
+        std::fs::write(&note, "- [ ] Plan @id(t-pla1)\n- [ ] Someone else's\n").unwrap();
+        let e = service
+            .call("update_task", args, &Actor::Cli, false)
+            .unwrap_err();
+        assert_eq!(e.code, "rev_mismatch");
+        assert_eq!(
+            std::fs::read_to_string(&note).unwrap(),
+            "- [ ] Plan @id(t-pla1)\n- [ ] Someone else's\n"
+        );
+        // Without --context or --uncontext nothing is read and no rev is sent.
+        let (plain, list) = edit_args(EditArgs {
+            title: Some("New".into()),
+            ..edit_of("t-pla1", &[], &[])
+        })
+        .unwrap();
+        assert!(list.is_none());
+        assert!(plain.get("expected_rev").is_none());
     }
 
     #[test]

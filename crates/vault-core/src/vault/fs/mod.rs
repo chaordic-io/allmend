@@ -5,6 +5,8 @@
 //! [`MemoryFs`] keeps it in memory, for tests and as the base of the web adapter. Both pass the
 //! same contract suite (`tests/vaultio/fs_contract.rs`).
 
+#[cfg(not(target_arch = "wasm32"))]
+mod lease;
 mod memory;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -52,6 +54,14 @@ pub enum FsError {
     /// writes by path refuse it, as the listing skips it.
     #[error("`{0}` goes through a symbolic link, which the vault does not follow")]
     Symlink(VaultPath),
+    /// The vault's write lock is no longer this writer's, or may not be: it went longer than
+    /// half its lease without renewing it, so another writer may have broken it as stale
+    /// (R-3.3.7). Nothing was written; the vault reports it as a conflict to retry.
+    #[error(
+        "the vault's write lock was not renewed in time and another writer may have taken it; \
+         nothing was written, try again"
+    )]
+    LockLost,
     /// The storage keeps files only, so it cannot hold an empty folder (the server's store,
     /// R-3.3.1): a folder there exists while it holds a file.
     #[error("`{0}` cannot be created empty here: this storage keeps files, not empty folders")]
@@ -160,7 +170,9 @@ impl Stamp {
 /// - `write_atomic` and `swap` never leave a partial file: readers see the old or the new content;
 /// - `swap` compares and replaces in one step with respect to other callers of the same storage,
 ///   and, as far as the platform allows, with respect to other programs (R-3.3.7);
-/// - `with_lock` serialises every process and thread that uses the same vault;
+/// - `with_lock` serialises every process and thread that uses the same vault; a write that
+///   replaces content inside it fails with [`FsError::LockLost`] rather than run once the lock
+///   may have passed to another writer;
 /// - `list` walks the whole vault except `.allmend/local/` and temporary files, and reports names
 ///   it cannot use;
 /// - a folder made by `create_folder` stays, empty, until `remove_folder` removes it or a
@@ -208,6 +220,18 @@ pub trait Fs: Send + Sync {
     /// # Errors
     /// [`FsError::NotFound`], [`FsError::AlreadyExists`], storage errors.
     fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError>;
+
+    /// Renames a file back to the path this writer found it at, undoing a step of its own (a
+    /// case-only rename's put-back from its temporary name): as [`Fs::rename`], never replacing
+    /// a file, but not refused with [`FsError::LockLost`], since a no-replace rename back to
+    /// where the file was overwrites no other writer's content, and refusing it would leave the
+    /// file under a temporary name (R-3.3.7). The default is [`Fs::rename`].
+    ///
+    /// # Errors
+    /// As [`Fs::rename`], never [`FsError::LockLost`] where a store checks its lock.
+    fn rename_back(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError> {
+        self.rename(from, to)
+    }
 
     /// Removes a file.
     ///

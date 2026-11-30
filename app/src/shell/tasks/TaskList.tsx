@@ -12,6 +12,7 @@ import { groupHeading, groupKey, headingsFor, type GroupHeading } from "./groups
 import { useHeadingText } from "./headingText";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { DueDialog, ProjectDialog } from "./TaskDialogs";
+import { GiveDialog } from "../give/GiveDialog";
 import { matchShortcut } from "../../shortcuts/keymap";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { matchTaskKey, nextPriority } from "./taskKeys";
@@ -23,7 +24,7 @@ import { useVirtualList } from "./useVirtualList";
 import { usePressHold } from "./pressHold";
 import { isOpened, openedOf, refOf, useChooseStatus, useTaskActions, useUndoToast, type OpenedTask } from "./useTaskActions";
 
-type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage"; readonly row: TaskRow };
+type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage" | "give"; readonly row: TaskRow };
 
 const navigate = (hash: string) => {
   window.location.hash = hash;
@@ -593,6 +594,11 @@ export function TaskList({
                     // R-3.6.70: the conditional claim; a refusal says why in the app's words.
                     onTake: () => void apply(row, [{ kind: "claim_task", task: refOf(row) }]),
                     onRelease: () => void apply(row, [{ kind: "release_claim", task: refOf(row) }]),
+                    // R-3.6.85: the agent, the context and the ready prompt.
+                    onGive: () => {
+                      setSelected(i);
+                      setOverlay({ kind: "give", row });
+                    },
                     // R-3.6.67: one change, undone by the toast's Undo.
                     onCompleteSubtasks: () =>
                       void apply(row, [{ kind: "complete_subtasks", task: refOf(row) }]).then((result) => {
@@ -650,6 +656,7 @@ export function TaskList({
           }}
         />
       )}
+      {overlay.kind === "give" && <GiveDialog row={overlay.row} onClose={closeOverlay} />}
       {overlay.kind === "triage" && (
         <ProjectDialog
           vault={overlay.row.vault}

@@ -511,6 +511,64 @@ export interface TaskQueryResult {
   readonly defaults: CaptureDefaults | null;
 }
 
+/** session::context `ContextOptions` (R-3.10.34, R-3.3.89): every field may be left out. */
+export interface ContextOptions {
+  /** The tiers to give by name; absent gives every one (the detail panel reads only `attached`). */
+  readonly include?: readonly ContextTier[];
+  /** Found items to leave out: notes by path (`Venue.md`), sections as `path#heading`, tasks by id, a task without an id as `path:line`; a path names the note, not the tasks in it. The task and its `Context:` list are never left out. */
+  readonly exclude?: readonly string[];
+}
+
+/** session::context `ContextTier`: where an item comes from, in rank order. */
+export type ContextTier = "task" | "attached" | "answers" | "linked" | "project" | "neighbours" | "related" | "recent" | "rules";
+
+/** session::context `ContextKind`: `text` is a bullet of the `Context:` list the person wrote for the agent. */
+export type ContextKind = "text" | "note" | "task" | "file" | "change";
+
+/** session::context `ContextReason`: why an item is in the pack; the app words it from its catalogue. */
+export type ContextReason =
+  | { readonly kind: "task" }
+  /** `by`: the actor that wrote the list's bullet (`app`, `agent:claude`, `user:sam`), null when history doesn't say. */
+  | { readonly kind: "attached"; readonly by: string | null }
+  | { readonly kind: "blocker" }
+  | { readonly kind: "blockerNote" }
+  | { readonly kind: "linked" }
+  | { readonly kind: "linksHere" }
+  | { readonly kind: "projectOverview"; readonly project: string }
+  | { readonly kind: "projectDecision"; readonly project: string }
+  | { readonly kind: "projectOutcome"; readonly project: string }
+  | { readonly kind: "parent" }
+  | { readonly kind: "sibling" }
+  | { readonly kind: "waiting" }
+  | { readonly kind: "matches"; readonly words: readonly string[] }
+  | { readonly kind: "changed" }
+  | { readonly kind: "rules" };
+
+/**
+ * session::context `ContextEntry`: one item of a pack: the task or a text bullet as text, else a
+ * link (decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links).
+ */
+export interface ContextEntry {
+  readonly kind: ContextKind;
+  readonly path: NotePath;
+  readonly line: number | null;
+  readonly id: string | null;
+  readonly heading: string | null;
+  readonly title: string;
+  readonly reason: ContextReason;
+  readonly tier: ContextTier;
+  /** The task as written; a text bullet word for word; the words after a link bullet's link; a task's Outcome; a change's line. Never another note's content. */
+  readonly text: string;
+  /** What `exclude` takes to name exactly this item (R-3.10.34), as the core gives it. */
+  readonly name: string;
+}
+
+/** session::context `ContextPack` (R-3.10.34). */
+export interface ContextPack {
+  readonly task: { readonly id: TaskId | null; readonly path: NotePath; readonly line: number; readonly title: string };
+  readonly items: readonly ContextEntry[];
+}
+
 /** session::api `TaskDetail` (06 "Task detail panel"). */
 export interface TaskDetail {
   readonly task: TaskRow;
@@ -751,6 +809,16 @@ export type Op =
   | { readonly kind: "update_task"; readonly task: TaskRef; readonly changes: readonly FieldChange[] }
   /** Replaces the task's description lines (none removes them). */
   | { readonly kind: "set_description"; readonly task: TaskRef; readonly lines: readonly string[] }
+  /**
+   * R-3.10.34, R-3.1.72: edits the task's `Context:` list: every bullet stays as written but those
+   * a link of `remove` names; each of `add` (a link, a task id or a note name) that names none of
+   * them is appended, then each of `add_text` (a note for the agent) as a bullet without a link;
+   * with `assign` (`agent:<name>`, "Give this to an agent", R-3.6.85) adds that assignee and an
+   * `@id` in the same change.
+   */
+  | { readonly kind: "set_context"; readonly task: TaskRef; readonly add: readonly string[]; readonly add_text?: readonly string[]; readonly remove: readonly string[]; readonly assign?: string | null }
+  /** A new task with its tokens (`[key, value]`, null for a flag) at `target` (R-3.1.43). */
+  | { readonly kind: "create_task"; readonly task: NewTask; readonly target: TaskTarget }
   /** Deletes the task line with its subtree, through history (undoable). */
   | { readonly kind: "delete_task"; readonly task: TaskRef }
   /** Moves the task line (and its subtree) before another task, in the same or another note. */
@@ -798,6 +866,18 @@ export type Op =
   | { readonly kind: "move_file"; readonly path: NotePath; readonly folder: string }
   /** Deletes a file that is not a note through history; links to it stay as written (R-3.10.25). */
   | { readonly kind: "delete_file"; readonly path: NotePath };
+
+/** ops::NewTask: a title and tokens, as `[key, value]` (null for a flag). */
+export interface NewTask {
+  readonly title: string;
+  readonly tokens: readonly (readonly [string, string | null])[];
+}
+
+/** ops::Target: where a new task goes (R-3.1.43); the kinds the app writes (the core's `under` and `before` take its own task address). */
+export type TaskTarget =
+  | { readonly kind: "inbox" }
+  | { readonly kind: "note"; readonly path: NotePath; readonly heading: string | null }
+  | { readonly kind: "project"; readonly key: string; readonly section: string | null };
 
 /** ops::FieldChange. */
 export type FieldChange =
@@ -906,6 +986,19 @@ export interface CaptureRequest {
 
 /** The order of day, month and year in a numeric date (`27.11.2026` is `dmy`). */
 export type DateOrder = "dmy" | "mdy" | "ymd";
+
+/**
+ * CONFIRMED (session::api `ContextTextCheck`): what a text for whoever works on a task would be
+ * written as in its `Context:` list (R-3.1.72, R-3.6.85): `text` the bullet's text (trimmed, a
+ * leading list marker taken off); `empty` writes nothing; `link` starts with a link (attach it
+ * as one); `markdown` would read back as a task, a quote or other markdown; `line_break` has one.
+ */
+export type ContextTextCheck =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "empty" }
+  | { readonly kind: "link" }
+  | { readonly kind: "markdown" }
+  | { readonly kind: "line_break" };
 
 export interface CaptureResult {
   readonly task: TaskRef;

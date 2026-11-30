@@ -17,6 +17,7 @@ import { useToast } from "../Toast";
 import { refOf } from "../tasks/useTaskActions";
 import { AgentMark } from "./AgentMark";
 import { AgentIdentityDialog } from "./AgentIdentityDialog";
+import { StarterTasks } from "./StarterTasks";
 import { useNow } from "./useNow";
 import { useAgents } from "./SharedAgents";
 import { agentHandle, groupAgents, shownAgentName, type AgentCard } from "./agents";
@@ -277,6 +278,7 @@ export function AgentsView() {
         <p className="section__actions">
           <a href={formatHash({ section: "settings" })}>{t("agentsPage.connect")}</a>
         </p>
+        <StarterTasks />
       </>
     );
   return (

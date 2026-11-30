@@ -246,7 +246,7 @@ pub(crate) fn is_index(path: &VaultPath) -> bool {
 }
 
 /// Whether `folder` is `path`'s folder or one above it.
-fn is_inside(path: &VaultPath, folder: &VaultPath) -> bool {
+pub(crate) fn is_inside(path: &VaultPath, folder: &VaultPath) -> bool {
     path.as_str()
         .strip_prefix(folder.as_str())
         .is_some_and(|rest| rest.starts_with('/'))

@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::paths::VaultPath;
 use crate::vault::hash::ContentHash;
 
+use super::lease::{self, LeaseConfig};
 use super::{
     Fs, FsError, LOCAL_DIR, Listing, SkipReason, SkippedPath, Stamp, SwapOutcome, TEMP_MARKER,
     is_local, is_temp_name,
@@ -24,7 +25,8 @@ use super::{
 /// How many times a swap that met another writer tries to put the newest content back.
 const MAX_RESTORE_ROUNDS: usize = 8;
 
-/// The lock file every writer of a vault holds around its writes (R-3.3.7).
+/// The lock file every writer of a vault holds around its writes (R-3.3.7), and with it the
+/// lock folder ([`lease`]), which also holds across a VM's shared folder.
 const LOCK_FILE: &str = "write.lock";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -34,6 +36,49 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct NativeFs {
     root: PathBuf,
     atomic_exchange: bool,
+    #[cfg(test)]
+    seams: Seams,
+}
+
+/// Test-only switches that model a mount the kernel lock does not cross (R-3.3.7), so the
+/// lock folder can be tested on one machine; not compiled outside the crate's own tests.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Seams {
+    /// Take the lock file's kernel lock (off: as on a mount whose locks stay on one side).
+    pub kernel_lock: bool,
+    /// Take the lock folder (off: the lock as it was before the folder, for comparison).
+    pub lock_dir: bool,
+    /// The lock folder's timings.
+    pub lease: LeaseConfig,
+    /// A pause between the check and the rename of the swap without an exchange, which
+    /// widens its window.
+    pub swap_pause: std::time::Duration,
+    /// Called with the vault's root before each write that replaces content is checked
+    /// against the lock, to act as another writer at that moment.
+    pub before_write: Option<fn(&Path)>,
+}
+
+/// The release build's switches: the kernel lock and the lock folder, always.
+#[cfg(not(test))]
+#[derive(Debug, Clone, Copy)]
+struct Seams {
+    kernel_lock: bool,
+    lock_dir: bool,
+    lease: LeaseConfig,
+}
+
+#[cfg(test)]
+impl Default for Seams {
+    fn default() -> Self {
+        Self {
+            kernel_lock: true,
+            lock_dir: true,
+            lease: LeaseConfig::default(),
+            swap_pause: std::time::Duration::ZERO,
+            before_write: None,
+        }
+    }
 }
 
 impl NativeFs {
@@ -47,6 +92,8 @@ impl NativeFs {
                 target_os = "android",
                 target_vendor = "apple"
             )),
+            #[cfg(test)]
+            seams: Seams::default(),
         }
     }
 
@@ -58,7 +105,53 @@ impl NativeFs {
         Self {
             root: root.into(),
             atomic_exchange: false,
+            #[cfg(test)]
+            seams: Seams::default(),
         }
+    }
+
+    /// The same vault with the test switches `seams`.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_seams(mut self, seams: Seams) -> Self {
+        self.seams = seams;
+        self
+    }
+
+    /// The test switches; outside the crate's tests, the kernel lock and the lock folder
+    /// with their real timings, always.
+    #[cfg(test)]
+    fn seams(&self) -> Seams {
+        self.seams
+    }
+
+    #[cfg(test)]
+    fn pause_in_swap(&self) {
+        std::thread::sleep(self.seams.swap_pause);
+    }
+
+    #[cfg(not(test))]
+    #[allow(clippy::unused_self)] // the test build reads its switches from `self`
+    fn seams(&self) -> Seams {
+        Seams {
+            kernel_lock: true,
+            lock_dir: true,
+            lease: LeaseConfig::default(),
+        }
+    }
+
+    #[cfg(not(test))]
+    #[allow(clippy::unused_self)] // the test build pauses here
+    fn pause_in_swap(&self) {}
+
+    /// [`FsError::LockLost`] when this thread holds the vault's lock folder and it is no longer
+    /// its own, or may not be (R-3.3.7): checked before every write that replaces content.
+    fn may_write(&self) -> Result<(), FsError> {
+        #[cfg(test)]
+        if let Some(hook) = self.seams.before_write {
+            hook(&self.root);
+        }
+        lease::check_current(&self.root).map_err(|lease::Lost| FsError::LockLost)
     }
 
     /// The vault's folder.
@@ -303,7 +396,9 @@ impl NativeFs {
     ) -> Result<SwapOutcome, FsError> {
         let dir = self.ensure_parent("write", path)?;
         let temp = Self::write_temp(&dir, path, data)?;
-        let result = self.swap_replace_from(path, target, &temp, expected, data);
+        let result = self
+            .may_write()
+            .and_then(|()| self.swap_replace_from(path, target, &temp, expected, data));
         let _ = fs::remove_file(&temp); // already gone unless the swap left content in it
         Self::sync_dir(&dir);
         result
@@ -341,6 +436,7 @@ impl NativeFs {
             }
         }
         // Check immediately before the rename; another program's write in between is replaced.
+        // Another Allmend writer's cannot be: it waits for the lock folder (R-3.3.7).
         let current = Self::read_abs(path, target)?;
         if current.as_deref().map(ContentHash::of).as_ref() != Some(expected) {
             return Ok(SwapOutcome::Mismatch {
@@ -348,6 +444,7 @@ impl NativeFs {
                 superseded: Vec::new(),
             });
         }
+        self.pause_in_swap();
         fs::rename(temp, target).map_err(|e| FsError::io("write", path, &e))?;
         Ok(SwapOutcome::Swapped { replaced: current })
     }
@@ -518,7 +615,15 @@ impl Fs for NativeFs {
     fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError> {
         self.refuse_symlink(from)?;
         self.refuse_symlink(to)?;
-        self.rename_inner(from, to).map_err(|e| self.clash(to, e))
+        self.rename_inner(from, to, true)
+            .map_err(|e| self.clash(to, e))
+    }
+
+    fn rename_back(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError> {
+        self.refuse_symlink(from)?;
+        self.refuse_symlink(to)?;
+        self.rename_inner(from, to, false)
+            .map_err(|e| self.clash(to, e))
     }
 
     fn remove(&self, path: &VaultPath) -> Result<(), FsError> {
@@ -602,9 +707,24 @@ impl Fs for NativeFs {
                     .open(&lock_path)
             })
             .map_err(|e| FsError::io("lock", LOCK_FILE, &e))?;
-        file.lock()
-            .map_err(|e| FsError::io("lock", LOCK_FILE, &e))?;
+        let seams = self.seams();
+        if seams.kernel_lock {
+            file.lock()
+                .map_err(|e| FsError::io("lock", LOCK_FILE, &e))?;
+        }
+        // Taken under the kernel lock, so of the writers on one kernel only one waits for it.
+        let held = if seams.lock_dir {
+            Some(
+                lease::acquire(&dir, seams.lease)
+                    .map_err(|e| FsError::io("lock", lease::LOCK_DIR, &e))?,
+            )
+        } else {
+            None
+        };
+        let scope = held.as_ref().map(|h| lease::enter(&self.root, h));
         let result = f();
+        drop(scope);
+        drop(held); // releases the lock folder
         let _ = file.unlock(); // closing the file releases the lock as well
         result
     }
@@ -677,7 +797,16 @@ impl NativeFs {
     fn write_atomic_inner(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
         let dir = self.ensure_parent("write", path)?;
         let temp = Self::write_temp(&dir, path, data)?;
-        if let Err(e) = fs::rename(&temp, self.absolute(path)) {
+        let target = self.absolute(path);
+        // Only a write that replaces a file can lose content another writer gave it; a new
+        // file (a history blob, named by its content) is written whatever the lock says.
+        if target.symlink_metadata().is_ok()
+            && let Err(e) = self.may_write()
+        {
+            let _ = fs::remove_file(&temp); // nothing written
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&temp, &target) {
             let _ = fs::remove_file(&temp); // best effort: the rename already failed
             return Err(FsError::io("write", path, &e));
         }
@@ -698,12 +827,17 @@ impl NativeFs {
             .map_err(|e| FsError::io("append", path, &e))
     }
 
-    fn rename_inner(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError> {
+    /// A no-replace rename; `checked`: refused when the lock was lost ([`Self::may_write`]),
+    /// which a rename back to where the file was ([`Fs::rename_back`]) is not.
+    fn rename_inner(&self, from: &VaultPath, to: &VaultPath, checked: bool) -> Result<(), FsError> {
         let source = self.absolute(from);
         if source.symlink_metadata().is_err() {
             return Err(FsError::NotFound(from.clone()));
         }
         let dir = self.ensure_parent("rename", to)?;
+        if checked {
+            self.may_write()?;
+        }
         if !self.rename_no_replace(to, &source, &self.absolute(to))? {
             return Err(FsError::AlreadyExists(to.clone()));
         }
@@ -714,6 +848,7 @@ impl NativeFs {
     }
 
     fn remove_inner(&self, path: &VaultPath) -> Result<(), FsError> {
+        self.may_write()?;
         match fs::remove_file(self.absolute(path)) {
             Ok(()) => {
                 self.prune_empty(path);
@@ -743,7 +878,9 @@ impl NativeFs {
             (None, Some(data)) => {
                 let dir = self.ensure_parent("write", path)?;
                 let temp = Self::write_temp(&dir, path, data)?;
-                let created = self.rename_no_replace(path, &temp, &target);
+                let created = self
+                    .may_write()
+                    .and_then(|()| self.rename_no_replace(path, &temp, &target));
                 let _ = fs::remove_file(&temp); // left behind only when the target existed
                 Self::sync_dir(&dir);
                 if created? {
@@ -773,6 +910,7 @@ impl NativeFs {
         let dir = self.parent_dir(path);
         let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let aside = dir.join(format!("{TEMP_MARKER}{}-{n}", std::process::id()));
+        self.may_write()?;
         match fs::rename(target, &aside) {
             Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::NotFound => {

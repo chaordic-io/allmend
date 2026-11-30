@@ -1,0 +1,13 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f4d32ab0bd45269b0b9089730c3814ac282d7cc302732bfee7c42d608f721d6a # shrinks to text = "- [ ] First\n  > quoted\n  Context:\n    - [[Old]]\n- [ ] Q\n- [ ] Q\n", list = [], pick = 3
+cc 62f80693fd036d80d57e734db0e34e7c4d1920de115823b87063c1dfdf534615 # shrinks to text = "- [ ] First\n    - [ ] deep\n  Log:\n- [ ] Q\n", list = ["[[a]]"], pick = 4
+cc 6a2263b198f8b362c1312eae92596ea6c837bf37066951114876aaa86c6faa30 # shrinks to text = "- [ ] First\n  Context:\n  ---\n", list = ["[[a]]"], pick = 0
+cc 1a5a9017d5dd01d02a9a703823aed91b35aab9959e105b834fc48baef0de978d # shrinks to text = "- [ ] First\n    - [ ] deep\n  Context:\n", list = ["[[A]]"], pick = 1
+cc 710f2312228ff8db88fe1839700c6d0c0cbf1855a423d9d404dedb85b8915a62 # shrinks to text = "- [ ] First\n  Context:\n    - [[Old]]\n  Context:\n", list = [], pick = 0
+cc beaad577ea81cca8423a71404fa567014b1097321193574e0fc4244b40825195 # shrinks to text = "- [ ] First\n  ```\n  Log:\n  ```\n", list = ["[[a]]"], pick = 0
+cc 83a298baa470e32b4a72fafdd6f8b0d503a2254d35dfdfa9374c36b1ace25bf8 # shrinks to raw = ">"

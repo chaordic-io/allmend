@@ -6,7 +6,7 @@ import { App } from "../../App";
 import "../../styles.css";
 import { loadCoreWasm } from "../coreParse";
 import type { NotePath } from "../../core/types";
-import { createDemoCore, withAgents, withClosed, withHandoff } from "../demoData";
+import { createDemoCore, withAgents, withClosed, withContextPack, withHandoff } from "../demoData";
 import { VAULT } from "../fakeCore";
 import { createFakePlatform } from "../render";
 import { loadMessages, type MessageKey } from "../../i18n/messages";
@@ -31,6 +31,12 @@ if (params.has("handoff")) withHandoff(core);
 // `?agentpage`: two agents on the Agents page, their changes in the feed and Claude as the Website
 // note's last editor (R-3.6.82 to R-3.6.84); the address picks the page.
 if (params.has("agentpage")) withAgents(core);
+// `?give`: the agents, and a context pack for Today's "Pick a CMS" (R-3.6.85): its "…" menu has
+// "Give this to an agent".
+if (params.has("give")) {
+  withAgents(core);
+  withContextPack(core);
+}
 // `?closed`: a paused, a done and an archived project beside the demo's two (R-3.6.60).
 if (params.has("closed")) withClosed(core, { kitchen: "Kitchen", trip: "Trip to Rome", birthday: "Plan a birthday" });
 // The one field's mixed rows for "lan" (R-3.6.54): notes, then open tasks, then the commands.

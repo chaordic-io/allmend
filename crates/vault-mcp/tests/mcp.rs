@@ -750,7 +750,15 @@ async fn r_3_3_46_resources_and_r_3_3_47_prompts() {
 
     let prompts = client.list_prompts(None).await.unwrap().prompts;
     let names: Vec<&str> = prompts.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["daily-review", "weekly-review", "triage-inbox"]);
+    assert_eq!(
+        names,
+        [
+            "daily-review",
+            "weekly-review",
+            "triage-inbox",
+            "work-on-task"
+        ]
+    );
     let mut args = serde_json::Map::new();
     args.insert("focus".into(), json!("web"));
     let p = client
@@ -2090,4 +2098,525 @@ fn r_3_4_30_with_a_server_releasing_a_claim_that_never_reached_it_succeeds() {
         )
         .unwrap();
     assert_eq!(v["released"], json!(false), "{v}");
+}
+
+/// A vault whose task `t-1a2b` has `CMS comparison` (which links to `Sanity`), a text bullet and
+/// `Keys` (which holds a token) in its `Context:` list, and a client of it.
+async fn context_vault(dir: &Path) -> Client {
+    vault(dir);
+    std::fs::write(
+        dir.join("CMS comparison.md"),
+        "# CMS comparison\nSanity or Contentful, see [[Sanity]].\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("Sanity.md"), "# Sanity\nA hosted CMS.\n").unwrap();
+    let token = format!("ghp_{}", "a".repeat(36));
+    std::fs::write(
+        dir.join("Keys.md"),
+        format!("# Keys\nThe token is {token}.\n"),
+    )
+    .unwrap();
+    let client = connect(dir, false).await;
+    ok(
+        &client,
+        "update_task",
+        json!({ "id": "t-1a2b", "context": ["CMS comparison", "Keys"] }),
+    )
+    .await;
+    client
+}
+
+/// `get_task_context` for `t-1a2b` with `options`.
+async fn context_of(client: &Client, options: Value) -> Value {
+    let mut args = json!({ "id": "t-1a2b" });
+    for (k, v) in options.as_object().unwrap() {
+        args[k] = v.clone();
+    }
+    ok(client, "get_task_context", args).await
+}
+
+/// The paths of a pack's `items`.
+fn pack_paths(pack: &Value) -> Vec<String> {
+    pack["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["path"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_89_a_pack_is_links_and_exclude_leaves_out_found_ones() {
+    // Decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links: an
+    // attached note is a link, never its content (a token in it included: there is no secret
+    // check); `exclude` leaves out a found item and never an attached one.
+    let tmp = tempfile::tempdir().unwrap();
+    let client = context_vault(tmp.path()).await;
+    let plain = context_of(&client, json!({})).await;
+    assert_eq!(
+        plain.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["items", "task"]
+    );
+    let items = plain["items"].as_array().unwrap();
+    for i in &items[1..] {
+        let text = i["text"].as_str().unwrap();
+        assert!(
+            !text.contains("ghp_") && !text.contains("Contentful"),
+            "{i}"
+        );
+        let keys: Vec<&String> = i.as_object().unwrap().keys().collect();
+        assert_eq!(
+            keys,
+            [
+                "heading", "id", "kind", "line", "name", "path", "reason", "text", "tier", "title",
+                "why"
+            ],
+            "{i}"
+        );
+    }
+    let keys = items.iter().find(|i| i["path"] == "Keys.md").unwrap();
+    assert_eq!(keys["tier"], "attached");
+    assert_eq!(keys["kind"], "note");
+    assert_eq!(keys["name"], "Keys.md");
+    assert!(pack_paths(&plain).contains(&"CMS comparison.md".to_owned()));
+    // An attached item stays whatever `exclude` names; a found one goes.
+    let without = context_of(&client, json!({ "exclude": ["CMS comparison.md"] })).await;
+    assert!(pack_paths(&without).contains(&"CMS comparison.md".to_owned()));
+    let found: Vec<&Value> = items
+        .iter()
+        .filter(|i| !["task", "attached"].contains(&i["tier"].as_str().unwrap()))
+        .collect();
+    assert!(!found.is_empty(), "{plain}");
+    let name = found[0]["name"].as_str().unwrap();
+    let without = context_of(&client, json!({ "exclude": [name] })).await;
+    assert!(
+        without["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["name"] != name
+                || ["task", "attached"].contains(&i["tier"].as_str().unwrap())),
+        "{without}"
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_89_get_task_context_refuses_the_removed_parameters() {
+    // Decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links: no
+    // budget, no `expand`, no secret check; each is an unknown parameter now, and the tool's
+    // schema has only `id`, `exclude` and `include` (and `vault`, as every tool).
+    let tmp = tempfile::tempdir().unwrap();
+    let client = context_vault(tmp.path()).await;
+    for (k, v) in [
+        ("budget", json!(5000)),
+        ("expand", json!("CMS comparison.md")),
+        ("allow_secrets", json!(["Keys.md"])),
+    ] {
+        let mut args = json!({ "id": "t-1a2b" });
+        args[k] = v;
+        assert_eq!(
+            err(&client, "get_task_context", args).await["code"],
+            "invalid_input",
+            "{k}"
+        );
+    }
+    let tools = client.list_all_tools().await.unwrap();
+    let tool = tools.iter().find(|t| t.name == "get_task_context").unwrap();
+    let props: Vec<&String> = tool.input_schema["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(props, ["exclude", "id", "include", "vault"]);
+    let description = tool.description.as_deref().unwrap_or_default();
+    assert!(
+        description.contains("open the ones you need with `read_note` or `get_task`"),
+        "{description}"
+    );
+    assert!(description.contains("not a limit"), "{description}");
+    // The cap as the pack applies it (R-3.10.34, `CONTEXT_TIER_CAP`): per tier, and never on
+    // what the task links to.
+    assert!(
+        description.contains("at most 10 per tier except what the task links to"),
+        "{description}"
+    );
+    assert_eq!(vault_core::session::CONTEXT_TIER_CAP, 10);
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_89_get_task_context_and_update_task_context() {
+    // R-3.3.89: the pack in one call, read-only; `update_task`'s `context` writes the list.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("CMS comparison.md"),
+        "# CMS comparison\nSanity or Contentful.\n",
+    )
+    .unwrap();
+    let client = connect(dir, false).await;
+    let written = ok(
+        &client,
+        "update_task",
+        json!({ "id": "t-1a2b", "context": ["CMS comparison", "[[@t-0001]] — the call"] }),
+    )
+    .await;
+    assert_eq!(written["changes"].as_array().unwrap().len(), 1);
+    let text = read(dir, "projects/Website relaunch/index.md");
+    assert!(
+        text.ends_with("  Compare two options.\n  Context:\n    - [[CMS comparison]]\n    - [[@t-0001]] — the call\n"),
+        "{text}"
+    );
+    let pack = ok(&client, "get_task_context", json!({ "id": "t-1a2b" })).await;
+    assert_eq!(pack["task"]["id"], "t-1a2b");
+    let items = pack["items"].as_array().unwrap();
+    assert_eq!(items[0]["tier"], "task");
+    assert_eq!(items[1]["path"], "CMS comparison.md");
+    assert_eq!(items[1]["reason"], "attached by agent:test-agent");
+    assert_eq!(items[1]["why"]["kind"], "attached");
+    assert_eq!(items[2]["id"], "t-0001");
+    // An attached task is a link with its title; the words after the link are its text.
+    assert_eq!(items[2]["text"], "the call");
+    assert_eq!(items[2]["kind"], "task");
+    // `include` reaches the pack: `attached` gives the task and its list alone; an unknown
+    // tier (`expanded` is gone with the decision) is invalid_input (R-3.3.89).
+    let attached = ok(
+        &client,
+        "get_task_context",
+        json!({ "id": "t-1a2b", "include": ["attached"] }),
+    )
+    .await;
+    let tiers: Vec<&str> = attached["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["tier"].as_str().unwrap())
+        .collect();
+    assert_eq!(tiers, ["task", "attached", "attached"]);
+    assert!(items.len() > tiers.len(), "{items:?}");
+    for tier in ["all", "expanded"] {
+        assert_eq!(
+            err(
+                &client,
+                "get_task_context",
+                json!({ "id": "t-1a2b", "include": [tier] })
+            )
+            .await["code"],
+            "invalid_input",
+            "{tier}"
+        );
+    }
+    // An unknown id is not_found.
+    assert_eq!(
+        err(&client, "get_task_context", json!({ "id": "t-zzzz" })).await["code"],
+        "not_found"
+    );
+    // An entry with no link is refused, nothing written.
+    assert_eq!(
+        err(
+            &client,
+            "update_task",
+            json!({ "id": "t-1a2b", "context": ["[x] no"] })
+        )
+        .await["code"],
+        "invalid_input"
+    );
+    assert_eq!(read(dir, "projects/Website relaunch/index.md"), text);
+    // `[]` removes the list.
+    ok(
+        &client,
+        "update_task",
+        json!({ "id": "t-1a2b", "context": [] }),
+    )
+    .await;
+    assert_eq!(read(dir, "projects/Website relaunch/index.md"), PROJECT);
+    client.cancel().await.unwrap();
+    // A read-only (viewer) server offers it.
+    let client = connect(dir, true).await;
+    let pack = ok(&client, "get_task_context", json!({ "id": "t-1a2b" })).await;
+    assert_eq!(pack["items"][0]["tier"], "task");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_89_update_task_context_add_text_writes_text_bullets_attributed_to_the_agent() {
+    // Decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links: an
+    // agent adds context as people do, text (a summary) or links. `context_add_text` writes each
+    // text word for word as a bullet without a link (a link inside it kept as text, a leading
+    // `- ` dropped as the bullet is one already), `get_task_context` gives it as text attributed
+    // to the agent, and history records the agent. Before, only the app could write one: a plain
+    // text in `context` is a note name and became `[[text]]`.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("CMS comparison.md"),
+        "# CMS comparison
+",
+    )
+    .unwrap();
+    let path = "projects/Website relaunch/index.md";
+    let client = connect(dir, false).await;
+    let summary = "Sanity wins on price; the table is in [[CMS comparison]] — ask Sam";
+    let written = ok(
+        &client,
+        "update_task",
+        json!({ "id": "t-1a2b", "context_add_text": [summary, "- Check the licence", "  "] }),
+    )
+    .await;
+    assert_eq!(written["changes"].as_array().unwrap().len(), 1);
+    let want = format!("{PROJECT}  Context:\n    - {summary}\n    - Check the licence\n");
+    assert_eq!(read(dir, path), want);
+    let task = ok(&client, "get_task", json!({ "id": "t-1a2b" })).await;
+    assert_eq!(task["context"], json!([summary, "Check the licence"]));
+    let pack = ok(&client, "get_task_context", json!({ "id": "t-1a2b" })).await;
+    // Each attached item's kind, text and reason.
+    let attached: Vec<[&str; 3]> = pack["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["tier"] == "attached")
+        .map(|i| ["kind", "text", "reason"].map(|k| i[k].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        attached,
+        [
+            ["text", summary, "attached by agent:test-agent"],
+            ["text", "Check the licence", "attached by agent:test-agent"],
+        ]
+    );
+    let history = ok(&client, "recent_changes", json!({ "path": path })).await;
+    let changes = history["changes"].as_array().unwrap();
+    // Newest last: the write of the texts.
+    assert_eq!(
+        changes.last().unwrap()["actor"],
+        "agent:test-agent",
+        "{history}"
+    );
+    // A text the list has is not written again; with `context` the texts follow its list.
+    let again = ok(
+        &client,
+        "update_task",
+        json!({ "id": "t-1a2b", "context_add_text": ["Check the licence"] }),
+    )
+    .await;
+    assert_eq!(again["changes"].as_array().unwrap().len(), 0, "{again}");
+    ok(
+        &client,
+        "update_task",
+        json!({ "id": "t-1a2b", "context": ["CMS comparison", summary], "context_add_text": ["Due Friday"] }),
+    )
+    .await;
+    let want = format!(
+        "{PROJECT}  Context:\n    - [[CMS comparison]]\n    - {summary}\n    - Due Friday\n"
+    );
+    assert_eq!(read(dir, path), want);
+    // A text that would read back as a link, a task or a quote, or that has a line break, is
+    // refused and nothing is written.
+    for bad in [
+        "[[CMS comparison]] has the table",
+        "[ ] not a task",
+        "> a quote",
+        "two\nlines",
+    ] {
+        let e = err(
+            &client,
+            "update_task",
+            json!({ "id": "t-1a2b", "context_add_text": [bad] }),
+        )
+        .await;
+        assert_eq!(e["code"], "invalid_input", "{bad}: {e}");
+    }
+    assert_eq!(read(dir, path), want);
+    let tools = client.list_all_tools().await.unwrap();
+    let tool = tools.iter().find(|t| t.name == "update_task").unwrap();
+    assert!(tool.input_schema["properties"]["context_add_text"].is_object());
+    assert!(
+        tool.description
+            .as_deref()
+            .unwrap_or_default()
+            .contains("`context_add_text` adds text bullets")
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_1_72_update_task_keeps_an_unlinked_bullet_given_back_and_links_its_name() {
+    // Review question delta2#1 (assumed 2026-11-30): `get_task` gives a bullet without a link
+    // as written; given back exactly, it stays as written; `[[CMS comparison]]` beside it is a
+    // new link to that note, not that bullet. Before, the link was taken for the bullet and
+    // nothing was written.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    let path = dir.join("projects/Website relaunch/index.md");
+    std::fs::write(
+        &path,
+        format!("{PROJECT}  Context:\n    - CMS comparison\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("CMS comparison.md"), "# CMS comparison\n").unwrap();
+    let client = connect(dir, false).await;
+    let task = ok(&client, "get_task", json!({ "id": "t-1a2b" })).await;
+    assert_eq!(task["context"], json!(["CMS comparison"]));
+    let written = ok(
+        &client,
+        "update_task",
+        json!({ "id": "t-1a2b", "context": ["CMS comparison", "[[CMS comparison]]"] }),
+    )
+    .await;
+    assert_eq!(written["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        read(dir, "projects/Website relaunch/index.md"),
+        format!("{PROJECT}  Context:\n    - CMS comparison\n    - [[CMS comparison]]\n")
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_91_the_work_on_task_prompt_names_the_task() {
+    let tmp = tempfile::tempdir().unwrap();
+    vault(tmp.path());
+    let client = connect(tmp.path(), false).await;
+    let mut args = serde_json::Map::new();
+    args.insert("id".into(), json!("t-1a2b"));
+    let p = client
+        .get_prompt(GetPromptRequestParams::new("work-on-task").with_arguments(args))
+        .await
+        .unwrap();
+    let content = serde_json::to_value(&p.messages[0].content).unwrap();
+    assert_eq!(
+        content["text"].as_str().unwrap(),
+        vault_core::vault::work_on_task_prompt("t-1a2b", "Pick a CMS", &[])
+    );
+    let mut args = serde_json::Map::new();
+    args.insert("id".into(), json!("t-zzzz"));
+    assert!(
+        client
+            .get_prompt(GetPromptRequestParams::new("work-on-task").with_arguments(args))
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .get_prompt(GetPromptRequestParams::new("work-on-task"))
+            .await
+            .is_err()
+    );
+    client.cancel().await.unwrap();
+}
+
+#[test]
+fn r_3_3_91_the_ready_prompt_names_only_tools_that_exist() {
+    // CLAUDE.md "Claims match the code": every `snake_case` name in backticks in the prompt is
+    // a tool of the server, and so is every one in the app's ready prompt in each locale
+    // (R-3.6.85), whatever the language around it.
+    let names: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
+    let tools_in = |text: &str| -> Vec<String> {
+        text.split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|w| {
+                !w.is_empty()
+                    && w.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                    && w.contains('_')
+            })
+            // Arguments of the tools, not tools.
+            .filter(|w| !["add_blocked_by"].contains(w))
+            .map(str::to_owned)
+            .collect()
+    };
+    let english = vault_core::vault::work_on_task_prompt("t-1", "T", &["A.md".into()]);
+    let prompt_tools = tools_in(&english);
+    assert_eq!(
+        prompt_tools,
+        [
+            "get_task_context",
+            "read_note",
+            "get_task",
+            "claim_task",
+            "create_task",
+            "update_task",
+            "complete_task"
+        ]
+    );
+    for n in &prompt_tools {
+        assert!(names.contains(&n.as_str()), "{n}");
+    }
+    let locales = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/i18n/locales");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&locales).unwrap() {
+        let path = entry.unwrap().path();
+        let catalogue: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for key in ["readyPrompt", "readyPromptCli"] {
+            let Some(text) = catalogue[format!("give.{key}")].as_str() else {
+                continue;
+            };
+            checked += 1;
+            for n in tools_in(text) {
+                assert!(
+                    names.contains(&n.as_str()),
+                    "{}: `{n}` is no tool",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert!(checked >= 12, "{checked}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_91_the_managed_block_names_only_tools_and_arguments_that_exist() {
+    // CLAUDE.md "Claims match the code" (review finding vault-core-vault-history#1): every tool
+    // the AGENTS.md block names after "MCP " is one the server lists, and an argument it names
+    // with it ("MCP `update_task` with `context`", "`outcome` in MCP `complete_task`") is in
+    // that tool's input schema.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    let client = connect(dir, false).await;
+    let tools = client.list_all_tools().await.unwrap();
+    let has = |tool: &str, arg: &str| {
+        tools
+            .iter()
+            .find(|t| t.name == tool)
+            .unwrap_or_else(|| panic!("`{tool}` is no tool"))
+            .input_schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .is_some_and(|p| p.contains_key(arg))
+    };
+    let body: String = vault_core::vault::GUIDE_BODY
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut named = 0;
+    for (i, part) in body.split("MCP `").enumerate().skip(1) {
+        let (tool, rest) = part.split_once('`').unwrap();
+        assert!(tools.iter().any(|t| t.name == tool), "`{tool}` is no tool");
+        named += 1;
+        if let Some(arg) = rest
+            .strip_prefix(" with `")
+            .and_then(|r| r.split_once('`'))
+            .map(|(a, _)| a)
+        {
+            assert!(has(tool, arg), "`{tool}` takes no `{arg}`");
+        }
+        // "`outcome` in MCP `complete_task`": the argument named just before.
+        let before = body.split("MCP `").nth(i - 1).unwrap();
+        if let Some(arg) = before
+            .strip_suffix(" in ")
+            .and_then(|b| b.strip_suffix('`'))
+            .and_then(|b| b.rsplit_once('`'))
+            .map(|(_, a)| a)
+        {
+            assert!(has(tool, arg), "`{tool}` takes no `{arg}`");
+        }
+    }
+    assert!(named >= 5, "{named}");
+    assert!(body.contains("MCP `read_note` and `get_task`"));
+    assert!(has("update_task", "context"));
 }

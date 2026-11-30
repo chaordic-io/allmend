@@ -10,6 +10,9 @@ import type {
   CapturePreview,
   CaptureRequest,
   CaptureResult,
+  ContextOptions,
+  ContextTextCheck,
+  ContextPack,
   DateOrder,
   ChangeEntry,
   Conflict,
@@ -78,6 +81,11 @@ export interface CoreApi {
    */
   queryTasks(scope: VaultScope, query: TaskQuery, status?: StatusChoice, assign?: AssignChoice): Promise<TaskQueryResult>;
   getTask(task: TaskRef): Promise<TaskDetail>;
+  /**
+   * The task's context pack (R-3.10.34): what an agent is handed with it, put together by fixed
+   * rules over the vault: the task and the person's text as text, the rest as links with reasons.
+   */
+  getTaskContext(task: TaskRef, options: ContextOptions): Promise<ContextPack>;
   listProjects(scope: VaultScope): Promise<readonly ProjectSummary[]>;
   /** Each vault's notes in path order, vault after vault; with `limit`, the first that many (quick open, R-3.6.54). */
   listNotes(scope: VaultScope, limit?: number): Promise<readonly NoteSummary[]>;
@@ -165,6 +173,12 @@ export interface CoreApi {
    * needs no open vault. `invalid` for a locale with no grammar.
    */
   captureDateOrder(locale: string): Promise<DateOrder>;
+  /**
+   * What a text for whoever works on a task would be written as in its `Context:` list
+   * (R-3.1.72): "Add a note for the agent" asks before listing it (R-3.6.85), so the UI parses no
+   * markdown. Pure: needs no open vault, reads and writes nothing.
+   */
+  contextText(text: string): Promise<ContextTextCheck>;
 
   /** The Changes feed, newest first. */
   history(scope: VaultScope, filter: HistoryFilter): Promise<readonly ChangeEntry[]>;

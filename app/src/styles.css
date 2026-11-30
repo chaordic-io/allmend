@@ -4453,3 +4453,292 @@ svg {
   margin-right: 6px;
   vertical-align: middle;
 }
+
+/* "Give this to an agent" and "Edit context" (R-3.6.85): the dialog scrolls inside itself; at
+ * phone width it fills the screen, one column. */
+.dialog--give {
+  width: min(640px, 100%);
+  max-height: 85vh;
+}
+
+.give__body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 767px) {
+  .dialog-backdrop:has(.dialog--give) {
+    padding: 0;
+  }
+
+  .dialog--give {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+}
+
+.give__agents,
+.context {
+  margin-bottom: 16px;
+}
+
+.context__title {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.context__subtitle {
+  margin: 12px 0 6px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.context__count {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.context__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.context-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.context-item__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.context-item__title {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.context-item__title:hover {
+  color: var(--accent);
+}
+
+.context-item__title--plain {
+  cursor: default;
+}
+
+.context-item__title--plain:hover {
+  color: inherit;
+}
+
+.context-item__pin {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.context-item__pin svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.context-item__text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.context-item__why {
+  grid-column: 1;
+  margin: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.context-item__meta {
+  grid-column: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.context-item__actions {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.context-item__preview {
+  grid-column: 1 / -1;
+  max-height: 14rem;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--code-bg);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.context__attach,
+.give__connect {
+  margin-top: 8px;
+}
+
+.context__attach-field,
+.context__note-field {
+  margin-top: 12px;
+}
+
+.context__note-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.context__note-row .outcome__input {
+  flex: 1;
+  min-width: 0;
+}
+
+.context__label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.875rem;
+}
+
+.give__agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.give__agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.give__agent:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.give__agent-name {
+  font-weight: 600;
+}
+
+.give__agent-handle {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.give__given {
+  margin: 0 0 8px;
+}
+
+/* At phone width an item's buttons go below its text. */
+@media (max-width: 767px) {
+  .context-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .context-item__actions {
+    grid-column: 1;
+    grid-row: auto;
+    margin-top: 4px;
+  }
+}
+
+.detail__context-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* Starter tasks on the empty Agents page (R-3.6.86). */
+.starter {
+  max-width: 560px;
+  margin: 24px auto 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.starter__title {
+  margin: 0 0 8px;
+  font-size: 1.0625rem;
+}
+
+.starter__body {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+.starter__tasks {
+  margin: 0 0 12px;
+  padding-inline-start: 20px;
+}
+
+.starter__label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.875rem;
+}
+
+.starter__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.starter__prefix {
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+}
+
+.starter__input {
+  flex: 1 1 10rem;
+  width: auto;
+  min-width: 0;
+}
+
+.context__group .dialog__note {
+  margin: 0 0 6px;
+}

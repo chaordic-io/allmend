@@ -5,6 +5,7 @@
 import { createContext, use, useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { useCore } from "../../core/CoreProvider";
 import type { Op, SearchHit, TaskDetail, TaskRef, VaultId } from "../../core/types";
+import { SuggestionOption } from "./SuggestionOption";
 import { useT } from "../../i18n/useT";
 import { arrowStep } from "../commands";
 import { Dialog } from "../Dialog";
@@ -162,21 +163,7 @@ export function OutcomeDialog({ request, onDone }: { readonly request: OutcomeRe
         />
         <ul id={listId} role="listbox" aria-label={t("outcome.suggestions")} className="outcome__list" hidden={!open}>
           {shown.map((hit, i) => (
-            <li
-              key={`${hit.kind}:${hit.path}:${hit.insert}`}
-              id={optionId(i)}
-              role="option"
-              aria-selected={i === selected}
-              className="outcome__option"
-              onMouseDown={(event) => {
-                // The field keeps focus; the click picks the note.
-                event.preventDefault();
-                pick(hit);
-              }}
-            >
-              <span className="outcome__option-title">{hit.label}</span>
-              <span className="outcome__option-path">{hit.path}</span>
-            </li>
+            <SuggestionOption key={`${hit.kind}:${hit.path}:${hit.insert}`} hit={hit} id={optionId(i)} selected={i === selected} onPick={pick} />
           ))}
         </ul>
         <p id={hintId} className="dialog__note">

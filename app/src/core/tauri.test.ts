@@ -41,6 +41,7 @@ describe("the Tauri core adapter", () => {
     await core.forgetVault("/media/usb/Notes");
     await core.queryTasks(all, { kind: "builtin", view: "today" });
     await core.getTask(ref);
+    await core.getTaskContext(ref, { exclude: ["Venue.md"], include: ["attached"] });
     await core.listProjects(all);
     await core.listNotes(all);
     await core.listViews(all);
@@ -63,6 +64,7 @@ describe("the Tauri core adapter", () => {
     await core.restore(vault, "c-1");
     await core.capturePreview("Call Bob", [{ start: 0, end: 4 }], "en-US");
     await core.captureDateOrder("en-GB");
+    await core.contextText("- Ask Sam");
     await core.capture({ vault, text: "Call Bob", ignored: [], locale: "en-US" });
     await core.history(all, { limit: 5 });
     await core.acknowledge(vault, ["c-1"]);
@@ -88,6 +90,8 @@ describe("the Tauri core adapter", () => {
     // The date format's order joins the preview (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
     expect(args["core_capture_preview"]).toEqual({ text: "Call Bob", ignored: [{ start: 0, end: 4 }], locale: "en-US", vault: null, dateOrder: null });
     expect(args["core_capture_date_order"]).toEqual({ locale: "en-GB" });
+    // R-3.6.85: "Add a note for the agent" asks the core about the text as typed.
+    expect(args["core_context_text"]).toEqual({ text: "- Ask Sam" });
     expect(args["core_capture"]).toEqual({ request: { vault, text: "Call Bob", ignored: [], locale: "en-US" } });
     expect(args["core_suggest"]).toEqual({ scope: all, text: "Land", kinds: ["notes"] });
     expect(args["core_search"]).toEqual({ scope: all, request: { text: "land", limit: 5, locale: "de-CH" } });
@@ -99,6 +103,8 @@ describe("the Tauri core adapter", () => {
     // R-3.10.33: an agent's change goes as given; `null` removes a key, a missing one leaves it.
     expect(args["core_list_agents"]).toEqual({ scope: all });
     expect(args["core_set_agent"]).toEqual({ vault, name: "claude", change: { label: "Claude", color: null } });
+    // R-3.10.34: the pack's options go as the dialog sends them (snake_case, as the core reads them).
+    expect(args["core_get_task_context"]).toEqual({ task: ref, options: { exclude: ["Venue.md"], include: ["attached"] } });
   });
 
   it("sends an attachment's bytes as the raw body, its other arguments as encoded headers", async () => {

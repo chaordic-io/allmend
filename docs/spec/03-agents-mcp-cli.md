@@ -17,8 +17,9 @@ Every change carries an **actor**: `user:<id>`, `device:<id>` or `agent:<token-n
   agent:<name>`, the name the user gave the agent when connecting it, or else the client's own
   name for itself (SPEC R-3.3.41, R-3.3.82). `allmend mcp` also notes when each agent was last
   seen, in a device-local file that is never synced (R-3.3.83).
-- CLI writes carry `--as agent:<name>` on the commands that take it (claims, and the note and
-  file commands an agent without MCP uses, SPEC R-3.3.84), else the actor `cli`.
+- CLI writes carry `--as agent:<name>` on the commands that take it (claims; `add`, `done` and
+  `edit`; and the note and file commands an agent without MCP uses, SPEC R-3.3.84, R-3.3.92),
+  else the actor `cli`.
 - File edits picked up by `allmend watch` are attributed to the actor that runs the
   watcher. Run the watcher with an agent token (`allmend watch --as agent:claude-laptop`)
   to tag a sandboxed agent's edits.
@@ -40,9 +41,10 @@ The same tools are available over two transports:
 |------|-----------------|-------|
 | `list_vaults` | — | mounted or accessible vaults |
 | `query_tasks` | `query`, `sort?`, `group?`, `limit?` | 02-queries.md language; returns ids, titles, fields, path, line, `status_name` (an open task's `@status`) and `priority` (`high`, `medium`, `low`); `due_value` as written, `due` and `due_local` in the vault `timezone`; `assignees` (`agent:<name>` for an agent) and the task tree: `parent`, `subtasks`, `depth` and `progress` (SPEC R-3.2.32, R-3.3.77); open tasks of done or archived projects only when the query names the project (SPEC R-3.2.31) |
-| `get_task` | `id` | includes description, subtasks, backlinks; `local`: each time in UTC in the vault `timezone`; `blocked`, `blocked_by` (each blocker's id, state `open`/`done`/`cancelled`/`missing`, title and place, and its answer: `outcome`, the `ticked` options and the linked `notes`, with a note's text when it is at most 4 KiB) and `blocks` (SPEC R-3.3.78, R-3.3.80); `outcome`, its own Outcome (SPEC R-3.1.71) |
+| `get_task` | `id` | includes description, subtasks, backlinks; `local`: each time in UTC in the vault `timezone`; `blocked`, `blocked_by` (each blocker's id, state `open`/`done`/`cancelled`/`missing`, title and place, and its answer: `outcome`, the `ticked` options and the linked `notes`, with a note's text when it is at most 4 KiB) and `blocks` (SPEC R-3.3.78, R-3.3.80); `outcome`, its own Outcome (SPEC R-3.1.71); `context`, its `Context:` list's entries as written, null without one (SPEC R-3.3.89) |
+| `get_task_context` | `id`, `exclude?`, `include?` | read-only: the task's context pack, text and links (decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links): the task as text, its `Context:` list (text bullets word for word, link bullets as links with the words after them), then the found links in rank order, at most 10 per tier, each with `reason`, `text` (a task's Outcome, a change's line; empty for a note) and `name` (what `exclude` takes); never a note's content: the agent opens the links it needs with `read_note` or `get_task`; `include` gives only the tiers named (SPEC R-3.3.89, R-3.10.34) |
 | `create_task` | `text` (may contain tokens), `note?` (default inbox), `project?` (key, or title or folder name), `under?` (parent task id), `fields?` | returns the id; times are local in the vault `timezone`, stored in UTC (SPEC R-3.1.62) |
-| `update_task` | `id`, `title?`, `fields?` (set/unset), `add_blocked_by?`, `remove_blocked_by?` (task ids), `expected_rev?` | `expected_rev` gives optimistic concurrency; blockers are added and removed by id only (an unknown id is `not_found`; `fields` naming `blocked-by` is `invalid_input`, assumed 2026-11-29, not confirmed; SPEC R-3.3.78); times as for `create_task`; `p` is `high`, `medium` or `low`, `status` one of the vault's statuses and reopens a closed task (SPEC R-3.1.66) |
+| `update_task` | `id`, `title?`, `fields?` (set/unset), `add_blocked_by?`, `remove_blocked_by?` (task ids), `context?` (the `Context:` list, SPEC R-3.3.89), `context_add_text?` (texts appended to it as bullets without a link, word for word, SPEC R-3.1.72, R-3.3.89), `expected_rev?` | `expected_rev` gives optimistic concurrency; blockers are added and removed by id only (an unknown id is `not_found`; `fields` naming `blocked-by` is `invalid_input`, assumed 2026-11-29, not confirmed; SPEC R-3.3.78); times as for `create_task`; `p` is `high`, `medium` or `low`, `status` one of the vault's statuses and reopens a closed task (SPEC R-3.1.66) |
 | `claim_task` | `id`, `force?` | the conditional claim (SPEC R-3.3.79): sets the vault's claim status and assigns the agent in one compare-and-swap, only if nobody else holds the task, within the agent's claim mode; refused with `claim_refused` (`data`: `reason`, and the `hold` with who and since when); the same session again is a no-op (`already`); with a sync server only once the server committed it, offline `offline`, and a claim that would change nothing in the file (no statuses, and the claimant already assigned or a person without a handle) `claim_refused` with reason `unconfirmable` (SPEC R-3.4.30; assumed 2026-11-29, not confirmed) |
 | `release_task` | `id` | releases this session's claim: the claim status removed, the assignee the claim added taken off; another holder's is `claim_refused` |
 | `complete_task` | `id`, `date?`, `outcome?` | handles recurrence; writes the instant in UTC (`@done(…Z)`), or `date` when given; `outcome` (one line) is written under the task as `Outcome: …` in the same change, replacing one it has (SPEC R-3.1.71, R-3.3.80) |
@@ -62,7 +64,7 @@ Resources: `vault://<vault>/<path>` for notes, plus `vault://<vault>/AGENTS.md`,
 `allmend://guide`, the full agent guide. The server's `instructions` are the guide's essentials
 and point at that resource.
 
-Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`.
+Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`, `work-on-task {id}` (SPEC R-3.3.91).
 
 ### Write rules
 
@@ -87,10 +89,12 @@ allmend project unmark <folder>         # removes the marker; the note stays
 allmend project status <project> <active|paused|done|archived> [--complete-open]   # done and archived leave the task lists
 allmend ls [query] [--json]             # query tasks (assignees as assign: terms, a parent's subtasks 1/3, a subtask's parent)
 allmend show <id> | allmend done <id> [--outcome "…"] | allmend edit <id> --due 2026-12-01 --status Blocked --p high   # show lists each blocker's outcome, ticked options and notes
+allmend add|done|edit … --as agent:claude [--instance laptop-1]   # the write recorded as the agent (SPEC R-3.3.92)
 allmend claim <id> --as agent:claude [--instance laptop-1] [--force]   # the conditional claim (exit 7: refused, with who holds it; 6: the server can't confirm it)
 allmend release <id> [--as agent:claude --instance laptop-1]           # a person releases any claim, an agent only its own
 allmend next --for agent:claude [--claim]   # the next claimable task, by Today's order (priority, then due date)
 allmend edit <id> --blocked-by <other id> | --unblock <other id>   # @blocked-by; show lists "blocked by" and "blocks"
+allmend edit <id> --context <link> | --uncontext <link or text> | --context-text "<summary>"   # the task's Context: list (SPEC R-3.3.90)
 allmend search <text> [--kind notes|tasks|all] [--limit N] [--json]   # ranked, with snippets
 allmend index status | allmend index rebuild   # the device's search index (.allmend/local/search/)
 allmend lint [--fix]                    # --fix also moves single-note projects into <Name>/index.md beside them
@@ -112,8 +116,9 @@ allmend help agents                     # the full guide for agents
 
 `--json` on every read command, for scripting and agents.
 
-Every `note` and `file` command but `note new` takes `--as agent:<name>` (and `--instance`), so a
-CLI-only or sandboxed agent's writes carry its name as an MCP agent's do; they run the same code
+Every `note` and `file` command but `note new`, and `add`, `done` and `edit`, take `--as
+agent:<name>` (and `--instance`), so a CLI-only or sandboxed agent's writes carry its name as an
+MCP agent's do (SPEC R-3.3.92); they run the same code
 as MCP's note tools and the app's notes tree (SPEC R-3.3.84 to R-3.3.86). Renaming, moving,
 deleting and adding files in folders (the notes tree's file ops, SPEC R-3.10.25, R-3.10.26) have
 no MCP tool yet: a follow-up. Agents that edit the files directly can move a file and rewrite its
