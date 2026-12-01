@@ -3,7 +3,7 @@ import { emit } from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "./errors";
 import { CORE_COMMANDS, CORE_EVENT, createTauriCore } from "./tauri";
-import type { CoreEvent, NotePath, TaskId, VaultId } from "./types";
+import type { ContentHash, CoreEvent, NotePath, TaskId, VaultId } from "./types";
 
 afterEach(() => {
   clearMocks();
@@ -79,6 +79,12 @@ describe("the Tauri core adapter", () => {
     await core.contextText("- Ask Sam");
     await core.capture({ vault, text: "Call Bob", ignored: [], locale: "en-US" });
     await core.history(all, { limit: 5 });
+    await core.noteVersions(vault, "Plan.md" as NotePath, 50);
+    await core.readVersion(vault, "Plan.md" as NotePath, "c-1");
+    await core.restoreVersion(vault, "Plan.md" as NotePath, "c-1", "h-1" as ContentHash);
+    await core.deletedNotes(vault);
+    await core.undoSince(vault, { since: "2026-11-25T10:00:00Z", actor: "agent:claude" }, true);
+    await core.undoChanges(vault, ["c-2"], false);
     await core.acknowledge(vault, ["c-1"]);
     await core.listConflicts(all);
     await core.syncStatus();
@@ -89,6 +95,14 @@ describe("the Tauri core adapter", () => {
     expect(args["core_retry_vault"]).toEqual({ folder: "/media/usb/Notes" });
     // Tauri maps arguments by name to `core_restore(vault, change)` (R-3.10.32).
     expect(args["core_restore"]).toEqual({ vault, change: "c-1" });
+    // R-3.10.41: a note's versions, one version, a restore with the hash as read, the deleted notes.
+    expect(args["core_note_versions"]).toEqual({ vault, path: "Plan.md", limit: 50 });
+    expect(args["core_read_version"]).toEqual({ vault, path: "Plan.md", change: "c-1" });
+    expect(args["core_restore_version"]).toEqual({ vault, path: "Plan.md", change: "c-1", expected: "h-1" });
+    expect(args["core_deleted_notes"]).toEqual({ vault, since: null });
+    // R-3.10.42: a bulk undo, as a dry run, and the undo of its own changes.
+    expect(args["core_undo_since"]).toEqual({ vault, request: { since: "2026-11-25T10:00:00Z", actor: "agent:claude" }, dryRun: true });
+    expect(args["core_undo_changes"]).toEqual({ vault, changes: ["c-2"], dryRun: false });
     // R-3.1.65: what a vault the open creates gets goes along as `statuses`.
     calls.length = 0;
     await core.openVault("/home/me/Neu", { statuses: ["In Arbeit", "Blockiert", "Wartet"] });

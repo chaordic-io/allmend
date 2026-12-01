@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
-import type { ChangeEntry, HistoryFilter, Overwrite } from "../../core/types";
+import type { Actor, ChangeEntry, HistoryFilter, Overwrite, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";
 import { EmptyState } from "../EmptyState";
@@ -15,6 +15,7 @@ import { useDateFormat } from "../../i18n/I18nProvider";
 import { AgentMark } from "../agents/AgentMark";
 import { agentHandle, agentKey, agentOptions, colorsByName, shownAgentName } from "../agents/agents";
 import { useAgents } from "../agents/SharedAgents";
+import { BulkUndoDialog } from "./BulkUndoDialog";
 
 /** A kind of actor, everyone, or one actor (`agent:claude`, R-3.6.83). */
 type ActorFilter = NonNullable<HistoryFilter["actorKind"]> | "all" | `agent:${string}`;
@@ -33,6 +34,15 @@ export const CHANGES_PAGE = 200;
 function shownAgent(colors: ReturnType<typeof colorsByName>, name: string): string {
   const identity = colors.get(agentKey(name));
   return shownAgentName({ name: identity?.name ?? name, label: identity?.label ?? null });
+}
+
+/** Who made changes, as the bulk undo's button and dialog name them: an agent by the name the feed shows it by (R-3.6.83). */
+function useWho(colors: ReturnType<typeof colorsByName>): (actor: Actor) => string {
+  const t = useT();
+  return (actor) => {
+    const { kind, name } = parseActor(actor);
+    return t("changes.overwrote.author", { kind, name: kind === "agent" ? shownAgent(colors, name) : name });
+  };
 }
 
 /** How the feed's event lines name assignees and dates (R-3.6.89): an agent by its display name, a person by the handle written, a date in the chosen format. */
@@ -147,9 +157,14 @@ function Group({ group, colors }: { readonly group: ChangeGroup; readonly colors
   const { preference: dateFormat } = useDateFormat();
   const headingId = useId();
   const words = useEventWords(colors);
+  const who = useWho(colors)(group.actor);
   const { kind, name } = parseActor(group.actor);
   const identity = colors.get(agentKey(name));
   const agent = kind === "agent" ? shownAgent(colors, name) : null;
+  const [undoing, setUndoing] = useState(false);
+  // The group's oldest change is where "Undo all since" starts (R-3.6.114).
+  const oldest = group.entries.at(-1)?.at ?? group.at;
+  const time = formatInstant(intl, oldest, dateFormat);
   return (
     <section className="change-group" aria-labelledby={headingId}>
       <h2 id={headingId} className="change-group__title">
@@ -166,11 +181,35 @@ function Group({ group, colors }: { readonly group: ChangeGroup; readonly colors
           {t("changes.groupSummary", { edits: group.entries.length, files: group.files, time: formatInstant(intl, group.at, dateFormat) })}
         </span>
       </h2>
+      <div className="change-group__actions">
+        <button
+          type="button"
+          className="button button--small"
+          aria-haspopup="dialog"
+          aria-label={t("changes.bulk.undoAllFrom", { actor: who, time })}
+          onClick={() => {
+            setUndoing(true);
+          }}
+        >
+          {t("changes.bulk.undoAll", { time })}
+        </button>
+      </div>
       <ul className="change-group__entries">
         {group.entries.map((entry) => (
           <ChangeItem key={entry.id} entry={entry} words={words} />
         ))}
       </ul>
+      {undoing && (
+        <BulkUndoDialog
+          actor={group.actor}
+          who={who}
+          vaults={[...new Set(group.entries.map((e) => e.vault))]}
+          since={oldest}
+          onClose={() => {
+            setUndoing(false);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -180,7 +219,7 @@ export function ChangesView({ actor: initial }: { readonly actor?: string } = {}
   const t = useT();
   const intl = useIntl();
   const core = useCore();
-  const { scope, revision } = useAppState();
+  const { scope, revision, vaults } = useAppState();
   // Only an agent with a name is a filter: `agent:` alone starts the plain feed, as any other
   // value that names no agent does.
   const named = initial !== undefined && initial.startsWith("agent:") && initial.length > "agent:".length;
@@ -193,6 +232,7 @@ export function ChangesView({ actor: initial }: { readonly actor?: string } = {}
   const selected: ActorFilter = chosen === null ? actor : `agent:${colors.get(agentKey(chosen))?.name ?? chosen}`;
   const known = [...colors.values()];
   const unknown = chosen !== null && !colors.has(agentKey(chosen)) ? [{ name: chosen, label: null }] : [];
+  const who = useWho(colors);
   const options = agentOptions(
     [...known, ...unknown].map((a) => ({ name: a.name, text: t("actor.agent", { name: shownAgentName(a) }) })),
     intl.locale,
@@ -219,7 +259,12 @@ export function ChangesView({ actor: initial }: { readonly actor?: string } = {}
     [core, scope, actor, unreviewedOnly, shown, revision],
   );
 
+  const [undoingAll, setUndoingAll] = useState(false);
   const entries = history.status === "ready" ? history.value.slice(0, shown) : [];
+  // One agent chosen: "Undo all since…" its changes in the vaults shown (R-3.6.114), from its
+  // oldest change listed.
+  const oneActor: Actor | null = chosen === null ? null : (selected);
+  const scopeVaults: VaultId[] = scope.kind === "vault" ? [scope.vault] : (vaults ?? []).map((v) => v.id);
   const more = history.status === "ready" && history.value.length > shown;
   return (
     <>
@@ -261,6 +306,31 @@ export function ChangesView({ actor: initial }: { readonly actor?: string } = {}
           <span>{t("changes.filterUnreviewed")}</span>
         </label>
       </div>
+      {oneActor !== null && entries.length > 0 && (
+        <p className="section__actions section__actions--top">
+          <button
+            type="button"
+            className="button"
+            aria-haspopup="dialog"
+            onClick={() => {
+              setUndoingAll(true);
+            }}
+          >
+            {t("changes.bulk.undoSince")}
+          </button>
+        </p>
+      )}
+      {undoingAll && oneActor !== null && (
+        <BulkUndoDialog
+          actor={oneActor}
+          who={who(oneActor)}
+          vaults={scopeVaults}
+          since={entries.at(-1)?.at ?? new Date().toISOString()}
+          onClose={() => {
+            setUndoingAll(false);
+          }}
+        />
+      )}
       {history.status === "loading" && <p className="section__status">{t("list.loading")}</p>}
       {history.status === "error" && (
         <CoreErrorMessage error={history.error} />

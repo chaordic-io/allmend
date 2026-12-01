@@ -719,6 +719,7 @@ fn r_3_10_33_the_agents_page_stays_within_its_budget_on_a_large_vault() {
             before: None,
             after: Some(crate::vault::ContentHash::of(format!("v{i}").as_bytes())),
             undoes: None,
+            restores: None,
             merged: 0,
             merge: None,
             claim: None,

@@ -221,10 +221,29 @@ pub enum Command {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
-    /// Undo one change from the history.
+    // R-3.3.60, R-3.10.42.
+    /// Undo one change from the history; or, with `--since`, an actor's changes since a time,
+    /// newest first: what can be undone cleanly is, the rest is listed and left as it is
+    /// (exit 4), never written with a conflict. `--dry-run` lists without writing.
     Undo {
         /// The change id (`c-…`).
-        change: String,
+        #[arg(required_unless_present = "since", conflicts_with_all = ["since", "actor", "until", "dry_run"])]
+        change: Option<String>,
+        /// Whose changes: an actor (`agent:claude`, `cli`, `user:ana`) or a kind (`people`,
+        /// `agents`, `devices`, `apps`); default the `--as` agent, else required.
+        #[arg(long)]
+        actor: Option<String>,
+        /// Undo the changes at or after this RFC 3339 time.
+        #[arg(long)]
+        since: Option<String>,
+        /// Only changes at or before this RFC 3339 time (default: now).
+        #[arg(long, requires = "since")]
+        until: Option<String>,
+        /// List what would be undone and what not; write nothing.
+        #[arg(long, requires = "since")]
+        dry_run: bool,
+        #[command(flatten)]
+        who: AsArgs,
     },
     /// Log in to a sync server; the device token goes to the OS keychain.
     Login {
@@ -336,12 +355,56 @@ pub enum NoteCommand {
         #[arg(long)]
         template: Option<String>,
     },
-    // R-3.3.84.
+    // R-3.3.84, R-3.3.101.
     /// Print a note's text as it is; `--json` gives its path, its rev (for `write --if-rev`)
-    /// and its content.
+    /// and its content. `--at <change>` prints that version instead (`allmend note history`).
     Show {
-        /// The note: its path, file name or title, as a `[[link]]` names it.
+        /// The note: its path, file name or title, as a `[[link]]` names it; a deleted note's
+        /// path with `--at`.
         note: String,
+        /// A version: the change id `allmend note history` lists.
+        #[arg(long)]
+        at: Option<String>,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.101.
+    /// A note's versions, newest first, as far as history keeps them (every change for
+    /// `history_days`, then one per day), across its renames: who, when, what, the change id
+    /// `note show --at` and `note restore --to` take, one entry per author's sitting.
+    History {
+        /// The note: its path, file name or title; a deleted note's path.
+        note: String,
+        /// The most versions to list (the newest).
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.101.
+    /// Restore a version of a note as a new change (`allmend undo <change>` takes it back); a
+    /// deleted note comes back, as `<name> (restored YYYY-MM-DD).md` when its path is taken.
+    /// An agent restores only over its own changes.
+    Restore {
+        /// The note: its path, file name or title; a deleted note's path.
+        note: String,
+        /// The version: a change id from `allmend note history` (for a deleted note, from
+        /// `allmend note deleted`).
+        #[arg(long)]
+        to: String,
+        /// Only if the note still has this rev (default: the rev it has as the command reads it).
+        #[arg(long = "if-rev")]
+        if_rev: Option<String>,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.101.
+    /// The notes deleted within the history retention (`history_days`), newest first, with
+    /// the change `allmend note restore --to` takes to bring each back.
+    Deleted {
+        /// Only notes deleted at or after this RFC 3339 time.
+        #[arg(long)]
+        since: Option<String>,
         #[command(flatten)]
         who: AsArgs,
     },
@@ -758,7 +821,7 @@ mod tests {
                 seen += 1;
             }
         }
-        assert_eq!(seen, 11);
+        assert_eq!(seen, 14);
         // R-3.3.84: every note and file command but `note new` takes `--as` (review finding
         // vault-mcp#1: the guide said all of them did).
         let intro: String = vault_mcp::GUIDE_CLI
@@ -777,7 +840,7 @@ mod tests {
         // R-3.3.92: what an agent's work writes to a task can be recorded as the agent, and
         // the guide says which commands take `--as`.
         let args = Args::command();
-        for name in ["add", "done", "edit", "claim", "release"] {
+        for name in ["add", "done", "edit", "claim", "release", "undo"] {
             let longs: BTreeSet<&str> = args
                 .find_subcommand(name)
                 .unwrap()
@@ -791,7 +854,9 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(
-            intro.contains("claims, `add`, `done`, `edit` and every `note` and `file` command")
+            intro.contains(
+                "claims, `add`, `done`, `edit`, `undo` and every `note` and `file` command"
+            )
         );
     }
 

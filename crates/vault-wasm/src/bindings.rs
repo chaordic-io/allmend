@@ -718,10 +718,81 @@ impl WebVault {
         write_session!(self, |s| to_js(&s.undo(change, &APP).map_err(|e| err(&e))?))
     }
 
+    /// `undoSince` as the app (R-3.10.42): an actor's changes since a time, newest first, what
+    /// is clean undone and the rest reported; `dryRun` writes nothing. Call `flush` afterwards.
+    #[wasm_bindgen(js_name = undoSince)]
+    pub fn undo_since(&self, request: JsValue, dry_run: bool) -> Result<JsValue, JsValue> {
+        let r: vault_core::session::api::UndoSince = from_js(request)?;
+        write_session!(self, |s| to_js(
+            &s.undo_since(&r, &APP, dry_run).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `undoChanges` as the app (R-3.10.42): these changes, newest first, as `undoSince` does
+    /// them. Call `flush` afterwards.
+    #[wasm_bindgen(js_name = undoChanges)]
+    pub fn undo_changes(&self, changes: JsValue, dry_run: bool) -> Result<JsValue, JsValue> {
+        let ids: Vec<String> = from_js(changes)?;
+        write_session!(self, |s| to_js(
+            &s.undo_changes(&ids, &APP, dry_run).map_err(|e| err(&e))?
+        ))
+    }
+
     /// `restore` of what an outside write overwrote (R-3.10.32); call `flush` afterwards.
     pub fn restore(&self, change: &str) -> Result<JsValue, JsValue> {
         write_session!(self, |s| to_js(
             &s.restore(change, &APP).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `noteVersions`: a note's versions, newest first (R-3.10.41).
+    #[wasm_bindgen(js_name = noteVersions)]
+    pub fn note_versions(&self, note: &str, limit: Option<u32>) -> Result<JsValue, JsValue> {
+        let p = path(note)?;
+        let limit = limit.map(|l| usize::try_from(l).unwrap_or(usize::MAX));
+        read_session!(self, |s| to_js(
+            &s.note_versions(&p, limit).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `readVersion`: one version's text (R-3.10.41).
+    #[wasm_bindgen(js_name = readVersion)]
+    pub fn read_version(&self, note: &str, change: &str) -> Result<JsValue, JsValue> {
+        let p = path(note)?;
+        read_session!(self, |s| to_js(
+            &s.read_version(&p, change).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `restoreVersion` as the app (R-3.10.41); `expected` is the note's hash as read, `null`
+    /// for a deleted note; call `flush` afterwards.
+    #[wasm_bindgen(js_name = restoreVersion)]
+    pub fn restore_version(
+        &self,
+        note: &str,
+        change: &str,
+        expected: Option<String>,
+    ) -> Result<JsValue, JsValue> {
+        let p = path(note)?;
+        let expected = expected
+            .map(|h| {
+                h.parse::<vault_core::vault::ContentHash>()
+                    .map_err(|e| err(&ApiError::invalid(e.to_string())))
+            })
+            .transpose()?;
+        write_session!(self, |s| to_js(
+            &s.restore_version(&p, change, expected, &APP)
+                .map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `deletedNotes`: the notes deleted within the retention period, or since `since`
+    /// (R-3.10.41).
+    #[wasm_bindgen(js_name = deletedNotes)]
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
+    pub fn deleted_notes(&self, since: Option<String>) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(
+            &s.deleted_notes(since.as_deref()).map_err(|e| err(&e))?
         ))
     }
 

@@ -77,6 +77,12 @@ export interface WebVaultLike {
   suggest(text: string, kinds: unknown): unknown;
   search(request: unknown): unknown;
   history(filter: unknown): unknown;
+  noteVersions(note: string, limit: number | null): unknown;
+  readVersion(note: string, change: string): unknown;
+  restoreVersion(note: string, change: string, expected: string | null): unknown;
+  deletedNotes(since: string | null): unknown;
+  undoSince(request: unknown, dryRun: boolean): unknown;
+  undoChanges(changes: unknown, dryRun: boolean): unknown;
   /** `dateOrder`: `"dmy"`, `"mdy"`, `"ymd"` or null for the locale's order (R-3.7.12). */
   capturePreview(text: string, ignored: unknown, locale: string, dateOrder?: string | null): unknown;
   applyOps(ops: unknown): unknown;
@@ -266,7 +272,9 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
       call(async () => {
         // The browser-storage vault opens by itself once it has been used.
         if (open.size === 0 && rememberedVault() === BROWSER_VAULT) await openStorage(BROWSER_VAULT);
-        return [...open.values()].map((v) => v.summary);
+        // Read again, not the summary of the open: Settings follows a config another device
+        // or tab changed (`history_days`, R-3.6.116).
+        return Promise.all([...open.values()].map((v) => read<VaultSummary>(v, (w) => w.summary())));
       }),
     openVault: (folder, created) => call(() => openStorage(folder, created)),
     closeVault: (vault) =>
@@ -349,6 +357,12 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
         const lists = await each<readonly unknown[]>(scope, (v) => v.history(filter));
         return (await wasm()).merge.history(lists, filter.limit ?? undefined) as never;
       }),
+    noteVersions: (vault, path, limit) => call(() => read(get(vault), (v) => v.noteVersions(path, limit ?? null))),
+    readVersion: (vault, path, change) => call(() => read(get(vault), (v) => v.readVersion(path, change))),
+    restoreVersion: (vault, path, change, expected) => call(() => write(get(vault), (v) => v.restoreVersion(path, change, expected))),
+    deletedNotes: (vault, since) => call(() => read(get(vault), (v) => v.deletedNotes(since ?? null))),
+    undoSince: (vault, request, dryRun) => call(() => write(get(vault), (v) => v.undoSince(request, dryRun))),
+    undoChanges: (vault, changes, dryRun) => call(() => write(get(vault), (v) => v.undoChanges(changes, dryRun))),
     acknowledge: () => Promise.reject(new CoreError("unavailable", "review mode is not in the core yet")),
     // TODO(core-api): conflict callouts aren't listed by the core yet.
     listConflicts: () => Promise.resolve([]),

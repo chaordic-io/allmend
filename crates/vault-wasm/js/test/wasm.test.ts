@@ -9,9 +9,6 @@ import { VaultClient } from "../src/client";
 import { MemoryStorage, VAULT_DIR } from "../src/storage";
 import { MemoryWal } from "../src/wal";
 
-/** Whether this run is under coverage (vitest.config.ts). */
-const UNDER_COVERAGE = process.env["ALLMEND_COVERAGE"] === "1";
-
 const pkg = fileURLToPath(new URL("../../pkg/", import.meta.url));
 type Wasm = typeof import("../../pkg/vault_wasm.js");
 type WebVault = import("../../pkg/vault_wasm.js").WebVault;
@@ -46,7 +43,8 @@ async function fresh(storage = new MemoryStorage()) {
 describe("vault-wasm in Node", () => {
   it("creates a vault in the storage and opens it again (R-3.12.1)", async () => {
     const { vault, storage } = await fresh();
-    expect(vault.summary()).toEqual({ id: "v1", name: "Web", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] });
+    // R-3.3.100: `VaultSummary.history_days` carries the retention, 30 by default.
+    expect(vault.summary()).toEqual({ id: "v1", name: "Web", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 });
     expect(vault.hasPending()).toBe(true);
     const report = await vault.flush();
     expect(report.conflicts).toEqual([]);
@@ -210,6 +208,96 @@ describe("vault-wasm in Node", () => {
     // Errors keep the core's codes.
     expect(thrown(() => vault.restore("not-an-id"))).toMatchObject({ code: "invalid" });
     expect(thrown(() => vault.restore("c-0000000000000000000000"))).toMatchObject({ code: "notFound" });
+  });
+
+  it("reads a note's versions, restores one and lists and restores a deleted note in the app's shapes (R-3.10.41)", async () => {
+    type Versions = { vault: string; path: string; more: boolean; groups: { actor: string; versions: { change: string; hash: string | null; current: boolean; available: boolean }[] }[] };
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    const put = (text: string, expected: string | null) =>
+      client.write((v) => v.applyOps([{ kind: "write_note", vault: "v1", path: "Plan.md", expected, text }]));
+    await put("# Plan\n\nOne\n", null);
+    const first = vault.readNote("Plan.md") as { hash: string };
+    await put("# Plan\n\nOne\nTwo\n", first.hash);
+    const now = vault.readNote("Plan.md") as { hash: string };
+    const all = vault.noteVersions("Plan.md", undefined) as Versions;
+    expect([all.vault, all.path, all.more]).toEqual(["v1", "Plan.md", false]);
+    const versions = all.groups.flatMap((g) => g.versions);
+    expect(versions.map((v) => [v.hash, v.current, v.available])).toEqual([
+      [now.hash, true, true],
+      [first.hash, false, true],
+    ]);
+    const [newest, older] = versions.map((v) => v.change);
+    // The limit crosses the boundary: newest first, `more` for the rest.
+    const page = vault.noteVersions("Plan.md", 1) as Versions;
+    expect(page.groups.flatMap((g) => g.versions.map((v) => v.change))).toEqual([newest]);
+    expect(page.more).toBe(true);
+    const read = vault.readVersion("Plan.md", older ?? "") as { change: string; path: string; text: string; hash: string; compare: { kind: string; text: string }[] };
+    expect([read.change, read.path, read.text, read.hash]).toEqual([older, "Plan.md", "# Plan\n\nOne\n", first.hash]);
+    expect(read.compare).toEqual([
+      { kind: "same", text: "# Plan" },
+      { kind: "same", text: "" },
+      { kind: "same", text: "One" },
+      { kind: "added", text: "Two" },
+    ]);
+    // A stale or malformed hash writes nothing; the hash as read restores.
+    expect(thrown(() => vault.restoreVersion("Plan.md", older ?? "", first.hash))).toMatchObject({ code: "conflict" });
+    expect(thrown(() => vault.restoreVersion("Plan.md", older ?? "", "not-a-hash"))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => vault.readVersion("Plan.md", "not-an-id"))).toMatchObject({ code: "invalid" });
+    const restored = await client.write((v) => v.restoreVersion("Plan.md", older ?? "", now.hash) as { change: string | null; changes: string[] });
+    expect(restored.conflicts).toEqual([]);
+    expect(restored.result.changes).toHaveLength(1);
+    expect(text(storage.files.get("Plan.md")?.data)).toBe("# Plan\n\nOne\n");
+    // A deleted note is listed with its delete, and restoring that (expected null) brings it back.
+    await client.write((v) => v.applyOps([{ kind: "delete_note", path: "Plan.md" }]));
+    expect(storage.files.has("Plan.md")).toBe(false);
+    const deleted = vault.deletedNotes(undefined) as { vault: string; path: string; title: string | null; actor: string; change: string; deleted_at: string }[];
+    expect(deleted.map((d) => [d.vault, d.path, d.title, d.actor])).toEqual([["v1", "Plan.md", "Plan", "app"]]);
+    expect(vault.deletedNotes("2999-01-01T00:00:00Z")).toEqual([]);
+    expect(thrown(() => vault.deletedNotes("yesterday"))).toMatchObject({ code: "invalid" });
+    const back = await client.write((v) => v.restoreVersion("Plan.md", deleted[0]?.change ?? "", null) as { created: string | null });
+    expect(back.result.created).toBe("Plan.md");
+    expect(text(storage.files.get("Plan.md")?.data)).toBe("# Plan\n\nOne\n");
+    expect(vault.deletedNotes(undefined)).toEqual([]);
+  });
+
+  it("undoes the app's changes since a time and takes the bulk undo back, in the app's shapes (R-3.10.42)", async () => {
+    type Bulk = { vault: string; dry_run: boolean; until: string; undone: { change: string; path: string; undo: string | null }[]; skipped: unknown[] };
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    // Past the init's own writes, so only this test's are undone.
+    await new Promise((r) => setTimeout(r, 5));
+    const since = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 5));
+    await client.write((v) => v.applyOps([{ kind: "write_note", vault: "v1", path: "Plan.md", expected: null, text: "# Plan\n" }]));
+    await client.write((v) => v.applyOps([{ kind: "write_note", vault: "v1", path: "Ideas.md", expected: null, text: "# Ideas\n" }]));
+    const records = () => (text(storage.files.get(".allmend/local/history/log.jsonl")?.data) ?? "").split("\n").filter((l) => l !== "").length;
+    const count = records();
+    const dry = vault.undoSince({ since, until: undefined, actor: "app" }, true) as Bulk;
+    expect([dry.vault, dry.dry_run, dry.skipped]).toEqual(["v1", true, []]);
+    expect(dry.undone.map((u) => [u.path, u.undo])).toEqual([
+      ["Ideas.md", null],
+      ["Plan.md", null],
+    ]);
+    await client.flush();
+    expect(records()).toBe(count);
+    expect(storage.files.has("Plan.md")).toBe(true);
+    // The kind alone works too; neither an actor nor a kind is refused.
+    expect((vault.undoSince({ since, actorKind: "people" }, true) as Bulk).undone).toHaveLength(2);
+    expect(thrown(() => vault.undoSince({ since }, true))).toMatchObject({ code: "invalid" });
+    const run = await client.write((v) => v.undoSince({ since, until: dry.until, actor: "app" }, false) as Bulk);
+    expect(run.result.dry_run).toBe(false);
+    expect(run.result.undone.map((u) => u.change)).toEqual(dry.undone.map((u) => u.change));
+    expect(storage.files.has("Plan.md")).toBe(false);
+    expect(storage.files.has("Ideas.md")).toBe(false);
+    // "Undo" of the bulk undo: its undos' own changes.
+    const undos = run.result.undone.map((u) => u.undo ?? "");
+    expect(thrown(() => vault.undoChanges(["not-an-id"], true))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => vault.undoChanges(["c-0000000000000000000000"], true))).toMatchObject({ code: "notFound" });
+    const back = await client.write((v) => v.undoChanges(undos, false) as Bulk);
+    expect(back.result.undone).toHaveLength(2);
+    expect(text(storage.files.get("Plan.md")?.data)).toBe("# Plan\n");
+    expect(text(storage.files.get("Ideas.md")?.data)).toBe("# Ideas\n");
   });
 
   it("gives a task's context pack in the shape the app's types declare, with the core's error codes (R-3.10.34)", async () => {
@@ -731,58 +819,5 @@ describe("the bytes a flush writes", () => {
     expect(wasm.contextText("[[Budget]] has the numbers")).toEqual({ kind: "link" });
     expect(wasm.contextText("> a quote")).toEqual({ kind: "markdown" });
     expect(wasm.contextText("two\nlines")).toEqual({ kind: "line_break" });
-  });
-
-  // R-3.6.49: the editor re-parses on every edit, so the core's parse of a large note (2,000
-  // lines of headings, tasks with tokens, links, tags and styles), with its crossing into
-  // JavaScript, fits in one frame (16 ms). Measured on the release WASM build this test drives
-  // (`make wasm`: the wasm-release profile, as shipped). Not flaky: after a warm-up, the median of
-  // 15 runs is compared, so one slow run (a GC pause, a busy CI machine) does not decide it, and
-  // the note takes about 9 ms here (opt-level 3, Cargo.toml `wasm-release`), well under the bound.
-  // v8's coverage instruments the glue that carries the parse into JavaScript, so under coverage
-  // these timings measure the instrumentation (16.0 ms against about 12 without): they skip
-  // themselves there, and `make wasm-js-test` runs them again without coverage.
-  /** Runs `parse` 3 times to warm up, then 15 times: the median must fit one frame (16 ms). */
-  const withinFrame = (parse: () => void) => {
-    for (let i = 0; i < 3; i += 1) parse();
-    const times: number[] = [];
-    for (let i = 0; i < 15; i += 1) {
-      const started = performance.now();
-      parse();
-      times.push(performance.now() - started);
-    }
-    times.sort((a, b) => a - b);
-    const median = times[7] ?? Infinity;
-    expect(median, `median ${median.toFixed(2)} ms of ${times.map((t) => t.toFixed(1)).join(", ")}`).toBeLessThan(16);
-  };
-  it.skipIf(UNDER_COVERAGE)("parses a 2,000-line note within one frame (R-3.6.49)", () => {
-    const lines: string[] = [];
-    for (let i = 0; lines.length < 2000; i += 1) {
-      if (i % 25 === 0) lines.push(`## Section ${String(i)}`, "");
-      lines.push(`- [ ] Task ${String(i)} with **bold** and [[Note ${String(i % 40)}]] #tag${String(i % 9)} @due(2026-12-${String((i % 28) + 1).padStart(2, "0")}) @p(${["high", "medium", "low"][i % 3] ?? "low"})`);
-      lines.push(`  - plain item with *emphasis*, \`code\` and a [link](https://example.com/${String(i)})`);
-      if (i % 10 === 0) lines.push("> a quote with ~~struck~~ text", "");
-    }
-    const text = `# Big note\n\n${lines.join("\n")}\n`;
-    withinFrame(() => {
-      const parsed = wasm.parseNote("Big.md", text) as { tasks: unknown[] };
-      expect(parsed.tasks.length).toBeGreaterThan(600);
-    });
-  });
-  // R-3.6.102, R-3.1.73: formulas keep the parse in its frame. A 2,000-line note with 500
-  // formulas (every fifth display math) and prose with prices, parsed with its crossing into
-  // JavaScript, stays within R-3.6.49's 16 ms; median of 15 after a warm-up, as above.
-  it.skipIf(UNDER_COVERAGE)("parses a 2,000-line note with 500 formulas within one frame (R-3.6.102)", () => {
-    const lines: string[] = [];
-    for (let i = 0; lines.length < 2000; i += 1) {
-      if (i % 25 === 0) lines.push(`## Section ${String(i)}`, "");
-      if (i < 500) lines.push(i % 5 === 0 ? `$$\\sum_{k=0}^{${String(i)}} k^2$$` : `- [ ] Task ${String(i)} with $x_{${String(i)}}^2$, costs $5 and [[Note ${String(i % 40)}]] #tag`);
-      else lines.push(`- [ ] Task ${String(i)} with **bold** and [[Note ${String(i % 40)}]] #tag${String(i % 9)} @due(2026-12-01)`);
-    }
-    const text = `# Big note\n\n${lines.join("\n")}\n`;
-    withinFrame(() => {
-      const parsed = wasm.parseNote("Math.md", text) as { math: unknown[] };
-      expect(parsed.math).toHaveLength(500);
-    });
   });
 });

@@ -12,6 +12,7 @@ mod agents;
 mod answers;
 pub mod api;
 mod attach;
+mod bulk_undo;
 mod capture_save;
 mod claims;
 mod context;
@@ -28,6 +29,7 @@ mod projects;
 mod reads;
 mod search;
 mod templates;
+mod versions;
 mod views;
 mod write;
 
@@ -69,6 +71,22 @@ pub use context::{
 pub use embeds::{EMBED_DEPTH, EMBED_LINES, EMBED_NOTES};
 pub use error::{ApiError, Locked, Refusal};
 pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
+
+/// Whether an actor is of a kind the feed filters by.
+pub(crate) type ActorKindFilter = fn(&Actor) -> bool;
+
+/// The feed's actor filters (R-3.10.7): `app` and `cli` count as people, since a person drove
+/// them; `system` matches no filter. `None` for no kind.
+pub(crate) fn actor_kind_filter(kind: Option<&str>) -> Result<Option<ActorKindFilter>, ApiError> {
+    Ok(match kind {
+        None => None,
+        Some("people") => Some(|a| matches!(a, Actor::User(_) | Actor::App | Actor::Cli)),
+        Some("agents") => Some(|a| a.kind() == ActorKind::Agent),
+        Some("devices") => Some(|a| a.kind() == ActorKind::Device),
+        Some("apps") => Some(|a| a.kind() == ActorKind::External),
+        Some(other) => return Err(ApiError::invalid(format!("unknown actor kind `{other}`"))),
+    })
+}
 
 /// The core's parse of text the editor holds, not yet saved (R-3.6.49): what `read_note` gives
 /// for the same text, so the editor styles each edit as soon as it is typed. Pure: no vault is
@@ -520,6 +538,7 @@ impl Session {
             location: VaultLocation::Browser,
             week_start: crate::vault::weekday_name(self.vault.config().week_start).to_owned(),
             statuses: self.vault.config().statuses(),
+            history_days: self.vault.config().history_days(),
         }
     }
 
@@ -940,16 +959,7 @@ impl Session {
                     .map_err(|e| ApiError::invalid(e.to_string()))
             })
             .transpose()?;
-        // The feed's actor filters (R-3.10.7): `app` and `cli` count as people, since a person
-        // drove them; `system` matches no filter.
-        let kind: Option<fn(&Actor) -> bool> = match filter.actor_kind.as_deref() {
-            None => None,
-            Some("people") => Some(|a| matches!(a, Actor::User(_) | Actor::App | Actor::Cli)),
-            Some("agents") => Some(|a| a.kind() == ActorKind::Agent),
-            Some("devices") => Some(|a| a.kind() == ActorKind::Device),
-            Some("apps") => Some(|a| a.kind() == ActorKind::External),
-            Some(other) => return Err(ApiError::invalid(format!("unknown actor kind `{other}`"))),
-        };
+        let kind = actor_kind_filter(filter.actor_kind.as_deref())?;
         let history = self.vault.history();
         history.refresh()?;
         let records = history.list(&ChangeFilter {

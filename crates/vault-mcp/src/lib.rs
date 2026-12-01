@@ -30,7 +30,10 @@ use vault_core::vault::ContentHash;
 #[error("{code}: {message}")]
 pub struct ToolError {
     /// `invalid_input`, `invalid_query`, `not_found`, `rev_mismatch`, `conflict`,
-    /// `partial_write`, `read_only`, `unknown_tool` or `vault_error`.
+    /// `partial_write`, `read_only`, `unknown_tool` or `vault_error`; for claims
+    /// `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30); `not_permitted` (an
+    /// agent's undo or restore of another actor's change, R-3.10.42) and `unavailable` (a
+    /// version whose text history no longer has, R-3.10.41) (R-3.3.40).
     pub code: &'static str,
     /// What went wrong, in English.
     pub message: String,

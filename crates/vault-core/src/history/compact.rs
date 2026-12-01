@@ -150,6 +150,7 @@ fn compact_once(
         merged.before = first_record.before;
         merged.op = ChangeOp::between(merged.before.as_ref(), merged.after.as_ref());
         merged.undoes = None;
+        merged.restores = None;
         merged.merged = run.iter().map(|&i| records[i].1.merged.max(1)).sum::<u32>();
         merged.merge = (!note.is_empty()).then(|| Box::new(note));
         kept.push((*at, merged));

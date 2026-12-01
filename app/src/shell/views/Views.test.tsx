@@ -292,7 +292,7 @@ describe("projects, views and notes", () => {
   it("remembers the status choice per vault for projects with the same key (R-3.6.45)", async () => {
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] }];
+    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 }];
     core.data.projects = [...core.data.projects, { vault: team, key: "website", title: "Website relaunch", path: PROJECT_PATH, open_tasks: 5, status: "active", folder: "projects/Website relaunch", index: PROJECT_PATH }];
     window.localStorage.setItem("taskStatus:project:v-personal:website", "done");
     at("#/projects/website?vault=v-personal");
@@ -314,7 +314,7 @@ describe("projects, views and notes", () => {
   it("lists projects and views under their vault's name when several vaults are open (06)", async () => {
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] }];
+    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 }];
     core.data.projects = [...core.data.projects, { vault: team, key: "website", title: "Website relaunch", path: PROJECT_PATH, open_tasks: 5, status: "active", folder: "projects/Website relaunch", index: PROJECT_PATH }];
     core.data.views = [
       { vault: "v-personal" as VaultId, path: "views/By project.md" as NotePath, title: "By project" },
@@ -373,7 +373,7 @@ describe("projects, views and notes", () => {
     // own By project view showed the tasks of both.
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] }];
+    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 }];
     const view = new NoteBuilder("views/Writing.md", "Writing").heading(1, "Writing").query("#writing is:open").build();
     core.data.notes["views/Writing.md"] = { ...view, hash: "h" };
     const first = present(core.data.tasks["today"]?.[0]);

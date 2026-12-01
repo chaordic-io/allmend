@@ -11,11 +11,14 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Stream, StreamExt as _};
 use serde::Deserialize;
+use tracing::Instrument as _;
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 use vault_store::{BlobHash, Op, Rev};
 
 use super::extract::{Json, Path, Query, RawBody, SyncCaller};
 use super::{ApiError, AppState};
 use crate::authz::Action;
+use crate::telemetry::TraceId;
 
 /// The most hashes one missing-blobs query takes.
 pub const MAX_HASHES: usize = 1000;
@@ -357,8 +360,23 @@ pub(super) async fn events(
         .event("head")
         .data(format!("{{\"rev\":{}}}", head.get()));
     let recheck = state.inner.events_recheck;
+    // The stream is polled after this handler returns, outside the request's span. Each
+    // re-check runs in a short span of its own that carries the request's trace id (so its log
+    // lines do, E9) and follows from the request, which closes when this handler returns: a
+    // stream that lives for hours never holds the request span (and its duration) open.
+    let trace_id = crate::telemetry::current_trace_id().unwrap_or_else(TraceId::random);
+    let request = tracing::Span::current();
+    let (request_id, request_cx) = (request.id(), request.context());
+    drop(request);
     let still_allowed = move || {
         let (state, caller) = (state.clone(), caller.clone());
+        let span = tracing::info_span!(
+            parent: None,
+            "events_recheck",
+            trace_id = %trace_id,
+        );
+        let _ = span.set_parent(request_cx.clone());
+        span.follows_from(request_id.clone());
         async move {
             match caller.still_allowed(&state, Action::Read).await {
                 Ok(allowed) => allowed,
@@ -370,6 +388,7 @@ pub(super) async fn events(
                 }
             }
         }
+        .instrument(span)
     };
     let jitter: f64 = rand::RngExt::random_range(&mut rand::rng(), 0.0..1.0);
     let checks = (first_recheck(recheck, jitter), recheck);

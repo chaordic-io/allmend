@@ -21,16 +21,17 @@ use vault_core::model::Span;
 use vault_core::paths::{VaultPath, is_attachment};
 use vault_core::query::Assignee;
 use vault_core::session::api::{
-    AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, Bookmarks, CapturePreview,
-    CaptureRequest, CaptureResult, ChangeEntry, Embed, FolderEntry, HistoryFilter, LinkPreview,
-    LinkQuery, LinkState, LinkTo, NoteDocument, NoteSummary, Op, ProjectSummary, ReadsFilter,
-    SearchHit, SearchKind, SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail,
-    TaskQuery, TaskQueryResult, VaultLocation, VaultSummary,
+    AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, Bookmarks, BulkUndo,
+    CapturePreview, CaptureRequest, CaptureResult, ChangeEntry, DeletedNote, Embed, FolderEntry,
+    HistoryFilter, LinkPreview, LinkQuery, LinkState, LinkTo, NoteDocument, NoteSummary,
+    NoteVersions, Op, ProjectSummary, ReadsFilter, SearchHit, SearchKind, SearchRequest,
+    SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult, UndoSince,
+    VaultLocation, VaultSummary, VersionText,
 };
 use vault_core::session::{ApiError, ContextOptions, ContextPack, Session, merge};
 use vault_core::vault::{
-    AgentChange, NativeFs, OsIdGen, SystemClock, VAULT_DIR, VaultConfig, VaultEnv, WatchEvent,
-    WatchOptions, Watcher,
+    AgentChange, ContentHash, NativeFs, OsIdGen, SystemClock, VAULT_DIR, VaultConfig, VaultEnv,
+    WatchEvent, WatchOptions, Watcher,
 };
 
 /// The event every `CoreEvent` goes out as (`app/src/core/tauri.ts` `CORE_EVENT`).
@@ -144,6 +145,7 @@ impl OpenVault {
             },
             week_start: vault_core::vault::weekday_name(config.week_start).to_owned(),
             statuses: config.statuses(),
+            history_days: config.history_days(),
         }
     }
 
@@ -1486,6 +1488,43 @@ pub fn core_undo(
     vaults.get(&vault)?.session().undo(&change, &ACTOR)
 }
 
+/// Undoes an actor's changes since a time as the app (R-3.10.42); `dry_run` writes nothing and
+/// says what a run would do.
+///
+/// # Errors
+/// As the session's `undo_since`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_undo_since(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    request: UndoSince,
+    dry_run: bool,
+) -> Result<BulkUndo, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .undo_since(&request, &ACTOR, dry_run)
+}
+
+/// Undoes these changes as the app, newest first (R-3.10.42): "Undo" after a bulk undo.
+///
+/// # Errors
+/// As the session's `undo_changes`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_undo_changes(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    changes: Vec<String>,
+    dry_run: bool,
+) -> Result<BulkUndo, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .undo_changes(&changes, &ACTOR, dry_run)
+}
+
 /// Restores what an outside write overwrote, as the app (R-3.10.32): merged back with the 3-way
 /// merge, keeping both.
 ///
@@ -1562,6 +1601,78 @@ pub fn core_history(
         lists.push(open.session().history(&filter)?);
     }
     Ok(merge::history(lists, filter.limit))
+}
+
+/// A note's versions, newest first, as far as history keeps them (R-3.10.41).
+///
+/// # Errors
+/// As the session's `note_versions`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_note_versions(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    path: String,
+    limit: Option<usize>,
+) -> Result<NoteVersions, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .note_versions(&note_path(&path)?, limit)
+}
+
+/// One version's text (R-3.10.41).
+///
+/// # Errors
+/// As the session's `read_version`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_read_version(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    path: String,
+    change: String,
+) -> Result<VersionText, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .read_version(&note_path(&path)?, &change)
+}
+
+/// Restores a version as the app (R-3.10.41): a new change that can be undone.
+///
+/// # Errors
+/// As the session's `restore_version`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_restore_version(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    path: String,
+    change: String,
+    expected: Option<ContentHash>,
+) -> Result<ApplyResult, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .restore_version(&note_path(&path)?, &change, expected, &ACTOR)
+}
+
+/// The notes deleted within the retention period, or since `since` (R-3.10.41).
+///
+/// # Errors
+/// As the session's `deleted_notes`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_deleted_notes(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    since: Option<String>,
+) -> Result<Vec<DeletedNote>, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .deleted_notes(since.as_deref())
 }
 
 /// Review mode doesn't exist in the core yet (every change comes back reviewed).

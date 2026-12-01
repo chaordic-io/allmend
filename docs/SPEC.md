@@ -1080,7 +1080,7 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   per change, with `id` (`c-`, 12 hex digits of Unix milliseconds, 10 random hex digits), `time`
   (RFC 3339, UTC), `actor`, `op` (`create`, `modify`, `delete`, `rename`), `path`, `from` (renames
   only), `before` and `after` (content hashes, `null` for absent), and optionally `undoes`,
-  `merged`, `merge` (a sync merge's decisions, R-3.4.24) and `claim` (a claim's or release's note:
+  `restores` (the version a restore brought back, R-3.10.41), `merged`, `merge` (a sync merge's decisions, R-3.4.24) and `claim` (a claim's or release's note:
   `task`, `action` `claim` or `release`, `by`, `instance`, `assigned`, R-3.3.79); fields a reader does not know are kept
   with the record; `blobs/<hash>` holds each content once. A write's blobs are stored before its record is
   appended, in one write, under the write lock, so the log order is the write order. Readers read
@@ -1095,7 +1095,8 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   the file still has the change's after-version. Otherwise nothing is written and the result is
   "moved on" with a unified diff from the after-version to the current content; a 3-way merge can
   be passed in to revert the change on top of the current text instead (the merge module's `undo3`).
-- **R-3.3.12** Compaction keeps every change younger than 30 days as it is (configurable). Older
+- **R-3.3.12** Compaction keeps every change younger than 30 days as it is (`history_days` in
+  `config.toml` keeps them longer, R-3.3.100). Older
   changes are merged per file and UTC day into one record from
   the first change's before-version to the last change's after-version, with the last change's
   id, time and actor, the number of changes merged and the merge decisions of all of them
@@ -1140,23 +1141,29 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
 - **R-3.3.40** The server offers the tools `list_vaults`, `query_tasks`, `get_task`, `create_task`,
   `capture`, `update_task`, `complete_task`, `move_task`, `search`, `read_note`, `write_note`,
   `edit_note`, `append_to_note`, `add_attachment`, `list_attachments`, `get_backlinks`, `agenda`,
-  `recent_changes`, `claim_task` and `release_task` (R-3.3.79), each with a JSON
+  `recent_changes`, `claim_task` and `release_task` (R-3.3.79), `note_history`, `read_version`,
+  `deleted_notes`, `restore_version` and `undo` (R-3.10.42), each with a JSON
   schema of its arguments; unknown arguments are rejected. A result is JSON (as structured content
   and as text). A failure is a tool error whose structured content is `{"error": {"code",
   "message", "data"?}}`, with the code one of `invalid_input`, `invalid_query`, `not_found`,
-  `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`, and for
-  claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30). A note's
+  `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`, for
+  claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30), `not_permitted` (an
+  agent's undo or restore of another actor's change, R-3.10.42) and `unavailable` (a version whose
+  text history no longer has, R-3.10.41). A note's
   `rev` is the hex SHA-256 of its content (R-3.3.5). Each tool is annotated: `readOnlyHint` for the
-  read tools (R-3.3.42), and `destructiveHint` true only for `write_note` and `edit_note`, which
-  can replace or delete a note's text, so a client may ask the user before those calls; every other
-  tool says false (history and undo, R-3.3.60, make the rest easy to reverse).
+  read tools (R-3.3.42), and `destructiveHint` true only for `write_note`, `edit_note`,
+  `restore_version` and `undo`, which can replace or delete a note's text, so a client may ask the
+  user before those calls; every other tool says false (history and undo, R-3.3.60, make the rest
+  easy to reverse). That `restore_version` and `undo` are marked destructive, though each takes back
+  only the agent's own changes, is assumed 2026-12-01, not confirmed.
 - **R-3.3.41** Every write is attributed to `agent:<name>`, the name being the MCP client's
   `clientInfo.name` with whitespace and control characters replaced by `-` and cut at 128 bytes, or
   `agent:unknown` when it is empty. `assign:me` in queries means that name. `allmend mcp --as`
   names the agent instead (R-3.3.82).
 - **R-3.3.42** A read-only server (a viewer, `allmend mcp --read-only`) lists only `list_vaults`,
-  `query_tasks`, `get_task`, `search`, `read_note`, `list_attachments`, `get_backlinks`, `agenda` and
-  `recent_changes`, and refuses every other tool with `read_only` without writing.
+  `query_tasks`, `get_task`, `search`, `read_note`, `list_attachments`, `get_backlinks`, `agenda`,
+  `recent_changes`, `note_history`, `read_version` and `deleted_notes` (R-3.10.42), and refuses
+  every other tool with `read_only` without writing.
 - **R-3.3.43** A write with `expected_rev` fails with `rev_mismatch` when the note's rev differs,
   returning the note's path, current rev (`null` if it does not exist) and content, and writes
   nothing. `write_note` replaces a whole note and needs `expected_rev` when the note exists (without
@@ -1284,7 +1291,9 @@ routes write the same way. Text output is English.
   (R-3.3.55), whose `changes` name each rewritten file and the change id `allmend undo` takes.
 - **R-3.3.60** `allmend history` (alias `changes`) lists changes oldest first, filtered by `--actor`,
   `--since` (RFC 3339) and `--path`, the newest `--limit` (default 50); `allmend undo <change>` undoes
-  it as the actor `cli` (R-3.3.11), printing the diff and exiting with 4 when the file moved on.
+  it as the actor `cli` (R-3.3.11), or as the agent `--as` names, which undoes only its own changes
+  (`not_permitted`, exit 1, R-3.10.42), printing the diff and exiting with 4 when the file moved on;
+  `allmend undo --since` undoes many (R-3.3.101).
   `allmend history compact` applies the retention rules now (R-3.3.12) and prints how many records
   there were before and after, the blobs removed and the unreadable lines kept.
 - **R-3.3.61** `allmend login <server> [--email] [--device-name]` logs in (`POST /auth/login`, the
@@ -1789,6 +1798,42 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   moving the bookmark to another place, no bookmark lost).
   Each write is one change by the actor, undoable. A property test pins that a bookmarked note
   stays bookmarked through any rename or move.
+- **R-3.3.100** History retention per vault (docs/proposals/version-history.md, step 2 and the
+  queue's "version history (with retention settings)"): `history_days` in `config.toml` is how many
+  days compaction (R-3.3.12) keeps every change as it is: a whole number from 30 to 3650, 30 when
+  the key is missing (the default of docs/decisions/2026-11-25-merge-winner-rules-and-history-retention.md);
+  anything else makes the config invalid, naming the key. The floor is the default, so the setting
+  only ever keeps more, never drops versions sooner than before, and the ceiling is ten years
+  (assumed 2026-12-01, not confirmed: neither the proposal nor the decision says a range). The
+  session sets it with the op `set_history_days { days }` (`null` removes the key) as one minimal
+  edit of `config.toml` by the actor, recorded in history and undoable, as `set_daily_template`
+  (R-3.3.98) edits its key; days outside the range are `invalid` with field `days` and nothing is
+  written. `VaultSummary.history_days` carries the value. Each device compacts its own history
+  with the vault's value from the next compaction on; `allmend history compact` uses it too.
+- **R-3.3.101** A note's versions and bulk undo from the command line
+  (docs/proposals/version-history.md step 3; R-3.10.41, R-3.10.42), each running the MCP tool an
+  agent calls, as `cli` or the agent `--as` names (with `--instance`, R-3.3.84), so an agent undoes
+  and restores only its own changes here too. `<note>` is a note's path, file name or title, or a
+  deleted note's vault path. `allmend note history <note> [--limit N]` (default 50) prints one block
+  per entry (the sitting's newest time, its author and how many changes) with a line per version:
+  its change id, time, op and path, marked `current`, `restores <id>`, `undoes <id>` or `text no
+  longer kept`, and `(older versions: raise --limit)` when there are more; `--json` is
+  `note_history`'s result. `allmend note show <note> --at <change>` prints that version's text;
+  `--json` gives `change`, `path`, `rev`, `text` and `compare`. `allmend note restore <note> --to
+  <change> [--if-rev <rev>]` restores it against `--if-rev`, else the rev the note has as the
+  command reads it (none for a deleted note), printing the new change and that `allmend undo <id>`
+  takes it back; a stale rev is exit 1. `allmend note deleted [--since <time>]` lists the deleted
+  notes, newest first, with the change `--to` takes. `allmend undo --since <time> [--actor <who>]
+  [--until <time>] [--dry-run]` undoes the changes of `--actor` (an actor, or `people`, `agents`,
+  `devices`, `apps`; default the `--as` agent, else exit 2) at or after `--since`, newest first, and
+  prints what it undid and what it left, with why; `--json` is `undo`'s result. It exits 4 when it
+  left a change other than one undone already, 0 otherwise (assumed 2026-12-01, not confirmed, as
+  the one-change undo's 4 for a file that moved on); a dry run writes nothing, exits 0, and says to
+  add `--until <its until>` to undo just those. A change id with `--since` is exit 2. The
+  proposal named these `allmend history <note>`, `allmend show <note> --at` and `vault restore`;
+  they are `note` commands because `show <id>` is a task's and `history` already lists the feed
+  (assumed 2026-12-01, not confirmed). The agent guide (version 18) says how an agent takes its
+  own changes back and restores a version, and the full guide lists the commands.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -2536,7 +2581,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   markup is complete (bold the moment the closing `**` is typed). One parse runs at a time; edits made
   while it runs are parsed together after it. The parse of a 2,000-line note, with its crossing into
   the UI, fits in one frame (16 ms) in the release WASM build, pinned by a test
-  (crates/vault-wasm/js/test/wasm.test.ts) (docs/decisions/2026-11-27-a-formatting-toolbar-styling-on-every-edit-and-lists-that-co.md).
+  (crates/vault-wasm/js/test/wasm.timing.test.ts) (docs/decisions/2026-11-27-a-formatting-toolbar-styling-on-every-edit-and-lists-that-co.md).
 - **R-3.6.50** In the normal view (not in source mode) a formatting toolbar sits above the note's
   text and stays in view while it scrolls: a heading menu (Heading 1, 2, 3, Plain text), Bold,
   Italic, Strikethrough, Inline code, Code block, Link, Bulleted list, Numbered list, Task (`- [ ]`), Quote and
@@ -3434,6 +3479,71 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   where picking one shows it. The panes are kept, so a wider window shows the split again
   (assumed 2026-11-30, not confirmed: notes-round §Q22 (a); keeping the second pane rather than closing it into a tab is a
   convention of step 7).
+- **R-3.6.112** A note's History (docs/proposals/version-history.md step 2): "History" in the
+  note's "…" opens a panel beside the note, a region titled "History of “<title>”" whose heading
+  takes focus; Close or Escape closes it and gives focus back to the "…". It lists the note's
+  versions as the core gives them (R-3.10.41), newest first, one entry per author's sitting (a run
+  of changes with no gap over 15 minutes, §Q-a 2 (a)): the author, the newest change's time (in the
+  chosen date format, R-3.6.25), what it did (worded as the Changes feed words a change; a restore
+  says which version it brought back, an undo says so), its task lines (R-3.6.89), "Current version"
+  on the note's text now, and "View"; a sitting of several changes has "Show N earlier changes", a
+  disclosure button (`aria-expanded`) that lists each of them the same way. A version compaction
+  merged says how many changes that day it holds; one whose text history no longer has says so and
+  offers no View. "Show older versions" adds 100 more while there are older ones (as the feed pages,
+  R-3.6.23); a note history has no version of says so, no error. View opens the version in a dialog,
+  read-only, drawn as the note reads (the core's parse, R-3.6.106's renderer, nothing in it opens),
+  with "This version" and "Compare with current" (toggle buttons, `aria-pressed`): the comparison
+  lists the lines from the version to the text now, removed and added lines marked by sign, colour
+  and weight and, for screen readers, in words ("Only in this version: …"). "Restore this version"
+  asks first (§Q-a 3 (a)): "Restore the version from <time>?", saying it is saved as a new change
+  that can be undone and that the current text stays in History; Cancel goes back to the version.
+  Restoring reads the note's hash first and restores against it, so a note changed meanwhile is
+  refused and nothing is written; it then says "Restored the version from <time>." with Undo,
+  which undoes the restore's change. The current version offers no Restore. The wording of the
+  entries, the dialog and the confirmation is assumed 2026-12-01, not confirmed; where it opens from
+  (the "…", and no toolbar button) follows the proposal's §3 "a note's toolbar gets History"
+  with the toolbar's overflow menu (assumed 2026-12-01, not confirmed).
+- **R-3.6.113** Settings, "Version history" (R-3.3.100; the queue's "version history (with
+  retention settings)"): after the agents, one choice per mounted vault, "Keep every change in
+  <vault> for": 30 days (default), 60, 90, 180 or 365 days, and a value the file holds that is not
+  among them as it is. A line under the heading says how long each vault's history keeps every
+  change, that after that it keeps one version per day, and that the setting is saved in the vault.
+  A choice is written at once through the core as `set_history_days` (30 removes the key); a
+  failure says why and leaves the choice shown as it was. The choices offered, and that none is
+  below 30, are assumed 2026-12-01, not confirmed.
+- **R-3.6.114** Undo all from an actor since a time (docs/proposals/version-history.md step 4;
+  §Q-a 4 (a); R-3.10.42): each Changes-feed group has "Undo all since <time>" (its oldest change's
+  time; named for screen readers "Undo all changes by <actor> since <time>"), and the feed filtered
+  to one agent (R-3.6.83) has "Undo all since…" from the oldest change it lists. Either opens a
+  dialog, "Undo changes by <actor>", whose time field (a `datetime-local` in the device's zone, to
+  the minute, rounded down so the change at that time is covered) takes focus. For that actor in the
+  vaults of the group (or of the feed's scope), the dialog first runs the core's dry run
+  (`undoSince` with `dryRun`) and says, in a live region, how many changes in how many files it will
+  undo, or that there is nothing to undo, and how many can't be undone, listing each with what it
+  did (a note's linking to the note, which closes the dialog) and why: changed again in the same
+  place, already undone, its earlier text no longer kept, or the file not readable. A new time runs
+  the dry run again. Cancel or Escape writes nothing. Confirm ("Undo N changes", disabled with
+  nothing to undo) first saves any open editor's typed text of the files it undoes (E13), then
+  runs it with each vault's dry-run `until`, so a change made after the dry run is never undone;
+  the result ("Undid N changes.") takes focus in a live region and lists what wasn't undone the same
+  way. Its **Undo** takes the whole bulk undo back (`undoChanges` with the undos' own changes) and
+  says how many were put back and which couldn't be. The feed reloads after each write. The
+  wording, the time field and that the filtered feed offers it only for one agent are assumed
+  2026-12-01, not confirmed.
+- **R-3.6.115** Recently deleted (docs/proposals/version-history.md step 4; §Q-a 5 (a)): the
+  Notes tab has "Recently deleted" below the notes trees, a page (`#/deleted`, the Notes tab
+  shown) listing every mounted vault's `deleted_notes` (R-3.10.41: within `history_days`), newest
+  first: the note's title (its file name when history has no text of it), "Deleted by <actor>,
+  <time>" (the chosen date format, R-3.6.25) and its path (with several vaults, the vault's name
+  first), and **Restore** (named "Restore “<title>”"), which restores the delete's version as the
+  app (`restore_version` with no expected hash) and opens the note: at its path, or at the
+  `<name> (restored YYYY-MM-DD).md` the core gave it (`created`) when the path is taken, the toast
+  then saying so. With none it says "No recently deleted notes". Its place (below the trees,
+  not a sidebar item of the Tasks tab) and wording are assumed 2026-12-01, not confirmed.
+- **R-3.6.116** Settings' "Version history" (R-3.6.113) follows each vault's config: it reads the
+  vaults again whenever the app's revision moves (a change the core reports, or one the app made),
+  so a `history_days` written by hand, synced from another device or undone shows without a
+  restart; a choice just made shows until that read.
 
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
@@ -3669,8 +3779,9 @@ use a device token or an agent token.
   don't check together; token still
   active, R-2.6 and R-2.7 still allowing a read) and ends once it is gone: a member removed, a
   device logged out or revoked, an agent token revoked, expired or out of scope
-  (docs/decisions/2026-11-27-event-streams-end-once-access-is-lost.md). Streams end when the
-  server shuts down.
+  (docs/decisions/2026-11-27-event-streams-end-once-access-is-lost.md). A re-check runs in the
+  stream request's span, so a failed one's error log carries that request's trace id (E9).
+  Streams end when the server shuts down.
 - **R-3.9.8** Viewers (and viewer agent tokens) read: head, manifest, changes, blobs, events.
   Editors (and editor agent tokens, within R-2.6) also upload blobs and push. A change made with a
   device token is recorded as `user:<user id>` with the device token's id as its device; one made
@@ -4213,6 +4324,80 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   (assumed 2026-11-30, not confirmed: a bound the proposal leaves open, so the work is at most 50
   times 300 lines). Both bridges carry it (`core_embed`, `embed`); MCP and the CLI gain nothing:
   agents read `![[…]]` as written, and the full guide's link table says what it shows.
+- **R-3.10.41** A note's versions (docs/proposals/version-history.md step 1; §Q-a 1 (a), 2 (a),
+  3 (a), 8 (a)): `note_versions(path, limit)` lists the versions history keeps of the note now at
+  `path` (a path in other letter case finds the note as the vault spells it, unless history knows
+  that spelling), across its renames and moves as R-3.3.79's lineage follows them, so another note's
+  changes are never among them; newest first, at most `limit`, with `more` when older ones exist;
+  `notFound` when history has none. Version history covers notes only: a path that is not a
+  note's (an image, say) is `invalid` with field `path` for `note_versions`, `read_version` and
+  `restore_version`, and nothing is written. Each version is one record: `change`, `actor`, `at`, `op`,
+  `path`, `from`, `hash` (the text after it; for a delete, the text it removed), `merged`,
+  `undoes`, `restores` and `restores_at` (the restored version's time while history has it),
+  `available` (history still has its text), `current` (the note's text now) and its task `events`
+  (R-3.3.95). They come in `groups`, newest first: consecutive versions by one author (an agent in
+  any letter case of its name) each at most 15 minutes before the next, `{actor, start, end,
+  versions}`; a change by anyone else ends a group. `read_version(path, change)` gives the
+  version's `text`, `hash`, `path`, the core's `parsed` and `compare`: the lines from the version to
+  the note's text now (`same`, `removed`, `added`, each line of both once, in order); a change that
+  is no version of this note is `notFound`, one whose text history no longer has (compacted or
+  removed) `unavailable`. `restore_version(path, change, expected)` writes the version's text as a
+  new change by the actor whose record names it in `restores`, so the feed lists it and undo takes
+  it back (R-3.10.7); it asks nothing itself. `expected` is the note's hash as the caller read it,
+  `null` for a deleted note: a note at another hash, or one that exists when `null` was given, is
+  `conflict` and nothing is written (the proposal's `rev_mismatch`: the session's code for a stale
+  write is `conflict`, R-3.10.3). A deleted note comes back at its path, or, when a note or file has
+  that path by then (letter case aside), as `<name> (restored YYYY-MM-DD).md` dated today in the
+  session's zone, then `… 2`, `3` while taken (R-3.4.15's naming), with `created`. A version the note
+  already has writes nothing. `deleted_notes(since)` lists the notes whose last record removed them
+  at or after `since`, by default within `history_days` (R-3.3.100), newest first: `{vault, path,
+  title, deleted_at, actor, change}`, `title` from its text when history has it; a path a note has
+  again, or a note moved away, is not listed. Both bridges carry all four (`core_note_versions`,
+  `core_read_version`, `core_restore_version`, `core_deleted_notes`; the WASM `noteVersions`,
+  `readVersion`, `restoreVersion`, `deletedNotes`); the app restores as `app`. The CLI has them as
+  `allmend note history|show --at|restore|deleted` (R-3.3.101) and MCP as `note_history`,
+  `read_version`, `restore_version` and `deleted_notes` (R-3.10.42); an agent restores only over
+  its own changes (R-3.10.42). Property tests pin that a version reads back as written,
+  that restoring then undoing gives back the text before, that groups keep time order, and that a
+  comparison holds both texts.
+- **R-3.10.42** Undoing many changes at once (docs/proposals/version-history.md steps 3 and 5;
+  §Q-a 4 (a), 6 (a)). `undo_since({since, until?, actor?, actor_kind?}, dry_run)` takes the
+  changes of `actor` (an agent in any letter case of its name, R-3.10.7) and/or `actor_kind` (the
+  feed's kinds; one of the two is needed, else `invalid` with field `actor`) at or after `since`
+  and at or before `until` (default: now); `undo_changes(changes, dry_run)` takes those change ids
+  (an unknown one `notFound`, nothing written). Both undo them newest first (history's order),
+  each as R-3.10.7's one-change undo, a new change by the caller naming it in `undoes`: while its
+  file has the change's after-version, its before-version comes back (a create is removed, a
+  delete brought back, a rename renamed back); once the file moved on, the change is taken back on
+  top of the newer text only when the 3-way merge is clean. Everything else is left as it is and
+  reported, never written with a conflict callout (§Q-a 4 (a)): `moved_on` (the merge is not clean,
+  or the file was removed since, which a merge would bring back as a fragment), `already_undone`
+  (an undo of it stands, one not undone in turn; or the file already reads as its undo would leave
+  it), `unavailable` (history no longer has its text) and `failed` (a read or write failed, with
+  `message`). Undoing a change and its undo in one run therefore gives the text before both. The
+  report is `{vault, dry_run, until, undone: [{change, actor, at, op, path, from, undo, merged}],
+  skipped: [{change, actor, at, op, path, reason, message}]}`, both newest first; `undo` is the
+  undo's own change (`null` in a dry run), which `undo_changes` takes back to undo the whole bulk
+  undo. A dry run writes nothing and works each change out against the texts as the run's earlier
+  undos would leave them, so it says what a run now does; passing its `until` back undoes what it
+  showed and nothing made after. An agent undoes and restores only its own changes (§Q-a 6 (a)):
+  `undo_since` naming another actor or a kind, `undo_changes` or `undo` holding another actor's
+  change, and `restore_version` where a change since the version (or the delete it brings back) is
+  another's (assumed 2026-12-01, not confirmed: §Q-a 6 (a) says "only their own changes", read
+  here as a restore that takes back only the agent's own) are `invalid` with the refusal
+  `notOwnActor` or `notOwnChange` (MCP `not_permitted`), nothing written; anyone else may undo any
+  change. Both bridges carry both (`core_undo_since`,
+  `core_undo_changes`; the WASM `undoSince`, `undoChanges`), as `app`. MCP (R-3.3.40): `note_history
+  {path, limit?}` (50 by default; `note_versions`' result), `read_version {path, change}` (`change`,
+  `path`, `rev`, `text`, `compare`; no parse), `deleted_notes {since?}` (`{notes}`),
+  `restore_version {path, change, expected_rev?}` (the rev `read_note` gave, needed while the note
+  exists, else `rev_mismatch` with the current rev and content; `{change, created, files}`) and
+  `undo {changes?, since?, until?, actor?, actor_kind?, dry_run?}` (`changes` or `since`, not both;
+  with `since` the actor is the caller unless named; the report). Property tests pin that a dry run
+  writes nothing and reports what the run then does, that a file none of whose changes was undone is
+  unchanged, that no line another actor wrote is lost, that every undone change's texts stay in
+  history and undoing the bulk undo's changes gives back the text before it, and that with only the
+  agent's changes a bulk undo gives back the text before them, as undoing each newest first does.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

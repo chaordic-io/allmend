@@ -177,6 +177,10 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
       specs.push(HIDDEN_TOKENS.has(token.key) ? { type: "hide", from, to } : { type: "chip", from, to, token });
     }
   });
+  // A table's lines are its rows, also one without a `|` (an embed's line right under a table):
+  // nothing in them is a block of its own, so the table draws them (R-3.1.69, R-3.6.106).
+  const tables = (parsed.blocks ?? []).filter((b) => b.kind === "table").map((b) => map.range(b.span));
+  const inTable = (at: number) => tables.some((t) => t.from <= at && at < t.to);
   for (const link of parsed.links) {
     const { from, to } = map.range(link.span);
     const ref = { kind: link.kind, syntax: link.syntax, target: link.target };
@@ -188,7 +192,7 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     if ((link.kind !== "embed" || noteEmbed) && link.image !== true) {
       const own = link.text?.trim();
       const shown = own === undefined || own === "" ? null : own;
-      const line = noteEmbed ? aloneOnLine(text, from, to) : null;
+      const line = noteEmbed && !inTable(from) ? aloneOnLine(text, from, to) : null;
       specs.push(line === null ? { type: "link", from, to, link: ref, heading: link.heading ?? null, text: shown } : { type: "noteEmbed", ...line, link: ref, heading: link.heading ?? null, text: shown });
     }
     // A remote image shows as a link to it, never loaded (R-3.6.36).

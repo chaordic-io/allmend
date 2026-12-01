@@ -52,7 +52,7 @@ pub struct ToolSpec {
 }
 
 /// Every tool, in the order of 03's table, plus `capture`.
-pub const TOOLS: [ToolSpec; 21] = [
+pub const TOOLS: [ToolSpec; 26] = [
     ToolSpec {
         name: "list_vaults",
         description: "The vaults this server serves.",
@@ -179,6 +179,36 @@ pub const TOOLS: [ToolSpec; 21] = [
         read_only: true,
         destructive: false,
     },
+    ToolSpec {
+        name: "note_history",
+        description: "A note's versions, newest first, as far as history keeps them (every change for `history_days`, then one per day), following its renames: each with `change`, `actor`, `at`, `op` and whether it is `current`, grouped into one entry per author's sitting. A deleted note's path works too.",
+        read_only: true,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "read_version",
+        description: "One version of a note (a `change` from `note_history`): its `text`, `rev`, and `compare`, the lines from it to the note's text now (`same`, `removed`, `added`). `unavailable` when history no longer has its text.",
+        read_only: true,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "deleted_notes",
+        description: "The notes deleted within the vault's history retention (or since `since`), newest first: path, title, who deleted it and when, and the `change` that `restore_version` takes to bring it back.",
+        read_only: true,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "restore_version",
+        description: "Writes a version of a note (a `change` from `note_history`, or a deleted note's from `deleted_notes`) back as a new change you make, which `undo` takes back. Needs `expected_rev` from `read_note` while the note exists. A deleted note whose path is taken comes back as `<name> (restored YYYY-MM-DD).md`. You may restore only over your own changes: every change since the version (and a delete) must be yours, else `not_permitted`.",
+        read_only: false,
+        destructive: true,
+    },
+    ToolSpec {
+        name: "undo",
+        description: "Undoes changes, newest first: the ones in `changes`, or yours at or after `since` (until `until`). Each is undone only cleanly: one whose file changed since in the same place, is undone already, or whose text history no longer has is left and listed in `skipped` with its `reason`; nothing is written with a conflict. `dry_run` reports without writing. You may undo only your own changes; another's is `not_permitted`.",
+        read_only: false,
+        destructive: true,
+    },
 ];
 
 /// The tools over one open vault: argument parsing and validation, error codes and JSON
@@ -252,10 +282,23 @@ impl From<ApiError> for ToolError {
         if e.message == VaultError::NotInitialised.to_string() {
             return ToolError::new("vault_not_initialised", e.message);
         }
+        // R-3.10.42: an agent undoes and restores only its own changes.
+        match &e.refusal {
+            Some(vault_core::session::Refusal::NotOwnChange { change, actor }) => {
+                return ToolError::new("not_permitted", e.message.clone())
+                    .with_data(json!({ "change": change, "actor": actor }));
+            }
+            Some(vault_core::session::Refusal::NotOwnActor { actor }) => {
+                return ToolError::new("not_permitted", e.message.clone())
+                    .with_data(json!({ "actor": actor }));
+            }
+            _ => {}
+        }
         let code = match e.code {
             "notFound" => "not_found",
             "invalid" => "invalid_input",
             "conflict" => "conflict",
+            "unavailable" => "unavailable",
             _ => "vault_error",
         };
         ToolError::new(code, e.message)
@@ -452,12 +495,16 @@ impl VaultService {
         Ok(outcome_json(&applied))
     }
 
-    /// Undoes a change as `actor` (R-3.3.60, R-3.10.7).
+    /// Undoes a change as `actor` (R-3.3.60, R-3.10.7); an agent only its own (R-3.10.42).
     ///
     /// # Errors
-    /// An unknown change (`not_found`); storage errors.
+    /// An unknown change (`not_found`); another's change for an agent (`not_permitted`);
+    /// storage errors.
     pub fn undo(&self, id: &ChangeId, actor: &Actor) -> Result<UndoOutcome, ToolError> {
-        Ok(self.session().undo_change(id, actor)?)
+        let mut s = self.session();
+        // An agent (`allmend undo --as`) takes back only its own changes (R-3.10.42).
+        s.may_undo(id, actor)?;
+        Ok(s.undo_change(id, actor)?)
     }
 
     /// Runs tool `name` with `args` as `actor` (R-3.3.40). `read_only` refuses every tool that
@@ -466,7 +513,9 @@ impl VaultService {
     /// # Errors
     /// A [`ToolError`] with a stable code: `invalid_input`, `invalid_query`, `not_found`,
     /// `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`;
-    /// for claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30).
+    /// for claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30);
+    /// `not_permitted` (an agent's undo or restore of another actor's change, R-3.10.42) and
+    /// `unavailable` (a version whose text history no longer has, R-3.10.41).
     pub fn call(
         &self,
         name: &str,
@@ -544,6 +593,11 @@ impl VaultService {
             "list_attachments" => list_attachments(s, &parse_args(args)?),
             "get_backlinks" => get_backlinks(s, &parse_args(args)?),
             "agenda" => agenda(s, &parse_args(args)?, actor),
+            "note_history" => note_history(s, &parse_args(args)?),
+            "read_version" => read_version(s, &parse_args(args)?),
+            "deleted_notes" => deleted_notes(s, &parse_args(args)?),
+            "restore_version" => restore_version(s, &parse_args(args)?, actor),
+            "undo" => undo_tool(s, parse_args(args)?, actor),
             _ => recent_changes(s, &parse_args(args)?),
         }
     }
@@ -1437,6 +1491,87 @@ fn recent_changes(s: &Session, a: &args::RecentChanges) -> Result<Value, ToolErr
     let limit = a.limit.unwrap_or(50);
     let skip = records.len().saturating_sub(limit);
     Ok(json!({ "total": records.len(), "changes": records[skip..] }))
+}
+
+/// `note_history` (R-3.10.41).
+fn note_history(s: &Session, a: &args::NoteHistory) -> Result<Value, ToolError> {
+    let v = s.note_versions(&vault_path(&a.path)?, Some(a.limit.unwrap_or(50)))?;
+    Ok(to_json(&v))
+}
+
+/// `read_version` (R-3.10.41): the text and the comparison, without the app's parse.
+fn read_version(s: &Session, a: &args::ReadVersion) -> Result<Value, ToolError> {
+    let v = s.read_version(&vault_path(&a.path)?, &a.change)?;
+    Ok(json!({
+        "change": v.change.to_string(),
+        "path": v.path,
+        "rev": v.hash.to_hex(),
+        "text": v.text,
+        "compare": v.compare,
+    }))
+}
+
+/// `deleted_notes` (R-3.10.41).
+fn deleted_notes(s: &Session, a: &args::DeletedNotes) -> Result<Value, ToolError> {
+    Ok(json!({ "notes": s.deleted_notes(a.since.as_deref())? }))
+}
+
+/// `restore_version` (R-3.10.41, R-3.10.42): against the rev the agent read; a note that exists
+/// without one, or at another rev, is `rev_mismatch` with the current rev and content.
+fn restore_version(
+    s: &mut Session,
+    a: &args::RestoreVersion,
+    actor: &Actor,
+) -> Result<Value, ToolError> {
+    let path = vault_path(&a.path)?;
+    let expected = a.expected_rev.as_deref().map(rev).transpose()?;
+    if let Some(note) = s.note(&path) {
+        let now = ContentHash::of(note.source().as_bytes());
+        if expected != Some(now) {
+            return Err(ToolError::rev_mismatch(
+                &path,
+                Some(&now),
+                Some(note.source()),
+            ));
+        }
+    }
+    let r = s.restore_version(&path, &a.change, expected, actor)?;
+    Ok(json!({
+        "change": r.change.as_ref().map(ToString::to_string),
+        "created": r.created,
+        "files": r.files.iter().map(|f| json!({ "path": f.path, "rev": f.hash.as_ref().map(ContentHash::to_hex) })).collect::<Vec<_>>(),
+    }))
+}
+
+/// `undo` (R-3.10.42): by id, or since a time; an agent's own changes only (the session
+/// refuses others, and `actor` defaults to the caller).
+fn undo_tool(s: &mut Session, a: args::Undo, actor: &Actor) -> Result<Value, ToolError> {
+    let report = match (a.changes, a.since) {
+        (Some(changes), None) => {
+            if a.until.is_some() || a.actor.is_some() || a.actor_kind.is_some() {
+                return Err(invalid(
+                    "`until`, `actor` and `actor_kind` go with `since`, not `changes`",
+                ));
+            }
+            s.undo_changes(&changes, actor, a.dry_run)?
+        }
+        (None, Some(since)) => {
+            let who = match a.actor.as_deref() {
+                Some(t) => Some(t.parse::<Actor>().map_err(|e| invalid(e.to_string()))?),
+                None if a.actor_kind.is_none() => Some(actor.clone()),
+                None => None,
+            };
+            let request = vault_core::session::api::UndoSince {
+                since,
+                until: a.until,
+                actor: who,
+                actor_kind: a.actor_kind,
+            };
+            s.undo_since(&request, actor, a.dry_run)?
+        }
+        _ => return Err(invalid("give either `changes` or `since`")),
+    };
+    Ok(to_json(&report))
 }
 
 /// The handle `assign:me` means for this caller: the agent's or user's name.

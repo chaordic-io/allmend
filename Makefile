@@ -154,5 +154,6 @@ wasm: $(WASM_JS_DEPS)
 # Type checks, the adapters' tests with coverage, and the Node test that drives the built .wasm.
 wasm-js-test: wasm
 	cd crates/vault-wasm/js && npx tsc --noEmit && npx vitest run --coverage
-	# The frame budgets a coverage run can't measure, again without it (decision 2026-11-30-timing-claims-…).
-	cd crates/vault-wasm/js && npx vitest run -t "within one frame"
+	# The frame budgets a coverage run can't measure, again without it: every *.timing.test.ts
+	# (decision 2026-11-30-timing-claims-…; app/src/test/timingFiles.test.ts keeps them named so).
+	cd crates/vault-wasm/js && npx vitest run .timing.test.

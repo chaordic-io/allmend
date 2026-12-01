@@ -18,6 +18,7 @@ mod gui;
 mod notes;
 mod output;
 mod remote;
+mod versions;
 
 use std::io::Write;
 use std::process::ExitCode;

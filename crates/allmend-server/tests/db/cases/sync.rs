@@ -682,8 +682,15 @@ async fn open_events(
     token: &str,
 ) -> tokio::io::Lines<BufReader<tokio::net::TcpStream>> {
     let mut stream = tokio::net::TcpStream::connect(app.addr).await.unwrap();
+    // The case's trace-id prefix, as every request of the case has it, so the stream's log
+    // lines are the case's own.
+    let trace = format!(
+        "{}{}",
+        app.prefix,
+        &allmend_server::telemetry::TraceId::random().as_str()[8..]
+    );
     let request = format!(
-        "GET /vaults/{vault}/events HTTP/1.1\r\nHost: t\r\nAuthorization: Bearer {token}\r\n\r\n"
+        "GET /vaults/{vault}/events HTTP/1.1\r\nHost: t\r\ntraceparent: 00-{trace}-00f067aa0ba902b7-01\r\nAuthorization: Bearer {token}\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut lines = BufReader::new(stream).lines();
@@ -793,19 +800,45 @@ pub async fn event_streams_end_once_access_is_lost(ctx: Ctx) {
 }
 
 // R-3.9.7, E9: when the re-check can't reach the account database, the stream ends (access is
-// not confirmed; the client reconnects and is checked afresh), with one error log.
+// not confirmed; the client reconnects and is checked afresh), with one error log, which carries
+// the stream request's trace id. Before the fix the re-check logged outside the request's span,
+// without a trace id, so this test also took the line of its twin on the other database and
+// failed now and then with two.
 pub async fn an_event_stream_ends_when_its_recheck_fails(ctx: Ctx) {
     let app = ctx.app("[sync]\nevents_recheck_secs = 1").await;
     let (_, owner) = app.user("owner@example.com").await;
     let vault = app.vault(&owner, "Team").await;
     let mut lines = open_events(&app, &vault, &owner).await;
     assert_eq!(read_event(&mut lines).await.0, "head");
+    // The request's server span ends when the handler returns, while the stream is still open
+    // (review vaultd-http#1): it never lasts as long as the connection.
+    let ours = |s: &opentelemetry_sdk::trace::SpanData, name: &str| {
+        s.name == name && format!("{:032x}", s.span_context.trace_id()).starts_with(&ctx.prefix)
+    };
+    let exported = |name: &'static str| async move {
+        for _ in 0..100 {
+            if crate::support::logs::spans().iter().any(|s| ours(s, name)) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    };
+    assert!(
+        exported("GET /vaults/{vault_id}/events").await,
+        "the events request's span stayed open with its stream"
+    );
     app.db.close().await;
     assert!(ends_within(&mut lines, 10).await, "the stream ended");
+    // Each re-check is a short span of its own in the request's trace.
+    assert!(
+        exported("events_recheck").await,
+        "a re-check span was exported"
+    );
     let errors = crate::support::logs::take_where(|c| {
         c.trace_id
             .as_deref()
-            .is_none_or(|t| t.starts_with(&ctx.prefix))
+            .is_some_and(|t| t.starts_with(&ctx.prefix))
             && c.text.contains("event stream: access re-check failed")
     });
     assert_eq!(errors.len(), 1, "{errors:#?}");

@@ -21,8 +21,8 @@ pub const GUIDE_CLI: &str = r#"## Command line
 Run `allmend <command> --help` for a command's options. Every command works on the vault at
 `--vault <path>`, else the nearest folder at or above the current one with a `.allmend/`
 folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli`; claims,
-`add`, `done`, `edit` and every `note` and `file` command but `note new` take `--as agent:<name>` (and `--instance
-<name>` for one of several copies) to record them as that agent. A `<note>` is a note's path, file name or title, as
+`add`, `done`, `edit`, `undo` and every `note` and `file` command but `note new` take `--as agent:<name>` (and
+`--instance <name>` for one of several copies) to record them as that agent. A `<note>` is a note's path, file name or title, as
 a `[[link]]` names it.
 
 | Command | What it does |
@@ -46,13 +46,16 @@ a `[[link]]` names it.
 | `allmend attachments [--note <note>]` | the files that are not notes, with the notes linking to them |
 | `allmend note new <title> [--template <name>]` | create a note, from a template with `--template` |
 | `allmend templates` | the templates: the notes in the templates folder, by title |
-| `allmend note show <note>` | print a note's text; `--json` gives its `path`, `rev` and `content` |
+| `allmend note show <note> [--at <change>]` | print a note's text; `--json` gives its `path`, `rev` and `content`; `--at` prints a version from `note history` |
 | `allmend note write <note> [--if-rev <rev>] [--file <path>]` | replace a note's whole text with stdin (or the file); a note that exists needs `--if-rev` with the rev `note show --json` gave, and is refused when it changed since; without it, only a new note (a path ending in `.md`) is written |
 | `allmend note append <note> [text] [--heading <heading>]` | append the text (or stdin) to a note, under the heading if given; a missing note is created when `<note>` is a path ending in `.md` |
 | `allmend note edit <note> --replace <old> --with <new> [--if-rev <rev>]` | replace text that occurs exactly once in the note, as written; repeatable, the edits may not overlap |
 | `allmend note rename <note> <name>` | rename a note in its folder; links to it are rewritten, its heading stays |
 | `allmend note move <note> <folder>` | move a note into a folder; links to it are rewritten |
 | `allmend note delete <note>` | delete a note; `allmend undo <change>` brings it back |
+| `allmend note history <note> [--limit N]` | a note's versions, newest first, as far as history keeps them: who, when, what, and the change id each version has |
+| `allmend note restore <note> --to <change> [--if-rev <rev>]` | write a version back as a new change (`allmend undo` takes it back); a deleted note comes back; you restore only over your own changes |
+| `allmend note deleted [--since <time>]` | the notes deleted within the history's retention, with the change `note restore --to` takes |
 | `allmend file add <file> [--folder <folder>]` | copy a file that is not a note into a folder of the vault; a taken name is refused |
 | `allmend file rename <path> <name>` | rename a file that is not a note; links to it are rewritten |
 | `allmend file move <path> <folder>` | move a file that is not a note into a folder; links to it are rewritten |
@@ -64,6 +67,7 @@ a `[[link]]` names it.
 | `allmend project status <project> <status> [--complete-open]` | set a project's `status:` (`active`, `paused`, `done`, `archived`); done and archived projects' open tasks leave the task lists |
 | `allmend history` | the change history: who changed which file, when |
 | `allmend undo <change>` | undo one change from the history |
+| `allmend undo --since <time> [--actor <who>] [--until <time>] [--dry-run]` | undo your changes (with `--as`) or an actor's since a time, newest first: what can be undone cleanly is, the rest is listed and left (exit 4); `--dry-run` lists without writing; you undo only your own changes |
 | `allmend mcp [--as agent:<name>] [--instance <name>] [--read-only]` | serve the vault to an agent over MCP on stdin and stdout; `--as` names the agent its writes are attributed to (default: the client's own name), `--read-only` offers only the read tools |
 | `allmend login <server>` | log in to a sync server |
 | `allmend clone <server>/<vault-id>` | make a local folder that syncs with a vault on a server |

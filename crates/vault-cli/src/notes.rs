@@ -56,7 +56,7 @@ pub(crate) fn note_presence(s: &Session, name: &str, instance: Option<&str>) {
 
 /// The note `note` names (R-3.3.84): by path, then file name, then title, ignoring letter case,
 /// as a `[[link]]` resolves (R-3.1.49).
-fn find_note(s: &Session, note: &str) -> Option<VaultPath> {
+pub(crate) fn find_note(s: &Session, note: &str) -> Option<VaultPath> {
     let set = NoteSet::from_refs(s.notes(), s.config().inbox.clone());
     set.resolve_wiki(note).map(|n| n.path.clone())
 }
@@ -231,6 +231,7 @@ fn acting_on(
 /// # Errors
 /// As R-3.3.53 says: 1 not found, invalid or a rev mismatch; 4 a taken name or a write that
 /// kept conflicting.
+#[allow(clippy::too_many_lines)] // one arm per command, each short: split, the map is harder to read
 pub fn note(
     given: Option<&Path>,
     command: NoteCommand,
@@ -257,7 +258,15 @@ pub fn note(
             };
             return create_on(&service, &op, json, out);
         }
-        NoteCommand::Show { note, who } => {
+        command @ (NoteCommand::Show { at: Some(_), .. }
+        | NoteCommand::History { .. }
+        | NoteCommand::Restore { .. }
+        | NoteCommand::Deleted { .. }) => return crate::versions::note(given, command, json, out),
+        NoteCommand::Show {
+            note,
+            at: None,
+            who,
+        } => {
             let service = open(given)?;
             let (actor, path) = acting_on(&service, &who, &note, false)?;
             let v = tool(&service, &actor, "read_note", json!({ "path": path }))?;

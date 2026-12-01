@@ -198,6 +198,7 @@ impl Session {
             | Op::OpenDailyNote { .. }
             | Op::AddTasksFromTemplate { .. }
             | Op::SetDailyTemplate { .. }
+            | Op::SetHistoryDays { .. }
             | Op::Bookmark { .. }
             | Op::Unbookmark { .. }
             | Op::MoveBookmark { .. }
@@ -527,6 +528,8 @@ impl Session {
     /// storage errors.
     pub fn undo(&mut self, change: &str, actor: &Actor) -> Result<ApplyResult, ApiError> {
         let id = ChangeId::parse(change).map_err(|e| ApiError::invalid(e.to_string()))?;
+        // An agent takes back only its own changes (R-3.10.42).
+        self.may_undo(&id, actor)?;
         let record = match self.undo_change(&id, actor)? {
             UndoOutcome::Undone(r) | UndoOutcome::Merged(r) => r,
             UndoOutcome::MovedOn { .. } => {

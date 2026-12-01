@@ -175,7 +175,8 @@ pub struct App {
     /// Its state (the sync engine's cache, GC).
     pub state: AppState,
     config: Config,
-    prefix: String,
+    /// The trace-id prefix of the case that owns it: every request it sends carries it.
+    pub prefix: String,
     _dir: Option<tempfile::TempDir>,
     stop: Option<oneshot::Sender<()>>,
     server: Option<tokio::task::JoinHandle<std::io::Result<()>>>,

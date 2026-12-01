@@ -28,7 +28,7 @@ function taskHit(row: TaskRow, snippet: string, marked: readonly string[]): Rank
   return hit("task", row.path, row.title, snippet, marked, { line: row.line, task: row });
 }
 
-const SECOND: VaultSummary = { id: "v-work" as VaultId, name: "Work", location: { kind: "folder", path: "/home/me/Work" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] };
+const SECOND: VaultSummary = { id: "v-work" as VaultId, name: "Work", location: { kind: "folder", path: "/home/me/Work" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 };
 
 function setup(init: FakeInit = {}) {
   return renderApp({ core: createFakeCore({ vaults: [VAULT], ...init }) });

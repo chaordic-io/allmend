@@ -177,7 +177,7 @@ describe("R-3.6.104: Add tasks from template", () => {
     window.location.hash = "#/projects/website?vault=v-team";
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] }];
+    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 }];
     core.data.projects = [...core.data.projects, { vault: team, key: "website", title: "Website relaunch", path: PROJECT_PATH, open_tasks: 5, status: "active", folder: "projects/Website relaunch", index: PROJECT_PATH }];
     core.data.templates = [{ ...MEETING, vault: team }];
     renderApp({ core });

@@ -51,6 +51,21 @@ pub enum Refusal {
         #[serde(flatten)]
         reason: Box<crate::ops::ClaimRefusal>,
     },
+    /// An agent undoes and restores only its own changes (R-3.10.42; version-history §Q-a 6
+    /// (a)): `change` is a change by someone else, `actor`, that the request would take back.
+    /// Nothing was written.
+    NotOwnChange {
+        /// The other actor's change.
+        change: String,
+        /// Who made it.
+        actor: String,
+    },
+    /// An agent asked to undo another actor's changes, `actor` (or a kind of actor), since a
+    /// time (R-3.10.42). Nothing was written.
+    NotOwnActor {
+        /// The actor or kind named.
+        actor: String,
+    },
     /// A file the app would write is read-only (or, on Unix, in a read-only folder, such as the
     /// Nix store), so it was left as it is (R-3.6.76, R-3.6.81): `path` is that file.
     ReadOnly {
@@ -137,6 +152,24 @@ impl ApiError {
             field: None,
             refusal: None,
         }
+    }
+}
+
+impl ApiError {
+    /// An agent asked to undo or restore `change`, which `actor` made (R-3.10.42): `invalid`,
+    /// with the refusal [`Refusal::NotOwnChange`].
+    #[must_use]
+    pub fn not_own_change(
+        change: &crate::history::ChangeId,
+        actor: &crate::history::Actor,
+    ) -> Self {
+        Self::invalid(format!(
+            "`{change}` was made by `{actor}`: an agent undoes and restores only its own changes"
+        ))
+        .with_refusal(Refusal::NotOwnChange {
+            change: change.to_string(),
+            actor: actor.to_string(),
+        })
     }
 }
 

@@ -37,6 +37,7 @@ statuses = ["In progress", "Blocked", "Waiting"]   # the in-between task statuse
 claim_status = "In progress"       # optional: the status a claim sets (default: the first of statuses; SPEC R-3.3.79)
 claim_stale_minutes = 120          # optional: a claimed task unchanged this long is shown stale (default 120)
 overwrite_minutes = 10             # optional: how recent a change must be for an outside write over it to be flagged (default 10; 0: never; SPEC R-3.3.81)
+history_days = 90                  # optional: how many days history keeps every change before keeping one version per day (default 30; SPEC R-3.3.12, R-3.3.100)
 
 [agents.claude]                    # optional, per local agent name (agent:claude)
 claim = "unassigned"               # which tasks it may claim: "assigned" (the default) or "unassigned" (also tasks nobody is assigned to)
@@ -54,7 +55,8 @@ the config invalid (SPEC R-3.3.88; assumed 2026-11-30, not confirmed).
 
 `claim_status` must name one of `statuses` (case aside) and `claim_stale_minutes` be a whole
 number of 1 or more (SPEC R-3.3.79); `overwrite_minutes` a whole number from 0 to 1440
-(SPEC R-3.3.81; the default of 10 assumed 2026-11-29, not confirmed).
+(SPEC R-3.3.81; the default of 10 assumed 2026-11-29, not confirmed); `history_days` a whole number
+from 30 to 3650 (SPEC R-3.3.100; the range assumed 2026-12-01, not confirmed).
 The claim status is the first of `statuses` unless `claim_status` names another, and with `statuses = []` a claim only assigns (SPEC R-3.3.79; assumed 2026-11-29, not confirmed). In a shared vault the server reads no mode from this file: an agent
 token claims in the default `assigned` mode until tokens carry a mode (SPEC R-3.13.8).
 

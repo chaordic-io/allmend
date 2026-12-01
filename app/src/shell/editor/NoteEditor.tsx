@@ -2,6 +2,7 @@
 // checkboxes, `[[` autocomplete, a raw-source toggle, the backlinks panel, conflict cards, and
 // external edits merged in without losing the cursor. Loaded lazily (review-context: performance).
 import { EditedBy } from "../agents/EditedBy";
+import { HistoryPanel } from "../history/HistoryPanel";
 import { autocompletion, startCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
@@ -397,6 +398,9 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   }, []);
   /** The note bar's "Outline" popover, below 1,100 px (R-3.6.101). */
   const [outlineOpen, setOutlineOpen] = useState(false);
+  // The note's History panel (R-3.6.112), opened from its "…".
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
   const outlineButton = useRef<HTMLButtonElement>(null);
   const outlinePopover = useRef<HTMLDivElement>(null);
   const outlinePopoverId = useId();
@@ -1062,7 +1066,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   return (
     <div className="note">
       <div className="note__main">
-        <div className="note__bar">
+        <div ref={bar} className="note__bar">
           <h1 className="section__title note__title">{title}</h1>
           <button
             type="button"
@@ -1124,6 +1128,14 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 },
                 // "Bookmark" / "Remove bookmark" (R-3.6.105).
                 ...(bookmarkItem === null ? [] : [bookmarkItem]),
+                // "History" (R-3.6.112): the note's versions beside it.
+                {
+                  key: "history",
+                  label: t("history.open"),
+                  onSelect: () => {
+                    setHistoryOpen(true);
+                  },
+                },
                 ...printItems,
               ]}
               className="note__more"
@@ -1292,6 +1304,17 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
       </div>
       {/* The side panel: the outline (its own landmark, R-3.6.101), then what links here. */}
       <div className="note__side">
+        {historyOpen && (
+          <HistoryPanel
+            vault={vault.id}
+            path={path}
+            title={title}
+            onClose={() => {
+              setHistoryOpen(false);
+              bar.current?.querySelector<HTMLButtonElement>(".note__more button")?.focus();
+            }}
+          />
+        )}
         {state === "ready" && <Outline headings={headings} current={currentAt} onJump={jumpToHeading} />}
         <aside aria-labelledby={backlinksId}>
           <h2 id={backlinksId} className="note__side-title">

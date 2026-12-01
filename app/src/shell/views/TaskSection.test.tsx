@@ -14,7 +14,7 @@ import { LONG_LIST } from "../tasks/TaskList";
 import { ToastProvider } from "../Toast";
 import { TaskQueryView } from "./TaskSection";
 
-const TEAM: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] };
+const TEAM: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 };
 
 describe("R-3.6.31: an \"All vaults\" list with a vault whose query fails", () => {
   it("names that vault and its error above the other vaults' tasks", async () => {

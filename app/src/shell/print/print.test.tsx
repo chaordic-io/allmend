@@ -482,7 +482,7 @@ describe("R-3.6.52: printing a task list", () => {
     expect(present(tent.querySelector(".print-task__meta")).textContent).toContain(en["task.inParent"].replace("{title}", "Plan the trip"));
   });
 
-  const TEAM: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] };
+  const TEAM: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 };
 
   async function printList(hash: string, core: FakeCore) {
     window.location.hash = hash;

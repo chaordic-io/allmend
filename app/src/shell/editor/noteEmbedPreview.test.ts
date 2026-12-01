@@ -67,6 +67,17 @@ describe("R-3.6.106: which embeds draw as notes", () => {
     expect(chipLinks(coreParse("a.md", text)).map((l) => `${l.kind}:${l.target}`)).toEqual(["embed:Plan"]);
   });
 
+  it("an embed's line right under a table is the table's row, so a link chip", () => {
+    // A row needs no `|`: before the fix the line was both a table row and a note embed block,
+    // and the print layout drew the table once and lost the embed (found by layout.test.ts's
+    // property, seed -1626853663).
+    const text = "| [[Other]] | c \\| d |\n|:--|--:|\n  ![[Plan#Goals]]  ";
+    const specs = specsOf(text);
+    expect(specs.filter((s) => s.type === "noteEmbed")).toEqual([]);
+    expect(specs.filter((s) => s.type === "table")).toHaveLength(1);
+    expect(specs.flatMap((s) => (s.type === "link" ? [s.link.target] : []))).toContain("Plan");
+  });
+
   it("a line is alone only with nothing but white space around the link", () => {
     expect(aloneOnLine("a\n  x  \nb", 4, 5)).toEqual({ from: 2, to: 7 });
     expect(aloneOnLine("a x\n", 2, 3)).toBeNull();

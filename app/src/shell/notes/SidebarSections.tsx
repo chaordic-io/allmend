@@ -257,6 +257,13 @@ export function SidebarNotes({ route, onNavigate }: { readonly route: Route; rea
           followFilter
         />
       ))}
+      {/* The notes deleted within the retention period, with Restore (R-3.6.115). */}
+      <a className="nav__item sidebar__deleted" href={formatHash({ section: "deleted" })} aria-current={route.section === "deleted" ? "page" : undefined} onClick={onNavigate}>
+        <svg className="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />
+        </svg>
+        <span>{t("deleted.title")}</span>
+      </a>
     </div>
   );
 }

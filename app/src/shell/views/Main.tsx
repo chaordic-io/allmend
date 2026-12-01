@@ -22,6 +22,7 @@ import { SettingsView } from "./SettingsView";
 import { TaskQueryView } from "./TaskSection";
 import { SearchPage } from "../search/SearchPage";
 import { go as goTo } from "../go";
+import { RecentlyDeleted } from "../history/RecentlyDeleted";
 import { GLYPHS } from "../format";
 import { RowMenu } from "../tasks/RowMenu";
 import { filterProjects, shownStatus, useProjectFilter } from "../notes/projectFilter";
@@ -54,6 +55,7 @@ export const TITLES: Readonly<Record<Route["section"], MessageKey>> = {
   settings: "settings.title",
   search: "search.title",
   help: "help.agents.title",
+  deleted: "deleted.title",
 };
 
 export function Heading({ title, subtitle }: { readonly title: string; readonly subtitle?: string }) {
@@ -359,6 +361,13 @@ export function Main({ route }: { readonly route: Route }) {
         <section className="section" aria-labelledby={headingId}>
           {heading}
           <SettingsView />
+        </section>
+      );
+    case "deleted":
+      return (
+        <section className="section" aria-labelledby={headingId}>
+          {heading}
+          <RecentlyDeleted />
         </section>
       );
     case "help":

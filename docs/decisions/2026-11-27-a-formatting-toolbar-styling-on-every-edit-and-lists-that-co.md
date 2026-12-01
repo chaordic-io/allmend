@@ -6,7 +6,7 @@ decided-by: together         # agent | together | people
 people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [ux, format]           # one or two of the spec's areas, e.g. invoicing
 spec: ["3.1", "3.6"]         # the docs/SPEC.md section(s)
-tests: ["app/src/shell/editor/FormatToolbar.test.tsx", "app/src/shell/editor/formatting.test.ts", "app/src/shell/editor/diagram.test.ts", "app/src/shell/editor/diagramWidget.test.ts", "app/src/shell/editor/mermaidTokens.test.ts", "app/src/shell/editor/attachments.test.tsx", "app/src/csp.test.ts", "app/src/test/e2e/editing.e2e.ts", "app/src/test/e2e/diagrams.e2e.ts", "app/src/test/e2e/attachments.e2e.ts", "crates/vault-core/src/format/tests.rs: r_3_1_63", "crates/vault-core/src/session/tests.rs: r_3_6_49", "crates/vault-wasm/js/test/wasm.test.ts: R-3.6.49", "app/src-tauri/tests/core_bridge.rs: core_parse_note"]
+tests: ["app/src/shell/editor/FormatToolbar.test.tsx", "app/src/shell/editor/formatting.test.ts", "app/src/shell/editor/diagram.test.ts", "app/src/shell/editor/diagramWidget.test.ts", "app/src/shell/editor/mermaidTokens.test.ts", "app/src/shell/editor/attachments.test.tsx", "app/src/csp.test.ts", "app/src/test/e2e/editing.e2e.ts", "app/src/test/e2e/diagrams.e2e.ts", "app/src/test/e2e/attachments.e2e.ts", "crates/vault-core/src/format/tests.rs: r_3_1_63", "crates/vault-core/src/session/tests.rs: r_3_6_49", "crates/vault-wasm/js/test/wasm.timing.test.ts: R-3.6.49", "app/src-tauri/tests/core_bridge.rs: core_parse_note"]
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 

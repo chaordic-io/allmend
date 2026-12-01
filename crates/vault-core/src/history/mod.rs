@@ -12,12 +12,14 @@ pub mod compact;
 pub mod feed;
 pub mod overwrite;
 pub mod tail;
+pub mod versions;
 
 pub use activity::{EventKind, TaskEvent};
 pub use actor::{Actor, ActorError, ActorKind};
 pub use compact::{CompactReport, Retention, compact_records};
 pub use feed::{FeedGroup, group_feed};
 pub use overwrite::Overwritten;
+pub use versions::{VERSION_WINDOW, same_author, version_runs};
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -162,6 +164,10 @@ pub struct ChangeRecord {
     /// The change this one undid, if it is an undo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undoes: Option<ChangeId>,
+    /// The version (a record of this note) this change brought back, if it is a restore
+    /// (R-3.3.9, R-3.10.41).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restores: Option<ChangeId>,
     /// How many changes compaction merged into this record (0: an original record).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub merged: u32,
@@ -272,6 +278,7 @@ impl ChangeRecord {
             before,
             after: Some(after),
             undoes: None,
+            restores: None,
             merged: 0,
             merge: None,
             claim: None,
@@ -440,15 +447,24 @@ struct LogState {
     corrupt: usize,
     /// The newest known content hash per path (`None`: removed).
     latest: HashMap<VaultPath, Option<ContentHash>>,
+    /// Each change's position in `records` (the first, should an id repeat), so a lookup by id
+    /// is not a scan of the whole log.
+    by_id: HashMap<ChangeId, usize>,
+    /// The position of the last record touching each path (its `path` or `from`).
+    last_touching: HashMap<VaultPath, usize>,
 }
 
 impl LogState {
     fn absorb(&mut self, records: Vec<ChangeRecord>) {
-        for record in &records {
+        for (i, record) in records.iter().enumerate() {
+            let at = self.records.len() + i;
             if let Some(from) = &record.from {
                 self.latest.insert(from.clone(), None);
+                self.last_touching.insert(from.clone(), at);
             }
             self.latest.insert(record.path.clone(), record.after);
+            self.last_touching.insert(record.path.clone(), at);
+            self.by_id.entry(record.id.clone()).or_insert(at);
         }
         self.records.extend(records);
     }
@@ -704,7 +720,24 @@ impl History {
     /// Storage errors.
     pub fn get(&self, id: &ChangeId) -> Result<Option<ChangeRecord>, FsError> {
         self.refresh()?;
-        Ok(self.state().records.iter().find(|r| r.id == *id).cloned())
+        let state = self.state();
+        Ok(state
+            .by_id
+            .get(id)
+            .and_then(|&i| state.records.get(i))
+            .cloned())
+    }
+
+    /// The newest record touching `path` (as its path or the path it moved from), from what
+    /// was read so far: call [`History::refresh`] first for other processes' records.
+    #[must_use]
+    pub fn last_touching(&self, path: &VaultPath) -> Option<ChangeRecord> {
+        let state = self.state();
+        state
+            .last_touching
+            .get(path)
+            .and_then(|&i| state.records.get(i))
+            .cloned()
     }
 
     /// The newest recorded hash of `path`: `None` if history has no record of it, `Some(None)`

@@ -5,7 +5,7 @@ import { DEFAULT_ROUTE, formatHash, PAGES, parseHash, SECTIONS, type Route } fro
 const segment = fc.string({ minLength: 1, maxLength: 12 }).filter((s) => !s.includes("/"));
 const path = fc.array(segment, { minLength: 1, maxLength: 4 }).map((parts) => parts.join("/"));
 const route: fc.Arbitrary<Route> = fc.oneof(
-  fc.constantFrom("inbox", "today", "upcoming", "agents", "changes", "conflicts", "settings").map((section) => ({ section })),
+  fc.constantFrom("inbox", "today", "upcoming", "agents", "changes", "conflicts", "settings", "deleted").map((section) => ({ section })),
   fc.record({ section: fc.constant("changes" as const), actor: fc.string({ minLength: 1, maxLength: 30 }) }),
   fc.constantFrom("views", "notes").map((section) => ({ section })),
   fc.record({ section: fc.constantFrom("views", "notes"), path }),
@@ -25,6 +25,12 @@ describe("routes", () => {
         expect(parseHash(formatHash(r))).toEqual(r);
       }),
     );
+  });
+
+  it("R-3.6.115: addresses Recently deleted, and nothing under it", () => {
+    expect(formatHash({ section: "deleted" })).toBe("#/deleted");
+    expect(parseHash("#/deleted")).toEqual({ section: "deleted" });
+    expect(parseHash("#/deleted/x")).toBeNull();
   });
 
   it("R-3.6.95: addresses the Recommended setup help page, and no other topic", () => {

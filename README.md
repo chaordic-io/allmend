@@ -59,13 +59,18 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   `allmend add --gui`, which opens the app's quick capture (starting the app if it isn't running).
 - **Ranked full-text search** across your vaults.
 - **History and undo:** every write records who made it; undo any change in the app or with
-  `allmend undo`.
+  `allmend undo`. Each note has a History panel to view, compare and restore its versions (as far
+  as history keeps them: every change for 30 days by default, then one version a day), and
+  "Recently deleted" brings back a deleted note. "Undo all since…" in the Changes feed (or
+  `allmend undo --since`) undoes everything one agent did since a given time, keeping everyone
+  else's later edits and listing what it couldn't undo.
 - **Twelve languages:** English (US and UK), German (Germany and Switzerland), French, Italian,
   Spanish, Dutch, Swedish, Danish, Norwegian Bokmål and Finnish, with light and dark themes.
 - **The `allmend` CLI:** add, list, show, complete, edit, claim and release tasks; show, write,
   append to, edit, rename, move and delete notes (a new one from a template with `--template`),
   today's note with `allmend daily`; projects, folders, files and attachments; search,
-  lint, history and undo.
+  lint, history and undo; a note's versions (`allmend note history`, `note show --at`,
+  `note restore`, `note deleted`).
 - **Connect an agent** (desktop app, Settings → Agents): pick the agent app and Allmend sets it up
   with one button, after showing you the change: it runs the app's own command (Claude Code, Gemini
   CLI, OpenClaw) or adds one entry to its config file, keeping the rest of the file and a backup
@@ -108,20 +113,18 @@ desktop and web apps can't yet. It becomes part of a release with app sync (belo
 Planned, in roughly this order. None of it is in the first release.
 
 1. **LikeC4 diagrams** in notes, next to Mermaid.
-2. **Version history** per note: browse, compare and restore versions, recover deleted notes, and
-   undo everything one agent did since a given time.
-3. **Procedures:** checklists with decision points and branches, run as task trees that people and
+2. **Procedures:** checklists with decision points and branches, run as task trees that people and
    agents work through together.
-4. **Insights:** a link graph, note health (orphans, broken links) and stats on tasks, projects,
+3. **Insights:** a link graph, note health (orphans, broken links) and stats on tasks, projects,
    people and agents.
-5. **App sync:** the desktop and web apps sign in to a sync server and keep vaults in sync.
-6. **Notifications:** reminders, due and overdue tasks, and work assigned to you or waiting on you,
+4. **App sync:** the desktop and web apps sign in to a sync server and keep vaults in sync.
+5. **Notifications:** reminders, due and overdue tasks, and work assigned to you or waiting on you,
    on desktop, web and mobile.
-7. **Mobile:** iOS and Android apps with quick capture and widgets.
-8. **Sharing:** vaults shared with a team, with members and roles. The one-liner then becomes:
+6. **Mobile:** iOS and Android apps with quick capture and widgets.
+7. **Sharing:** vaults shared with a team, with members and roles. The one-liner then becomes:
    *where you, your team and your agents get work done together, in files you own.* A hosted
    service run by us, next to self-hosting, comes with it.
-9. **Approvals:** when an agent needs to act on the outside world (deploy, send, pay), it asks, you
+8. **Approvals:** when an agent needs to act on the outside world (deploy, send, pay), it asks, you
    approve, and the action is carried out with credentials the agent never sees. The gateway that
    does this will be a separate product.
 
@@ -175,7 +178,9 @@ make image smoke      # the server's container image and its self-hosting smoke 
   it with `allmend lint`. An agent without MCP reads and writes notes with `allmend note show`,
   `write --if-rev <rev>` (refused when the note changed since), `append`, `edit --replace … --with …`,
   `rename`, `move` and `delete`, each with `--as agent:<name>` so history names it; `allmend add`,
-  `done`, `edit`, `claim` and `release` take `--as agent:<name>` too.
+  `done`, `edit`, `claim` and `release` take `--as agent:<name>` too. An agent can take its own
+  changes back (`allmend undo --since <time> --as agent:<name>`, or MCP `undo`) and restore a
+  version over its own changes, never anyone else's.
   `allmend watch --as agent:<name>` attributes outside edits to that agent.
 - **A task's context:** the MCP tool `get_task_context` and `allmend context <id>` give an agent
   the task and the person's notes for it as text, and links to what may matter, each with its

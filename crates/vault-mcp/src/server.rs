@@ -564,6 +564,11 @@ fn args_schema(name: &str) -> Arc<rmcp::model::JsonObject> {
         "list_attachments" => s::<args::ListAttachments>(),
         "agenda" => s::<args::Agenda>(),
         "recent_changes" => s::<args::RecentChanges>(),
+        "note_history" => s::<args::NoteHistory>(),
+        "read_version" => s::<args::ReadVersion>(),
+        "restore_version" => s::<args::RestoreVersion>(),
+        "deleted_notes" => s::<args::DeletedNotes>(),
+        "undo" => s::<args::Undo>(),
         _ => s::<args::NoArgs>(),
     }
 }

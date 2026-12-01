@@ -2696,3 +2696,285 @@ fn r_3_10_39_templates_lists_and_note_new_template_expands() {
     assert_eq!(read(dir, "Launch.md"), "# Launch\n\nFor Launch\n");
     assert_eq!(read(dir, "Notes/Plan.md"), plan);
 }
+
+/// Waits a few milliseconds and gives the time: what `--since` takes after it.
+fn mark() -> String {
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let t = jiff::Timestamp::now().to_string();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    t
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // One scenario: an agent's work, a dry run, the undo, the versions.
+fn r_3_3_101_undo_since_note_history_show_at_restore_and_deleted() {
+    // R-3.3.101, R-3.10.41, R-3.10.42 (docs/proposals/version-history.md step 3).
+    let tmp = init();
+    let dir = tmp.path();
+    ok_fed(dir, &["note", "write", "Plan.md"], "# Plan\n\nOne\n");
+    let first = read(dir, "Plan.md");
+    let t0 = mark();
+    let claude = ["--as", "agent:claude"];
+    ok(
+        dir,
+        &[&["note", "append", "Plan.md", "Two"][..], &claude].concat(),
+    );
+    ok(
+        dir,
+        &[&["note", "append", "Ideas.md", "# Ideas"][..], &claude].concat(),
+    );
+    // The person's later edit, away from the agent's line.
+    ok(
+        dir,
+        &[
+            "note",
+            "edit",
+            "Plan.md",
+            "--replace",
+            "# Plan",
+            "--with",
+            "# Plan (mine)",
+        ],
+    );
+    let plan = read(dir, "Plan.md");
+
+    // A dry run lists and writes nothing; it exits 0.
+    let out = ok(
+        dir,
+        &[&["undo", "--since", &t0, "--dry-run"][..], &claude].concat(),
+    );
+    assert!(
+        out.starts_with("Would undo 2 change(s), newest first:\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Nothing was written. To undo these, add --until "),
+        "{out}"
+    );
+    assert_eq!(read(dir, "Plan.md"), plan);
+    assert!(dir.join("Ideas.md").exists(), "a dry run deletes nothing");
+    // An agent can't undo someone else's (R-3.10.42): exit 1, nothing written.
+    let r = refused(
+        dir,
+        &[&["undo", "--since", &t0, "--actor", "cli"][..], &claude].concat(),
+        "",
+        1,
+    );
+    assert!(r.err.contains("only its own changes"), "{}", r.err);
+    assert_eq!(read(dir, "Plan.md"), plan);
+    // No actor and no `--as`: say whose.
+    let r = refused(dir, &["undo", "--since", &t0], "", 2);
+    assert!(r.err.contains("say whose changes to undo"), "{}", r.err);
+    let r = refused(
+        dir,
+        &["undo", "c-0000000000000000000000", "--since", &t0],
+        "",
+        2,
+    );
+    assert!(r.err.contains("cannot be used with"), "{}", r.err);
+    // The kinds `--actor` takes: the agents' changes, Claude's among them.
+    let v = json(
+        dir,
+        &["undo", "--since", &t0, "--actor", "agents", "--dry-run"],
+    );
+    assert_eq!(v["undone"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["undone"][0]["actor"], "agent:claude", "{v}");
+    assert_eq!(read(dir, "Plan.md"), plan);
+
+    let v = json(dir, &["undo", "--since", &t0, "--actor", "agent:claude"]);
+    assert_eq!(v["dry_run"], false);
+    assert_eq!(v["undone"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["undone"][0]["path"], "Ideas.md");
+    assert!(v["skipped"].as_array().unwrap().is_empty(), "{v}");
+    assert!(!dir.join("Ideas.md").exists());
+    assert_eq!(read(dir, "Plan.md"), "# Plan (mine)\n\nOne\n");
+
+    // The note's versions, one of them shown, and restored.
+    let h = json(dir, &["note", "history", "Plan.md"]);
+    let versions: Vec<&Value> = h["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["versions"].as_array().unwrap())
+        .collect();
+    assert_eq!(versions.len(), 4, "{h}");
+    assert_eq!(versions[0]["current"], true);
+    let oldest = versions[3]["change"].as_str().unwrap().to_owned();
+    let text = ok(dir, &["note", "history", "plan"]);
+    assert!(
+        text.contains("agent:claude") && text.contains("(current"),
+        "{text}"
+    );
+    assert_eq!(
+        ok(dir, &["note", "show", "Plan.md", "--at", &oldest]),
+        first
+    );
+    let v = json(dir, &["note", "show", "Plan.md", "--at", &oldest]);
+    assert_eq!(v["text"], first.as_str());
+    let out = ok(dir, &["note", "restore", "Plan.md", "--to", &oldest]);
+    assert!(
+        out.starts_with(&format!("Restored Plan.md to {oldest} as c-")),
+        "{out}"
+    );
+    assert_eq!(read(dir, "Plan.md"), first);
+    // A stale rev is refused, and nothing is written.
+    let r = refused(
+        dir,
+        &[
+            "note",
+            "restore",
+            "Plan.md",
+            "--to",
+            &oldest,
+            "--if-rev",
+            &"0".repeat(64),
+        ],
+        "",
+        1,
+    );
+    assert!(r.err.contains("rev"), "{}", r.err);
+    assert_eq!(read(dir, "Plan.md"), first);
+
+    // The deleted note, listed and brought back.
+    let gone = json(dir, &["note", "deleted"]);
+    assert_eq!(gone["notes"][0]["path"], "Ideas.md", "{gone}");
+    let delete = gone["notes"][0]["change"].as_str().unwrap().to_owned();
+    assert!(ok(dir, &["note", "deleted"]).contains("Ideas.md"));
+    ok(dir, &["note", "restore", "Ideas.md", "--to", &delete]);
+    assert!(dir.join("Ideas.md").exists());
+    assert_eq!(
+        ok(dir, &["note", "deleted"]),
+        "No notes were deleted within the history's retention.\n"
+    );
+
+    // An agent's change someone edited since in the same place is left: exit 4.
+    let t1 = mark();
+    ok(
+        dir,
+        &[
+            &[
+                "note",
+                "edit",
+                "Plan.md",
+                "--replace",
+                "One",
+                "--with",
+                "Uno",
+            ][..],
+            &claude,
+        ]
+        .concat(),
+    );
+    ok(
+        dir,
+        &[
+            "note",
+            "edit",
+            "Plan.md",
+            "--replace",
+            "Uno",
+            "--with",
+            "Eins",
+        ],
+    );
+    let r = refused(
+        dir,
+        &[&["undo", "--since", &t1][..], &claude].concat(),
+        "",
+        4,
+    );
+    assert!(r.out.contains("Left 1 change(s) as they are:"), "{}", r.out);
+    assert!(
+        r.out.contains("changed since in the same place"),
+        "{}",
+        r.out
+    );
+    assert!(read(dir, "Plan.md").contains("Eins"));
+}
+
+/// The id of the newest change in the vault.
+fn newest_change(dir: &Path) -> String {
+    json(dir, &["history", "--limit", "1"])["changes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn r_3_3_60_an_agent_undoes_its_own_change_by_id_and_no_one_elses() {
+    // R-3.3.60, R-3.10.42: `undo <change> --as agent:<name>` acts as the agent, which takes
+    // back only its own changes: another's is exit 1 with nothing written.
+    let tmp = init();
+    let dir = tmp.path();
+    ok_fed(dir, &["note", "write", "Plan.md"], "# Plan\n\nOne\n");
+    let mine = newest_change(dir);
+    let claude = ["--as", "agent:claude"];
+    ok(
+        dir,
+        &[&["note", "append", "Plan.md", "Two"][..], &claude].concat(),
+    );
+    let its = newest_change(dir);
+    let plan = read(dir, "Plan.md");
+    let r = refused(dir, &[&["undo", &mine][..], &claude].concat(), "", 1);
+    assert!(r.err.contains("only its own changes"), "{}", r.err);
+    assert_eq!(read(dir, "Plan.md"), plan);
+    let v = json(dir, &[&["undo", &its][..], &claude].concat());
+    assert_eq!(v["undone"], its.as_str(), "{v}");
+    assert_eq!(read(dir, "Plan.md"), "# Plan\n\nOne\n");
+    assert_eq!(
+        actors(dir, "Plan.md").last().map(String::as_str),
+        Some("agent:claude")
+    );
+}
+
+#[test]
+fn r_3_3_101_undo_since_without_whose_is_a_usage_error_outside_a_vault_too() {
+    // R-3.3.101: no `--actor` and no `--as` agent is exit 2, checked before the vault opens.
+    // Regression (review finding vault-cli#2): outside a vault it exited 3.
+    let tmp = tempfile::tempdir().unwrap();
+    let r = run_in(tmp.path(), &["undo", "--since", "2026-01-01T00:00:00Z"]);
+    assert_eq!(r.code, 2, "{}{}", r.out, r.err);
+    assert!(r.err.contains("say whose changes to undo"), "{}", r.err);
+    assert!(
+        test_support::error_log_lines(&r.err).is_empty(),
+        "{}",
+        r.err
+    );
+}
+
+#[test]
+fn r_3_10_41_a_deleted_notes_path_is_that_note_not_another_of_the_same_name() {
+    // R-3.3.101, R-3.10.41: `note deleted` prints a deleted note's path; `note history`,
+    // `show --at` and `restore` take it even when a live note elsewhere has the same file name.
+    // Regression (review finding vault-cli#1): `Ideas.md` resolved to `Archive/Ideas.md`.
+    let tmp = init();
+    let dir = tmp.path();
+    ok_fed(dir, &["note", "write", "Ideas.md"], "# Root ideas\n");
+    ok_fed(dir, &["note", "write", "Archive/Ideas.md"], "# Old ideas\n");
+    ok(dir, &["note", "delete", "Ideas.md"]);
+    let gone = json(dir, &["note", "deleted"]);
+    assert_eq!(gone["notes"][0]["path"], "Ideas.md", "{gone}");
+    let delete = gone["notes"][0]["change"].as_str().unwrap().to_owned();
+    let h = json(dir, &["note", "history", "Ideas.md"]);
+    assert_eq!(h["path"], "Ideas.md", "{h}");
+    let first = h["groups"][0]["versions"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["change"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        ok(dir, &["note", "show", "Ideas", "--at", &first]),
+        "# Root ideas\n"
+    );
+    ok(dir, &["note", "restore", "Ideas.md", "--to", &delete]);
+    assert_eq!(read(dir, "Ideas.md"), "# Root ideas\n");
+    assert_eq!(read(dir, "Archive/Ideas.md"), "# Old ideas\n");
+    // With the root note back, a file name still finds the live note it names.
+    assert_eq!(
+        json(dir, &["note", "history", "Archive/Ideas"])["path"],
+        "Archive/Ideas.md"
+    );
+}

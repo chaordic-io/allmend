@@ -393,6 +393,7 @@ fn history_of(
                 before: prev,
                 after,
                 undoes: None,
+                restores: None,
                 merged: 0,
                 merge: None,
                 claim: None,

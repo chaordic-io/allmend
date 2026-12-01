@@ -813,7 +813,7 @@ describe("R-3.6.21: [[ autocomplete", () => {
 
   it("R-3.2.22: offers only the notes of this note's vault, where the link resolves", async () => {
     const { editor, core, root } = await openNote();
-    core.data.vaults = [...core.data.vaults, { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] }];
+    core.data.vaults = [...core.data.vaults, { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 }];
     core.data.search = [
       { kind: "notes", vault: "v-personal" as VaultId, path: "Meeting agenda.md" as NotePath, label: "Meeting agenda", insert: "Meeting agenda" },
       { kind: "notes", vault: "v-team" as VaultId, path: "Meeting notes.md" as NotePath, label: "Meeting notes", insert: "Meeting notes" },

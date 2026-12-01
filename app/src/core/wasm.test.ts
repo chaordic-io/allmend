@@ -235,6 +235,25 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.restore(v, "c-9")).toEqual({ files: [] });
     expect(fake.vaults[0]?.calls).toContain("restore c-9");
     expect(events.slice(before)).toEqual([{ kind: "vaultChanged", vault: v, paths: ["a.md"] }]);
+    // Restoring a version (R-3.10.41) is a write through the client, with the hash as read; a
+    // note's versions, one version and the deleted notes are reads of that vault.
+    expect(await core.restoreVersion(v, "Plan.md" as NotePath, "c-3", null)).toEqual({ files: [] });
+    expect(fake.vaults[0]?.calls).toContain("restoreVersion Plan.md c-3 null");
+    expect(await core.noteVersions(v, "Plan.md" as NotePath)).toMatchObject({ path: "Plan.md", groups: [] });
+    expect(fake.vaults[0]?.calls).toContain("noteVersions Plan.md null");
+    await core.noteVersions(v, "Plan.md" as NotePath, 50);
+    expect(fake.vaults[0]?.calls).toContain("noteVersions Plan.md 50");
+    expect(await core.readVersion(v, "Plan.md" as NotePath, "c-3")).toMatchObject({ text: "# Old\n" });
+    expect(fake.vaults[0]?.calls).toContain("readVersion Plan.md c-3");
+    expect(await core.deletedNotes(v, "2026-11-01T00:00:00Z")).toEqual([]);
+    expect(fake.vaults[0]?.calls).toContain("deletedNotes 2026-11-01T00:00:00Z");
+    // A bulk undo (R-3.10.42), dry run or not, is a write through the client, with the request
+    // as given: the actor or kind, and the dry run's `until` so it covers only what that showed.
+    const request = { since: "2026-11-25T09:00:00Z", until: "2026-11-25T10:00:00Z", actor: "agent:claude", actorKind: "agents" } as const;
+    expect(await core.undoSince(v, request, true)).toMatchObject({ dry_run: true });
+    expect(fake.vaults[0]?.calls).toContain(`undoSince ${JSON.stringify(request)} true`);
+    expect(await core.undoChanges(v, ["c-4", "c-5"], false)).toMatchObject({ dry_run: false, undone: [] });
+    expect(fake.vaults[0]?.calls).toContain("undoChanges c-4,c-5 false");
     // An agent's settings (R-3.3.88) are a write through the client too.
     await core.setAgent(v, "claude", { claim: "unassigned" });
     expect(fake.vaults[0]?.calls).toContain("setAgent claude");
@@ -366,6 +385,18 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
       [{ code: "io", message: "permission lapsed" }, "refresh"],
       [{ code: "internal", message: "bug" }, "refresh"],
     ]);
+  });
+
+  it("R-3.6.116: lists each vault's summary as the vault has it now, not as it opened", async () => {
+    // Before the fix `listVaults` gave the summary read at open, so in the browser Settings
+    // showed a `history_days` another tab or device changed only after a reopen.
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const v = await core.openVault(BROWSER_VAULT);
+    const vault = fake.vaults[0];
+    if (vault === undefined) throw new Error("no vault opened");
+    vault.summary = () => ({ id: v.id, name: v.name, location: { kind: "browser" }, history_days: 90 });
+    expect((await core.listVaults())[0]?.history_days).toBe(90);
   });
 
   it("gives each picked folder its own vault, whatever the folders are called", async () => {

@@ -246,7 +246,7 @@ describe("R-3.6.105: a view's \"…\" bookmarks it in its own vault", () => {
   it("bookmarks the view of the vault the route names, then offers to remove it", async () => {
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] }];
+    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 }];
     core.data.notes["views/Writing.md"] = { ...new NoteBuilder("views/Writing.md", "Writing").heading(1, "Writing").query("#writing is:open").build(), hash: "h" };
     core.data.tasks["#writing is:open\n"] = [];
     window.location.hash = "#/views/views/Writing.md?vault=v-team";

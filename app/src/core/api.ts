@@ -14,11 +14,14 @@ import type {
   CaptureResult,
   ChangeEntry,
   Conflict,
+  BulkUndo,
   ContextOptions,
   ContextPack,
   ContextTextCheck,
+  ContentHash,
   CoreEvent,
   DateOrder,
+  DeletedNote,
   Embed,
   FileInfo,
   FolderEntry,
@@ -33,6 +36,7 @@ import type {
   NoteDocument,
   NotePath,
   NoteSummary,
+  NoteVersions,
   Op,
   ParsedNote,
   ProjectSummary,
@@ -51,7 +55,9 @@ import type {
   TemplateText,
   VaultId,
   VaultScope,
+  UndoSince,
   VaultSummary,
+  VersionText,
 } from "./types";
 
 export type Unsubscribe = () => void;
@@ -216,6 +222,31 @@ export interface CoreApi {
 
   /** The Changes feed, newest first. */
   history(scope: VaultScope, filter: HistoryFilter): Promise<readonly ChangeEntry[]>;
+  /**
+   * A note's versions, newest first, as far as history keeps them (R-3.10.41): one author's
+   * changes with no gap over 15 minutes are one entry. At most `limit` versions; `more` says
+   * whether there are older ones. `notFound` when history has none.
+   */
+  noteVersions(vault: VaultId, path: NotePath, limit?: number): Promise<NoteVersions>;
+  /** One version's text and parse; `notFound` for a change that is no version of this note, `unavailable` when history no longer has its text. */
+  readVersion(vault: VaultId, path: NotePath, change: string): Promise<VersionText>;
+  /**
+   * Restores a version as a new change by this app (R-3.10.41), which undo takes back; it asks
+   * nothing itself. `expected` is the note's hash as read (null: the note is deleted); a note
+   * changed since is `conflict`. A deleted note whose path is taken comes back as
+   * `<name> (restored YYYY-MM-DD).md` (`created`).
+   */
+  restoreVersion(vault: VaultId, path: NotePath, change: string, expected: ContentHash | null): Promise<ApplyResult>;
+  /**
+   * Undoes an actor's (or a kind's) changes since a time, newest first (R-3.10.42): what is
+   * clean is undone, the rest reported in `skipped` and left as it is. `dryRun` writes nothing
+   * and says what a run now would do; pass its `until` back to cover only what it showed.
+   */
+  undoSince(vault: VaultId, request: UndoSince, dryRun: boolean): Promise<BulkUndo>;
+  /** Undoes these changes newest first, as `undoSince` does them (R-3.10.42): "Undo" after a bulk undo, with its `undo` ids. */
+  undoChanges(vault: VaultId, changes: readonly string[], dryRun: boolean): Promise<BulkUndo>;
+  /** The notes deleted within the retention period (or since `since`), newest first (R-3.10.41). */
+  deletedNotes(vault: VaultId, since?: string): Promise<readonly DeletedNote[]>;
   /** Marks review-mode changes as reviewed. */
   acknowledge(vault: VaultId, changes: readonly string[]): Promise<void>;
   /** Open conflict callouts. */

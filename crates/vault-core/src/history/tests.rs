@@ -40,6 +40,7 @@ fn rec(
         before,
         after,
         undoes: None,
+        restores: None,
         merged: 0,
         merge: None,
         claim: None,
@@ -184,6 +185,8 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
                     before,
                     after,
                     undoes: (n % 3 == 0).then(|| ChangeId::new(time, n / 3)),
+                    // R-3.3.9, R-3.10.41: a restore's record names the version it brought back.
+                    restores: (n % 5 == 0).then(|| ChangeId::new(time, n / 5)),
                     merged,
                     merge: merge.map(Box::new),
                     claim: claim.map(Box::new),
@@ -1219,6 +1222,34 @@ fn r_3_3_12_a_run_back_to_its_start_keeps_its_merge_notes() {
 }
 
 #[test]
+fn r_3_3_12_a_merged_run_is_no_restore_but_a_lone_restore_stays_one() {
+    // R-3.3.12, R-3.10.41: a day's merged record spans many changes, so it does not claim to
+    // restore the version its last record brought back; a restore alone in its day keeps it.
+    let now = ts("2026-11-25T12:00:00Z");
+    let t = "2026-10-01T09:00:00Z";
+    let edit = rec(1, t, Actor::Cli, "a.md", Some("v0"), Some("v1"));
+    let mut restore = rec(2, t, Actor::Cli, "a.md", Some("v1"), Some("v2"));
+    restore.restores = Some(edit.id.clone());
+    let kept = compact_records(&[edit.clone(), restore.clone()], now, &Retention::default());
+    assert_eq!(kept.len(), 1, "{kept:#?}");
+    assert_eq!(
+        (kept[0].id.clone(), kept[0].merged, kept[0].restores.clone()),
+        (restore.id.clone(), 2, None)
+    );
+    let mut alone = rec(
+        3,
+        "2026-10-02T09:00:00Z",
+        Actor::Cli,
+        "a.md",
+        Some("v2"),
+        Some("v1"),
+    );
+    alone.restores = Some(edit.id.clone());
+    let kept = compact_records(&[edit, restore, alone.clone()], now, &Retention::default());
+    assert_eq!(kept.last(), Some(&alone));
+}
+
+#[test]
 fn r_3_3_12_compaction_runs_at_most_once_a_day_and_only_when_due() {
     // R-3.3.12: compaction at open runs when the oldest record is past the retention period,
     // and looks at most once a day.
@@ -1486,4 +1517,29 @@ fn r_3_3_79_a_note_s_lineage_follows_its_renames_and_stops_at_another_file() {
             .unwrap()),
         Vec::<ChangeId>::new()
     );
+}
+
+proptest! {
+    #[test]
+    fn the_index_by_id_and_by_path_agrees_with_a_scan(steps in prop::collection::vec((0u8..4, 0u8..3, 0u8..3), 0..24), split in 0usize..24) {
+        // `get` and `last_touching` read an index kept as the log is read; it gives what a scan
+        // of every record gives, also when the log is read in two parts.
+        let records = valid_log(&steps);
+        let split = split.min(records.len());
+        let (fs, history) = history_with(&records[..split]);
+        history.refresh().unwrap();
+        let other = History::new(fs);
+        for r in &records[split..] {
+            other.append(r).unwrap();
+        }
+        for r in &records {
+            prop_assert_eq!(history.get(&r.id).unwrap().map(|g| g.id), Some(r.id.clone()));
+        }
+        prop_assert_eq!(history.get(&ChangeId::new(ts("2027-01-01T00:00:00Z"), 999)).unwrap(), None);
+        for name in ["a.md", "b.md", "W/a.md", "none.md"] {
+            let path = VaultPath::new(name).unwrap();
+            let scanned = records.iter().rfind(|r| r.touches(&path)).map(|r| r.id.clone());
+            prop_assert_eq!(history.last_touching(&path).map(|r| r.id), scanned);
+        }
+    }
 }

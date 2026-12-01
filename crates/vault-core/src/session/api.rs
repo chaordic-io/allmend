@@ -52,6 +52,9 @@ pub struct VaultSummary {
     /// Its in-between task statuses, in order (`statuses`, R-3.1.65, R-3.10.24): the status
     /// menu's and `group: status`'s.
     pub statuses: Vec<String>,
+    /// How many days its history keeps every change (`history_days`, R-3.3.100): Settings shows
+    /// and changes it.
+    pub history_days: u32,
 }
 
 /// Where a vault lives (`app/src/core/types.ts` `VaultSummary.location`).
@@ -1262,6 +1265,12 @@ pub enum Op {
         #[serde(default)]
         template: Option<VaultPath>,
     },
+    /// Set `history_days` in `config.toml` (R-3.3.100), or remove it (`null`, the default).
+    SetHistoryDays {
+        /// Days, from 30 to 3650; `null` removes the key.
+        #[serde(default)]
+        days: Option<u32>,
+    },
     /// Bookmark a note, a heading, a view or a file (R-3.3.99): a list item with its link
     /// appended to the bookmarks note, which is made when missing; nothing is written when it is
     /// bookmarked already.
@@ -1590,6 +1599,215 @@ pub struct HistoryFilter {
     /// At most this many (newest first), after every other filter; the feed pages by asking for
     /// more (R-3.6.23).
     pub limit: Option<usize>,
+}
+
+/// One version of a note (R-3.10.41): one change history keeps of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteVersion {
+    /// The change that made it, the id `read_version` and `restore_version` take.
+    pub change: ChangeId,
+    /// Who made it.
+    pub actor: Actor,
+    /// When, RFC 3339 in UTC.
+    pub at: String,
+    /// What the change did to the note.
+    pub op: ChangeOp,
+    /// Where the note was then (a rename: its new path).
+    pub path: VaultPath,
+    /// For a rename or move, the path before.
+    pub from: Option<VaultPath>,
+    /// The version's content hash: the text after the change; for a delete, the text it removed.
+    pub hash: Option<ContentHash>,
+    /// How many changes compaction merged into it (0: one change; R-3.3.12).
+    pub merged: u32,
+    /// The change it undid, if it was an undo.
+    pub undoes: Option<ChangeId>,
+    /// The version it brought back, if it was a restore, and that version's time.
+    pub restores: Option<ChangeId>,
+    /// The restored version's time, when history still has it.
+    pub restores_at: Option<String>,
+    /// Whether history still has its text (`read_version` gives it).
+    pub available: bool,
+    /// Whether it is the note's text now.
+    pub current: bool,
+    /// What it did to the note's tasks (R-3.3.95), in order.
+    pub events: Vec<ActivityEvent>,
+}
+
+/// One entry of a note's History (R-3.10.41; version-history §Q-a 2 (a)): an author's run of
+/// changes with no gap over 15 minutes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionGroup {
+    /// Who made them.
+    pub actor: Actor,
+    /// The oldest change's time.
+    pub start: String,
+    /// The newest change's time.
+    pub end: String,
+    /// The versions, newest first; the first is the entry's version.
+    pub versions: Vec<NoteVersion>,
+}
+
+/// A note's versions, newest first (R-3.10.41).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteVersions {
+    /// The vault id.
+    pub vault: String,
+    /// The note's path, as the vault spells it.
+    pub path: VaultPath,
+    /// The entries, newest first.
+    pub groups: Vec<VersionGroup>,
+    /// Whether history has older versions than the `limit` gave.
+    pub more: bool,
+}
+
+/// The text of one version (R-3.10.41).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VersionText {
+    /// The change.
+    pub change: ChangeId,
+    /// Where the note was then.
+    pub path: VaultPath,
+    /// Its text.
+    pub text: String,
+    /// Its hash.
+    pub hash: ContentHash,
+    /// The core's parse of `text`, so the app draws it without parsing markdown (E12).
+    pub parsed: ParsedNote,
+    /// "Compare with current": the lines from this version to the note's text now, in order
+    /// (a deleted note's text now is empty).
+    pub compare: Vec<DiffLine>,
+}
+
+/// One line of a comparison (R-3.10.41).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffLine {
+    /// Whether the line is in both, only in the older text, or only in the newer.
+    pub kind: DiffKind,
+    /// The line, without its ending.
+    pub text: String,
+}
+
+/// Where a compared line is (R-3.10.41).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffKind {
+    /// In both.
+    Same,
+    /// Only in the older text (the version).
+    Removed,
+    /// Only in the newer text (the note now).
+    Added,
+}
+
+/// A note deleted within the retention period (R-3.10.41), for "Recently deleted".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedNote {
+    /// The vault id.
+    pub vault: String,
+    /// Where it was.
+    pub path: VaultPath,
+    /// Its title when it was deleted (its first heading, else its file name), when history
+    /// still has its text.
+    pub title: Option<String>,
+    /// When, RFC 3339 in UTC.
+    pub deleted_at: String,
+    /// Who deleted it.
+    pub actor: Actor,
+    /// The delete's change: `restore_version` with it brings the note back.
+    pub change: ChangeId,
+}
+
+/// Which changes to undo at once (R-3.10.42; docs/proposals/version-history.md step 3): one
+/// actor's, or one kind of actor's, at or after `since` and at or before `until`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoSince {
+    /// RFC 3339: the oldest change to undo is at or after it.
+    pub since: String,
+    /// RFC 3339: only changes at or before it (default: now), so a confirmed undo covers what
+    /// its dry run showed and nothing made after it.
+    #[serde(default)]
+    pub until: Option<String>,
+    /// Only this actor's changes (an agent in any letter case of its name, R-3.10.7).
+    #[serde(default)]
+    pub actor: Option<Actor>,
+    /// Only this kind's (`people`, `agents`, `devices`, `apps`, as the feed's filter, R-3.10.7);
+    /// with `actor`, both apply. One of the two is needed.
+    #[serde(default)]
+    pub actor_kind: Option<String>,
+}
+
+/// What a bulk undo did, or, in a dry run, would do (R-3.10.42).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkUndo {
+    /// The vault id.
+    pub vault: String,
+    /// Whether nothing was written: what a run now would do.
+    pub dry_run: bool,
+    /// RFC 3339: the newest time a change could have to be covered (`until`, or when it ran);
+    /// pass it back as `until` to undo what a dry run showed.
+    pub until: String,
+    /// The changes undone (would be undone), newest first.
+    pub undone: Vec<UndoneChange>,
+    /// The changes left as they are, newest first, each with why.
+    pub skipped: Vec<SkippedChange>,
+}
+
+/// A change a bulk undo took back (R-3.10.42).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndoneChange {
+    /// The change.
+    pub change: ChangeId,
+    /// Who made it.
+    pub actor: Actor,
+    /// When, RFC 3339 in UTC.
+    pub at: String,
+    /// What it did.
+    pub op: ChangeOp,
+    /// The file (a rename: its new path).
+    pub path: VaultPath,
+    /// For a rename, the path before (where the undo puts it back).
+    pub from: Option<VaultPath>,
+    /// The undo's own change, which undo takes back in turn; `None` in a dry run.
+    pub undo: Option<ChangeId>,
+    /// Whether the file had moved on and the change was taken back on top of the newer text
+    /// with the clean 3-way merge (R-3.10.7).
+    pub merged: bool,
+}
+
+/// Why a bulk undo left a change as it is (R-3.10.42).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    /// The file changed since in the same place: taking the change back would need a conflict
+    /// callout, or the file was removed since. Nothing was written (§Q-a 4 (a)).
+    MovedOn,
+    /// It is undone already (an undo of it stands), or the file no longer holds what it did.
+    AlreadyUndone,
+    /// History no longer has the text it needs (compacted or removed).
+    Unavailable,
+    /// Reading or writing the file failed; `message` says how.
+    Failed,
+}
+
+/// A change a bulk undo left as it is (R-3.10.42).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedChange {
+    /// The change.
+    pub change: ChangeId,
+    /// Who made it.
+    pub actor: Actor,
+    /// When, RFC 3339 in UTC.
+    pub at: String,
+    /// What it did.
+    pub op: ChangeOp,
+    /// The file (a rename: its new path).
+    pub path: VaultPath,
+    /// Why it was left.
+    pub reason: SkipReason,
+    /// For `failed`, what went wrong, in English, for logs.
+    pub message: Option<String>,
 }
 
 /// An agent's activity in a vault by local day (R-3.10.37).

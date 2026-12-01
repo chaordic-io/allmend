@@ -248,6 +248,8 @@ export interface VaultSummary {
    * config spells them; `["In progress", "Blocked", "Waiting"]` when the config has no `statuses`.
    */
   readonly statuses: readonly string[];
+  /** How many days the vault's history keeps every change (`history_days`, R-3.3.100): 30 to 3650, 30 by default. */
+  readonly history_days: number;
 }
 
 /**
@@ -993,6 +995,8 @@ export type Op =
   | { readonly kind: "add_tasks_from_template"; readonly template: NotePath; readonly target: TaskTarget }
   /** `daily_template` in config.toml (R-3.3.98); null removes it. */
   | { readonly kind: "set_daily_template"; readonly template: NotePath | null }
+  /** `history_days` in config.toml (R-3.3.100): 30 to 3650 days; null removes it (the default, 30). */
+  | { readonly kind: "set_history_days"; readonly days: number | null }
   /** Bookmarks a note, a heading, a view or a file (R-3.3.99): one line appended to the bookmarks note, made when missing; nothing when bookmarked already. */
   | { readonly kind: "bookmark"; readonly target: LinkTo }
   /** Removes the bookmark on that line of the bookmarks note (R-3.3.99), when its link is still `link` (the item's `link` from `bookmarks`); another link on that line (the note changed since it was read) is `invalid` with field `link`. */
@@ -1296,6 +1300,135 @@ export interface OverwrittenChange {
   readonly actor: Actor;
   /** RFC 3339 in UTC. */
   readonly at: string;
+}
+
+/** session::api `NoteVersion`: one version of a note, one change history keeps of it (R-3.10.41). */
+export interface NoteVersion {
+  /** The change that made it: what `readVersion` and `restoreVersion` take. */
+  readonly change: string;
+  readonly actor: Actor;
+  /** RFC 3339 in UTC. */
+  readonly at: string;
+  readonly op: ChangeOp;
+  /** Where the note was then (a rename: its new path). */
+  readonly path: NotePath;
+  /** For a rename or move, the path before. */
+  readonly from: NotePath | null;
+  /** The text after the change; for a delete, the text it removed. */
+  readonly hash: ContentHash | null;
+  /** How many changes compaction merged into it (0: one change; R-3.3.12). */
+  readonly merged: number;
+  /** The change it undid, if it was an undo. */
+  readonly undoes: string | null;
+  /** The version it brought back, if it was a restore. */
+  readonly restores: string | null;
+  /** That version's time, when history still has it. */
+  readonly restores_at: string | null;
+  /** Whether history still has its text. */
+  readonly available: boolean;
+  /** Whether it is the note's text now. */
+  readonly current: boolean;
+  /** What it did to the note's tasks (R-3.3.95). */
+  readonly events: readonly ActivityEvent[];
+}
+
+/** session::api `VersionGroup`: one author's run of changes with no gap over 15 minutes (version-history §Q-a 2 (a)). */
+export interface VersionGroup {
+  readonly actor: Actor;
+  /** The oldest change's time. */
+  readonly start: string;
+  /** The newest change's time. */
+  readonly end: string;
+  /** Newest first; the first is the entry's version. */
+  readonly versions: readonly NoteVersion[];
+}
+
+/** session::api `NoteVersions`: a note's versions, newest first (R-3.10.41). */
+export interface NoteVersions {
+  readonly vault: VaultId;
+  /** The note's path as the vault spells it. */
+  readonly path: NotePath;
+  readonly groups: readonly VersionGroup[];
+  /** Whether history has older versions than the limit gave. */
+  readonly more: boolean;
+}
+
+/** session::api `VersionText`: one version's text and the core's parse of it (R-3.10.41). */
+export interface VersionText {
+  readonly change: string;
+  readonly path: NotePath;
+  readonly text: string;
+  readonly hash: ContentHash;
+  readonly parsed: ParsedNote;
+  /** "Compare with current": the lines from this version to the note's text now, in order (R-3.10.41). */
+  readonly compare: readonly DiffLine[];
+}
+
+/** session::api `DiffLine`: one compared line, in both, only in the version (`removed`) or only in the text now (`added`). */
+export interface DiffLine {
+  readonly kind: "same" | "removed" | "added";
+  readonly text: string;
+}
+
+/** session::api `DeletedNote`: a note deleted within the retention period (R-3.10.41). */
+export interface DeletedNote {
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  /** Its title when deleted, when history still has its text. */
+  readonly title: string | null;
+  readonly deleted_at: string;
+  readonly actor: Actor;
+  /** The delete: `restoreVersion` with it brings the note back. */
+  readonly change: string;
+}
+
+/** session::api `UndoSince`: which changes a bulk undo covers (R-3.10.42): one actor's or one kind's, at or after `since`, at or before `until` (default: now). */
+export interface UndoSince {
+  readonly since: string;
+  /** Pass a dry run's `until` back, so the undo covers what it showed and nothing newer. */
+  readonly until?: string;
+  readonly actor?: Actor;
+  readonly actorKind?: "people" | "agents" | "devices" | "apps";
+}
+
+/** session::api `UndoneChange`: a change a bulk undo took back (R-3.10.42). */
+export interface UndoneChange {
+  readonly change: string;
+  readonly actor: Actor;
+  readonly at: string;
+  readonly op: ChangeOp;
+  /** The file (a rename: its new path). */
+  readonly path: NotePath;
+  readonly from: NotePath | null;
+  /** The undo's own change; null in a dry run. */
+  readonly undo: string | null;
+  /** Taken back on top of newer text with the clean 3-way merge. */
+  readonly merged: boolean;
+}
+
+/** session::api `SkipReason`: why a bulk undo left a change (R-3.10.42). */
+export type SkipReason = "moved_on" | "already_undone" | "unavailable" | "failed";
+
+/** session::api `SkippedChange`: a change a bulk undo left as it is (R-3.10.42). */
+export interface SkippedChange {
+  readonly change: string;
+  readonly actor: Actor;
+  readonly at: string;
+  readonly op: ChangeOp;
+  readonly path: NotePath;
+  readonly reason: SkipReason;
+  /** For `failed`, what went wrong, in English, for logs. */
+  readonly message: string | null;
+}
+
+/** session::api `BulkUndo`: what a bulk undo did or, as a dry run, would do (R-3.10.42); both lists newest first. */
+export interface BulkUndo {
+  readonly vault: VaultId;
+  readonly dry_run: boolean;
+  /** The newest time it covered: pass it back as `until` to undo what a dry run showed. */
+  readonly until: string;
+  readonly undone: readonly UndoneChange[];
+  readonly skipped: readonly SkippedChange[];
 }
 
 export interface HistoryFilter {

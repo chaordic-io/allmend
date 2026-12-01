@@ -5,6 +5,8 @@
 
 mod common;
 
+use common::{err, ok};
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -66,33 +68,6 @@ async fn connect(dir: &Path, read_only: bool) -> Client {
 
 fn vault_open(dir: &Path) -> Vault {
     Vault::open(Arc::new(NativeFs::new(dir)), env(11)).unwrap()
-}
-
-/// Calls a tool; returns whether it failed and its structured result.
-async fn call(client: &Client, name: &str, args: Value) -> (bool, Value) {
-    let Value::Object(map) = args else {
-        panic!("arguments must be an object")
-    };
-    let r = client
-        .call_tool(CallToolRequestParams::new(name.to_owned()).with_arguments(map))
-        .await
-        .unwrap();
-    (
-        r.is_error == Some(true),
-        r.structured_content.unwrap_or(Value::Null),
-    )
-}
-
-async fn ok(client: &Client, name: &str, args: Value) -> Value {
-    let (failed, v) = call(client, name, args).await;
-    assert!(!failed, "{name} failed: {v}");
-    v
-}
-
-async fn err(client: &Client, name: &str, args: Value) -> Value {
-    let (failed, v) = call(client, name, args).await;
-    assert!(failed, "{name} should fail: {v}");
-    v["error"].clone()
 }
 
 fn read(dir: &Path, path: &str) -> String {
@@ -654,7 +629,11 @@ async fn r_3_3_40_only_write_note_and_edit_note_are_destructive() {
     assert_eq!(tools.len(), TOOLS.len());
     for t in &tools {
         let a = t.annotations.as_ref().unwrap();
-        let destructive = matches!(t.name.as_ref(), "write_note" | "edit_note");
+        // R-3.10.42: `restore_version` replaces a note's text and `undo` can remove a note.
+        let destructive = matches!(
+            t.name.as_ref(),
+            "write_note" | "edit_note" | "restore_version" | "undo"
+        );
         assert_eq!(a.destructive_hint, Some(destructive), "{}", t.name);
         let read_only = TOOLS.iter().find(|s| s.name == t.name).unwrap().read_only;
         assert_eq!(a.read_only_hint, Some(read_only), "{}", t.name);

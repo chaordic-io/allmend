@@ -5,8 +5,8 @@
 export const SECTIONS = ["inbox", "today", "upcoming", "views", "projects", "agents", "notes", "changes"] as const;
 export type Section = (typeof SECTIONS)[number];
 
-/** Pages reached from elsewhere: the conflicts list (from the indicator), settings, search (R-3.6.55) and help (R-3.6.95). */
-export const PAGES = ["conflicts", "settings", "search", "help"] as const;
+/** Pages reached from elsewhere: the conflicts list (from the indicator), settings, search (R-3.6.55), help (R-3.6.95) and Recently deleted (from the Notes tab, R-3.6.115). */
+export const PAGES = ["conflicts", "settings", "search", "help", "deleted"] as const;
 export type Page = (typeof PAGES)[number];
 
 /**
@@ -15,7 +15,7 @@ export type Page = (typeof PAGES)[number];
  * it, the route means the vault new things go to (the first open one).
  */
 export type Route =
-  | { readonly section: "inbox" | "today" | "upcoming" | "agents" | "conflicts" | "settings" }
+  | { readonly section: "inbox" | "today" | "upcoming" | "agents" | "conflicts" | "settings" | "deleted" }
   /** The Changes feed, filtered to one actor when it names one (`agent:claude`, R-3.6.83). */
   | { readonly section: "changes"; readonly actor?: string }
   /** A help page by topic: the Recommended setup for agents (R-3.6.95). */
@@ -90,6 +90,7 @@ export function parseHash(hash: string): Route | null {
     case "agents":
     case "conflicts":
     case "settings":
+    case "deleted":
       return rest.length === 0 && params.size === 0 ? { section: head } : null;
     case "help":
       return rest.length === 1 && rest[0] === "agents" && params.size === 0 ? { section: head, topic: "agents" } : null;
@@ -172,6 +173,7 @@ export function formatHash(route: Route): string {
     case "agents":
     case "conflicts":
     case "settings":
+    case "deleted":
       return base;
   }
 }

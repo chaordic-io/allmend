@@ -26,10 +26,11 @@ mod watch;
 pub use case_rename::{CASE_RENAME_RECORD, FolderCaseRename};
 pub use config::{
     AgentChange, AgentColor, CONFIG_PATH, ClaimMode, ConfigError, DAILY_NOTE_TOKENS,
-    DEFAULT_BOOKMARKS, DEFAULT_CLAIM_STALE_MINUTES, DEFAULT_DAILY_NOTE, DEFAULT_INBOX,
-    DEFAULT_NAME, DEFAULT_STATUSES, DEFAULT_TEMPLATES, DEFAULT_TIMEZONE, DailyNotePatternError,
-    KNOWN_KEYS, KeyChange, MAX_AGENT_LABEL_CHARS, VaultConfig, checked_statuses, daily_note_path,
-    default_statuses, edit_agent, edit_key, valid_agent_label, weekday_name,
+    DEFAULT_BOOKMARKS, DEFAULT_CLAIM_STALE_MINUTES, DEFAULT_DAILY_NOTE, DEFAULT_HISTORY_DAYS,
+    DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_STATUSES, DEFAULT_TEMPLATES, DEFAULT_TIMEZONE,
+    DailyNotePatternError, KNOWN_KEYS, KeyChange, MAX_AGENT_LABEL_CHARS, MAX_HISTORY_DAYS,
+    MIN_HISTORY_DAYS, VaultConfig, checked_statuses, daily_note_path, default_statuses, edit_agent,
+    edit_int_key, edit_key, valid_agent_label, weekday_name,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use env::SystemClock;
@@ -60,7 +61,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::format::{Edit, EditError, apply_edits};
 use crate::history::{
     Actor, ChangeId, ChangeOp, ChangeRecord, ClaimNote, CompactReport, History, MergeNote,
-    Retention,
 };
 use crate::ids::IdGen;
 use crate::paths::{PathError, VaultPath};
@@ -163,6 +163,7 @@ pub enum NewContent {
 
 /// The result of a compare-and-swap write (R-3.3.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // returned once per write and matched at once, never stored in bulk: boxing the record would only add an allocation per write
 pub enum WriteOutcome {
     /// The file was written and history has the change.
     Written(ChangeRecord),
@@ -461,8 +462,8 @@ impl Vault {
             .collect()
     }
 
-    /// Compacts history if it is due ([`History::compact_if_due`] with the default retention,
-    /// R-3.3.12); `None` when it was not.
+    /// Compacts history if it is due ([`History::compact_if_due`] with the vault's retention,
+    /// `history_days`, R-3.3.12, R-3.3.100); `None` when it was not.
     ///
     /// # Errors
     /// Storage errors.
@@ -474,7 +475,7 @@ impl Vault {
         Ok(self
             .inner
             .history
-            .compact_if_due(now, &Retention::default())?)
+            .compact_if_due(now, &self.config().retention())?)
     }
 
     fn from_parts(fs: Arc<dyn Fs>, config: VaultConfig, env: VaultEnv) -> Self {
@@ -563,6 +564,19 @@ impl Vault {
         actor: &Actor,
     ) -> Result<Option<ChangeRecord>, VaultError> {
         self.edit_config(actor, &|text| edit_key(text, key, value))
+    }
+
+    /// [`Vault::edit_config_key`] for a whole number (`history_days`, R-3.3.100).
+    ///
+    /// # Errors
+    /// As [`Vault::edit_agent`].
+    pub fn edit_config_int_key(
+        &self,
+        key: &'static str,
+        value: Option<i64>,
+        actor: &Actor,
+    ) -> Result<Option<ChangeRecord>, VaultError> {
+        self.edit_config(actor, &|text| config::edit_int_key(text, key, value))
     }
 
     /// Writes `edit` of `config.toml`'s text with compare-and-swap as `actor`, retried on the
@@ -702,6 +716,18 @@ impl Vault {
         change: &NewContent,
         actor: &Actor,
     ) -> Result<WriteOutcome, VaultError> {
+        self.write_noted(path, expected, change, actor, Notes::default())
+    }
+
+    /// [`Vault::write`] whose history record carries `notes`.
+    fn write_noted(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        change: &NewContent,
+        actor: &Actor,
+        notes: Notes<'_>,
+    ) -> Result<WriteOutcome, VaultError> {
         if is_local(path.as_str()) {
             return Err(VaultError::LocalPath(path.clone()));
         }
@@ -721,13 +747,7 @@ impl Vault {
                 }
                 NewContent::Delete => None,
             };
-            self.swap_and_record(
-                path,
-                current.as_deref(),
-                new.as_deref(),
-                actor,
-                Notes::default(),
-            )
+            self.swap_and_record(path, current.as_deref(), new.as_deref(), actor, notes)
         })
     }
 
@@ -780,6 +800,33 @@ impl Vault {
                 },
             )
         })
+    }
+
+    /// Writes `text` as the restore of the version `restores`
+    /// (R-3.10.41): a compare-and-swap write like [`Vault::write`] whose record names that
+    /// version, so the feed can say what it brought back and undo takes it back as any change.
+    ///
+    /// # Errors
+    /// As [`Vault::write`].
+    pub fn write_restore(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        text: &str,
+        actor: &Actor,
+        restores: &ChangeId,
+    ) -> Result<WriteOutcome, VaultError> {
+        let notes = Notes {
+            restores: Some(restores),
+            ..Notes::default()
+        };
+        self.write_noted(
+            path,
+            expected,
+            &NewContent::Text(text.to_owned()),
+            actor,
+            notes,
+        )
     }
 
     /// Re-reads the file and re-runs `op` on its current content when the file changed
@@ -1052,6 +1099,7 @@ impl Vault {
         let op = ChangeOp::between(before.as_ref(), after.as_ref());
         let mut record =
             self.new_record(op, path, None, before, after, actor, notes.undoes.cloned());
+        record.restores = notes.restores.cloned();
         record.merge = notes.merge.cloned().map(Box::new);
         record.claim = notes.claim.cloned().map(Box::new);
         history.append(&record)?;
@@ -1081,6 +1129,7 @@ impl Vault {
             before,
             after,
             undoes,
+            restores: None,
             merged: 0,
             merge: None,
             claim: None,
@@ -1217,6 +1266,8 @@ pub struct Observed {
 struct Notes<'a> {
     /// The change it undoes.
     undoes: Option<&'a ChangeId>,
+    /// The version it restores (R-3.3.9, R-3.10.41).
+    restores: Option<&'a ChangeId>,
     /// A sync merge's decisions (R-3.4.24).
     merge: Option<&'a MergeNote>,
     /// A claim's or a release's note (R-3.3.79).

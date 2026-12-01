@@ -174,6 +174,7 @@ fn init_writes_the_default_files_as_the_app() {
             location: VaultLocation::Browser,
             week_start: "monday".into(),
             statuses: vec!["In progress".into(), "Blocked".into(), "Waiting".into()],
+            history_days: 30,
         }
     );
     for p in [
@@ -2596,6 +2597,7 @@ mod activity;
 mod agent_activity;
 mod agents;
 mod blockers;
+mod bulk_undo;
 mod claims;
 mod context;
 mod embeds;
@@ -2612,6 +2614,7 @@ mod reads;
 mod statuses;
 mod templates;
 mod times;
+mod versions;
 mod views;
 
 fn save(

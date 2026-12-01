@@ -1,9 +1,9 @@
 ---
 title: Version history per note, and undoing an actor's changes since a time
-status: accepted             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-11-27
 area: [history, ux]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions: [2026-12-01-a-note-s-versions-come-from-history-s-lineage-a-restore-is-a, 2026-12-01-bulk-undo-plans-each-change-against-the-run-s-own-texts-agen]
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -255,3 +255,60 @@ is a separate proposal later; 8(a) local history only, from a device's first syn
 the current round (review loop, gate, e2e, report), before phase 3.
 
 ## Built
+
+**Steps 1 and 2 (2026-12-01).** §1 "Current state" checked against the code first; it had moved:
+- `Session::history` is at crates/vault-core/src/session/mod.rs (about line 934) and
+  `Session::undo` at session/write.rs (about line 528); the merge-based undo is
+  `Session::undo_change` in session/access.rs.
+- Retention was not "a setting you can change": R-3.3.12 said "configurable", but no key existed
+  and every compaction used the 30-day default. Now `history_days` (R-3.3.100).
+- History also carries each change's task activity (history/activity/, R-3.3.95, R-3.3.96) and the
+  overwrite scan (history/overwrite.rs, R-3.3.81) behind the feed's existing Restore (R-3.10.32,
+  session `restore`); the new call is `restore_version` beside it.
+- There is no `rev_mismatch` in the session: a stale restore is `conflict` (MCP alone says
+  `rev_mismatch`). The Changes feed (app/src/shell/changes/) words task events (R-3.6.89) and flags
+  overwrites (R-3.6.72); its text diff is still not built.
+- History already followed a note across renames (`History::note_lineage`, R-3.3.79), which
+  `note_versions` reuses. MCP has the read tool `recent_changes`, not "no history tools".
+
+Built:
+- **Core (step 1):** `note_versions`, `read_version` (with "Compare with current" computed in the
+  core), `restore_version` (a write naming the version in a new record field `restores`; a deleted
+  note whose path is taken comes back as `<name> (restored YYYY-MM-DD).md`) and `deleted_notes`
+  (crates/vault-core/src/session/versions.rs, history/versions.rs; R-3.10.41, R-3.3.9); both
+  bridges, the TS API and the fakes.
+- **Retention setting:** `history_days` in `config.toml`, 30 to 3650, the op `set_history_days`,
+  compaction and `allmend history compact` use it (R-3.3.100); Settings → "Version history"
+  (R-3.6.113).
+- **App (step 2):** "History" in the note's "…" opens the History panel (app/src/shell/history/):
+  entries per sitting, View (read-only), Compare with current, Restore with a confirmation and an
+  Undo toast (R-3.6.112). Strings in all 12 catalogues.
+- Adjustments recorded in the decision above: grouping in the core by consecutive runs (not the
+  feed's interleaving groups), "rev_mismatch" read as `conflict`, `deleted_notes` per vault.
+- Left for later steps as planned: the CLI commands and `undo_since` (step 3), "Recently deleted"
+  and bulk undo in the app (step 4), MCP tools and e2e journeys (step 5).
+
+**Steps 3 to 5 (2026-12-01).** §3 checked against the code first: the one-change undo writes the
+clean merge even onto a file removed since (it would bring a note back as a fragment), and `show
+<id>` and `history` are taken by tasks and the change log, so the CLI names moved under `note`.
+
+Built:
+- **Core (step 3):** `undo_since` and `undo_changes` with a report (`undone`, `skipped` with
+  `moved_on`, `already_undone`, `unavailable`, `failed`), a dry run that plans against the run's
+  own texts, `until` so a confirmed undo covers what its dry run showed, and "own changes only" for
+  agents in the core (`undo`, `undo_since`, `undo_changes`, `restore_version`)
+  (crates/vault-core/src/session/bulk_undo.rs; R-3.10.42); both bridges, the TS API, the fakes.
+- **CLI (step 3):** `allmend note history|show --at|restore|deleted` and `allmend undo --since
+  [--actor] [--until] [--dry-run]`, with `--as` (crates/vault-cli/src/versions.rs; R-3.3.101).
+- **App (step 4):** "Undo all since…" on each Changes-feed group and on the feed filtered to one
+  agent, with a dry-run preview, Confirm, a report and Undo of the whole (R-3.6.114); "Recently
+  deleted" in the Notes tab (R-3.6.115); Settings' retention follows the vault's config
+  (R-3.6.116); copy in all 12 catalogues.
+- **MCP (step 5):** `note_history`, `read_version`, `deleted_notes`, `restore_version`, `undo`
+  (R-3.3.40, R-3.3.42, R-3.10.42); the agent guide's "Working safely" (version 18) and the full
+  guide's CLI table; e2e journeys in app/src/test/e2e/versionHistory.e2e.ts.
+- Adjustments recorded in decision 2026-12-01-bulk-undo-plans-each-change-against-the-run-s-own-texts-agen.
+- Assumed (marked in the spec): the CLI names and `undo --since`'s exit 4 (R-3.3.101); an agent's
+  restore allowed only where every change since the version is its own (R-3.10.42); `undo` and
+  `restore_version` marked destructive (R-3.3.40); the bulk-undo dialog's wording and time field,
+  and "Recently deleted"'s place and wording (R-3.6.114, R-3.6.115).

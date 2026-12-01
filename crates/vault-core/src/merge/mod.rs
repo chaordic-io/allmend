@@ -24,7 +24,9 @@ mod task;
 #[cfg(test)]
 mod tests;
 
-pub use binary::{BinaryMerge, conflict_copy_path, merge_binary};
+pub use binary::{
+    BinaryMerge, MAX_COPY_ATTEMPTS, conflict_copy_path, merge_binary, tagged_copy_path,
+};
 pub use doc::{NoteVersion, SIMILARITY_THRESHOLD, match_versions};
 
 use serde::{Deserialize, Serialize};

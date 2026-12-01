@@ -8,6 +8,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-01 | [Bulk undo plans each change against the run's own texts; agents take back only their own changes, checked in the core](decisions/2026-12-01-bulk-undo-plans-each-change-against-the-run-s-own-texts-agen.md) | technical | agent | history, agents |  |
+| 2026-12-01 | [A note's versions come from history's lineage; a restore is a recorded write that names the version](decisions/2026-12-01-a-note-s-versions-come-from-history-s-lineage-a-restore-is-a.md) | technical | agent | history, ux |  |
 | 2026-11-30 | [Writers also take a lock directory with a lease, so the write lock holds across VM mounts](decisions/2026-11-30-writers-also-take-a-lock-directory-with-a-lease-so-the-write.md) | technical | together (product owner) | format, sync |  |
 | 2026-11-30 | [Timing claims are measured without coverage instrumentation](decisions/2026-11-30-timing-claims-are-measured-without-coverage-instrumentation.md) | technical | agent | ux, tests |  |
 | 2026-11-30 | [The watcher reports what changed on disk](decisions/2026-11-30-the-watcher-reports-what-changed-on-disk.md) | technical | agent | format, sync |  |

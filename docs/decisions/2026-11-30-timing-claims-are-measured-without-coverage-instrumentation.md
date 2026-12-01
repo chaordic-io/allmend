@@ -6,7 +6,7 @@ decided-by: agent            # agent | together | people
 people: []                   # who decided (names or roles); empty when an agent decided alone
 area: [ux, tests]                     # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.6.102]                     # the docs/SPEC.md section(s)
-tests: [app/src/shell/editor/math.test.ts]                    # the tests that pin it
+tests: [app/src/shell/editor/math.test.ts, crates/vault-wasm/js/test/wasm.timing.test.ts, app/src/test/timingFiles.test.ts]                   # the tests that pin it
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 ## Trigger
@@ -25,9 +25,14 @@ still pins the claim at its real bound. Frame-budget tests of our own code that 
 (16 ms, `src/test/frameCost.ts`) stay in the coverage run.
 
 The same holds for the WASM bridge's frame budgets (R-3.6.49, R-3.6.102 in
-`crates/vault-wasm/js/test/wasm.test.ts`): under `make wasm-js-test`'s coverage the 2,000-line
+`crates/vault-wasm/js/test/wasm.timing.test.ts`): under `make wasm-js-test`'s coverage the 2,000-line
 note with 500 formulas took a median of 16.0 ms against about 12 ms without (2026-12-01), so they
-skip themselves there and the target runs them again without coverage.
+skip themselves there and the target runs them again without coverage. Both sides use one
+mechanism: a timing test lives in a file named `*.timing.test.ts`, which the target runs again
+(`npx vitest run .timing.test.`), and one guard test (`app/src/test/timingFiles.test.ts`, over
+`app/src` and `crates/vault-wasm/js/test`) fails when a file that uses `UNDER_COVERAGE` is named
+otherwise. A title filter (`-t "within one frame"`) was tried for the WASM side and
+abandoned: a new or reworded title would have been skipped in both runs without a warning.
 
 ## Alternatives turned down
 
@@ -39,4 +44,5 @@ skip themselves there and the target runs them again without coverage.
 
 ## Where
 
-R-3.6.102; `app/src/test/timing.ts`; `Makefile` `app-test`.
+R-3.6.102; `app/src/test/timing.ts`; `Makefile` `app-test` and `wasm-js-test`;
+`crates/vault-wasm/js/test/wasm.timing.test.ts`, `app/src/test/timingFiles.test.ts`.

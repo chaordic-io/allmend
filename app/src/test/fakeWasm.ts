@@ -52,6 +52,13 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     fileInfo: (path) => record("fileInfo", { path, size: 3, linkedFrom: [] }),
     listAttachments: (note) => record("listAttachments", [{ path: "attachments/a.png", size: 3, linkedFrom: note === null ? [] : [note] }]),
     history: () => record("history", [{ at: "2026-11-25T10:00:00Z" }, { at: "2026-11-25T12:00:00Z" }]),
+    // What the module was handed goes into the call's name, so a test sees it (R-3.10.41).
+    noteVersions: (note, limit) => record(`noteVersions ${note} ${String(limit)}`, { vault: id, path: note, groups: [], more: false }),
+    readVersion: (note, change) => record(`readVersion ${note} ${change}`, { change, path: note, text: "# Old\n" }),
+    restoreVersion: (note, change, expected) => record(`restoreVersion ${note} ${change} ${String(expected)}`, { files: [] }),
+    deletedNotes: (since) => record(`deletedNotes ${String(since)}`, []),
+    undoSince: (request, dryRun) => record(`undoSince ${JSON.stringify(request)} ${String(dryRun)}`, { vault: id, dry_run: dryRun, until: "2026-11-25T10:00:00Z", undone: [], skipped: [] }),
+    undoChanges: (changes, dryRun) => record(`undoChanges ${(changes as string[]).join(",")} ${String(dryRun)}`, { vault: id, dry_run: dryRun, until: "2026-11-25T10:00:00Z", undone: [], skipped: [] }),
     capturePreview: (...args) => {
       previews.push(args);
       return record("capturePreview", { title: args[0] });

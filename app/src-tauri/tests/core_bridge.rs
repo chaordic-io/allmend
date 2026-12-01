@@ -3266,3 +3266,188 @@ fn r_3_10_38_links_are_written_and_read_across_the_bridge() -> TestResult {
     );
     Ok(())
 }
+
+/// The vault's history records, as many as the log holds.
+fn history_len(root: &Path) -> Result<usize, Box<dyn std::error::Error>> {
+    let log = std::fs::read_to_string(root.join(".allmend/local/history/log.jsonl"))?;
+    Ok(log.lines().filter(|l| !l.is_empty()).count())
+}
+
+#[test]
+fn r_3_10_41_versions_restore_and_recently_deleted_cross_the_bridge() -> TestResult {
+    // R-3.10.41, R-3.3.100: the history commands take the arguments app/src/core/tauri.ts sends
+    // (`expected` null or left out), answer in its types' shapes, and write as the app.
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    assert_eq!(
+        f.invoke("core_list_vaults", json!({}))?[0]["history_days"],
+        30
+    );
+    let write = |text: &str, expected: &Value| {
+        f.invoke(
+            "core_apply_ops",
+            json!({ "vault": id, "ops": [{ "kind": "write_note", "vault": id, "path": "Plan.md", "expected": expected, "text": text }] }),
+        )
+    };
+    let first = write("# Plan\n\nOne\n", &Value::Null)?["files"][0]["hash"].clone();
+    let now = write("# Plan\n\nOne\nTwo\n", &first)?["files"][0]["hash"].clone();
+    let versions = f.invoke(
+        "core_note_versions",
+        json!({ "vault": id, "path": "Plan.md", "limit": null }),
+    )?;
+    assert_eq!(
+        (&versions["vault"], &versions["path"]),
+        (&json!(id), &json!("Plan.md"))
+    );
+    let list: Vec<&Value> = versions["groups"]
+        .as_array()
+        .ok_or("groups")?
+        .iter()
+        .flat_map(|g| g["versions"].as_array().into_iter().flatten())
+        .collect();
+    assert_eq!(
+        list.iter().map(|v| &v["hash"]).collect::<Vec<_>>(),
+        [&now, &first]
+    );
+    let page = f.invoke(
+        "core_note_versions",
+        json!({ "vault": id, "path": "Plan.md", "limit": 1 }),
+    )?;
+    assert_eq!(page["more"], true);
+    let older = list.get(1).ok_or("older")?["change"].clone();
+    let read = f.invoke(
+        "core_read_version",
+        json!({ "vault": id, "path": "Plan.md", "change": older }),
+    )?;
+    assert_eq!(
+        (&read["text"], &read["hash"]),
+        (&json!("# Plan\n\nOne\n"), &first)
+    );
+    assert_eq!(
+        read["compare"].as_array().and_then(|c| c.last()),
+        Some(&json!({ "kind": "added", "text": "Two" }))
+    );
+    // A stale hash writes nothing; the hash as read restores, as the app.
+    let count = history_len(&f.root)?;
+    assert_eq!(
+        f.error_code(
+            "core_restore_version",
+            json!({ "vault": id, "path": "Plan.md", "change": older, "expected": first }),
+        ),
+        Some(json!("conflict"))
+    );
+    assert_eq!(history_len(&f.root)?, count);
+    let restored = f.invoke(
+        "core_restore_version",
+        json!({ "vault": id, "path": "Plan.md", "change": older, "expected": now }),
+    )?;
+    assert_eq!(restored["changes"].as_array().map(Vec::len), Some(1));
+    let feed = f.invoke(
+        "core_history",
+        json!({ "scope": { "kind": "all" }, "filter": { "limit": 1 } }),
+    )?;
+    assert_eq!(feed[0]["actor"], "app");
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("Plan.md"))?,
+        "# Plan\n\nOne\n"
+    );
+    // Recently deleted lists the delete; restoring it with `expected` left out brings it back.
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "delete_note", "path": "Plan.md" }] }),
+    )?;
+    let deleted = f.invoke("core_deleted_notes", json!({ "vault": id, "since": null }))?;
+    let gone = deleted
+        .as_array()
+        .and_then(|d| d.iter().find(|n| n["path"] == "Plan.md"))
+        .ok_or("Plan.md is not listed as deleted")?;
+    assert_eq!(
+        (&gone["title"], &gone["actor"]),
+        (&json!("Plan"), &json!("app"))
+    );
+    let back = f.invoke(
+        "core_restore_version",
+        json!({ "vault": id, "path": "Plan.md", "change": gone["change"] }),
+    )?;
+    assert_eq!(back["created"], "Plan.md");
+    assert!(f.root.join("Plan.md").exists());
+    Ok(())
+}
+
+#[test]
+fn r_3_10_42_bulk_undo_crosses_the_bridge() -> TestResult {
+    // R-3.10.42: `request` in camelCase (`actorKind`, `until`) and `dryRun` arrive as the UI
+    // sends them; a dry run writes nothing; the run covers only what it showed; "Undo" takes
+    // the run back through `core_undo_changes`.
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let put = |path: &str, text: &str| {
+        f.invoke(
+            "core_apply_ops",
+            json!({ "vault": id, "ops": [{ "kind": "write_note", "vault": id, "path": path, "expected": null, "text": text }] }),
+        )
+    };
+    put("Plan.md", "# Plan\n")?;
+    let feed = f.invoke(
+        "core_history",
+        json!({ "scope": { "kind": "all" }, "filter": { "limit": 1 } }),
+    )?;
+    let since = feed[0]["at"].clone();
+    put("Ideas.md", "# Ideas\n")?;
+    let count = history_len(&f.root)?;
+    let dry = f.invoke(
+        "core_undo_since",
+        json!({ "vault": id, "request": { "since": since, "actor": "app" }, "dryRun": true }),
+    )?;
+    assert_eq!(dry["dry_run"], true);
+    let paths = |r: &Value| -> Vec<Value> {
+        r["undone"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|u| u["path"].clone())
+            .collect()
+    };
+    assert_eq!(paths(&dry), [json!("Ideas.md"), json!("Plan.md")]);
+    assert_eq!(history_len(&f.root)?, count, "a dry run writes nothing");
+    assert!(f.root.join("Plan.md").exists());
+    assert_eq!(
+        f.error_code(
+            "core_undo_since",
+            json!({ "vault": id, "request": { "since": since }, "dryRun": true }),
+        ),
+        Some(json!("invalid"))
+    );
+    let run = f.invoke(
+        "core_undo_since",
+        json!({ "vault": id, "request": { "since": since, "until": dry["until"], "actorKind": "people" }, "dryRun": false }),
+    )?;
+    assert_eq!(run["dry_run"], false);
+    assert_eq!(paths(&run), paths(&dry));
+    assert!(!f.root.join("Plan.md").exists());
+    assert!(!f.root.join("Ideas.md").exists());
+    let undos: Vec<Value> = run["undone"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|u| u["undo"].clone())
+        .collect();
+    let back = f.invoke(
+        "core_undo_changes",
+        json!({ "vault": id, "changes": undos, "dryRun": false }),
+    )?;
+    assert_eq!(back["undone"].as_array().map(Vec::len), Some(2));
+    assert_eq!(std::fs::read_to_string(f.root.join("Plan.md"))?, "# Plan\n");
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("Ideas.md"))?,
+        "# Ideas\n"
+    );
+    assert_eq!(
+        f.error_code(
+            "core_undo_changes",
+            json!({ "vault": id, "changes": ["not-an-id"], "dryRun": true }),
+        ),
+        Some(json!("invalid"))
+    );
+    Ok(())
+}

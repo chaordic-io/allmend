@@ -832,6 +832,33 @@ fn r_3_4_15_conflict_copy_names() {
 }
 
 #[test]
+fn a_copy_name_gives_up_when_every_name_is_taken() {
+    // R-3.10.41: a restore whose folder cannot be checked (every name "taken") must fail, not
+    // hang. Regression: the loop over numbered names had no bound.
+    let d = jiff::civil::date(2026, 12, 1);
+    let path = VaultPath::new("Shared/Plan.md").unwrap();
+    let tries = std::cell::Cell::new(0u64);
+    let all = |_: &VaultPath| {
+        tries.set(tries.get() + 1);
+        true
+    };
+    assert_eq!(
+        tagged_copy_path(&path, "restored", d, &all),
+        Err(crate::paths::PathError::NoFreeName("Shared/Plan.md".into()))
+    );
+    assert_eq!(tries.get(), MAX_COPY_ATTEMPTS);
+    // The last name tried is still free when only the ones before it are taken.
+    let last = format!("Shared/Plan (restored 2026-12-01 {MAX_COPY_ATTEMPTS}).md");
+    let but_last = |q: &VaultPath| q.as_str() != last;
+    assert_eq!(
+        tagged_copy_path(&path, "restored", d, &but_last)
+            .unwrap()
+            .as_str(),
+        last
+    );
+}
+
+#[test]
 fn r_3_4_16_undo_reverts_a_change_on_top_of_later_edits() {
     // R-3.4.16
     let before = "- [ ] a @id(t-aaaa)\n- [ ] b @id(t-bbbb)\n";

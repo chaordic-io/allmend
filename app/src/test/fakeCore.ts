@@ -17,7 +17,14 @@ import type {
   CaptureDefaults,
   CapturePreview,
   CaptureRequest,
+  BulkUndo,
   ChangeEntry,
+  DeletedNote,
+  SkippedChange,
+  UndoneChange,
+  UndoSince,
+  DiffLine,
+  NoteVersions,
   Conflict,
   ContentHash,
   ContextOptions,
@@ -143,6 +150,14 @@ export interface FakeData {
   /** The words a ranked search reports as searched, by the request's text (default: the text split at spaces). */
   rankedWords: Record<string, string[]>;
   history: ChangeEntry[];
+  /** A note's versions as `noteVersions` answers them (R-3.10.41), by path: the core's grouping, given. */
+  versions: Record<string, NoteVersions>;
+  /** Each version's text by change id: what `readVersion` answers and `restoreVersion` writes. */
+  versionTexts: Record<string, string>;
+  /** What "Compare with current" lists per change id: the core's comparison, given. */
+  versionCompare: Record<string, DiffLine[]>;
+  /** What `deletedNotes` answers. */
+  deleted: DeletedNote[];
   conflicts: Conflict[];
   sync: SyncStatus;
   /** Vault files that are not notes, by path: what `readFile` answers and `addAttachment` writes. */
@@ -164,7 +179,7 @@ export interface FakeData {
 export const VAULT: VaultSummary = {
   id: "v-personal" as VaultId,
   name: "Personal",
-  location: { kind: "folder", path: "/home/me/Personal" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"],
+  location: { kind: "folder", path: "/home/me/Personal" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30,
 };
 
 let line = 0;
@@ -240,6 +255,10 @@ export interface FakeCore extends CoreApi {
   readonly undone: string[];
   /** The changes `restore` was asked for (R-3.10.32). */
   readonly restored: string[];
+  /** The versions `restoreVersion` restored (R-3.10.41), as `<path>@<change>`. */
+  readonly restoredVersions: string[];
+  /** Every bulk undo asked for (R-3.10.42), dry runs too, in order. */
+  readonly bulkUndos: { readonly request?: UndoSince; readonly changes?: readonly string[]; readonly dryRun: boolean }[];
   readonly acknowledged: string[];
   /** Every setAgent call, in order (R-3.3.88). */
   readonly agentChanges: { vault: VaultId; name: string; change: AgentChange }[];
@@ -439,6 +458,10 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     ranked: {},
     rankedWords: {},
     history: [],
+    versions: {},
+    versionTexts: {},
+    versionCompare: {},
+    deleted: [],
     conflicts: [],
     sync: { state: "local" },
     files: {},
@@ -454,6 +477,37 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
   let revision = 0;
   /** Each folder-op change's file and its hash after the change: undo checks it (R-3.3.11). */
   const afters = new Map<string, { readonly path: NotePath; readonly hash: string | null }>();
+
+  /**
+   * A bulk undo as the core does it (R-3.10.42), newest first: a change undone already is
+   * `already_undone`, one whose entry is no longer `undoable` `moved_on`, the rest undone (as
+   * `c-undo-<id>`, and in `undone` unless a dry run). A change of a bulk undo's own (`c-undo-…`)
+   * puts its target back.
+   */
+  function bulkUndo(vault: VaultId, ids: readonly string[], dryRun: boolean, until: string): BulkUndo {
+    const entries = ids
+      .map((id) => data.history.find((e) => e.id === id) ?? { id, vault, actor: "app", at: until, op: "modify" as const, paths: [] as NotePath[], undoable: true, reviewed: true, overwrote: null, events: [] })
+      .sort((a, b) => b.at.localeCompare(a.at));
+    const undone: UndoneChange[] = [];
+    const skipped: SkippedChange[] = [];
+    for (const e of entries) {
+      const path = e.paths[0] ?? ("" as NotePath);
+      const base = { change: e.id, actor: e.actor, at: e.at, op: e.op, path };
+      if (core.undone.includes(e.id)) skipped.push({ ...base, reason: "already_undone", message: null });
+      else if (!e.undoable) skipped.push({ ...base, reason: "moved_on", message: null });
+      else {
+        undone.push({ ...base, from: e.paths[1] ?? null, undo: dryRun ? null : `c-undo-${e.id}`, merged: false });
+        if (!dryRun) {
+          if (e.id.startsWith("c-undo-")) {
+            const target = e.id.slice("c-undo-".length);
+            const i = core.undone.indexOf(target);
+            if (i >= 0) core.undone.splice(i, 1);
+          } else core.undone.push(e.id);
+        }
+      }
+    }
+    return { vault, dry_run: dryRun, until, undone, skipped };
+  }
 
   function answer<T>(method: keyof CoreApi, value: () => T): Promise<T> {
     const failure = failures.get(method);
@@ -471,7 +525,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
   /** Opens `folder` as a vault, which is then no longer unavailable. */
   function mount(folder: string): VaultSummary {
     data.unavailable = data.unavailable.filter((f) => f !== folder);
-    const vault: VaultSummary = { id: `v-${folder}` as VaultId, name: folder.split("/").at(-1) ?? folder, location: { kind: "folder", path: folder }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] };
+    const vault: VaultSummary = { id: `v-${folder}` as VaultId, name: folder.split("/").at(-1) ?? folder, location: { kind: "folder", path: folder }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 };
     data.vaults.push(vault);
     return vault;
   }
@@ -525,6 +579,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     applied: [],
     undone: [],
     restored: [],
+    restoredVersions: [],
+    bulkUndos: [],
     acknowledged: [],
     agentChanges: [],
     previews: [],
@@ -799,6 +855,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
             data.projects[at] = { ...found, status: op.status, open_tasks: op.complete_open ? 0 : found.open_tasks };
           }
           if (op.kind === "bookmark" || op.kind === "unbookmark" || op.kind === "move_bookmark") bookmarkOp(data, vault, op);
+          // As the core writes `history_days` (R-3.3.100): the vault's summary reports it from then on.
+          if (op.kind === "set_history_days") data.vaults = data.vaults.map((v) => (v.id === vault ? { ...v, history_days: op.days ?? 30 } : v));
           if (op.kind === "write_note") {
             const note = data.notes[op.path];
             revision += 1;
@@ -895,6 +953,72 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           })
           .slice(0, filter.limit),
       ),
+    noteVersions: (_vault, path, limit) =>
+      answer("noteVersions", () => {
+        const found = data.versions[path];
+        if (found === undefined) throw new CoreError("notFound", `history has no version of \`${path}\``);
+        if (limit === undefined) return found;
+        // As the core pages (R-3.10.41): the newest `limit` versions, `more` when older ones exist.
+        let left = limit;
+        const groups = found.groups
+          .map((g) => {
+            const versions = g.versions.slice(0, Math.max(left, 0));
+            left -= versions.length;
+            return { ...g, versions };
+          })
+          .filter((g) => g.versions.length > 0);
+        const total = found.groups.reduce((n, g) => n + g.versions.length, 0);
+        return { ...found, groups, more: found.more || total > limit };
+      }),
+    readVersion: (_vault, path, change) =>
+      answer("readVersion", () => {
+        const known = data.versions[path]?.groups.some((g) => g.versions.some((v) => v.change === change)) ?? false;
+        if (!known) throw new CoreError("notFound", `\`${change}\` is no version of \`${path}\``);
+        const text = data.versionTexts[change];
+        if (text === undefined) throw new CoreError("unavailable", "history no longer has its text");
+        // The real core's parse of the version's text (./coreParse.ts).
+        return { change, path, text, hash: `h-${change}` as ContentHash, parsed: coreParse(path, text), compare: data.versionCompare[change] ?? [] };
+      }),
+    restoreVersion: (_vault, path, change, expected) =>
+      answer("restoreVersion", () => {
+        const text = data.versionTexts[change];
+        if (text === undefined) throw new CoreError("unavailable", "history no longer has its text");
+        const note = data.notes[path];
+        // As the core: a note changed since it was read is refused, nothing written (R-3.10.41).
+        if ((note?.hash ?? null) !== expected) throw new CoreError("conflict", `\`${path}\` changed since it was read`);
+        revision += 1;
+        const hash = `h-${String(revision)}`;
+        if (note !== undefined) data.notes[path] = { ...note, text, hash };
+        const id = `c-restore-${change}`;
+        afters.set(id, { path, hash });
+        core.restoredVersions.push(`${path}@${change}`);
+        return okResult({ change: id, changes: [id], files: [{ path, hash: hash as ContentHash }], ...(note === undefined ? { created: path } : {}) });
+      }),
+    deletedNotes: (vault) => answer("deletedNotes", () => data.deleted.filter((d) => d.vault === vault)),
+    undoSince: (vault, request, dryRun) =>
+      answer("undoSince", () => {
+        core.bulkUndos.push({ request, dryRun });
+        const until = request.until ?? "2026-11-25T23:59:59Z";
+        // As the core's filters (R-3.10.7): the actor (an agent in any letter case), else the kind.
+        const folded = (a: string) => (a.startsWith("agent:") ? a.toLowerCase() : a);
+        const kinds: Record<string, (a: string) => boolean> = {
+          agents: (a) => a.startsWith("agent:"),
+          people: (a) => a.startsWith("user:") || a === "app" || a === "cli",
+          devices: (a) => a.startsWith("device:"),
+          apps: (a) => a === "external",
+        };
+        const picked = data.history
+          .filter((e) => e.vault === vault && e.at >= request.since && e.at <= until)
+          .filter((e) => request.actor === undefined || folded(e.actor) === folded(request.actor))
+          .filter((e) => request.actorKind === undefined || (kinds[request.actorKind]?.(e.actor) ?? false))
+          .map((e) => e.id);
+        return bulkUndo(vault, picked, dryRun, until);
+      }),
+    undoChanges: (vault, changes, dryRun) =>
+      answer("undoChanges", () => {
+        core.bulkUndos.push({ changes, dryRun });
+        return bulkUndo(vault, changes, dryRun, "2026-11-25T23:59:59Z");
+      }),
     acknowledge: (_vault, changes) =>
       answer("acknowledge", () => {
         core.acknowledged.push(...changes);

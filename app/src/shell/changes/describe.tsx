@@ -1,4 +1,4 @@
-import type { ActivityEvent, Actor, ChangeEntry } from "../../core/types";
+import type { ActivityEvent, Actor, ChangeEntry, ChangeOp } from "../../core/types";
 import { useT } from "../../i18n/useT";
 
 /** An actor string split into its kind and name (`agent:Claude` → agent, Claude; R-3.4.27). */
@@ -41,9 +41,14 @@ const OP_MESSAGES = {
   rename: "change.noteRenamed",
 } as const;
 
+/** What a change did to the file at `path` (for a rename, its old path), as a sentence in the UI's language. */
+export function opText(t: ReturnType<typeof useT>, op: ChangeOp, path: string): string {
+  return t(OP_MESSAGES[op], { path });
+}
+
 /** What one change did, as a sentence in the UI's language (06 "Changes feed"). */
 export function changeText(t: ReturnType<typeof useT>, entry: ChangeEntry): string {
-  return t(OP_MESSAGES[entry.op], { path: entry.paths[0] ?? "" });
+  return opText(t, entry.op, entry.paths[0] ?? "");
 }
 
 /** What one change did, worded per locale from the core's structure. */

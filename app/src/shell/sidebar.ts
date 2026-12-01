@@ -31,12 +31,13 @@ export const SIDEBAR_TAB_LABELS: Readonly<Record<SidebarTab, MessageKey>> = { ta
 export const SIDEBAR_TAB_KEY = "sidebar-tab";
 
 /**
- * The tab a route shows: a note (or the Notes place) the Notes tab, a task place the Tasks tab;
+ * The tab a route shows: a note (or the Notes place, or Recently deleted, R-3.6.115) the Notes tab, a task place the Tasks tab;
  * Changes, conflicts, Settings and Search keep whichever is shown.
  */
 export function tabOfRoute(route: Route): SidebarTab | null {
   switch (route.section) {
     case "notes":
+    case "deleted":
       return "notes";
     case "inbox":
     case "today":

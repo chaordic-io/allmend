@@ -71,6 +71,26 @@ pub fn conflict_copy_path(
     date: jiff::civil::Date,
     exists: &dyn Fn(&VaultPath) -> bool,
 ) -> Result<VaultPath, PathError> {
+    tagged_copy_path(path, "conflict", date, exists)
+}
+
+/// How many numbered names [`tagged_copy_path`] tries before it gives up: far more copies of
+/// one file on one day than a vault holds, so running out means `exists` cannot tell (a folder
+/// it cannot read, say), not that every name is really taken.
+pub const MAX_COPY_ATTEMPTS: u64 = 10_000;
+
+/// [`conflict_copy_path`] with another word in the tag: `Plan (restored 2026-12-01).md` for a
+/// deleted note restored where another file now is (R-3.10.41).
+///
+/// # Errors
+/// If no valid name can be formed (never for a valid `path`), or if `exists` says every one of
+/// [`MAX_COPY_ATTEMPTS`] names is taken.
+pub fn tagged_copy_path(
+    path: &VaultPath,
+    word: &str,
+    date: jiff::civil::Date,
+    exists: &dyn Fn(&VaultPath) -> bool,
+) -> Result<VaultPath, PathError> {
     let ext = path
         .extension()
         .map_or_else(String::new, |e| format!(".{e}"));
@@ -80,11 +100,11 @@ pub fn conflict_copy_path(
         Some(p) => p.join(name),
         None => VaultPath::new(name),
     };
-    for n in 1u64.. {
+    for n in 1..=MAX_COPY_ATTEMPTS {
         let tag = if n == 1 {
-            format!("(conflict {date})")
+            format!("({word} {date})")
         } else {
-            format!("(conflict {date} {n})")
+            format!("({word} {date} {n})")
         };
         let mut stem: String = stem.to_owned();
         let candidate = loop {
@@ -110,5 +130,5 @@ pub fn conflict_copy_path(
             return Ok(candidate);
         }
     }
-    build("(conflict)")
+    Err(PathError::NoFreeName(path.to_string()))
 }

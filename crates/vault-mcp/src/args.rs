@@ -289,3 +289,67 @@ pub struct RecentChanges {
     /// The most changes to return, newest last (default 50).
     pub limit: Option<usize>,
 }
+
+/// `note_history` (R-3.10.41): a note's versions.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoteHistory {
+    /// The note's vault path; a deleted note's path works too.
+    pub path: String,
+    /// The most versions to return, newest first (default 50).
+    pub limit: Option<usize>,
+}
+
+/// `read_version` (R-3.10.41): one version's text.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadVersion {
+    /// The note's vault path.
+    pub path: String,
+    /// The version's change id (`c-…`), from `note_history`.
+    pub change: String,
+}
+
+/// `restore_version` (R-3.10.41, R-3.10.42): writes a version's text back.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreVersion {
+    /// The note's vault path.
+    pub path: String,
+    /// The version's change id (`c-…`), from `note_history`.
+    pub change: String,
+    /// The note's rev from `read_note`. Required while the note exists; omit it for a deleted
+    /// note.
+    pub expected_rev: Option<String>,
+}
+
+/// `deleted_notes` (R-3.10.41).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeletedNotes {
+    /// Only notes deleted at or after this RFC 3339 time (default: within the vault's history
+    /// retention, `history_days`).
+    pub since: Option<String>,
+}
+
+/// `undo` (R-3.10.42): changes by id, or an actor's since a time.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Undo {
+    /// These changes (`c-…`), undone newest first. Give this or `since`.
+    pub changes: Option<Vec<String>>,
+    /// Undo the changes at or after this RFC 3339 time, newest first.
+    pub since: Option<String>,
+    /// With `since`: only changes at or before this RFC 3339 time (default: now); pass back a
+    /// dry run's `until` to undo what it showed.
+    pub until: Option<String>,
+    /// With `since`: whose changes, e.g. `agent:claude` (default: yours). An agent may name only
+    /// itself.
+    pub actor: Option<String>,
+    /// With `since`: a kind of actor instead (`people`, `agents`, `devices`, `apps`); not for
+    /// agents.
+    pub actor_kind: Option<String>,
+    /// Report what would be undone and what not, writing nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+}

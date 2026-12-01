@@ -12,8 +12,9 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Test build 3c, friendlier linking and the notes round committed (verified 2026-12-01). Next:
-**LikeC4** (queue row 7): proposal first. Owner: macOS Cmd+W (Tauri menu); embeds ≤ 50 notes; §Q of
+Test build 3c, friendlier linking, the notes round and version history (TEST BUILD 4) committed
+(verified 2026-12-01). Next: **procedures** (queue row 9, proposals/procedures.md). LikeC4 parked for the owner (its §Q1: 82 npm
+packages, one maintainer, 2 BlueOak-1.0.0 licences outside the allow-list; proposals/likec4.md). Owner: macOS Cmd+W (Tauri menu); embeds ≤ 50 notes; §Q of
 notes-round.md all assumed. Follow-ups: callouts show raw in previews/embeds; split-pane "Source" wraps.
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
@@ -35,7 +36,6 @@ notes-round.md all assumed. Follow-ups: callouts show raw in previews/embeds; sp
 | # | Step | Est. | Where |
 |---|---|---|---|
 | 7 | LikeC4 diagrams in notes (proposal to write first) | 8 h | |
-| 8 | Version history + retention, then TEST BUILD 4 | 15.5 h | proposals/version-history.md |
 | 9 | Procedures | 12.5 h | proposals/procedures.md |
 | 10 | Insights | 15 h | proposals/insights.md |
 | 11 | Agent scorecards, then TEST BUILD 5 | 13.5 h | proposals/agent-scorecards.md |
@@ -68,5 +68,5 @@ nothing
 
 ## State
 
-- Last commits: friendlier linking (this commit), 8e3d6ff (test build 3c), 605753a (step 8).
+- Last commits: version history (TEST BUILD 4), da3354d (notes round), 14b646e (friendlier linking).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

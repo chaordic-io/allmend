@@ -15,7 +15,7 @@ pub const GUIDE_END: &str = "<!-- allmend:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 17;
+pub const GUIDE_VERSION: u32 = 18;
 
 /// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
@@ -175,6 +175,12 @@ People and agents share this vault as equals: assign, track and hand over work t
 - Editing the files directly is fine too: change only the lines you mean to, keep tokens you
   don't know, then run `allmend lint` and fix what it reports until it is clean
   (`allmend lint --fix` writes the canonical forms).
+- To take your own changes back, `allmend undo --since <time> --as agent:<your name> --dry-run`
+  lists what it would undo; without `--dry-run` it undoes them, newest first (MCP `undo` with
+  `since`). What someone changed since in the same place is left as it is and listed, never
+  overwritten. `allmend note history <note>` lists a note's versions, and `allmend note restore
+  <note> --to <change> --as agent:<your name>` brings one back. You can undo and restore only
+  your own changes.
 - `allmend help agents` prints the full guide: every token, the query language, the
   commands and the MCP tools.
 "#
@@ -235,7 +241,7 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- allmend:start -->\n",
-    "<!-- allmend:guide-version 17 -->\n",
+    "<!-- allmend:guide-version 18 -->\n",
     guide_body!(),
     "<!-- allmend:end -->\n"
 );
@@ -440,7 +446,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 17] = [
+    const BODY_HASHES: [(u32, &str); 18] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -540,6 +546,11 @@ mod tests {
         (
             17,
             "6a9cf8917c71fb10afc72623b7d528f0efb8e975feb96740fc41884d326c71de",
+        ),
+        // Undoing and restoring your own changes (R-3.10.42, docs/proposals/version-history.md).
+        (
+            18,
+            "0aa64475acc66b729a594830631a4189fab0fdad2a1343b418964376d65aa5ac",
         ),
     ];
 

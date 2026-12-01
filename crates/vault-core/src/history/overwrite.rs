@@ -443,6 +443,7 @@ mod tests {
             before: Some(ContentHash::of(before.as_bytes())),
             after: Some(ContentHash::of(after.as_bytes())),
             undoes: None,
+            restores: None,
             merged: 0,
             merge: None,
             claim: None,

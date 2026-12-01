@@ -191,7 +191,7 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
   it("marks the open note only in its own vault's tree (R-3.6.41)", async () => {
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"] }];
+    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 }];
     core.data.folders = [...core.data.folders, folder(team, "", ["Inbox"])];
     at("#/notes/Inbox.md?vault=v-personal");
     renderApp({ core });

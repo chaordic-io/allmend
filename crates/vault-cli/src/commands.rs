@@ -306,7 +306,29 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             command: FolderCommand::New { path },
         } => create(given, &Op::CreateFolder { path }, json, out),
         command @ Command::History { .. } => history(command, given, json, out),
-        Command::Undo { change } => undo(given, &change, json, out),
+        Command::Undo {
+            change: Some(change),
+            who,
+            ..
+        } => undo(given, &change, &who, json, out),
+        Command::Undo {
+            change: None,
+            actor,
+            since,
+            until,
+            dry_run,
+            who,
+        } => {
+            // clap asks for `--since` without a change id.
+            let since = since.ok_or_else(|| fail(2, "give a change id or --since <time>"))?;
+            let a = crate::versions::UndoSinceArgs {
+                actor,
+                since,
+                until,
+                dry_run,
+            };
+            crate::versions::undo_since(given, &a, &who, json, out)
+        }
         command @ (Command::Login { .. }
         | Command::Clone { .. }
         | Command::Remote { .. }
@@ -924,15 +946,19 @@ pub(crate) fn create_on(
     Ok(0)
 }
 
+/// `allmend undo <change>` (R-3.3.60), as `cli` or the agent `--as` names, which undoes only
+/// its own changes (R-3.10.42).
 fn undo(
     given: Option<&Path>,
     change: &str,
+    who: &AsArgs,
     json: bool,
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
     let s = open(given)?;
     let id = vault_core::history::ChangeId::parse(change).map_err(|e| fail(1, e.to_string()))?;
-    let outcome = s.undo(&id, &Actor::Cli)?;
+    let actor = crate::notes::acting(&s.session(), who)?;
+    let outcome = s.undo(&id, &actor)?;
     match outcome {
         UndoOutcome::Undone(r) | UndoOutcome::Merged(r) => {
             let v = json!({ "undone": change, "change": r.id.to_string(), "path": r.path });
@@ -1001,7 +1027,7 @@ fn compact_history(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Res
     let now = vault.clock().now();
     let r = vault
         .history()
-        .compact(now, &vault_core::history::Retention::default())
+        .compact(now, &vault.config().retention())
         .map_err(|e| vault_failure(&e.into()))?;
     let v = json!({
         "records_before": r.records_before,

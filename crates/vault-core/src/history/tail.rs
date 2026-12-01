@@ -101,6 +101,7 @@ mod tests {
             before: None,
             after: Some(ContentHash::of(path.as_bytes())),
             undoes: None,
+            restores: None,
             merged: 0,
             merge: None,
             claim: None,

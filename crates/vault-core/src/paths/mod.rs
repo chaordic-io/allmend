@@ -67,6 +67,10 @@ pub enum PathError {
     /// A segment is longer than [`MAX_SEGMENT_BYTES`].
     #[error("the segment `{0}` is longer than 255 bytes")]
     SegmentTooLong(String),
+    /// Every numbered copy name for the path was taken, or could not be checked
+    /// ([`crate::merge::tagged_copy_path`]).
+    #[error("no free name for a copy of `{0}`")]
+    NoFreeName(String),
 }
 
 /// A validated, NFC-normalised, `/`-separated path relative to the vault root.

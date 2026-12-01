@@ -11,7 +11,7 @@ use crate::paths::VaultPath;
 pub const CONFIG_PATH: &str = concat!(vault_dir!(), "/config.toml");
 
 /// The keys 01 defines; every other key is kept as it is (R-3.3.4).
-pub const KNOWN_KEYS: [&str; 14] = [
+pub const KNOWN_KEYS: [&str; 15] = [
     "name",
     "timezone",
     "inbox",
@@ -25,6 +25,7 @@ pub const KNOWN_KEYS: [&str; 14] = [
     "claim_status",
     "claim_stale_minutes",
     "overwrite_minutes",
+    "history_days",
     "agents",
 ];
 
@@ -34,6 +35,18 @@ pub const DEFAULT_CLAIM_STALE_MINUTES: u32 = 120;
 /// How recent a change must be for an outside write that removes its text to be flagged in the
 /// Changes feed (R-3.3.81): 10 minutes (assumed 2026-11-29, not confirmed).
 pub const DEFAULT_OVERWRITE_MINUTES: u32 = 10;
+
+/// How many days history keeps every change before compaction merges them per day (R-3.3.12,
+/// R-3.3.100): 30 (docs/decisions/2026-11-25-merge-winner-rules-and-history-retention.md).
+pub const DEFAULT_HISTORY_DAYS: u32 = 30;
+
+/// The fewest days `history_days` may say (R-3.3.100): the default, so the setting only ever
+/// keeps more (assumed 2026-12-01, not confirmed).
+pub const MIN_HISTORY_DAYS: u32 = DEFAULT_HISTORY_DAYS;
+
+/// The most days `history_days` may say (R-3.3.100): ten years (assumed 2026-12-01, not
+/// confirmed).
+pub const MAX_HISTORY_DAYS: u32 = 3650;
 
 /// Which tasks an agent may claim (R-3.3.79; docs/decisions/2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h.md).
 #[derive(
@@ -311,6 +324,9 @@ pub struct VaultConfig {
     /// text to be flagged (R-3.3.81); `None` is [`DEFAULT_OVERWRITE_MINUTES`] and is not written
     /// back; 0 flags nothing.
     pub overwrite_minutes: Option<u32>,
+    /// `history_days`: how many days history keeps every change (R-3.3.12, R-3.3.100); `None`
+    /// is [`DEFAULT_HISTORY_DAYS`] and is not written back.
+    pub history_days: Option<u32>,
     /// `[agents.<name>]`: each local agent's `claim` mode (R-3.3.79), by agent name.
     pub agent_modes: std::collections::BTreeMap<String, ClaimMode>,
     /// `[agents.<name>] label`: each agent's display name, where it has a valid one (R-3.3.88).
@@ -413,6 +429,21 @@ impl VaultConfig {
     pub fn overwrite_window(&self) -> jiff::SignedDuration {
         let minutes = self.overwrite_minutes.unwrap_or(DEFAULT_OVERWRITE_MINUTES);
         jiff::SignedDuration::from_mins(i64::from(minutes))
+    }
+
+    /// How many days history keeps every change (R-3.3.12, R-3.3.100): `history_days`, else
+    /// [`DEFAULT_HISTORY_DAYS`].
+    #[must_use]
+    pub fn history_days(&self) -> u32 {
+        self.history_days.unwrap_or(DEFAULT_HISTORY_DAYS)
+    }
+
+    /// The retention compaction applies (R-3.3.12): every change for [`Self::history_days`].
+    #[must_use]
+    pub fn retention(&self) -> crate::history::Retention {
+        crate::history::Retention {
+            full: jiff::SignedDuration::from_hours(i64::from(self.history_days()) * 24),
+        }
     }
 
     /// The name of agent `name`'s `[agents.<name>]` table (R-3.3.88, R-3.10.33): the table of
@@ -545,6 +576,9 @@ impl VaultConfig {
         if let Some(v) = table.remove("overwrite_minutes") {
             config.overwrite_minutes = Some(overwrite_key(&v)?);
         }
+        if let Some(v) = table.remove("history_days") {
+            config.history_days = Some(history_days_key(&v)?);
+        }
         if let Some(v) = table.remove("agents") {
             let agents = agents_key(v)?;
             config.agent_modes = agents.modes;
@@ -596,6 +630,9 @@ impl VaultConfig {
         if let Some(minutes) = self.overwrite_minutes {
             known.insert("overwrite_minutes".into(), Value::Integer(minutes.into()));
         }
+        if let Some(days) = self.history_days {
+            known.insert("history_days".into(), Value::Integer(days.into()));
+        }
         let mut out = String::new();
         for key in KNOWN_KEYS {
             if let Some(value) = known.get(key) {
@@ -632,6 +669,7 @@ impl Default for VaultConfig {
             claim_status: None,
             claim_stale_minutes: None,
             overwrite_minutes: None,
+            history_days: None,
             agent_modes: std::collections::BTreeMap::new(),
             agent_labels: std::collections::BTreeMap::new(),
             agent_colors: std::collections::BTreeMap::new(),
@@ -715,6 +753,27 @@ fn overwrite_key(v: &Value) -> Result<u32, ConfigError> {
         other => Err(ConfigError::Value {
             key: "overwrite_minutes",
             problem: format!("must be a whole number of minutes from 0 to 1440, not {other}"),
+        }),
+    }
+}
+
+/// `history_days` (R-3.3.100): a whole number of days from [`MIN_HISTORY_DAYS`] to
+/// [`MAX_HISTORY_DAYS`].
+fn history_days_key(v: &Value) -> Result<u32, ConfigError> {
+    match v {
+        Value::Integer(n)
+            if (i64::from(MIN_HISTORY_DAYS)..=i64::from(MAX_HISTORY_DAYS)).contains(n) =>
+        {
+            u32::try_from(*n).map_err(|_| ConfigError::Value {
+                key: "history_days",
+                problem: format!("is too large: {n}"),
+            })
+        }
+        other => Err(ConfigError::Value {
+            key: "history_days",
+            problem: format!(
+                "must be a whole number of days from {MIN_HISTORY_DAYS} to {MAX_HISTORY_DAYS}, not {other}"
+            ),
         }),
     }
 }
@@ -897,14 +956,19 @@ pub fn edit_agent(text: &str, name: &str, change: &AgentChange) -> Result<String
 /// Sets `key` of `table` to the string `value`; replacing a value keeps the comments and spacing
 /// around it.
 fn set_string(table: &mut dyn toml_edit::TableLike, key: &str, value: &str) {
+    set_value(table, key, toml_edit::Value::from(value));
+}
+
+/// Sets `key` of `table` to `value`, keeping the comments and spacing around an old value.
+fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, value: toml_edit::Value) {
     match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
         Some(old) => {
             let decor = old.decor().clone();
-            *old = toml_edit::Value::from(value);
+            *old = value;
             *old.decor_mut() = decor;
         }
         None => {
-            table.insert(key, toml_edit::value(value));
+            table.insert(key, toml_edit::Item::Value(value));
         }
     }
 }
@@ -917,6 +981,27 @@ fn set_string(table: &mut dyn toml_edit::TableLike, key: &str, value: &str) {
 /// [`ConfigError::Syntax`] for text that is not TOML; any error reading the result gives
 /// (a value the key can't take).
 pub fn edit_key(text: &str, key: &'static str, value: Option<&str>) -> Result<String, ConfigError> {
+    edit_value(text, key, value.map(toml_edit::Value::from))
+}
+
+/// [`edit_key`] for a whole number (`history_days`, R-3.3.100).
+///
+/// # Errors
+/// As [`edit_key`].
+pub fn edit_int_key(
+    text: &str,
+    key: &'static str,
+    value: Option<i64>,
+) -> Result<String, ConfigError> {
+    edit_value(text, key, value.map(toml_edit::Value::from))
+}
+
+/// [`edit_key`] with any value: replacing one keeps the comments and spacing around it.
+fn edit_value(
+    text: &str,
+    key: &'static str,
+    value: Option<toml_edit::Value>,
+) -> Result<String, ConfigError> {
     use toml_edit::DocumentMut;
     let mut doc: DocumentMut = text
         .parse()
@@ -926,7 +1011,7 @@ pub fn edit_key(text: &str, key: &'static str, value: Option<&str>) -> Result<St
         None => {
             root.remove(key);
         }
-        Some(v) => set_string(root, key, v),
+        Some(v) => set_value(root, key, v),
     }
     let out = doc.to_string();
     VaultConfig::parse(&out)?;
@@ -1440,35 +1525,94 @@ mod tests {
     fn r_3_3_81_overwrite_minutes_parses_its_range_and_round_trips() {
         // R-3.3.81, R-3.3.4: 0 to 1440 minutes, written back as read; 10 when missing, and a
         // missing key is never written back.
-        for minutes in [0u32, 30, 1440] {
-            let text = format!("overwrite_minutes = {minutes}\n");
-            let config = VaultConfig::parse(&text).unwrap();
-            assert_eq!(config.overwrite_minutes, Some(minutes), "{text}");
+        whole_number_key_round_trips("overwrite_minutes", &[0, 30, 1440], &|config, minutes| {
+            assert_eq!(config.overwrite_minutes, Some(minutes));
             assert_eq!(
                 config.overwrite_window(),
                 jiff::SignedDuration::from_mins(i64::from(minutes))
             );
-            let written = config.to_toml();
-            assert!(written.contains(&text), "{written}");
-            assert_eq!(VaultConfig::parse(&written).unwrap(), config);
-        }
+        });
         let default = VaultConfig::default();
         assert_eq!(
             default.overwrite_window(),
             jiff::SignedDuration::from_mins(10)
         );
-        assert!(!default.to_toml().contains("overwrite_minutes"));
         // Anything else is an error naming the key, never silently replaced.
-        for text in [
-            "overwrite_minutes = -1\n",
-            "overwrite_minutes = 1441\n",
-            "overwrite_minutes = \"10m\"\n",
-        ] {
+        key_refuses(
+            "overwrite_minutes",
+            &[
+                "overwrite_minutes = -1\n",
+                "overwrite_minutes = 1441\n",
+                "overwrite_minutes = \"10m\"\n",
+            ],
+        );
+    }
+
+    /// Each of `values` for the whole-number `key` reads (`check` says what it gives), is
+    /// written back as read and reads back the same; the default config doesn't write the key.
+    fn whole_number_key_round_trips(key: &str, values: &[u32], check: &dyn Fn(&VaultConfig, u32)) {
+        for &value in values {
+            let text = format!("{key} = {value}\n");
+            let config = VaultConfig::parse(&text).unwrap();
+            check(&config, value);
+            let written = config.to_toml();
+            assert!(written.contains(&text), "{written}");
+            assert_eq!(VaultConfig::parse(&written).unwrap(), config);
+        }
+        assert!(!VaultConfig::default().to_toml().contains(key));
+    }
+
+    /// Each of `texts` is an error naming `key`.
+    fn key_refuses(key: &str, texts: &[&str]) {
+        for text in texts {
             match VaultConfig::parse(text) {
-                Err(ConfigError::Value { key, .. }) => assert_eq!(key, "overwrite_minutes"),
+                Err(ConfigError::Value { key: named, .. }) => assert_eq!(named, key),
                 other => panic!("{text}: {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn r_3_3_100_history_days_parses_its_range_and_round_trips() {
+        // R-3.3.100, R-3.3.12: 30 to 3650 days (assumed 2026-12-01, not confirmed), written back
+        // as read; 30 when missing, and a missing key is never written back.
+        whole_number_key_round_trips("history_days", &[30, 90, 3650], &|config, days| {
+            assert_eq!(config.history_days(), days);
+            assert_eq!(
+                config.retention().full,
+                jiff::SignedDuration::from_hours(i64::from(days) * 24)
+            );
+        });
+        let default = VaultConfig::default();
+        assert_eq!(default.history_days(), DEFAULT_HISTORY_DAYS);
+        assert_eq!(default.retention(), crate::history::Retention::default());
+        // Below the default (compaction would drop versions sooner), above ten years, or not a
+        // whole number: an error naming the key.
+        key_refuses(
+            "history_days",
+            &[
+                "history_days = 29\n",
+                "history_days = 0\n",
+                "history_days = 3651\n",
+                "history_days = \"30d\"\n",
+            ],
+        );
+    }
+
+    #[test]
+    fn r_3_3_100_history_days_is_a_minimal_one_key_edit() {
+        // R-3.3.100: the key is set, changed and removed in place; every other byte stays.
+        let text = "# my vault\nname = \"P\" # mine\n\n[agents.claude]\nclaim = \"assigned\"\n";
+        let set = edit_int_key(text, "history_days", Some(90)).unwrap();
+        assert_eq!(
+            set,
+            "# my vault\nname = \"P\" # mine\nhistory_days = 90\n\n[agents.claude]\nclaim = \"assigned\"\n"
+        );
+        let changed = edit_int_key(&set, "history_days", Some(365)).unwrap();
+        assert_eq!(changed, set.replace("= 90", "= 365"));
+        assert_eq!(edit_int_key(&set, "history_days", None).unwrap(), text);
+        // A value the key can't take is refused, nothing written.
+        assert!(edit_int_key(text, "history_days", Some(7)).is_err());
     }
 
     #[test]

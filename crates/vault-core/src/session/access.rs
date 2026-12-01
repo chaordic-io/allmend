@@ -460,12 +460,7 @@ impl Session {
             .as_ref()
             .map(|r| self.merge_context(&r.path, actor, false));
         let outcome = self.vault.undo_with(id, actor, &|m| {
-            let merged = undo3(m.target, m.base, m.current, ctx.as_ref()?);
-            let clean = !merged.has_conflicts()
-                && merged.stats.unions == 0
-                && merged.kept_edits.is_empty()
-                && merged.dropped_duplicates.is_empty();
-            clean.then_some(merged.text)
+            clean_undo(m.target, m.base, m.current, ctx.as_ref()?)
         })?;
         if let UndoOutcome::Undone(r) | UndoOutcome::Merged(r) = &outcome {
             let paths: Vec<VaultPath> = r.from.iter().cloned().chain([r.path.clone()]).collect();
@@ -486,15 +481,10 @@ impl Session {
         actor_is_local: bool,
     ) -> MergeContext {
         let now = self.vault.clock().now();
-        let last = self
-            .vault
-            .history()
-            .list(&ChangeFilter {
-                path: Some(path.clone()),
-                ..ChangeFilter::default()
-            })
-            .ok()
-            .and_then(|r| r.into_iter().last());
+        let history = self.vault.history();
+        // Other processes' records too; a failed read leaves what was read before.
+        let _ = history.refresh();
+        let last = history.last_touching(path);
         let mine = SideInfo {
             actor: actor.to_string(),
             at: now,
@@ -610,6 +600,23 @@ impl Session {
             })),
         })
     }
+}
+
+/// The change from `before` to `after` taken back on top of `current` with [`undo3`], when that
+/// merges cleanly (R-3.10.7): no conflict callout, no lines kept from both sides, no edited
+/// text kept against a deletion, no recurrence duplicate dropped. `None` otherwise.
+pub(super) fn clean_undo(
+    before: &str,
+    after: &str,
+    current: &str,
+    ctx: &MergeContext,
+) -> Option<String> {
+    let merged = undo3(before, after, current, ctx);
+    let clean = !merged.has_conflicts()
+        && merged.stats.unions == 0
+        && merged.kept_edits.is_empty()
+        && merged.dropped_duplicates.is_empty();
+    clean.then_some(merged.text)
 }
 
 /// What one replay attempt did.

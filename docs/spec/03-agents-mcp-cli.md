@@ -25,7 +25,8 @@ Every change carries an **actor**: `user:<id>`, `device:<id>` or `agent:<token-n
   to tag a sandboxed agent's edits.
 - The desktop app's own watcher attributes external edits as `external` on that device.
 
-This feeds the agent change feed in the UX (06) and per-change undo (04).
+This feeds the agent change feed in the UX (06), per-change undo (04) and undoing an actor's
+changes since a time (SPEC R-3.10.42).
 
 ## MCP server
 
@@ -59,6 +60,11 @@ The same tools are available over two transports:
 | `get_backlinks` | `path` or `task id` | |
 | `agenda` | `from`, `to` | due, start and reminder items by day |
 | `recent_changes` | `since?`, `actor?` | lets agents see what changed |
+| `note_history` | `path`, `limit?` (50) | read-only: a note's versions, newest first, as far as history keeps them, across renames, one entry per author's sitting (SPEC R-3.10.41) |
+| `read_version` | `path`, `change` | read-only: a version's `text`, `rev` and `compare` (the lines from it to the text now); `unavailable` once history no longer has it |
+| `deleted_notes` | `since?` | read-only: the notes deleted within the history retention, with the `change` that restores each |
+| `restore_version` | `path`, `change`, `expected_rev?` | writes a version back as a new change (undoable); `expected_rev` needed while the note exists; a deleted note whose path is taken comes back as `<name> (restored YYYY-MM-DD).md`; only over the agent's own changes (`not_permitted`); marked destructive (SPEC R-3.10.42) |
+| `undo` | `changes?` or `since?` (with `until?`, `actor?`, `actor_kind?`), `dry_run?` | undoes changes newest first: what is clean is undone, the rest listed in `skipped` with its reason and left, never written with a conflict; `dry_run` reports only; an agent undoes only its own changes (`not_permitted`); marked destructive (SPEC R-3.10.42) |
 
 Resources: `vault://<vault>/<path>` for notes, plus `vault://<vault>/AGENTS.md`, and
 `allmend://guide`, the full agent guide. The server's `instructions` are the guide's essentials
@@ -72,8 +78,13 @@ Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`, `work-on-ta
 - On `expected_rev` mismatch the tool returns the current rev and content, so the agent
   can retry against them.
 - A viewer-role token gets the read tools only.
-- Only `write_note` and `edit_note` carry `destructiveHint: true` (they can replace or delete a
-  note's text), so clients may ask before those calls; the read tools carry `readOnlyHint: true`.
+- Only `write_note`, `edit_note`, `restore_version` and `undo` carry `destructiveHint: true` (they
+  can replace or delete a note's text), so clients may ask before those calls; the read tools
+  carry `readOnlyHint: true`.
+- An agent undoes and restores only its own changes (version-history §Q-a 6 (a), SPEC R-3.10.42):
+  it reads everyone's history, but `undo` and `restore_version` refuse another actor's change with
+  `not_permitted`, nothing written. The same holds for `allmend undo` and `allmend note restore`
+  with `--as agent:<name>`.
 
 ## CLI
 
@@ -108,6 +119,13 @@ allmend note append <note> [text] [--heading H]   # append (stdin without text);
 allmend note edit <note> --replace "<old>" --with "<new>" [--if-rev <rev>]   # edit_note: the old text must occur once
 allmend note rename <note> <name> | allmend note move <note> <folder>   # links rewritten, as in the app
 allmend note delete <note>              # through history: allmend undo <change> brings it back
+allmend note history <note> [--limit N] # its versions, newest first, one entry per sitting (SPEC R-3.3.101)
+allmend note show <note> --at <change>  # a version's text
+allmend note restore <note> --to <change> [--if-rev <rev>] [--as agent:claude]   # a version back, as a new change; a deleted note too
+allmend note deleted [--since <time>]   # notes deleted within the history retention
+allmend history [--actor A] [--since T] [--path P] | allmend history compact   # the change log; retention now
+allmend undo <change> [--as agent:claude]   # one change (an agent: its own only)
+allmend undo --since <time> [--actor <actor|people|agents|devices|apps>] [--until T] [--dry-run] [--as agent:claude]   # many, newest first; the rest listed, exit 4
 allmend file add <file> [--folder F] | file rename <path> <name> | file move <path> <folder> | file delete <path>
 allmend folder new <path>               # an empty folder (no file is written)
 allmend mcp [--as agent:<name>] [--instance <name>] [--read-only]   # stdio MCP server (one claim instance per run unless named)
@@ -118,7 +136,7 @@ allmend check --vault /vault --code K7Q2XM   # in a sandbox: the Connect dialog'
 
 `--json` on every read command, for scripting and agents.
 
-Every `note` and `file` command but `note new`, and `add`, `done` and `edit`, take `--as
+Every `note` and `file` command but `note new`, and `add`, `done`, `edit` and `undo`, take `--as
 agent:<name>` (and `--instance`), so a CLI-only or sandboxed agent's writes carry its name as an
 MCP agent's do (SPEC R-3.3.92); they run the same code
 as MCP's note tools and the app's notes tree (SPEC R-3.3.84 to R-3.3.86). Renaming, moving,
@@ -159,7 +177,10 @@ others wait on), the state-vs-content rule (claim, status, assign and complete t
 MCP; title, description and notes directly), re-reading a file before writing it whole (the app
 flags a write over someone's recent text, SPEC R-3.3.81), and the work log convention: a `Log:`
 description line followed by one bullet per entry, newest last, or a linked note for a long log
-(SPEC R-3.3.80).
+(SPEC R-3.3.80). Its "Working safely" section (version 18) says how an agent takes its own
+changes back (`allmend undo --since <time> --as agent:<name>`, with `--dry-run` first; MCP `undo`)
+and restores a version (`allmend note history`, `allmend note restore`), and that it can undo and
+restore only its own changes (SPEC R-3.3.101, R-3.10.42).
 
 `init` writes no `CLAUDE.md`: Claude Code reads `AGENTS.md` itself when there is no `CLAUDE.md`.
 

@@ -92,14 +92,15 @@ export function changesOf(result: Pick<ApplyResult, "change" | "changes">): read
 /**
  * A toast with Undo for a write: Undo takes back every change it made, newest first (one undo).
  * None for a write the "moved underneath" notice was shown for: that notice has the same Undo.
+ * With `undone`, a toast says so once the undo is done.
  */
-export function useUndoToast(): (vault: VaultId, result: Pick<ApplyResult, "change" | "changes">, text: string) => void {
+export function useUndoToast(): (vault: VaultId, result: Pick<ApplyResult, "change" | "changes">, text: string, undone?: string) => void {
   const core = useCore();
   const toast = useToast();
   const report = useReportError();
   const { bump } = useAppState();
   return useCallback(
-    (vault, result, text) => {
+    (vault, result, text, undone) => {
       if (NOTICED.has(result)) return;
       const changes = changesOf(result);
       if (changes.length === 0) {
@@ -112,10 +113,16 @@ export function useUndoToast(): (vault: VaultId, result: Pick<ApplyResult, "chan
       toast({
         text,
         undo: () => {
-          void undo().then(bump, (raw: unknown) => {
-            bump();
-            report(raw);
-          });
+          void undo().then(
+            () => {
+              bump();
+              if (undone !== undefined) toast({ text: undone });
+            },
+            (raw: unknown) => {
+              bump();
+              report(raw);
+            },
+          );
         },
       });
     },

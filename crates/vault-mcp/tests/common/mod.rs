@@ -1,8 +1,9 @@
 //! Shared by the MCP tests: an in-process client connected to a server over a pipe.
 
-use rmcp::model::{ClientCapabilities, ClientConfig, Implementation};
+use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
+use serde_json::Value;
 use vault_mcp::McpServer;
 
 /// A connected client.
@@ -22,4 +23,36 @@ pub async fn connect_to(server: McpServer, client_name: &str) -> Client {
     .serve(client_io)
     .await
     .unwrap()
+}
+
+/// Calls a tool; returns whether it failed and its structured result.
+#[allow(dead_code)] // every test binary includes this module; not every one calls each helper
+pub async fn call(client: &Client, name: &str, args: Value) -> (bool, Value) {
+    let Value::Object(map) = args else {
+        panic!("arguments must be an object")
+    };
+    let r = client
+        .call_tool(CallToolRequestParams::new(name.to_owned()).with_arguments(map))
+        .await
+        .unwrap();
+    (
+        r.is_error == Some(true),
+        r.structured_content.unwrap_or(Value::Null),
+    )
+}
+
+/// Calls a tool that must succeed; its result.
+#[allow(dead_code)] // every test binary includes this module; not every one calls each helper
+pub async fn ok(client: &Client, name: &str, args: Value) -> Value {
+    let (failed, v) = call(client, name, args).await;
+    assert!(!failed, "{name} failed: {v}");
+    v
+}
+
+/// Calls a tool that must fail; its `error`.
+#[allow(dead_code)] // every test binary includes this module; not every one calls each helper
+pub async fn err(client: &Client, name: &str, args: Value) -> Value {
+    let (failed, v) = call(client, name, args).await;
+    assert!(failed, "{name} should fail: {v}");
+    v["error"].clone()
 }
