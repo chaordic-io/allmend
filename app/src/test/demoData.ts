@@ -202,23 +202,23 @@ export function withClaims(rows: readonly TaskRow[]): TaskRow[] {
 export function withHandoff(core: FakeCore): void {
   const inbox = { path: "Inbox.md" as NotePath, note_title: "Inbox" };
   const question = row("Which CMS should we use?", { ...inbox, line: 40, id: "t-cms0" as TaskId, assignees: ["sam"], blocking: true, progress: { done: 1, total: 3 } });
-  const parent = { line: question.line, id: question.id, title: question.title, status: question.status };
+  const parent = { line: question.line, id: question.id, title: question.title, status: question.status, open: question.status === "open" };
   const options = [
     row("Contentful", { ...inbox, line: 41, depth: 1, parent }),
     row("Sanity", { ...inbox, line: 42, depth: 1, parent, status: "done", done: localDate(new Date()) }),
     row("Other: …", { ...inbox, line: 43, depth: 1, parent }),
   ];
-  const linked = { id: question.id, path: question.path, line: question.line, title: question.title, status: question.status };
+  const linked = { id: question.id, path: question.path, line: question.line, title: question.title, status: question.status, open: question.status === "open" };
   const waiting = row("Set up the CMS", { ...inbox, line: 44, assignees: ["agent:claude"], blocked: true, blocked_by: [{ id: "t-cms0", task: linked }] });
   core.data.tasks["inbox"] = [...(core.data.tasks["inbox"] ?? []), question, ...options, waiting];
   core.data.details[keyOf(refOf(question))] = detailOf(question, {
     description: ["We need one before the agency starts; see [[Website relaunch]]."],
     subtasks: options,
-    blocks: [{ id: waiting.id, path: waiting.path, line: waiting.line, title: waiting.title, status: waiting.status }],
+    blocks: [{ id: waiting.id, path: waiting.path, line: waiting.line, title: waiting.title, status: waiting.status, open: waiting.status === "open" }],
   });
   for (const option of options) core.data.details[keyOf(refOf(option))] = detailOf(option);
   core.data.details[keyOf(refOf(waiting))] = detailOf(
-    { ...waiting, blocked: false, blocked_by: [{ id: "t-cms0", task: { ...linked, status: "done" } }] },
+    { ...waiting, blocked: false, blocked_by: [{ id: "t-cms0", task: { ...linked, status: "done", open: false } }] },
     {
       answers: [
         {

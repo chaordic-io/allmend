@@ -16,7 +16,7 @@ pub(crate) mod order;
 mod project;
 mod record;
 mod stats;
-mod tree;
+pub(crate) mod tree;
 mod view;
 
 #[cfg(test)]
@@ -43,8 +43,8 @@ pub use links::{Backlink, BacklinkTarget, LinkRef, LinkTarget, OutgoingLink};
 pub use stats::TaskTotals;
 pub use tree::{Progress, RelatedTask};
 pub use view::{
-    GroupKey, HeadingHit, NoteInfo, ProjectInfo, SearchHit, SearchKind, TaskHit, TaskRef, ViewInfo,
-    ViewQuery,
+    GroupKey, HeadingHit, NoteInfo, ProjectInfo, SearchHit, SearchKind, TaskHit, TaskRef, TreeRule,
+    ViewInfo, ViewQuery,
 };
 
 use derived::Derived;

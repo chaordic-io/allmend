@@ -51,7 +51,7 @@ async function runCommand(app: AppDriver, words: string, label: string): Promise
 /** The heading the outline marks as where the view's top is (R-3.6.101). */
 const CURRENT_HEADING = "return document.querySelector('.outline [aria-current=\"location\"]')?.textContent ?? null;";
 
-test("R-3.6.101: the outline lists the note's headings and a click jumps to one", async ({ launch }, testInfo) => {
+test("R-3.6.101, R-3.6.50: the outline lists the note's headings, a click jumps to one, and the toolbar's Outline follows the scroll", async ({ launch }, testInfo) => {
   const { app, vault } = await launch();
   const filler = (word: string) => Array.from({ length: 40 }, (_, i) => `${word} line ${String(i + 1)}.`).join("\n\n");
   await writeAndOpen(app, vault, "Handbook", `# Handbook\n\n## Welcome\n\n${filler("Welcome")}\n\n## Onboarding\n\n### First week\n\n${filler("Week")}\n\n## Leaving\n\n${filler("Leaving")}\n`);
@@ -64,6 +64,17 @@ test("R-3.6.101: the outline lists the note's headings and a click jumps to one"
   await app.click({ role: "button", name: "Onboarding", within: outline });
   await expect.poll(() => app.evaluate<string | null>(CURRENT_HEADING), { timeout: 10_000 }).toBe("Onboarding");
   await app.waitForText("Week line 1.");
+  // The formatting toolbar's Outline, at its end, follows the scroll (R-3.6.50, R-3.6.101): from
+  // far down the note it opens the headings under the toolbar, and a pick jumps back up.
+  await app.click({ role: "button", name: "Leaving", within: outline });
+  await expect.poll(() => app.evaluate<string | null>(CURRENT_HEADING), { timeout: 10_000 }).toBe("Leaving");
+  const toolbar = { role: "toolbar", name: "Formatting" } as const;
+  await app.click({ role: "button", name: "Outline", within: toolbar });
+  await app.waitFor({ role: "button", name: "Welcome", within: toolbar });
+  await shot(app, testInfo, "outline in the toolbar");
+  await app.click({ role: "button", name: "Welcome", within: toolbar });
+  await expect.poll(() => app.evaluate<string | null>(CURRENT_HEADING), { timeout: 10_000 }).toBe("Welcome");
+  await expect.poll(() => app.exists({ role: "button", name: "Welcome", within: toolbar }), { timeout: 10_000 }).toBe(false);
 });
 
 /** The formulas the editor drew (inside its shadow root): each one's MathML, by the TeX it came from. */
@@ -213,8 +224,8 @@ test("R-3.6.107, R-3.6.109: two tabs, then a split with the note in both panes; 
   const rightEditor = { role: "textbox", name: "Text of Landing page", within: right } as const;
   await app.waitFor(rightEditor, 15_000);
   await app.waitFor({ role: "textbox", name: "Text of Landing page", within: { role: "region", name: "Left pane" } });
-  // A pane is as narrow as a tablet's main area: the side panel is under the note and the note
-  // bar has the Outline button (R-3.6.101), so the text keeps the pane's width.
+  // A pane is as narrow as a tablet's main area: the side panel is under the note, so the text
+  // keeps the pane's width, and the outline is the formatting toolbar's Outline button (R-3.6.101).
   await app.waitFor({ role: "button", name: "Outline", within: right });
   await app.click(rightEditor);
   await app.press(`${MOD}+End`);

@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../App";
 import type { NotePath, VaultId, VaultScope, VaultSummary } from "../core/types";
-import type { PlatformApi } from "../platform/api";
+import type { PlatformApi, ShellMenu } from "../platform/api";
 import type { Platform } from "../shortcuts/keymap";
 import { createFakeAgents, type FakeAgents } from "./fakeAgents";
 import { createFakeCore, type FakeCore } from "./fakeCore";
@@ -23,6 +23,41 @@ export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemote
   /** The errors reported through `reportError`, with their operation. */
   readonly reported: { readonly code: string; readonly operation: string }[];
   fireQuickCapture(): void;
+  /** Desktop only: the app menu (R-3.6.107); `closeWindow` and `setLabels` calls are recorded. */
+  menu?: FakeMenu;
+}
+
+/** The desktop shell's app menu, its "Close Tab" fired by a test. */
+export interface FakeMenu extends ShellMenu {
+  fireCloseTab(): void;
+  readonly closedWindows: number;
+  readonly labels: Readonly<Record<string, string>>[];
+}
+
+function createFakeMenu(): FakeMenu {
+  const listeners = new Set<() => void>();
+  const menu = {
+    closedWindows: 0,
+    labels: [] as Readonly<Record<string, string>>[],
+    onCloseTab: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    fireCloseTab: () => {
+      for (const listener of listeners) listener();
+    },
+    closeWindow: () => {
+      menu.closedWindows += 1;
+      return Promise.resolve();
+    },
+    setLabels: (labels: Readonly<Record<string, string>>) => {
+      menu.labels.push(labels);
+      return Promise.resolve();
+    },
+  };
+  return menu;
 }
 
 export function createFakePlatform(kind: "desktop" | "web" = "desktop"): FakePlatform {
@@ -35,7 +70,7 @@ export function createFakePlatform(kind: "desktop" | "web" = "desktop"): FakePla
     picked: "/home/me/Personal",
     appInfo: () => Promise.resolve(null),
     pickFolder: () => Promise.resolve(platform.picked),
-    ...(kind === "desktop" ? { agents: createFakeAgents() } : {}),
+    ...(kind === "desktop" ? { agents: createFakeAgents(), menu: createFakeMenu() } : {}),
     openedLinks: [],
     openWebLink: (url) => {
       platform.openedLinks.push(url);

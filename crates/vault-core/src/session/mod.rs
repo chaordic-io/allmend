@@ -572,7 +572,9 @@ impl Session {
             path: t.note_path().clone(),
             line: t.line(),
             id: t.id().cloned(),
-            status: t.status(),
+            // The line's own checkbox; its completion below is the one it counts with, a closed
+            // task's above it when that closes it (R-3.2.41), so lists group it with its tree.
+            status: t.checkbox(),
             title: TaskView::title(t).to_owned(),
             title_marks: self
                 .notes
@@ -614,15 +616,57 @@ impl Session {
         }
     }
 
-    /// The query's tasks as rows, at most `limit` of them (the first in its order).
-    fn rows(&self, query: &ResolvedQuery, limit: Option<usize>) -> Vec<TaskRow> {
+    /// The query's tasks as rows, at most `limit` of them (the first in its order). In To do the
+    /// limit counts the rows the query itself matches; a task To do adds under its parent comes
+    /// with that parent, never in its place (R-3.2.41).
+    fn rows(
+        &self,
+        query: &ResolvedQuery,
+        rule: crate::index::TreeRule<'_>,
+        limit: Option<usize>,
+    ) -> Vec<TaskRow> {
         let group = query.group.filter(|g| *g != Group::None);
         let now = self.now_zoned();
-        self.index
-            .query(query, "", now.time_zone())
+        let mut tasks: Vec<_> = self
+            .index
+            .query_list(query, rule, "", now.time_zone())
             .iter()
             .filter_map(|h| self.index.task(&h.path, h.task))
-            .take(limit.unwrap_or(usize::MAX))
+            .collect();
+        if let Some(limit) = limit {
+            if matches!(rule, crate::index::TreeRule::ToDo { .. }) {
+                let added = |t: &crate::index::TaskRef<'_>| {
+                    t.closed_in_open_tree()
+                        && !query.matches(&t.clone().in_zone(now.time_zone()), "")
+                };
+                let added: Vec<bool> = tasks.iter().map(added).collect();
+                let key = |t: &crate::index::TaskRef<'_>| (t.note_path().clone(), t.line());
+                // The first `limit` rows the query matches itself, then each added task whose
+                // parent is kept, parents first (a parent comes before its subtasks in its note).
+                let mut kept: std::collections::HashSet<(VaultPath, u32)> = tasks
+                    .iter()
+                    .zip(&added)
+                    .filter(|(_, a)| !**a)
+                    .take(limit)
+                    .map(|(t, _)| key(t))
+                    .collect();
+                let mut order: Vec<usize> = (0..tasks.len()).filter(|&i| added[i]).collect();
+                order.sort_unstable_by_key(|&i| key(&tasks[i]));
+                for i in order {
+                    let t = &tasks[i];
+                    if t.parent_task()
+                        .is_some_and(|p| kept.contains(&(t.note_path().clone(), p.line)))
+                    {
+                        kept.insert(key(t));
+                    }
+                }
+                tasks.retain(|t| kept.contains(&key(t)));
+            } else {
+                tasks.truncate(limit);
+            }
+        }
+        tasks
+            .into_iter()
             .map(|t| TaskRow {
                 group,
                 ..self.row_at(&t, &now)

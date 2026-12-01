@@ -493,7 +493,10 @@ export interface LinkedTask {
   readonly path: NotePath;
   readonly line: number;
   readonly title: string;
+  /** Its own checkbox (R-3.2.41): a task closed with its tree stays open here. */
   readonly status: TaskStatus;
+  /** Whether it counts as open (R-3.2.41): false for a task closed with a task above it, never an open blocker. */
+  readonly open: boolean;
 }
 
 /** index::Blocker: one `@blocked-by` of a task, its id as written and the task it names (`null`: missing, R-3.1.70). */
@@ -560,7 +563,11 @@ export type TaskQuery =
   | { readonly kind: "builtin"; readonly view: "inbox" | "today" | "upcoming" }
   | { readonly kind: "project"; readonly key: string }
   /** A query in the 02-queries.md language (a view note or a `query` block). */
-  /** `limit`: at most this many tasks, the first in the query's order, per vault (the blocker search, R-3.6.69). */
+  /**
+   * `limit`: at most this many rows the query matches itself, the first in its order, per vault
+   * (the blocker search, R-3.6.69). In To do, the ticked subtasks under the kept rows come on top
+   * of the limit (R-3.2.41).
+   */
   | { readonly kind: "query"; readonly text: string; readonly limit?: number };
 
 /** CONFIRMED (query/error.rs `ParseError`): a query that doesn't parse; key `query.<kind>`. */

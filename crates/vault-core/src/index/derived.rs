@@ -68,11 +68,9 @@ impl Derived {
         // A template's or a procedure's tasks are no tasks of the vault (R-3.1.75, R-3.1.77):
         // no tree, ids or blockers.
         let tasks = if hidden { &[][..] } else { &e.tasks[..] };
-        if insert {
-            self.trees.insert(p.clone(), FileTree::of(tasks));
-        } else {
-            self.trees.remove(p);
-        }
+        // Removing works the tree out again from the same tasks, so it uncounts each task as
+        // adding counted it (R-3.2.41).
+        let tree = FileTree::of(tasks);
         if let Some(id) = &e.id {
             put(&mut self.by_id, id.clone(), p.clone(), insert);
         }
@@ -90,7 +88,10 @@ impl Derived {
             if let Some(id) = &t.id {
                 put(&mut self.task_ids, id.clone(), (p.clone(), i), insert);
             }
-            self.counters.apply(t, insert);
+            // A task closed with a task above it counts as that one does (R-3.2.41).
+            let settled = tree.closer(i).and_then(|c| tasks.get(c));
+            let settled = settled.filter(|_| t.status == crate::model::TaskStatus::Open);
+            self.counters.apply(settled.unwrap_or(t), insert);
             for blocker in t.blocked_by.iter().filter_map(|v| TaskId::parse(v).ok()) {
                 put(&mut self.blocked_by, blocker, (p.clone(), i), insert);
             }
@@ -107,6 +108,11 @@ impl Derived {
         let text = format!("{}\n{}", e.title, e.body());
         for term in words(&text) {
             put(&mut self.terms, term, (p.clone(), None), insert);
+        }
+        if insert {
+            self.trees.insert(p.clone(), tree);
+        } else {
+            self.trees.remove(p);
         }
     }
 }

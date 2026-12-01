@@ -466,11 +466,14 @@ describe("R-3.6.52: printing a task list", () => {
     const items = [...printView().querySelectorAll<HTMLElement>(".print-tasks > li")];
     const at = (title: string) => items.findIndex((li) => li.querySelector(".print-task__title")?.textContent === title);
     const parent = at("Plan the team offsite");
-    // The subtasks follow their parent in tree order, no heading between them, indented by level.
-    const subtree = items.slice(parent, parent + 4);
-    expect(subtree.map((li) => li.querySelector(".print-task__title")?.textContent)).toEqual(["Plan the team offsite", "Draft the agenda", "Collect topics from the team", "Send the invites"]);
+    // The subtasks follow their parent in tree order, no heading between them, indented by level;
+    // the ticked "Book the venue" among them, as To do keeps it under its open parent (R-3.2.41,
+    // docs/decisions/2026-12-01-a-closed-task-takes-its-subtasks-with-it-and-a-ticked-subtas.md).
+    const subtree = items.slice(parent, parent + 5);
+    expect(subtree.map((li) => li.querySelector(".print-task__title")?.textContent)).toEqual(["Plan the team offsite", "Book the venue", "Draft the agenda", "Collect topics from the team", "Send the invites"]);
     expect(subtree.map((li) => [li.classList.contains("print-task--sub"), li.style.getPropertyValue("--task-level")])).toEqual([
       [false, ""],
+      [true, "1"],
       [true, "1"],
       [true, "2"],
       [true, "1"],

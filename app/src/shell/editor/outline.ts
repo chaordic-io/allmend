@@ -52,3 +52,17 @@ export function currentHeading(headings: readonly Heading[], top: number): numbe
 export function sameOutline(a: readonly Heading[], b: readonly Heading[]): boolean {
   return a.length === b.length && a.every((h, i) => h.level === b[i]?.level && h.text === b[i].text && h.line === b[i].line);
 }
+
+/** The one field's "Go to heading…" asks the open note's editor through this event (R-3.6.101). */
+export const GO_TO_HEADING_EVENT = "vault:go-to-heading";
+
+export function requestGoToHeading(): void {
+  window.dispatchEvent(new Event(GO_TO_HEADING_EVENT));
+}
+
+export function onGoToHeadingRequest(listener: () => void): () => void {
+  window.addEventListener(GO_TO_HEADING_EVENT, listener);
+  return () => {
+    window.removeEventListener(GO_TO_HEADING_EVENT, listener);
+  };
+}

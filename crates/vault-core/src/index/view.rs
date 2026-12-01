@@ -37,11 +37,32 @@ pub struct TaskRef<'a> {
     /// Computed on first use: most queries never ask.
     projects: OnceCell<Vec<ProjectRef<'a>>>,
     links: OnceCell<Vec<&'a str>>,
+    /// Its note's task tree (R-3.2.32), looked up once per note: every status read goes
+    /// through it (R-3.2.41).
+    tree: Option<&'a FileTree>,
 }
 
 impl<'a> TaskRef<'a> {
     fn new(index: &'a Index, entry: &'a FileEntry, position: usize, task: &'a TaskRecord) -> Self {
+        Self::in_tree(
+            index,
+            entry,
+            index.derived.trees.get(&entry.path),
+            position,
+            task,
+        )
+    }
+
+    /// [`TaskRef::new`] with its note's tree already looked up.
+    fn in_tree(
+        index: &'a Index,
+        entry: &'a FileEntry,
+        tree: Option<&'a FileTree>,
+        position: usize,
+        task: &'a TaskRecord,
+    ) -> Self {
         Self {
+            tree,
             index,
             entry,
             position,
@@ -57,14 +78,55 @@ impl<'a> TaskRef<'a> {
         self.index
     }
 
-    /// Whether the checkbox is open.
+    /// Whether the task counts as open (R-3.2.41): its checkbox is open and no task above it is
+    /// done or cancelled.
     pub(super) fn status_open(&self) -> bool {
-        self.task.status == TaskStatus::Open
+        self.settled().status == TaskStatus::Open
     }
 
-    /// The checkbox status.
-    pub(super) fn checkbox(&self) -> TaskStatus {
+    /// The checkbox status, as the line has it, whatever the tasks above it are (R-3.2.41).
+    #[must_use]
+    pub fn checkbox(&self) -> TaskStatus {
         self.task.status
+    }
+
+    /// The nearest done or cancelled task above this open one, which closes it with itself
+    /// (R-3.2.41); `None` for a closed task, and for one with only open tasks above it.
+    fn closer(&self) -> Option<&'a TaskRecord> {
+        if self.task.status != TaskStatus::Open {
+            return None;
+        }
+        let p = self.tree()?.closer(self.position)?;
+        self.entry.tasks.get(p)
+    }
+
+    /// Whether a done or cancelled task above this open one closes it (R-3.2.41).
+    #[must_use]
+    pub fn closed_by_ancestor(&self) -> bool {
+        self.closer().is_some()
+    }
+
+    /// The task whose status and completion this one counts with (R-3.2.41): the task that
+    /// closes it, else itself. The one place the rule is read; every status and completion
+    /// accessor goes through it, so queries, counts and rows never disagree.
+    fn settled(&self) -> &'a TaskRecord {
+        self.closer().unwrap_or(self.task)
+    }
+
+    /// A subtask that counts as done or cancelled in the tree of an open top-level task
+    /// (R-3.2.41, R-3.10.18): a ticked subtask of an open parent, or a task closed with one. A
+    /// list's status choice goes by the top-level task, so "To do" shows it under its parent and
+    /// "Done" leaves it to To do (assumed 2026-12-01, not confirmed).
+    #[must_use]
+    pub fn closed_in_open_tree(&self) -> bool {
+        !self.status_open()
+            && self.task.parent.is_some_and(|p| p < self.position)
+            && self.tree().is_some_and(|t| {
+                self.entry
+                    .tasks
+                    .get(t.root(self.position))
+                    .is_some_and(|r| r.status == TaskStatus::Open)
+            })
     }
 
     /// The title (the line without tokens).
@@ -98,10 +160,11 @@ impl<'a> TaskRef<'a> {
     }
 
     /// The in-between status the task shows (R-3.1.65): its `@status` as the vault's statuses
-    /// spell it, else as written; `None` without one and on a done or cancelled task.
+    /// spell it, else as written; `None` without one and on a task that counts as done or
+    /// cancelled (R-3.2.41).
     #[must_use]
     pub fn shown_status(&self) -> Option<&'a str> {
-        if self.task.status != TaskStatus::Open {
+        if !self.status_open() {
             return None;
         }
         let token = self.task.status_token.as_deref()?;
@@ -111,10 +174,11 @@ impl<'a> TaskRef<'a> {
         ))
     }
 
-    /// `@cancelled`'s date, when it has one.
+    /// `@cancelled`'s date, when it has one; a task a closed task above it closes has that
+    /// task's (R-3.2.41).
     #[must_use]
     pub fn cancelled(&self) -> Option<Date> {
-        self.task.cancelled.map(|d| d.local_date(&self.zone))
+        self.settled().cancelled.map(|d| d.local_date(&self.zone))
     }
 
     /// When the task was completed: `@done`, else `@cancelled` (R-3.2.25).
@@ -127,13 +191,13 @@ impl<'a> TaskRef<'a> {
     /// date without a time, a floating time as written.
     #[must_use]
     pub fn done_local(&self) -> Option<(Date, Option<jiff::civil::Time>)> {
-        self.task.done.map(|d| d.local(&self.zone))
+        self.settled().done.map(|d| d.local(&self.zone))
     }
 
     /// `@cancelled`'s local date and time in the task's zone, as [`Self::done_local`].
     #[must_use]
     pub fn cancelled_local(&self) -> Option<(Date, Option<jiff::civil::Time>)> {
-        self.task.cancelled.map(|d| d.local(&self.zone))
+        self.settled().cancelled.map(|d| d.local(&self.zone))
     }
 
     /// When the task was completed, to the minute where the value has a time: `@done`, else
@@ -170,7 +234,7 @@ impl<'a> TaskRef<'a> {
     }
 
     fn tree(&self) -> Option<&'a FileTree> {
-        self.index.derived.trees.get(&self.entry.path)
+        self.tree
     }
 
     /// The task at `position` in this task's note, as a neighbour in its tree.
@@ -293,8 +357,9 @@ impl<'a> TaskRef<'a> {
 }
 
 impl TaskView for TaskRef<'_> {
+    /// The status the task counts with (R-3.2.41): a closed task's above it closes it.
     fn status(&self) -> TaskStatus {
-        self.task.status
+        self.settled().status
     }
     fn due(&self) -> Option<Date> {
         self.task.due.map(|d| d.local_date(&self.zone))
@@ -303,7 +368,7 @@ impl TaskView for TaskRef<'_> {
         self.task.start.map(|d| d.local_date(&self.zone))
     }
     fn done(&self) -> Option<Date> {
-        self.task.done.map(|d| d.local_date(&self.zone))
+        self.settled().done.map(|d| d.local_date(&self.zone))
     }
     fn priority(&self) -> Option<Priority> {
         self.task.priority
@@ -336,8 +401,16 @@ impl TaskView for TaskRef<'_> {
         &self.index.config.vault
     }
     fn field_values(&self, name: &str) -> impl Iterator<Item = &str> {
-        self.task
-            .tokens
+        // A task closed with a task above it was completed with it (R-3.2.41).
+        let completion = ["done", "cancelled"]
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(name));
+        let from = if completion {
+            self.settled()
+        } else {
+            self.task
+        };
+        from.tokens
             .iter()
             .filter(move |(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_deref().unwrap_or(""))
@@ -348,6 +421,73 @@ impl TaskView for TaskRef<'_> {
     fn description(&self) -> &str {
         &self.task.description
     }
+}
+
+/// A row of [`Index::query_list`]: the task, its group, its project's note, its order keys, and
+/// whether it is a ticked subtask To do adds (R-3.2.41).
+type Row<'a> = (
+    TaskRef<'a>,
+    Option<GroupKey>,
+    Option<VaultPath>,
+    OrderKeys<'a>,
+    bool,
+);
+
+/// Drops each task To do added (one closed in an open tree) whose parent is not a row of the list
+/// in the same group: it shows under its parent, never on its own (R-3.2.41). Its parent is a row
+/// the query itself matched, or one To do added and kept, so a task closed with a ticked subtask
+/// shows under it.
+fn keep_ticked_under_shown_parents(rows: &mut Vec<Row<'_>>) {
+    if !rows.iter().any(|r| r.4) {
+        return;
+    }
+    let keep: Vec<bool> = {
+        // A parent comes before its subtasks in its note, and the rows are still in note and
+        // task order here (the list's sort comes after), so walking them in turn settles a
+        // parent before its subtasks.
+        debug_assert!(rows.windows(2).all(|w| {
+            (&w[0].0.entry.path, w[0].0.position) < (&w[1].0.entry.path, w[1].0.position)
+        }));
+        let mut shown: HashMap<(&VaultPath, usize), &Option<GroupKey>> = rows
+            .iter()
+            .filter(|r| !r.4)
+            .map(|r| ((&r.0.entry.path, r.0.position), &r.1))
+            .collect();
+        let mut keep = vec![true; rows.len()];
+        for (i, (t, group, _, _, added)) in rows.iter().enumerate() {
+            if !added {
+                continue;
+            }
+            keep[i] = t
+                .task
+                .parent
+                .and_then(|p| shown.get(&(&t.entry.path, p)))
+                .is_some_and(|g| *g == group);
+            if keep[i] {
+                shown.insert((&t.entry.path, t.position), group);
+            }
+        }
+        keep
+    };
+    let mut keep = keep.into_iter();
+    rows.retain(|_| keep.next().unwrap_or(false));
+}
+
+/// How a list's status choice treats a subtask that counts as done or cancelled in the tree of
+/// an open top-level task (R-3.10.18, R-3.2.41): the choice applies by tree, the top-level
+/// task's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeRule<'q> {
+    /// The query as written: such a subtask is listed when the query matches it.
+    AsWritten,
+    /// "To do": such a subtask is listed, ticked, where its parent is listed in the same group
+    /// and `ticked` (the list's query asking for done and cancelled tasks) matches it.
+    ToDo {
+        /// The list's query with its status term asking for done and cancelled tasks.
+        ticked: &'q ResolvedQuery,
+    },
+    /// "Done": such a subtask is not listed; its tree is not done.
+    Done,
 }
 
 /// The open tasks a list leaves out (R-3.2.31): those of a project that is closed, or inside a
@@ -390,7 +530,7 @@ impl<'a> Hidden<'a> {
     }
 
     fn hides(&self, t: &TaskRef<'a>) -> bool {
-        if self.projects.is_empty() || t.task.status != TaskStatus::Open {
+        if self.projects.is_empty() || !t.status_open() {
             return false;
         }
         let e = t.entry;
@@ -581,10 +721,11 @@ impl Index {
             .values()
             .filter(|e| !self.hides_tasks(e))
             .flat_map(move |e| {
+                let tree = self.derived.trees.get(&e.path);
                 e.tasks
                     .iter()
                     .enumerate()
-                    .map(move |(i, t)| TaskRef::new(self, e, i, t))
+                    .map(move |(i, t)| TaskRef::in_tree(self, e, tree, i, t))
             })
     }
 
@@ -634,6 +775,20 @@ impl Index {
     /// days timed values fall on (R-3.2.5).
     #[must_use]
     pub fn query(&self, query: &ResolvedQuery, me: &str, zone: &TimeZone) -> Vec<TaskHit> {
+        self.query_list(query, TreeRule::AsWritten, me, zone)
+    }
+
+    /// [`Index::query`] for a list with a status choice (R-3.10.18), which applies by tree
+    /// (R-3.2.41): `rule` says how the choice treats a done or cancelled subtask whose parent
+    /// counts as open.
+    #[must_use]
+    pub fn query_list(
+        &self,
+        query: &ResolvedQuery,
+        rule: TreeRule<'_>,
+        me: &str,
+        zone: &TimeZone,
+    ) -> Vec<TaskHit> {
         let by_title = query.sort.contains(&SortKey::Title);
         let by_project = query.sort.contains(&SortKey::Project);
         // Each row's sort and group keys are computed once, not in every comparison, and each
@@ -641,16 +796,23 @@ impl Index {
         let mut project_titles: HashMap<&VaultPath, String> = HashMap::new();
         let need_project = by_project || query.group == Some(Group::Project);
         let hidden = Hidden::new(self, query);
-        let mut rows: Vec<(
-            TaskRef<'_>,
-            Option<GroupKey>,
-            Option<VaultPath>,
-            OrderKeys<'_>,
-        )> = self
+        let mut rows: Vec<Row<'_>> = self
             .tasks()
             .map(|t| t.in_zone(zone))
-            .filter(|t| query.matches(t, me) && !hidden.hides(t))
-            .map(|t| {
+            // Each listed task, with whether it is a ticked subtask To do adds: kept below only
+            // where its parent is listed in the same group.
+            .filter_map(|t| {
+                let ticked = t.closed_in_open_tree();
+                let added = match rule {
+                    TreeRule::Done if ticked => None,
+                    TreeRule::ToDo { ticked: q } if ticked && !query.matches(&t, me) => {
+                        q.matches(&t, me).then_some(true)
+                    }
+                    _ => (query.matches(&t, me) && !hidden.hides(&t)).then_some(false),
+                };
+                added.map(|added| (t, added))
+            })
+            .map(|(t, added)| {
                 let project = if need_project {
                     self.task_project(&t.entry.path, t.position)
                 } else {
@@ -677,6 +839,8 @@ impl Index {
                         Some(GroupOrder::Done(completed)),
                     ),
                     Some(Group::Status) => {
+                        // By the row's own checkbox, as the app heads it and a merge of several
+                        // vaults orders it (R-3.2.41: rows give the line's checkbox).
                         let name = t.shown_status();
                         (
                             Some(GroupKey::Status {
@@ -707,17 +871,18 @@ impl Index {
                     path: &t.entry.path,
                     project_title,
                 };
-                (t, group, project.map(|p| p.note.clone()), keys)
+                (t, group, project.map(|p| p.note.clone()), keys, added)
             })
             .collect();
+        keep_ticked_under_shown_parents(&mut rows);
         // The path and position make the order total, so an unstable sort gives the same order.
-        rows.sort_unstable_by(|(a, _, _, ka), (b, _, _, kb)| {
+        rows.sort_unstable_by(|(a, _, _, ka, _), (b, _, _, kb, _)| {
             order::compare(&query.sort, ka, kb)
                 .then_with(|| a.entry.path.cmp(&b.entry.path))
                 .then_with(|| a.position.cmp(&b.position))
         });
         rows.into_iter()
-            .map(|(t, g, project, _)| {
+            .map(|(t, g, project, _, _)| {
                 if need_project {
                     t.hit_in(g, project)
                 } else {

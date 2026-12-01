@@ -236,7 +236,7 @@ export function useCompleteOp(): (task: TaskRef, blocking: boolean | null) => Pr
       const choice = await ask({
         vault: task.vault,
         title: detail.task.title,
-        waiting: detail.blocks.filter((b) => b.status === "open").length,
+        waiting: detail.blocks.filter((b) => b.open).length,
         prefill: outcomePrefill(detail),
         options: detail.options,
       });

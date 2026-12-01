@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useCore } from "../core/CoreProvider";
+import { saveKeptVault } from "./editor/unsaved";
 import { toCoreError, type CoreError } from "../core/errors";
 import type { NewVault, VaultScope, VaultSummary } from "../core/types";
 import { BROWSER_VAULT } from "../core/webStorage";
@@ -110,6 +111,10 @@ export function useVaultState(): AppState {
 
   const closeVault = useCallback(
     async (vault: VaultSummary) => {
+      // Text a closed editor of the vault's notes could not save is saved first, so none is left
+      // for a vault that is gone (E13); when it can't be, the vault stays open and the toast its
+      // failed save shows says why (R-3.6.20).
+      if ((await saveKeptVault(vault.id)) !== null) return;
       try {
         await core.closeVault(vault.id);
         setVaults((list) => (list ?? []).filter((v) => v.id !== vault.id));

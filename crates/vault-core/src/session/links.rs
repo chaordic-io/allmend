@@ -229,7 +229,7 @@ impl Session {
             Some(LinkTarget::Task(path, i)) => match self.index.task(&path, i) {
                 Some(t) => LinkState::Task {
                     title: t.title().to_owned(),
-                    status: t.status(),
+                    status: t.checkbox(),
                     status_name: t.shown_status().map(str::to_owned),
                     blocked: t.is_blocked(),
                     // Without `stale`, which reads history: chips read the index alone.

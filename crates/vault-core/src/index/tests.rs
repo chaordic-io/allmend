@@ -914,6 +914,9 @@ const PATHS: &[&str] = &[
 const LINES: &[&str] = &[
     "- [ ] Draft [[Landing page]] #work @due(2026-11-28) @p(high) @id(t-aaaa)\n",
     "  - [x] Sub done @done(2026-11-20)\n",
+    // R-3.2.41: an open nested line, so histories put open subtasks under closed tasks and the
+    // counters that count them as closed with their tree are under the property.
+    "  - [ ] Sub open @due(2026-11-24)\n",
     "- [ ] Link [[@t-aaaa]] @project(web)\n",
     "- [ ] Follow [[@t-bbbb]] @assign(sam) @est(2h)\n",
     "See [a](../notes/A.md) and [[Spec]] and [[A]].\n",
@@ -1135,16 +1138,36 @@ proptest! {
         let ix = build(&v);
         for (path, content) in &v {
             let parsed = crate::format::ParsedNote::parse(vp(path), content.clone());
+            let hidden = !ix.tasks().any(|t| t.note_path() == &vp(path));
             for (k, task) in parsed.tasks.iter().enumerate() {
                 let t = ix.task(&vp(path), k).expect("every parsed task is indexed");
-                prop_assert_eq!(t.status(), task.status);
+                // R-3.2.41: an open task under a done or cancelled one counts with the nearest
+                // such task above it (its status and completion, no in-between status); its
+                // own checkbox is still the parse's. A template's or procedure's tasks are in no
+                // list or count (R-3.1.75, R-3.1.77), so they keep their own.
+                let mut settled = task;
+                if task.status == TaskStatus::Open && !hidden {
+                    let mut up = task.parent;
+                    while let Some(p) = up {
+                        let above = &parsed.tasks[p];
+                        if above.status != TaskStatus::Open {
+                            settled = above;
+                            break;
+                        }
+                        up = above.parent;
+                    }
+                }
+                prop_assert_eq!(t.checkbox(), task.status);
+                prop_assert_eq!(t.closed_by_ancestor(), !std::ptr::eq(settled, task));
+                prop_assert_eq!(t.status(), settled.status);
                 prop_assert_eq!(TaskView::title(&t), task.title.as_str());
                 prop_assert_eq!(t.due(), task.due().map(|d| d.date()));
                 prop_assert_eq!(t.start(), task.start().map(|d| d.date()));
-                prop_assert_eq!(t.done(), task.done().map(|d| d.date()));
+                prop_assert_eq!(t.done(), settled.done().map(|d| d.date()));
                 prop_assert_eq!(t.priority(), task.priority());
                 let statuses = crate::vault::default_statuses();
-                prop_assert_eq!(t.status_name(), task.shown_status(&statuses));
+                let shown = if std::ptr::eq(settled, task) { task.shown_status(&statuses) } else { None };
+                prop_assert_eq!(t.status_name(), shown);
                 let tags: Vec<&str> = t.tags().collect();
                 let parsed_tags: Vec<&str> = task.tags.iter().map(crate::model::Tag::as_str).collect();
                 prop_assert_eq!(tags, parsed_tags);
@@ -1749,4 +1772,308 @@ fn r_3_1_77_marking_and_unmarking_a_procedure_by_upsert_leaves_the_derived_table
     assert!(ix.task_by_id(&tid("t-aaaa")).is_some());
     assert_eq!(blockers(&ix), 1);
     assert_eq!(ix, index(&[("Steps.md", plain), ("Room.md", room)]));
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-3.2.41 a task closes with its tree
+
+/// A parent done, with an open, a done and a cancelled subtask; an open parent with a ticked
+/// subtask; a mid-level task done under an open one, with an open task under it.
+const TREES: &str = "# T\n- [x] Closed parent @done(2026-11-24T09:30Z) @id(t-c1os)\n  - [ ] Open under closed @status(In progress) @blocked-by(t-b10c)\n    - [ ] Deeper under closed\n  - [x] Done under closed @done(2026-11-20)\n- [-] Cancelled parent @cancelled(2026-11-23)\n  - [ ] Open under cancelled\n- [ ] Open parent\n  - [x] Ticked under open @done(2026-11-22)\n  - [ ] Open under open\n    - [x] Mid done @done(2026-11-21)\n      - [ ] Under mid\n- [ ] Blocker @id(t-b10c)\n- [ ] Waits @blocked-by(t-xxxx)\n";
+
+fn tree_rows(ix: &Index, text: &str, rule: TreeRule<'_>) -> Vec<String> {
+    ix.query_list(&rq(text), rule, "", &UTC)
+        .into_iter()
+        .map(|h| h.title)
+        .collect()
+}
+
+#[test]
+fn r_3_2_41_an_open_task_under_a_closed_one_counts_as_closed_with_it() {
+    // R-3.2.41: the nearest closed task above an open one gives it its status and completion
+    // in every query; its own checkbox is what hits give.
+    let ix = index(&[("t.md", TREES)]);
+    assert_eq!(
+        titles(&ix, ""),
+        ["Open parent", "Open under open", "Blocker", "Waits"]
+    );
+    assert_eq!(
+        titles(&ix, "is:done"),
+        [
+            "Closed parent",
+            "Open under closed",
+            "Deeper under closed",
+            "Done under closed",
+            "Ticked under open",
+            "Mid done",
+            "Under mid"
+        ]
+    );
+    assert_eq!(
+        titles(&ix, "is:cancelled"),
+        ["Cancelled parent", "Open under cancelled"]
+    );
+    // `done:` and `field:done` read the closing task's completion, not a lack of one.
+    assert_eq!(
+        titles(&ix, "is:done done:2026-11-24"),
+        ["Closed parent", "Open under closed", "Deeper under closed"]
+    );
+    assert_eq!(
+        titles(&ix, "is:cancelled field:cancelled=2026-11-23"),
+        ["Cancelled parent", "Open under cancelled"]
+    );
+    // No in-between status, never blocked, and as a blocker it is closed.
+    assert_eq!(titles(&ix, "status:\"In progress\""), [] as [&str; 0]);
+    assert_eq!(titles(&ix, "is:blocked"), [] as [&str; 0]);
+    let open = ix.task(&vp("t.md"), 1).unwrap();
+    assert!(open.closed_by_ancestor());
+    assert_eq!(open.checkbox(), TaskStatus::Open);
+    assert_eq!(open.status(), TaskStatus::Done);
+    assert_eq!(open.shown_status(), None);
+    assert!(!open.is_blocked());
+    // Hits give the line's own checkbox.
+    let hit = ix
+        .query(&rq("is:done"), "", &UTC)
+        .into_iter()
+        .find(|h| h.title == "Open under closed")
+        .unwrap();
+    assert_eq!(hit.status, TaskStatus::Open);
+    assert!(!ix.task(&vp("t.md"), 8).unwrap().closed_by_ancestor());
+}
+
+#[test]
+fn r_3_2_41_a_task_closed_with_its_tree_is_never_an_open_blocker() {
+    // R-3.2.41, R-3.2.34: a blocker closed with a task above it blocks nothing, and is not an
+    // open blocker as the waiter's `blocked_by` carries it; unticking the task above brings both
+    // back.
+    let closed =
+        "# T\n- [x] P @done(2026-11-24)\n  - [ ] B @id(t-b0b0)\n- [ ] W @blocked-by(t-b0b0)\n";
+    let ix = index(&[("t.md", closed)]);
+    let w = ix.task(&vp("t.md"), 2).unwrap();
+    assert!(!w.is_blocked());
+    assert_eq!(titles(&ix, "is:blocked"), [] as [&str; 0]);
+    let b = ix.task(&vp("t.md"), 1).unwrap().linked();
+    assert_eq!(b.status, TaskStatus::Open, "its own checkbox");
+    assert!(!b.open, "never an open blocker");
+    let open = ix_open(closed);
+    let w = open.task(&vp("t.md"), 2).unwrap();
+    assert!(w.is_blocked());
+    assert_eq!(titles(&open, "is:blocked"), ["W"]);
+    assert!(open.task(&vp("t.md"), 1).unwrap().linked().open);
+    // A waiter closed with its tree waits on nothing: its blocker blocks no open task.
+    let waiter =
+        "# T\n- [ ] B @id(t-b0b0)\n- [x] P @done(2026-11-24)\n  - [ ] W @blocked-by(t-b0b0)\n";
+    let ix = index(&[("t.md", waiter)]);
+    let b = ix.task(&vp("t.md"), 0).unwrap();
+    assert_eq!(b.blocks().len(), 1);
+    assert!(!b.is_blocking());
+    assert!(ix_open(waiter).task(&vp("t.md"), 0).unwrap().is_blocking());
+}
+
+/// The note with its closed parent reopened (`- [x] P @done(..)` back to `- [ ] P`).
+fn ix_open(text: &str) -> Index {
+    index(&[(
+        "t.md",
+        &text.replace("- [x] P @done(2026-11-24)", "- [ ] P"),
+    )])
+}
+
+#[test]
+fn r_3_2_41_a_closed_task_s_subtree_counts_as_closed() {
+    // R-3.2.41: the counters (R-3.2.38) and a project's open count take a closed task's open
+    // subtasks as closed, with its completion day.
+    let project = format!("---\ntype: project\nkey: trees\ntitle: Trees\n---\n{TREES}");
+    let ix = index(&[("projects/trees/index.md", &project)]);
+    let totals = ix.task_totals(TODAY, &UTC);
+    assert_eq!((totals.open, totals.done, totals.cancelled), (4, 7, 2));
+    assert_eq!(ix.open_task_counts(&["trees"]), [4]);
+    let per_day: BTreeMap<Date, u32> = ix
+        .done_per_day(date(2026, 11, 20), date(2026, 11, 24), &UTC)
+        .into_iter()
+        .collect();
+    assert_eq!(per_day[&date(2026, 11, 24)], 3);
+    assert_eq!(per_day[&date(2026, 11, 21)], 2);
+    // An edit that reopens the parent counts them open again, as a fresh build does.
+    let mut edited = Index::build(config(), [(vp("projects/trees/index.md"), project.clone())]);
+    edited.upsert(
+        vp("projects/trees/index.md"),
+        project.replacen(
+            "- [x] Closed parent @done(2026-11-24T09:30Z)",
+            "- [ ] Closed parent",
+            1,
+        ),
+    );
+    let rebuilt = Index::build(
+        config(),
+        [(
+            vp("projects/trees/index.md"),
+            project.replacen(
+                "- [x] Closed parent @done(2026-11-24T09:30Z)",
+                "- [ ] Closed parent",
+                1,
+            ),
+        )],
+    );
+    assert_eq!(edited, rebuilt);
+    assert_eq!(edited.task_totals(TODAY, &UTC).open, 7);
+}
+
+#[test]
+fn r_3_2_41_to_do_keeps_a_ticked_subtask_under_its_open_parent_and_done_leaves_it() {
+    // R-3.2.41, R-3.10.18: the status choice goes by tree, the top-level task's. The whole
+    // tree of an open top-level task stays in To do: 'Under mid', closed with the ticked 'Mid
+    // done', shows under it there, and Done leaves it out (R-3.2.41, assumed 2026-12-01, not
+    // confirmed; it used to land in Done on its own).
+    let ix = index(&[("t.md", TREES)]);
+    let ticked = rq("is:done or is:cancelled");
+    let todo = tree_rows(&ix, "is:open", TreeRule::ToDo { ticked: &ticked });
+    assert_eq!(
+        todo,
+        [
+            "Open parent",
+            "Ticked under open",
+            "Open under open",
+            "Mid done",
+            "Under mid",
+            "Blocker",
+            "Waits"
+        ]
+    );
+    let done = tree_rows(&ix, "is:done or is:cancelled", TreeRule::Done);
+    assert_eq!(
+        done,
+        [
+            "Closed parent",
+            "Open under closed",
+            "Deeper under closed",
+            "Done under closed",
+            "Cancelled parent",
+            "Open under cancelled"
+        ]
+    );
+    // 'Under mid' counts as done with 'Mid done' in To do too: its hit gives its own checkbox.
+    let under = ix.task(&vp("t.md"), 10).unwrap();
+    assert!(under.closed_in_open_tree());
+    assert_eq!(under.status(), TaskStatus::Done);
+    assert_eq!(under.checkbox(), TaskStatus::Open);
+    // The query as written lists exactly what it matches.
+    assert_eq!(
+        tree_rows(&ix, "is:open", TreeRule::AsWritten),
+        titles(&ix, "is:open")
+    );
+}
+
+#[test]
+fn r_3_2_41_a_ticked_subtask_shows_only_under_its_parent_in_the_same_group() {
+    // R-3.2.41: in To do a ticked subtask never shows on its own: not when its parent is
+    // filtered out, nor when its parent is in another group; the rest of the query must match it.
+    let ix = index(&[(
+        "g.md",
+        "- [ ] Parent #work @due(2026-11-25)\n  - [x] Same day #work @due(2026-11-25) @done(2026-11-24)\n  - [x] Other day #work @due(2026-11-27) @done(2026-11-24)\n  - [x] Untagged @due(2026-11-25) @done(2026-11-24)\n- [ ] Other parent\n  - [x] Tagged alone #work @done(2026-11-24)\n",
+    )]);
+    let todo = |group: &str| {
+        let q = rq(&format!("is:open #work\n{group}"));
+        let ticked = rq(&format!("#work (is:done or is:cancelled)\n{group}"));
+        ix.query_list(&q, TreeRule::ToDo { ticked: &ticked }, "", &UTC)
+            .into_iter()
+            .map(|h| h.title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        todo(""),
+        ["Parent #work", "Same day #work", "Other day #work"]
+    );
+    assert_eq!(todo("group: due"), ["Parent #work", "Same day #work"]);
+}
+
+/// The titles To do lists for `query` with the ticked tasks `ticked`, both under `options`.
+fn todo_titles(ix: &Index, query: &str, ticked: &str, options: &str) -> Vec<String> {
+    let q = rq(&format!("{query}\n{options}"));
+    let ticked = rq(&format!("{ticked}\n{options}"));
+    ix.query_list(&q, TreeRule::ToDo { ticked: &ticked }, "", &UTC)
+        .into_iter()
+        .map(|h| h.title)
+        .collect()
+}
+
+#[test]
+fn r_3_2_41_a_dropped_ticked_subtask_takes_its_own_subtasks_with_it() {
+    // R-3.2.41: a task To do adds never shows on its own, nor under a ticked subtask that is
+    // itself dropped: when the open parent is filtered out, or lands in another group, neither
+    // the ticked subtask nor the task closed with it is listed.
+    let ix = index(&[(
+        "c.md",
+        "- [ ] Parent @due(2026-11-25)\n  - [x] Ticked #work @due(2026-11-27) @done(2026-11-24)\n    - [ ] Under #work @due(2026-11-27)\n- [ ] Work parent #work @due(2026-11-25)\n  - [x] Ticked later #work @due(2026-11-27) @done(2026-11-24)\n    - [ ] Under later #work @due(2026-11-27)\n",
+    )]);
+    let ticked = "#work (is:done or is:cancelled)";
+    assert_eq!(
+        todo_titles(&ix, "is:open #work", ticked, ""),
+        [
+            "Work parent #work",
+            "Ticked later #work",
+            "Under later #work"
+        ]
+    );
+    assert_eq!(
+        todo_titles(&ix, "is:open #work", ticked, "group: due"),
+        ["Work parent #work"]
+    );
+}
+
+#[test]
+fn r_3_2_41_a_task_closed_with_a_ticked_subtask_shows_under_it_whatever_the_sort() {
+    // R-3.2.41: the list's sort puts 'Under' first, before its ticked parent; it still shows,
+    // since its parent is settled first.
+    let ix = index(&[(
+        "s.md",
+        "- [ ] Parent @due(2026-11-25)\n  - [x] Ticked @due(2026-11-27) @done(2026-11-24)\n    - [ ] Under @due(2026-11-20)\n",
+    )]);
+    assert_eq!(
+        todo_titles(&ix, "is:open", "is:done or is:cancelled", "sort: due"),
+        ["Under", "Parent", "Ticked"]
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// R-3.2.41: no task under a closed task is ever open; To do and Done split the tasks
+    /// between them by their top-level task: To do holds every tree whose top-level task is open,
+    /// whole (assumed 2026-12-01, not confirmed), Done every other.
+    #[test]
+    fn r_3_2_41_to_do_and_done_split_every_tree_by_its_closed_tasks(
+        tasks in prop::collection::vec((0usize..4, 0u8..3), 1..24),
+    ) {
+        let ix = index(&[("n.md", &tree::nested_note(&tasks, false))]);
+        let all: Vec<TaskRef<'_>> = ix.tasks().collect();
+        // A task's closed ancestors, walked the slow way.
+        let records = &ix.files[&vp("n.md")].tasks;
+        let closed_above = |mut i: usize| {
+            while let Some(p) = records[i].parent {
+                if records[p].status != TaskStatus::Open { return true; }
+                i = p;
+            }
+            false
+        };
+        let ticked = rq("is:done or is:cancelled");
+        let todo: BTreeSet<usize> = ix
+            .query_list(&rq("is:open"), TreeRule::ToDo { ticked: &ticked }, "", &UTC)
+            .iter().map(|h| h.task).collect();
+        let done: BTreeSet<usize> = ix
+            .query_list(&ticked, TreeRule::Done, "", &UTC)
+            .iter().map(|h| h.task).collect();
+        let open: BTreeSet<usize> = ix.query(&rq("is:open"), "", &UTC).iter().map(|h| h.task).collect();
+        for t in &all {
+            let i = t.position();
+            prop_assert_eq!(t.closed_by_ancestor(), t.checkbox() == TaskStatus::Open && closed_above(i));
+            prop_assert_eq!(open.contains(&i), t.checkbox() == TaskStatus::Open && !closed_above(i));
+            let root = |mut i: usize| {
+                while let Some(p) = records[i].parent { i = p; }
+                i
+            };
+            let in_todo = records[root(i)].status == TaskStatus::Open;
+            prop_assert_eq!(todo.contains(&i), in_todo, "task {}", i);
+            prop_assert_eq!(done.contains(&i), !in_todo, "task {}", i);
+        }
+    }
 }

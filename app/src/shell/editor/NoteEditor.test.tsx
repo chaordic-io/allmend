@@ -181,7 +181,7 @@ describe("R-3.6.19: the editor's live preview", () => {
     const original = websiteNote();
     const line = original.text.split("\n").findIndex((l) => l.includes("Draft copy")) + 1;
     const ref = { vault: "v-personal" as VaultId, path: PROJECT_PATH, line, id: "t-3c4d" as TaskId };
-    core.data.details[keyOf(ref)] = detailOf(task("Draft copy", { ...ref, blocking: true }), { blocks: [{ id: null, path: PROJECT_PATH, line: 1, title: "Launch", status: "open" }] });
+    core.data.details[keyOf(ref)] = detailOf(task("Draft copy", { ...ref, blocking: true }), { blocks: [{ id: null, path: PROJECT_PATH, line: 1, title: "Launch", status: "open", open: true }] });
     const draft = root.querySelectorAll<HTMLElement>(".cm-checkbox")[1];
     if (draft === undefined) throw new Error("no checkbox");
     fireEvent.mouseDown(draft);
@@ -207,7 +207,7 @@ describe("R-3.6.19: the editor's live preview", () => {
         core.data.tasks[key] = (core.data.tasks[key] ?? []).map((r) => {
           if (!r.title.startsWith("Draft copy")) return r;
           const row = { ...r, blocking: true };
-          core.data.details[keyOf(refOf(row))] = detailOf(row, { blocks: [{ id: null, path: PROJECT_PATH, line: 1, title: "Launch", status: "open" }] });
+          core.data.details[keyOf(refOf(row))] = detailOf(row, { blocks: [{ id: null, path: PROJECT_PATH, line: 1, title: "Launch", status: "open", open: true }] });
           return row;
         });
       }

@@ -16,6 +16,7 @@ import { go } from "../go";
 import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
 import { openEditorPaths, saveOpenEditor } from "../editor/openEditor";
+import { unsavedPaths } from "../editor/unsaved";
 import { MenuList, type MenuItem } from "../Menu";
 import { AddButton } from "../AddButton";
 import { DeleteDialog, MoveDialog, NameDialog } from "./NotesDialogs";
@@ -282,8 +283,10 @@ export function NotesTree({
    * to its new path, or leaves it when it is deleted, so no save writes the old path again (E13). */
   const write = async (op: Op, name: string): Promise<ApplyResult | null> => {
     const opened = current !== undefined && touches(op, current) ? current : null;
-    // Every editor of a note the op touches saves first: the active one and the other pane's.
-    for (const path of new Set([...(opened === null ? [] : [opened]), ...openEditorPaths(vault.id).filter((p) => touches(op, p))])) {
+    // Every editor of a note the op touches saves first: the active one and the other pane's, and
+    // the text a closed editor of one could not save (./editor/unsaved.ts).
+    const touched = [...openEditorPaths(vault.id), ...unsavedPaths(vault.id)].filter((p) => touches(op, p));
+    for (const path of new Set([...(opened === null ? [] : [opened]), ...touched])) {
       const unsaved = await saveOpenEditor(vault.id, path);
       if (unsaved !== null) {
         toast({ text: t("notes.failed", { name, reason: reason(unsaved) }) });

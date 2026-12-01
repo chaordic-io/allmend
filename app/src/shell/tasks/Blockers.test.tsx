@@ -17,7 +17,7 @@ const say = (key: keyof typeof en, values: Record<string, string> = {}) => Objec
 const lastOps = (core: { applied: { ops: readonly Op[] }[] }) => core.applied.at(-1)?.ops ?? [];
 
 const PLAN = "Plan.md" as NotePath;
-const linked = (row: TaskRow): LinkedTask => ({ id: row.id, path: row.path, line: row.line, title: row.title, status: row.status });
+const linked = (row: TaskRow): LinkedTask => ({ id: row.id, path: row.path, line: row.line, title: row.title, status: row.status, open: row.status === "open" });
 const blocker = (row: TaskRow): Blocker => ({ id: row.id as string, task: linked(row) });
 
 /** The demo vault's Inbox holding blocked and blocking tasks, their details and the task search. */
@@ -49,7 +49,7 @@ function setup() {
   // itself and its blockers come back too, and the panel leaves them out.
   core.data.tasks[blockerQuery("the")] = [post, ship, review, budget];
   core.data.tasks[blockerQuery("review")] = [review, budget, room];
-  return { core, post, venue, snacks, ship, drafted, review, budget, room };
+  return { core, post, venue, snacks, ship, banners, drafted, review, budget, room };
 }
 
 async function openInbox() {
@@ -127,6 +127,15 @@ describe("R-3.6.69: a blocked task's row", () => {
     expect(openBlockers(post)).toEqual(["Ship the landing page"]);
     expect(openBlockers(venue)).toEqual(["Ship the landing page", "Order the banners"]);
     expect(openBlockers(snacks)).toEqual([]);
+  });
+
+  it("leaves out a blocker closed with a task above it, as the core counts it (R-3.2.41)", () => {
+    const { ship, banners } = setup();
+    // Its own checkbox is open, but the core says it is not open: never an open blocker.
+    const underClosed: Blocker = { id: "t-ship", task: { ...linked(ship), open: false } };
+    const waiter = task("Pack the stand", { path: PLAN, blocked: true, blocked_by: [underClosed, blocker(banners)] });
+    expect(underClosed.task?.status).toBe("open");
+    expect(openBlockers(waiter)).toEqual(["Order the banners"]);
   });
 });
 

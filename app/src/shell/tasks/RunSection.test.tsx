@@ -17,7 +17,9 @@ import { initialOption } from "./Outcome";
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 const lastOps = (core: { applied: { ops: readonly Op[] }[] }) => core.applied.at(-1)?.ops ?? [];
 
-const INBOX = { path: "Inbox.md" as NotePath, note_title: "Inbox" };
+// A note of its own: the demo Inbox's rows take lines from a running count, and a run row on the
+// same note and line would share its key (now that To do shows the run's ticked step, R-3.2.41).
+const INBOX = { path: "Acme.md" as NotePath, note_title: "Acme" };
 const related = (r: TaskRow) => ({ line: r.line, id: r.id, title: r.title, status: r.status });
 
 /** The Inbox holding a run of "Client onboarding": its task, a done step, the decision and the step after it. */

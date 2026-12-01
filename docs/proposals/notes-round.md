@@ -866,6 +866,8 @@ a tab or a pane; spec R-3.6.107 to R-3.6.111, R-3.6.2, R-3.6.3, R-3.6.52, R-3.6.
   so Cmd+W closes the window there, not the tab. Giving it to the tab means a menu of our own
   without that item (or with a "Close Tab" item that tells the page), which changes what Cmd+W does
   for the window: user-visible, so not changed here. Ctrl+W on Linux and Windows has no menu.
+  Answered 2026-12-01 ("Command+W: agreed") and built the same day: the app's own macOS menu
+  (docs/decisions/2026-12-01-on-macos-cmd-w-closes-the-active-tab-and-the-window-only-whe.md, R-3.6.107).
 - Found while building: the find bar read its words once, when the editor was made, so a note
   opened before the language's catalogue had loaded kept an English bar; the words are now read
   when the bar is shown (regression test in findPanel.test.tsx).

@@ -37,7 +37,9 @@ const titles = (list: HTMLElement) => within(list).getAllByRole("treeitem").map(
 describe("R-3.6.67: nested subtasks in a task list", () => {
   it("shows subtasks under their parent as a tree, the parent with its progress", async () => {
     const { list } = await openInbox();
-    expect(titles(list)).toEqual(["Buy a birthday present for Mia", "Read Landing page draft", "Renew passport", "Plan the team offsite", "Draft the agenda", "Collect topics from the team", "Send the invites"]);
+    // To do keeps the ticked "Book the venue" under its open parent (R-3.2.41; it left the list
+    // before docs/decisions/2026-12-01-a-closed-task-takes-its-subtasks-with-it-and-a-ticked-subtas.md).
+    expect(titles(list)).toEqual(["Buy a birthday present for Mia", "Read Landing page draft", "Renew passport", "Plan the team offsite", "Book the venue", "Draft the agenda", "Collect topics from the team", "Send the invites"]);
     const parent = rowOf(list, "Plan the team offsite");
     expect(parent).toHaveAttribute("aria-level", "1");
     expect(parent).toHaveAttribute("aria-expanded", "true");
@@ -45,8 +47,8 @@ describe("R-3.6.67: nested subtasks in a task list", () => {
     expect(parent).toHaveAttribute("aria-setsize", "4");
     const agenda = rowOf(list, "Draft the agenda");
     expect(agenda).toHaveAttribute("aria-level", "2");
-    expect(agenda).toHaveAttribute("aria-posinset", "1");
-    expect(agenda).toHaveAttribute("aria-setsize", "2");
+    expect(agenda).toHaveAttribute("aria-posinset", "2");
+    expect(agenda).toHaveAttribute("aria-setsize", "3");
     expect(agenda).toHaveClass("task-row--sub");
     expect(rowOf(list, "Collect topics from the team")).toHaveAttribute("aria-level", "3");
     expect(rowOf(list, "Send the invites")).not.toHaveAttribute("aria-expanded");
@@ -84,7 +86,10 @@ describe("R-3.6.67: nested subtasks in a task list", () => {
     await userEvent.keyboard("{ArrowRight}");
     expect(within(list).getByText("Draft the agenda")).toBeInTheDocument();
     expect(selected()).toBe("Plan the team offsite");
+    // Its first subtask is the ticked one To do keeps under it (R-3.2.41).
     await userEvent.keyboard("{ArrowRight}");
+    expect(selected()).toBe("Book the venue");
+    await userEvent.keyboard("{ArrowDown}");
     expect(selected()).toBe("Draft the agenda");
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
     expect(selected()).toBe("Collect topics from the team");
@@ -96,7 +101,7 @@ describe("R-3.6.67: nested subtasks in a task list", () => {
     await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
     expect(selected()).toBe("Plan the team offsite");
     await userEvent.keyboard("{ArrowDown}");
-    expect(selected()).toBe("Draft the agenda");
+    expect(selected()).toBe("Book the venue");
   });
 
   it("leaves the subtasks as they are when the parent is ticked, and completes them all from its menu in one change", async () => {
@@ -196,6 +201,75 @@ describe("R-3.6.67: nested subtasks in a task list", () => {
     expect(within(list).queryByText("Step 0")).toBeNull();
     expect(rowOf(list, "Water the garden")).toHaveAttribute("aria-expanded", "true");
     expect(within(list).getByText("Fill the can")).toBeInTheDocument();
+  });
+
+  it("R-3.2.41: keeps a ticked subtask under its open parent in To do, and a ticked parent takes its subtree with it", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const at = (i: number, extra: Partial<TaskRow> = {}): TaskRow => task(`Step ${String(i)}`, { path: "Tree.md" as NotePath, line: i + 2, ...extra });
+    const related = (r: TaskRow) => ({ line: r.line, id: r.id, title: r.title, status: r.status });
+    const top = at(0, { progress: { done: 1, total: 2 } });
+    const ticked = at(1, { depth: 1, parent: related(top), status: "done", done: "2026-11-20" as PlainDate });
+    const open = at(2, { depth: 1, parent: related(top) });
+    const list = await openWith(core, [top, ticked, open]);
+    const sub = rowOf(list, "Step 1");
+    expect(sub).toHaveAttribute("aria-level", "2");
+    expect(within(sub).getByRole("checkbox", { name: say("task.reopen", { title: "Step 1" }) })).toBeInTheDocument();
+    expect(within(list).queryByText(say("task.inParent", { title: "Step 0" }))).toBeNull();
+    // The parent ticked: To do lists none of its tree, and nothing is lifted to the top.
+    const closed = { ...top, status: "done" as const, done: "2026-11-25" as PlainDate };
+    // An open row closed with its parent carries the completion it counts with, as the core's
+    // row does (R-3.2.41, R-3.10.28); a closed one keeps its own.
+    const under = (r: TaskRow) => ({ ...r, parent: related(closed), done: r.status === "open" ? closed.done : r.done });
+    core.data.tasks["inbox"] = [closed, under(ticked), under(open), at(9)];
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: top.vault, paths: [top.path] });
+    });
+    await within(list).findByText("Step 9");
+    expect(titles(list)).toEqual(["Step 9"]);
+    expect(within(list).queryByText(say("task.inParent", { title: "Step 0" }))).toBeNull();
+    // Done shows the closed tree whole, under its parent.
+    await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.done"] }));
+    await within(list).findByText("Step 0");
+    expect(rowOf(list, "Step 2")).toHaveAttribute("aria-level", "2");
+    expect(rowOf(list, "Step 1")).toHaveAttribute("aria-level", "2");
+  });
+
+  it("R-3.2.41: a ticked subtask keeps its own subtree under it in To do, and Done leaves the open tree out", async () => {
+    // The whole tree of an open top-level task stays in To do (R-3.2.41, assumed 2026-12-01, not
+    // confirmed): "Step 2", closed with the ticked "Step 1", shows under it there, not in Done.
+    const core = createDemoCore({ conflicts: false });
+    const at = (i: number, extra: Partial<TaskRow> = {}): TaskRow => task(`Step ${String(i)}`, { path: "Tree.md" as NotePath, line: i + 2, ...extra });
+    const related = (r: TaskRow) => ({ line: r.line, id: r.id, title: r.title, status: r.status });
+    const top = at(0, { progress: { done: 1, total: 1 } });
+    const mid = at(1, { depth: 1, parent: related(top), status: "done", done: "2026-11-20" as PlainDate, progress: { done: 0, total: 1 } });
+    const under = at(2, { depth: 2, parent: related(mid), done: mid.done });
+    const list = await openWith(core, [top, mid, under, at(8, { status: "done", done: "2026-11-21" as PlainDate }), at(9)]);
+    expect(titles(list)).toEqual(["Step 0", "Step 1", "Step 2", "Step 9"]);
+    expect(rowOf(list, "Step 2")).toHaveAttribute("aria-level", "3");
+    await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.done"] }));
+    await within(list).findByText("Step 8");
+    expect(titles(list)).toEqual(["Step 8"]);
+  });
+
+  it("R-3.2.41: a Done list grouped by completion day keeps a closed tree together under its parent", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const at = (i: number, extra: Partial<TaskRow> = {}): TaskRow => task(`Step ${String(i)}`, { path: "Tree.md" as NotePath, line: i + 2, group: "due", ...extra });
+    const closed = at(0, { status: "done", done: "2026-11-25" as PlainDate, due: "2026-11-27" as PlainDate, progress: { done: 0, total: 1 } });
+    // Open under the closed parent: its own checkbox, its parent's completion (R-3.10.28), its own due day.
+    const open = at(2, { depth: 1, parent: { line: closed.line, id: closed.id, title: closed.title, status: "done" }, due: "2026-11-30" as PlainDate, done: closed.done });
+    const other = at(9, { status: "done", done: "2026-11-23" as PlainDate, due: "2026-11-24" as PlainDate });
+    core.data.tasks["upcoming"] = [closed, open, other, at(5, { due: "2026-11-26" as PlainDate })];
+    window.location.hash = "#/upcoming";
+    renderApp({ core });
+    const list = await screen.findByRole("tree", { name: en["nav.upcoming"] });
+    await within(list).findByText("Step 5");
+    await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.done"] }));
+    await within(list).findByText("Step 0");
+    // Each completion day heads its own group; the open subtask is in its parent's, nested under it.
+    const shown = [...list.querySelectorAll(".task-group__title, .task__title-text")].map((el) => (el.classList.contains("task-group__title") ? "heading" : el.textContent));
+    expect(shown).toEqual(["heading", "Step 0", "Step 2", "heading", "Step 9"]);
+    expect(rowOf(list, "Step 2")).toHaveAttribute("aria-level", "2");
+    expect(within(list).queryByText(say("task.inParent", { title: "Step 0" }))).toBeNull();
   });
 
   it("keeps the selection on its row when a row above it leaves the list", async () => {

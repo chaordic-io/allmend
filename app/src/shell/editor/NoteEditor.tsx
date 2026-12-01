@@ -20,6 +20,7 @@ import { addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf } fro
 import { OffsetMap } from "../../core/spans";
 import { AttachmentEmbed, PdfViewer, type RemoteLoads } from "../attachments/Attachments";
 import { useOpenNote, useOpenResolvedLink } from "../openLink";
+import { usePressOutside } from "../usePressOutside";
 import { formatSize, MAX_ATTACHMENT_BYTES, namesOnlyText, pastedStamp } from "../attachments/files";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
@@ -71,7 +72,7 @@ import { OutcomeBridge, useAskOutcome, useCompleteOp } from "../tasks/Outcome";
 import { Outline } from "./Outline";
 import { useBookmarkItem } from "../notes/bookmarks";
 import { useProcedureItems } from "../notes/procedures";
-import { currentHeading, sameOutline } from "./outline";
+import { currentHeading, onGoToHeadingRequest, sameOutline } from "./outline";
 
 /** What a change to a line's task does: its op, and what follows the result (see `taskOpRef`). */
 type TaskChange = (ref: TaskRef, task: Task) => Promise<{ readonly op: Op; readonly after?: (result: ApplyResult) => void } | null>;
@@ -433,8 +434,14 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     const at = currentHeading(headingsRef.current, topLine(editor));
     setCurrentAt((was) => (was === at ? was : at));
   }, []);
-  /** The note bar's "Outline" popover, below 1,100 px (R-3.6.101). */
+  /** The outline's popover (R-3.6.101): the formatting toolbar's in the normal view, the note
+   * bar's in source mode (below 1,100 px); opened from the one field, Escape returns to the text. */
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [outlineFromCommand, setOutlineFromCommand] = useState(false);
+  const openOutline = useCallback((open: boolean) => {
+    setOutlineFromCommand(false);
+    setOutlineOpen(open);
+  }, []);
   // The note's History panel (R-3.6.112), opened from its "…".
   const [historyOpen, setHistoryOpen] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
@@ -616,6 +623,16 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         // Only once the note is open: there is nowhere to put the links before. With two panes,
         // the active pane's note takes it (R-3.6.107).
         if (view.current !== null && paneActive.current) fileInput.current?.click();
+      }),
+    [],
+  );
+  // "Go to heading…" (R-3.6.101): the active pane's note opens its outline's popover.
+  useEffect(
+    () =>
+      onGoToHeadingRequest(() => {
+        if (view.current === null || !paneActive.current) return;
+        setOutlineFromCommand(true);
+        setOutlineOpen(true);
       }),
     [],
   );
@@ -946,11 +963,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
       // another editor of it stays open (R-3.6.109). If that save fails too, the editor is gone:
       // the text is kept for when the note is opened again, and a toast, which outlives the
       // editor, says so.
+      // The same toast says so when the window is to close and the kept text still can't be saved.
       const noteTitle = one.doc?.parsed.title ?? path;
-      void one.leave(member)?.then((saved) => {
-        if (saved) return;
-        toastRef.current({ text: tRef.current("editor.leftUnsaved", { title: noteTitle, reason: tRef.current(ERROR_MESSAGES[one.lastSaveError?.code ?? "io"]) }) });
-      });
+      const leftUnsaved = (code: CoreError["code"]) => {
+        toastRef.current({ text: tRef.current("editor.leftUnsaved", { title: noteTitle, reason: tRef.current(ERROR_MESSAGES[code]) }) });
+      };
+      void one
+        .leave(member, (error) => {
+          leftUnsaved(error.code);
+        })
+        ?.then((saved) => {
+          if (!saved) leftUnsaved(one.lastSaveError?.code ?? "io");
+        });
       shared.current = null;
       view.current?.destroy();
       view.current = null;
@@ -996,18 +1020,16 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     };
   }, [state, followOutline]);
 
-  // The popover closes on a press anywhere else (R-3.6.101), as a menu does.
-  useEffect(() => {
-    if (!outlineOpen) return;
-    const away = (event: MouseEvent) => {
-      const path = event.composedPath();
-      if (![outlinePopover.current, outlineButton.current].some((el) => el !== null && path.includes(el))) setOutlineOpen(false);
-    };
-    document.addEventListener("mousedown", away);
-    return () => {
-      document.removeEventListener("mousedown", away);
-    };
-  }, [outlineOpen]);
+  // The note bar's popover closes on a press anywhere else (R-3.6.101), as a menu does; the
+  // toolbar's closes itself.
+  usePressOutside(
+    outlineOpen && raw,
+    [outlinePopover, outlineButton],
+    () => {
+      setOutlineOpen(false);
+    },
+    "mousedown",
+  );
 
   /** Jumps to a heading (R-3.6.101): the cursor at its line, the line at the top of the view. */
   const jumpToHeading = useCallback((index: number) => {
@@ -1104,7 +1126,9 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               if (files.length > 0) attachRef.current(files, false);
             }}
           />
-          {state === "ready" && (
+          {/* In the normal view the outline is the formatting toolbar's (R-3.6.101); in source
+              mode, which has no toolbar, it is here. */}
+          {state === "ready" && raw && (
             <button
               ref={outlineButton}
               type="button"
@@ -1112,7 +1136,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               aria-expanded={outlineOpen}
               aria-controls={outlineOpen ? outlinePopoverId : undefined}
               onClick={() => {
-                setOutlineOpen((open) => !open);
+                openOutline(!outlineOpen);
               }}
             >
               {t("outline.title")}
@@ -1124,6 +1148,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             aria-pressed={raw}
             onClick={() => {
               setRawState((r) => !r);
+              // The outline's popover belongs to the toolbar or the note bar: switching closes it.
+              setOutlineOpen(false);
             }}
           >
             {t("editor.raw")}
@@ -1161,7 +1187,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           )}
           {procedureItems.dialog}
         </div>
-        {outlineOpen && (
+        {outlineOpen && raw && (
           <div ref={outlinePopover} id={outlinePopoverId} className="note__outline-popover">
             <Outline
               headings={headings}
@@ -1173,7 +1199,10 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               }}
               onEscape={() => {
                 setOutlineOpen(false);
-                outlineButton.current?.focus();
+                // Opened from the one field, or where the button is hidden (a wide window): the text.
+                const button = outlineButton.current;
+                if (outlineFromCommand || button === null || getComputedStyle(button).display === "none") view.current?.focus();
+                else button.focus();
               }}
             />
           </div>
@@ -1192,6 +1221,20 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           <FormatToolbar
             state={format}
             platform={keyboard}
+            outline={{
+              headings,
+              current: currentAt,
+              open: outlineOpen,
+              onOpenChange: openOutline,
+              onJump: jumpToHeading,
+              ...(outlineFromCommand
+                ? {
+                    onEscape: () => {
+                      view.current?.focus();
+                    },
+                  }
+                : {}),
+            }}
             onAction={(action) => {
               const editor = view.current;
               if (editor === null || parser.current === null) return;

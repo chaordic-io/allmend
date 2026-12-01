@@ -1351,6 +1351,48 @@ async fn r_3_3_77_query_tasks_hits_carry_the_task_tree_and_assignees() {
     client.cancel().await.unwrap();
 }
 
+#[tokio::test]
+async fn r_3_2_41_query_tasks_and_agenda_take_a_closed_task_s_subtree_as_closed() {
+    // R-3.2.41: an open subtask of a done task is no open task for an agent either: not in
+    // `query_tasks`' open tasks nor the agenda, and `is:done` finds it, its own status open.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [x] Launch @done(2026-11-20) @id(t-1a1a)\n  - [ ] Copy @due(2026-11-26) @id(t-3c3c)\n- [ ] Other @due(2026-11-26)\n",
+    )
+    .unwrap();
+    let client = connect(dir, false).await;
+    // Both are due that day; only the task no closed task is above is open.
+    let open = ok(
+        &client,
+        "query_tasks",
+        json!({"query": "due:2026-11-26 note:Inbox"}),
+    )
+    .await;
+    assert_eq!(open["tasks"][0]["title"], "Other", "{open}");
+    assert_eq!(open["total"], 1, "{open}");
+    let v = ok(
+        &client,
+        "query_tasks",
+        json!({"query": "is:done in:Inbox.md"}),
+    )
+    .await;
+    assert_eq!(v["total"], 2, "{v}");
+    assert_eq!(v["tasks"][1]["title"], "Copy");
+    assert_eq!(v["tasks"][1]["status"], "open");
+    let v = ok(
+        &client,
+        "agenda",
+        json!({"from": "2026-11-26", "to": "2026-11-26"}),
+    )
+    .await;
+    assert!(!v.to_string().contains("Copy"), "{v}");
+    assert!(v.to_string().contains("Other"), "{v}");
+    client.cancel().await.unwrap();
+}
+
 /// A service on the vault at `dir`, called in-process.
 fn service_in(dir: &Path) -> VaultService {
     VaultService::from_session(vault_core::session::Session::from_vault(

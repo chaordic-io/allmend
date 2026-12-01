@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { Op } from "../../core/types";
+import type { Op, TaskId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, withHandoff } from "../../test/demoData";
 import { detailOf, keyOf, refOf, task } from "../../test/fakeCore";
@@ -48,6 +48,21 @@ describe("R-3.6.71: completing a task others wait on", () => {
     expect(lastOps(core)).toEqual([{ kind: "complete", task: refOf(question), outcome: "Sanity, the agency knows it" }]);
     // The completion toast with Undo, as for any completion (R-3.6.15).
     expect(await screen.findByText(en["task.completed"])).toBeInTheDocument();
+  });
+
+  it("counts only the waiters the index calls open, not those closed with their tree (R-3.2.41)", async () => {
+    const core = createDemoCore({ conflicts: false });
+    withHandoff(core);
+    const question = present(core.data.tasks["inbox"]?.find((r) => r.title === "Which CMS should we use?"));
+    const detail = present(core.data.details[keyOf(refOf(question))]);
+    // "Write the brief" is an open subtask of a done parent: its own checkbox is open, but the
+    // index counts it closed with its tree, so it waits on nothing.
+    const closedWithTree = { id: "t-brief" as TaskId, path: question.path, line: 90, title: "Write the brief", status: "open" as const, open: false };
+    core.data.details[keyOf(refOf(question))] = { ...detail, blocks: [...detail.blocks, closedWithTree] };
+    const list = await showInbox(core, "Which CMS should we use?");
+    await tick(list, "Which CMS should we use?");
+    const dialog = await screen.findByRole("dialog", { name: en["outcome.title"] });
+    expect(dialog).toHaveTextContent("A task is waiting on “Which CMS should we use?”.");
   });
 
   it("offers notes for a [[ and completes the link", async () => {
@@ -212,7 +227,7 @@ describe("R-3.6.71: the blocked task's details show the answer", () => {
   it("shows nothing for a blocker without an answer", async () => {
     const core = createDemoCore({ conflicts: false });
     const ship = task("Ship it", { id: null });
-    const post = task("Post it", { blocked: true, blocked_by: [{ id: "t-ship", task: { id: null, path: ship.path, line: ship.line, title: ship.title, status: "open" } }] });
+    const post = task("Post it", { blocked: true, blocked_by: [{ id: "t-ship", task: { id: null, path: ship.path, line: ship.line, title: ship.title, status: "open", open: true } }] });
     core.data.tasks["inbox"] = [post, ship];
     core.data.details[keyOf(refOf(post))] = detailOf(post, { answers: [{ id: "t-ship", outcome: null, ticked: [], notes: [] }] });
     const list = await showInbox(core, "Post it");

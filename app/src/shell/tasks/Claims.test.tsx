@@ -27,7 +27,7 @@ function setup() {
   const stale = inPlan("Update the changelog", "t-log", { status_name: "In progress", assignees: ["sam"], hold: hold(["sam"], true) });
   const nobody = inPlan("Tidy the backlog", "t-tidy", { status_name: "In progress", hold: hold([]) });
   const nobodyStale = inPlan("Sort the photos", "t-photos", { status_name: "In progress", hold: hold([], true) });
-  const blocked = inPlan("Launch the site", "t-launch", { blocked: true, blocked_by: [{ id: "t-docs", task: { id: free.id, path: PLAN, line: free.line, title: free.title, status: "open" } }] });
+  const blocked = inPlan("Launch the site", "t-launch", { blocked: true, blocked_by: [{ id: "t-docs", task: { id: free.id, path: PLAN, line: free.line, title: free.title, status: "open", open: true } }] });
   const waiting = inPlan("Hear back from Bob", "t-bob", { status_name: "Waiting" });
   const rows = [free, agent, stale, nobody, nobodyStale, blocked, waiting];
   core.data.tasks["inbox"] = rows;

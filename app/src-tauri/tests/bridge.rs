@@ -113,3 +113,91 @@ fn r_3_6_73_a_capture_asked_for_at_start_is_taken_once() -> Result<(), Box<dyn s
     assert_eq!(take()?, false);
     Ok(())
 }
+
+#[test]
+fn r_3_6_107_the_macos_menu_builds_and_close_tab_asks_the_ui()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tauri::Listener;
+    use vault_app::menu::{self, Labels};
+
+    let app =
+        vault_app::with_commands(mock_builder()).build(tauri::generate_context!(test = true))?;
+    let _window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build()?;
+    // The UI's German labels, as `set_menu_labels` receives them.
+    let sent: BTreeMap<String, String> = [("file", "Ablage"), ("closeTab", "Tab schließen")]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+    let built = menu::build(app.handle(), &menu::tabs_menu(), &Labels::from_ui(&sent))?;
+    let submenus = built.items()?;
+    // Six with Help: Tauri's default menu has it, and the decision keeps the other standard items
+    // (docs/decisions/2026-12-01-on-macos-cmd-w-closes-the-active-tab-and-the-window-only-whe.md,
+    // "Conventions taken during the build"). Window and Help carry the ids macOS registers.
+    assert_eq!(submenus.len(), 6);
+    let ids: Vec<String> = submenus.iter().map(|s| s.id().0.clone()).collect();
+    assert_eq!(
+        ids.get(4..),
+        Some(
+            [
+                tauri::menu::WINDOW_SUBMENU_ID.to_owned(),
+                tauri::menu::HELP_SUBMENU_ID.to_owned()
+            ]
+            .as_slice()
+        )
+    );
+    let file = submenus
+        .get(1)
+        .and_then(|item| item.as_submenu().cloned())
+        .ok_or("no File menu")?;
+    assert_eq!(file.text()?, "Ablage");
+    let texts: Vec<String> = file
+        .items()?
+        .iter()
+        .filter_map(|item| item.as_menuitem().map(tauri::menu::MenuItem::text))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(texts, ["Tab schließen", "Close Window"]);
+
+    let heard = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&heard);
+    app.listen_any(menu::CLOSE_TAB_EVENT, move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    menu::on_menu(app.handle(), menu::CLOSE_TAB);
+    // A standard item's id is the system's: nothing is sent.
+    menu::on_menu(app.handle(), "copy");
+    assert_eq!(heard.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn r_3_6_107_the_page_may_close_its_window() {
+    assert!(invoke("close_window", APP_ORIGIN).is_ok());
+    assert!(invoke("close_window", "https://example.com").is_err());
+}
+
+#[test]
+fn r_3_6_107_the_page_sends_the_menu_s_labels_as_the_typescript_side_does()
+-> Result<(), Box<dyn std::error::Error>> {
+    let app =
+        vault_app::with_commands(mock_builder()).build(tauri::generate_context!(test = true))?;
+    let webview = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build()?;
+    let request = |body: serde_json::Value| -> Result<_, Box<dyn std::error::Error>> {
+        Ok(InvokeRequest {
+            cmd: "set_menu_labels".into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: APP_ORIGIN.parse()?,
+            body: InvokeBody::Json(body),
+            headers: HeaderMap::default(),
+            invoke_key: INVOKE_KEY.to_owned(),
+        })
+    };
+    // `app/src/platform/tauri.ts` sends `{ labels: { <id>: <text> } }`; off macOS nothing changes.
+    let sent = serde_json::json!({ "labels": { "closeTab": "Tab schließen", "copy": "Kopieren" } });
+    assert!(get_ipc_response(&webview, request(sent)?).is_ok());
+    assert!(get_ipc_response(&webview, request(serde_json::json!({}))?).is_err());
+    Ok(())
+}

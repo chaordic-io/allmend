@@ -152,15 +152,17 @@ describe("R-3.6.50: the formatting toolbar", () => {
 
   it("inserts a table from the keyboard and the mouse, as text the normal save writes (R-3.6.66)", async () => {
     const { toolbar, button, select, text, editor, core } = await openText("Notes\n");
-    // The last button; it inserts, so it is never shown pressed.
-    expect(within(toolbar()).getAllByRole("button").at(-1)).toBe(button("format.table"));
+    // The last styling button, before the toolbar's Outline (R-3.6.50 and R-3.6.101 as changed on
+    // 2026-12-01, docs/decisions/2026-12-01-the-outline-is-in-the-formatting-toolbar-at-its-end-apart-fr.md); it
+    // inserts, so it is never shown pressed.
+    expect(within(toolbar()).getAllByRole("button").at(-2)).toBe(button("format.table"));
     expect(button("format.table")).not.toHaveAttribute("aria-pressed");
     expect(button("format.table")).toHaveAttribute("title", "Insert table");
     select(2);
     act(() => {
       present(within(toolbar()).getAllByRole("button")[0]).focus();
     });
-    await userEvent.keyboard("{End}{Enter}");
+    await userEvent.keyboard("{End}{ArrowLeft}{Enter}");
     expect(text()).toBe("Notes\n\n|  |  |\n| --- | --- |\n|  |  |\n");
     expect(editor.state.selection.main.head).toBe(9);
     await waitFor(

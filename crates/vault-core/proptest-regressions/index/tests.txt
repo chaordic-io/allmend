@@ -6,3 +6,6 @@
 # everyone who runs the test benefits from these saved cases.
 cc 2e6ad8e482bb49087b69b392782f2701b1f27a1f1a4c45e700675103a683db7d # shrinks to v = {"Inbox.md": "Case [b](../NOTES/a) [[Projects/Web/spec]] [c](B) [[notes/b]] [[b.md]]\n", "notes/B.MD": ""}
 cc e1acb09e4513e8449f27876520e1296e833847c50cfa7de4a9d26cad6cdedf37 # shrinks to v = {}, text = "p:<=2", today = 0001-01-01
+cc ac641657a783b9a5d5808c11373faa631b4f71ece28b8ed5a69aba0ac65cdd82 # shrinks to v = {"Inbox.md": "- [x] Ticked by hand @status(blocked)\n  - [ ] Sub open @due(2026-11-24)\n"}
+cc d99b67c136844f0ee5ebc9d8523844fe30ddc8ab06ec2d624672aed730356d6c # shrinks to v = {"templates/Meeting.md": "- [x] Ticked by hand @status(blocked)\n  - [ ] Sub open @due(2026-11-24)\n"}
+cc 2c37dacd6b0f31f6aeea66b5c4b3bc528413cc44eb6b8ae6278d418e84fd7405 # shrinks to v = {"Inbox.md": "---\ntype: procedure\n---\n- [-] Gone @est(30m) @id(t-bbbb)\n  - [ ] Sub open @due(2026-11-24)\n"}

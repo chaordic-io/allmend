@@ -5,8 +5,12 @@ kind: product                # product | technical
 decided-by: people           # agent | together | people
 people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [ux]                     # one or two of the spec's areas, e.g. invoicing
-spec: [R-3.6.109]                     # the docs/SPEC.md section(s)
-tests: []                    # the tests that pin it
+spec: [R-3.6.107, R-3.6.3]
+tests:
+  - app/src/shell/layout/Workspace.test.tsx
+  - app/src/platform/tauri.test.ts
+  - app/src-tauri/src/menu.rs
+  - app/src-tauri/tests/bridge.rs
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 ## Trigger
@@ -34,4 +38,14 @@ Today): closing the only window there quits the app, which this answer did not c
 
 ## Where
 
-R-3.6.109 (tab shortcuts); app/src-tauri (the macOS menu); the build follows the insights commit.
+R-3.6.107 (tab shortcuts) and R-3.6.3; app/src-tauri/src/menu.rs (the macOS menu, built 2026-12-01),
+app/src/shell/menu.ts (the page's side).
+
+## Conventions taken during the build
+
+- The menu is Tauri's default macOS menu with its "Close Window" (a standard item whose Cmd+W
+  can't be changed) replaced by the app's "Close Tab" (Cmd+W) and "Close Window" (Shift+Cmd+W) in
+  File; the other standard items stay. All its labels come from the catalogues, in each locale's
+  macOS wording, and follow the app's language.
+- With two panes of one tab each, Cmd+W closes the active pane's tab (two tabs are open); the
+  window closes only when one tab is open in all.

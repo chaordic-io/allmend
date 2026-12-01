@@ -21,8 +21,12 @@ pub struct LinkedTask {
     pub line: u32,
     /// Its title.
     pub title: String,
-    /// Its checkbox status.
+    /// Its own checkbox (R-3.2.41): a task closed with its tree stays open here.
     pub status: TaskStatus,
+    /// Whether it counts as open (R-3.2.41): `false` for a task closed with a task above it,
+    /// which is never an open blocker (R-3.2.34). Clients read which blockers are open from this,
+    /// never from `status`.
+    pub open: bool,
 }
 
 /// One `@blocked-by` of a task (R-3.1.70): its value as written (trimmed) and the task it
@@ -113,6 +117,7 @@ impl TaskRef<'_> {
             line: self.line(),
             title: self.title_text().to_owned(),
             status: self.checkbox(),
+            open: self.status_open(),
         }
     }
 }

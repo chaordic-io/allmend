@@ -1172,6 +1172,34 @@ from the files and history and can be rebuilt; nothing new is written into the v
   neighbourhood in under 200 ms, an overview in under 1 s, an edit keeps the graph and counters up
   to date in under 50 ms, and resolving every link again (part of opening a vault) takes under
   3 s. A benchmark on a generated vault pins each bound (`make scale`).
+- **R-3.2.41** A task closes with its tree (product owner, 2026-12-01; docs/decisions/2026-12-01-a-closed-task-takes-its-subtasks-with-it-and-a-ticked-subtas.md):
+  an open task under a done or cancelled task, at any depth of its note's tree (R-3.2.32), is
+  *closed with it*, and counts everywhere as having the status and completion (`@done`,
+  `@cancelled`) of the nearest closed task above it: `is:open` and the implied open filter
+  (R-3.2.4) leave it out, `is:done`, `is:cancelled`, `done:` and the Done lists take it as that
+  task's, it has no in-between status (R-3.2.30), is never blocked and never an open blocker
+  (R-3.2.34), and the counts (R-3.2.38, a project's open tasks, the agenda, the Inbox, the people
+  list, Agents) count it so. Every list and count reads it from the index's one rule, and the
+  app, CLI and MCP never work it out again. It is derived, never written: ticking a task writes
+  only its own line, its subtasks keep their checkboxes, and reopening it brings its subtree back
+  exactly as it was. Query hits, rows and link chips (R-3.6.96) give the task's own `status` (its
+  checkbox), so a chip matches the row the task opens to (chips: assumed 2026-12-01, not
+  confirmed); a row gives the completion it counts with (R-3.10.28). A parent's progress
+  (R-3.2.32) still counts its direct subtasks by their own checkboxes. A list's status choice
+  applies by tree (R-3.10.18), the top-level task's: To do also shows a done or cancelled subtask
+  whose parent counts as open, ticked, when its parent is in the list, in the same group, and the
+  rest of the list's query matches it; Done leaves such a subtask out, since its tree is not done
+  (assumed 2026-12-01, not confirmed: owner asked core-wide (a) vs task lists only (b); Done
+  leaving out a ticked subtask of an open parent). The whole tree of an open top-level task stays
+  in To do: a task closed with such a ticked subtask shows under it there, closed (with the
+  completion it counts with), and Done leaves it out (assumed 2026-12-01, not confirmed). A list's
+  `limit` counts the rows its query matches itself; the ticked subtasks To do shows under them come
+  with their parents, so a cut subtask never takes an open task's place (assumed 2026-12-01, not
+  confirmed).
+  A query as written (MCP `query_tasks` without a status, `allmend ls`, views' query blocks
+  without the choice) lists exactly what it matches, so `is:done` finds a ticked subtask of an
+  open parent and `is:open` does not; so does search's status choice (R-3.2.29), whose hits are
+  never nested. `group: status` groups a row by its own checkbox, as the row shows it.
 ### 3.3 Agents: MCP and CLI
 [docs/spec/03-agents-mcp-cli.md](spec/03-agents-mcp-cli.md): MCP tools and transports, CLI commands,
 attribution, agent tokens.
@@ -2400,9 +2428,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.2** The app opens on Today (or, when two or more tabs were open, on the layout this
   device last showed, R-3.6.108), and an unknown address shows Today in the shown tab (R-3.6.110).
 - **R-3.6.3** Shortcuts: `Mod-K` opens the one field, "Search or type a command" (R-3.6.54; in a note's text it makes a link, R-3.6.50; confirmed by the product owner, 2026-11-27, docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md), whose commands (the command palette) are every place and action
-  (the places and Settings, the sidebar's two tabs with their shortcuts, Search with its shortcut (R-3.6.55); quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), open folder, the tab and pane commands (R-3.6.107), the three themes), filtered by words, ignoring case and accents;
+  (the places and Settings, the sidebar's two tabs with their shortcuts, Search with its shortcut (R-3.6.55); quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), "Go to heading…" while a note is shown (R-3.6.101), open folder, the tab and pane commands (R-3.6.107), the three themes), filtered by words, ignoring case and accents;
   `q` opens quick capture; `Mod-Shift-D` opens today's note (R-3.6.103); `Mod-W`, `Ctrl-Tab`,
-  `Ctrl-Shift-Tab` (desktop) and `Mod-\` work the tabs and panes (R-3.6.107); `Mod-1` and `Mod-2` show the sidebar's Tasks and Notes tabs, also from a
+  `Ctrl-Shift-Tab` (desktop) and `Mod-\` work the tabs and panes (R-3.6.107; on macOS `Cmd-W` is the
+  app menu's "Close Tab" and `Shift-Cmd-W` its "Close Window"); `Mod-1` and `Mod-2` show the sidebar's Tasks and Notes tabs, also from a
   field, matched by physical key where the digit needs Shift (French AZERTY); web browsers keep
   `Ctrl-1`/`Ctrl-2` for their own tabs (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md). `Mod` is Cmd on Apple platforms and Ctrl elsewhere; the other platform's
   modifier, Alt or Shift held means no match. Single-key shortcuts don't fire while typing in a field.
@@ -2827,7 +2856,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.45** Every task list has a segmented control "To do · Done · All" (a radio group: arrow keys
   move and choose), default To do, remembered per list on the device (browser storage; storage that
   refuses means To do). The choice goes to the core with the query (`queryTasks(scope, query,
-  status)`: `open`, `done`, `all`), which replaces the query's own status term; when the query names
+  status)`: `open`, `done`, `all`), which replaces the query's own status term and applies by tree
+  (R-3.2.41: To do keeps a ticked subtask, with its own subtree, under its open parent; a closed
+  top-level task takes its tree out of To do); when the query names
   another status itself (`status_fixed`) the control is not shown. Done lists done and cancelled
   tasks, cancelled ones greyed and struck through with a "Cancelled" chip (R-3.6.58), newest completion first; a list grouped by
   due date is grouped by completion day ("Today", "Yesterday", then the date as in R-3.6.30). Today
@@ -2881,7 +2912,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.50** In the normal view (not in source mode) a formatting toolbar sits above the note's
   text and stays in view while it scrolls: a heading menu (Heading 1, 2, 3, Plain text), Bold,
   Italic, Strikethrough, Inline code, Code block, Link, Bulleted list, Numbered list, Task (`- [ ]`), Quote and
-  Insert table (R-3.6.66; it inserts, so it never shows pressed). Each is a
+  Insert table (R-3.6.66; it inserts, so it never shows pressed), and at its right end, set apart
+  from these by a line, "Outline" (R-3.6.101), which opens the note's outline under the toolbar, so
+  it follows the scroll with it (product owner, 2026-12-01,
+  docs/decisions/2026-12-01-the-outline-is-in-the-formatting-toolbar-at-its-end-apart-fr.md). Each styling button is a
   plain text edit in the editor, saved as typing is: an inline style wraps the selection (each line's
   selected text, without the spaces around it; an empty selection gets the pair with the cursor
   inside) or, when the selection is in that style, removes its delimiters; Link (and Mod+K) opens the
@@ -2890,7 +2924,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   every line already has is taken away (a task line is never made a heading). A button shows pressed
   when the core's parse says the format is there: the heading level of the selected lines, the style
   or link the selection is inside, a list kind or quote every selected line has. The toolbar is one
-  tab stop with arrow keys, Home and End between its buttons; its labels come from the catalogues and
+  tab stop with arrow keys, Home and End between its buttons, Outline the last; its labels come from the catalogues and
   each tooltip names the shortcut: Mod+B, Mod+I, Mod+K (link), Mod+Alt+1/2/3 (a heading, or plain
   text when the line already has that level), Mod+Shift+8 (bullets), Mod+Shift+7 (numbers),
   Mod+Shift+9 (task), Mod+Alt+C (code block); Mod is Cmd on macOS. In the note's text Mod+K makes a link instead of opening the
@@ -3135,15 +3169,19 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   "Summary" 6, step 1): when the parent (R-3.2.32) is in the list too, in the same group (R-3.6.30),
   the subtask's row follows the parent's, indented one step per level with a guide line down the
   indent and its text a little smaller, wherever the core sorted it; the subtasks of one parent keep
-  the list's order. A subtask whose parent is not in the list (filtered out, done in To do, in another
-  group) shows on its own, where the core put it, with "in: <parent title>" in its meta line; search's
+  the list's order. The status choice goes by tree (R-3.2.41): in To do, a ticked subtask of an open
+  parent stays in view, ticked, under it, and a done or cancelled task takes its subtasks out of
+  To do with it, so none of them is ever lifted to the top; in Done, a closed task shows with its
+  subtree under it. A subtask whose parent is not in the list (filtered out by its other terms, in
+  another group) shows on its own, where the core put it, with "in: <parent title>" in its meta line; search's
   ranked hits are never nested, and name every subtask's parent so. No row shows twice. A parent shows
   its progress, "2/3" (its closed direct subtasks of how many, R-3.2.32; read out as "2 of 3 subtasks
   done"), whatever the list shows of them, and, when any of its subtasks are in the list, a chevron
   that folds them away and back. Which parents are folded is remembered per list on the device
   (browser storage, by the parent's `@id`, else its note and line; the latest 500 kept); a list of
   more than 200 rows starts with its parents folded (assumed 2026-11-29, not confirmed), others open. Ticking a parent
-  completes only the parent (its subtasks stay as they are); its "…" menu offers "Complete all
+  completes only the parent's line (its subtasks' lines stay as they are, and they close with it,
+  R-3.2.41); its "…" menu offers "Complete all
   subtasks" while any is open (`complete_subtasks`, R-3.10.28: one change, an Undo toast). The list's
   keys (R-3.6.14) act on a subtask as on any row, the arrow keys up and down move through the rows
   shown; Left folds an open parent, else goes to the row's parent; Right unfolds a folded parent,
@@ -3625,10 +3663,24 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   heading puts the cursor at its line and scrolls that line to the top of the view, in source mode
   too. It is a `nav` landmark named "Outline" holding nested lists, the current heading
   `aria-current="location"`; one tab stop, the arrows, Home and End moving between the headings (a
-  roving tab index). "Linked from" stays its own landmark beside it. Below 1,100 px, and in a pane
-  of a split view (R-3.6.107), where the side panel is under the note, the note bar has an "Outline" button (`aria-expanded`) opening the same
-  list as a popover: focus goes to the current heading (else the first), Escape closes it and
-  returns focus to the button, a pick or a press elsewhere closes it. Neither prints.
+  roving tab index). "Linked from" stays its own landmark beside it. Where the side panel is beside
+  the note (a window at least 1,100 px wide, one pane), it stays in view as the note scrolls,
+  scrolling on its own when taller than the window (assumed 2026-12-01, not confirmed). In the
+  normal view the formatting toolbar ends with an "Outline" button (R-3.6.50; `aria-expanded`,
+  `aria-controls` while open), which follows the scroll with the sticky toolbar and opens the same
+  list as a popover under it: focus goes to the current heading (else the first); a pick jumps and
+  closes it; Escape closes it and returns focus to the button; Down on the button opens it; a press
+  elsewhere closes it (product owner, 2026-12-01,
+  docs/decisions/2026-12-01-the-outline-is-in-the-formatting-toolbar-at-its-end-apart-fr.md). A
+  note without headings keeps the button, its popover saying "No headings" (assumed 2026-12-01,
+  not confirmed). In source mode, which has no toolbar, below 1,100 px and in a pane of a split view
+  (R-3.6.107), where the side panel is under the note, the note bar has the "Outline" button instead
+  (`aria-expanded`), opening the same list as a popover with the same keys; the note bar has no
+  such button in the normal view, so one button of that name shows (assumed 2026-12-01, not
+  confirmed). The one field's "Go to heading…" (while a note is shown, R-3.6.54) opens the active
+  pane's note's popover, the toolbar's or, in source mode, the note bar's; Escape then returns
+  focus to the text (assumed 2026-12-01, not confirmed: no shortcut is free that fits R-3.6.3).
+  Neither prints.
 - **R-3.6.102** Formulas in the editor and in print (docs/proposals/notes-round.md §3.6, step 2):
   KaTeX (MIT; a direct dependency at the version Mermaid already pulls, 0.18.10, one copy; docs/decisions/2026-11-30-katex-becomes-a-direct-dependency-drawing-formulas-as-mathml.md) draws
   each formula of the core's parse (R-3.1.73) as MathML, which the platform's own math engine lays
@@ -3738,9 +3790,20 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the focus between the sidebar and the panes. Closing a pane's last tab closes the pane; closing
   the last tab of all leaves one tab showing Today (R-3.6.2). A tab dragged onto the other pane's
   strip moves there. Shortcuts (R-3.6.3) (assumed 2026-11-30, not confirmed: §Q23 (a)): on the desktop `Mod-W` closes the shown
-  tab (on macOS the desktop shell's default app menu, Tauri's, keeps `Cmd-W` for its "Close Window"
-  item, which takes the key first, so there the tab closes by its button, Delete or the command
-  until that menu is changed: an open question, docs/proposals/notes-round.md step 7), `Ctrl-Tab` and `Ctrl-Shift-Tab` (Control on macOS too) show the next and previous tab of
+  tab; on macOS, where a native menu's key reaches the menu before the page, the app's menu has
+  "Close Tab" on `Cmd-W`, which closes the shown tab, and with one tab left in all the window (as
+  its close button does), and "Close Window" on `Shift-Cmd-W`; the page then binds no `Cmd-W` of
+  its own. The menu keeps the standard items (the app's About, Services, Hide, Hide Others, Show
+  All and Quit; Edit's Undo, Redo, Cut, Copy, Paste and Select All, without which the webview
+  copies and pastes nothing; View's full screen; Window's Minimize and Zoom; Help, which macOS
+  gives its search field; Window and Help registered as the system's, as in Tauri's default menu),
+  every label from the catalogues in the app's language. Closing the window from "Close Tab"
+  first saves the notes' unsaved text (never lose an edit, E13), and tries once more the text of
+  notes whose tab closed while their save failed (kept for when the note opens again); text that
+  can't be saved keeps the window open, its editor saying why, or for a closed one the toast its
+  failed save shows (R-3.6.20) (assumed 2026-12-01, not confirmed). Linux and Windows have no app menu, and closing the last tab
+  there leaves one tab showing Today, never closing the window
+  (docs/decisions/2026-12-01-on-macos-cmd-w-closes-the-active-tab-and-the-window-only-whe.md). `Ctrl-Tab` and `Ctrl-Shift-Tab` (Control on macOS too) show the next and previous tab of
   the active pane; everywhere `Mod-\` splits (the shown place again in a new pane beside, where
   there is room; else in a new tab) or joins the two panes (the other pane's tabs after the active
   one's). Web browsers keep `Mod-W` and `Ctrl-Tab` for their own tabs, so on the web those are the
@@ -3763,7 +3826,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   tab of each pane is drawn: an inactive tab keeps no editor, only its place and its cursor's line,
   and opens again from the files at that line. When a tab's editor goes (another tab shown, the tab
   closed, its pane joined) its unsaved text is saved first; if that fails it is kept and comes
-  back when the note is opened again (R-3.6.20, E13); a note opened again while that save runs
+  back when the note is opened again (R-3.6.20, E13). Kept text is tried again, as an open
+  editor's text is saved, before the notes tree renames, moves or deletes its note (a failure
+  refuses the change), so it is never written to a path the note has left; and before its vault
+  closes, the vault staying open while it can't be saved (assumed 2026-12-01, not confirmed). A
+  note opened again while that save runs
   opens once it has landed
   (docs/decisions/2026-11-30-one-document-per-note-the-editors-of-a-note-share-its-versio.md).
 - **R-3.6.110** The address is the active pane's shown tab's route: `#/notes/<path>` and every other
@@ -4456,7 +4523,11 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   grouped `due` is grouped `done`), `all` is every status. Today with `done` is what was done or
   cancelled today; Upcoming with `done` is the done and cancelled tasks with a due date. When the
   query has any other status term (`is:done`, `is:open` under `or` or `-`, …) the choice is ignored
-  and the result says `status_fixed: true`. The merge of several vaults' lists keeps the completion
+  and the result says `status_fixed: true`. A choice applies by tree (R-3.2.41): `open` also lists
+  a done or cancelled subtask whose parent counts as open, when its parent is in the result in the
+  same group and the query with `is:done or is:cancelled` for its status term matches it, and the
+  tasks closed with it under it (the whole tree of an open top-level task; assumed 2026-12-01, not
+  confirmed); `done` leaves such subtasks out. The merge of several vaults' lists keeps the completion
   order (R-3.6.31; docs/decisions/2026-11-27-a-to-do-done-and-all-toggle-on-every-task-list.md).
 - **R-3.10.19** Every task list's result carries `defaults`, the fields a task added to it takes
   (`CaptureRequest.defaults`, R-3.10.8), or null: Today its date as `due`, a project its key, a
@@ -4550,7 +4621,9 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `assign:<handle>` (R-3.2.13; `me` is the caller's handle, none in the app, so it matches nothing
   there); none is everyone. It changes neither `status_fixed` nor `defaults`. A `TaskRow` gives
   `parent` (`RelatedTask`: line, id, title, status), `depth` and `progress` (`{ done, total }`),
-  as R-3.2.32 says. The op `complete_subtasks { task }` completes every open subtask of the task,
+  as R-3.2.32 says. Its `status` is the line's checkbox; its `done`, `cancelled`, `done_time` and
+  `cancelled_time` are the completion it counts with, so a task closed with the task above it
+  (R-3.2.41) carries that task's and groups with it. The op `complete_subtasks { task }` completes every open subtask of the task,
   at any depth, as completing each would (`@done` with the instant, a recurring one's next
   instance, R-3.1.46, R-3.1.47), leaving the task and its done and cancelled subtasks as they are,
   in one change of its note, so one undo takes it back; a task without open subtasks writes

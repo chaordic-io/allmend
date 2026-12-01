@@ -19,9 +19,12 @@ import { refOf, type OpenedTask } from "./useTaskActions";
 /** How many matches the blocker search lists (assumed 2026-11-29, not confirmed): as many as a short list shows at once. */
 export const BLOCKER_MATCHES = 20;
 
-/** The titles of a row's open blockers, in written order (R-3.1.70: closed and missing ones block nothing). */
+/**
+ * The titles of a row's open blockers, in written order (R-3.1.70: closed and missing ones block
+ * nothing). Open as the core counts it (R-3.2.41: a blocker closed with its tree is never open).
+ */
 export function openBlockers(row: TaskRow): readonly string[] {
-  return row.blocked_by.flatMap((b) => (b.task !== null && b.task.status === "open" ? [b.task.title] : []));
+  return row.blocked_by.flatMap((b) => (b.task?.open === true ? [b.task.title] : []));
 }
 
 /**

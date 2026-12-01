@@ -5,8 +5,9 @@ import { CoreError } from "../core/errors";
 import type { NotePath, VaultId } from "../core/types";
 import agentsFixture from "./fixtures/agents.json";
 import fixture from "./fixtures/app-info.json";
-import { AGENT_COMMANDS, createTauriPlatform, QUICK_CAPTURE_EVENT, remoteImageBlob, SHELL_COMMANDS } from "./tauri";
+import { AGENT_COMMANDS, CLOSE_TAB_EVENT, createTauriPlatform, QUICK_CAPTURE_EVENT, remoteImageBlob, SHELL_COMMANDS } from "./tauri";
 import { createWebPlatform } from "./web";
+import { present } from "../test/render";
 
 afterEach(() => {
   clearMocks();
@@ -119,6 +120,75 @@ describe("the Tauri platform adapter", () => {
     listener.mockClear();
     await emit(QUICK_CAPTURE_EVENT);
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("R-3.6.107: hears the menu's Close Tab until stopped, closes the window and sends the labels", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    mockIPC(
+      (cmd, args) => {
+        calls.push({ cmd, args });
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    const menu = present(createTauriPlatform().menu);
+    const listener = vi.fn();
+    const stop = menu.onCloseTab(listener);
+    await vi.waitFor(async () => {
+      await emit(CLOSE_TAB_EVENT);
+      expect(listener).toHaveBeenCalled();
+    });
+    stop();
+    listener.mockClear();
+    await emit(CLOSE_TAB_EVENT);
+    expect(listener).not.toHaveBeenCalled();
+    calls.length = 0;
+    await menu.closeWindow();
+    await menu.setLabels({ closeTab: "Tab schließen" });
+    expect(calls).toEqual([
+      { cmd: SHELL_COMMANDS.closeWindow, args: {} },
+      { cmd: SHELL_COMMANDS.setMenuLabels, args: { labels: { closeTab: "Tab schließen" } } },
+    ]);
+    // The web has no app menu.
+    expect(createWebPlatform(true).menu).toBeUndefined();
+  });
+
+  it("reports a listen the shell refused, without an unhandled rejection, while the listener stays active or once stopped", async () => {
+    const reported: { code: unknown; operation: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "plugin:event|listen") throw new Error("refused");
+      if (cmd === SHELL_COMMANDS.reportError) {
+        const { code, operation } = args as { code: unknown; operation: unknown };
+        reported.push({ code, operation });
+      }
+      return undefined;
+    });
+    const platform = createTauriPlatform();
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    try {
+      // Active, as the app's menu listener stays: the refusal settles before any stop.
+      const stopCloseTab = present(platform.menu).onCloseTab(vi.fn());
+      const stopCapture = platform.onQuickCapture(vi.fn());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(rejections).toEqual([]);
+      expect(reported).toEqual(
+        expect.arrayContaining([
+          { code: "internal", operation: `listen:${CLOSE_TAB_EVENT}` },
+          { code: "internal", operation: `listen:${QUICK_CAPTURE_EVENT}` },
+        ]),
+      );
+      expect(reported).toHaveLength(2);
+      // Stopped afterwards, or at once: nothing more goes unhandled.
+      stopCloseTab();
+      stopCapture();
+      for (const stop of [present(platform.menu).onCloseTab(vi.fn()), platform.onQuickCapture(vi.fn())]) stop();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onRejection);
+    }
   });
 });
 

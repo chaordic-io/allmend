@@ -1,11 +1,16 @@
 // The formatting toolbar above a note's text (R-3.6.50): headings, bold, italic,
-// strikethrough, inline code, code block, link, bullets, numbers, task, quote and insert table. A toolbar with roving focus
-// (arrow keys, Home, End); the buttons keep the editor's selection and show pressed when the
-// core's parse says the format is there.
+// strikethrough, inline code, code block, link, bullets, numbers, task, quote and insert table,
+// and at its end, apart from them, "Outline" (R-3.6.101): the note's headings in a popover, to
+// jump to a section from wherever the note is scrolled. A toolbar with roving focus (arrow keys,
+// Home, End); the buttons keep the editor's selection and show pressed when the core's parse says
+// the format is there.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../i18n/useT";
 import type { MessageKey } from "../../i18n/messages";
+import type { Heading } from "../../core/types";
 import type { Platform } from "../../shortcuts/keymap";
+import { usePressOutside } from "../usePressOutside";
+import { Outline } from "./Outline";
 import type { FormatAction } from "./editorFormat";
 import type { FormatState } from "./formatting";
 
@@ -41,6 +46,7 @@ const ICONS: Readonly<Record<string, ReactNode>> = {
   quote: <path d="M5 6v12M10 7h10M10 12h10M10 17h7" />,
   codeBlock: <path d="M4 4h16v16H4zM9.5 9l-2.5 3 2.5 3M14.5 9l2.5 3-2.5 3" />,
   table: <path d="M4 5h16v14H4zM4 10h16M4 14.5h16M12 5v14" />,
+  outline: <path d="M4 6h16M8 12h12M12 18h8M4 12h.01M8 18h.01" />,
 };
 
 function Icon({ name }: { readonly name: string }) {
@@ -81,7 +87,33 @@ const LEVELS: readonly { readonly level: number; readonly label: MessageKey; rea
   { level: 0, label: "format.plain" },
 ];
 
-export function FormatToolbar({ state, platform, onAction }: { readonly state: FormatState; readonly platform: Platform; readonly onAction: (action: FormatAction) => void }) {
+/** The toolbar's "Outline" (R-3.6.101): the note's outline, whose popover the note opens and closes. */
+export interface ToolbarOutline {
+  readonly headings: readonly Heading[];
+  /** The index of the heading the view's top is in, or null. */
+  readonly current: number | null;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  /** Jumps to the heading at `index` (the popover closes first). */
+  readonly onJump: (index: number) => void;
+  /**
+   * Escape in the popover closes it and puts the focus back on the toolbar's button; opened
+   * from elsewhere (the one field's "Go to heading…"), this puts it back there instead.
+   */
+  readonly onEscape?: () => void;
+}
+
+export function FormatToolbar({
+  state,
+  platform,
+  onAction,
+  outline,
+}: {
+  readonly state: FormatState;
+  readonly platform: Platform;
+  readonly onAction: (action: FormatAction) => void;
+  readonly outline: ToolbarOutline;
+}) {
   const t = useT();
   const names = { mod: t("shortcut.mod"), alt: t("shortcut.alt"), shift: t("shortcut.shift") };
   const tip = (label: string, keys?: Keys) => (keys === undefined ? label : t("format.withShortcut", { label, shortcut: shortcutLabel(keys, platform, names) }));
@@ -96,20 +128,34 @@ export function FormatToolbar({ state, platform, onAction }: { readonly state: F
     target instanceof Node && (menu.current?.contains(target) === true || menuButton.current?.contains(target) === true);
   // A press anywhere else (the note's text, another button) closes the menu, as the WAI-ARIA
   // menu button pattern does; the focus stays where the press puts it.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPress = (event: PointerEvent) => {
-      if (!inMenu(event.target)) setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPress, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPress, true);
-    };
-  }, [menuOpen]);
+  usePressOutside(menuOpen, [menu, menuButton], () => {
+    setMenuOpen(false);
+  });
 
   useEffect(() => {
     if (menuOpen) menu.current?.querySelector<HTMLElement>('[aria-checked="true"], [role="menuitemradio"]')?.focus();
   }, [menuOpen]);
+
+  const outlineId = useId();
+  const outlineButton = useRef<HTMLButtonElement>(null);
+  const outlinePopover = useRef<HTMLDivElement>(null);
+  const { open: outlineOpen, onOpenChange: setOutlineOpen } = outline;
+  // As the heading menu: a press anywhere but the popover or its button closes it (R-3.6.101).
+  usePressOutside(outlineOpen, [outlinePopover, outlineButton], () => {
+    setOutlineOpen(false);
+  });
+  const outlineHasHeadings = outline.headings.length > 0;
+  // Escape closes it wherever the focus is in it (R-3.6.101). Without headings the popover holds
+  // nothing to focus, so it takes the focus itself as it opens, however it opened (a click, which
+  // keeps the focus in the text, or "Go to heading…"); with headings the list takes it.
+  useEffect(() => {
+    if (outlineOpen && !outlineHasHeadings) outlinePopover.current?.focus();
+  }, [outlineOpen, outlineHasHeadings]);
+  const escapeOutline = () => {
+    setOutlineOpen(false);
+    if (outline.onEscape === undefined) outlineButton.current?.focus();
+    else outline.onEscape();
+  };
 
   const items = () => [...(bar.current?.querySelectorAll<HTMLElement>(":scope > button") ?? [])];
   const moveTo = (index: number) => {
@@ -119,7 +165,8 @@ export function FormatToolbar({ state, platform, onAction }: { readonly state: F
     all[next]?.focus();
   };
   const onBarKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target instanceof HTMLElement && event.target.closest('[role="menu"]') !== null) return;
+    // The heading menu and the outline's popover have keys of their own.
+    if (event.target instanceof HTMLElement && event.target.closest('[role="menu"], .format-toolbar__outline') !== null) return;
     const map: Record<string, () => void> = {
       ArrowRight: () => {
         moveTo(active + 1);
@@ -244,6 +291,68 @@ export function FormatToolbar({ state, platform, onAction }: { readonly state: F
           <Icon name={button.id} />
         </button>
       ))}
+      {/* At the end, apart from the styles: the outline, to jump to a section (R-3.6.101). */}
+      <button
+        ref={outlineButton}
+        type="button"
+        className="format-toolbar__button format-toolbar__button--outline"
+        tabIndex={active === BUTTONS.length + 1 ? 0 : -1}
+        aria-expanded={outlineOpen}
+        aria-controls={outlineOpen ? outlineId : undefined}
+        onMouseDown={keepSelection}
+        onFocus={() => {
+          setActive(BUTTONS.length + 1);
+        }}
+        onClick={() => {
+          setOutlineOpen(!outlineOpen);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && !outlineOpen) {
+            event.preventDefault();
+            setOutlineOpen(true);
+          } else if (event.key === "Escape" && outlineOpen) {
+            // Escape closes the popover from its button too, the focus staying here.
+            event.preventDefault();
+            event.stopPropagation();
+            setOutlineOpen(false);
+          }
+        }}
+      >
+        <Icon name="outline" />
+        <span>{t("outline.title")}</span>
+      </button>
+      {outlineOpen && (
+        <div
+          ref={outlinePopover}
+          id={outlineId}
+          className="format-toolbar__outline"
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            escapeOutline();
+          }}
+          onBlur={(event) => {
+            // The focus leaving the popover and its button (Tab into the text) closes it, as the
+            // heading menu closes on Tab, so it never stays open over the text.
+            const to = event.relatedTarget;
+            const kept = to instanceof Node && (outlinePopover.current?.contains(to) === true || outlineButton.current?.contains(to) === true);
+            if (!kept) setOutlineOpen(false);
+          }}
+        >
+          <Outline
+            headings={outline.headings}
+            current={outline.current}
+            autoFocus
+            onJump={(index) => {
+              setOutlineOpen(false);
+              outline.onJump(index);
+            }}
+            onEscape={escapeOutline}
+          />
+        </div>
+      )}
     </div>
   );
 }

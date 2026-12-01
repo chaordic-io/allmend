@@ -59,6 +59,11 @@ export interface PlatformApi {
    * to connect agents from the desktop app.
    */
   readonly agents?: AgentsApi;
+  /**
+   * The desktop shell's app menu (R-3.6.107), which macOS shows: its "Close Tab" (Cmd+W) asks the
+   * page, which closes the shown tab or, with one tab left, the window. Absent on the web.
+   */
+  readonly menu?: ShellMenu;
   /** Called when the global quick-capture hotkey fires. */
   onQuickCapture(listener: () => void): () => void;
   /**
@@ -66,6 +71,16 @@ export interface PlatformApi {
    * shell's log; nowhere on the web until a server is connected. Never throws.
    */
   reportError(error: CoreError, operation: string): void;
+}
+
+/** The desktop shell's app menu (app/src-tauri/src/menu.rs). */
+export interface ShellMenu {
+  /** Called when the menu's "Close Tab" is chosen (Cmd+W on macOS). */
+  onCloseTab(listener: () => void): () => void;
+  /** Closes the window, as its close button does. */
+  closeWindow(): Promise<void>;
+  /** The menu's labels in the user's language, by item (app/src/shell/menu.ts). */
+  setLabels(labels: Readonly<Record<string, string>>): Promise<void>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

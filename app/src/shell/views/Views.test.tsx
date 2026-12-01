@@ -2,13 +2,16 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { NotePath, VaultId } from "../../core/types";
+import type { ContentHash, NotePath, VaultId } from "../../core/types";
 import de from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH, withAgents } from "../../test/demoData";
 import { CHANGES_PAGE } from "../changes/ChangesView";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { createFakePlatform, present, renderApp } from "../../test/render";
+import { saveOpenEditors } from "../editor/openEditor";
+import { keepUnsaved } from "../editor/unsaved";
+import { settle } from "../../test/settle";
 
 const at = (hash: string) => {
   window.location.hash = hash;
@@ -250,6 +253,33 @@ describe("R-3.6.25: settings", () => {
     at("#/settings");
     renderApp({ platform: { ...createFakePlatform("web"), browserStorage: false } });
     expect(await screen.findByText(en["vault.none.unsupported"])).toBeInTheDocument();
+  });
+
+  it("saves a closed editor's kept text before the vault closes, and keeps the vault open while it can't (E13)", async () => {
+    at("#/settings");
+    const core = createDemoCore();
+    const vault = "v-personal" as VaultId;
+    const path = "Inbox.md" as NotePath;
+    let refuse = true;
+    const reported: boolean[] = [];
+    keepUnsaved(vault, path, { text: "Typed", expected: "h1" as ContentHash }, async (kept, report) => {
+      reported.push(report);
+      if (refuse) throw new CoreError("io");
+      await core.applyOps(vault, [{ kind: "write_note", vault, path, expected: kept.expected, text: kept.text }]);
+    });
+    renderApp({ core });
+    await userEvent.click(await screen.findByRole("button", { name: en["settings.closeVault"] }));
+    await settle();
+    // Not saved: the vault stays open, so the note can be opened again to get the text back.
+    expect(core.data.vaults.map((v) => v.id)).toContain(vault);
+    // Nothing else says why the vault stayed open, so the keeper is asked to report it (its toast).
+    expect(reported).toEqual([true]);
+    refuse = false;
+    await userEvent.click(screen.getByRole("button", { name: en["settings.closeVault"] }));
+    expect(await screen.findByText(en["vault.none.title"])).toBeInTheDocument();
+    expect(core.applied.map((a) => a.ops[0]?.kind)).toEqual(["write_note"]);
+    // Nothing is kept for the closed vault, so closing the window isn't held up by it.
+    expect(await saveOpenEditors()).toBe(true);
   });
 
   it("reports a vault that can't be closed", async () => {

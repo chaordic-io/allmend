@@ -8,6 +8,7 @@ use super::api::{
     BuiltinView, Recurrence, RepeatData, StatusChoice, TaskDefaults, TaskQuery, TaskQueryResult,
 };
 use super::{ApiError, Session, project_query};
+use crate::index::TreeRule;
 use crate::model::{DateValue, TaskStatus};
 use crate::query::{
     Assignee, Comparison, DateAnchor, DateField, DateSpec, Expr, FieldValue, Group, ProjectSpec,
@@ -121,6 +122,21 @@ pub(super) fn with_status(
             }
         }
     }
+    query.filter = conjoin(items);
+    query
+}
+
+/// `query` with its status term asking for done and cancelled tasks, its order and groups as
+/// written: what a ticked subtask must match to show in To do (R-3.2.41).
+fn with_closed(mut query: Query) -> Query {
+    let mut items: Vec<Expr> = conjuncts(query.filter.take())
+        .into_iter()
+        .filter(|e| !is_open(e))
+        .collect();
+    items.push(Expr::Or(vec![
+        status(TaskStatus::Done),
+        status(TaskStatus::Cancelled),
+    ]));
     query.filter = conjoin(items);
     query
 }
@@ -373,21 +389,33 @@ impl Session {
                 view: BuiltinView::Today
             }
         );
-        let mut query = match choice {
-            Some(c) if !fixed => with_status(query, c, today_view, today),
-            _ => query,
-        };
+        let mut query = query;
         if let Some(who) = assign {
             let mut items = conjuncts(query.filter.take());
             items.push(Expr::Term(Term::Assign(who.clone())));
             query.filter = conjoin(items);
         }
+        // The choice applies by tree (R-3.2.41): To do also shows the ticked subtasks of an open
+        // parent it lists, as far as the rest of the query matches them; Done leaves them out.
+        let ticked = match choice {
+            Some(StatusChoice::Open) if !fixed => Some(self.resolve(&with_closed(query.clone()))),
+            _ => None,
+        };
+        let rule = match (choice, &ticked) {
+            (_, Some(q)) => TreeRule::ToDo { ticked: q },
+            (Some(StatusChoice::Done), _) if !fixed => TreeRule::Done,
+            _ => TreeRule::AsWritten,
+        };
+        let query = match choice {
+            Some(c) if !fixed => with_status(query, c, today_view, today),
+            _ => query,
+        };
         let resolved = self.resolve(&query);
         let limit = match list {
             TaskQuery::Query { limit, .. } => *limit,
             _ => None,
         };
-        let mut tasks = self.rows(&resolved, limit);
+        let mut tasks = self.rows(&resolved, rule, limit);
         if let TaskQuery::Project { key } = list
             && query.sort.is_empty()
             && let Some(p) = self.index.projects_resolved().by_key(key)

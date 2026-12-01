@@ -396,16 +396,49 @@ function refuseWithoutGrammar(locale: string): void {
 }
 
 /**
- * As the core answers a status choice (R-3.6.45): "open" the open tasks, "done" the done and
- * cancelled ones by completion, newest first, a due-grouped list grouped by completion day;
- * "all" every task; none, the list as given.
+ * As the core answers a status choice (R-3.6.45), by tree (R-3.2.41), the top-level task's:
+ * "open" the tasks that count as open (no done or cancelled task above them) and, under a parent
+ * in the list, each task that counts as closed in the tree of an open top-level task (a ticked
+ * subtask, and what it closes); "done" the rest, by completion, newest first, a due-grouped list
+ * grouped by completion day; "all" every task; none, the list as given. Like the core's index,
+ * it reads a task's ancestors from the rows given: a row's parent, and that parent's row when
+ * given.
  */
 function byStatus(rows: readonly TaskRow[], status: StatusChoice | undefined): TaskRow[] {
   if (status === undefined || status === "all") return [...rows];
-  if (status === "open") return rows.filter((r) => r.status === "open");
+  const key = (vault: string, path: string, line: number) => `${vault}:${path}:${String(line)}`;
+  const byKey = new Map(rows.map((r) => [key(r.vault, r.path, r.line), r]));
+  const parentRow = (r: TaskRow) => (r.parent === null ? undefined : byKey.get(key(r.vault, r.path, r.parent.line)));
+  // Whether a done or cancelled task is above the row (R-3.2.41).
+  const closedAbove = (r: TaskRow): boolean => {
+    for (let at: TaskRow | undefined = r; at !== undefined && at.parent !== null; at = parentRow(at)) {
+      if (at.parent.status !== "open") return true;
+    }
+    return false;
+  };
+  // Whether the row's top-level task is open; the topmost task the rows give stands in for it.
+  const rootOpen = (r: TaskRow): boolean => {
+    let at = r;
+    while (at.parent !== null) {
+      const up = parentRow(at);
+      if (up === undefined) return at.parent.status === "open";
+      at = up;
+    }
+    return at.status === "open";
+  };
+  const countsOpen = (r: TaskRow) => r.status === "open" && !closedAbove(r);
+  const inOpenTree = (r: TaskRow) => !countsOpen(r) && r.parent !== null && rootOpen(r);
+  if (status === "open") {
+    const listed = new Set(rows.filter(countsOpen).map((r) => key(r.vault, r.path, r.line)));
+    // Parents first: a parent's line comes before its subtasks' in its note.
+    for (const r of rows.filter(inOpenTree).sort((a, b) => a.line - b.line)) {
+      if (listed.has(key(r.vault, r.path, r.parent?.line ?? 0))) listed.add(key(r.vault, r.path, r.line));
+    }
+    return rows.filter((r) => listed.has(key(r.vault, r.path, r.line)));
+  }
   const closed = (r: TaskRow) => r.done ?? r.cancelled ?? "";
   return rows
-    .filter((r) => r.status !== "open")
+    .filter((r) => !countsOpen(r) && !inOpenTree(r))
     .sort((a, b) => (closed(a) < closed(b) ? 1 : closed(a) > closed(b) ? -1 : 0))
     .map((r) => (r.group === "due" ? { ...r, group: "done" as const } : r));
 }

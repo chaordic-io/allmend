@@ -2428,6 +2428,26 @@ svg {
   min-width: 0;
 }
 
+/* Beside the note (R-3.6.101), the side panel stays in view as the note scrolls, scrolling on its
+   own when taller than the window: the outline is always at hand. Under the note (below 1,100 px,
+   a pane of a split view) it scrolls with it. */
+@media screen and (min-width: 1100px) {
+  .note__side {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .pane--split .note__side {
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+  }
+}
+
 /* The local graph (R-3.6.125): SVG, its nodes links; colours from the theme's graph tokens. */
 .local-graph__header {
   display: flex;
@@ -2584,7 +2604,9 @@ svg {
   display: none;
 }
 
-.note__outline-popover {
+/* Both outline popovers: the note bar's (source mode) and the formatting toolbar's (R-3.6.101). */
+.note__outline-popover,
+.format-toolbar__outline {
   position: absolute;
   inset-inline-end: 0;
   z-index: 30;
@@ -4751,6 +4773,30 @@ svg {
 
 .format-toolbar__menu-item--h3 {
   font-weight: 700;
+}
+
+/* The toolbar's "Outline" (R-3.6.101): at its end, set apart from the styles, its popover under it
+   (the toolbar is sticky, so both follow the scroll). */
+.format-toolbar__button--outline {
+  position: relative;
+  gap: 6px;
+  margin-inline-start: auto;
+  padding-inline: 8px;
+}
+
+.format-toolbar__button--outline::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: -4px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.format-toolbar__outline {
+  top: calc(100% + 4px);
+  inset-inline-end: 4px;
+  z-index: 3;
+  width: min(320px, calc(100% - 8px));
 }
 
 /* Inline styles from the core's parse (R-3.1.63, R-3.6.49). */

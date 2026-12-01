@@ -136,7 +136,9 @@ pub struct TaskRow {
     pub line: u32,
     /// `@id`.
     pub id: Option<TaskId>,
-    /// Status.
+    /// The line's own checkbox (R-3.2.41): a task closed with its tree (an open task under a
+    /// done or cancelled one) stays open here, while `done`, `cancelled`, `status_name` and
+    /// `blocked` follow the task it closes with.
     pub status: TaskStatus,
     /// Title (tokens removed; tags and links kept).
     pub title: String,
@@ -155,16 +157,19 @@ pub struct TaskRow {
     /// Start date, on the viewer's day.
     #[serde(with = "date_text")]
     pub start: Option<Date>,
-    /// Done date, on the viewer's day (an instant in their zone, R-3.1.62).
+    /// Done date, on the viewer's day (an instant in their zone, R-3.1.62): the completion it
+    /// counts with, so for a task closed with its tree the closing task's above it (R-3.2.41).
     #[serde(with = "date_text")]
     pub done: Option<Date>,
     /// `HH:MM` when `@done` has a time: in the viewer's zone, or as written when floating
-    /// (R-3.1.46: the app, CLI and MCP stamp completions with their instant).
+    /// (R-3.1.46: the app, CLI and MCP stamp completions with their instant); as `done`, the
+    /// completion it counts with (R-3.2.41).
     pub done_time: Option<String>,
     /// Priority (R-3.1.18).
     pub priority: Option<Priority>,
     /// The in-between status an open task shows (R-3.1.65, R-3.10.24): as the vault's config
-    /// spells it, else as written; `None` without one and on done and cancelled tasks.
+    /// spells it, else as written; `None` without one, on done and cancelled tasks and on a task
+    /// closed with its tree (R-3.2.41).
     pub status_name: Option<String>,
     /// Assignees.
     pub assignees: Vec<String>,
@@ -174,10 +179,10 @@ pub struct TaskRow {
     pub note_title: String,
     /// Headings the task is under.
     pub heading_path: Vec<String>,
-    /// Cancelled date, on the viewer's day.
+    /// Cancelled date, on the viewer's day: as `done`, the completion it counts with (R-3.2.41).
     #[serde(with = "date_text")]
     pub cancelled: Option<Date>,
-    /// `HH:MM` when `@cancelled` has a time, as [`TaskRow::done_time`].
+    /// `HH:MM` when `@cancelled` has a time, as [`TaskRow::done_time`] (R-3.2.41).
     pub cancelled_time: Option<String>,
     /// Has an `@every` rule.
     pub recurring: bool,
@@ -193,7 +198,8 @@ pub struct TaskRow {
     pub depth: u32,
     /// How many direct subtasks are done or cancelled, of how many; `None` without subtasks.
     pub progress: Option<Progress>,
-    /// Whether an open blocker blocks it (R-3.2.34, R-3.10.29): worked out, never written.
+    /// Whether an open blocker blocks it (R-3.2.34, R-3.10.29): worked out, never written;
+    /// `false` for a task closed with its tree (R-3.2.41).
     #[serde(default)]
     pub blocked: bool,
     /// Its `@blocked-by` values, each once in written order, with the task each resolves to
@@ -374,8 +380,9 @@ pub enum TaskQuery {
     Query {
         /// Its text.
         text: String,
-        /// At most this many tasks, the first in the query's order (the blocker search's
-        /// matches, R-3.6.69); none is every match. Per vault when several are asked.
+        /// At most this many rows the query matches itself, the first in its order (the blocker
+        /// search's matches, R-3.6.69); none is every match. Per vault when several are asked.
+        /// In To do, the ticked subtasks under the kept rows come on top of the limit (R-3.2.41).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
@@ -778,11 +785,13 @@ pub enum LinkState {
         line: u32,
         /// Its title.
         title: String,
-        /// Open, done or cancelled.
+        /// Open, done or cancelled: its own checkbox (R-3.2.41).
         status: crate::model::TaskStatus,
-        /// The status an open task shows (R-3.1.65).
+        /// The status an open task shows (R-3.1.65); `None` for a task closed with its tree
+        /// (R-3.2.41).
         status_name: Option<String>,
-        /// Blocked by an open task (R-3.10.29).
+        /// Blocked by an open task (R-3.10.29); `false` for a task closed with its tree
+        /// (R-3.2.41).
         blocked: bool,
         /// Who holds it (R-3.10.30); empty when nobody does.
         held_by: Vec<String>,

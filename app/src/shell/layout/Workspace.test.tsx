@@ -4,7 +4,10 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { undo } from "@codemirror/commands";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import de from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
+import { LOCALE_NAMES } from "../../i18n/locales";
+import { CoreError } from "../../core/errors";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { noteEditors } from "../../test/noteEditors";
 import { createFakePlatform, present, renderApp } from "../../test/render";
@@ -129,6 +132,171 @@ describe("R-3.6.107: the tab shortcuts", () => {
     await userEvent.keyboard("{Control>}w{/Control}");
     await settle();
     expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.inbox"]]);
+  });
+
+  /** The app on macOS at `hash`; its menu, once the page has sent it the English labels. */
+  async function macMenu(hash: string) {
+    window.location.hash = hash;
+    const platform = createFakePlatform();
+    renderApp({ core: createDemoCore(), platform, keyboard: "mac" });
+    await shown();
+    const menu = present(platform.menu);
+    // The menu speaks the UI's language: its labels come from the catalogue.
+    await waitFor(() => {
+      expect(menu.labels.at(-1)).toMatchObject({ closeTab: en["menu.closeTab"], closeWindow: en["menu.closeWindow"], copy: en["menu.copy"] });
+    });
+    return menu;
+  }
+
+  it("on macOS the menu's Close Tab (Cmd+W) closes the shown tab, and the window when one tab is left", async () => {
+    // docs/decisions/2026-12-01-on-macos-cmd-w-closes-the-active-tab-and-the-window-only-whe.md
+    store(three());
+    const menu = await macMenu("");
+    // The page leaves Cmd+W to the menu, which takes the key first: a keydown reaching the page closes nothing.
+    const closing = new KeyboardEvent("keydown", { key: "w", code: "KeyW", metaKey: true, bubbles: true, cancelable: true });
+    act(() => {
+      window.dispatchEvent(closing);
+    });
+    expect(closing.defaultPrevented).toBe(false);
+    expect(tabNames(strip())).toHaveLength(3);
+    const shownTab = selected(strip());
+    act(() => {
+      menu.fireCloseTab();
+    });
+    await settle();
+    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.inbox"], en["nav.upcoming"]].filter((name) => name !== shownTab));
+    act(() => {
+      menu.fireCloseTab();
+    });
+    await settle();
+    expect(screen.queryByRole("tablist", { name: en["tabs.label"] })).toBeNull();
+    expect(menu.closedWindows).toBe(0);
+    // One tab left: the window closes, the tab stays.
+    act(() => {
+      menu.fireCloseTab();
+    });
+    await settle();
+    expect(menu.closedWindows).toBe(1);
+    expect(heading()).toHaveLength(1);
+  });
+
+  /** The app on macOS on the project's note, its editor made: one tab, or the `layout` kept. */
+  async function macNote(layout?: L.Layout) {
+    if (layout !== undefined) store(layout);
+    window.location.hash = layout === undefined ? formatHash(note(PROJECT_PATH)) : "";
+    const platform = createFakePlatform();
+    const core = createDemoCore();
+    renderApp({ core, platform, keyboard: "mac" });
+    await shown();
+    const [view] = await noteEditors(1);
+    if (view === undefined) throw new Error("an editor");
+    await settle();
+    const menu = present(platform.menu);
+    const writes = () => core.applied.flatMap((a) => a.ops).filter((op) => op.kind === "write_note");
+    // How many notes were written when the window closed.
+    const writtenAtClose: number[] = [];
+    const close = menu.closeWindow.bind(menu);
+    vi.spyOn(menu, "closeWindow").mockImplementation(() => {
+      writtenAtClose.push(writes().length);
+      return close();
+    });
+    return { core, view, menu, writes, writtenAtClose };
+  }
+
+  /** Types into the note, then Cmd+W while the core refuses the save. */
+  async function typeThenCloseRefused({ core, view, menu }: Awaited<ReturnType<typeof macNote>>) {
+    act(() => {
+      view.dispatch({ changes: { from: 0, insert: "Typed " } });
+    });
+    core.failNext("applyOps", new CoreError("io"));
+    act(() => {
+      menu.fireCloseTab();
+    });
+    await settle();
+  }
+
+  it("on macOS Cmd+W right after typing saves the note before the window closes (E13)", async () => {
+    const { view, menu, writes, writtenAtClose } = await macNote();
+    act(() => {
+      view.dispatch({ changes: { from: 0, insert: "Typed " } });
+    });
+    // Within the typing's save delay: nothing written yet.
+    expect(writes()).toHaveLength(0);
+    act(() => {
+      menu.fireCloseTab();
+    });
+    await waitFor(() => {
+      expect(writtenAtClose).toEqual([1]);
+    });
+    expect(writes()[0]).toMatchObject({ text: expect.stringMatching(/^Typed /u) as unknown });
+  });
+
+  it("on macOS Cmd+W keeps the window open when the note's text can't be saved (E13)", async () => {
+    const app = await macNote();
+    const { menu, writes, writtenAtClose } = app;
+    await typeThenCloseRefused(app);
+    expect(writes()).toHaveLength(0);
+    expect(writtenAtClose).toEqual([]);
+    // Saved on the next try, the window closes.
+    act(() => {
+      menu.fireCloseTab();
+    });
+    await waitFor(() => {
+      expect(writtenAtClose).toEqual([1]);
+    });
+  });
+
+  it("on macOS Cmd+W keeps the window open over text a closed tab's editor couldn't save (E13)", async () => {
+    // The note's tab closes while its save fails: its text is kept, a toast says so. Cmd+W with
+    // the one tab left tries it again; the window stays open while it can't be saved.
+    const app = await macNote(L.openTab(L.initialLayout({ section: "today" }), note(PROJECT_PATH)));
+    const { core, menu, writes } = app;
+    await typeThenCloseRefused(app);
+    expect(heading()).toEqual([en["nav.today"]]);
+    const toast = en["editor.leftUnsaved"].replace("{title}", "Website relaunch").replace("{reason}", en["error.io"]);
+    expect(await screen.findByText(toast)).toBeInTheDocument();
+    expect(writes()).toHaveLength(0);
+    // One tab left: Cmd+W tries the kept text again; refused, the window stays open.
+    core.failNext("applyOps", new CoreError("io"));
+    act(() => {
+      menu.fireCloseTab();
+    });
+    await settle();
+    expect(writes()).toHaveLength(0);
+    expect(menu.closedWindows).toBe(0);
+    // Saved on the next try, the window closes.
+    act(() => {
+      menu.fireCloseTab();
+    });
+    await waitFor(() => {
+      expect(menu.closedWindows).toBe(1);
+    });
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]).toMatchObject({ text: expect.stringMatching(/^Typed /u) as unknown });
+  });
+
+  it("on macOS the menu's labels follow a change of the app's language", async () => {
+    const menu = await macMenu("#/settings");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: en["language.label"] }), LOCALE_NAMES["de-DE"]);
+    await waitFor(() => {
+      expect(menu.labels.at(-1)).toMatchObject({ closeTab: de["menu.closeTab"], copy: de["menu.copy"] });
+    });
+  });
+
+  it("on Linux and Windows Mod+W closes the last tab to Today and never the window", async () => {
+    store(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }));
+    window.location.hash = "";
+    const platform = createFakePlatform();
+    renderApp({ core: createDemoCore(), platform, keyboard: "other" });
+    await shown();
+    await userEvent.keyboard("{Control>}w{/Control}");
+    await settle();
+    await userEvent.keyboard("{Control>}w{/Control}");
+    await settle();
+    expect(heading()).toEqual([en["nav.today"]]);
+    // No menu takes the key there: the page never wires one in, nor closes the window.
+    expect(platform.menu?.closedWindows).toBe(0);
+    expect(platform.menu?.labels).toEqual([]);
   });
 
   it("on the web leaves Mod+W and Ctrl+Tab to the browser: the commands do it there", async () => {

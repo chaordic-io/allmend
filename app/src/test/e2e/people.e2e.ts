@@ -24,7 +24,7 @@ async function withNested(launch: (options?: LaunchOptions) => Promise<Launched>
   return launched;
 }
 
-test("R-3.6.67: a parent shows 2/3 when its subtasks are done, and folds and unfolds them", async ({ launch }) => {
+test("R-3.6.67: a parent shows 2/3 when its subtasks are done, and folds and unfolds them; R-3.2.41: a ticked parent takes them with it", async ({ launch }) => {
   const { app, vault } = await withNested(launch);
   await app.waitForText("1 of 3 subtasks done");
   // Ticking a subtask counts on the parent; the parent's own line stays open.
@@ -36,6 +36,15 @@ test("R-3.6.67: a parent shows 2/3 when its subtasks are done, and folds and unf
   await expect.poll(() => app.exists({ role: "treeitem", name: /Draft the agenda/ })).toBe(false);
   await app.click({ role: "button", name: "Show subtasks of “Plan the team offsite”" });
   await app.waitFor({ role: "treeitem", name: /Draft the agenda/ });
+  // A ticked subtask stays in To do, ticked, under its open parent (R-3.2.41).
+  await app.waitFor({ role: "checkbox", name: "Reopen “Send the invites”" });
+  await app.waitFor({ role: "checkbox", name: "Reopen “Book the venue”" });
+  // Ticking the parent takes its subtasks out of To do with it; their lines stay as they are.
+  await app.click({ role: "checkbox", name: "Complete “Plan the team offsite”" });
+  await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[x\] Plan the team offsite/m);
+  await expect.poll(() => app.exists({ role: "treeitem", name: /Draft the agenda/ })).toBe(false);
+  expect(await app.exists({ role: "treeitem", name: /Send the invites/ })).toBe(false);
+  expect(await vault.read("Inbox.md")).toMatch(/^ {2}- \[ \] Draft the agenda/m);
 });
 
 test("R-3.6.68: Assigned to narrows a list to an agent's tasks, and back to everyone", async ({ launch }) => {

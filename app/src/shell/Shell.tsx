@@ -5,6 +5,7 @@ import { applyChangeCheck, readChangeCheck } from "../platform/changeCheck";
 import { usePlatform } from "../platform/PlatformProvider";
 import { SECTIONS } from "../routing/routes";
 import { requestAttach } from "./attachments/attach";
+import { requestGoToHeading } from "./editor/outline";
 import { isNotePath } from "./attachments/files";
 import { useRoute } from "../routing/useRoute";
 import { ariaChord, formatChord, SHORTCUTS, type Chord, type Platform } from "../shortcuts/keymap";
@@ -42,6 +43,7 @@ import { useCanPrint } from "./print/printing";
 import { PrintRoot } from "./print/PrintRoot";
 import { usePrint } from "./print/usePrint";
 import { KeyboardPlatform } from "../shortcuts/KeyboardPlatform";
+import { menuOwningCloseKey, useAppMenu } from "./menu";
 
 const THEME_COMMANDS = { system: "command.themeSystem", light: "command.themeLight", dark: "command.themeDark" } as const;
 
@@ -187,8 +189,12 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const previousTab = useCallback(() => {
     cycle(-1);
   }, [cycle]);
+  // On macOS the shell's menu takes Cmd+W first: its "Close Tab" closes the tab, or the window
+  // with one tab left (docs/decisions/2026-12-01-on-macos-cmd-w-…), so the page doesn't bind it too.
+  const appMenu = menuOwningCloseKey(platform.menu, keyboardPlatform);
+  useAppMenu(appMenu, tabCount, closeTab);
   const tabKeys = {
-    ...(desktop ? { closeTab, nextTab, previousTab } : {}),
+    ...(desktop ? { ...(appMenu === null ? { closeTab } : {}), nextTab, previousTab } : {}),
     ...(narrow ? {} : { split: toggleSplit }),
   };
   // Mod+P prints the note or list shown; with nothing to print it is left to the browser.
@@ -275,6 +281,8 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
         : [{ id: "bookmark-note", group: "actions" as const, label: noteBookmark.key === "bookmark" ? t("bookmarks.thisNote") : noteBookmark.label, run: noteBookmark.onSelect }]),
       // The open note's editor takes it (R-3.6.38); offered only while a note is open.
       ...(noteOpen ? [{ id: "attach", group: "actions" as const, label: t("attach.button"), run: requestAttach }] : []),
+      // "Go to heading…" (R-3.6.101): the open note's outline, as a popover.
+      ...(noteOpen ? [{ id: "go-to-heading", group: "navigate" as const, label: t("outline.goTo"), run: requestGoToHeading }] : []),
       ...(canPrint
         ? [
             { id: "print", group: "actions" as const, label: t("print.print"), shortcut: formatChord(SHORTCUTS.print, keyboardPlatform, modLabel), run: print },

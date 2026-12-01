@@ -10,7 +10,7 @@ import type { EditorView } from "@codemirror/view";
 import type { CoreApi } from "../../core/api";
 import { CoreError, toCoreError } from "../../core/errors";
 import type { ContentHash, NoteDocument, NotePath, VaultId } from "../../core/types";
-import { registerEditor } from "./openEditor";
+import { registerEditor, trackLeaving } from "./openEditor";
 import { keepUnsaved, takeUnsaved, type Unsaved } from "./unsaved";
 
 /** Marks changes that came from the core, so they aren't saved back. */
@@ -215,8 +215,10 @@ export class SharedNote {
    * `member` leaves (its editor closes). With other editors still open nothing else happens.
    * The last one saves what isn't saved (also after a save that failed, E13); if that fails, the
    * text is kept for when the note is opened again (./unsaved.ts). Resolves to false only then.
+   * The kept text is tried again before the window closes; `keptFailed` hears when that fails
+   * (not when a change in the notes tree tries it: that change says why it can't go ahead).
    */
-  leave(member: Member): Promise<boolean> | null {
+  leave(member: Member, keptFailed?: (error: CoreError) => void): Promise<boolean> | null {
     // Read while the leaving editor's view still holds it.
     const text = this.text();
     if (this.members.size > 1) {
@@ -235,11 +237,24 @@ export class SharedNote {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
     this.saveTimer = null;
     const final = this.write(text, expected).then((saved) => {
-      if (!saved) keepUnsaved(this.vault, this.path, { text, expected });
+      if (!saved) keepUnsaved(this.vault, this.path, { text, expected }, (kept, report) => this.saveKept(kept, report ? keptFailed : undefined));
       return saved;
     });
     settling(this.core, this.vault, this.path, final);
+    trackLeaving(final);
     return final;
+  }
+
+  /** Writes text kept after the editors closed (./unsaved.ts), against the version it was edited from. */
+  private async saveKept(kept: Unsaved, failed?: (error: CoreError) => void): Promise<void> {
+    try {
+      await this.core.applyOps(this.vault, [{ kind: "write_note", vault: this.vault, path: this.path, expected: kept.expected, text: kept.text }]);
+    } catch (raw: unknown) {
+      const error = toCoreError(raw);
+      this.lastSaveError = error;
+      failed?.(error);
+      throw error;
+    }
   }
 
   private close(): void {

@@ -35,8 +35,10 @@ export function remoteImageBlob(body: ArrayBuffer): Blob {
 }
 
 /** Shell commands and events (app/src-tauri/src/commands.rs, lib.rs). */
-export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file", loadRemoteImage: "fetch_remote_image", openWebLink: "open_web_link", takeCaptureRequest: "take_capture_request" } as const;
+export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file", loadRemoteImage: "fetch_remote_image", openWebLink: "open_web_link", takeCaptureRequest: "take_capture_request", closeWindow: "close_window", setMenuLabels: "set_menu_labels" } as const;
 export const QUICK_CAPTURE_EVENT = "shell://quick-capture";
+/** The app menu's "Close Tab" (app/src-tauri/src/menu.rs, R-3.6.107). */
+export const CLOSE_TAB_EVENT = "shell://close-tab";
 
 /** The connect engine's commands (app/src-tauri/src/connect/, R-3.6.75 to R-3.6.81). */
 export const AGENT_COMMANDS = {
@@ -108,6 +110,37 @@ export function createTauriAgents(report: PlatformApi["reportError"]): AgentsApi
   };
 }
 
+/**
+ * A shell event's listener, called only until `stop`: `ready` settles once the shell listens
+ * (refused when it can't), and `active` says whether `stop` has not been called yet. A refused
+ * listen is a failure of the shell, reported once here (R-3.6.35), whether or not anyone waits
+ * on `ready`, so it never goes unhandled.
+ */
+function listenWhileActive(
+  report: PlatformApi["reportError"],
+  event: string,
+  listener: () => void,
+): { readonly stop: () => void; readonly active: () => boolean; readonly ready: Promise<unknown> } {
+  let active = true;
+  const unlisten = listen(event, () => {
+    if (active) listener();
+  });
+  unlisten.catch((raw: unknown) => {
+    reportIfInternal(report, raw, `listen:${event}`);
+  });
+  return {
+    stop: () => {
+      active = false;
+      // A listen the shell refused has nothing to stop.
+      unlisten.then((stop) => {
+        stop();
+      }, () => undefined);
+    },
+    active: () => active,
+    ready: unlisten,
+  };
+}
+
 export function createTauriPlatform(): PlatformApi {
   const report: PlatformApi["reportError"] = (error, operation) => {
     platform.reportError(error, operation);
@@ -129,29 +162,26 @@ export function createTauriPlatform(): PlatformApi {
     loadRemoteImage: (url) => invokeShell(report, "loadRemoteImage", SHELL_COMMANDS.loadRemoteImage, { url }, (raw) => remoteImageBlob(raw as ArrayBuffer)),
     openWebLink: (url) => invokeShell(report, "openWebLink", SHELL_COMMANDS.openWebLink, { url }, () => undefined),
     agents: createTauriAgents(report),
+    menu: {
+      onCloseTab: (listener) => listenWhileActive(report, CLOSE_TAB_EVENT, listener).stop,
+      closeWindow: () => invokeShell(report, "closeWindow", SHELL_COMMANDS.closeWindow, {}, () => undefined),
+      setLabels: (labels) => invokeShell(report, "setMenuLabels", SHELL_COMMANDS.setMenuLabels, { labels }, () => undefined),
+    },
     reportError: (error, operation) => {
       // A report that can't be delivered is dropped: reporting must never fail the UI.
       invoke(SHELL_COMMANDS.reportError, { code: error.code, operation, detail: error.message }).catch(() => undefined);
     },
     onQuickCapture(listener) {
-      let active = true;
-      const unlisten = listen(QUICK_CAPTURE_EVENT, () => {
-        if (active) listener();
-      });
+      const subscription = listenWhileActive(report, QUICK_CAPTURE_EVENT, listener);
       // R-3.6.73: `allmend add --gui` started the app to open quick capture, before anything
       // listened. Asked only by a listener still active, so a remount doesn't lose it.
-      void unlisten
-        .then(() => (active ? invoke<unknown>(SHELL_COMMANDS.takeCaptureRequest) : false))
+      void subscription.ready
+        .then(() => (subscription.active() ? invoke<unknown>(SHELL_COMMANDS.takeCaptureRequest) : false))
         .then((pending) => {
-          if (pending === true && active) listener();
+          if (pending === true && subscription.active()) listener();
         })
         .catch(() => undefined);
-      return () => {
-        active = false;
-        void unlisten.then((stop) => {
-          stop();
-        });
-      };
+      return subscription.stop;
     },
   };
   return platform;

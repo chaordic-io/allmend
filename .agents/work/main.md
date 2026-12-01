@@ -12,9 +12,9 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Committed through insights (verified 2026-12-01). Next: the small UX batch (In progress), then
-**agent scorecards** (row 11). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
-diagrams instead; decision). Cmd+W agreed (decision 2026-12-01-on-macos-cmd-w-…; build after insights); embeds ≤ 50 notes; §Q of
+Committed through the UX batch (Cmd+W, toolbar outline, subtask rule R-3.2.41; verified 2026-12-01).
+Next: **agent scorecards** (row 11). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
+diagrams instead; decision). Cmd+W built (macOS unverified: menu, labels); embeds ≤ 50 notes; §Q of
 notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source" wraps.
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
@@ -54,15 +54,18 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
   "Übernehmen", "in: <parent>", fi blocker headings); a column-0 lazy first description line still
   refuses an Outcome; handoff follow-ups (single-choice, tick-to-answer); app sync's 13; the launch
   plan's 3 (private/launch.md).
+- New, assumed (2026-12-01): Cmd+W keeps the window open when notes can't be saved (R-3.6.107).
+- New, assumed (2026-12-01): the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
+  outline 1–4 and split-pane Cmd+W (decision 2026-12-01-the-outline-is-in-the-formatting-toolbar-…).
+- New, assumed (2026-12-01): a closed editor's kept text is saved before the notes tree renames, moves or deletes its note (refused if it can't be), and before its vault closes (the vault stays open while it can't be) (R-3.6.109).
 - Unverified on real machines: Docker Desktop lock/change behaviour (docs/spikes/2026-11-30-…); Windows Give line.
 
 ## In progress
 
-nothing. Next: Cmd+W (decision), the outline in the sticky toolbar (owner: right-aligned; + sticky
-side outline, shortcut if free) and the owner's subtask rule (closed parent takes its subtree; ticked
-subtasks stay under an open parent; core-wide (a) unless the owner says lists only).
+nothing. Next: **agent scorecards** (row 11, proposals/agent-scorecards.md, + the lifecycle items
+insights left), then test build 5.
 
 ## State
 
-- Last commits: insights, f1c0cc4 (people-and-agents list), 685297e (procedures).
+- Last commits: the UX batch, a15d739 (insights), f1c0cc4 (people-and-agents list), 685297e (procedures).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

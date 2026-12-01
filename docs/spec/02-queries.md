@@ -35,7 +35,10 @@ R-3.6.68, R-3.10.28), so a saved view can hold the same filter: `assign:agent:cl
 those set Blocked by hand too). A blocked task stops being blocked once its blockers are done or
 cancelled, without any write (SPEC R-3.2.34). A query result names each task's
 parent, subtasks, depth and progress (2 of 3 subtasks done), and the app shows subtasks under
-their parents (SPEC R-3.2.32, R-3.6.67).
+their parents (SPEC R-3.2.32, R-3.6.67). A task closes with its tree: an open subtask of a done or
+cancelled task counts as done or cancelled with it, so `is:open` leaves it out and `is:done` finds
+it, without anything written; a list's To do keeps a ticked subtask under its open parent
+(SPEC R-3.2.41).
 
 Sorting and grouping are separate parameters (`sort: due, p`; `group: project | due | done | status | none`).
 `sort: p` puts high first, none last; `group: status` groups open tasks with no status, then the vault's

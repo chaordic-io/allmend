@@ -9,6 +9,7 @@ pub mod commands;
 pub mod connect;
 pub mod core;
 pub mod instance;
+pub mod menu;
 pub mod quick_capture;
 pub mod remote;
 
@@ -62,6 +63,8 @@ fn with_state<R: Runtime>(base: Builder<R>) -> Builder<R> {
 pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
     with_state(base).invoke_handler(tauri::generate_handler![
         commands::app_info,
+        menu::close_window,
+        menu::set_menu_labels,
         instance::take_capture_request,
         commands::pick_vault_folder,
         commands::report_client_error,
@@ -243,37 +246,41 @@ pub fn run() -> tauri::Result<()> {
     if capture && config_dir.as_deref().is_some_and(instance::forward) {
         return Ok(());
     }
-    with_commands(Builder::default())
-        .setup(move |app| {
-            quick_capture::install(app)?;
-            if capture {
-                app.state::<instance::PendingCapture>().ask();
+    // macOS gets the app's menu, with "Close Tab" on Cmd+W (R-3.6.107); elsewhere no menu.
+    menu::install(
+        with_commands(Builder::default()),
+        menu::MenuKind::for_os(std::env::consts::OS),
+    )
+    .setup(move |app| {
+        quick_capture::install(app)?;
+        if capture {
+            app.state::<instance::PendingCapture>().ask();
+        }
+        let handle = app.handle().clone();
+        // Off the main thread: listening first checks whether another app still answers.
+        std::thread::spawn(move || listen_for_capture(&handle, config_dir));
+        let local_data = app.path().local_data_dir().ok();
+        std::thread::spawn(move || cli_copy::install_for_user(carries_cli, local_data));
+        start_vaults(app.handle(), move |handle| {
+            restore_mounts(handle);
+            open_argument(handle, args);
+        });
+        let handle = app.handle().clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(ZONE_CHECK_EVERY);
+                handle.state::<core::ZoneWatch>().check(&handle);
             }
-            let handle = app.handle().clone();
-            // Off the main thread: listening first checks whether another app still answers.
-            std::thread::spawn(move || listen_for_capture(&handle, config_dir));
-            let local_data = app.path().local_data_dir().ok();
-            std::thread::spawn(move || cli_copy::install_for_user(carries_cli, local_data));
-            start_vaults(app.handle(), move |handle| {
-                restore_mounts(handle);
-                open_argument(handle, args);
-            });
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                loop {
-                    std::thread::sleep(ZONE_CHECK_EVERY);
-                    handle.state::<core::ZoneWatch>().check(&handle);
-                }
-            });
-            Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let WindowEvent::Focused(true) = event {
-                let app = window.app_handle();
-                app.state::<core::ZoneWatch>().check(app);
-            }
-        })
-        .run(context)
+        });
+        Ok(())
+    })
+    .on_window_event(|window, event| {
+        if let WindowEvent::Focused(true) = event {
+            let app = window.app_handle();
+            app.state::<core::ZoneWatch>().check(app);
+        }
+    })
+    .run(context)
 }
 
 /// Lets `allmend add --gui` reach this app (R-3.6.73): each request opens quick capture as the

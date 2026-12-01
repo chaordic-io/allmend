@@ -9,6 +9,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-12-01 | [Who a task can be assigned to: one people list from members.json, agents and handles in use](decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md) | product | people (product owner) | ux, agents, format |  |
+| 2026-12-01 | [The outline is in the formatting toolbar, at its end, apart from the styles](decisions/2026-12-01-the-outline-is-in-the-formatting-toolbar-at-its-end-apart-fr.md) | product | people (product owner) | ux, notes |  |
 | 2026-12-01 | [Person handles share one case table with the server; a remote means .allmend/local/remote.json](decisions/2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.md) | technical | agent | format, agents |  |
 | 2026-12-01 | [On macOS Cmd+W closes the active tab, and the window only when one tab is left](decisions/2026-12-01-on-macos-cmd-w-closes-the-active-tab-and-the-window-only-whe.md) | product | people (product owner) | ux |  |
 | 2026-12-01 | [Insights keep their counters in the index and history's daily buckets](decisions/2026-12-01-insights-keep-their-counters-in-the-index-and-history-s-dail.md) | technical | agent | queries, tests |  |
@@ -19,6 +20,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-12-01 | [A procedure's steps are hidden by the template flag in the index, and a run's state lives in its own text](decisions/2026-12-01-a-procedure-s-steps-are-hidden-by-the-template-flag-in-the-i.md) | technical | agent | format |  |
 | 2026-12-01 | [A note's versions come from history's lineage; a restore is a recorded write that names the version](decisions/2026-12-01-a-note-s-versions-come-from-history-s-lineage-a-restore-is-a.md) | technical | agent | history, ux |  |
 | 2026-12-01 | [A decision's completion and its branch are composed by a line diff in ops, so every entry point continues runs](decisions/2026-12-01-a-decision-s-completion-and-its-branch-are-composed-by-a-lin.md) | technical | agent | format |  |
+| 2026-12-01 | [A closed task takes its subtasks with it, and a ticked subtask stays under its open parent](decisions/2026-12-01-a-closed-task-takes-its-subtasks-with-it-and-a-ticked-subtas.md) | product | people (product owner) | ux, queries |  |
 | 2026-11-30 | [Writers also take a lock directory with a lease, so the write lock holds across VM mounts](decisions/2026-11-30-writers-also-take-a-lock-directory-with-a-lease-so-the-write.md) | technical | together (product owner) | format, sync |  |
 | 2026-11-30 | [Timing claims are measured without coverage instrumentation](decisions/2026-11-30-timing-claims-are-measured-without-coverage-instrumentation.md) | technical | agent | ux, tests |  |
 | 2026-11-30 | [The watcher reports what changed on disk](decisions/2026-11-30-the-watcher-reports-what-changed-on-disk.md) | technical | agent | format, sync |  |

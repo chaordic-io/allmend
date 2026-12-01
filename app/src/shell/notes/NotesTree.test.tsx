@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { VaultId } from "../../core/types";
+import type { ContentHash, NotePath, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import fr from "../../i18n/locales/fr-FR.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
@@ -11,6 +11,10 @@ import { folder } from "../../test/fakeFolders";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { createFakePlatform, present, renderApp, toggleOf } from "../../test/render";
 import { settle } from "../../test/settle";
+import { saveOpenEditors } from "../editor/openEditor";
+import { keepUnsaved, takeUnsaved, type Unsaved } from "../editor/unsaved";
+import type * as ToastModule from "../Toast";
+import type { ToastMessage } from "../Toast";
 
 // 06 "Notes tree" (docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
 
@@ -19,6 +23,26 @@ import { settle } from "../../test/settle";
 vi.mock("../attachments/pdf", () => ({
   openPdf: () => Promise.resolve({ pages: 3, render: () => Promise.resolve(), destroy: () => undefined }),
 }));
+
+// Every toast shown, in order: the region shows only the last of those shown at once.
+const toasted = vi.hoisted(() => [] as string[]);
+vi.mock("../Toast", async (importOriginal) => {
+  const actual = await importOriginal<typeof ToastModule>();
+  const recording = new WeakMap<(message: ToastMessage) => void, (message: ToastMessage) => void>();
+  const useToast = () => {
+    const show = actual.useToast();
+    let record = recording.get(show);
+    if (record === undefined) {
+      record = (message: ToastMessage) => {
+        toasted.push(message.text);
+        show(message);
+      };
+      recording.set(show, record);
+    }
+    return record;
+  };
+  return { ...actual, useToast };
+});
 
 const at = (hash: string) => {
   window.location.hash = hash;
@@ -216,6 +240,85 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
       expect(window.location.hash).toBe("#/notes");
     });
     expect(core.applied.map((a) => a.ops[0]?.kind)).toEqual(["delete_note"]);
+  });
+
+  it.each([
+    ["deleting", en["notes.delete"], "delete_note"],
+    ["renaming", en["notes.rename"], "rename_note_as"],
+  ] as const)(
+    "saves the text a closed editor of a note couldn't save before %s it, so closing the window never writes the old path again (E13)",
+    async (_name, action, kind) => {
+      const { tree, core } = await sidebarTree();
+      const vault = "v-personal" as VaultId;
+      const path = "Landing page.md" as NotePath;
+      // Kept as sharedNote.ts keeps it: written through the core again when tried.
+      keepUnsaved(vault, path, { text: "Typed", expected: "h1" as ContentHash }, async (kept) => {
+        await core.applyOps(vault, [{ kind: "write_note", vault, path, expected: kept.expected, text: kept.text }]);
+      });
+      fireEvent.contextMenu(item(tree, "Landing page"));
+      await userEvent.click(screen.getByRole("menuitem", { name: action }));
+      if (kind === "rename_note_as") {
+        const name = screen.getByRole("textbox", { name: en["notes.name"] });
+        await userEvent.clear(name);
+        await userEvent.type(name, "Home page{Enter}");
+      } else {
+        await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: action }));
+      }
+      const kinds = () => core.applied.map((a) => a.ops.map((o) => (o.kind === "write_note" ? `write_note ${o.path}` : o.kind)).join());
+      await waitFor(() => {
+        expect(kinds()).toEqual(["write_note Landing page.md", kind]);
+      });
+      // Nothing is kept any more, so Cmd+W writes nothing to the path the note has left.
+      expect(await saveOpenEditors()).toBe(true);
+      expect(kinds()).toEqual(["write_note Landing page.md", kind]);
+    },
+  );
+
+  it("refuses to delete a note whose kept text can't be saved, and keeps the text (E13)", async () => {
+    const { tree, core } = await sidebarTree();
+    const vault = "v-personal" as VaultId;
+    const path = "Landing page.md" as NotePath;
+    const kept: Unsaved = { text: "Typed", expected: "h1" as ContentHash };
+    keepUnsaved(vault, path, kept, () => Promise.reject(new CoreError("io")));
+    fireEvent.contextMenu(item(tree, "Landing page"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.delete"] }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: en["notes.delete"] }));
+    expect(await screen.findByText(en["notes.failed"].replace("{name}", "Landing page").replace("{reason}", en["error.io"]))).toBeInTheDocument();
+    expect(core.applied).toEqual([]);
+    expect(takeUnsaved(vault, path)).toEqual(kept);
+  });
+
+  it("says once that a note whose closed editor's text can't be saved can't be deleted (E13)", async () => {
+    at("#/notes/Landing%20page.md");
+    const core = createDemoCore({ conflicts: false });
+    renderApp({ core });
+    const host = await waitFor(() => present(document.querySelector<HTMLElement>(".note__editor")?.shadowRoot?.querySelector<HTMLElement>(".cm-editor")), {
+      timeout: 3000,
+    });
+    const editor = present(EditorView.findFromDOM(host));
+    act(() => {
+      editor.dispatch({ changes: { from: 0, insert: "Keep " } });
+    });
+    // The editor's last save fails as it closes: the text is kept, and its toast says so.
+    core.failNext("applyOps", new CoreError("io"));
+    act(() => {
+      at("#/notes");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    const leftUnsaved = en["editor.leftUnsaved"].replace("{title}", "Landing page").replace("{reason}", en["error.io"]);
+    expect(await screen.findByText(leftUnsaved)).toBeInTheDocument();
+    const tree = await screen.findByRole("tree", { name: en["nav.notes"] });
+    // The kept text still can't be saved when the note is deleted: the tree's toast is the one message.
+    core.failNext("applyOps", new CoreError("io"));
+    toasted.length = 0;
+    fireEvent.contextMenu(item(tree, "Landing page"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.delete"] }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: en["notes.delete"] }));
+    expect(await screen.findByText(en["notes.failed"].replace("{name}", "Landing page").replace("{reason}", en["error.io"]))).toBeInTheDocument();
+    await settle();
+    expect(toasted).toEqual([en["notes.failed"].replace("{name}", "Landing page").replace("{reason}", en["error.io"])]);
+    expect(core.applied).toEqual([]);
+    expect(takeUnsaved("v-personal" as VaultId, "Landing page.md" as NotePath)?.text).toMatch(/^Keep /);
   });
 
   it("makes a new note at the top or in a folder, and opens it", async () => {
