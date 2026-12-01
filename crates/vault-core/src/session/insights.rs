@@ -326,6 +326,7 @@ impl Session {
                         .collect(),
                 })
             }
+            StatsKind::Agents => self.agent_stats(request, days),
             StatsKind::Actors => {
                 let to = self
                     .vault

@@ -20,6 +20,8 @@ const KINDS: Readonly<Record<StatsKind, MessageKey>> = {
   notes: "insights.notes",
   tasks: "insights.tasks",
   actors: "insights.people",
+  // No `stats` block asks for the agents' track record (R-3.10.48); named for completeness.
+  agents: "scorecard.heading",
 };
 
 function Result({ vault, request, revision }: { readonly vault: VaultId; readonly request: StatsRequest; readonly revision: number }) {

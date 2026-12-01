@@ -12,8 +12,8 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Committed through the UX batch (Cmd+W, toolbar outline, subtask rule R-3.2.41; verified 2026-12-01).
-Next: **agent scorecards** (row 11). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
+Committed through agent scorecards = TEST BUILD 5 (verified 2026-12-01; §Q1–6 and review Qs assumed).
+Next: private docs out of git, then model in agent identity. LikeC4 dropped (owner 2026-12-01: Mermaid's C4
 diagrams instead; decision). Cmd+W built (macOS unverified: menu, labels); embeds ≤ 50 notes; §Q of
 notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source" wraps.
 
@@ -48,24 +48,23 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 - Two product decisions made by an agent alone, to confirm (`discipline check` warns): context-packs-are-assembled-… (partly superseded), the-sidebar-s-projects-filter-is-a-menu-button.
 - New, assumed (2026-11-30): an editor task card has "Open note" only (R-3.6.97); a `|` in a web address written into a table cell becomes `%7C`
   (review question delta1#2, R-3.10.38); step 8's timeline place/limit, bar design, help page.
-- Not tracked elsewhere: touch-screen row actions (recommend selected row only); `[[Note\|text]]` in
-  table cells; `create_task` fields and a typed `@blocked-by` unchecked; an in-app fix for duplicate
-  ids; claim modes on agent tokens (server); native reads (de "Abhängige Aufgaben", "Stockt",
-  "Übernehmen", "in: <parent>", fi blocker headings); a column-0 lazy first description line still
-  refuses an Outcome; handoff follow-ups (single-choice, tick-to-answer); app sync's 13; the launch
-  plan's 3 (private/launch.md).
-- New, assumed (2026-12-01): Cmd+W keeps the window open when notes can't be saved (R-3.6.107).
-- New, assumed (2026-12-01): the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
+- Not tracked elsewhere: touch-row actions; `[[Note\|text]]` in cells; `create_task` fields, typed
+  `@blocked-by`; in-app duplicate-id fix; claim modes on tokens; native reads (de/fi headings); column-0
+  lazy description vs Outcome; handoff follow-ups; app sync's 13; launch plan's 3 (private/launch.md).
+- New, assumed (2026-12-01): Cmd+W keeps the window open when notes can't be saved (R-3.6.107); the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
   outline 1–4 and split-pane Cmd+W (decision 2026-12-01-the-outline-is-in-the-formatting-toolbar-…).
 - New, assumed (2026-12-01): a closed editor's kept text is saved before the notes tree renames, moves or deletes its note (refused if it can't be), and before its vault closes (the vault stays open while it can't be) (R-3.6.109).
-- Unverified on real machines: Docker Desktop lock/change behaviour (docs/spikes/2026-11-30-…); Windows Give line.
+- Unverified on real machines: Docker Desktop lock/change (docs/spikes/2026-11-30-…); Windows Give line.
 
 ## In progress
 
-nothing. Next: **agent scorecards** (row 11, proposals/agent-scorecards.md, + the lifecycle items
-insights left), then test build 5.
+THEN (owner 2026-12-01, before PDF search): model in agent identity ("Scorecards are useless without
+a model"): who + client/version (clientInfo) + declared model on every history write; scorecards by
+model, in Insights. Later, after sync: share scorecards in a team, optionally publicly ("real world
+evals" by task type/complexity). Decision + proposal first.
+Q for owner: an undo counts as undone + reopened + reworked; exclude undo from rework? (rec. yes).
 
 ## State
 
-- Last commits: the UX batch, a15d739 (insights), f1c0cc4 (people-and-agents list), 685297e (procedures).
+- Last commits: TEST BUILD 5 (agent scorecards), 24ebe7e (UX batch), a15d739 (insights), f1c0cc4 (people-and-agents list), 685297e (procedures).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

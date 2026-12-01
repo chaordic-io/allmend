@@ -4,6 +4,7 @@
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -302,4 +303,128 @@ fn r_3_3_107_insights_are_read_only_and_scoped_to_the_vault_named() {
             .iter()
             .all(|i| i["path"] != "Only.md")
     );
+}
+
+#[test]
+fn r_3_3_109_vault_stats_agents_gives_an_agents_own_track_record() {
+    // R-3.3.109, R-3.2.42, R-3.2.44: an agent reads its own record through `vault_stats`; rates
+    // carry `n` and their interval bounds; an unknown agent is empty, not an error; a read-only
+    // vault answers too.
+    let dir = tempfile::tempdir().unwrap();
+    let shared = session(
+        dir.path(),
+        "Work",
+        &[(
+            "Hub.md",
+            "# Hub\n\n- [ ] Plan the work @assign(agent:claude) @id(t-plan)\n",
+        )],
+    );
+    let reader = caller(vec![CallerVault::open(
+        "w".into(),
+        "Work".into(),
+        true,
+        shared.clone(),
+    )]);
+    let writable = caller(vec![CallerVault::open(
+        "w".into(),
+        "Work".into(),
+        false,
+        shared,
+    )]);
+    call(&writable, "claim_task", json!({ "id": "t-plan" })).unwrap();
+    call(&writable, "complete_task", json!({ "id": "t-plan" })).unwrap();
+    let v = call(
+        &reader,
+        "vault_stats",
+        json!({ "kind": "agents", "actor": "claude" }),
+    )
+    .unwrap();
+    assert_eq!(v["kind"], "agents");
+    let a = &v["agents"][0];
+    assert_eq!(a["agent"], "agent:claude");
+    assert_eq!(a["work"]["taken"], 1);
+    assert_eq!(a["work"]["finished"], 1);
+    assert_eq!(a["finish_rate"]["n"], 1);
+    assert_eq!(a["finish_rate"]["show"], "few");
+    assert_eq!(a["finish_rate"]["high"], 1.0);
+    assert!(a["finish_rate"]["low"].as_f64().unwrap() < 1.0);
+    let none = call(
+        &reader,
+        "vault_stats",
+        json!({ "kind": "agents", "actor": "agent:nobody" }),
+    )
+    .unwrap();
+    assert_eq!(none["agents"], json!([]));
+    let e = call(
+        &reader,
+        "vault_stats",
+        json!({ "kind": "agents", "project": "nope" }),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "not_found");
+}
+
+#[test]
+fn r_3_3_109_vault_stats_agents_takes_tag_and_same_work() {
+    // R-3.3.109, R-3.2.45: `tag` (with or without `#`) narrows the tasks, `same_work` (on by
+    // default) compares two agents only where each took 5 or more, and `same_work: false`
+    // counts every task with no groups named. Each agent reads the other's record too.
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = String::from("# Hub\n\n");
+    for i in 0..12 {
+        let who = if i % 2 == 0 { "claude" } else { "codex" };
+        let tag = if i < 10 { " #ops" } else { "" };
+        let _ = writeln!(
+            hub,
+            "- [ ] Task {i}{tag} @assign(agent:{who}) @id(t-ta{i:02})"
+        );
+    }
+    let shared = session(dir.path(), "Work", &[("Hub.md", hub.as_str())]);
+    let as_agent = |name: &str| Caller {
+        actor: Actor::Agent(name.into()),
+        instance: None,
+        vaults: vec![CallerVault::open(
+            "w".into(),
+            "Work".into(),
+            false,
+            shared.clone(),
+        )],
+    };
+    let (claude, codex) = (as_agent("claude"), as_agent("codex"));
+    for i in 0..12 {
+        let who = if i % 2 == 0 { &claude } else { &codex };
+        call(who, "claim_task", json!({ "id": format!("t-ta{i:02}") })).unwrap();
+    }
+    let taken = |v: &Value| -> Vec<u64> {
+        v["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["work"]["taken"].as_u64().unwrap())
+            .collect()
+    };
+    let compared = call(&claude, "vault_stats", json!({ "kind": "agents" })).unwrap();
+    assert_eq!(compared["same_work"], json!(["#ops"]));
+    assert_eq!(taken(&compared), vec![5, 5]);
+    assert_eq!(compared["agents"][1]["agent"], "agent:codex");
+    assert_eq!(compared["agents"][1]["coverage"]["n"], 6);
+    let all = call(
+        &codex,
+        "vault_stats",
+        json!({ "kind": "agents", "same_work": false }),
+    )
+    .unwrap();
+    assert_eq!(all["same_work"], Value::Null);
+    assert_eq!(taken(&all), vec![6, 6]);
+    assert_eq!(all["agents"][0]["coverage"], Value::Null);
+    for tag in ["#ops", "ops"] {
+        let tagged = call(
+            &claude,
+            "vault_stats",
+            json!({ "kind": "agents", "tag": tag, "same_work": false }),
+        )
+        .unwrap();
+        assert_eq!(tagged["tag"], tag);
+        assert_eq!(taken(&tagged), vec![5, 5], "{tag}");
+    }
 }

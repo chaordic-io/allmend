@@ -36,14 +36,19 @@ pub struct Overwritten {
     pub lines: Vec<String>,
 }
 
-/// A text's non-blank lines (line terminators and trailing whitespace ignored), counted.
+/// The lines R-3.3.81 counts: a text's non-blank lines, line terminators and trailing
+/// whitespace ignored. The scorecards count reworked lines by the same rule (R-3.2.43).
+pub(crate) fn counted_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+}
+
+/// A text's [`counted_lines`], counted.
 fn line_counts(text: &str) -> HashMap<&str, i64> {
     let mut counts = HashMap::new();
-    for line in text.lines() {
-        let line = line.trim_end();
-        if !line.trim_start().is_empty() {
-            *counts.entry(line).or_insert(0) += 1;
-        }
+    for line in counted_lines(text) {
+        *counts.entry(line).or_insert(0) += 1;
     }
     counts
 }

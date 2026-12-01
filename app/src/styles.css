@@ -6376,6 +6376,64 @@ svg {
   text-align: left;
 }
 
+/* Agent scorecards (R-3.6.132, R-3.6.133): counts first, the rate and range beneath them in a
+   quieter tone, never a colour for good or bad. */
+.scorecard-comparison {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.insights__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+}
+
+.scorecard__table td {
+  vertical-align: top;
+}
+
+.scorecard__count,
+.scorecard__rate,
+.scorecard__pending,
+.scorecard__condition {
+  display: block;
+}
+
+.scorecard__rate,
+.scorecard__pending,
+.scorecard__condition {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.scorecard__condition {
+  font-weight: normal;
+  white-space: normal;
+}
+
+.scorecard__sentences {
+  margin: 4px 0;
+  line-height: 1.5;
+}
+
+.scorecard__vault-name {
+  margin: 8px 0 0;
+  font-size: 0.875rem;
+}
+
+.scorecard__help,
+.scorecard__breakdown {
+  font-size: 0.875rem;
+}
+
+.scorecard__help p {
+  max-width: 60ch;
+}
+
 .health-lists {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

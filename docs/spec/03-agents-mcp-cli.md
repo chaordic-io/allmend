@@ -61,7 +61,7 @@ The same tools are available over two transports:
 | `list_attachments` | `note?` | files that are not notes: path, size, linking notes; never the bytes |
 | `get_backlinks` | `path` or `task id` | |
 | `get_graph` | `centre?` (path or note id), `depth?` (1–3), `max_nodes?`, `tasks?`, `folder?`, `tag?` | read-only: the link graph, bounded: a note's neighbourhood, or an overview clustered by sub-folder above `max_nodes` (default 2,000); `{nodes, edges, truncated, clustered, matched}` (SPEC R-3.2.37, R-3.3.107) |
-| `vault_stats` | `kind` (`notes`, `tasks`, `actors`, `orphans`, `broken`, `hubs`, `untouched`), `days?`, `project?`, `actor?`, `limit?`, `cursor?`, `months?` | read-only: counts from the index and history's daily buckets, or a page of a note-health list continued with its `next`; out-of-range values are `invalid_input` with `data.field` (SPEC R-3.2.36 to R-3.2.39, R-3.3.107); agent scorecards will add a kind |
+| `vault_stats` | `kind` (`notes`, `tasks`, `actors`, `agents`, `orphans`, `broken`, `hubs`, `untouched`), `days?`, `project?`, `actor?`, `tag?`, `same_work?`, `limit?`, `cursor?`, `months?` | read-only: counts from the index and history's daily buckets, or a page of a note-health list continued with its `next`; `agents`: each agent's track record, every rate with `n` and its interval, an agent may read its own and every other agent's (§Q6 (a), assumed 2026-12-01, not confirmed; SPEC R-3.3.109); out-of-range values are `invalid_input` with `data.field` (SPEC R-3.2.36 to R-3.2.39, R-3.2.42 to R-3.2.45, R-3.3.107, R-3.3.109) |
 | `agenda` | `from`, `to` | due, start and reminder items by day |
 | `recent_changes` | `since?`, `actor?` | lets agents see what changed |
 | `note_history` | `path`, `limit?` (50) | read-only: a note's versions, newest first, as far as history keeps them, across renames, one entry per author's sitting (SPEC R-3.10.41) |
@@ -119,7 +119,7 @@ allmend attachments [--note <note>]     # files that are not notes, with the not
 allmend note new <title> [--folder F] [--template T]   # a note titled <title> (file name made portable); from template T (SPEC R-3.3.69)
 allmend templates [--json]              # the templates: the notes in the templates folder, by title
 allmend procedures [--project P] [--json]   # the procedures (notes marked type: procedure), with project and inputs (SPEC R-3.3.102)
-allmend stats [kind] [--days N] [--project KEY] [--actor A] [--limit N] [--cursor C] [--months N] [--json]   # notes, tasks, actors, or a health list: orphans, broken, hubs, untouched; no kind: notes and tasks (SPEC R-3.3.108)
+allmend stats [kind] [--days N] [--project KEY] [--actor A] [--tag T] [--all-work] [--limit N] [--cursor C] [--months N] [--json]   # notes, tasks, actors, agents, or a health list: orphans, broken, hubs, untouched; no kind: notes and tasks (SPEC R-3.3.108, R-3.3.110)
 allmend graph [--centre PATH|ID] [--depth N] [--max-nodes N] [--tasks] [--folder F] [--tag T] [--json]       # a note's neighbourhood or a clustered overview; text: nodes, then edges `a -> b (n)`
 allmend people [--json]                 # whom tasks can be assigned to: collaborators or members, agents, handles in use (SPEC R-3.3.105)
 allmend people add <name> [--handle h] [--as agent:claude]   # a local vault's collaborator in .allmend/members.json; rename <handle> <name>, remove <handle>; exit 2 in a synced vault

@@ -49,7 +49,7 @@ export function StatTiles({ tiles }: { readonly tiles: readonly { readonly label
 const CHART_HEIGHT = 100;
 
 /** Counts per day as bars, with the same numbers as a table under "Show as table". */
-export function BarChart({ days, title, column }: { readonly days: readonly Day[]; readonly title: string; readonly column: string }) {
+export function BarChart({ days, title, column, dayColumn }: { readonly days: readonly Day[]; readonly title: string; readonly column: string; readonly dayColumn?: string }) {
   const t = useT();
   const intl = useIntl();
   const { preference: dateFormat } = useDateFormat();
@@ -92,7 +92,7 @@ export function BarChart({ days, title, column }: { readonly days: readonly Day[
           <table>
             <thead>
               <tr>
-                <th scope="col">{t("chart.day")}</th>
+                <th scope="col">{dayColumn ?? t("chart.day")}</th>
                 <th scope="col">{column}</th>
               </tr>
             </thead>
@@ -217,6 +217,9 @@ export function StatsResult({ vault, stats, revision, actor = null }: { readonly
         </>
       );
     }
+    case "agents":
+      // The agents' track record has its own parts (Scorecards.tsx, R-3.6.133); no `stats` block asks for it.
+      return null;
     case "actors":
       return stats.actors.length === 0 ? (
         <p className="section__status">{t("stats.noActors")}</p>

@@ -89,6 +89,7 @@ pub(crate) fn stats_text(v: &Value) -> String {
             );
         }
         "actors" => actors_text(v, &mut out),
+        "agents" => agents_text(v, &mut out),
         kind => health_text(kind, v, &mut out),
     }
     out
@@ -178,6 +179,152 @@ fn actors_text(v: &Value, out: &mut String) {
     }
 }
 
+/// A rate as text (R-3.2.44): its counts, and the rate with its range under 30 cases, the rate
+/// alone from 30, nothing but "too few to say" under 5.
+fn rate_text(r: &Value, of: &str) -> String {
+    let pct = |x: &Value| (x.as_f64().unwrap_or(0.0) * 100.0).round();
+    let counts = format!("{} of {} {of}", n(&r["hits"]), n(&r["n"]));
+    match s(&r["show"]) {
+        "range" => format!(
+            "{counts} ({}%, likely {}–{}%)",
+            pct(&r["rate"]),
+            pct(&r["low"]),
+            pct(&r["high"])
+        ),
+        "rate" => format!("{counts} ({}%)", pct(&r["rate"])),
+        _ => format!("{counts} (too few to say)"),
+    }
+}
+
+/// Minutes as text: `42 min`, `3 h 5 min`, `2 d 4 h`.
+fn minutes_text(m: i64) -> String {
+    match m {
+        m if m < 60 => format!("{m} min"),
+        m if m < 24 * 60 => match m % 60 {
+            0 => format!("{} h", m / 60),
+            r => format!("{} h {r} min", m / 60),
+        },
+        m => match (m / 60) % 24 {
+            0 => format!("{} d", m / (24 * 60)),
+            h => format!("{} d {h} h", m / (24 * 60)),
+        },
+    }
+}
+
+/// An agent's claim mode (R-3.3.79) as text: `unassigned` also claims tasks nobody is
+/// assigned to.
+fn claim_text(mode: &str) -> &'static str {
+    match mode {
+        "unassigned" => "claims tasks assigned to it or to nobody",
+        _ => "claims tasks assigned to it",
+    }
+}
+
+/// `agents` as text (R-3.3.110): per agent, what it took and how it went, every rate with its
+/// counts; no overall score.
+fn agents_text(v: &Value, out: &mut String) {
+    let agents = v["agents"].as_array().cloned().unwrap_or_default();
+    let _ = writeln!(
+        out,
+        "Agents from {} to {} (UTC)",
+        s(&v["from"]),
+        s(&v["to"])
+    );
+    if let Some(groups) = v["same_work"].as_array() {
+        let names: Vec<&str> = groups.iter().map(s).collect();
+        let _ = writeln!(
+            out,
+            "Compared on the same work: {}",
+            if names.is_empty() {
+                "no project or tag where each agent took 5 or more tasks".to_owned()
+            } else {
+                names.join(", ")
+            }
+        );
+    }
+    if agents.is_empty() {
+        let _ = writeln!(out, "No agent changed anything or took a task");
+    }
+    for a in &agents {
+        let w = &a["work"];
+        let _ = writeln!(out, "{} ({})", s(&a["agent"]), claim_text(s(&a["claim"])));
+        let _ = writeln!(
+            out,
+            "  Took {}: finished {}, handed back {} ({} released by someone else, {} closed by someone else), still open {}, closed with their parent {}; {} without a claim; {} went stale",
+            n(&w["taken"]),
+            n(&w["finished"]),
+            n(&w["handed_back"]),
+            n(&w["released_by_others"]),
+            n(&w["closed_by_others"]),
+            n(&w["still_open"]),
+            n(&w["closed_with_parent"]),
+            n(&w["unclaimed"]),
+            n(&w["went_stale"]),
+        );
+        let _ = writeln!(
+            out,
+            "  Finished: {}",
+            rate_text(&a["finish_rate"], "finished or handed back")
+        );
+        if let Some(c) = a["claim_to_done"].as_object() {
+            let m = |k: &str| minutes_text(c.get(k).and_then(Value::as_i64).unwrap_or(0));
+            let _ = writeln!(
+                out,
+                "  Claim to done: median {}, 80% within {}; waited {} on people",
+                m("median_minutes"),
+                m("p80_minutes"),
+                minutes_text(a["waiting_minutes"].as_i64().unwrap_or(0))
+            );
+        }
+        let answer = a["answer_time"]["median_minutes"]
+            .as_i64()
+            .map_or_else(String::new, |m| {
+                format!(", median answer time {}", minutes_text(m))
+            });
+        let _ = writeln!(
+            out,
+            "  Questions: {} asked, {} answered{answer}",
+            n(&a["questions"]),
+            n(&a["answered"])
+        );
+        let _ = writeln!(out, "  Outcomes: {}", rate_text(&a["outcomes"], "given"));
+        let _ = writeln!(
+            out,
+            "  Reopened: {}; {} pending, {} so far",
+            rate_text(&a["reopened"], "finished tasks"),
+            n(&a["reopened_pending"]),
+            n(&a["reopened_count"])
+        );
+        let _ = writeln!(
+            out,
+            "  Undone: {}; {} pending, {} so far",
+            rate_text(&a["undone"], "changes"),
+            n(&a["undone_pending"]),
+            n(&a["undone_count"])
+        );
+        let _ = writeln!(
+            out,
+            "  Reworked: {}; {} pending, {} so far",
+            rate_text(&a["reworked"], "lines added"),
+            n(&a["reworked_pending"]),
+            n(&a["reworked_count"])
+        );
+        let _ = writeln!(
+            out,
+            "  Lint introduced: {}",
+            rate_text(&a["lint"], "changes to notes")
+        );
+        if let Some(c) = a["coverage"].as_object() {
+            let _ = writeln!(
+                out,
+                "  The comparison covers {} of its {} tasks",
+                c.get("hits").map_or(0, n),
+                c.get("n").map_or(0, n)
+            );
+        }
+    }
+}
+
 /// A note-health page as text: one line per entry.
 fn health_text(kind: &str, v: &Value, out: &mut String) {
     let items = v["items"].as_array().cloned().unwrap_or_default();
@@ -205,5 +352,107 @@ fn health_text(kind: &str, v: &Value, out: &mut String) {
     }
     if !v["next"].is_null() {
         let _ = writeln!(out, "More: the next page's cursor is `next` in --json");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // tests: a panic is the failure report
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn r_3_3_110_minutes_read_as_minutes_hours_and_days() {
+        for (m, text) in [
+            (0, "0 min"),
+            (59, "59 min"),
+            (60, "1 h"),
+            (61, "1 h 1 min"),
+            (185, "3 h 5 min"),
+            (1439, "23 h 59 min"),
+            (1440, "1 d"),
+            (1500, "1 d 1 h"),
+            (2 * 1440 + 4 * 60 + 30, "2 d 4 h"),
+        ] {
+            assert_eq!(minutes_text(m), text, "{m}");
+        }
+    }
+
+    #[test]
+    fn r_3_3_110_each_rate_reads_as_the_spec_spells_it() {
+        let range = json!({"hits": 19, "n": 22, "rate": 0.8636, "low": 0.6664, "high": 0.9527, "show": "range"});
+        assert_eq!(
+            rate_text(&range, "finished or handed back"),
+            "19 of 22 finished or handed back (86%, likely 67–95%)"
+        );
+        let rate = json!({"hits": 30, "n": 35, "rate": 0.857_14, "low": 0.7, "high": 0.94, "show": "rate"});
+        assert_eq!(rate_text(&rate, "given"), "30 of 35 given (86%)");
+        let few = json!({"hits": 1, "n": 2, "rate": 0.5, "low": 0.09, "high": 0.9, "show": "few"});
+        assert_eq!(
+            rate_text(&few, "changes"),
+            "1 of 2 changes (too few to say)"
+        );
+    }
+
+    #[test]
+    fn r_3_3_110_an_agent_s_lines() {
+        let rate = |hits: u32, n: u32| json!({"hits": hits, "n": n, "rate": f64::from(hits) / f64::from(n), "low": 0.6664, "high": 0.9527, "show": "range"});
+        let agent = |claim: &str| {
+            json!({
+                "agent": "agent:claude",
+                "claim": claim,
+                "work": {"taken": 22, "finished": 19, "handed_back": 3, "released_by_others": 1,
+                         "closed_by_others": 1, "still_open": 0, "closed_with_parent": 0,
+                         "unclaimed": 2, "went_stale": 1},
+                "finish_rate": rate(19, 22),
+                "claim_to_done": {"n": 17, "median_minutes": 42, "p80_minutes": 185},
+                "waiting_minutes": 1500,
+                "questions": 4,
+                "answered": 3,
+                "answer_time": {"n": 3, "median_minutes": 61, "p80_minutes": 90},
+                "outcomes": rate(19, 22),
+                "reopened": rate(19, 22),
+                "reopened_pending": 2,
+                "reopened_count": 3,
+                "undone": rate(19, 22),
+                "undone_pending": 4,
+                "undone_count": 5,
+                "reworked": rate(19, 22),
+                "reworked_pending": 6,
+                "reworked_count": 7,
+                "lint": rate(19, 22),
+                "coverage": {"hits": 15, "n": 22, "show": "range"},
+            })
+        };
+        let v = json!({
+            "kind": "agents", "from": "2026-11-01", "to": "2026-11-28",
+            "same_work": ["#ops", "project:web"],
+            "agents": [agent("assigned"), agent("unassigned")],
+        });
+        let text = stats_text(&v);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Agents from 2026-11-01 to 2026-11-28 (UTC)");
+        assert_eq!(lines[1], "Compared on the same work: #ops, project:web");
+        assert_eq!(lines[2], "agent:claude (claims tasks assigned to it)");
+        assert_eq!(
+            lines[4],
+            "  Finished: 19 of 22 finished or handed back (86%, likely 67–95%)"
+        );
+        assert_eq!(
+            lines[5],
+            "  Claim to done: median 42 min, 80% within 3 h 5 min; waited 1 d 1 h on people"
+        );
+        assert_eq!(
+            lines[6],
+            "  Questions: 4 asked, 3 answered, median answer time 1 h 1 min"
+        );
+        assert!(lines.contains(&"  The comparison covers 15 of its 22 tasks"));
+        assert!(lines.contains(&"agent:claude (claims tasks assigned to it or to nobody)"));
+        let none = json!({"kind": "agents", "from": "a", "to": "b", "same_work": [], "agents": []});
+        assert_eq!(
+            stats_text(&none),
+            "Agents from a to b (UTC)\nCompared on the same work: no project or tag where each agent took 5 or more tasks\nNo agent changed anything or took a task\n"
+        );
     }
 }

@@ -412,15 +412,22 @@ pub struct GetGraph {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VaultStats {
-    /// `notes`, `tasks` or `actors` (counts), or a note-health list: `orphans`, `broken`,
-    /// `hubs` or `untouched`.
+    /// `notes`, `tasks`, `actors` or `agents` (counts), or a note-health list: `orphans`,
+    /// `broken`, `hubs` or `untouched`.
     pub kind: String,
-    /// `notes`, `tasks`, `actors`: the window in days ending today (default 28, 1 to 3,660).
+    /// `notes`, `tasks`, `actors`, `agents`: the window in days ending today (default 28, 1 to
+    /// 3,660).
     pub days: Option<u32>,
-    /// `tasks`: one project's, by key.
+    /// `tasks`, `agents`: one project's, by key.
     pub project: Option<String>,
-    /// `actors`: one actor (`agent:claude`, `user:sam`, `app`).
+    /// `actors`: one actor (`agent:claude`, `user:sam`, `app`); `agents`: one agent
+    /// (`agent:claude` or `claude`).
     pub actor: Option<String>,
+    /// `agents`: only tasks with this tag (nested tags included), with or without `#`.
+    pub tag: Option<String>,
+    /// `agents`: compare on the same work (default true): only projects and tags where each
+    /// agent took 5 or more tasks.
+    pub same_work: Option<bool>,
     /// A health list: entries per page (default 50, at most 500).
     pub limit: Option<usize>,
     /// A health list: the previous page's `next`.

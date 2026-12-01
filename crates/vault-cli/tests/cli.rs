@@ -3,6 +3,7 @@
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -3453,4 +3454,89 @@ fn r_3_3_108_stats_text_and_flags_with_history() {
         ok(d, &["graph", "--centre", "Solo.md", "--max-nodes", "1"]),
         "1 nodes, 0 edges, 2 notes matched, cut to the bound\nSolo.md\n"
     );
+}
+
+// R-3.3.110, R-3.2.42, R-3.2.44: `allmend stats agents` prints each agent's track record, every
+// rate with its counts; `--json` gives MCP's numbers with `n` and the interval bounds.
+#[test]
+fn r_3_3_110_stats_agents_from_the_command_line() {
+    let tmp = init();
+    let d = tmp.path();
+    std::fs::write(
+        d.join("Plan.md"),
+        "# Plan\n\n- [ ] Write it @assign(agent:claude) @id(t-writ)\n- [ ] Test it @id(t-test)\n",
+    )
+    .unwrap();
+    ok(d, &["claim", "t-writ", "--as", "agent:claude"]);
+    ok(d, &["done", "t-writ", "--as", "agent:claude"]);
+    ok(d, &["done", "t-test", "--as", "agent:claude"]);
+    let text = ok(d, &["stats", "agents"]);
+    assert!(text.starts_with("Agents from "), "{text}");
+    assert!(
+        text.contains("  Took 2: finished 2, handed back 0"),
+        "{text}"
+    );
+    assert!(text.contains("1 without a claim"), "{text}");
+    assert!(
+        text.contains("  Finished: 2 of 2 finished or handed back (too few to say)\n"),
+        "{text}"
+    );
+    let v = json(d, &["stats", "agents", "--actor", "claude", "--all-work"]);
+    assert_eq!(v["agents"][0]["agent"], "agent:claude");
+    assert_eq!(v["agents"][0]["finish_rate"]["n"], 2);
+    assert!(v["agents"][0]["finish_rate"]["low"].is_number());
+    assert_eq!(v["same_work"], Value::Null);
+    let v = json(d, &["stats", "agents", "--actor", "nobody"]);
+    assert_eq!(v["agents"], serde_json::json!([]));
+    refused(d, &["stats", "agents", "--project", "nope"], "", 1);
+}
+
+// R-3.3.110, R-3.2.45: two agents are compared on the same work by default, `--all-work`
+// counts every task, `--tag` narrows to the tagged ones; the claim mode reads as what it claims.
+#[test]
+fn r_3_3_110_stats_agents_compares_on_the_same_work_unless_all_work() {
+    let tmp = init();
+    let d = tmp.path();
+    let mut plan = String::from("# Plan\n\n");
+    for i in 0..12 {
+        let who = if i % 2 == 0 { "claude" } else { "codex" };
+        let tag = if i < 10 { " #ops" } else { "" };
+        let _ = writeln!(
+            plan,
+            "- [ ] Task {i}{tag} @assign(agent:{who}) @id(t-ta{i:02})"
+        );
+    }
+    std::fs::write(d.join("Plan.md"), plan).unwrap();
+    for i in 0..12 {
+        let who = if i % 2 == 0 {
+            "agent:claude"
+        } else {
+            "agent:codex"
+        };
+        ok(d, &["claim", &format!("t-ta{i:02}"), "--as", who]);
+    }
+    // Both agents' taken tasks, claude's first.
+    let taken = |v: &Value| [0, 1].map(|i| v["agents"][i]["work"]["taken"].as_u64().unwrap());
+    let v = json(d, &["stats", "agents"]);
+    assert_eq!(v["same_work"], serde_json::json!(["#ops"]));
+    assert_eq!(taken(&v), [5, 5]);
+    let text = ok(d, &["stats", "agents"]);
+    assert!(
+        text.contains("\nCompared on the same work: #ops\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nagent:claude (claims tasks assigned to it)\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  The comparison covers 5 of its 6 tasks\n"),
+        "{text}"
+    );
+    let v = json(d, &["stats", "agents", "--all-work"]);
+    assert_eq!(v["same_work"], Value::Null);
+    assert_eq!(taken(&v), [6, 6]);
+    let v = json(d, &["stats", "agents", "--all-work", "--tag", "ops"]);
+    assert_eq!(v["tag"], "ops");
+    assert_eq!(taken(&v), [5, 5]);
 }

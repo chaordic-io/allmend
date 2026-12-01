@@ -29,6 +29,8 @@ pub(crate) struct TestFs {
     /// How many reads of `trigger` pass before it meddles.
     pub trigger_skip: AtomicUsize,
     pub fail: Mutex<Option<VaultPath>>,
+    /// While set, every read of this file fails, as a file that stays unreadable does.
+    pub fail_always: Mutex<Option<VaultPath>>,
     /// While set, every read of this file first adds a comment line to it, as another program
     /// that keeps writing it does.
     pub churn: Mutex<Option<VaultPath>>,
@@ -101,7 +103,9 @@ impl Fs for TestFs {
     fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>, FsError> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.read_paths.lock().unwrap().push(path.clone());
-        if self.fail.lock().unwrap().take_if(|p| p == path).is_some() {
+        if self.fail.lock().unwrap().take_if(|p| p == path).is_some()
+            || self.fail_always.lock().unwrap().as_ref() == Some(path)
+        {
             return Err(FsError::io("read", path, &std::io::Error::other("busy")));
         }
         let meddle = self.trigger.lock().unwrap().take_if(|(t, _, _)| {

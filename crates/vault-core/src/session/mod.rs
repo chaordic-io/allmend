@@ -30,6 +30,7 @@ mod preview;
 mod procedures;
 mod projects;
 mod reads;
+mod scorecards;
 mod search;
 mod templates;
 mod versions;

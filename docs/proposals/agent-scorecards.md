@@ -1,9 +1,9 @@
 ---
 title: Agent scorecards — which agent is good at your work, from the vault's own history
-status: proposal             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-11-29
 area: [ux, agents]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions: [2026-12-01-agent-scorecards-are-built-on-the-proposal-s-recommended-opt, 2026-12-01-scorecards-keep-a-lifecycle-table-and-agent-day-counts-in-hi]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the user's
@@ -359,8 +359,82 @@ with the per-agent bucket set from the start, step 1 here is about 1 h shorter. 
 
 ## Q-a. Answers
 
-<!-- Filled in when the user answers, with their words and the date. -->
+Not answered; built on the recommended options, assumed (2026-12-01, not confirmed): §Q1–6 (a)
+each, under the owner's standing instruction "For ambiguities, highlight them to me, but take your
+recommendation among suggestions" (decision
+2026-12-01-agent-scorecards-are-built-on-the-proposal-s-recommended-opt).
+
+The review loop raised further questions, answered the same way, each with the recommended option,
+assumed (2026-12-01, not confirmed); no decision is recorded until the owner confirms them:
+
+- **A task no longer in the vault keeps its groups** (review question vault-core-session#3; SPEC
+  R-3.2.42, R-3.2.45): a task removed from the vault, or without an `@id` and renamed, is in the
+  project of the note the lifecycle last saw it in (by that note's folder) and has the tags of its
+  title as last seen, for the project and tag filters, the same-work comparison and the
+  breakdown, so a filtered finish rate keeps its handed-back tasks. An `@project` token it had is
+  not kept in the lifecycle, so only the folder counts.
+- **The waiting on people is worded as a total** (review questions app-ui-core#1, app-ui#1; SPEC
+  R-3.6.132, R-3.6.133): "Median 42 min from claim to done; 3 h waiting on people in all." in all
+  12 locales, and the comparison's column "Waiting on people (total)"; the core still gives the
+  sum.
+- **"Sort by" puts "too few to say" after stated rates** (review question app-ui#3; SPEC
+  R-3.6.133): a rate under 5 cases sorts like no rate, after every stated one.
+- **An agent may read every agent's record** stays §Q6 (a), assumed; the detailed spec (03) now
+  says so where it states it.
 
 ## Built
 
-<!-- Conventions taken during the build, so they can be revisited. -->
+- **2026-12-01, steps 0 to 4 in one go:** R-3.2.42 to R-3.2.46, R-3.3.109, R-3.3.110, R-3.6.132,
+  R-3.6.133, R-3.10.48. Core: `history/scorecard/` (the lifecycle table, the agent day counts,
+  Wilson intervals, nearest-rank spreads, the walk of each taking), absorbed with history's buckets
+  (`buckets.rs`, version 2); the session's `stats { kind: agents }` (`session/scorecards.rs`); MCP
+  `vault_stats` kind `agents`; `allmend stats agents`; the Agents card's "Track record" and the
+  People and agents tab's comparison (`app/src/shell/insights/Scorecards.tsx`); 12 locales; an
+  e2e journey (`app/src/test/e2e/scorecards.e2e.ts`).
+- **Conventions (technical, decision 2026-12-01-scorecards-keep-a-lifecycle-table-…):** the table
+  and day counts live in `buckets.json`, not a separate `lifecycles` file (§3.4), so compaction's
+  catch-up keeps them; medians are exact from the table, so no quantile sketch; the table keeps only
+  tasks agents touched, tasks with blocker events and the blockers named; a task without `@id` is
+  kept by note and title; lines hashed with FNV-1a; buckets absorbed 5,000 records at a time.
+- **Conventions (user-visible, assumed 2026-12-01, not confirmed):**
+  - the MCP and CLI arguments follow `vault_stats`' existing ones: `actor` (not §3.5's `agent`),
+    `days` (not `window`), plus `tag` and `same_work` (`--all-work`);
+  - windows: the card shows 30 days; the comparison uses the tab's Period (7, 28, 90, 365);
+  - a taking's fates: a task closed with its parent (R-3.2.41) is its own fate, left out of the
+    rate (so finished + handed back + closed with parent + still open = taken); a task another
+    actor completes or cancels is handed back ("closed by someone else"), as is one the agent
+    cancels or one removed and not seen again (a move is one taking);
+  - "waiting on people" and "questions" read whom a blocker is for from the index now (assigned
+    to nobody or to no agent, any status); a blocker no task has counts as none;
+  - Outcomes given counts an Outcome written since the agent took the task, up to its completion;
+  - the change metrics (undone, reworked, lint) cover all of an agent's work: project, tag and
+    same-work filters narrow the task metrics only;
+  - "lint introduced" counts the warning and error codes a note shows on its own (frontmatter,
+    tokens, dates, recurrence, duplicate ids in the note, conflict callouts), called "format
+    problems" in the app;
+  - the card states counts "so far" (undone, reopened, reworked, settled or not; they never
+    drop) while the rates in Insights wait for their window;
+  - the card's sentences and "How this is counted"; the comparison on the People and agents tab
+    (as insights' Built note said), "Sort by" instead of sortable headers, per-agent "Breakdown"
+    disclosures below the table instead of expanding rows; the card's "See its changes" link
+    leads to the Changes feed, where version history's "Undo all since" is.
+- **Not built:**
+  - *Restored over* (§3.1): Restore (R-3.10.32) writes a record that doesn't name the write it
+    restored over, so counting it needs a history field (a format change) or a second overwrite
+    scan per agent write; left for the owner (about 2 h with the field).
+  - *Reopened by a new subtask* (§3.1): needs the task tree in history; reopen events only.
+  - *Links from a number to its events* (§3.5: "Undone 5" to those changes, "Reworked" to the
+    notes): the card links to the agent's changes and to Insights only.
+  - *Claim mode and read-only access beside each agent* (§3.3): the claim mode is shown; read-only
+    access is a token's property the core doesn't see per agent (presence's `read_only` is per
+    device); left.
+  - *"Some changes may be this agent's, made outside Allmend"* (§3.2): the core counts `external`
+    changes on held tasks (`work.external`); the app doesn't word it yet.
+  - *Screenshots at three widths* (§5): the journey takes one at the desktop size.
+  - *Insights' lifecycle items* (insights.md "Left for the scorecards' lifecycle table"): open and
+    overdue over time, per-project burn-down, stale projects with "Archive", capture-to-done time
+    and the stats block's burn-down need the history of every task (creation, due changes,
+    completion, project moves), while the scorecards' table keeps only agents' tasks to stay
+    small at 500,000 tasks. Each needs a per-day, per-project counter set in the buckets (open,
+    overdue, created, done) plus a project-move rule; about 1 to 1.5 days, well past this
+    proposal's estimate, so left (R-3.6.129 says so).

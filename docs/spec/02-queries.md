@@ -101,6 +101,18 @@ and comes from counters kept as files change, never from re-reading files.
   for one `project`; `actors` over `days`: per actor and UTC day, changes, created, completed,
   reopened, cancelled, removed, claimed, released, Outcomes and changes undone by someone else,
   from history's daily buckets in `.allmend/local/insights/` (device-local, rebuilt when missing).
+- **Agent scorecards** (SPEC R-3.2.42 to R-3.2.46, R-3.10.48; docs/proposals/agent-scorecards.md):
+  `agents` over `days`: each agent's track record. The same buckets keep a *lifecycle table* (per
+  task: claims, releases, completions, reopens, cancels, removal, blockers, Outcomes and the times
+  of its other changes, for the tasks agents worked on and the blockers they name) and each agent's
+  change counts per UTC day (changes, undone within 14 days, lines added and reworked within 7,
+  lint introduced). From them: taken, finished, handed back, closed with its parent (R-3.2.41, the
+  index's rule), still open, went stale; finish rate; claim to done, working time and waiting on
+  people (median, 80th percentile); questions and the people's answer time; Outcomes given;
+  reopened, undone, reworked, lint introduced, each counted only once its window has passed. Every
+  rate carries its count and its 95% Wilson interval and is shown only from 5 cases; there is no
+  overall score. `same_work` (default on) compares agents only on projects and tags where each
+  took 5 or more tasks; `project` and `tag` narrow the tasks.
 - **Stats blocks** (SPEC R-3.1.85): a note's ```` ```stats ```` block names one of the stats above
   (`show: notes | tasks | actors`, `days:`, `project:`, `actor:`); the format reads it and the
   answer is the same as `stats` gives. Agents ask MCP `vault_stats` and `get_graph`, and the CLI

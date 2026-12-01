@@ -19,15 +19,17 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use super::activity::RULES_VERSION;
+use super::scorecard::{Absorbed, ReadText, Scorecards};
 use super::{Actor, ChangeId, ChangeRecord, EventKind, TaskEvent};
 use crate::paths::VaultPath;
+use crate::vault::FsError;
 
 /// Where the buckets are kept (device-local, R-3.2.39).
 pub const BUCKETS_PATH: &str = concat!(vault_dir!(), "/local/insights/buckets.json");
 
 /// The version of the buckets' rules: raised when they change, so a file of another version is
 /// computed again.
-pub const BUCKETS_VERSION: u32 = 1;
+pub const BUCKETS_VERSION: u32 = 2;
 
 /// What one actor did on one day (R-3.2.39).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +118,10 @@ pub struct Buckets {
     pub templates: String,
     /// Per UTC day, per actor (as history writes it: `agent:claude`, `user:sam`, `app`).
     pub days: BTreeMap<Date, BTreeMap<String, DayCounts>>,
+    /// The agent scorecards' lifecycle table and per-agent day counts (R-3.2.42, R-3.2.43),
+    /// absorbed in the same pass, so compaction's catch-up keeps them too.
+    #[serde(default)]
+    pub scorecards: Scorecards,
 }
 
 impl Default for Buckets {
@@ -126,6 +132,7 @@ impl Default for Buckets {
             through: None,
             templates: String::new(),
             days: BTreeMap::new(),
+            scorecards: Scorecards::default(),
         }
     }
 }
@@ -160,43 +167,71 @@ impl Buckets {
         }
     }
 
-    /// Adds `records` (each with its events, in order) to the buckets. `actor_of` names the
-    /// actor of an undone change; `hidden` says whether a note's tasks are no tasks of the
-    /// vault (a template's or a procedure's, R-3.1.75, R-3.1.77), whose task events count for
-    /// nothing. Returns whether anything was added.
+    /// Adds `records` (each with its events, in order) to the buckets. `record_of` names the
+    /// actor and time of an undone change; `hidden` says whether a note's tasks are no tasks of
+    /// the vault (a template's or a procedure's, R-3.1.75, R-3.1.77), whose task events count
+    /// for nothing; `read` gives a version's text for the scorecards' line and lint counts
+    /// (R-3.2.43). Returns whether anything was added.
+    ///
+    /// # Errors
+    /// A version `read` could not read this time: the records before it are absorbed (and
+    /// [`Buckets::through`] marks the last of them), it and the rest are not, so a later call
+    /// absorbs them.
     pub fn absorb(
         &mut self,
         records: &[ChangeRecord],
         events: &[Vec<TaskEvent>],
-        actor_of: &dyn Fn(&ChangeId) -> Option<Actor>,
+        record_of: &dyn Fn(&ChangeId) -> Option<(Actor, Timestamp)>,
         hidden: &dyn Fn(&VaultPath) -> bool,
-    ) -> bool {
+        read: &mut ReadText<'_>,
+    ) -> Result<bool, FsError> {
+        let mut done = 0;
+        let mut failed = None;
         for (r, evs) in records.iter().zip(events) {
+            let hides = hidden(&r.path);
+            let undone = r.undoes.as_ref().and_then(record_of);
+            // The scorecards read first and change nothing when a read fails.
+            if let Err(e) = self.scorecards.absorb_record(
+                &Absorbed {
+                    record: r,
+                    events: evs,
+                    hidden: hides,
+                    undone: undone.clone(),
+                },
+                read,
+            ) {
+                failed = Some(e);
+                break;
+            }
             let day = r.time.to_zoned_datetime(TimeZone::UTC).date();
             let actor = r.actor.to_string();
             let bucket = self.days.entry(day).or_default();
             let counts = bucket.entry(actor.clone()).or_default();
             counts.changes = counts.changes.saturating_add(r.merged.max(1));
-            if !hidden(&r.path) {
+            if !hides {
                 for e in evs {
                     counts.event(e.kind);
                 }
             }
-            if let Some(undone) = r.undoes.as_ref().and_then(actor_of) {
+            if let Some((undone, _)) = &undone {
                 let undone = undone.to_string();
                 if undone != actor {
                     let c = bucket.entry(undone).or_default();
                     c.undone_by_others = c.undone_by_others.saturating_add(1);
                 }
             }
+            done += 1;
         }
-        if let Some(last) = records.last() {
+        if let Some(last) = records[..done].last() {
             self.through = Some(Mark {
                 id: last.id.clone(),
                 time: last.time,
             });
         }
-        !records.is_empty()
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(done > 0),
+        }
     }
 
     /// The counts from `from` to `to` (UTC days, inclusive), per day and actor.
@@ -285,13 +320,18 @@ mod tests {
         })
     }
 
-    fn actor_in(records: &[ChangeRecord]) -> impl Fn(&ChangeId) -> Option<Actor> + '_ {
+    fn actor_in(records: &[ChangeRecord]) -> impl Fn(&ChangeId) -> Option<(Actor, Timestamp)> + '_ {
         |id| {
             records
                 .iter()
                 .find(|r| &r.id == id)
-                .map(|r| r.actor.clone())
+                .map(|r| (r.actor.clone(), r.time))
         }
+    }
+
+    #[allow(clippy::unnecessary_wraps)] // the shape `Buckets::absorb` reads versions in
+    fn no_text(_: &ContentHash) -> Result<Option<String>, FsError> {
+        Ok(None)
     }
 
     fn hidden(p: &VaultPath) -> bool {
@@ -309,7 +349,7 @@ mod tests {
         ) {
             let actor_of = actor_in(&records);
             let mut whole = Buckets::default();
-            whole.absorb(&records, &events, &actor_of, &hidden);
+            whole.absorb(&records, &events, &actor_of, &hidden, &mut no_text).unwrap();
             let mut stepped = Buckets::default();
             let mut cuts: Vec<usize> = cuts.into_iter().map(|c| c.min(records.len())).collect();
             cuts.push(records.len());
@@ -321,7 +361,7 @@ mod tests {
                     .and_then(|m| records.iter().position(|r| r.id == m.id));
                 let start = stepped.start_in(&records, at);
                 if start < cut {
-                    stepped.absorb(&records[start..cut], &events[start..cut], &actor_of, &hidden);
+                    stepped.absorb(&records[start..cut], &events[start..cut], &actor_of, &hidden, &mut no_text).unwrap();
                 }
             }
             prop_assert_eq!(&stepped, &whole);
@@ -395,13 +435,25 @@ mod tests {
         let records = vec![first, own, other];
         let mut b = Buckets::default();
         let events = vec![Vec::new(); 3];
-        assert!(b.absorb(&records, &events, &actor_in(&records), &hidden));
+        assert!(
+            b.absorb(
+                &records,
+                &events,
+                &actor_in(&records),
+                &hidden,
+                &mut no_text
+            )
+            .unwrap()
+        );
         let app: u32 = b
             .range(Date::MIN, Date::MAX)
             .filter(|(_, a, _)| *a == "app")
             .map(|(_, _, c)| c.undone_by_others)
             .sum();
         assert_eq!(app, 1);
-        assert!(!b.absorb(&[], &[], &actor_in(&records), &hidden));
+        assert!(
+            !b.absorb(&[], &[], &actor_in(&records), &hidden, &mut no_text)
+                .unwrap()
+        );
     }
 }

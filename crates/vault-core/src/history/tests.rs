@@ -1622,7 +1622,7 @@ fn r_3_2_39_buckets_held_in_memory_follow_another_process_compaction() {
     cli.compact(ts("2026-11-25T00:00:00Z"), &Retention::default())
         .unwrap();
     let compacted = kept_buckets(&fs).unwrap();
-    assert_eq!(app.buckets("", &none).unwrap(), compacted);
+    assert_eq!(*app.buckets("", &none).unwrap(), compacted);
     let day = &compacted.days[&jiff::civil::date(2026, 10, 1)]["agent:claude"];
     assert_eq!((day.changes, day.completed), (3, 1));
 }
@@ -1662,5 +1662,101 @@ fn r_3_2_39_compaction_never_reads_an_attachment_to_bring_buckets_up_to_date() {
     assert_eq!(
         b.days[&jiff::civil::date(2026, 10, 1)]["agent:claude"].changes,
         2
+    );
+}
+
+#[test]
+fn r_3_2_42_compaction_never_changes_the_scorecards_tables() {
+    // R-3.2.42, R-3.2.43: the lifecycles and agent day counts are absorbed before compaction
+    // merges the day's records, and stay as they were after it.
+    let (fs, history) = history_with(&[]);
+    let none = |_: &VaultPath| false;
+    task_run(&history, 0, 3);
+    let before = history.buckets("", &none).unwrap().scorecards.clone();
+    let life = &before.tasks["t-book"];
+    assert_eq!(life.events.len(), 3);
+    assert_eq!(
+        before.days[&jiff::civil::date(2026, 10, 1)]["claude"].lines_added,
+        3
+    );
+    let report = history
+        .compact(ts("2026-11-25T00:00:00Z"), &Retention::default())
+        .unwrap();
+    assert_eq!(report.records_after, 1);
+    assert_eq!(kept_buckets(&fs).unwrap().scorecards, before);
+    assert_eq!(history.buckets("", &none).unwrap().scorecards, before);
+}
+
+#[test]
+fn r_3_2_43_a_version_that_fails_to_read_once_is_absorbed_on_the_next_call() {
+    // R-3.2.42, R-3.2.43 (regression): a blob read that failed once counted as no text, and
+    // the record was absorbed without its events, lines and lint, for good. Absorbing now stops
+    // at its record, and the next call absorbs it.
+    let fs = Arc::new(crate::vault::TestFs::default());
+    let history = History::new(fs.clone());
+    task_run(&history, 0, 3);
+    let none = |_: &VaultPath| false;
+    let (_, clean) = history_with(&history.records().unwrap());
+    for text in ["- [ ] Book @id(t-book)\n", "- [x] Book @id(t-book)\n"] {
+        clean.store_blob(text.as_bytes()).unwrap();
+    }
+    let whole = clean.buckets("", &none).unwrap();
+    *fs.fail.lock().unwrap() = Some(blob_path(&h("- [x] Book @id(t-book)\n")));
+    let first = history.buckets("", &none).unwrap();
+    let records = history.records().unwrap();
+    assert_eq!(
+        first.through.as_ref().map(|m| &m.id),
+        Some(&records[0].id),
+        "stopped before the record it could not read"
+    );
+    assert_eq!(*history.buckets("", &none).unwrap(), *whole);
+    assert_eq!(
+        whole.scorecards.days[&jiff::civil::date(2026, 10, 1)]["claude"].lines_added,
+        3
+    );
+}
+
+#[test]
+fn r_3_2_43_a_version_that_never_reads_is_taken_as_gone_after_a_bound() {
+    // R-3.2.42, R-3.2.43, E9 (regression): absorbing stopped at a record whose version could
+    // not be read and tried it again on the next call, for good when the blob stayed
+    // unreadable, so the stats stayed frozen and nothing said so. After `READ_ATTEMPTS` calls
+    // it counts as gone (no text, as a pruned blob), absorbing goes past it, and one warning
+    // is logged.
+    let fs = Arc::new(crate::vault::TestFs::default());
+    let history = History::new(fs.clone());
+    task_run(&history, 0, 3);
+    let none = |_: &VaultPath| false;
+    let records = history.records().unwrap();
+    *fs.fail_always.lock().unwrap() = Some(blob_path(&h("- [x] Book @id(t-book)\n")));
+    let logs = test_support::LogBuffer::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        for attempt in 1..=super::READ_ATTEMPTS {
+            let b = history.buckets("", &none).unwrap();
+            assert_eq!(
+                b.through.as_ref().map(|m| &m.id),
+                Some(&records[0].id),
+                "call {attempt} still waits for the version"
+            );
+        }
+        let b = history.buckets("", &none).unwrap();
+        assert_eq!(
+            b.through.as_ref().map(|m| &m.id),
+            records.last().map(|r| &r.id),
+            "absorbed past the version that stays unreadable"
+        );
+        assert_eq!(
+            b.days[&jiff::civil::date(2026, 10, 1)]["agent:claude"].changes,
+            3
+        );
+        history.buckets("", &none).unwrap();
+    });
+    test_support::assert_one_warning(
+        &logs.text(),
+        "a history version could not be read, the stats count it as gone",
     );
 }

@@ -1200,6 +1200,80 @@ from the files and history and can be rebuilt; nothing new is written into the v
   without the choice) lists exactly what it matches, so `is:done` finds a ticked subtask of an
   open parent and `is:open` does not; so does search's status choice (R-3.2.29), whose hits are
   never nested. `group: status` groups a row by its own checkbox, as the row shows it.
+- **R-3.2.42** Agent scorecards: what an agent took and how it ended (docs/proposals/agent-scorecards.md
+  §3.1; agents only, no person gets one, §Q1 (a) (assumed 2026-12-01, not confirmed)). History's buckets (R-3.2.39) also keep a
+  *lifecycle table*, absorbed in the same pass, so compaction keeps it too: per task (by `@id`, a
+  task without one by its note and title), the events of R-3.3.95 that decide its course, each with
+  its time and actor (a claim's or release's actor is the one its claim note names): claimed,
+  released, completed, reopened, cancelled, removed, blocker added and removed (with the blocker's
+  id), Outcome, and the time of every other change. It keeps only tasks an agent changed or claimed
+  or that an agent claim was for, tasks with a blocker event, and the blockers they name (from then
+  on), and nothing of a template's or a procedure's notes. Over a window of `days` (default 28) ending
+  now, an agent (`agent:<name>`, letter case ignored, R-3.3.88) has **taken** each task it claimed,
+  or completed without claiming (*unclaimed*, shown apart), its first claim or that completion in
+  the window. Walking the task's events from then: **finished** when the agent completes it (a
+  completion by the agent); **handed back** when another actor completes or cancels it (*closed by
+  someone else*), the agent cancels it, it is removed from its note and not seen again (a move to
+  another note removes and adds it: one taking), or the claim is released (by someone else:
+  *released by someone else*) and not taken again by the agent; otherwise **closed with its
+  parent** when the index counts it closed with a closed task above it (R-3.2.41, the index's rule,
+  never worked out again here), else **still open**; finished + handed back + closed with its parent
+  + still open = taken. **Went stale**: held while the gap between two of the task's changes, or
+  from the last one to now, reached `claim_stale_minutes` (R-3.3.79). **Another app**: an `external`
+  change of the task while held. **Finish rate** = finished ÷ (finished + handed back). **Claim to
+  done**: completion − first claim of each claimed task it finished; **waiting on people**: the union
+  of the spans, within it, the task was blocked by a question for a person (a blocker assigned to
+  nobody or to no agent, by the index now, any status; a blocker no task has counts as none), each
+  from its adding to its removal, its completion or cancelling, or the task's completion;
+  **working time** = claim to done − waiting. **Questions asked**: blockers the agent added that are
+  questions for a person, on the tasks it took; **answer time**: from the asking to the question's
+  completion or cancelling (the people's time, shown as context). **Outcomes given**: of the tasks it
+  finished that an open task was blocked by at that moment, those with an Outcome (R-3.1.71) written
+  since it took them. **Reopened**: of its finished tasks whose 14 days have passed, those another
+  actor reopened within 14 days (an undo of the completion is a reopen); finished tasks still in
+  their 14 days are *pending*. A new subtask added under a finished task is not counted (assumed
+  2026-12-01, not confirmed: the proposal's "or got a new open subtask from a person" needs the tree
+  in history). A task no longer in the vault (removed, or without an `@id` and renamed) keeps the
+  project and tags it was last seen with for the project and tag filters and groups of R-3.2.45
+  (assumed 2026-12-01, not confirmed).
+- **R-3.2.43** Each agent's change counts per UTC day (agent-scorecards §3.1, §3.4), in the same
+  buckets: its changes (a compacted record counts for the changes it merged), its changes to notes,
+  **undone**: of the day's changes, those another actor's undo named within 14 days (the agent's own
+  undo is not counted), counted on the day of the change; **reworked**: of the lines it added to
+  notes (non-blank, trailing whitespace ignored, as a multiset, as R-3.3.81 counts lines), those
+  another actor removed or changed within 7 days, newest addition first, followed across renames
+  (lines the agent itself changed again stop waiting); **lint introduced**: its changes to notes
+  whose after-version has more of a note lint code (the warnings and errors a note shows on its
+  own: `invalid-frontmatter`, `malformed-token`, `invalid-date`, `invalid-token-value`,
+  `invalid-recurrence`, `duplicate-id`, `conflict-callout`; R-3.1.54) than its before-version, with
+  each such code counted. A forward-looking count is read only from *settled* days, whose end plus
+  the window (14 or 7 days) has passed; the rest are *pending*, so a rate never drops (or grows)
+  just because time passed. Beside each rate, the count so far (`undone_count`, `reopened_count`,
+  `reworked_count`, settled or not) says what happened already; it only grows. Change counts cover all of the agent's work: project, tag and
+  same-work filters narrow the task metrics only (assumed 2026-12-01, not confirmed).
+- **R-3.2.44** Honest numbers (agent-scorecards §3.3; §Q2 (a), §Q4 (a) (assumed 2026-12-01, not confirmed)): no metric
+  is combined into a score and agents are never ranked by the core. Every rate is `{hits, n, rate,
+  low, high, show}`: `rate` = hits ÷ n and its 95% Wilson score interval (Wilson 1927; Brown, Cai
+  and DasGupta 2001), none without cases; `show` is `few` under 5 cases (only the counts, "too few
+  to say"), `range` under 30 (with the interval), else `rate`. Durations are given as their count,
+  median and 80th percentile (nearest rank) in whole minutes. Money and tokens are not measured:
+  "not reported" (§Q3 (a) (assumed 2026-12-01, not confirmed); a usage line agents may write comes later).
+- **R-3.2.45** Comparing agents (agent-scorecards §3.3; §Q5 (a) (assumed 2026-12-01, not confirmed)): with "compare on
+  the same work" (`same_work`, default on) and more than one agent with a taken task, the task
+  metrics count only tasks in the projects (`project:<key>`, the task's project) and tags (`#tag`,
+  the task's own) where every such agent took at least 5 tasks (a task no longer in the vault is
+  in the project of the note the lifecycle last saw it in, by that note's folder, and has the tags
+  of its title as last seen; an `@project` token it had is not kept, so only the folder counts;
+  the same goes for the `project` and `tag` filters; assumed 2026-12-01, not confirmed); the answer names those groups
+  (none: nothing in common) and each agent's coverage (its compared tasks of all it took). With it
+  off, or one agent, every task counts and no groups are named. Each agent's work per project and
+  tag, and its finished tasks per week (UTC, weeks counted back from today), come with it; its claim
+  mode (R-3.3.79) is given as a condition.
+- **R-3.2.46** Built for 1,000,000 history records by 20 agents (agent-scorecards §3.4): in a
+  release build, absorbing them into the scorecards' tables (beyond the activity, R-3.3.96) takes
+  under 60 s, one agent's takings over 30 days under 50 ms and every agent's over 90 days under
+  300 ms; a benchmark on a generated history pins each bound (`make scale`). The lifecycle table
+  holds only the tasks agents worked on, so a 500,000-task vault pays for those.
 ### 3.3 Agents: MCP and CLI
 [docs/spec/03-agents-mcp-cli.md](spec/03-agents-mcp-cli.md): MCP tools and transports, CLI commands,
 attribution, agent tokens.
@@ -2145,8 +2219,7 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   read-only server offers them (R-3.3.42), and answer for the vault the call names (R-3.3.48).
   A value out of range is `invalid_input` with `data.field` naming the argument (`depth`,
   `max_nodes`, `days`, `limit`, `cursor`, `months`, `kind`); a centre that is no note or an
-  unknown project is `not_found`. Agent scorecards (docs/proposals/agent-scorecards.md) will add
-  a kind to `vault_stats`.
+  unknown project is `not_found`. Agent scorecards add the kind `agents` (R-3.3.109).
 - **R-3.3.108** Insights from the command line (docs/proposals/insights.md step 3): `allmend
   stats [notes|tasks|actors|orphans|broken|hubs|untouched] [--days N] [--project KEY] [--actor A]
   [--limit N] [--cursor C] [--months N]` prints `vault_stats`' answer (without a kind, the
@@ -2154,6 +2227,18 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   PATH|ID] [--depth N] [--max-nodes N] [--tasks] [--folder F] [--tag T]` prints `get_graph`'s:
   as plain text (counts, one line per list entry, a graph's nodes then its edges as `a -> b
   (n)`) or with `--json` as MCP gives them. A refusal exits 1 (R-3.3.53).
+- **R-3.3.109** Agent scorecards through MCP (agent-scorecards §3.5): `vault_stats { kind: "agents",
+  days?, actor?, project?, tag?, same_work? }` gives the session's agent stats (R-3.2.42 to
+  R-3.2.45, R-3.10.48): `actor` one agent (`agent:claude` or `claude`), `project` by key, `tag`
+  with or without `#`, nested tags included. An agent may read its own record and every other
+  agent's, read-only, the same numbers a person sees (§Q6 (a) (assumed 2026-12-01, not confirmed)); an unknown agent gives no
+  card, not an error; an unknown project is `not_found`.
+- **R-3.3.110** `allmend stats agents [--days N] [--actor A] [--project KEY] [--tag T]
+  [--all-work] [--json]` prints `vault_stats`' `agents` answer (`--all-work` is `same_work:
+  false`): per agent its line and its claim mode, what it took and how that ended, each rate as
+  "19 of 22 … (86%, likely 67–95%)", "(86%)" from 30 cases or "(too few to say)" under 5, claim
+  to done as median and 80th percentile, questions, Outcomes, and reopened, undone and reworked
+  with their pending counts; `--json` as MCP gives it.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -4048,15 +4133,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   "Project" (all, or one of the vault's projects) over R-3.2.38's task stats: tiles for open,
   overdue, done in the period, done all time and cancelled all time, and "Tasks done per day" as
   bars. Insights §3.4's open and overdue over time, burn-down, stale projects and capture-to-done
-  time need a per-task history the vault doesn't keep yet; they come with
-  docs/proposals/agent-scorecards.md's lifecycle table.
+  time need a per-task history of every task, which the vault doesn't keep: the scorecards'
+  lifecycle table (R-3.2.42) keeps only the tasks agents worked on, so they are not built yet.
 - **R-3.6.130** The People and agents tab: a "Period" and "Who" (everyone, or one actor) over
   R-3.2.39's actor stats: a table, a row per actor named as the people list names it (R-3.10.45:
   a display name or an agent's label, else as the Changes feed does), with changes, created,
   completed, reopened, cancelled, removed, claimed, released, Outcomes and undone by others, then
   "Changes per day" as bars, and the line "Days are counted in UTC." (R-3.2.39's assumption).
-  Every member of a shared vault sees them (insights §Q4 (a)). Agent scorecards add their own
-  comparison here (docs/proposals/agent-scorecards.md §3.5).
+  Every member of a shared vault sees them (insights §Q4 (a)). The agents' track record follows
+  on the same tab (R-3.6.133).
 - **R-3.6.131** A ```` ```stats ```` block (R-3.1.85) is drawn read-only off the cursor's lines, as
   a query block is (R-3.6.19): its title (Notes, Tasks, People and agents, "… in <project>" or
   "…: <actor>") and the numbers as the Insights page shows them for its request, again on every
@@ -4067,6 +4152,42 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   named by a summary ("Tasks done per day: 5 in total from Nov 23 to Nov 25, at most 4 on a day."),
   each bar's day and count as its tooltip, and "Show as table" with the same numbers, every number
   and date formatted for the language.
+- **R-3.6.132** "Track record (last 30 days)" on each Agents card (agent-scorecards §3.5; R-3.2.42 to
+  R-3.2.44): per vault of the card (named when there are several), plain sentences from the core's
+  `agents` stats for that agent over 30 days, every count with ICU plurals and lists with
+  `Intl.ListFormat`: "Took 22 tasks and finished 19 (86%, likely between 67% and 95%)." (a rate as
+  R-3.2.44 shows it: "too few to say" under 5 cases, the range under 30), or "No tasks taken.";
+  "Median 42 min from claim to done; 3 h waiting on people in all." when it finished a claimed task
+  (the waiting is the sum over its finished tasks, so it is worded as a total of its own, never as
+  part of the median; assumed 2026-12-01, not confirmed);
+  "Afterwards, by someone else: 2 changes undone, 1 task reopened and 3 lines reworked." (the
+  counts so far, settled or not, which never drop; the rates in Insights wait for their window) with
+  "4 changes left new format problems in a note." (the parts with a count left out when 0; "Nothing undone,
+  reopened or reworked by someone else." when all are 0); "Asked 4 questions." and "Gave an Outcome for 3 of the 3 tasks others were waiting on." when it finished a task another was blocked by; "Another app changed 2 tasks
+  while this agent held them; some of those changes may be the agent's own, made outside Allmend."
+  when `external` changed tasks it held (§3.2); "Cost: not reported." (§Q3 (a)).
+  Questions are a fact, never coloured as good or bad. A help text under a "How this is counted"
+  disclosure says what counts (the 14 and 7 days, the thresholds) and that only consequences are
+  measured, not the work's quality, and that changes made outside Allmend count for nothing; it ends
+  with "More in Insights" (R-3.6.133). The card's "Changes" link leads to its changes and version
+  history's "Undo all since" (assumed 2026-12-01, not confirmed: wording and placement).
+- **R-3.6.133** The People and agents tab's "Agents' track record" (agent-scorecards §3.5; R-3.2.42
+  to R-3.2.45), below the actors' stats, over the tab's Period: a "Project" (all or one), a "Tag"
+  and "Compare on the same work" (on by default), then a table with a row per agent in name order
+  (named as R-3.6.130 names actors, with its claim mode), sorted by a column only when the person
+  picks it from "Sort by" (no ranking otherwise), its columns Taken, Finished (count and rate),
+  Handed back, Still open, Claim to done (median), Waiting on people (total), Questions, Outcomes,
+  Reopened, Undone, Reworked (lines) and Lint introduced, each count with its rate as R-3.2.44
+  shows it and its pending count. Sorting by a rate puts the stated rates first and a rate shown
+  as "too few to say" after them, with the agents that have none (assumed 2026-12-01, not
+  confirmed). Above it: with the comparison on, "Compared on the same work:
+  <groups>." and each agent's coverage in its row, or "No project or tag where each agent took 5 or
+  more tasks yet." with the comparison on and nothing in common; with it off and several agents,
+  "These agents did different work; differences may come from the tasks." Each agent's
+  "Breakdown" disclosure lists its work per project and tag (taken, finished, handed back) and its
+  tasks finished per week as bars (R-3.6.131's charts). "Days are counted in UTC." closes it.
+  (assumed 2026-12-01, not confirmed: placement on the People and agents tab rather than its own
+  tab, the "Sort by" choice, the column set.)
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -4996,13 +5117,24 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   task | cluster, path, task, title, status, depth, backlinks, notes}`, each edge `{from, to, kind:
   link | task | blocked_by, count}` by node position; `note_health({kind: orphans | broken | hubs |
   untouched, limit?, cursor?, months?})` gives `{kind, items, next}`; `stats({kind: notes | tasks |
-  actors, days?, project?, actor?})` gives the counts tagged by `kind`. Errors: `invalid` with
+  actors | agents, days?, project?, actor?, tag?, same_work?})` gives the counts tagged by `kind`. Errors: `invalid` with
   `field` (`depth`, `max_nodes`, `limit`, `cursor`, `months`, `days`) for a value outside its range
   or a cursor of another list; `notFound` for a centre that is no note or an unknown project. Each
   answers for one vault. The desktop commands are `core_graph`, `core_note_health` and
   `core_stats`; the WASM ones `graph`, `noteHealth` and `stats`. MCP `get_graph`, `vault_stats`
   and the CLI's `allmend stats` and `allmend graph --json` give the same answers
   (R-3.3.107, R-3.3.108), and a note's `stats` block (R-3.1.85) asks `stats` too.
+- **R-3.10.48** Agent scorecards in the session's shapes (R-3.2.42 to R-3.2.45): `stats({kind:
+  agents, days?, actor?, project?, tag?, same_work?})` gives `{kind: agents, from, to, project, tag,
+  same_work, agents}`, `same_work` the groups compared on (`null` without the comparison), each agent
+  `{agent, claim, work: {taken, unclaimed, finished, handed_back, released_by_others,
+  closed_by_others, closed_with_parent, still_open, went_stale, external}, finish_rate,
+  claim_to_done, working_time, waiting_minutes, questions, answered, answer_time, outcomes,
+  reopened, reopened_pending, reopened_count, changes, undone, undone_pending, undone_count,
+  reworked, reworked_pending, reworked_count, lint,
+  lint_codes, finished_per_week, groups: [{group, counts}], coverage}`, each rate as R-3.2.44 gives
+  it and each duration `{n, median_minutes, p80_minutes}` or `null`; every agent with a change or a
+  taken task in the window, in name order. A `stats` block (R-3.1.85) has no `agents` kind.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

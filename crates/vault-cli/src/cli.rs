@@ -146,22 +146,31 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<PeopleCommand>,
     },
-    // R-3.3.108.
+    // R-3.3.108, R-3.3.110.
     /// Numbers from the vault's index and history: `notes`, `tasks` (over `--days`, optionally
-    /// one `--project`), `actors` (per actor over `--days`), or a page of a note-health list:
-    /// `orphans`, `broken`, `hubs`, `untouched`. Without a kind, the notes and tasks summaries.
+    /// one `--project`), `actors` (per actor over `--days`), `agents` (each agent's track
+    /// record over `--days`, optionally one `--actor`, `--project` and `--tag`), or a page of a
+    /// note-health list: `orphans`, `broken`, `hubs`, `untouched`. Without a kind, the notes and
+    /// tasks summaries.
     Stats {
-        /// `notes`, `tasks`, `actors`, `orphans`, `broken`, `hubs` or `untouched`.
+        /// `notes`, `tasks`, `actors`, `agents`, `orphans`, `broken`, `hubs` or `untouched`.
         kind: Option<String>,
         /// The window in days ending today (default 28, 1 to 3,660).
         #[arg(long)]
         days: Option<u32>,
-        /// `tasks`: one project's, by key.
+        /// `tasks`, `agents`: one project's, by key.
         #[arg(long)]
         project: Option<String>,
-        /// `actors`: one actor (`agent:claude`, `user:sam`, `app`).
+        /// `actors`: one actor (`agent:claude`, `user:sam`, `app`); `agents`: one agent.
         #[arg(long)]
         actor: Option<String>,
+        /// `agents`: only tasks with this tag (nested tags included).
+        #[arg(long)]
+        tag: Option<String>,
+        /// `agents`: compare on all work, not only projects and tags where each agent took 5
+        /// or more tasks.
+        #[arg(long)]
+        all_work: bool,
         /// A health list: entries per page (default 50, at most 500).
         #[arg(long)]
         limit: Option<usize>,

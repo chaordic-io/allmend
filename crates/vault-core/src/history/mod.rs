@@ -12,6 +12,7 @@ pub mod buckets;
 pub mod compact;
 pub mod feed;
 pub mod overwrite;
+pub mod scorecard;
 pub mod tail;
 pub mod versions;
 
@@ -23,7 +24,7 @@ pub use feed::{FeedGroup, group_feed};
 pub use overwrite::Overwritten;
 pub use versions::{VERSION_WINDOW, same_author, version_runs};
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -472,13 +473,54 @@ impl LogState {
     }
 }
 
+/// How many records the buckets absorb at a time (their versions' texts are held per part).
+const ABSORB_PART: usize = 5_000;
+/// [`BUCKETS_PATH`] is written again once this many records were absorbed since it last was
+/// (and on the first absorb after reading it, and before compaction): it is derived, so what
+/// is not yet written is absorbed again from the log by the next process.
+const SAVE_EVERY: usize = 200;
+/// How many calls of [`History::buckets`] may find a version's blob unreadable before it is
+/// taken as gone for good (no text, as a pruned blob) and absorbing goes on past its record: a
+/// blob that never becomes readable (wrong permissions, a placeholder that never downloads, a
+/// bad sector) must not hold the stats back for good.
+const READ_ATTEMPTS: u32 = 3;
+
+/// The buckets as held in memory: shared with the callers (copied only when absorbing while a
+/// caller still holds them), with how many records were absorbed since they were last written,
+/// and how many calls in a row found each version unreadable that held absorbing back.
+struct HeldBuckets {
+    buckets: Arc<Buckets>,
+    unsaved: usize,
+    saved: bool,
+    read_failures: HashMap<ContentHash, u32>,
+}
+
+/// Counts one more call that could not read each of `failed` (versions the buckets wait for):
+/// a version that reaches [`READ_ATTEMPTS`] is taken as gone from then on, logged once as a
+/// warning (a degraded store, E9; the hash names no file and no content). Counts of versions
+/// that were read this time are dropped, so only calls in a row count.
+fn count_read_failures(counts: &mut HashMap<ContentHash, u32>, failed: &HashSet<ContentHash>) {
+    counts.retain(|hash, n| failed.contains(hash) || *n >= READ_ATTEMPTS);
+    for hash in failed {
+        let n = counts.entry(*hash).or_insert(0);
+        *n = n.saturating_add(1);
+        if *n == READ_ATTEMPTS {
+            tracing::warn!(
+                version = %hash,
+                attempts = READ_ATTEMPTS,
+                "a history version could not be read, the stats count it as gone"
+            );
+        }
+    }
+}
+
 /// The history of one vault: reads the log incrementally and keeps the blobs (R-3.3.9).
 pub struct History {
     fs: Arc<dyn Fs>,
     state: Mutex<LogState>,
     activity: activity::ActivityCache,
     /// The daily buckets as last brought up to date (R-3.2.39), once read.
-    buckets: Mutex<Option<Buckets>>,
+    buckets: Mutex<Option<HeldBuckets>>,
 }
 
 impl fmt::Debug for History {
@@ -609,17 +651,57 @@ impl History {
     /// The text of version `hash`, decoded as the overwrite scan decodes it; `None` when its
     /// blob can't be read.
     fn text_of(&self, hash: &ContentHash) -> Option<String> {
-        self.blob(hash)
-            .ok()
-            .flatten()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        self.text_result(hash).ok().flatten()
+    }
+
+    /// [`History::text_of`], telling a blob that is gone (`Ok(None)`) from one that could not
+    /// be read this time (an error).
+    fn text_result(&self, hash: &ContentHash) -> Result<Option<String>, FsError> {
+        Ok(self
+            .blob(hash)?
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    /// [`History::text_result`] through `texts`, which keeps what was read (never an error).
+    fn text_kept(
+        &self,
+        texts: &mut HashMap<ContentHash, Option<String>>,
+        hash: &ContentHash,
+    ) -> Result<Option<String>, FsError> {
+        if let Some(t) = texts.get(hash) {
+            return Ok(t.clone());
+        }
+        let t = self.text_result(hash)?;
+        texts.insert(*hash, t.clone());
+        Ok(t)
+    }
+
+    /// [`History::text_kept`] for the buckets: a version `failures` counts [`READ_ATTEMPTS`]
+    /// calls for is gone (`Ok(None)`), and one that can't be read this time is added to
+    /// `failed`.
+    fn text_held(
+        &self,
+        texts: &mut HashMap<ContentHash, Option<String>>,
+        failures: &HashMap<ContentHash, u32>,
+        failed: &mut HashSet<ContentHash>,
+        hash: &ContentHash,
+    ) -> Result<Option<String>, FsError> {
+        if failures.get(hash).is_some_and(|&n| n >= READ_ATTEMPTS) {
+            return Ok(None);
+        }
+        self.text_kept(texts, hash).inspect_err(|_| {
+            failed.insert(*hash);
+        })
     }
 
     /// The daily buckets (R-3.2.39), brought up to date with the records added since they were
     /// last: their events counted, except in the notes `hidden` names (a template's or a
     /// procedure's, R-3.1.75, R-3.1.77; `templates` is the templates folder they are found by),
-    /// and written to [`BUCKETS_PATH`]. A failed write leaves them in memory only: they are
-    /// derived, and the next call writes them again.
+    /// and written to [`BUCKETS_PATH`] now and then ([`SAVE_EVERY`]). A failed write leaves
+    /// them in memory only: they are derived, and a later call writes them again. A version
+    /// that can't be read this time stops the absorbing at its record, which the next call
+    /// tries again; after [`READ_ATTEMPTS`] calls that could not read it, it counts as gone
+    /// (no text) and absorbing goes on past it, with one warning logged.
     ///
     /// # Errors
     /// Storage errors reading the log.
@@ -627,16 +709,38 @@ impl History {
         &self,
         templates: &str,
         hidden: &dyn Fn(&VaultPath) -> bool,
-    ) -> Result<Buckets, FsError> {
+    ) -> Result<Arc<Buckets>, FsError> {
+        self.buckets_saving(templates, hidden, false)
+    }
+
+    /// [`History::buckets`]; `save` writes [`BUCKETS_PATH`] whenever anything absorbed is not
+    /// written yet.
+    fn buckets_saving(
+        &self,
+        templates: &str,
+        hidden: &dyn Fn(&VaultPath) -> bool,
+        save: bool,
+    ) -> Result<Arc<Buckets>, FsError> {
         self.refresh()?;
         let mut held = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut b = match held.take() {
-            Some(b) => b,
-            None => self
-                .fs
-                .read(&fixed(BUCKETS_PATH))?
-                .and_then(|bytes| Buckets::from_bytes(&bytes))
-                .unwrap_or_default(),
+        let HeldBuckets {
+            buckets: mut b,
+            mut unsaved,
+            mut saved,
+            mut read_failures,
+        } = match held.take() {
+            Some(h) => h,
+            None => HeldBuckets {
+                buckets: Arc::new(
+                    self.fs
+                        .read(&fixed(BUCKETS_PATH))?
+                        .and_then(|bytes| Buckets::from_bytes(&bytes))
+                        .unwrap_or_default(),
+                ),
+                unsaved: 0,
+                saved: false,
+                read_failures: HashMap::new(),
+            },
         };
         let new: Vec<ChangeRecord> = {
             let state = self.state();
@@ -647,21 +751,76 @@ impl History {
             let start = b.start_in(&state.records, at);
             state.records.get(start..).unwrap_or_default().to_vec()
         };
-        templates.clone_into(&mut b.templates);
+        if b.templates != templates {
+            templates.clone_into(&mut Arc::make_mut(&mut b).templates);
+        }
+        let mut absorbed = 0;
         if !new.is_empty() {
-            let events = self.activity(&new);
-            let actor_of = |id: &ChangeId| {
+            let record_of = |id: &ChangeId| {
                 let state = self.state();
                 state
                     .by_id
                     .get(id)
                     .and_then(|&i| state.records.get(i))
-                    .map(|r| r.actor.clone())
+                    .map(|r| (r.actor.clone(), r.time))
             };
-            b.absorb(&new, &events, &actor_of, hidden);
-            let _ = self.fs.write_atomic(&fixed(BUCKETS_PATH), &b.to_bytes());
+            let bm = Arc::make_mut(&mut b);
+            // In parts, so a rebuild of a long history holds one part's texts at a time.
+            let mut failed: HashSet<ContentHash> = HashSet::new();
+            for part in new.chunks(ABSORB_PART) {
+                let mut texts: HashMap<ContentHash, Option<String>> = HashMap::new();
+                let events = self.activity_reading(part, &mut |hash| {
+                    self.text_held(&mut texts, &read_failures, &mut failed, hash)
+                        .unwrap_or(None)
+                });
+                // A record whose versions could not be read this time, and those after it, wait
+                // for the next call.
+                let upto = part
+                    .iter()
+                    .position(|r| {
+                        [r.before, r.after]
+                            .iter()
+                            .flatten()
+                            .any(|h| failed.contains(h))
+                    })
+                    .unwrap_or(part.len());
+                let before = bm.through.clone();
+                let result = bm.absorb(
+                    &part[..upto],
+                    &events[..upto],
+                    &record_of,
+                    hidden,
+                    &mut |hash| self.text_held(&mut texts, &read_failures, &mut failed, hash),
+                );
+                absorbed += match &bm.through {
+                    Some(m) if Some(m) != before.as_ref() => {
+                        part.iter().position(|r| r.id == m.id).map_or(0, |i| i + 1)
+                    }
+                    _ => 0,
+                };
+                if result.is_err() || upto < part.len() {
+                    break;
+                }
+            }
+            count_read_failures(&mut read_failures, &failed);
         }
-        *held = Some(b.clone());
+        unsaved += absorbed;
+        let due = (absorbed > 0 && (!saved || unsaved >= SAVE_EVERY)) || (save && unsaved > 0);
+        if due
+            && self
+                .fs
+                .write_atomic(&fixed(BUCKETS_PATH), &b.to_bytes())
+                .is_ok()
+        {
+            unsaved = 0;
+            saved = true;
+        }
+        *held = Some(HeldBuckets {
+            buckets: Arc::clone(&b),
+            unsaved,
+            saved,
+            read_failures,
+        });
         Ok(b)
     }
 
@@ -674,7 +833,7 @@ impl History {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(|b| b.templates.clone());
+            .map(|h| h.buckets.templates.clone());
         let templates = match kept {
             Some(t) => t,
             None => match self
@@ -706,7 +865,7 @@ impl History {
                 crate::index::hides_tasks_of(&templates, p, note_type.as_deref())
             })
         };
-        self.buckets(&templates, &hidden).map(|_| ())
+        self.buckets_saving(&templates, &hidden, true).map(|_| ())
     }
 
     /// Every agent that made a change, with the time of its newest one (R-3.3.88), after a

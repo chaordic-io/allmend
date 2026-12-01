@@ -1265,5 +1265,7 @@ function zeroStats(kind: Stats["kind"]): Stats {
       return { kind, from: "2026-10-29", to: "2026-11-25", project: null, totals: { open: 0, done: 0, cancelled: 0, overdue: 0 }, done_per_day: [] };
     case "actors":
       return { kind, from: "2026-10-29", to: "2026-11-25", actors: [] };
+    case "agents":
+      return { kind, from: "2026-10-29", to: "2026-11-25", project: null, tag: null, same_work: null, agents: [] };
   }
 }

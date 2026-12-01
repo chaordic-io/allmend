@@ -44,3 +44,6 @@ playwright-report/
 
 # the CLI the desktop bundles carry, built by app/scripts/sidecar.ts
 app/src-tauri/binaries/
+
+# Private product and business notes; never committed (owner, 2026-12-01)
+/allmend-private/

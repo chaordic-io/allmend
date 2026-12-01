@@ -286,12 +286,15 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             days,
             project,
             actor,
+            tag,
+            all_work,
             limit,
             cursor,
             months,
         } => {
             let args = json!({
                 "kind": kind, "days": days, "project": project, "actor": actor,
+                "tag": tag, "same_work": !all_work,
                 "limit": limit, "cursor": cursor, "months": months,
             });
             match kind {

@@ -24,6 +24,7 @@ import { agentHandle, agentKey, groupAgents, shownAgentName, type AgentCard } fr
 import type { CardActivity } from "./activity";
 import { CardActivitySection, TodayBand, useAgentActivity, useLiveNotice } from "./Activity";
 import { lastCheck } from "./sandboxChecks";
+import { TrackRecord, useAgentRecords, type AgentRecords } from "../insights/Scorecards";
 
 /** How often the page reads the agents again while it is open, for "last used" (R-3.6.82). */
 export const AGENTS_REFRESH_MS = 15_000;
@@ -230,7 +231,7 @@ function SandboxNote({ card }: { readonly card: AgentCard }) {
   );
 }
 
-function Card({ card, activity }: { readonly card: AgentCard; readonly activity: CardActivity | undefined }) {
+function Card({ card, activity, records }: { readonly card: AgentCard; readonly activity: CardActivity | undefined; readonly records: AgentRecords }) {
   const t = useT();
   const intl = useIntl();
   const { preference } = useDateFormat();
@@ -289,6 +290,7 @@ function Card({ card, activity }: { readonly card: AgentCard; readonly activity:
         {card.counts.stale > 0 && <Stale rows={card.stale} count={card.counts.stale} />}
         {card.counts.assigned > 0 && <Assigned rows={card.assigned} count={card.counts.assigned} />}
         {idle && <p className="agent-card__idle">{t("agentsPage.idle")}</p>}
+        <TrackRecord name={card.name} vaults={card.entries.map((e) => e.vault)} records={records} />
         <p className="agent-card__foot">
           <a href={formatHash({ section: "changes", actor: `agent:${card.name}` })}>{t("agentsPage.changes")}</a>
         </p>
@@ -311,6 +313,7 @@ export function AgentsView() {
   const activity = useAgentActivity();
   const cards = agents.status === "ready" ? groupAgents(agents.value) : [];
   const notice = useLiveNotice(cards, activity);
+  const records = useAgentRecords(cards.flatMap((card) => card.entries.map((e) => e.vault)));
   if (agents.status === "loading") return <p className="section__status">{t("list.loading")}</p>;
   if (agents.status === "error") return <CoreErrorMessage error={agents.error} />;
   if (cards.length === 0)
@@ -333,7 +336,7 @@ export function AgentsView() {
       </p>
       <ul className="agent-cards" aria-label={t("agentsPage.list")}>
         {cards.map((card) => (
-          <Card key={card.name} card={card} activity={activity.byAgent.get(agentKey(card.name))} />
+          <Card key={card.name} card={card} activity={activity.byAgent.get(agentKey(card.name))} records={records} />
         ))}
       </ul>
     </>

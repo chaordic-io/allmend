@@ -2259,6 +2259,9 @@ pub enum StatsKind {
     Tasks,
     /// Per actor: changes and what they did to tasks, from history.
     Actors,
+    /// Each agent's track record (R-3.2.42 to R-3.2.45): what it took and finished, how long it
+    /// took, and what people had to do afterwards.
+    Agents,
 }
 
 /// What `stats` answers (R-3.10.47).
@@ -2272,9 +2275,16 @@ pub struct StatsRequest {
     /// For `tasks`: only this project's tasks (by key, as `project:` matches, R-3.2.21).
     #[serde(default)]
     pub project: Option<String>,
-    /// For `actors`: only this actor (`agent:claude`, `user:sam`, `app`).
+    /// For `actors`: only this actor (`agent:claude`, `user:sam`, `app`); for `agents`, only
+    /// this agent (`agent:claude` or `claude`).
     #[serde(default)]
     pub actor: Option<String>,
+    /// For `agents`: only tasks with this tag (nested tags included; a leading `#` ignored).
+    #[serde(default)]
+    pub tag: Option<String>,
+    /// For `agents`: compare on the same work (R-3.2.45; default on, §Q5 (a)).
+    #[serde(default)]
+    pub same_work: Option<bool>,
 }
 
 impl From<&crate::format::StatsSpec> for StatsRequest {
@@ -2290,6 +2300,8 @@ impl From<&crate::format::StatsSpec> for StatsRequest {
             days: spec.days,
             project: spec.project.clone(),
             actor: spec.actor.clone(),
+            tag: None,
+            same_work: None,
         }
     }
 }
@@ -2323,8 +2335,100 @@ pub struct ActorDay {
     pub counts: crate::history::DayCounts,
 }
 
-/// What `stats` gives, by kind.
+/// What one agent took, and how each taking ended (R-3.2.42).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkCounts {
+    /// Distinct tasks it claimed, or completed without claiming.
+    pub taken: u32,
+    /// Of those, completed without a claim (shown apart).
+    pub unclaimed: u32,
+    /// It completed them.
+    pub finished: u32,
+    /// Released, cancelled, removed, or closed by someone else.
+    pub handed_back: u32,
+    /// Of `handed_back`, released by someone else.
+    pub released_by_others: u32,
+    /// Of `handed_back`, completed or cancelled by someone else.
+    pub closed_by_others: u32,
+    /// Counted as closed with a closed task above it (R-3.2.41); left out of the rate.
+    pub closed_with_parent: u32,
+    /// None of these yet.
+    pub still_open: u32,
+    /// Held and unchanged for the stale time at some point (R-3.3.79).
+    pub went_stale: u32,
+    /// Changed by another app (`external`) while it held them.
+    pub external: u32,
+}
+
+/// One project's or tag's share of an agent's work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkGroup {
+    /// `project:<key>` or `#<tag>`.
+    pub group: String,
+    /// The counts of the tasks in it.
+    pub counts: WorkCounts,
+}
+
+/// One agent's track record over a window (R-3.2.42 to R-3.2.45).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentScorecard {
+    /// The agent, as its newest change spells it (`agent:claude`).
+    pub agent: String,
+    /// Its claim mode (R-3.3.79), a condition that changes what it can take.
+    pub claim: crate::vault::ClaimMode,
+    /// What it took and how that ended.
+    pub work: WorkCounts,
+    /// Finished ÷ (finished + handed back).
+    pub finish_rate: crate::history::scorecard::Rate,
+    /// Claim to done of the claimed tasks it finished.
+    pub claim_to_done: Option<crate::history::scorecard::Spread>,
+    /// The same less the time waiting on people.
+    pub working_time: Option<crate::history::scorecard::Spread>,
+    /// The time its finished tasks waited on people, summed, in minutes.
+    pub waiting_minutes: i64,
+    /// Questions for a person it asked on the tasks it took.
+    pub questions: u32,
+    /// Of those, answered (the question completed or cancelled).
+    pub answered: u32,
+    /// The people's answer time (context, not the agent's score).
+    pub answer_time: Option<crate::history::scorecard::Spread>,
+    /// Of its finished tasks another open task was blocked by, those with an Outcome.
+    pub outcomes: crate::history::scorecard::Rate,
+    /// Of its finished tasks settled (14 days on), those another actor reopened.
+    pub reopened: crate::history::scorecard::Rate,
+    /// Finished tasks still within the 14 days.
+    pub reopened_pending: u32,
+    /// Its finished tasks another actor reopened so far within 14 days, settled or not: a count
+    /// that only grows.
+    pub reopened_count: u32,
+    /// Its changes in the window (UTC days).
+    pub changes: u32,
+    /// Of its changes on settled days, those another actor undid within 14 days.
+    pub undone: crate::history::scorecard::Rate,
+    /// Changes on days not yet settled.
+    pub undone_pending: u32,
+    /// Its changes another actor undid so far within 14 days, settled days or not.
+    pub undone_count: u32,
+    /// Of the lines it added on settled days, those another actor removed or changed within 7.
+    pub reworked: crate::history::scorecard::Rate,
+    /// Lines added on days not yet settled.
+    pub reworked_pending: u32,
+    /// Its lines another actor removed or changed so far within 7 days, settled days or not.
+    pub reworked_count: u32,
+    /// Of its changes to notes, those that left a note lint code its before-version didn't have.
+    pub lint: crate::history::scorecard::Rate,
+    /// Those codes, with how many changes introduced each.
+    pub lint_codes: std::collections::BTreeMap<String, u32>,
+    /// Tasks finished per week (UTC; each week's first day), the window's weeks oldest first.
+    pub finished_per_week: Vec<DayCount>,
+    /// Its work per project and tag, in group order.
+    pub groups: Vec<WorkGroup>,
+    /// With "compare on the same work": the share of its taken tasks the comparison covers.
+    pub coverage: Option<crate::history::scorecard::Rate>,
+}
+
+/// What `stats` gives, by kind.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Stats {
     /// The link graph's counts (R-3.2.36); broken links leave out links to attachments.
@@ -2354,5 +2458,21 @@ pub enum Stats {
         to: Date,
         /// Each actor with a change in the window, in actor order.
         actors: Vec<ActorStats>,
+    },
+    /// Each agent's track record (R-3.2.42 to R-3.2.45).
+    Agents {
+        /// The window's first day (UTC).
+        from: Date,
+        /// Its last day (UTC): today.
+        to: Date,
+        /// The project, when asked for one.
+        project: Option<String>,
+        /// The tag, when asked for one.
+        tag: Option<String>,
+        /// With "compare on the same work" and more than one agent: the projects and tags the
+        /// comparison covers (empty: none in common); `None` without it.
+        same_work: Option<Vec<String>>,
+        /// Each agent with a change or a taken task in the window, in name order.
+        agents: Vec<AgentScorecard>,
     },
 }

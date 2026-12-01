@@ -346,6 +346,18 @@ mod tests {
         out
     }
 
+    #[test]
+    fn r_3_1_85_a_bad_show_is_the_first_error_even_when_a_repeated_show_follows() {
+        // R-3.1.85: `show: x` is a bad value and the `show: notes` after it is repeated, so the
+        // block has no `show:`, its kind is `tasks`, and `project:` above them is no error: the
+        // first error is the bad value (a case the property test found, with its oracle fixed).
+        let err = read_stats_body("project: web\nshow: x\nshow: notes\n", 3).unwrap_err();
+        assert_eq!(
+            (err.line, err.code, err.key.as_str()),
+            (4, StatsBlockErrorCode::BadValue, "show")
+        );
+    }
+
     const PIECES: [&str; 14] = [
         "show: tasks",
         "show: notes",
@@ -393,13 +405,18 @@ mod tests {
                 }
                 if let Some(e) = &b.error {
                     prop_assert!(e.line > b.line);
-                    // It is the first: with its line blanked, no earlier line is refused.
+                    // It is the first: with its line blanked, no earlier line is refused. The
+                    // later lines with its key, each a `repeated` error after it, are blanked too:
+                    // left in, one would take the key's place and give an earlier line a meaning
+                    // it didn't have (R-3.1.85: `show: x` then `show: notes` reads as no `show:`,
+                    // so a `project:` above them is no error).
                     let body_first = b.line + 1;
                     let skip = usize::try_from(e.line - body_first).unwrap();
+                    let key_of = |l: &str| l.trim().split_once(':').map_or(l.trim(), |(k, _)| k.trim()).to_owned();
                     let blanked: Vec<&str> = text[b.content_span.range()]
                         .lines()
                         .enumerate()
-                        .map(|(i, l)| if i == skip { "" } else { l })
+                        .map(|(i, l)| if i == skip || (i > skip && key_of(l) == e.key) { "" } else { l })
                         .collect();
                     if let Err(after) = read_stats_body(&blanked.join("\n"), body_first) {
                         prop_assert!(after.line > e.line, "{:?} then {:?}", e, after);

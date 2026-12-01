@@ -189,7 +189,7 @@ pub const TOOLS: [ToolSpec; 31] = [
     },
     ToolSpec {
         name: "vault_stats",
-        description: "Numbers from the vault's index and history, never by re-reading files. `kind`: `notes` (notes, links, broken links, orphans); `tasks` (open, done, cancelled, overdue now, done per day over `days`, default 28, optionally one `project`); `actors` (per actor and UTC day over `days`: changes, created, completed, reopened, cancelled, removed, claimed, released, outcomes, undone_by_others; optionally one `actor`); or a page of a note-health list: `orphans`, `broken` (links naming nothing), `hubs` (most linked first) or `untouched` (no change for `months`, default 6), `limit` per page (50, at most 500), continued with the page's `next` as `cursor`.",
+        description: "Numbers from the vault's index and history, never by re-reading files. `kind`: `notes` (notes, links, broken links, orphans); `tasks` (open, done, cancelled, overdue now, done per day over `days`, default 28, optionally one `project`); `actors` (per actor and UTC day over `days`: changes, created, completed, reopened, cancelled, removed, claimed, released, outcomes, undone_by_others; optionally one `actor`); `agents` (each agent's track record over `days`: tasks taken, finished, handed back and still open, finish rate, claim to done and working time as median and 80th percentile minutes, questions asked and the people's answer time, Outcomes given, and what people had to do afterwards: changes undone within 14 days, tasks reopened within 14 days, lines reworked within 7 days, lint introduced; every rate as `{hits, n, rate, low, high, show}` with its 95% Wilson interval, `show: few` under 5 cases; no overall score; optionally one `actor`, `project` and `tag`, and `same_work` (default true) to compare only on projects and tags where each agent took 5 or more tasks; for now, any agent can read every agent's record, its own included); or a page of a note-health list: `orphans`, `broken` (links naming nothing), `hubs` (most linked first) or `untouched` (no change for `months`, default 6), `limit` per page (50, at most 500), continued with the page's `next` as `cursor`.",
         read_only: true,
         destructive: false,
     },
@@ -1578,8 +1578,7 @@ fn get_graph(s: &Session, a: args::GetGraph) -> Result<Value, ToolError> {
     Ok(json!(graph))
 }
 
-/// `vault_stats` (R-3.3.107): the session's `stats` or a page of `note_health`. Agent
-/// scorecards (docs/proposals/agent-scorecards.md) add a kind here.
+/// `vault_stats` (R-3.3.107, R-3.3.109): the session's `stats` or a page of `note_health`.
 fn vault_stats(s: &Session, a: &args::VaultStats) -> Result<Value, ToolError> {
     let stats = |kind| {
         s.stats(&StatsRequest {
@@ -1587,6 +1586,8 @@ fn vault_stats(s: &Session, a: &args::VaultStats) -> Result<Value, ToolError> {
             days: a.days,
             project: a.project.clone(),
             actor: a.actor.clone(),
+            tag: a.tag.clone(),
+            same_work: a.same_work,
         })
         .map(|v| json!(v))
         .map_err(with_field)
@@ -1605,12 +1606,13 @@ fn vault_stats(s: &Session, a: &args::VaultStats) -> Result<Value, ToolError> {
         "notes" => stats(StatsKind::Notes),
         "tasks" => stats(StatsKind::Tasks),
         "actors" => stats(StatsKind::Actors),
+        "agents" => stats(StatsKind::Agents),
         "orphans" => health(HealthKind::Orphans),
         "broken" => health(HealthKind::Broken),
         "hubs" => health(HealthKind::Hubs),
         "untouched" => health(HealthKind::Untouched),
         other => Err(invalid(format!(
-            "kind must be notes, tasks, actors, orphans, broken, hubs or untouched, not `{other}`"
+            "kind must be notes, tasks, actors, agents, orphans, broken, hubs or untouched, not `{other}`"
         ))
         .with_data(json!({ "field": "kind" }))),
     }

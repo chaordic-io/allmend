@@ -1,7 +1,7 @@
 // The Insights page (R-3.6.127 to R-3.6.130; docs/proposals/insights.md §3.6): the vault's link
 // graph, its notes' health, its task stats and what people and agents did. Every number is the
 // core's (R-3.10.47), each answer bounded; nothing here walks the files.
-import { useId, useMemo, useState, type SyntheticEvent } from "react";
+import { useId, useMemo, useState } from "react";
 import { useCore } from "../../core/CoreProvider";
 import type { Stats, Subgraph, VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
@@ -13,9 +13,10 @@ import { go } from "../go";
 import { useLoad, type Load } from "../useLoad";
 import { GraphCanvas } from "./GraphCanvas";
 import { byProminence } from "./graphModel";
-import { Choice } from "./Choice";
+import { Choice, TagField, useProjectChoice } from "./Choice";
 import { HealthLists } from "./HealthLists";
 import { useNodeName } from "./LocalGraph";
+import { AgentComparison } from "./Scorecards";
 import { StatsResult, useActorName } from "./StatsParts";
 
 /** Above this many notes the overview comes clustered by folder (R-3.2.37; insights §Q3 (a)). */
@@ -63,7 +64,6 @@ function GraphTab({ vault }: { readonly vault: VaultId }) {
   const nameOf = useNodeName();
   const [folder, setFolder] = useState("");
   const [tag, setTag] = useState("");
-  const [typed, setTyped] = useState("");
   const [shown, setShown] = useState(LIST_PAGE);
   const graph = useLoad(
     () => core.graph(vault, { filter: { folder: folder === "" ? null : folder, tag: tag === "" ? null : tag }, max_nodes: OVERVIEW_MAX_NODES }),
@@ -80,11 +80,6 @@ function GraphTab({ vault }: { readonly vault: VaultId }) {
     else go(formatHash({ section: "notes", path: node.path, ...inVault(vault) }));
   };
   const parts = folder === "" ? [] : folder.split("/");
-  const onTag = (event: SyntheticEvent) => {
-    event.preventDefault();
-    setTag(typed.trim().replace(/^#/, ""));
-    setShown(LIST_PAGE);
-  };
   return (
     <>
       <div className="insights__filters">
@@ -124,22 +119,12 @@ function GraphTab({ vault }: { readonly vault: VaultId }) {
             ))}
           </ol>
         </nav>
-        <form className="insights__field" role="search" onSubmit={onTag}>
-          <label>
-            <span>{t("graph.tag")}</span>
-            <input
-              type="search"
-              value={typed}
-              placeholder={t("graph.tagPlaceholder")}
-              onChange={(event) => {
-                setTyped(event.currentTarget.value);
-              }}
-            />
-          </label>
-          <button type="submit" className="button button--small">
-            {t("graph.apply")}
-          </button>
-        </form>
+        <TagField
+          onTag={(next) => {
+            setTag(next);
+            setShown(LIST_PAGE);
+          }}
+        />
       </div>
       {graph.status === "loading" && <p className="section__status">{t("list.loading")}</p>}
       {graph.status === "error" && <CoreErrorMessage error={graph.error} />}
@@ -244,34 +229,23 @@ function NotesTab({ vault }: { readonly vault: VaultId }) {
 
 /** Task stats over a window, for the vault or one project (R-3.6.129). */
 function TasksTab({ vault }: { readonly vault: VaultId }) {
-  const t = useT();
   const core = useCore();
   const { revision } = useAppState();
   const [days, setDays] = useState(28);
-  const [chosen, setProject] = useState("");
-  const projects = useLoad(() => core.listProjects({ kind: "vault", vault }), [core, vault, revision]);
-  const options = projects.status === "ready" ? projects.value.filter((p) => p.vault === vault) : [];
-  // A chosen project that is gone (its folder deleted, here or by sync) is all projects again,
-  // as the field then shows, so its stats never stay on "not found".
-  const project = projects.status === "ready" && !options.some((p) => p.key === chosen) ? "" : chosen;
+  const [project, projectField] = useProjectChoice(vault);
   const stats = useLoad(() => core.stats(vault, { kind: "tasks", days, project: project === "" ? null : project }), [core, vault, days, project, revision]);
   return (
     <>
       <div className="insights__filters">
         <WindowSelect days={days} onDays={setDays} />
-        <Choice
-          label={t("stats.project")}
-          value={project}
-          options={[{ value: "", label: t("stats.allProjects") }, ...options.map((p) => ({ value: p.key, label: p.title }))]}
-          onChange={setProject}
-        />
+        {projectField}
       </div>
       <StatsLoaded vault={vault} stats={stats} revision={revision} />
     </>
   );
 }
 
-/** What each person and agent did over a window (R-3.6.130), from history's daily buckets. */
+/** What each person and agent did over a window (R-3.6.130), from history's daily buckets, then the agents' track record (R-3.6.133). */
 function PeopleTab({ vault }: { readonly vault: VaultId }) {
   const t = useT();
   const core = useCore();
@@ -288,6 +262,7 @@ function PeopleTab({ vault }: { readonly vault: VaultId }) {
         <Choice label={t("stats.actor")} value={actor} options={[{ value: "", label: t("stats.everyone") }, ...actors.map((a) => ({ value: a.actor, label: nameOf(a.actor) }))]} onChange={setActor} />
       </div>
       <StatsLoaded vault={vault} stats={stats} revision={revision} actor={actors.some((a) => a.actor === actor) ? actor : null} />
+      <AgentComparison vault={vault} days={days} />
     </>
   );
 }

@@ -26,6 +26,9 @@ unicode-normalization.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Warnings from the core itself (a history version that stays unreadable, E9); the binaries
+# install the subscriber.
+tracing.workspace = true
 sha2.workspace = true
 hex.workspace = true
 diffy.workspace = true
@@ -56,3 +59,4 @@ proptest.workspace = true
 insta.workspace = true
 tempfile.workspace = true
 test-support.workspace = true
+tracing-subscriber.workspace = true

@@ -2640,6 +2640,7 @@ mod people_list;
 mod procedures;
 mod projects;
 mod reads;
+mod scorecards;
 mod statuses;
 mod subtrees;
 mod templates;

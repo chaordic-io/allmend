@@ -1720,7 +1720,7 @@ export interface HealthPage {
 }
 
 /** session::api::StatsKind. */
-export type StatsKind = "notes" | "tasks" | "actors";
+export type StatsKind = "notes" | "tasks" | "actors" | "agents";
 
 /** session::api::StatsRequest. */
 export interface StatsRequest {
@@ -1729,8 +1729,80 @@ export interface StatsRequest {
   readonly days?: number | null;
   /** For `tasks`: one project's, by key. */
   readonly project?: string | null;
-  /** For `actors`: one actor (`agent:claude`). */
+  /** For `actors`: one actor (`agent:claude`); for `agents`, one agent. */
   readonly actor?: string | null;
+  /** For `agents`: only tasks with this tag (nested tags too). */
+  readonly tag?: string | null;
+  /** For `agents`: compare on the same work (default true, R-3.2.45). */
+  readonly same_work?: boolean | null;
+}
+
+/** history::scorecard::Rate (R-3.2.44): a proportion with its count and 95% Wilson interval. */
+export interface Rate {
+  readonly hits: number;
+  readonly n: number;
+  /** hits ÷ n; null without cases. */
+  readonly rate: number | null;
+  readonly low: number | null;
+  readonly high: number | null;
+  /** `few`: counts only ("too few to say"); `range`: with the interval; `rate`: the rate alone. */
+  readonly show: "few" | "range" | "rate";
+}
+
+/** history::scorecard::Spread: durations' count, median and 80th percentile, in minutes. */
+export interface Spread {
+  readonly n: number;
+  readonly median_minutes: number;
+  readonly p80_minutes: number;
+}
+
+/** session::api::WorkCounts (R-3.2.42): what an agent took and how each taking ended. */
+export interface WorkCounts {
+  readonly taken: number;
+  readonly unclaimed: number;
+  readonly finished: number;
+  readonly handed_back: number;
+  readonly released_by_others: number;
+  readonly closed_by_others: number;
+  readonly closed_with_parent: number;
+  readonly still_open: number;
+  readonly went_stale: number;
+  readonly external: number;
+}
+
+/** session::api::AgentScorecard (R-3.10.48). */
+export interface AgentScorecard {
+  /** As its newest change spells it: `agent:claude`. */
+  readonly agent: string;
+  readonly claim: ClaimMode;
+  readonly work: WorkCounts;
+  readonly finish_rate: Rate;
+  readonly claim_to_done: Spread | null;
+  readonly working_time: Spread | null;
+  readonly waiting_minutes: number;
+  readonly questions: number;
+  readonly answered: number;
+  readonly answer_time: Spread | null;
+  readonly outcomes: Rate;
+  readonly reopened: Rate;
+  readonly reopened_pending: number;
+  /** Reopened by someone else so far within 14 days, settled or not: a count that only grows. */
+  readonly reopened_count: number;
+  readonly changes: number;
+  readonly undone: Rate;
+  readonly undone_pending: number;
+  readonly undone_count: number;
+  readonly reworked: Rate;
+  readonly reworked_pending: number;
+  readonly reworked_count: number;
+  readonly lint: Rate;
+  readonly lint_codes: Readonly<Record<string, number>>;
+  /** Each week's first day (UTC) and the tasks finished in it, oldest first. */
+  readonly finished_per_week: readonly { readonly day: string; readonly count: number }[];
+  /** `project:<key>` or `#tag`, with the counts of its tasks. */
+  readonly groups: readonly { readonly group: string; readonly counts: WorkCounts }[];
+  /** With the same-work comparison: its compared tasks of all it took. */
+  readonly coverage: Rate | null;
 }
 
 /** index `TaskTotals` (R-3.2.38). */
@@ -1777,4 +1849,14 @@ export type Stats =
       readonly totals: TaskTotals;
       readonly done_per_day: readonly { readonly day: string; readonly count: number }[];
     }
-  | { readonly kind: "actors"; readonly from: string; readonly to: string; readonly actors: readonly ActorStats[] };
+  | { readonly kind: "actors"; readonly from: string; readonly to: string; readonly actors: readonly ActorStats[] }
+  | {
+      readonly kind: "agents";
+      readonly from: string;
+      readonly to: string;
+      readonly project: string | null;
+      readonly tag: string | null;
+      /** The projects and tags compared on; null without the comparison (R-3.2.45). */
+      readonly same_work: readonly string[] | null;
+      readonly agents: readonly AgentScorecard[];
+    };
