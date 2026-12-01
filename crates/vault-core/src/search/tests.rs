@@ -1071,6 +1071,42 @@ proptest! {
 const OR_WORDS: [&str; 5] = ["apple", "berry", "cherry", "lemon", "fig"];
 
 #[test]
+fn r_3_1_77_a_procedures_steps_are_no_task_hits_until_it_is_unmarked() {
+    // R-3.1.77: a procedure's steps are no tasks in ranked search, the note is still found;
+    // unmarking the note brings its steps back as task hits, marking it takes them out again.
+    // The marking is in the note's own text, so its content hash covers it.
+    let mut s = session(&[(
+        "Hand-over.md",
+        "---\ntype: procedure\n---\n# Hand-over\n\n- [ ] Book the venue\n",
+    )]);
+    let hits = |s: &Session| -> (usize, usize) {
+        let count = |kind| {
+            s.search(&SearchRequest {
+                text: "venue".into(),
+                kind,
+                limit: Some(10),
+                ..SearchRequest::default()
+            })
+            .unwrap()
+            .total
+        };
+        (count(SearchScope::Tasks), count(SearchScope::Notes))
+    };
+    assert_eq!(
+        hits(&s),
+        (0, 1),
+        "a procedure's step is no task, its note is found"
+    );
+    let note = vp("Hand-over.md");
+    s.apply_ops(&[Op::UnmarkProcedure { note: note.clone() }], &Actor::App)
+        .unwrap();
+    assert_eq!(hits(&s).0, 1, "unmarked: its step is a task hit");
+    s.apply_ops(&[Op::MarkProcedure { note }], &Actor::App)
+        .unwrap();
+    assert_eq!(hits(&s), (0, 1), "marked again: its step is gone");
+}
+
+#[test]
 fn r_3_1_75_a_new_templates_folder_reaches_ranked_search() {
     // Regression: a note that stopped being a template when `templates` changed kept its tasks
     // out of ranked search until a rebuild, its text being unchanged.

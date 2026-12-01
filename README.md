@@ -42,7 +42,7 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   `allmend` CLI and keeps a copy of it in a fixed folder for you (on Linux
   `~/.local/share/allmend/bin/allmend`), so an agent's setup can point there. Static Linux builds of the CLI, with checksums, come from CI for containers.
 - **Notes:** a live-preview markdown editor with a formatting toolbar, tables, code blocks with
-  syntax highlighting, Mermaid diagrams, formulas (`$…$` and `$$…$$`; a price such as `$20–$30`
+  syntax highlighting, Mermaid diagrams (C4 architecture diagrams included), formulas (`$…$` and `$$…$$`; a price such as `$20–$30`
   stays text), find and replace, attachments (inline images, PDF previews), a notes tree with
   folders and files, and print or save as PDF. An outline of the note's headings beside it; a
   note embedded in another with `![[Note]]` (read-only, with a button to open it); templates with
@@ -53,6 +53,11 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   for done (or cancelled) plus your own in-between statuses (In progress, Blocked and Waiting to
   start with), three priorities, subtasks, blockers,
   recurring tasks, assignees; saved views written as query blocks in notes.
+- **Procedures:** mark any note as a procedure (a checklist, with `{{inputs}}` and decision
+  points whose options lead to `##` sections) and start it as a run: one task with the steps as
+  subtasks, the inputs filled in. Completing a decision asks which option was chosen and adds that
+  branch's steps to the run; each run shows how far along it is and what it waits on. Agents do the
+  same with `allmend run` and `allmend done --option`, or through MCP.
 - **Quick capture** with natural-language dates ("Call Bob tomorrow 3pm #work p1") from a global
   hotkey in the app or `allmend add` in a terminal. Date phrases are read in English for now. On
   Linux the global hotkey works under X11 only; under Wayland, bind a desktop shortcut to
@@ -68,7 +73,8 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   Spanish, Dutch, Swedish, Danish, Norwegian Bokmål and Finnish, with light and dark themes.
 - **The `allmend` CLI:** add, list, show, complete, edit, claim and release tasks; show, write,
   append to, edit, rename, move and delete notes (a new one from a template with `--template`),
-  today's note with `allmend daily`; projects, folders, files and attachments; search,
+  today's note with `allmend daily`; procedures (`allmend procedures`, `allmend run`, `allmend
+  procedure mark`); projects, folders, files and attachments; search,
   lint, history and undo; a note's versions (`allmend note history`, `note show --at`,
   `note restore`, `note deleted`).
 - **Connect an agent** (desktop app, Settings → Agents): pick the agent app and Allmend sets it up
@@ -112,19 +118,16 @@ desktop and web apps can't yet. It becomes part of a release with app sync (belo
 
 Planned, in roughly this order. None of it is in the first release.
 
-1. **LikeC4 diagrams** in notes, next to Mermaid.
-2. **Procedures:** checklists with decision points and branches, run as task trees that people and
-   agents work through together.
-3. **Insights:** a link graph, note health (orphans, broken links) and stats on tasks, projects,
+1. **Insights:** a link graph, note health (orphans, broken links) and stats on tasks, projects,
    people and agents.
-4. **App sync:** the desktop and web apps sign in to a sync server and keep vaults in sync.
-5. **Notifications:** reminders, due and overdue tasks, and work assigned to you or waiting on you,
+2. **App sync:** the desktop and web apps sign in to a sync server and keep vaults in sync.
+3. **Notifications:** reminders, due and overdue tasks, and work assigned to you or waiting on you,
    on desktop, web and mobile.
-6. **Mobile:** iOS and Android apps with quick capture and widgets.
-7. **Sharing:** vaults shared with a team, with members and roles. The one-liner then becomes:
+4. **Mobile:** iOS and Android apps with quick capture and widgets.
+5. **Sharing:** vaults shared with a team, with members and roles. The one-liner then becomes:
    *where you, your team and your agents get work done together, in files you own.* A hosted
    service run by us, next to self-hosting, comes with it.
-8. **Approvals:** when an agent needs to act on the outside world (deploy, send, pay), it asks, you
+7. **Approvals:** when an agent needs to act on the outside world (deploy, send, pay), it asks, you
    approve, and the action is carried out with credentials the agent never sees. The gateway that
    does this will be a separate product.
 

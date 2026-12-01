@@ -68,6 +68,7 @@ import { linkContext } from "../linkContext";
 import { OutcomeBridge, useAskOutcome, useCompleteOp } from "../tasks/Outcome";
 import { Outline } from "./Outline";
 import { useBookmarkItem } from "../notes/bookmarks";
+import { useProcedureItems } from "../notes/procedures";
 import { currentHeading, sameOutline } from "./outline";
 
 /** What a change to a line's task does: its op, and what follows the result (see `taskOpRef`). */
@@ -1049,6 +1050,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const copyLink = useCopyLink();
   const bookmarkTarget = useMemo(() => ({ kind: "note" as const, path }), [path]);
   const bookmarkItem = useBookmarkItem(appState, vault.id, bookmarkTarget);
+  // "Mark as procedure", or "Start procedure…" and "Unmark as procedure" (R-3.6.117).
+  const procedureItems = useProcedureItems(vault.id);
 
   const backlinks = useLoad(() => core.backlinks(vault.id, path), [core, vault.id, path, revision]);
   // This note's conflict cards (R-3.6.22): its vault's, not another vault's note at the same path.
@@ -1128,6 +1131,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 },
                 // "Bookmark" / "Remove bookmark" (R-3.6.105).
                 ...(bookmarkItem === null ? [] : [bookmarkItem]),
+                ...procedureItems.items(path, title),
                 // "History" (R-3.6.112): the note's versions beside it.
                 {
                   key: "history",
@@ -1144,6 +1148,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               <span aria-hidden="true">{GLYPHS.more}</span>
             </RowMenu>
           )}
+          {procedureItems.dialog}
         </div>
         {outlineOpen && (
           <div ref={outlinePopover} id={outlinePopoverId} className="note__outline-popover">

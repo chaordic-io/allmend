@@ -17,6 +17,7 @@ import { TitleText } from "./TitleText";
 import { TitleLinkStates, useTitleLinkStates } from "./titleChips";
 import { useOpenTaskNote, useOpenTitleLink } from "./titleLinks";
 import { BlockerSections } from "./Blockers";
+import { RunSection } from "./RunSection";
 import { isOpened, refOf, useTaskActions, type OpenedTask } from "./useTaskActions";
 import { canRelease, canTake, holdShown } from "./claims";
 import { HoldChip } from "./Hold";
@@ -123,6 +124,8 @@ export function TaskDetailPanel({
               </a>
             </dd>
           </dl>
+          {/* The run it is in (R-3.6.120): how far along, what it waits on, and "Continue the run". */}
+          <RunSection detail={detail.value} onOpenTask={onOpenTask} />
           {detail.value.subtasks.length > 0 && (
             <section className="detail__section">
               <h3>{t("detail.subtasks")}</h3>

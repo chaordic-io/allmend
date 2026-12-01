@@ -9,6 +9,11 @@ export type Section = (typeof SECTIONS)[number];
 export const PAGES = ["conflicts", "settings", "search", "help", "deleted"] as const;
 export type Page = (typeof PAGES)[number];
 
+/** A project page's tabs (06 "Projects"): its tasks, its notes, its procedures (R-3.6.117). */
+export const PROJECT_TABS = ["tasks", "notes", "procedures"] as const;
+export type ProjectTab = (typeof PROJECT_TABS)[number];
+const isProjectTab = (tab: string): tab is ProjectTab => (PROJECT_TABS as readonly string[]).includes(tab);
+
 /**
  * A route to something inside a vault carries the vault (`?vault=<id>`) when it was opened from a
  * list that spans vaults, so a note of the second open vault never opens in the first one. Without
@@ -25,7 +30,7 @@ export type Route =
   | { readonly section: "views"; readonly path?: string; readonly vault?: string }
   /** A note, optionally scrolled to a 1-based line (task `o`, 06). */
   | { readonly section: "notes"; readonly path?: string; readonly line?: number; readonly vault?: string }
-  | { readonly section: "projects"; readonly key?: string; readonly tab?: "tasks" | "notes"; readonly vault?: string };
+  | { readonly section: "projects"; readonly key?: string; readonly tab?: ProjectTab; readonly vault?: string };
 
 /** Where the app opens. */
 export const DEFAULT_ROUTE: Route = { section: "today" };
@@ -132,7 +137,7 @@ export function parseHash(hash: string): Route | null {
       if (rest.length !== 1 || tail === "") return null;
       const tab = params.get("tab");
       if (tab === undefined) return others === 0 ? { section: head, key: tail, ...inVault } : null;
-      if (others !== 1 || (tab !== "tasks" && tab !== "notes")) return null;
+      if (others !== 1 || !isProjectTab(tab)) return null;
       return { section: head, key: tail, tab, ...inVault };
     }
   }

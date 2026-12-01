@@ -10,7 +10,7 @@ import type { Blocker, LinkedTask, NotePath, Op, TaskId, TaskRow } from "../../c
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
 import { detailOf, keyOf, refOf, task } from "../../test/fakeCore";
-import { present, rowOf, showInbox } from "../../test/render";
+import { openDetails, present, rowOf, showInbox } from "../../test/render";
 import { BLOCKER_MATCHES, blockerQuery, openBlockers } from "./Blockers";
 
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
@@ -92,11 +92,6 @@ function wordsOf(query: string): string[] {
 const searchOptions = (panel: HTMLElement) => [...panel.querySelectorAll(".blocker-search__option")];
 const chipOf = (row: HTMLElement) => row.querySelector<HTMLElement>(".chip--blocked");
 
-/** Opens a row's details and waits for its panel. */
-async function openDetails(list: HTMLElement, title: string) {
-  await userEvent.click(within(rowOf(list, title)).getByRole("button", { name: say("task.openDetails", { title }) }));
-  return await screen.findByRole("complementary", { name: title });
-}
 
 describe("R-3.6.69: a blocked task's row", () => {
   it("names its one open blocker in a chip beside the status chip, never in its place", async () => {

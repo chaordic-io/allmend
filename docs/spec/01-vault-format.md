@@ -438,6 +438,63 @@ Date: {{date}}
 - [ ] Send the notes @due({{date+1d}})
 ```
 
+## Procedures
+
+A procedure is any note marked `type: procedure` (written by "Mark as procedure", `allmend procedure
+mark`), wherever it is; in a project's folder it is that project's, elsewhere the vault's (SPEC
+R-3.1.77). Its tasks are not tasks until it is run, as a template's. The tasks under no `##` heading
+are the main path; each `##` section is a branch; a step whose subtasks end in `→ [[#Section]]` is a
+decision with those options; `inputs:` lists the `{{names}}` a run asks for; `@due(+2d)` counts from
+the day the steps go into a run:
+
+```markdown
+---
+type: procedure
+inputs: [client, plan owner]
+---
+# Client onboarding
+
+- [ ] Send the welcome pack to {{client}} @assign({{plan owner}}) @due(+2d)
+- [ ] Decide: which plan is {{client}} on?
+  - [ ] Standard → [[#Standard setup]]
+  - [ ] Enterprise → [[#Enterprise setup]]
+- [ ] Kick-off call with {{client}}
+
+## Standard setup
+- [ ] Turn on the standard workspace
+
+## Enterprise setup
+- [ ] Ask security for the review
+```
+
+A run is ordinary tasks (SPEC R-3.1.78, R-3.1.79; the `Inputs:` lines, the ids on every task and
+`@continued` assumed 2026-12-01, not confirmed):
+
+```markdown
+- [ ] Client onboarding: Acme [[Client onboarding]] @id(t-4k2p) @procedure-version(8aea93b8) @procedure(procedures/Client onboarding.md)
+  Inputs:
+  - client: Acme
+  - [ ] Send the welcome pack to Acme @due(2026-12-03) @id(t-5m3q)
+  - [x] Decide: which plan is Acme on? @done(2026-12-02) @id(t-6n4r)
+    - [-] Standard → [[Client onboarding#Standard setup]] @cancelled(2026-12-02) @id(t-7p5s)
+    - [x] Enterprise → [[Client onboarding#Enterprise setup]] @done(2026-12-02) @id(t-8q6t) @continued
+  - [ ] Ask security for the review @id(t-9r7v)
+  - [ ] Kick-off call with Acme @blocked-by(t-9r7v) @id(t-2s8w)
+```
+
+`@procedure(<path>)` marks the run's task and names its procedure; a rename rewrites it.
+`@procedure-version(<hash>)` records the procedure's version the run started from (its steps and
+inputs, SPEC R-3.1.81; assumed 2026-12-01, not confirmed), so the app can say when the procedure
+changed since. `procedure:` in a query finds the runs (SPEC R-3.2.35). Completing a
+decision with one option ticked adds that option's section after it in the same change, marks the
+option `@continued`, and moves the steps waiting on the decision onto the branch's last step; the
+branches not chosen never appear. Completing it with an option (`allmend done --option`, the app's
+decision dialog) ticks that option and cancels the others (SPEC R-3.1.79; assumed 2026-12-01, not
+confirmed). A run's and a branch's steps are always written open, whatever the procedure says
+(SPEC R-3.1.78; assumed 2026-12-01, not confirmed). `allmend lint` reports a decision ticked without its branch
+(`procedure-branch-pending`, which `lint --fix` adds), an option naming no section, a `{{…}}` that is
+no input, a `@procedure` naming no procedure, and a section added more than ten times (SPEC R-3.1.80).
+
 ## Bookmarks
 
 `Bookmarks.md` (the `bookmarks` key) holds the bookmarks the app shows in the Notes tab: each list
@@ -488,5 +545,7 @@ Code reads `AGENTS.md` itself (SPEC R-3.3.75).
 
 `allmend lint` reports: malformed tokens, invalid dates, duplicate ids, broken links,
 recurring tasks missing their next instance, `@status` names the config does not define,
-project `status:` values other than the four and a `daily_note` pattern that names no note; as information, attachments nothing links to,
-an `AGENTS.md` without Allmend's markers and a `@status` left on a done or cancelled task. `allmend lint --fix` writes canonical forms.
+project `status:` values other than the four, a `daily_note` pattern that names no note, and the procedure problems
+(SPEC R-3.1.80); as information, attachments nothing links to,
+an `AGENTS.md` without Allmend's markers and a `@status` left on a done or cancelled task. `allmend lint --fix` writes canonical forms
+and adds a run's pending branch.

@@ -52,6 +52,7 @@ import type {
   TaskQuery,
   TaskQueryResult,
   TaskRef,
+  ProcedureSummary,
   TemplateText,
   VaultId,
   VaultScope,
@@ -145,6 +146,13 @@ export interface CoreApi {
   bookmarks(vault: VaultId): Promise<Bookmarks>;
   /** The template notes, by title (R-3.10.39). */
   templates(vault: VaultId): Promise<readonly NoteSummary[]>;
+  /** The vault's procedures by title, each with its project and inputs (R-3.10.43); start one with the `start_procedure` op. */
+  procedures(vault: VaultId): Promise<readonly ProcedureSummary[]>;
+  /**
+   * The procedures offered where a run is started (R-3.10.44, §Q4 (a)): in the project `project`
+   * (its key), its own first, then the vault-wide ones; with null, only the vault-wide ones.
+   */
+  offeredProcedures(vault: VaultId, project: string | null): Promise<readonly ProcedureSummary[]>;
   /** What "Insert template" puts at the cursor of the note `into` (R-3.10.39). */
   templateText(vault: VaultId, template: NotePath, into: NotePath | null): Promise<TemplateText>;
   /** Titles, headings and tasks matching what's typed, for `[[` autocomplete and the capture pickers (R-3.2.24). */

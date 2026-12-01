@@ -252,6 +252,19 @@ describe("R-3.6.48: a diagram can't run script (security fixture, the real libra
     }
   }, 30_000);
 
+  // Architecture diagrams are Mermaid's C4 diagrams: LikeC4 is not built (product owner,
+  // 2026-12-01: "skip likeC4, rely on Mermaid"; decision 2026-12-01-architecture-diagrams-are-mermaid-s-c4-…).
+  it("R-3.6.48: draws Mermaid's C4 diagrams, the way architecture is drawn", async () => {
+    for (const [code, label] of [
+      ['C4Context\n  title Allmend\n  Person(owner, "Owner")\n  System(app, "Allmend")\n  Rel(owner, app, "Uses")', "Allmend"],
+      ['C4Container\n  Container(core, "vault-core", "Rust")\n  Container(ui, "App", "React")\n  Rel(ui, core, "Calls")', "vault-core"],
+    ] as const) {
+      const result = await renderDiagram(code, "light");
+      if (!("svg" in result)) throw new Error(`not drawn: ${result.error}`);
+      expect(result.svg).toContain(label);
+    }
+  }, 30_000);
+
   it("draws a diagram that asks for the ELK layout with the stub that ships, so it says why it can't", async () => {
     const result = await renderDiagram("---\nconfig:\n  layout: elk\n---\nflowchart LR\n  A --> B", "light");
     expect(result).toMatchObject({ unavailable: "elk", error: expect.stringMatching(/ELK layout/) as unknown });

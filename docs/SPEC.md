@@ -455,7 +455,9 @@ them)
   naming no status of the vault, R-3.1.65), `invalid-project-status` (a project's `status:` other
   than R-3.1.67's), `unknown-blocker` (a `@blocked-by` id no task of the vault has, R-3.1.70),
   `blocker-cycle` (a task whose blockers lead back to it, R-3.1.70), `daily-note-pattern` (on
-  `.allmend/config.toml`: its `daily_note` names no note, R-3.1.74). Info: `non-canonical-task`, `unused-attachment`, `status-on-closed-task` (a done
+  `.allmend/config.toml`: its `daily_note` names no note, R-3.1.74), `procedure-unknown-input`,
+  `procedure-invalid-inputs`, `unknown-procedure`, `procedure-branch-pending` and `procedure-loop`
+  (R-3.1.80); `procedure-missing-section` is an error. Info: `non-canonical-task`, `unused-attachment`, `status-on-closed-task` (a done
   or cancelled task that still has `@status`, R-3.1.65),
   `floating-time` (a `@start`,
   `@due` or `@remind` time without a zone, R-3.1.62), `agents-md-unmanaged` (the root `AGENTS.md`
@@ -482,7 +484,8 @@ them)
   links to it rewritten (R-3.1.49), after writing into it the key generated from its title when it
   has no `key:` and no project has that key, so `@project` tokens keep resolving; one whose folder is
   taken (letter case ignored) is left and still reported (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md). Everything else is left for a
-  person. Fixing again after applying it changes nothing.
+  person. It also adds every run's pending branch (R-3.1.80). Fixing again after applying it
+  changes nothing.
 - **R-3.1.57** Appending to a note adds the text, with its line breaks made the note's dominant
   line ending (R-3.1.4; LF in a new note) and a final one, at
   the end of the note or at the end of the section of the first heading with that exact text
@@ -758,6 +761,95 @@ them)
   copy, unknown placeholders survive, expanding a copy again changes nothing, a template
   without variables is copied unchanged but for its title line, and for any title a copy's
   frontmatter is read and its `title: {{title}}` reads back as exactly the title.
+**Procedures** (docs/proposals/procedures.md, steps 1 to 6)
+
+- **R-3.1.77** A procedure (decision 2026-11-27-procedures-have-branches-from-the-start-vault-wide-and-per-project;
+  §Q0 (a)): any note whose frontmatter says `type: procedure` (exactly, as `type: project` marks a
+  project's `index.md`), wherever it is; no folder makes a note one. Inside a project's folder, at
+  any depth, it is that project's; anywhere else it is vault-wide. It is an ordinary note (shown,
+  searched, linked, edited), and reading it as a procedure changes nothing: it is parsed as every
+  note is, so parse then write gives the same bytes (property test). Its tasks are no tasks of the
+  vault, as a template's are (R-3.1.75, the same flag in the index): in no list, query, agenda,
+  lookup by `@id`, task tree or task search hit, and lint runs none of its task checks on them. Its
+  structure: the **main path** is its top-level tasks under no `##` heading (before the first, or
+  after a later `#`); each `##` heading starts a **section** (a branch) holding the top-level tasks
+  under it, deeper headings included, up to the next `#` or `##`. A **step** is a top-level task
+  with its subtasks and description. A **decision** is a task with at least one direct subtask whose
+  title ends in `→ [[#Section]]`; its **options** are its direct subtasks, each naming the section
+  its link's heading part names (matched ignoring letter case, the first of that name), or none
+  when it has no arrow (it only records the choice). **Inputs** are the names `inputs:` lists (a
+  YAML list, or one name), in the order a run asks for them; a `{{name}}` in a step is filled from
+  them, names compared as R-3.1.76 compares variables; a name that is empty, holds `:`, `{`, `}` or
+  a line break, or is a template variable is no input. `@start`, `@due` and `@remind` values
+  `+Nd`, `-Nd`, `+Nw`, `+Nm` (R-3.1.76's offsets) are relative to the day the steps go into a run.
+  `->` is an arrow too (assumed 2026-12-01, not confirmed). A `#` heading after a section returns
+  to the main path (assumed 2026-12-01, not confirmed). Property tests pin that no note without the
+  marker is a procedure and that every top-level task is in exactly one area.
+- **R-3.1.78** A run (§Q2 (a), §Q4 (a)): starting a procedure writes one task, the **run's task**,
+  where a task would go (R-3.1.43): by default the project's note for a project's procedure, else
+  the Inbox; never a procedure (a target that is one is refused). Its line is the run's title, a
+  wiki link to the procedure (by title, file name or path, whichever names it alone) and
+  `@procedure(<vault path>)`, the token that marks the run and names its procedure (an unknown key
+  to R-3.1.16, kept as any is; a rename or move of the procedure rewrites it with the links,
+  R-3.1.49). Below it, an `Inputs:` description line (always this English word, as `Outcome:`)
+  with a bullet `- <name>: <value>` per input given, which the run's later branches are filled
+  from; then the main path's steps as its subtasks: ids dropped (R-3.1.76), `[[#Section]]` links
+  pointing at the procedure (`[[Procedure#Section]]`), inputs and template variables filled in
+  (`{{title}}` the run's title, `{{date}}` the start day), relative dates made dates. Every task of
+  the run gets a new `@id` (none a procedure's or any note's), and every top-level step after a
+  decision gets `@blocked-by` the nearest decision before it. A value with a line break, or one
+  that would add or remove a token, task or list item, is refused, as is an input the procedure
+  does not have; nothing is written then. The run's tasks are real tasks of the vault.
+  The run's title is the procedure's title, then `: ` and the first input given, unless one is given (assumed 2026-12-01, not confirmed).
+  An input given no value stays `{{name}}` in the run, and gets no `Inputs:` bullet (assumed 2026-12-01, not confirmed).
+  The inputs are kept as `Inputs:` bullets in the run's task, so a later branch reads them from the file (assumed 2026-12-01, not confirmed).
+  Every task of a run has an `@id`, and each top-level step after a decision waits on the nearest decision before it (assumed 2026-12-01, not confirmed).
+  A run's steps are always written open: every task it copies is `[ ]` and loses its `@done(…)` and `@cancelled(…)`, whatever the procedure note says (a step written ticked or cancelled there, or a decision written decided), so no decision of a run is decided before someone decides it (review question vault-core-format#6; assumed 2026-12-01, not confirmed).
+  Property tests pin that a run never writes into the procedure, that every task of it is a real
+  task under the task with `@procedure`, that inputs and relative dates go in exactly, that its
+  ids are new and distinct, and that every task a run or a branch adds is open with no `@done` or
+  `@cancelled`. A run never copies `@continued` from the procedure: it is the run's own mark that a branch is in (R-3.1.79), so a copied one would keep its option from adding its branch.
+- **R-3.1.79** Continuing a run (§Q1 (a), §Q3 (a)): when a decision of a run (a task under a task
+  with `@procedure`) is done with exactly one option ticked that names a section and has no
+  `@continued`, the procedure as it is now is read and that section's steps go in right after the
+  decision's item, at its indentation, as R-3.1.78 writes steps (filled from the run's `Inputs:`,
+  `{{date}}` and relative dates from the day they are added, new ids, a decision's followers
+  blocked by it); the option gets the flag `@continued`; every task of the run `@blocked-by` the
+  decision now waits on the branch's last step. Branches not chosen never appear; a decision in a
+  branch continues the same way (nesting), and a branch whose option points back adds its section
+  again (a loop), each pass new tasks in the order they happened. It happens in the same change as
+  the completion that decides (`complete`, and `complete` with an option, which ticks it first), so
+  one undo takes both back; a decision done with no option, an option without a section, a missing
+  procedure or section, or several options ticked adds nothing.
+  The chosen option is marked `@continued` once its branch is in the run (assumed 2026-12-01, not confirmed).
+  Relative dates and `{{date}}` in a branch count from the day it is added (assumed 2026-12-01, not confirmed).
+  A decision done with several options ticked adds nothing until all but one are unticked (assumed 2026-12-01, not confirmed).
+  A branch's steps are written open as a run's are (R-3.1.78), so a branch never brings a decided decision with it and a loop goes round only when someone decides it again (review question vault-core-format#6; assumed 2026-12-01, not confirmed).
+  Completing a decision with an option (`complete` with `option`: the decision dialog, `allmend done --option`, MCP `complete_task` with `option`) settles its other options: the chosen one is ticked and every other direct subtask of the decision that is not cancelled already, open or ticked, is cancelled as `cancel` writes it (`[-]`, `@cancelled(…)`), in the same change as the completion and the branch, so one undo takes all of it back. Exactly one option is then ticked, so the branch goes in even when another was ticked before. Only the decision's direct subtasks change; their subtasks and everything else are left as they are. It is the same inside a run and outside one (an agent's question decided with `option`); a completion without `option`, and an option ticked or unticked by hand, settle nothing (review question app-ui-tasks#1; assumed 2026-12-01, not confirmed).
+  Property tests pin that each option adds exactly its section's steps and keeps the run's text,
+  that the composed edits rewrite only the lines that change, and that after `complete` with any
+  option exactly that option is ticked, every other is cancelled, no other line changes but the
+  decision's and the branch's, and undo restores the text exactly.
+- **R-3.1.80** Procedure lint (R-3.1.54): `procedure-missing-section` (error: an option of a
+  procedure pointing at no `##` section of it), `procedure-unknown-input` (a `{{…}}` in a step that
+  is no input and no template variable), `procedure-invalid-inputs` (an `inputs:` that is no list
+  of names), `unknown-procedure` (a run's `@procedure` naming no procedure), `procedure-branch-pending`
+  (a run's decision done with an option ticked whose branch is not in it, or with several ticked),
+  and `procedure-loop` (a section added to one run more than ten times). A link with a `{{…}}` in a
+  procedure is no broken link, as in a template. `lint --fix` continues every run whose branch is
+  pending and can be added (R-3.1.79), in the same outcome as its other rewrites, its relative dates
+  counted from the day it runs.
+- **R-3.1.81** A run knows its procedure's version (§Q1 (a); docs/proposals/procedures.md step 5):
+  starting a run writes `@procedure-version(<8 hex digits>)` on the run's task (an unknown key to
+  R-3.1.16, kept as any is; canonical order puts it before `@procedure`), the first 8 hex digits of
+  the SHA-256 of what runs are made from: the procedure's inputs, its main path's steps and each
+  section's name and steps, each step's item dedented, its `@id`s dropped and its line endings made
+  `\n`. Prose around the steps, the title, `@id`s and line endings leave it as it is. A run whose
+  recorded version is not its procedure's now was started from another version of it: its panel
+  says so (R-3.6.120) and branches keep coming from the procedure as it is now (R-3.1.79). A run
+  with no `@procedure-version`, or whose procedure is gone, is never "changed". Property tests pin
+  that the version ignores ids, line endings and prose and changes with a step's text.
+  The version is recorded in the run's line as `@procedure-version`, a hash of the steps (assumed 2026-12-01, not confirmed).
 ### 3.2 Queries and views
 [docs/spec/02-queries.md](spec/02-queries.md): the filter language shared by the UI, CLI and MCP;
 saved views as markdown. `crates/vault-core/src/query/` parses a query, prints it canonically,
@@ -869,6 +961,12 @@ resolves its relative dates and matches it against one task; the index supplies 
   and line order (R-3.3.78, R-3.10.29). The index keeps each task's blocker ids and, per id, the
   tasks naming it, so `is:blocked` and `blocks` cost a lookup per edge, never a scan of the vault
   per task, and R-3.2.28's limits hold with thousands of blockers.
+- **R-3.2.35** `procedure:<name>` finds the runs of a procedure (docs/proposals/procedures.md §3
+  "Lists and the UI"): the tasks whose `@procedure` (R-3.1.78) names it by its path, its path
+  without `.md`, or (for a name without `/`) its file name with or without `.md`, letter case and
+  Unicode form aside; `procedure:"Client onboarding"`, `procedure:[[Client onboarding]]`. A run's
+  steps carry no `@procedure` and are not matched; notes never match it (R-3.2.29). By path or file
+  name, not by the procedure's title (assumed 2026-12-01, not confirmed).
 #### 3.2.1 Index
 `crates/vault-core/src/index/` holds every client's index in memory
 (docs/decisions/2026-11-25-clients-index-in-memory-and-keep-local-history-as-files-with.md). It
@@ -1834,6 +1932,41 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   they are `note` commands because `show <id>` is a task's and `history` already lists the feed
   (assumed 2026-12-01, not confirmed). The agent guide (version 18) says how an agent takes its
   own changes back and restores a version, and the full guide lists the commands.
+- **R-3.3.102** Procedures from the command line (docs/proposals/procedures.md step 2; R-3.1.77 to
+  R-3.1.80). `allmend procedures [--project <p>]` lists the procedures, one `path  title` line
+  each with `(project <key>)` and `inputs: …` when it has them (`--json`: `list_procedures`'
+  result); with `--project`, that project's own first, then the vault-wide ones (§Q4 (a)).
+  `allmend run <procedure> [--set name=value]… [--note <note>] [--heading <h>] [--project <p>]
+  [--title <t>] [--as agent:<name>]` starts one through MCP's `start_procedure` as the actor
+  `--as` names, in the vault's zone, and prints `Started <id>`; the procedure is named by its
+  title, file name or path (letter case aside), else as a `[[link]]` names a note; none is exit 1,
+  a `--set` without `=` exit 2. `allmend done <id> --option <n|label>` decides a decision: the
+  option is ticked with the completion, the other options are cancelled, and a run continues
+  (R-3.1.79). `allmend procedure mark
+  <note>` and `allmend procedure unmark <note>` write or remove `type: procedure` as `cli`
+  (R-3.10.43). `lint` reports the procedure codes and `lint --fix` continues pending runs (R-3.1.80).
+  The proposal named marking `allmend mark <note> procedure`; it is `procedure mark`, as projects
+  have `project mark` (assumed 2026-12-01, not confirmed).
+- **R-3.3.103** Procedures through MCP (docs/proposals/procedures.md step 2): `list_procedures
+  {project?}` (read-only) gives `{procedures: [{path, title, project, inputs}]}`, every procedure,
+  or with `project` (key, title or folder name) its own first, then the vault-wide ones;
+  `start_procedure {procedure, inputs?, note?, heading?, project?, title?}` starts one as the agent
+  (R-3.1.78), where `note`, `heading` or `project` say (as `create_task`), else in the procedure's
+  project's note or the inbox, and gives `task_id` (the run's task) and `changes`; an unknown
+  procedure is `not_found`, a note that is none, an unknown input, a value that cannot go in, or a
+  target that is a procedure `invalid_input`, nothing written. `complete_task` takes `option` (its
+  number among the task's direct subtasks, from 1, or its label or title): ticked in the same
+  change as the completion, the task's other direct subtasks not cancelled already cancelled
+  (assumed 2026-12-01, not confirmed), and, in a run, the chosen branch added (R-3.1.79); an option the task
+  has not is `invalid_input`. Deciding is completing the decision, so agents and people use the
+  same operation. The agent guide gains "Following a procedure" in step 6.
+- **R-3.3.104** A run through MCP (docs/proposals/procedures.md step 5): `get_task` gives `run`, null
+  outside a run, else the session's `RunState` (R-3.10.44) for the task's run: `task` (the run's
+  task), `named`, `procedure` (`{vault, path, title}` or null when that is no procedure of the
+  vault), `progress` (`{done, total}` of the run's steps), `waiting` (the first open decision),
+  `pending` (decisions decided whose branch is not in the run yet: `allmend lint --fix` adds
+  them) and `changed` (the procedure's steps changed since the run started, R-3.1.81). The agent
+  guide's "Following a procedure" says how to read it.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -2575,7 +2708,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   e2e journey, which fails on a `securitypolicyviolation` event or a console error). Mermaid's optional ELK layout (elkjs, EPL-2.0
   or GPL-3.0, neither on the licence allow list) is not shipped and is turned down: diagrams keep
   the classic layout, and a diagram that asks for ELK shows the error (product owner, 2026-11-27; docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md). Source mode shows the code
-  only. LikeC4 is a later step (docs/decisions/2026-11-27-a-formatting-toolbar-styling-on-every-edit-and-lists-that-co.md).
+  only. Architecture diagrams are Mermaid's own C4 diagrams (`C4Context`, `C4Container`, …) in a
+  `mermaid` fence, drawn through the same pipeline (pinned in diagram.test.ts); LikeC4 is not built
+  (product owner, 2026-12-01; docs/decisions/2026-12-01-architecture-diagrams-are-mermaid-s-c4-diagrams-likec4-is-no.md).
 - **R-3.6.49** The editor has the core parse its text on every edit (`parseNote`, the same parse
   `readNote` gives, of the unsaved text), not after the save's pause, so a style shows as soon as its
   markup is complete (bold the moment the closing `**` is typed). One parse runs at a time; edits made
@@ -3545,6 +3680,55 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   so a `history_days` written by hand, synced from another device or undone shows without a
   restart; a choice just made shows until that read.
 
+- **R-3.6.117** Procedures in the app (docs/proposals/procedures.md step 4; §Q0 (a), §Q4 (a)): the
+  Notes tab has a "Procedures" section (after the recent notes, before the trees) listing the open
+  vault's vault-wide procedures by title, each a link to its note with a "…" holding "Start
+  procedure…", and "New procedure" as its "+"; it is not shown while the vault has none. A
+  project's page has a third tab, "Procedures" (`#/projects/<key>?tab=procedures`): the project's
+  own procedures, then the vault-wide ones, under their own headings, each with "Start
+  procedure…", and a "New procedure" button; with none it says how a note becomes one. A note's "…"
+  (in the editor and in the notes tree) offers "Mark as procedure", or for a procedure "Start
+  procedure…" and "Unmark as procedure" (`mark_procedure`, `unmark_procedure`, R-3.10.43); the
+  note's open editor saves first, and a toast says what changed, with Undo. The lists come from
+  the core (`offered_procedures`, R-3.10.44); the app reads no procedure's text. The section's
+  place and the tab are assumed 2026-12-01, not confirmed.
+- **R-3.6.118** "Start procedure" (step 4; §Q2 (a)): from a procedure's "…", a project's tab or the
+  one field's "Start procedure" (a picker over the vault-wide procedures by title, as the template
+  picker, R-3.6.104), a dialog titled "Start “<procedure>”" asks for each input in the procedure's
+  order, one labelled text field each, the first focused, and "Add to": the Inbox or an active
+  project, set at first to the project whose page it was started on, else the procedure's own
+  project, else the Inbox. Enter or Start sends `start_procedure` with the values typed (an empty
+  one is not sent, so the run keeps its `{{name}}`, R-3.1.78) and the target; Cancel and Escape
+  start nothing. A value the core refuses (`invalidInput`, R-3.10.44) marks its field
+  (`aria-invalid`, the reason in an alert the field is described by) until it is changed; a
+  refusal of the values together, or any other failure, is said above the buttons. Once started a
+  toast says so, with Undo, and the place the run went opens. No input is required, as the core
+  requires none (assumed 2026-12-01, not confirmed).
+- **R-3.6.119** "New procedure" (step 4; proposal §3 "Where", a convention): asks for a name, makes
+  the note in `procedures/` at the vault's top level (the Notes tab's "+", the one field's command)
+  or in the project's folder (its Procedures tab), marks it a procedure, and opens it; the toast's
+  Undo takes back both changes.
+- **R-3.6.120** A run on its tasks' panel (steps 4 and 5; §Q1 (a)): the detail panel of a run's task,
+  step or decision has a "Procedure run" section: the run's task (a button opening it in the panel,
+  left out on its own panel), the procedure (a link to its note, or "isn't a procedure in this
+  vault any more"), the progress as a bar and "N of M steps done" (the run's direct subtasks,
+  closed of all), and "Waiting on" the first open decision (a button opening it). When the
+  procedure changed since the run started (R-3.1.81) a notice says so and that steps added from now
+  on follow it as it is now. When a decision was ticked in a plain editor, so its branch is not in
+  the run yet (R-3.1.79), a status notice says so with "Continue the run", which sends
+  `continue_run` (R-3.10.44) and toasts with Undo. The notice is on the run's panel, not a
+  vault-wide banner (assumed 2026-12-01, not confirmed).
+- **R-3.6.121** The decision dialog (step 5; R-3.6.71): completing a decision (a task whose options
+  point at sections, R-3.1.77), from a row or the editor, opens the Outcome dialog whether or not a
+  task waits on it, saying the run goes on with the option chosen, with the options as radio
+  buttons in a group ("Which option was chosen?"), each its label and "then “<section>”" when it
+  has one, the one ticked already chosen when exactly one is. Complete or Skip needs an option: with
+  none, an alert says so, the group is marked invalid and the first option takes focus, and
+  nothing is completed. The op is `complete` with the Outcome (if any) and `option` (its number),
+  so the core ticks it, cancels the other options and adds its branch in the same change
+  (R-3.1.79; the other options cancelled assumed 2026-12-01, not confirmed); Cancel and Escape
+  complete nothing. The Outcome is not pre-filled from a decision's ticked options, which the
+  choice records. That an option must be chosen is assumed 2026-12-01, not confirmed.
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -4398,6 +4582,33 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   unchanged, that no line another actor wrote is lost, that every undone change's texts stay in
   history and undoing the bulk undo's changes gives back the text before it, and that with only the
   agent's changes a bulk undo gives back the text before them, as undoing each newest first does.
+- **R-3.10.43** Procedures in the session's shapes (docs/proposals/procedures.md steps 2 and 3;
+  R-3.1.77 to R-3.1.79): `procedures()` gives every procedure as a `ProcedureSummary` `{ vault,
+  path, title, project, inputs }` (`project` the key of the project whose folder holds it, or
+  null), by title then path; `offered_procedures(project)` gives a project's own first, then the
+  vault-wide ones, and outside a project only the vault-wide ones (§Q4 (a)). Ops through `apply`:
+  `start_procedure { procedure, inputs, target?, title? }` (the procedure in any letter case;
+  `inputs` by name; `target` a `TaskTarget`, null for the default; the result's `task` the run's
+  task, `created` the note when it was made), `mark_procedure { note }` and `unmark_procedure
+  { note }` (one line of frontmatter, a frontmatter made or removed with it, letter case of the
+  path aside; another `type:` is `invalid`, and marking a procedure or unmarking a note that is
+  none writes nothing), and `complete { task, outcome?, option? }`, which ticks the option,
+  cancels the other options (R-3.1.79) and completes in one change. Errors carry their field: `procedure` (a note that is no procedure),
+  `inputs`, `target` (a procedure), `option`. Each is one change as the caller, undoable. The
+  desktop shell's command `core_procedures` and the WASM `procedures` answer `procedures()`.
+  Marking a note that is a procedure already, or unmarking one that is none, writes nothing (assumed 2026-12-01, not confirmed).
+- **R-3.10.44** Runs in the session's shapes (docs/proposals/procedures.md steps 4 and 5): a task's
+  detail (`get_task`) gains `run`, the `RunState` of the run it is in (its task, steps and
+  decisions alike; null outside a run): `{ task, named, procedure, progress, waiting, pending,
+  changed }` as R-3.3.104 says, and `options`, a decision's options in order (R-3.1.77), each
+  `{ number, line, label, section, ticked }`, `number` what `complete`'s `option` takes; empty for
+  any other task. The op `continue_run { task }` adds every pending branch of the run `task` is in
+  (any of its tasks), as `lint --fix` does for the vault (R-3.1.80), in one undoable change; a task
+  in no run, or a run with nothing pending, writes nothing; another run is never touched.
+  `offered_procedures(project)` crosses as the desktop command `core_offered_procedures { vault,
+  project }` and the WASM `offeredProcedures(project)`. A value an input refuses (R-3.1.78) is
+  `invalid` with field `inputs` and the refusal `invalidInput { input }`, `input` the input as the
+  procedure names it, empty when the values together are refused.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

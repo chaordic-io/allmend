@@ -2599,3 +2599,179 @@ async fn r_3_3_91_the_managed_block_names_only_tools_and_arguments_that_exist() 
     assert!(body.contains("MCP `read_note` and `get_task`"));
     assert!(has("update_task", "context"));
 }
+
+/// The id written on the first line of `text` that holds `marker`.
+fn id_on_line(text: &str, marker: &str) -> String {
+    text.lines()
+        .find(|l| l.contains(marker))
+        .and_then(|l| l.split("@id(").nth(1))
+        .and_then(|r| r.split(')').next())
+        .unwrap_or_else(|| panic!("no id on `{marker}` in {text}"))
+        .to_owned()
+}
+
+#[test]
+fn r_3_3_103_start_procedure_places_the_run_and_complete_task_names_the_chosen_option() {
+    // R-3.3.103: a run with no `note`, `heading` or `project` goes to the procedure's project's
+    // note; `project` and `note` with `heading` put it where they say. R-3.1.79: `complete_task`
+    // with an option not the first reports that option's id, not the cancelled first one's.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::create_dir_all(dir.join("Shop/sops")).unwrap();
+    std::fs::write(
+        dir.join("Shop/index.md"),
+        "---\ntype: project\nkey: shop\n---\n# Shop\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Shop/sops/Ship.md"),
+        "---\ntype: procedure\n---\n# Ship\n- [ ] Pack\n- [ ] Carrier?\n  - [ ] Post → [[#Post]]\n  - [ ] Courier → [[#Courier]]\n## Post\n- [ ] Stamp\n## Courier\n- [ ] Book a pickup\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("Plan.md"), "# Plan\n\n## Queue\n\n## Later\n").unwrap();
+    let service = service_in(dir);
+    let agent = Actor::Agent("claude".into());
+    let call = |name: &str, args: Value| service.call(name, args, &agent, false);
+    let inbox = read(dir, "Inbox.md");
+    let default = call(
+        "start_procedure",
+        json!({ "procedure": "Shop/sops/Ship.md" }),
+    )
+    .unwrap();
+    let shop = read(dir, "Shop/index.md");
+    let run = default["task_id"].as_str().unwrap();
+    assert!(
+        shop.contains(&format!("- [ ] Ship [[Ship]] @id({run})")),
+        "{shop}"
+    );
+    assert_eq!(read(dir, "Inbox.md"), inbox);
+    call(
+        "start_procedure",
+        json!({ "procedure": "Shop/sops/Ship.md", "project": "shop", "title": "Ship again" }),
+    )
+    .unwrap();
+    assert!(read(dir, "Shop/index.md").contains("- [ ] Ship again [[Ship]]"));
+    call(
+        "start_procedure",
+        json!({ "procedure": "Shop/sops/Ship.md", "note": "Plan.md", "heading": "Queue", "title": "Queued" }),
+    )
+    .unwrap();
+    let plan = read(dir, "Plan.md");
+    let (queue, later) = plan.split_once("## Later").unwrap();
+    assert!(
+        queue.contains("- [ ] Queued [[Ship]]") && !later.contains("Queued"),
+        "{plan}"
+    );
+    assert_eq!(read(dir, "Inbox.md"), inbox);
+    let decision = id_on_line(&plan, "Carrier?");
+    let done = call("complete_task", json!({ "id": decision, "option": "2" })).unwrap();
+    let plan = read(dir, "Plan.md");
+    assert!(
+        plan.contains("Book a pickup") && !plan.contains("Stamp"),
+        "{plan}"
+    );
+    assert_eq!(
+        done["task_id"],
+        id_on_line(&plan, "Courier →").as_str(),
+        "{plan}"
+    );
+}
+
+#[test]
+fn r_3_3_103_list_procedures_start_procedure_and_decide_with_an_option() {
+    // R-3.3.103, R-3.1.78, R-3.1.79: `list_procedures` gives each procedure with its project
+    // and inputs (a project's own first); `start_procedure` writes the run as the agent and
+    // gives its id; `complete_task` with `option` ticks it and adds the chosen branch in one
+    // change; refusals write nothing; the procedure is never written.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    let procedure = "---\ntype: procedure\ninputs: [client]\n---\n# Onboarding\n- [ ] Folder for {{client}} @due(+1d)\n- [ ] Which plan? @id(t-9z9z)\n  - [ ] Standard → [[#Standard]]\n  - [ ] Enterprise → [[#Enterprise]]\n- [ ] Kick-off\n## Standard\n- [ ] Standard setup\n## Enterprise\n- [ ] Security review\n";
+    std::fs::write(dir.join("Onboarding.md"), procedure).unwrap();
+    std::fs::create_dir_all(dir.join("Web/sops")).unwrap();
+    std::fs::write(
+        dir.join("Web/index.md"),
+        "---\ntype: project\nkey: web\n---\n# Web\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Web/sops/Release.md"),
+        "---\ntype: procedure\n---\n# Release\n- [ ] Tag\n",
+    )
+    .unwrap();
+    let service = service_in(dir);
+    let agent = Actor::Agent("claude".into());
+    let call = |name: &str, args: Value| service.call(name, args, &agent, false);
+    let all = call("list_procedures", json!({})).unwrap();
+    assert_eq!(
+        all["procedures"],
+        json!([
+            { "path": "Onboarding.md", "title": "Onboarding", "project": null, "inputs": ["client"] },
+            { "path": "Web/sops/Release.md", "title": "Release", "project": "web", "inputs": [] },
+        ])
+    );
+    let web = call("list_procedures", json!({ "project": "Web" })).unwrap();
+    assert_eq!(web["procedures"][0]["title"], "Release");
+    assert_eq!(web["procedures"][1]["title"], "Onboarding");
+    let started = call(
+        "start_procedure",
+        json!({ "procedure": "onboarding.md", "inputs": { "client": "Acme" }, "note": "Runs.md" }),
+    )
+    .unwrap();
+    let run = started["task_id"].as_str().unwrap().to_owned();
+    assert_eq!(started["changes"].as_array().unwrap().len(), 1);
+    let text = read(dir, "Runs.md");
+    let head = format!("- [ ] Onboarding: Acme [[Onboarding]] @id({run}) @procedure-version(");
+    assert!(text.starts_with(&head), "{text}");
+    assert!(text.contains(") @procedure(Onboarding.md)\n  Inputs:\n  - client: Acme\n  - [ ] Folder for Acme @due("), "{text}");
+    assert!(!text.contains("t-9z9z"), "{text}");
+    assert_eq!(read(dir, "Onboarding.md"), procedure);
+    let v = call("get_task", json!({ "id": run })).unwrap();
+    assert_eq!(v["task"]["title"], "Onboarding: Acme [[Onboarding]]", "{v}");
+    let decision = id_on_line(&text, "Which plan?");
+    // R-3.3.104: `get_task` gives the run: how far along, the decision it waits on.
+    assert_eq!(v["run"]["progress"], json!({ "done": 0, "total": 3 }));
+    assert_eq!(v["run"]["waiting"]["id"], decision.as_str());
+    let done = call(
+        "complete_task",
+        json!({ "id": decision, "option": "Standard", "outcome": "Small team" }),
+    )
+    .unwrap();
+    assert_eq!(done["changes"].as_array().unwrap().len(), 1);
+    let text = read(dir, "Runs.md");
+    assert!(
+        text.contains("Standard setup") && !text.contains("Security review"),
+        "{text}"
+    );
+    assert!(text.contains("Outcome: Small team"), "{text}");
+    // Refusals, nothing written.
+    let before = read(dir, "Runs.md");
+    for (args, code) in [
+        (json!({ "procedure": "Gone.md" }), "not_found"),
+        (json!({ "procedure": "Web/index.md" }), "invalid_input"),
+        (
+            json!({ "procedure": "Onboarding.md", "inputs": { "budget": "1" } }),
+            "invalid_input",
+        ),
+        (
+            json!({ "procedure": "Onboarding.md", "note": "Onboarding.md" }),
+            "invalid_input",
+        ),
+    ] {
+        assert_eq!(call("start_procedure", args).unwrap_err().code, code);
+    }
+    let e = call("complete_task", json!({ "id": run, "option": "9" })).unwrap_err();
+    assert_eq!(e.code, "invalid_input");
+    assert_eq!(read(dir, "Runs.md"), before);
+    // A read-only caller has no write.
+    let e = service
+        .call(
+            "start_procedure",
+            json!({ "procedure": "Onboarding.md" }),
+            &agent,
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "read_only");
+}

@@ -24,6 +24,7 @@ One filter language is used by saved views, the search bar, the CLI and MCP.
 | `project:none` | tasks with no project (this is the Inbox) |
 | `links:[[Landing page]]` | tasks that link to a note |
 | `assign:me`, `assign:sam`, `assign:agent:claude`, `assign:none` | assignee: a person or an agent alike (SPEC R-3.2.33) |
+| `procedure:"Client onboarding"`, `procedure:[[Client onboarding]]` | the runs of a procedure: tasks whose `@procedure` names it by path or file name (SPEC R-3.2.35) |
 | `vault:Personal` | limit to one vault when several are mounted |
 | `has:due`, `has:remind`, `has:every` | the token is present |
 | `field:est>1h` | custom or built-in fields |

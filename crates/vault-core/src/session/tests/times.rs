@@ -210,6 +210,7 @@ fn r_3_1_47_a_weekly_time_completed_across_dst_keeps_its_local_time() {
             &[Op::Complete {
                 task: at("Inbox.md", 3),
                 outcome: None,
+                option: None,
             }],
             &APP,
         )
@@ -283,6 +284,7 @@ fn r_3_1_46_completing_and_cancelling_stamp_the_instant_in_utc_shown_in_local_ti
         &[Op::Complete {
             task: at("Inbox.md", 3),
             outcome: None,
+            option: None,
         }],
         &APP,
     )

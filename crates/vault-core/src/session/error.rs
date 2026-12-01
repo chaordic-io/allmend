@@ -66,6 +66,13 @@ pub enum Refusal {
         /// The actor or kind named.
         actor: String,
     },
+    /// A procedure's input value cannot go into the run (R-3.1.78, R-3.10.44): `input` is the
+    /// input as the procedure names it, empty when the values together are refused. Nothing was
+    /// written.
+    InvalidInput {
+        /// The input's name, or empty.
+        input: String,
+    },
     /// A file the app would write is read-only (or, on Unix, in a read-only folder, such as the
     /// Nix store), so it was left as it is (R-3.6.76, R-3.6.81): `path` is that file.
     ReadOnly {
@@ -248,6 +255,22 @@ impl From<OpError> for ApiError {
             | OpError::UnknownProject(_) => Self::not_found(e.to_string()),
             OpError::Exists(_) => Self::conflict(e.to_string()),
             OpError::NoTasks(_) => Self::invalid(e.to_string()).with_field("template"),
+            OpError::NotAProcedure(_) => Self::invalid(e.to_string()).with_field("procedure"),
+            OpError::IntoProcedure(_) => Self::invalid(e.to_string()).with_field("target"),
+            OpError::UnknownInput(_) => Self::invalid(e.to_string()).with_field("inputs"),
+            OpError::InvalidInput(_, _) | OpError::InvalidInputs(_) => {
+                // No one input is the cause of `InvalidInputs`: the app words an empty name as
+                // the values together (R-3.10.43).
+                let input = match e {
+                    OpError::InvalidInput(ref input, _) => input.clone(),
+                    _ => String::new(),
+                };
+                let refusal = Refusal::InvalidInput { input };
+                Self::invalid(e.to_string())
+                    .with_field("inputs")
+                    .with_refusal(refusal)
+            }
+            OpError::NoSuchOption(_) => Self::invalid(e.to_string()).with_field("option"),
             OpError::OtherBookmark { .. } => Self::invalid(e.to_string()).with_field("link"),
             OpError::DuplicateBlockerId(ref id) => {
                 let refusal = Refusal::DuplicateBlockerId { id: id.clone() };
@@ -320,6 +343,18 @@ mod tests {
         assert_eq!(
             serde_json::to_value(e).unwrap()["refusal"],
             serde_json::json!({ "kind": "duplicateBlockerId", "id": "t-dupe" })
+        );
+        // R-3.10.43: a refused input value is named; values refused together name none.
+        let e: ApiError = crate::ops::OpError::InvalidInput("client".into(), "no").into();
+        assert_eq!(
+            serde_json::to_value(e).unwrap()["refusal"],
+            serde_json::json!({ "kind": "invalidInput", "input": "client" })
+        );
+        let e: ApiError = crate::ops::OpError::InvalidInputs("no").into();
+        assert_eq!(e.field, Some("inputs"));
+        assert_eq!(
+            serde_json::to_value(e).unwrap()["refusal"],
+            serde_json::json!({ "kind": "invalidInput", "input": "" })
         );
         // R-3.6.76: a read-only file left as it is, named.
         let e = ApiError::conflict("no").with_refusal(Refusal::ReadOnly {

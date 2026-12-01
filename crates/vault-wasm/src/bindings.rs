@@ -589,6 +589,22 @@ impl WebVault {
         read_session!(self, |s| to_js(&s.templates()))
     }
 
+    /// `procedures`: the vault's procedures by title, each with its project and inputs
+    /// (R-3.10.43).
+    #[wasm_bindgen(js_name = procedures)]
+    pub fn procedures(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.procedures()))
+    }
+
+    /// `offeredProcedures`: the procedures offered where a run is started (R-3.10.44, §Q4 (a)):
+    /// in the project `project`, its own first, then the vault-wide ones; with `null`, only the
+    /// vault-wide ones.
+    #[wasm_bindgen(js_name = offeredProcedures)]
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
+    pub fn offered_procedures(&self, project: Option<String>) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.offered_procedures(project.as_deref())))
+    }
+
     /// `templateText`: what "Insert template" puts at the cursor of the note `into`,
     /// `{text, cursor}` (R-3.10.39).
     #[wasm_bindgen(js_name = templateText)]

@@ -1,6 +1,6 @@
 ---
 title: LikeC4 diagrams in notes
-status: proposal             # proposal | accepted | building | built | dropped
+status: dropped              # proposal | accepted | building | built | dropped
 date: 2026-12-01
 area: [ux, notes]
 decisions: []                # the docs/decisions/ files this proposal leads to (step 0)
@@ -533,12 +533,9 @@ Each recommended answer is built as an assumption unless answered first (.agents
 
 ## Q-a. Answers
 
-Parked for the owner (2026-12-01): §Q1 is not taken on the recommended answer. The recommended
-build adds 82 npm packages from a project with essentially one maintainer, and two of them
-(`isexe`, `lru-cache`) are BlueOak-1.0.0, outside deny.toml's allow-list; a licence exception is a
-legal call and a large dependency is hard to undo (CLAUDE.md: the user decides legal and
-hard-to-undo matters). Nothing is installed. The queue goes on with version history; LikeC4 is
-built when the owner answers §Q1 (and with it §Q2 to §Q6, or "as recommended").
+Dropped. Product owner, 2026-12-01: "agree, skip likeC4, rely on Mermaid". Architecture diagrams
+are Mermaid's C4 diagrams (decision 2026-12-01-architecture-diagrams-are-mermaid-s-c4-…); nothing
+of this proposal is built and no dependency is added.
 
 ## Built
 

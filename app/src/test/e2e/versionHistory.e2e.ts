@@ -5,14 +5,8 @@
 // from the Changes feed, and that undo undone (R-3.6.114, R-3.10.42). Each journey attaches
 // screenshots for the visual check.
 import { execFileSync } from "node:child_process";
-import type { TestInfo } from "@playwright/test";
-import { openNoteAtEnd, showNotes, type AppDriver } from "./app";
+import { openNoteAtEnd, shot, showNotes } from "./app";
 import { cliBinary, expect, test } from "./fixtures";
-
-/** Attaches the window as it looks now to the report, for the visual check. */
-async function shot(app: AppDriver, testInfo: TestInfo, name: string): Promise<void> {
-  await testInfo.attach(name, { body: await app.screenshot(), contentType: "image/png" });
-}
 
 test("R-3.6.112, R-3.10.41: view, compare and restore an earlier version, then undo the restore", async ({ launch }, testInfo) => {
   const { app, vault } = await launch();

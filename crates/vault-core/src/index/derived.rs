@@ -50,20 +50,22 @@ fn put<K: Ord, V: Ord>(map: &mut Multi<K, V>, key: K, value: V, insert: bool) {
 }
 
 impl Derived {
-    /// Adds a file's facts; a template's tasks (R-3.1.75) contribute none.
-    pub fn add(&mut self, e: &FileEntry, template: bool) {
-        self.apply(e, true, template);
+    /// Adds a file's facts; the tasks of a template (R-3.1.75) or a procedure (R-3.1.77),
+    /// `hidden`, contribute none.
+    pub fn add(&mut self, e: &FileEntry, hidden: bool) {
+        self.apply(e, true, hidden);
     }
 
-    /// Removes the facts [`Derived::add`] added with the same `template`.
-    pub fn remove(&mut self, e: &FileEntry, template: bool) {
-        self.apply(e, false, template);
+    /// Removes the facts [`Derived::add`] added with the same `hidden`.
+    pub fn remove(&mut self, e: &FileEntry, hidden: bool) {
+        self.apply(e, false, hidden);
     }
 
-    fn apply(&mut self, e: &FileEntry, insert: bool, template: bool) {
+    fn apply(&mut self, e: &FileEntry, insert: bool, hidden: bool) {
         let p = &e.path;
-        // A template's tasks are no tasks of the vault (R-3.1.75): no tree, ids or blockers.
-        let tasks = if template { &[][..] } else { &e.tasks[..] };
+        // A template's or a procedure's tasks are no tasks of the vault (R-3.1.75, R-3.1.77):
+        // no tree, ids or blockers.
+        let tasks = if hidden { &[][..] } else { &e.tasks[..] };
         if insert {
             self.trees.insert(p.clone(), FileTree::of(tasks));
         } else {

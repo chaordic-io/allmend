@@ -91,6 +91,13 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
             "blocker-cycle",
             // Added by R-3.1.74 (docs/proposals/notes-round.md step 3).
             "daily-note-pattern",
+            // Added by R-3.1.80 (docs/proposals/procedures.md steps 1 to 3).
+            "procedure-missing-section",
+            "procedure-unknown-input",
+            "procedure-invalid-inputs",
+            "unknown-procedure",
+            "procedure-branch-pending",
+            "procedure-loop",
         ]
     );
     for c in Code::ALL {
@@ -108,6 +115,10 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
     assert_eq!(Code::InvalidProjectStatus.severity(), Severity::Warning);
     assert_eq!(Code::UnknownBlocker.severity(), Severity::Warning);
     assert_eq!(Code::BlockerCycle.severity(), Severity::Warning);
+    // R-3.1.80: a missing section is an error, the other procedure codes warnings.
+    assert_eq!(Code::ProcedureMissingSection.severity(), Severity::Error);
+    assert_eq!(Code::ProcedureLoop.severity(), Severity::Warning);
+    assert_eq!(Code::ProcedureBranchPending.severity(), Severity::Warning);
 }
 
 #[test]
@@ -792,6 +803,18 @@ fn r_3_1_74_lint_reports_a_daily_note_pattern_that_names_no_note() {
     assert!(d[0].message.contains("`{date}`"), "{}", d[0].message);
 }
 
+/// `fix` with `templates` as the templates folder.
+fn fix_with_templates(set: &NoteSet<'_>) -> OpOutcome {
+    fix(
+        set,
+        Some(&VaultPath::new("templates").unwrap()),
+        date(2026, 11, 25),
+        &jiff::tz::TimeZone::UTC,
+        &mut Seq(1),
+    )
+    .unwrap()
+}
+
 #[test]
 fn r_3_1_75_fix_leaves_template_tasks_alone() {
     // R-3.1.75: a template's tasks are no tasks, so `lint --fix` neither renumbers the real
@@ -800,16 +823,39 @@ fn r_3_1_75_fix_leaves_template_tasks_alone() {
     let template = "# Plan\n\n- [ ] Ship @id(t-1a2b)\n- [ ] Review   @due({{date+1d}})\n- [x] Weekly @every(week) @due(2026-11-20)\n";
     let n = notes(&[("templates/Plan.md", template), ("work/Plan.md", real)]);
     let set = NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap());
+    assert_eq!(fix_with_templates(&set).changes, []);
+}
+
+#[test]
+fn r_3_1_75_a_run_written_in_a_template_is_no_run() {
+    // R-3.1.75, R-3.1.77, R-3.1.80: a template (or a procedure) that shows a finished example
+    // run holds no tasks: `lint --fix` never continues it, and lint gives it no run checks.
+    let procedure =
+        "---\ntype: procedure\n---\n# P\n- [ ] Pick\n  - [ ] A → [[#A]]\n## A\n- [ ] A step\n";
+    let example = "# Example\n- [ ] Run [[P]] @procedure(P.md)\n  - [x] Pick\n    - [x] A → [[P#A]]\n- [ ] Lost @procedure(Gone.md)\n";
+    let shown = format!(
+        "{procedure}## Example\n- [ ] Run @procedure(P.md)\n  - [x] Pick\n    - [x] A → [[#A]]\n"
+    );
+    let n = notes(&[
+        ("P.md", procedure),
+        ("Q.md", &shown),
+        ("templates/Example.md", example),
+    ]);
+    let set = NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap());
+    assert_eq!(fix_with_templates(&set).changes, [], "nothing continued");
     let templates = VaultPath::new("templates").unwrap();
-    let out = fix(
+    let d = lint_vault(
         &set,
+        &[],
+        &VaultPath::new("attachments").unwrap(),
+        &[],
         Some(&templates),
-        date(2026, 11, 25),
-        &jiff::tz::TimeZone::UTC,
-        &mut Seq(1),
-    )
-    .unwrap();
-    assert_eq!(out.changes, []);
+    );
+    let runs: Vec<(&str, Option<u32>, &str)> = codes(&d)
+        .into_iter()
+        .filter(|c| c.2.starts_with("procedure-branch") || c.2 == "unknown-procedure")
+        .collect();
+    assert_eq!(runs, []);
 }
 
 #[test]
@@ -840,4 +886,116 @@ fn r_3_1_75_templates_are_not_linted_as_tasks() {
     for code in ["invalid-date", "duplicate-id", "unknown-blocker"] {
         assert!(found.contains(&code), "{code}: {found:?}");
     }
+}
+
+#[test]
+fn r_3_1_80_a_procedure_is_checked_as_a_procedure() {
+    // R-3.1.80, R-3.1.77: no task checks on a procedure's steps (relative dates, `{{…}}` in
+    // tokens, ids), a `{{…}}` link is no broken link; an option naming no `##` section, a
+    // `{{…}}` that is no input, and an `inputs:` that is no list of names are reported.
+    let procedure = "---\ntype: procedure\ninputs: [client, {bad: 1}]\n---\n# P\n\n- [ ] Call {{client}} @due(+2d) @assign({{owner}}) @id(t-dupe) [[{{client}} notes]]\n- [ ] Pick\n  - [ ] A → [[#A]]\n  - [ ] Gone → [[#Nowhere]]\n  - [ ] Deep → [[#Deeper]]\n## A\n### Deeper\n- [ ] {{date}} {{ CLIENT }}\n";
+    let n = notes(&[
+        ("P.md", procedure),
+        ("Real.md", "# Real\n- [ ] Task @id(t-dupe)\n"),
+    ]);
+    let set = NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap());
+    let d = lint_vault(
+        &set,
+        &[],
+        &VaultPath::new("attachments").unwrap(),
+        &crate::vault::default_statuses(),
+        None,
+    );
+    assert_eq!(
+        codes(&d),
+        [
+            ("P.md", Some(1), "procedure-invalid-inputs"),
+            ("P.md", Some(7), "procedure-unknown-input"),
+            ("P.md", Some(10), "broken-heading-link"),
+            ("P.md", Some(10), "procedure-missing-section"),
+            ("P.md", Some(11), "procedure-missing-section"),
+        ]
+    );
+    assert_eq!(
+        d.iter()
+            .find(|x| x.code == Code::ProcedureMissingSection)
+            .unwrap()
+            .severity,
+        Severity::Error
+    );
+    // `lint` (no settings) reads procedures the same way.
+    let linted = lint(&set, &[]);
+    let plain: Vec<&str> = codes(&linted).into_iter().map(|c| c.2).collect();
+    assert!(
+        !plain.contains(&"invalid-date") && !plain.contains(&"duplicate-id"),
+        "{plain:?}"
+    );
+}
+
+#[test]
+fn r_3_1_80_runs_are_checked_and_fixed() {
+    // R-3.1.80, R-3.1.79: a `@procedure` naming no procedure, a decision done with its branch
+    // missing (one ticked: `lint --fix` adds it; several: left), a section added more than ten
+    // times.
+    let procedure = "---\ntype: procedure\n---\n# P\n- [ ] Pick\n  - [ ] A → [[#A]]\n  - [ ] B → [[#B]]\n## A\n- [ ] A step\n## B\n- [ ] B step\n";
+    let mut looped = "- [ ] Looping @procedure(P.md) @id(t-100001)\n".to_owned();
+    for _ in 0..11 {
+        looped.push_str("  - [x] Pick\n    - [x] A → [[P#A]] @continued\n    - [ ] B → [[P#B]]\n");
+    }
+    let run = "# Inbox\n- [ ] Run [[P]] @procedure(p) @id(t-200001)\n  - [x] Pick @id(t-200002)\n    - [x] A → [[P#A]]\n    - [ ] B → [[P#B]]\n  - [ ]   After  @blocked-by(t-200002) @id(t-200003)\n- [ ] Both @procedure(P.md)\n  - [x] Pick\n    - [x] A → [[P#A]]\n    - [x] B → [[P#B]]\n- [ ] Lost @procedure(Gone.md)\n";
+    let n = notes(&[("P.md", procedure), ("Inbox.md", run), ("Loop.md", &looped)]);
+    let set = NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap());
+    let d = lint(&set, &[]);
+    let found: Vec<(&str, Option<u32>, &str)> = codes(&d)
+        .into_iter()
+        .filter(|c| c.2 != "non-canonical-task")
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Inbox.md", Some(3), "procedure-branch-pending"),
+            ("Inbox.md", Some(8), "procedure-branch-pending"),
+            ("Inbox.md", Some(11), "unknown-procedure"),
+            ("Loop.md", Some(1), "procedure-loop"),
+        ]
+    );
+    // `--fix` adds the branch after the decision and moves the waiting step onto it, in the
+    // same outcome as the canonical rewrite of that step's line.
+    let out = fix_on(&set, 40);
+    let inbox = out
+        .changes
+        .iter()
+        .find(|c| c.path().as_str() == "Inbox.md")
+        .unwrap();
+    let FileChange::Edit { edits, .. } = inbox else {
+        panic!("{inbox:?}")
+    };
+    let text = apply_edits(run, edits).unwrap();
+    assert!(
+        text.contains(
+            "    - [x] A → [[P#A]] @continued\n    - [ ] B → [[P#B]]\n  - [ ] A step @id(t-"
+        ) && text.contains("  - [ ] After @blocked-by(t-")
+            && !text.contains("@blocked-by(t-200002)")
+            && !text.contains("B step"),
+        "{text}"
+    );
+    let fixed = notes(&[
+        ("P.md", procedure),
+        ("Inbox.md", &text),
+        ("Loop.md", &looped),
+    ]);
+    let again = lint(
+        &NoteSet::new(&fixed, VaultPath::new("Inbox.md").unwrap()),
+        &[],
+    );
+    let pending: Vec<u32> = again
+        .iter()
+        .filter(|x| x.code == Code::ProcedureBranchPending)
+        .filter_map(|x| x.line)
+        .collect();
+    assert_eq!(
+        pending.len(),
+        1,
+        "only the ambiguous one is left: {again:?}"
+    );
 }

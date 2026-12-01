@@ -148,6 +148,7 @@ fn r_3_1_4_the_next_instance_of_a_recurring_task_ends_in_crlf() {
         &[Op::Complete {
             task: at("n.md", 4),
             outcome: None,
+            option: None,
         }],
         &APP,
     )
@@ -272,6 +273,7 @@ fn op(choice: u8, n: usize) -> Op {
         _ => Op::Complete {
             task: at("n.md", 4),
             outcome: None,
+            option: None,
         },
     }
 }

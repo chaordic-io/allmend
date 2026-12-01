@@ -4,7 +4,7 @@ import { useCore } from "../../core/CoreProvider";
 import type { NotePath, VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
-import { formatHash, type Route } from "../../routing/routes";
+import { formatHash, type ProjectTab, type Route } from "../../routing/routes";
 import { useAppState, useInVault } from "../AppState";
 import { ChangesView } from "../changes/ChangesView";
 import { AgentsHelp } from "../agents/AgentsHelp";
@@ -29,6 +29,7 @@ import { filterProjects, shownStatus, useProjectFilter } from "../notes/projectF
 import { ProjectFilterToggle, ProjectStatusLabel, ProjectStatusMenu, useProjectMenu } from "../notes/ProjectStatus";
 import { isNotePath } from "../attachments/files";
 import { useAddTasksFromTemplate } from "../notes/templates";
+import { ProjectProcedures } from "../notes/procedures";
 import { usePane } from "../layout/pane";
 
 // The editor (CodeMirror) loads only when a note is opened, keeping the first load small.
@@ -125,7 +126,7 @@ function ProjectNotes({ folder, vaultId, title }: { readonly folder: string; rea
   return <NotesTree vault={vault} root={folder} label={title} />;
 }
 
-function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string; readonly tab: "tasks" | "notes"; readonly vaultId?: string | undefined }) {
+function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string; readonly tab: ProjectTab; readonly vaultId?: string | undefined }) {
   const t = useT();
   const headingId = usePane().headingId;
   const core = useCore();
@@ -161,6 +162,10 @@ function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string
         <a className="tabs__tab" href={formatHash({ section: "projects", key: projectKey, tab: "notes", ...inVault })} aria-current={tab === "notes" ? "page" : undefined}>
           {t("project.notes")}
         </a>
+        {/* The project's procedures, then the vault's (R-3.6.117, §Q4 (a)). */}
+        <a className="tabs__tab" href={formatHash({ section: "projects", key: projectKey, tab: "procedures", ...inVault })} aria-current={tab === "procedures" ? "page" : undefined}>
+          {t("procedure.list")}
+        </a>
       </nav>
       {tab === "tasks" ? (
         <TaskQueryView
@@ -174,8 +179,10 @@ function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string
           emptyTitle="project.emptyTitle"
           emptyBody="project.emptyBody"
         />
-      ) : (
+      ) : tab === "notes" ? (
         project !== undefined && <ProjectNotes folder={project.folder} vaultId={project.vault} title={project.title} />
+      ) : (
+        project !== undefined && <ProjectProcedures project={project} />
       )}
     </>
   );

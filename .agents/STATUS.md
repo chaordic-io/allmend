@@ -19,7 +19,7 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
 5. **Later:** direct client-to-store sync, live co-editing, comments, ICS feed, E2EE, web clipper,
    calendar view and sync. Accepted and queued, in this order (2026-11-29): the rename to Allmend
    (done), agents in the app (done 2026-11-30, test build 3c), friendlier linking (done 2026-11-30), a notes round (done 2026-12-01) (templates, daily-note button, note embeds, outline, bookmarks,
-   math, tabs and split view; decision 2026-11-30-first-release-adds-templates-…), LikeC4 diagrams (parked: owner decides its dependency and licence), version history (done 2026-12-01, test build 4), procedures, insights; then the publishing
+   math, tabs and split view; decision 2026-11-30-first-release-adds-templates-…), LikeC4 diagrams (dropped 2026-12-01: Mermaid C4 instead), version history (done 2026-12-01, test build 4), procedures (done 2026-12-01), a people-and-agents list (owner request 2026-12-01), insights; then the publishing
    pass and the first release; agent scorecards after insights. The queue with estimates: .agents/work/main.md (the release comes once everything before app sync is built). Before app sync: insights (link graph, note health, stats; proposals/insights.md).
    After app sync: notifications (desktop, web, mobile; no email; proposals/notifications.md).
    Last, after app sync and the sync server work: approvals (human-in-the-loop gates for agents,

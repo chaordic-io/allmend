@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { App } from "../App";
 import type { NotePath, VaultId, VaultScope, VaultSummary } from "../core/types";
 import type { PlatformApi } from "../platform/api";
@@ -76,6 +77,12 @@ export async function showInbox(core: FakeCore, first: string): Promise<HTMLElem
 
 /** A task list's row (its tree item) holding the text `title`. */
 export const rowOf = (list: HTMLElement, title: string): HTMLElement => present(within(list).getByText(title).closest<HTMLElement>("[role=treeitem]"));
+
+/** Opens a row's details from its button and waits for the panel. */
+export async function openDetails(list: HTMLElement, title: string): Promise<HTMLElement> {
+  await userEvent.click(within(rowOf(list, title)).getByRole("button", { name: en["task.openDetails"].replace("{title}", title) }));
+  return await screen.findByRole("complementary", { name: title });
+}
 
 /** Waits until the app has asked the core for its vaults and rendered the main area, then lets
  * the loads that rendering started (the sidebar's lists, the notes tree) finish inside act, so

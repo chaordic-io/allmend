@@ -34,7 +34,7 @@ pub struct Expanded {
 }
 
 /// The path templates are parsed under: only their structure matters, not where they are.
-fn scratch_path() -> VaultPath {
+pub(crate) fn scratch_path() -> VaultPath {
     VaultPath::new("template.md").unwrap_or_else(|_| unreachable!())
 }
 
@@ -45,12 +45,49 @@ enum Value {
     Cursor,
 }
 
-fn value_of(inner: &str, vars: &TemplateVars) -> Option<Value> {
-    let name: String = inner
+/// The name a `{{…}}` holds (R-3.1.76): its text with ASCII white space removed and in ASCII
+/// lower case, so `{{ Plan Owner }}` and `{{planowner}}` name the same variable or input.
+#[must_use]
+pub fn variable_name(inner: &str) -> String {
+    inner
         .chars()
         .filter(|c| !c.is_ascii_whitespace())
         .map(|c| c.to_ascii_lowercase())
-        .collect();
+        .collect()
+}
+
+/// Whether `inner` (the text inside `{{…}}`) names one of the template variables (R-3.1.76),
+/// whatever their values.
+#[must_use]
+pub fn is_variable(inner: &str) -> bool {
+    let vars = TemplateVars {
+        title: String::new(),
+        date: Date::constant(2000, 1, 1),
+        time: Time::midnight(),
+    };
+    value_of(inner, &vars).is_some()
+}
+
+/// The day `offset` (`+2d`, `-1w`, `+3m`: a sign, at most six digits and `d`, `w` or `m`, as in
+/// `{{date+2d}}`) gives from `from`; `None` for any other text (R-3.1.77's relative dates).
+#[must_use]
+pub fn relative_date(offset: &str, from: Date) -> Option<Date> {
+    if !offset.starts_with(['+', '-']) || offset.contains(|c: char| c.is_ascii_whitespace()) {
+        return None;
+    }
+    let vars = TemplateVars {
+        title: String::new(),
+        date: from,
+        time: Time::midnight(),
+    };
+    match value_of(&format!("date{offset}"), &vars)? {
+        Value::Text(day) => day.parse().ok(),
+        Value::Cursor => None,
+    }
+}
+
+fn value_of(inner: &str, vars: &TemplateVars) -> Option<Value> {
+    let name = variable_name(inner);
     match name.as_str() {
         "title" => return Some(Value::Text(vars.title.clone())),
         "date" => return Some(Value::Text(vars.date.to_string())),
@@ -94,6 +131,18 @@ fn value_of(inner: &str, vars: &TemplateVars) -> Option<Value> {
 /// one spanning a line break, is kept as written. Nothing else changes.
 #[must_use]
 pub fn expand_variables(text: &str, vars: &TemplateVars) -> Expanded {
+    expand_variables_with(text, vars, &|_| None)
+}
+
+/// [`expand_variables`] with more variables: `extra` is asked first for each `{{…}}`'s name
+/// ([`variable_name`]) and gives its value, or `None` to leave it to the template variables (a
+/// procedure's inputs, R-3.1.77). Values are put in as given and never expanded again.
+#[must_use]
+pub fn expand_variables_with(
+    text: &str,
+    vars: &TemplateVars,
+    extra: &dyn Fn(&str) -> Option<String>,
+) -> Expanded {
     let mut out = String::with_capacity(text.len());
     let mut cursor = None;
     let mut pos = 0;
@@ -108,7 +157,11 @@ pub fn expand_variables(text: &str, vars: &TemplateVars) -> Expanded {
         let inner = &text[open + 2..close];
         out.push_str(&text[pos..open]);
         match (!inner.contains(['\n', '\r']))
-            .then(|| value_of(inner, vars))
+            .then(|| {
+                extra(&variable_name(inner))
+                    .map(Value::Text)
+                    .or_else(|| value_of(inner, vars))
+            })
             .flatten()
         {
             Some(Value::Text(v)) => out.push_str(&v),
@@ -339,13 +392,21 @@ pub fn template_tasks(text: &str, vars: &TemplateVars) -> String {
     let parsed = ParsedNote::parse(scratch_path(), expanded.as_str());
     let mut out = String::new();
     for task in parsed.tasks.iter().filter(|t| t.parent.is_none()) {
-        let block = &expanded[task.location.span.start..task.location.span.end];
-        let line = &expanded[task.location.line_span.start..task.location.line_span.end];
-        let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
-        for l in block.lines() {
-            out.push_str(l.strip_prefix(indent).unwrap_or_else(|| l.trim_start()));
-            out.push('\n');
-        }
+        out.push_str(&dedented_block(&expanded, task));
+    }
+    out
+}
+
+/// The lines of `task`'s item in `src` (the task with its subtasks and description, R-3.1.19),
+/// dedented by the task line's indentation, each ending in `\n`.
+pub(crate) fn dedented_block(src: &str, task: &crate::model::Task) -> String {
+    let block = &src[task.location.span.start..task.location.span.end];
+    let line = &src[task.location.line_span.start..task.location.line_span.end];
+    let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+    let mut out = String::with_capacity(block.len());
+    for l in block.lines() {
+        out.push_str(l.strip_prefix(indent).unwrap_or_else(|| l.trim_start()));
+        out.push('\n');
     }
     out
 }

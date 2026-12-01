@@ -16,6 +16,7 @@ pub(crate) mod inline;
 mod line_endings;
 mod lines;
 mod outcome;
+pub mod procedure;
 mod task_line;
 pub mod template;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub use context::{
     CONTEXT_MARKER, ContextError, ContextItem, ContextList, context_entries_with, context_entry,
     context_text, entry_link, link_key,
 };
+pub(crate) use edit::line_edits;
 pub use edit::{Edit, EditError, FindReplaceError, apply_edits, find_replace_edits};
 pub use frontmatter::yaml_scalar;
 pub use line_endings::{dominant_ending, keep_line_endings, with_ending};

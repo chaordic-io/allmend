@@ -29,6 +29,7 @@ import { RowMenu } from "../tasks/RowMenu";
 import { useBookmarkItems } from "./bookmarks";
 import { FilterButton, FilterChip, focusTreeIn, typesIntoFilter, useTreeFilter, type TreeFilter } from "./TreeFilter";
 import { NewNoteFromTemplate, useSetDailyTemplate, useTemplatePaths } from "./templates";
+import { useProcedureItems } from "./procedures";
 import { useLayoutActions, wantsNewTab } from "../layout/useLayout";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import type { Route } from "../../routing/routes";
@@ -227,6 +228,8 @@ export function NotesTree({
   // Templates (R-3.6.104): a template's row offers "Use as daily template".
   const templates = useTemplatePaths(vault.id);
   const setDailyTemplate = useSetDailyTemplate();
+  // Procedures (R-3.6.117): a note's row offers "Mark as procedure", a procedure's "Start procedure…" and "Unmark as procedure".
+  const procedureItems = useProcedureItems(vault.id);
 
   const entries = useMemo(() => (folders.status === "ready" ? folders.value : []), [folders]);
   const shownEntries = useMemo(() => withoutFolders(entries, hidden, root), [entries, hidden, root]);
@@ -620,6 +623,7 @@ export function NotesTree({
         : []),
       ...(target.kind === "folder" ? [] : [bookmarkItem({ kind: target.kind, path: target.path as NotePath })].filter((i): i is MenuItem => i !== null)),
       ...(template === undefined ? [] : ([[t("template.useDaily"), () => { setDailyTemplate(vault.id, template); }]] as const)),
+      ...(target.kind === "note" ? procedureItems.items(target.path as NotePath, target.name) : []),
       [t("notes.delete"), () => { setDialog({ kind: "delete", target }); }],
     ];
     return target.kind === "folder" ? [...make, ...own] : own;
@@ -808,6 +812,7 @@ export function NotesTree({
           }}
         />
       )}
+      {procedureItems.dialog}
       {dialog?.kind === "newFromTemplate" && (
         <NewNoteFromTemplate
           vault={vault.id}

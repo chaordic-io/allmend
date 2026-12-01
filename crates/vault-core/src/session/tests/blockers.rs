@@ -95,6 +95,7 @@ fn r_3_2_34_completing_the_blocker_unblocks_without_a_write() {
         &[Op::Complete {
             task: at("a.md", 2),
             outcome: None,
+            option: None,
         }],
         &APP,
     )

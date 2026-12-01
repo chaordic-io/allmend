@@ -194,7 +194,38 @@ pub fn task(v: &Value) -> String {
     for b in v["backlinks"].as_array().into_iter().flatten() {
         let _ = writeln!(out, "  linked from {}", s(&b["source"]));
     }
+    run(&mut out, &v["run"]);
     out
+}
+
+/// The run a task is in, for `show` (R-3.3.104): its procedure, how far along, the decision it
+/// waits on, the decisions whose branch is pending and whether the procedure changed since.
+fn run(out: &mut String, r: &Value) {
+    if r.is_null() {
+        return;
+    }
+    let procedure = match r["procedure"]["path"].as_str() {
+        Some(path) => path.to_owned(),
+        None => format!("{} (no such procedure)", s(&r["named"])),
+    };
+    let _ = writeln!(
+        out,
+        "  run: {} of {} steps done ({procedure})",
+        r["progress"]["done"], r["progress"]["total"]
+    );
+    if r["waiting"].is_object() {
+        let _ = writeln!(out, "    waiting on: {}", s(&r["waiting"]["title"]));
+    }
+    for p in r["pending"].as_array().into_iter().flatten() {
+        let _ = writeln!(
+            out,
+            "    pending: {} (allmend lint --fix adds its steps)",
+            s(&p["title"])
+        );
+    }
+    if r["changed"].as_bool() == Some(true) {
+        out.push_str("    the procedure changed since the run started\n");
+    }
 }
 
 /// `search`.
@@ -285,6 +316,33 @@ pub fn done(v: &Value) -> String {
         Some(next) => format!("Done {}; next instance {next}\n", s(&v["task_id"])),
         None => format!("Done {}\n", s(&v["task_id"])),
     }
+}
+
+/// `procedures` (R-3.3.102): one `path  title` line each, with the project and the inputs.
+pub fn procedures(v: &Value) -> String {
+    let mut out = String::new();
+    for p in v["procedures"].as_array().into_iter().flatten() {
+        let _ = write!(out, "{}  {}", s(&p["path"]), s(&p["title"]));
+        if let Some(key) = p["project"].as_str() {
+            let _ = write!(out, "  (project {key})");
+        }
+        let inputs: Vec<&str> = p["inputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if !inputs.is_empty() {
+            let _ = write!(out, "  inputs: {}", inputs.join(", "));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// `run` (R-3.3.102).
+pub fn started(v: &Value) -> String {
+    format!("Started {}\n", s(&v["task_id"]))
 }
 
 /// `edit`.

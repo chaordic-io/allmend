@@ -131,6 +131,7 @@ fn r_3_1_66_the_status_op_checks_the_name_and_reopens() {
         &[Op::Complete {
             task: at("Inbox.md", 5),
             outcome: None,
+            option: None,
         }],
     );
     let after = text(&s, "Inbox.md");

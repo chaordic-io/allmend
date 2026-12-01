@@ -25,6 +25,7 @@ import { useOpenDailyNote } from "./notes/daily";
 import { useBookmarkItem } from "./notes/bookmarks";
 import type { NotePath, VaultId } from "../core/types";
 import { CommandNewNoteFromTemplate } from "./notes/templates";
+import { CommandNewProcedure, CommandStartProcedure } from "./notes/procedures";
 import { initialTab, SIDEBAR_LABELS, SIDEBAR_TAB_KEY, tabOfRoute, type SidebarTab } from "./sidebar";
 import { Sidebar } from "./Sidebar";
 import { waitingDecisions } from "./agents/agents";
@@ -76,6 +77,14 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const [fromTemplate, setFromTemplate] = useState(false);
   const newFromTemplate = useCallback(() => {
     setFromTemplate(true);
+  }, []);
+  // "Start procedure" and "New procedure" (R-3.6.118, R-3.6.119): open from the one field.
+  const [procedureCommand, setProcedureCommand] = useState<"start" | "new" | null>(null);
+  const startProcedure = useCallback(() => {
+    setProcedureCommand("start");
+  }, []);
+  const newProcedure = useCallback(() => {
+    setProcedureCommand("new");
   }, []);
 
   // The sidebar's tab (R-3.6.1): remembered on the device; going to a note shows Notes, going to a
@@ -255,6 +264,12 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
         : [{ id: "daily-note", group: "navigate" as const, label: t("daily.title"), shortcut: formatChord(SHORTCUTS.dailyNote, keyboardPlatform, modLabel, shiftLabel), run: openDaily }]),
       { id: "capture", group: "actions", label: t("capture.title"), run: openCapture },
       ...(hasVault ? [{ id: "new-note-from-template", group: "actions" as const, label: t("template.newNoteCommand"), run: newFromTemplate }] : []),
+      ...(hasVault
+        ? [
+            { id: "start-procedure", group: "actions" as const, label: t("procedure.startCommand"), run: startProcedure },
+            { id: "new-procedure", group: "actions" as const, label: t("procedure.new"), run: newProcedure },
+          ]
+        : []),
       ...(noteBookmark === null
         ? []
         : [{ id: "bookmark-note", group: "actions" as const, label: noteBookmark.key === "bookmark" ? t("bookmarks.thisNote") : noteBookmark.label, run: noteBookmark.onSelect }]),
@@ -291,7 +306,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
         },
       })),
     ],
-    [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel, shiftLabel, hasVault, openSearchPage, openDaily, canPrint, print, newFromTemplate, noteBookmark, narrow, layoutActions, route, tabCount, desktop, closeTab, paneTabs, nextTab, previousTab, split, room, toggleSplit, moveActive],
+    [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel, shiftLabel, hasVault, openSearchPage, openDaily, canPrint, print, newFromTemplate, startProcedure, newProcedure, noteBookmark, narrow, layoutActions, route, tabCount, desktop, closeTab, paneTabs, nextTab, previousTab, split, room, toggleSplit, moveActive],
   );
 
   const noteRoute = (noteVault: string, path: string, line: number | undefined): Route => ({ section: "notes", path, ...(line === undefined ? {} : { line }), ...((vaults?.length ?? 0) > 1 ? { vault: noteVault } : {}) });
@@ -421,6 +436,22 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
             />
           )}
           <PrintRoot />
+          {procedureCommand === "start" && vault !== null && (
+            <CommandStartProcedure
+              vault={vault.id}
+              onClose={() => {
+                setProcedureCommand(null);
+              }}
+            />
+          )}
+          {procedureCommand === "new" && vault !== null && (
+            <CommandNewProcedure
+              vault={vault.id}
+              onClose={() => {
+                setProcedureCommand(null);
+              }}
+            />
+          )}
           {fromTemplate && vault !== null && (
             <CommandNewNoteFromTemplate
               vault={vault.id}

@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ROUTE, formatHash, PAGES, parseHash, SECTIONS, type Route } from "./routes";
+import { DEFAULT_ROUTE, formatHash, PAGES, parseHash, PROJECT_TABS, SECTIONS, type Route } from "./routes";
 
 const segment = fc.string({ minLength: 1, maxLength: 12 }).filter((s) => !s.includes("/"));
 const path = fc.array(segment, { minLength: 1, maxLength: 4 }).map((parts) => parts.join("/"));
@@ -15,7 +15,7 @@ const route: fc.Arbitrary<Route> = fc.oneof(
   fc.constant({ section: "help", topic: "agents" } as const),
   fc.record({ section: fc.constant("search" as const), q: fc.string({ maxLength: 30 }) }),
   fc.record({ section: fc.constant("projects" as const), key: segment }),
-  fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom("tasks" as const, "notes" as const) }),
+  fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom(...PROJECT_TABS) }),
 );
 
 describe("routes", () => {
@@ -25,6 +25,13 @@ describe("routes", () => {
         expect(parseHash(formatHash(r))).toEqual(r);
       }),
     );
+  });
+
+  it("R-3.6.117: addresses a project's Procedures tab", () => {
+    const procedures: Route = { section: "projects", key: "website", tab: "procedures" };
+    expect(parseHash("#/projects/website?tab=procedures")).toEqual(procedures);
+    expect(parseHash(formatHash(procedures))).toEqual(procedures);
+    expect(formatHash(procedures)).toBe("#/projects/website?tab=procedures");
   });
 
   it("R-3.6.115: addresses Recently deleted, and nothing under it", () => {
@@ -113,7 +120,7 @@ describe("routes", () => {
       fc.record({ section: fc.constantFrom("views", "notes"), path, vault }),
       fc.record({ section: fc.constant("notes" as const), path, line: fc.integer({ min: 1, max: 999 }), vault }),
       fc.record({ section: fc.constant("projects" as const), key: segment, vault }),
-      fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom("tasks" as const, "notes" as const), vault }),
+      fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom(...PROJECT_TABS), vault }),
     );
     fc.assert(
       fc.property(inVault, (r) => {

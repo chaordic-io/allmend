@@ -13,6 +13,7 @@ mod claim;
 mod context;
 mod create;
 mod links;
+mod procedure;
 mod project;
 mod relocate;
 mod remove;
@@ -37,6 +38,11 @@ pub(crate) use create::new_task_line;
 pub(crate) use create::require_note_path;
 pub use create::{NewTask, Target, add_task_lines, append_to_note, create_task};
 pub use links::{relative_path, resolve_relative};
+pub(crate) use procedure::then;
+pub use procedure::{
+    RunStart, RunView, continue_pending, continue_run, continue_run_of, decide, hides_tasks,
+    mark_procedure, procedure_link, procedure_note, run_view, start_procedure, unmark_procedure,
+};
 pub use project::{
     NewProject, create_project, mark_project, plan_project, set_project_status, unmark_project,
 };
@@ -240,6 +246,27 @@ pub enum OpError {
         /// Its `type:` as read (empty when it is not a string).
         kind: String,
     },
+    /// The note is not a procedure: its frontmatter has no `type: procedure` (R-3.1.77).
+    #[error("`{0}` is not a procedure (it has no `type: procedure`)")]
+    NotAProcedure(VaultPath),
+    /// A run goes into the tasks of the vault, never into a procedure, whose tasks are none
+    /// (R-3.1.78).
+    #[error("`{0}` is a procedure; a run's tasks go into another note")]
+    IntoProcedure(VaultPath),
+    /// The procedure has no input of this name (R-3.1.78).
+    #[error("the procedure has no input `{0}`")]
+    UnknownInput(String),
+    /// The input's value cannot be written into the run (R-3.1.78): it has a line break, or it
+    /// would change the steps (add a token, a task or a list item).
+    #[error("the value of the input `{0}` cannot be written into the run: {1}")]
+    InvalidInput(String, &'static str),
+    /// The inputs' values cannot be written into the run, though no one value alone is the
+    /// cause (R-3.1.78): together they would change the steps, or the run would not read back.
+    #[error("the inputs' values cannot be written into the run: {0}")]
+    InvalidInputs(&'static str),
+    /// The decision has no option of this number or name (R-3.1.79).
+    #[error("the task has no option `{0}`")]
+    NoSuchOption(String),
     /// A template has no task to add (R-3.10.39).
     #[error("the template `{0}` has no tasks")]
     NoTasks(VaultPath),

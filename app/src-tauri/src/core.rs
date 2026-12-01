@@ -24,9 +24,9 @@ use vault_core::session::api::{
     AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, Bookmarks, BulkUndo,
     CapturePreview, CaptureRequest, CaptureResult, ChangeEntry, DeletedNote, Embed, FolderEntry,
     HistoryFilter, LinkPreview, LinkQuery, LinkState, LinkTo, NoteDocument, NoteSummary,
-    NoteVersions, Op, ProjectSummary, ReadsFilter, SearchHit, SearchKind, SearchRequest,
-    SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult, UndoSince,
-    VaultLocation, VaultSummary, VersionText,
+    NoteVersions, Op, ProcedureSummary, ProjectSummary, ReadsFilter, SearchHit, SearchKind,
+    SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
+    UndoSince, VaultLocation, VaultSummary, VersionText,
 };
 use vault_core::session::{ApiError, ContextOptions, ContextPack, Session, merge};
 use vault_core::vault::{
@@ -1399,6 +1399,38 @@ pub fn core_templates(
     vault: String,
 ) -> Result<Vec<NoteSummary>, ApiError> {
     Ok(vaults.get(&vault)?.session().templates())
+}
+
+/// The vault's procedures by title, each with its project and inputs (R-3.10.43).
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_procedures(
+    vaults: State<'_, Vaults>,
+    vault: String,
+) -> Result<Vec<ProcedureSummary>, ApiError> {
+    Ok(vaults.get(&vault)?.session().procedures())
+}
+
+/// The procedures offered where a run is started (R-3.10.43, R-3.10.44; §Q4 (a)): in the
+/// project `project`, its own first, then the vault-wide ones; without one, only the vault-wide
+/// ones.
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_offered_procedures(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    project: Option<String>,
+) -> Result<Vec<ProcedureSummary>, ApiError> {
+    Ok(vaults
+        .get(&vault)?
+        .session()
+        .offered_procedures(project.as_deref()))
 }
 
 /// What "Insert template" puts at the cursor of the note `into` (R-3.10.39).

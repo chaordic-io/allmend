@@ -71,6 +71,17 @@ impl Default for IndexConfig {
     }
 }
 
+/// Whether the note at `path`, whose frontmatter `type:` is `note_type`, holds no tasks of the
+/// vault: a template, in the templates folder `templates_dir` (R-3.1.75), or a procedure
+/// (R-3.1.77). The one rule the index and lint both hide tasks by.
+pub(crate) fn hides_tasks_of(
+    templates_dir: &str,
+    path: &VaultPath,
+    note_type: Option<&str>,
+) -> bool {
+    is_template_in(templates_dir, path) || crate::format::procedure::is_procedure_type(note_type)
+}
+
 /// Whether `path` is under the folder `dir` (R-3.1.75), letter case and Unicode form ignored.
 pub(crate) fn is_template_in(dir: &str, path: &VaultPath) -> bool {
     let dir = dir.trim_matches('/');
@@ -178,8 +189,8 @@ impl Index {
             // the records, which do not depend on it, so nothing is parsed again.
             self.derived = Derived::default();
             for e in self.files.values() {
-                let template = self.is_template(&e.path);
-                self.derived.add(e, template);
+                let hidden = self.hides_tasks(e);
+                self.derived.add(e, hidden);
             }
         }
         true
@@ -191,6 +202,22 @@ impl Index {
     #[must_use]
     pub fn is_template(&self, path: &VaultPath) -> bool {
         is_template_in(&self.config.templates_dir, path)
+    }
+
+    /// Whether the note's tasks are no tasks of the vault: it is a template (R-3.1.75) or a
+    /// procedure, marked `type: procedure` (R-3.1.77), whose steps become tasks only in a run.
+    pub(crate) fn hides_tasks(&self, e: &FileEntry) -> bool {
+        hides_tasks_of(&self.config.templates_dir, &e.path, e.note_type.as_deref())
+    }
+
+    /// Whether the note at `path` holds no tasks of the vault: a template's (R-3.1.75) and a
+    /// procedure's (R-3.1.77) tasks are left out of every task list, query and lookup by id;
+    /// their links still count. A path not indexed answers as a template would.
+    #[must_use]
+    pub fn tasks_hidden(&self, path: &VaultPath) -> bool {
+        self.files
+            .get(path)
+            .map_or_else(|| self.is_template(path), |e| self.hides_tasks(e))
     }
 
     /// Adds or replaces a file. A file whose content hash is unchanged is not parsed again;
@@ -232,14 +259,15 @@ impl Index {
 
     fn insert_parsed(&mut self, parsed: &ParsedNote, hash: ContentHash) -> bool {
         let entry = FileEntry::from_parsed(parsed, hash);
-        let template = self.is_template(&parsed.path);
         let old = self.files.remove(&parsed.path);
         if let Some(old) = &old {
-            self.derived.remove(old, template);
+            let hidden = self.hides_tasks(old);
+            self.derived.remove(old, hidden);
         }
         let projects_changed =
             Self::affects_projects(&entry) || old.as_ref().is_some_and(Self::affects_projects);
-        self.derived.add(&entry, template);
+        let hidden = self.hides_tasks(&entry);
+        self.derived.add(&entry, hidden);
         self.files.insert(entry.path.clone(), entry);
         if projects_changed {
             self.projects_changed();
@@ -258,8 +286,8 @@ impl Index {
     pub fn remove(&mut self, path: &VaultPath) -> bool {
         match self.files.remove(path) {
             Some(old) => {
-                let template = self.is_template(path);
-                self.derived.remove(&old, template);
+                let hidden = self.hides_tasks(&old);
+                self.derived.remove(&old, hidden);
                 if Self::affects_projects(&old) {
                     self.projects_changed();
                 }

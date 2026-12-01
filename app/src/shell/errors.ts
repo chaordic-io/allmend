@@ -60,5 +60,6 @@ export function errorReason(t: Translate, list: ListFormat, error: CoreError): s
   if (refusal?.kind === "readOnly") return t("error.readOnly", { path: refusal.path });
   if (refusal?.kind === "connectionsLocked") return `${lockedReason(t, refusal.path, refusal.why)} ${t("error.nothingChanged")}`;
   if (refusal?.kind === "claimRefused") return claimReason(t, list, refusal.reason);
+  if (refusal?.kind === "invalidInput") return refusal.input === "" ? t("procedure.inputsRefused") : t("procedure.inputRefusedNamed", { input: refusal.input });
   return t(ERROR_MESSAGES[error.code]);
 }

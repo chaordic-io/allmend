@@ -415,6 +415,49 @@ pub fn set_status(
     Ok(out)
 }
 
+/// Sets several tasks' statuses as [`set_status`] sets one, in one change: each task already in
+/// its status is left as it is. The outcome's `task_id` is the id of `report`, one of `tasks`,
+/// as [`set_status`] would give it, whatever order the tasks come in.
+///
+/// # Errors
+/// A missing task; id exhaustion.
+pub(crate) fn set_statuses(
+    set: &NoteSet<'_>,
+    tasks: &[(TaskRef, TaskStatus)],
+    report: &TaskRef,
+    when: &DateValue,
+    zone: &TimeZone,
+    id_gen: &mut dyn IdGen,
+) -> Result<OpOutcome, OpError> {
+    let mut ids = Ids::new(set, id_gen);
+    let mut changes = Changes::default();
+    let mut out = OpOutcome::default();
+    let mut reported = None;
+    for (task, status) in tasks {
+        let t = set.task(task)?.1;
+        let id = if t.status == *status {
+            t.id()
+        } else {
+            status_edits(
+                set,
+                task,
+                *status,
+                when,
+                zone,
+                &mut ids,
+                &mut changes,
+                &mut out,
+            )?
+        };
+        if task == report {
+            reported = id;
+        }
+    }
+    out.task_id = reported;
+    out.changes = changes.into_vec();
+    Ok(out)
+}
+
 /// The edits of [`set_status`] for one task whose status differs, added to `changes`; the
 /// task's id, and a next instance's in `out.created_id`.
 #[allow(clippy::too_many_arguments)] // one task's status change, shared by `set_status` and `complete_subtasks`
@@ -536,12 +579,36 @@ pub fn complete_subtasks(
 /// `@every`, the next instance is inserted directly above it with a new id and `@prev`, counted
 /// from `when`'s date in `zone` and its times moved in `zone`, the completer's zone (R-3.1.62).
 /// With `outcome`, the task's Outcome is written in the same change (R-3.1.71): an existing one
-/// replaced, a blank one writing nothing; a task already done gets only the Outcome.
+/// replaced, a blank one writing nothing; a task already done gets only the Outcome. A decision
+/// of a run (or an option of one) done with one option ticked continues the run in the same
+/// change (R-3.1.79, `ops::continue_run`).
 ///
 /// # Errors
 /// As [`set_status`]; [`OpError::InvalidOutcome`] for an Outcome with a line break, or one
 /// that would not read back as the task's Outcome.
 pub fn complete(
+    set: &NoteSet<'_>,
+    task: &TaskRef,
+    when: &DateValue,
+    zone: &TimeZone,
+    outcome: Option<&str>,
+    id_gen: &mut dyn IdGen,
+) -> Result<OpOutcome, OpError> {
+    let done = complete_with_outcome(set, task, when, zone, outcome, id_gen)?;
+    // A decision of a run continues it in the same change (R-3.1.79); any other task is done.
+    if !super::procedure::in_run(set, task) || done.changes.is_empty() {
+        return Ok(done);
+    }
+    let id = set.task(task)?.1.id();
+    super::procedure::then(
+        set,
+        done,
+        &|s, g| super::procedure::continue_after(s, task, id.as_ref(), when, zone, g),
+        id_gen,
+    )
+}
+
+fn complete_with_outcome(
     set: &NoteSet<'_>,
     task: &TaskRef,
     when: &DateValue,

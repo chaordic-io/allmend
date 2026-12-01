@@ -66,7 +66,8 @@ export function useTaskActions(): {
       if (completing) {
         // A task others wait on asks for an Outcome first (R-3.6.71); Cancel completes nothing.
         try {
-          op = await completeOp(refOf(row), row.blocking);
+          // A row with subtasks may be a decision (R-3.6.121): the core says.
+          op = await completeOp(refOf(row), row.progress === null ? row.blocking : null);
         } catch (raw: unknown) {
           report(raw);
           return;

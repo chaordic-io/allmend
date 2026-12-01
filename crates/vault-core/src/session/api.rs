@@ -457,6 +457,50 @@ pub struct TaskDetail {
     /// the decision handoff read in one call.
     #[serde(default)]
     pub answers: Vec<Answer>,
+    /// The run it is in, the run's own task included (R-3.10.44); `None` outside a run.
+    #[serde(default)]
+    pub run: Option<RunState>,
+    /// Its options when it is a decision (R-3.1.77: a direct subtask points at a section), in
+    /// order; empty for any other task (R-3.10.44).
+    #[serde(default)]
+    pub options: Vec<DecisionOption>,
+}
+
+/// A run as a task's panel shows it (R-3.10.44; docs/proposals/procedures.md step 4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunState {
+    /// The run's task (the one with `@procedure`), in the same note.
+    pub task: RelatedTask,
+    /// The `@procedure` value, as written (trimmed).
+    pub named: String,
+    /// The procedure it names; `None` when that is no procedure of the vault.
+    pub procedure: Option<NoteSummary>,
+    /// How far along: the run's steps (its direct subtasks) closed, of how many.
+    pub progress: Progress,
+    /// The first open decision of the run, in document order: what the run waits on.
+    pub waiting: Option<RelatedTask>,
+    /// The decisions decided whose branch is not in the run yet and can be added (R-3.1.79):
+    /// "Continue the run" adds them.
+    pub pending: Vec<RelatedTask>,
+    /// Whether the procedure's steps changed since the run started (§Q1 (a), R-3.1.81): its
+    /// branches come from the procedure as it is now.
+    pub changed: bool,
+}
+
+/// One option of a decision (R-3.10.44): what the decision dialog offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionOption {
+    /// Its number among the decision's direct subtasks, from 1: what `complete`'s `option`
+    /// takes.
+    pub number: u32,
+    /// Its line, 1-based.
+    pub line: u32,
+    /// Its title without the arrow and the section link.
+    pub label: String,
+    /// The section it continues with; `None` for an option that only records the choice.
+    pub section: Option<String>,
+    /// Whether it is ticked.
+    pub ticked: bool,
 }
 
 /// What a blocker's person answered (R-3.10.31, docs/proposals/agent-collaboration.md
@@ -581,6 +625,21 @@ pub struct NoteSummary {
     pub path: VaultPath,
     /// The title.
     pub title: String,
+}
+
+/// A procedure (R-3.10.43): a note marked `type: procedure` (R-3.1.77).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcedureSummary {
+    /// The vault id.
+    pub vault: String,
+    /// The note.
+    pub path: VaultPath,
+    /// Its title.
+    pub title: String,
+    /// The key of the project whose folder it is in, at any depth; null for a vault-wide one.
+    pub project: Option<String>,
+    /// Its inputs, in the order "Start procedure" asks for them.
+    pub inputs: Vec<String>,
 }
 
 /// A note's text, hash and parse.
@@ -1007,6 +1066,12 @@ pub enum Op {
         /// The Outcome, one line.
         #[serde(default)]
         outcome: Option<String>,
+        /// The option decided (R-3.10.43): its number among the task's direct subtasks, from
+        /// 1, or its label or title (letter case aside); ticked in the same change, the other
+        /// direct subtasks not cancelled already cancelled, and a run's decision continues with
+        /// its branch (R-3.1.79). Absent: none is ticked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        option: Option<String>,
     },
     /// Complete every open subtask, at any depth, in one change, leaving the task itself as it
     /// is ("Complete all subtasks", R-3.10.28).
@@ -1249,6 +1314,42 @@ pub enum Op {
         /// The template note to make it from (R-3.10.39).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         template: Option<VaultPath>,
+    },
+    /// Start a procedure (R-3.1.78, R-3.10.43): one task for the run with the procedure's main
+    /// path as its subtasks, filled in from `inputs`; `task` in the result is the run's task.
+    StartProcedure {
+        /// The procedure note (letter case ignored).
+        procedure: VaultPath,
+        /// The inputs' values by name (as `inputs:` writes them, or any spelling of the name
+        /// a `{{…}}` would match); a name the procedure lacks is `invalid` (field `inputs`).
+        #[serde(default)]
+        inputs: std::collections::BTreeMap<String, String>,
+        /// Where the run goes; absent or null: the procedure's project's note when it is in a
+        /// project's folder, else the Inbox (§Q2 (a)).
+        #[serde(default)]
+        target: Option<Target>,
+        /// The run's title; absent: the procedure's title, then `: ` and the first input given.
+        #[serde(default)]
+        title: Option<String>,
+    },
+    /// "Continue the run" (R-3.10.44): adds every pending branch of the run `task` is in (a
+    /// decision decided in a plain editor, R-3.1.79), as `lint --fix` does for the vault; a task
+    /// in no run, or a run with nothing pending, writes nothing.
+    ContinueRun {
+        /// Any task of the run: its task, a step or a decision.
+        task: TaskAddress,
+    },
+    /// Mark a note a procedure (R-3.10.43): `type: procedure` in its frontmatter; a procedure
+    /// already writes nothing, another `type:` is `invalid`.
+    MarkProcedure {
+        /// The note (letter case ignored).
+        note: VaultPath,
+    },
+    /// Make a procedure a plain note again (R-3.10.43): its `type: procedure` line goes; a
+    /// note that is no procedure writes nothing.
+    UnmarkProcedure {
+        /// The note (letter case ignored).
+        note: VaultPath,
     },
     /// Add a template's tasks (R-3.1.76: each top-level task with its subtasks and
     /// description, ids dropped, variables filled in) where `create_task` would put a task at

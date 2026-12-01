@@ -77,6 +77,12 @@ pub enum Command {
         /// tasks it blocks read in `show` and `get_task`.
         #[arg(long)]
         outcome: Option<String>,
+        // R-3.3.102.
+        /// The option decided: its number among the task's subtasks (from 1), or its label or
+        /// title; ticked in the same change, the other subtasks cancelled. In a procedure's
+        /// run, the chosen branch's steps are added after the task.
+        #[arg(long)]
+        option: Option<String>,
         #[command(flatten)]
         who: AsArgs,
     },
@@ -132,6 +138,31 @@ pub enum Command {
     // R-3.10.39.
     /// List the templates: the notes in the templates folder (`templates` in the config).
     Templates,
+    // R-3.3.102.
+    /// List the procedures: the notes marked `type: procedure`, with their project and inputs.
+    Procedures {
+        /// A project (key, title or folder name): its own procedures first, then the
+        /// vault-wide ones.
+        #[arg(long)]
+        project: Option<String>,
+    },
+    // R-3.3.102.
+    /// Start a procedure: one task for the run with the procedure's steps as subtasks, its
+    /// `{{inputs}}` filled in (`--set client=Acme`) and relative dates (`@due(+2d)`) made
+    /// dates. It goes into the procedure's project's note, else the inbox, unless `--note` or
+    /// `--project` says otherwise. Decide a decision with `allmend done <id> --option <n>`.
+    Run {
+        #[command(flatten)]
+        run: RunArgs,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    /// Procedures.
+    Procedure {
+        /// What to do with a procedure.
+        #[command(subcommand)]
+        command: ProcedureCommand,
+    },
     // R-3.3.98.
     /// Print the path of today's daily note (`daily_note` in the config), creating the note
     /// when it is missing; an existing note is left as it is.
@@ -607,6 +638,43 @@ pub enum ProjectCommand {
     },
 }
 
+/// Procedure commands (R-3.3.102).
+#[derive(Debug, Subcommand)]
+pub enum ProcedureCommand {
+    /// Make a note a procedure: writes `type: procedure` into its frontmatter.
+    Mark {
+        /// The note: its title, file name or path.
+        note: String,
+    },
+    /// Make a procedure a plain note again: removes `type: procedure`; the note stays.
+    Unmark {
+        /// The note: its title, file name or path.
+        note: String,
+    },
+}
+
+/// What `allmend run` takes (R-3.3.102).
+#[derive(Debug, clap::Args)]
+pub struct RunArgs {
+    /// The procedure: its title, file name or path.
+    pub procedure: String,
+    /// An input's value, `name=value`; repeatable.
+    #[arg(long = "set", value_name = "NAME=VALUE")]
+    pub set: Vec<String>,
+    /// The note to add the run to (a vault path).
+    #[arg(long)]
+    pub note: Option<String>,
+    /// A heading in the note to add it under (created if missing).
+    #[arg(long)]
+    pub heading: Option<String>,
+    /// A project (key, title or folder name) to add it to.
+    #[arg(long)]
+    pub project: Option<String>,
+    /// The run's title (default: the procedure's title and the first input).
+    #[arg(long)]
+    pub title: Option<String>,
+}
+
 /// `allmend claim` and `allmend release` (R-3.3.79).
 #[derive(Debug, clap::Args)]
 pub struct ClaimArgs {
@@ -798,6 +866,25 @@ mod tests {
         for long in ["blocked-by", "unblock"] {
             assert!(longs.contains(long), "{long}");
         }
+    }
+
+    #[test]
+    fn r_3_3_102_the_guide_s_run_row_names_every_option() {
+        // Claims match the code (review finding vault-mcp#2): `allmend run`'s row in the guide
+        // names each of its options, `--heading` and `--as` among them (R-3.3.102), and the
+        // guide lists `run` among the commands that take `--as`.
+        let (row, longs) = guide_row_and_options("run");
+        for long in &longs {
+            assert!(row.contains(&format!("[--{long}")), "--{long}: {row}");
+        }
+        for long in ["heading", "as", "instance"] {
+            assert!(longs.contains(long), "{long}");
+        }
+        let intro: String = vault_mcp::GUIDE_CLI
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(intro.contains("`cli`; `run`, claims, `add`"), "{intro}");
     }
 
     #[test]

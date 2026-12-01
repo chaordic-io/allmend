@@ -40,6 +40,8 @@ export const CORE_COMMANDS = {
   embed: "core_embed",
   bookmarks: "core_bookmarks",
   templates: "core_templates",
+  procedures: "core_procedures",
+  offeredProcedures: "core_offered_procedures",
   templateText: "core_template_text",
   addAttachment: "core_add_attachment",
   addFile: "core_add_file",
@@ -113,6 +115,8 @@ export function createTauriCore(): CoreApi {
     embed: (vault, from, link) => call(c.embed, { vault, from, link }),
     bookmarks: (vault) => call(c.bookmarks, { vault }),
     templates: (vault) => call(c.templates, { vault }),
+    procedures: (vault) => call(c.procedures, { vault }),
+    offeredProcedures: (vault, project) => call(c.offeredProcedures, { vault, project }),
     templateText: (vault, template, into) => call(c.templateText, { vault, template, into }),
     // The file crosses as the raw request body (tauri::ipc::Request), its other arguments as
     // headers, percent-encoded so any file name survives: no base64, no JSON array of numbers.

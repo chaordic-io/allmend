@@ -135,6 +135,7 @@ fn r_3_3_97_of_several_held_tasks_the_latest_claimed_and_never_a_completed_one()
                 id: None,
             },
             outcome: None,
+            option: None,
         }],
         &APP,
     )

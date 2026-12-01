@@ -574,11 +574,12 @@ pub struct ViewQuery {
 }
 
 impl Index {
-    /// Every task, in path and document order; a template's are none (R-3.1.75).
+    /// Every task, in path and document order; a template's and a procedure's are none
+    /// (R-3.1.75, R-3.1.77).
     pub fn tasks(&self) -> impl Iterator<Item = TaskRef<'_>> {
         self.files
             .values()
-            .filter(|e| !self.is_template(&e.path))
+            .filter(|e| !self.hides_tasks(e))
             .flat_map(move |e| {
                 e.tasks
                     .iter()
@@ -727,10 +728,10 @@ impl Index {
     }
 
     /// The tasks of one note, in document order, whatever their status; none for a template
-    /// (R-3.1.75).
+    /// or a procedure (R-3.1.75, R-3.1.77).
     #[must_use]
     pub fn tasks_in_note(&self, path: &VaultPath) -> Vec<TaskHit> {
-        if self.is_template(path) {
+        if self.tasks_hidden(path) {
             return Vec::new();
         }
         self.files.get(path).map_or_else(Vec::new, |e| {

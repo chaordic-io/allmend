@@ -38,6 +38,8 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     embed: (...args) => linkCall("embed", args, { kind: "missing" }),
     bookmarks: () => record("bookmarks", { vault: id, path: "Bookmarks.md", items: [] }),
     templates: () => record("templates", [{ vault: id, path: "templates/Meeting.md", title: "Meeting" }]),
+    procedures: () => record("procedures", [{ vault: id, path: "procedures/Onboarding.md", title: "Onboarding", project: null, inputs: ["client"] }]),
+    offeredProcedures: (project) => record(`offeredProcedures ${project ?? "null"}`, [{ vault: id, path: "procedures/Onboarding.md", title: "Onboarding", project: null, inputs: ["client"] }]),
     templateText: (template, into) => record("templateText", { text: `${template}>${into ?? ""}`, cursor: null }),
     // The agent's name goes into the call's name, so a test sees what the module was handed.
     setAgent: (name) => record(`setAgent ${name}`, undefined),

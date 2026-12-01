@@ -174,9 +174,9 @@ describe("R-3.6.71: completing a task others wait on", () => {
 describe("R-3.6.71: the pre-filled text", () => {
   it("is the task's Outcome when it has one, else its done direct subtasks", () => {
     const sub = (title: string, status: "open" | "done" | "cancelled") => task(title, { status });
-    expect(outcomePrefill({ outcome: null, subtasks: [sub("A", "done"), sub("B", "open"), sub("C", "done"), sub("D", "cancelled")] })).toBe("A; C");
-    expect(outcomePrefill({ outcome: "Earlier answer", subtasks: [sub("A", "done")] })).toBe("Earlier answer");
-    expect(outcomePrefill({ outcome: " ", subtasks: [] })).toBe("");
+    expect(outcomePrefill({ outcome: null, subtasks: [sub("A", "done"), sub("B", "open"), sub("C", "done"), sub("D", "cancelled")], options: [] })).toBe("A; C");
+    expect(outcomePrefill({ outcome: "Earlier answer", subtasks: [sub("A", "done")], options: [] })).toBe("Earlier answer");
+    expect(outcomePrefill({ outcome: " ", subtasks: [], options: [] })).toBe("");
   });
 
   it("completes a [[ link in place, keeping the text after the caret", () => {

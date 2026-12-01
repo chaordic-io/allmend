@@ -205,7 +205,7 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(fake.vaults[0]?.links).toHaveLength(4);
   });
 
-  it("hands bookmarks and templates to the vault's module (R-3.3.99, R-3.10.39)", async () => {
+  it("hands bookmarks, templates and procedures to the vault's module (R-3.3.99, R-3.10.39, R-3.10.43)", async () => {
     const fake = fakeModule();
     const core = createWasmCore(() => Promise.resolve(fake.module));
     const v = (await core.openVault(BROWSER_VAULT)).id;
@@ -214,10 +214,16 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.templateText(v, "templates/Meeting.md" as NotePath, null)).toEqual({ text: "templates/Meeting.md>", cursor: null });
     // The note inserted into reaches the module, so `{{title}}` is its title (R-3.10.39).
     expect(await core.templateText(v, "templates/Meeting.md" as NotePath, "Plan.md" as NotePath)).toEqual({ text: "templates/Meeting.md>Plan.md", cursor: null });
-    expect(fake.vaults[0]?.calls).toEqual(expect.arrayContaining(["bookmarks", "templates", "templateText"]));
+    // R-3.10.43: the procedures come from the vault's module, in the app's shape.
+    expect(await core.procedures(v)).toEqual([{ vault: v, path: "procedures/Onboarding.md", title: "Onboarding", project: null, inputs: ["client"] }]);
+    // R-3.10.44: the offered ones, the project handed over as it is.
+    expect(await core.offeredProcedures(v, "web")).toHaveLength(1);
+    expect(await core.offeredProcedures(v, null)).toHaveLength(1);
+    expect(fake.vaults[0]?.calls).toEqual(expect.arrayContaining(["bookmarks", "templates", "templateText", "procedures", "offeredProcedures web", "offeredProcedures null"]));
     const nope = "nope" as VaultId;
     await expect(core.bookmarks(nope)).rejects.toMatchObject({ code: "notFound" });
     await expect(core.templates(nope)).rejects.toMatchObject({ code: "notFound" });
+    await expect(core.procedures(nope)).rejects.toMatchObject({ code: "notFound" });
     await expect(core.templateText(nope, "templates/Meeting.md" as NotePath, null)).rejects.toMatchObject({ code: "notFound" });
   });
 

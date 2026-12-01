@@ -170,6 +170,7 @@ impl Session {
             || self.apply_completion_op(op, &stamp, &zone, actor, result)?
             || self.apply_claim_op(op, actor, result)?
             || self.apply_task_op(op, &zone, actor, result)?
+            || self.apply_procedure_op(op, actor, result)?
         {
             return Ok(());
         }
@@ -197,6 +198,10 @@ impl Session {
             | Op::CreateNote { .. }
             | Op::OpenDailyNote { .. }
             | Op::AddTasksFromTemplate { .. }
+            | Op::StartProcedure { .. }
+            | Op::ContinueRun { .. }
+            | Op::MarkProcedure { .. }
+            | Op::UnmarkProcedure { .. }
             | Op::SetDailyTemplate { .. }
             | Op::SetHistoryDays { .. }
             | Op::Bookmark { .. }
@@ -393,12 +398,21 @@ impl Session {
         result: &mut ApplyResult,
     ) -> Result<bool, ApiError> {
         match op {
-            Op::Complete { task, outcome } => {
+            Op::Complete {
+                task,
+                outcome,
+                option,
+            } => {
                 let at = self.locate(task)?;
                 let outcome = outcome.as_deref();
+                // With an option, it is ticked and the decision completed in one change, which
+                // continues a run (R-3.1.79, R-3.10.43).
                 let applied = self.run_on(
                     &at,
-                    &|s, g| ops::complete(s, &at, stamp, zone, outcome, g),
+                    &|s, g| match option.as_deref() {
+                        Some(o) => ops::decide(s, &at, o, stamp, zone, outcome, g),
+                        None => ops::complete(s, &at, stamp, zone, outcome, g),
+                    },
                     actor,
                     result,
                 )?;

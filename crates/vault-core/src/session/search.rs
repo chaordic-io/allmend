@@ -71,6 +71,7 @@ impl NoteCtx<'_> {
             | Term::Date { .. }
             | Term::Priority { .. }
             | Term::Assign(_)
+            | Term::Procedure(_)
             | Term::Has(_)
             | Term::Field { .. } => false,
         }
@@ -202,7 +203,7 @@ impl Session {
             let tasks = self
                 .notes
                 .values()
-                .filter(|n| searchable(&n.path) && !self.index.is_template(&n.path))
+                .filter(|n| searchable(&n.path) && !self.index.tasks_hidden(&n.path))
                 .map(|n| n.tasks.len())
                 .sum();
             let _ = st;
@@ -234,8 +235,9 @@ impl Session {
             hash.push_str("+template");
         }
         let mut text = NoteText::new(note, hash, tags);
-        // A template's tasks are no tasks (R-3.1.75): the note is found, its tasks are not.
-        if template {
+        // A template's or a procedure's tasks are no tasks (R-3.1.75, R-3.1.77): the note is
+        // found, its tasks are not. A procedure is one by its own text, so its hash says so.
+        if template || self.index.tasks_hidden(&note.path) {
             text.tasks.clear();
         }
         text

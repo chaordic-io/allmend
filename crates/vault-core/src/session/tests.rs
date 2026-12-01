@@ -655,6 +655,7 @@ fn ops_write_through_compare_and_swap_as_the_app() {
             &[Op::Complete {
                 task: at("Inbox.md", 5),
                 outcome: None,
+                option: None,
             }],
             &APP,
         )
@@ -1957,6 +1958,7 @@ fn a_stale_task_address_never_acts_on_another_task() {
             &[Op::Complete {
                 task: stale,
                 outcome: None,
+                option: None,
             }],
             &APP,
         )
@@ -1979,6 +1981,7 @@ fn ops_for_another_vault_are_not_found_here() {
             &[Op::Complete {
                 task: other.clone(),
                 outcome: None,
+                option: None,
             }],
             &APP,
         )
@@ -2009,6 +2012,7 @@ fn r_3_2_28_completing_a_task_in_a_ten_thousand_note_vault_copies_no_notes() {
         &[Op::Complete {
             task: at("n/5.md", 3),
             outcome: None,
+            option: None,
         }],
         &APP,
     )
@@ -2609,6 +2613,7 @@ mod links;
 mod lists;
 mod overwrites;
 mod people;
+mod procedures;
 mod projects;
 mod reads;
 mod statuses;

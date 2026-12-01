@@ -3732,6 +3732,81 @@ svg {
   overflow-wrap: anywhere;
 }
 
+/* Procedures (R-3.6.117 to R-3.6.120): the start dialog's fields, a decision's options in the
+   Outcome dialog, a project's Procedures tab and a run on its tasks' panel. */
+.procedure__field {
+  margin: 0 0 12px;
+}
+
+.procedure__label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.procedure__input,
+.procedure__select {
+  width: 100%;
+}
+
+.procedure__input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.procedure__error {
+  margin: 4px 0 0;
+  color: var(--danger);
+}
+
+.procedures__bar {
+  margin: 12px 0;
+}
+
+.procedure__group {
+  margin: 0 0 16px;
+}
+
+.outcome__choices {
+  margin: 0 0 12px;
+  padding: 0;
+  border: none;
+}
+
+.outcome__choices legend {
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.outcome__choice {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 0;
+}
+
+.outcome__choice-section {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.run__progress {
+  inline-size: 6rem;
+  margin-inline-end: 8px;
+  vertical-align: middle;
+}
+
+.run__notice {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.run__notice--action p {
+  margin: 0 0 8px;
+}
+
 /* R-3.6.69: the detail panel's "Blocked by" and "Blocks" lists, and the blocker search (after
    .link-button, whose colour and underline a closed blocker's title overrides). */
 .blocker__title {

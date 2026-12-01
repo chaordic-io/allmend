@@ -13,7 +13,7 @@ use vault_core::ops::NoteSet;
 use vault_core::ops::OpError;
 use vault_core::paths::VaultPath;
 use vault_core::project::ProjectStatus;
-use vault_core::session::api::Op;
+use vault_core::session::api::{ApplyResult, Op};
 use vault_core::session::{ApiError, MAX_ATTACHMENT_BYTES, Session};
 use vault_core::vault::{NativeFs, UndoOutcome, Vault, VaultConfig, VaultEnv, VaultError};
 use vault_mcp::{McpServer, ToolError, VaultService};
@@ -245,12 +245,13 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             id,
             date,
             outcome,
+            option,
             who,
         } => call_as(
             given,
             &who,
             "complete_task",
-            json!({ "id": id, "date": date, "outcome": outcome }),
+            json!({ "id": id, "date": date, "outcome": outcome, "option": option }),
             json,
             out,
             output::done,
@@ -280,6 +281,13 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
         Command::Index { command } => index(given, &command, json, out),
         Command::Daily { date } => daily(given, date.as_deref(), json, out),
         Command::Templates => crate::notes::templates(given, json, out),
+        Command::Procedures { project } => tool(
+            "list_procedures",
+            json!({ "project": project }),
+            output::procedures,
+        ),
+        Command::Run { run, who } => crate::notes::run(given, &run, &who, json, out),
+        Command::Procedure { command } => crate::notes::procedure(given, &command, json, out),
         Command::Lint { fix } => lint_cmd(given, fix, json, out),
         Command::Attach {
             file,
@@ -874,11 +882,20 @@ fn iso_date(d: &str) -> Result<jiff::civil::Date, Failure> {
 }
 
 /// Applies one op to an open vault as the actor `cli`.
-fn apply_on(s: &VaultService, op: &Op) -> Result<vault_core::session::api::ApplyResult, Failure> {
-    let mut session = s.session();
-    Ok(session
+fn apply_on(s: &VaultService, op: &Op) -> Result<ApplyResult, Failure> {
+    Ok(apply_as_cli(&mut s.session(), op)?.0)
+}
+
+/// Applies `op` as the actor `cli`, with the id of the change it wrote, if any.
+pub(crate) fn apply_as_cli(
+    session: &mut Session,
+    op: &Op,
+) -> Result<(ApplyResult, Option<String>), Failure> {
+    let r = session
         .apply_ops(std::slice::from_ref(op), &Actor::Cli)
-        .map_err(ToolError::from)?)
+        .map_err(ToolError::from)?;
+    let change = r.change.as_ref().map(ToString::to_string);
+    Ok((r, change))
 }
 
 /// `allmend project mark` and `allmend project unmark` (R-3.10.22): the session marks
@@ -902,10 +919,7 @@ fn project_mark(
     } else {
         Op::UnmarkProject { folder }
     };
-    let r = session
-        .apply_ops(std::slice::from_ref(&op), &Actor::Cli)
-        .map_err(ToolError::from)?;
-    let change = r.change.as_ref().map(ToString::to_string);
+    let (r, change) = apply_as_cli(&mut session, &op)?;
     let v =
         json!({ "folder": resolved, "project": marked, "created": r.created, "change": change });
     print(out, json, &v, |v| {

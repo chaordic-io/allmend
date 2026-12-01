@@ -621,6 +621,45 @@ describe("vault-wasm in Node", () => {
     expect(text(storage.files.get("Bookmarks.md")?.data)).toBe("# Bookmarks\n\n");
   });
 
+  it("lists procedures, starts one and decides it in the app's shapes (R-3.10.43, R-3.1.78, R-3.1.79)", async () => {
+    const { vault, storage, client } = await fresh();
+    await storage.write(
+      "sops/Onboarding.md",
+      new TextEncoder().encode("---\ntype: procedure\ninputs: [client]\n---\n# Onboarding\n- [ ] Pick for {{client}}\n  - [ ] Small → [[#Small]]\n  - [ ] Large → [[#Large]]\n## Small\n- [ ] Small step\n## Large\n- [ ] Large step\n"),
+    );
+    await client.refresh();
+    expect(vault.procedures()).toEqual([{ vault: expect.any(String) as string, path: "sops/Onboarding.md", title: "Onboarding", project: null, inputs: ["client"] }]);
+    const started = await client.write((v) =>
+      v.applyOps([{ kind: "start_procedure", procedure: "SOPS/onboarding.md", inputs: { client: "Acme" }, target: { kind: "note", path: "Runs.md", heading: null } }]),
+    );
+    expect(started.result).toMatchObject({ created: "Runs.md" });
+    const runs = text(storage.files.get("Runs.md")?.data) ?? "";
+    expect(runs).toContain("- [ ] Onboarding: Acme [[Onboarding]] @id(");
+    const line = runs.split("\n").findIndex((l) => l.includes("Pick for Acme")) + 1;
+    // R-3.10.44: the offered procedures, and a decision's options and run on its panel.
+    expect(vault.offeredProcedures(null)).toEqual(vault.procedures());
+    expect(vault.getTask({ vault: "v1", path: "Runs.md", line, id: null })).toMatchObject({
+      options: [
+        { number: 1, label: "Small", section: "Small", ticked: false },
+        { number: 2, label: "Large", section: "Large", ticked: false },
+      ],
+      run: { named: "sops/Onboarding.md", procedure: { path: "sops/Onboarding.md", title: "Onboarding" }, changed: false, pending: [] },
+    });
+    await client.write((v) => v.applyOps([{ kind: "complete", task: { vault: "v1", path: "Runs.md", line, id: null }, option: "2" }]));
+    const decided = text(storage.files.get("Runs.md")?.data);
+    expect(decided).toContain("Large step");
+    expect(decided).not.toContain("Small step");
+    expect(thrown(() => vault.applyOps([{ kind: "start_procedure", procedure: "Runs.md", inputs: {} }]))).toMatchObject({ code: "invalid", field: "procedure" });
+    // §Q4 (a): in a project (named by key or title, letter case aside), its own procedures
+    // first, then the vault-wide ones; elsewhere its own are left out.
+    await storage.write("Web/index.md", new TextEncoder().encode("---\ntype: project\nkey: web\ntitle: Website\n---\n# Website\n"));
+    await storage.write("Web/Release.md", new TextEncoder().encode("---\ntype: procedure\n---\n# Release\n- [ ] Tag it\n"));
+    await client.refresh();
+    const titles = (p: string | null) => (vault.offeredProcedures(p) as { title: string; project: string | null }[]).map((x) => [x.title, x.project]);
+    for (const p of ["WEB", "website"]) expect(titles(p), p).toEqual([["Release", "web"], ["Onboarding", null]]);
+    expect(titles(null)).toEqual([["Onboarding", null]]);
+  });
+
   it("adds, reads and lists attachments as bytes (R-3.10.10, R-3.10.11)", async () => {
     const { vault, storage, client } = await fresh();
     await client.flush();

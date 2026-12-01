@@ -52,7 +52,7 @@ pub struct ToolSpec {
 }
 
 /// Every tool, in the order of 03's table, plus `capture`.
-pub const TOOLS: [ToolSpec; 26] = [
+pub const TOOLS: [ToolSpec; 28] = [
     ToolSpec {
         name: "list_vaults",
         description: "The vaults this server serves.",
@@ -67,7 +67,7 @@ pub const TOOLS: [ToolSpec; 26] = [
     },
     ToolSpec {
         name: "get_task",
-        description: "One task by id: fields as written, description, subtasks, project, backlinks, and its note's rev; `local` gives each `Z` or offset time in the vault's `timezone`. `blocked_by` lists what it waits on (id, state `open`, `done`, `cancelled` or `missing`, title, path, line) with each blocker's answer: its `outcome`, its `ticked` options (done subtasks) and the `notes` those link to (path, title, and the text of a note of at most 4 KiB); `blocks` lists the tasks waiting on it, `blocked` whether an open blocker blocks it, `outcome` its own Outcome, and `context` its `Context:` list's entries as written (null without one), the list `update_task`'s `context` replaces.",
+        description: "One task by id: fields as written, description, subtasks, project, backlinks, and its note's rev; `local` gives each `Z` or offset time in the vault's `timezone`. `blocked_by` lists what it waits on (id, state `open`, `done`, `cancelled` or `missing`, title, path, line) with each blocker's answer: its `outcome`, its `ticked` options (done subtasks) and the `notes` those link to (path, title, and the text of a note of at most 4 KiB); `blocks` lists the tasks waiting on it, `blocked` whether an open blocker blocks it, `outcome` its own Outcome, and `context` its `Context:` list's entries as written (null without one), the list `update_task`'s `context` replaces. `run` is the procedure run it is in (null outside one): the run's `task`, its `procedure`, `progress` (`done` of `total` steps), the decision it is `waiting` on, decisions whose steps are `pending` (decided by editing the file; `allmend lint --fix` adds them) and whether the procedure `changed` since the run started.",
         read_only: true,
         destructive: false,
     },
@@ -110,6 +110,18 @@ pub const TOOLS: [ToolSpec; 26] = [
     ToolSpec {
         name: "complete_task",
         description: "Marks a task done, stamped with the moment in UTC (or the `date` given); a recurring task gets its next instance above it, counted from that day in the vault's timezone, its times keeping their local time of day. `outcome` (one line) is written under the task as `Outcome: …` in the same change, replacing one it has: the answer the tasks it blocks read in `get_task`.",
+        read_only: false,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "list_procedures",
+        description: "The vault's procedures (notes marked `type: procedure`): path, title, `project` (the key of the project whose folder holds it, or null) and `inputs`. With `project`, that project's own first, then the vault-wide ones.",
+        read_only: true,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "start_procedure",
+        description: "Starts a procedure: one task for the run (linked to the procedure, `@procedure(<path>)`) with the procedure's main path as its subtasks, `{{inputs}}` filled in and relative dates (`@due(+2d)`) made dates, each with a new id; the steps after a decision are `@blocked-by` it. Decide a decision with `complete_task` and `option`: the chosen branch's steps are added after it. Returns the run's `task_id`.",
         read_only: false,
         destructive: false,
     },
@@ -564,6 +576,8 @@ impl VaultService {
             "capture" => capture(s, &parse_args(args)?, actor),
             "update_task" => update_task(s, &parse_args(args)?, actor),
             "complete_task" => complete_task(s, &parse_args(args)?, actor),
+            "list_procedures" => Ok(list_procedures(s, &parse_args(args)?)),
+            "start_procedure" => start_procedure(s, &parse_args(args)?, actor),
             "claim_task" => {
                 let a: args::ClaimTask = parse_args(args)?;
                 let claimant = self.claimant(s, actor, instance);
@@ -970,6 +984,9 @@ fn get_task(s: &Session, a: &args::TaskById) -> Result<Value, ToolError> {
         "outcome": note.outcome(r.index).map(|o| o.text),
         // Its `Context:` list's entries (R-3.1.72), null without one.
         "context": note.context(r.index).map(|c| c.entries()),
+        // The run it is in (R-3.10.44, R-3.3.104): how far along, the decision it waits on,
+        // branches pending, whether the procedure changed since it started; null outside one.
+        "run": s.run_state(note, r.index),
     }))
 }
 
@@ -1225,11 +1242,70 @@ fn complete_task(
     find_task(&note_set(s), &id)?;
     let zone = s.zone();
     let outcome = a.outcome.as_deref();
+    let option = a.option.as_deref();
     VaultService::run_op(s, actor, None, &|set, g| {
         let r = set
             .find_task(&id)
             .ok_or_else(|| OpError::NoTaskWithId(id.to_string()))?;
-        ops::complete(set, &r, &when, &zone, outcome, g)
+        // With an option, it is ticked and the task completed in one change, which continues
+        // a procedure's run (R-3.1.79, R-3.3.103).
+        match option {
+            Some(o) => ops::decide(set, &r, o, &when, &zone, outcome, g),
+            None => ops::complete(set, &r, &when, &zone, outcome, g),
+        }
+    })
+}
+
+/// `list_procedures` (R-3.3.103): every procedure, or a project's own first, then the
+/// vault-wide ones (§Q4 (a)).
+fn list_procedures(s: &Session, a: &args::ListProcedures) -> Value {
+    let list = match a.project.as_deref() {
+        Some(p) => s.offered_procedures(Some(p)),
+        None => s.procedures(),
+    };
+    let procedures: Vec<Value> = list
+        .into_iter()
+        .map(|p| json!({ "path": p.path, "title": p.title, "project": p.project, "inputs": p.inputs }))
+        .collect();
+    json!({ "procedures": procedures })
+}
+
+/// `start_procedure` (R-3.3.103, R-3.1.78): the run where `note`, `heading` or `project` say,
+/// else the procedure's project's note or the inbox; its dates from today in the vault's zone.
+fn start_procedure(
+    s: &mut Session,
+    a: &args::StartProcedure,
+    actor: &Actor,
+) -> Result<Value, ToolError> {
+    let procedure = vault_path(&a.procedure)?;
+    let given = a.note.is_some() || a.heading.is_some() || a.project.is_some();
+    let target = given
+        .then(|| {
+            target(
+                s,
+                a.note.as_deref(),
+                a.heading.as_deref(),
+                a.project.as_deref(),
+                None,
+            )
+        })
+        .transpose()?;
+    let inputs: Vec<(String, String)> = a
+        .inputs
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let now = s.now();
+    let start = ops::RunStart {
+        procedure: &procedure,
+        target: target.as_ref(),
+        inputs: &inputs,
+        title: a.title.as_deref(),
+        date: now.date(),
+        time: now.time(),
+    };
+    VaultService::run_op(s, actor, None, &|set, g| {
+        ops::start_procedure(set, &start, g)
     })
 }
 

@@ -7,7 +7,7 @@ use super::{Changes, OpError, OpOutcome, OpWarning};
 use crate::format::{Edit, ParsedNote};
 use crate::model::fold::eq_folded;
 use crate::model::{KnownKey, Link, LinkKind, LinkSyntax};
-use crate::paths::VaultPath;
+use crate::paths::{VaultPath, without_md};
 use crate::project::ProjectKey;
 
 /// Writes a project's generated key into its note's frontmatter (R-3.1.38), so `@project(key)`
@@ -180,14 +180,6 @@ pub fn rename_project_key(set: &NoteSet<'_>, old: &str, new: &str) -> Result<OpO
         changes: changes.into_vec(),
         ..OpOutcome::default()
     })
-}
-
-fn without_md(s: &str) -> &str {
-    if s.len() >= 3 && s[s.len() - 3..].eq_ignore_ascii_case(".md") {
-        &s[..s.len() - 3]
-    } else {
-        s
-    }
 }
 
 /// A wiki link's text split around its target: the opening (`[[` or `![[`), the target as
@@ -371,6 +363,41 @@ impl Rewrites {
             .map(|t| parts.with_target(&t))
     }
 
+    /// Points every run's `@procedure` in `n` that names a moved procedure at its new path
+    /// (R-3.1.78): `moved` gives a note's new path, or `None` when it stays. A path that cannot
+    /// be a token's value is reported, not written.
+    fn procedure_tokens(
+        &mut self,
+        set: &NoteSet<'_>,
+        n: &ParsedNote,
+        moved: &dyn Fn(&VaultPath) -> Option<VaultPath>,
+    ) {
+        for t in &n.tasks {
+            for tok in t.tokens_with(crate::format::procedure::RUN_KEY) {
+                let Some(value) = tok.value.as_deref() else {
+                    continue;
+                };
+                let Some(to) = set.resolve_wiki(value.trim()).and_then(|p| moved(&p.path)) else {
+                    continue;
+                };
+                if crate::format::token_value_writable(to.as_str()) {
+                    self.changes.edit(
+                        &n.path,
+                        Edit::replace(
+                            tok.span,
+                            format!("@{}({to})", crate::format::procedure::RUN_KEY),
+                        ),
+                    );
+                } else {
+                    self.warnings.push(OpWarning::LinkNotRewritten {
+                        path: n.path.clone(),
+                        line: line_of(n, tok.span.start),
+                    });
+                }
+            }
+        }
+    }
+
     /// Records `replacement` for `link` when it differs from the link's text.
     fn apply(&mut self, n: &ParsedNote, link: &Link, replacement: Option<String>) {
         if let Some(r) = replacement
@@ -463,6 +490,7 @@ pub fn rename_note_links(
             };
             out.apply(n, link, replacement);
         }
+        out.procedure_tokens(set, n, &|p| (p == old).then(|| new.clone()));
     }
     Ok(out.finish())
 }
@@ -555,6 +583,7 @@ pub fn rename_file_links(
             };
             out.apply(n, link, replacement);
         }
+        out.procedure_tokens(set, n, &|p| (p == old).then(|| new.clone()));
     }
     Ok(out.finish())
 }
@@ -630,6 +659,7 @@ pub fn move_links(
             };
             out.apply(n, link, replacement);
         }
+        out.procedure_tokens(set, n, &|p| moves.get(p).cloned());
     }
     out.finish()
 }

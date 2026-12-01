@@ -76,6 +76,7 @@ impl<D> Term<D> {
             Term::Note(s) => Term::Note(s.clone()),
             Term::Project(p) => Term::Project(p.clone()),
             Term::Links(s) => Term::Links(s.clone()),
+            Term::Procedure(s) => Term::Procedure(s.clone()),
             Term::Assign(a) => Term::Assign(a.clone()),
             Term::Vault(s) => Term::Vault(s.clone()),
             Term::Has(s) => Term::Has(s.clone()),

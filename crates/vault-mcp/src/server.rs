@@ -554,6 +554,8 @@ fn args_schema(name: &str) -> Arc<rmcp::model::JsonObject> {
         "capture" => s::<args::Capture>(),
         "update_task" => s::<args::UpdateTask>(),
         "complete_task" => s::<args::CompleteTask>(),
+        "list_procedures" => s::<args::ListProcedures>(),
+        "start_procedure" => s::<args::StartProcedure>(),
         "move_task" => s::<args::MoveTask>(),
         "search" => s::<args::Search>(),
         "read_note" | "get_backlinks" => s::<args::NoteRef>(),

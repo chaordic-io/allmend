@@ -7,7 +7,7 @@ use super::files::{apply, text, undo_all};
 use super::*;
 use crate::ops::Target;
 
-fn all_tasks(s: &Session) -> Vec<String> {
+pub(super) fn all_tasks(s: &Session) -> Vec<String> {
     let r = s
         .query_tasks(&TaskQuery::Query {
             limit: None,

@@ -157,6 +157,40 @@ pub struct CompleteTask {
     /// (replacing one it has); `[[Note]]` links a note. Give it when the task answers a question
     /// a blocked task waits on.
     pub outcome: Option<String>,
+    /// The option decided: its number among the task's direct subtasks (from 1), or its label
+    /// or title. It is ticked in the same change and the other direct subtasks are cancelled;
+    /// in a procedure's run the chosen branch's steps are added after the task.
+    pub option: Option<String>,
+}
+
+/// `list_procedures` (R-3.3.103).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListProcedures {
+    /// A project (key, title or folder name): its own procedures first, then the vault-wide
+    /// ones. Default: every procedure of the vault.
+    pub project: Option<String>,
+}
+
+/// `start_procedure` (R-3.3.103).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartProcedure {
+    /// The procedure note (a vault path, from `list_procedures`).
+    pub procedure: String,
+    /// The inputs' values by name, e.g. `{"client": "Acme"}`; an input not given stays
+    /// `{{name}}` in the run.
+    #[serde(default)]
+    pub inputs: BTreeMap<String, String>,
+    /// The note to add the run to (a vault path). Default: the procedure's project's note when
+    /// it is in a project's folder, else the inbox.
+    pub note: Option<String>,
+    /// A heading in `note` to add it under (created if missing).
+    pub heading: Option<String>,
+    /// A project key (or title or folder name): the run goes under the project's tasks heading.
+    pub project: Option<String>,
+    /// The run's title. Default: the procedure's title, `: ` and the first input given.
+    pub title: Option<String>,
 }
 
 /// `move_task`.

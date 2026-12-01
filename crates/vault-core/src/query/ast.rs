@@ -106,6 +106,9 @@ pub enum Term<D = DateSpec> {
     Links(String),
     /// `assign:me`, `assign:<handle>`, `assign:none` (R-3.2.13).
     Assign(Assignee),
+    /// `procedure:<name>`: runs of that procedure, tasks whose `@procedure` names it by path,
+    /// path without `.md` or file name (R-3.2.35).
+    Procedure(String),
     /// `vault:<name>` (R-3.2.14).
     Vault(String),
     /// `has:<token key>`: the task carries that token (R-3.2.15).

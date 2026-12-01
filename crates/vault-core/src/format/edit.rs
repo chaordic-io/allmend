@@ -149,6 +149,58 @@ pub enum EditError {
     },
 }
 
+/// The line edits that turn `old` into `new` (E12: minimal writes): a line-level diff whose
+/// every changed stretch is one edit (an insertion, a deletion or a replacement of whole lines),
+/// so lines both texts share are never rewritten. In a replaced stretch, a line `new` ends in
+/// LF where `old` used CR or CRLF takes the terminator of the line it replaces (R-3.1.4,
+/// [`super::keep_line_endings`]); an insertion is left to the caller's endings
+/// (`ops::adopt_line_endings`). Applying the edits to `old` gives `new` up to those endings.
+#[must_use]
+pub(crate) fn line_edits(old: &str, new: &str) -> Vec<Edit> {
+    fn ids<'s>(lines: &[&'s str], table: &mut std::collections::HashMap<&'s str, u32>) -> Vec<u32> {
+        lines
+            .iter()
+            .map(|l| {
+                let next = u32::try_from(table.len()).unwrap_or(u32::MAX);
+                *table.entry(l).or_insert(next)
+            })
+            .collect()
+    }
+    let a: Vec<&str> = old.split_inclusive('\n').collect();
+    let b: Vec<&str> = new.split_inclusive('\n').collect();
+    let mut table = std::collections::HashMap::new();
+    let ai = ids(&a, &mut table);
+    let bi = ids(&b, &mut table);
+    let mut starts = Vec::with_capacity(a.len() + 1);
+    let mut at = 0;
+    starts.push(0);
+    for l in &a {
+        at += l.len();
+        starts.push(at);
+    }
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    for (x, y) in crate::diff::matches(&ai, &bi)
+        .into_iter()
+        .chain(std::iter::once((a.len(), b.len())))
+    {
+        if i < x || j < y {
+            let range = Span::new(starts[i], starts[x]);
+            let text = b[j..y].concat();
+            let reference = &old[range.range()];
+            let text = if reference.is_empty() || !reference.contains('\r') {
+                text
+            } else {
+                super::keep_line_endings(reference, &text.replace("\r\n", "\n")).into_owned()
+            };
+            out.push(Edit::replace(range, text));
+        }
+        i = x + 1;
+        j = y + 1;
+    }
+    out
+}
+
 /// Applies `edits` to `text`, all against the original offsets (R-3.1.25).
 ///
 /// Bytes outside every edit's range are copied unchanged. Edits may come in any order;

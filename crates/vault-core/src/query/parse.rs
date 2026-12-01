@@ -469,6 +469,7 @@ fn term(src: &str, segments: &[Segment], span: Range<usize>) -> Result<Term, Par
         "note" => Term::Note(value.text),
         "vault" => Term::Vault(value.text),
         "links" => Term::Links(value.text),
+        "procedure" => Term::Procedure(value.text),
         "project" if plain("none") => Term::Project(ProjectSpec::None),
         "project" => Term::Project(ProjectSpec::Named(value.text)),
         "assign" if plain("me") => Term::Assign(Assignee::Me),

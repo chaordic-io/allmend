@@ -547,6 +547,7 @@ fn a_session_over_the_mirror_flushes_and_takes_in_outside_edits() {
         &[Op::Complete {
             task,
             outcome: None,
+            option: None,
         }],
         &Actor::App,
     )

@@ -30,6 +30,12 @@ describe("toCoreError", () => {
     const locked = { kind: "connectionsLocked", path: "/home/a/.config/allmend/connections.json", why: "newerVersion" };
     expect(toCoreError({ code: "unavailable", refusal: locked }).refusal).toEqual(locked);
     expect(toCoreError({ code: "unavailable", refusal: { ...locked, why: "later" } }).refusal).toBeUndefined();
+    // R-3.10.43: a refused input value, named, or with no name when the values fail together.
+    for (const input of ["client", ""]) {
+      expect(toCoreError({ code: "invalid", refusal: { kind: "invalidInput", input } }).refusal).toEqual({ kind: "invalidInput", input });
+    }
+    expect(toCoreError({ code: "invalid", refusal: { kind: "invalidInput", input: 3 } }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: { kind: "invalidInput" } }).refusal).toBeUndefined();
   });
 
   it("R-3.10.30: keeps a claimRefused refusal with each reason's names, and drops a malformed one", () => {

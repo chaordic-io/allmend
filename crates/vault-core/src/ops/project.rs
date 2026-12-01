@@ -185,7 +185,7 @@ fn at_line_start(text: &str, at: usize) -> bool {
 /// The one edit that turns `old` into `new`: the whole lines between their common start and
 /// common end, so a change of a few lines rewrites only those lines and the edit stays
 /// line-local (R-3.1.41): it starts and ends where lines start, in both texts.
-fn edit_between(old: &str, new: &str) -> Edit {
+pub(crate) fn edit_between(old: &str, new: &str) -> Edit {
     let mut start = old
         .bytes()
         .zip(new.bytes())
@@ -291,6 +291,22 @@ pub fn unmark_project(set: &NoteSet<'_>, folder: &VaultPath) -> Result<OpOutcome
     let project =
         project_of_folder(set, folder).ok_or_else(|| OpError::NotAProject(folder.clone()))?;
     let note = set.note(&project.note)?;
+    let edit = remove_type_line(note)?;
+    let mut changes = Changes::default();
+    changes.edit(&note.path, edit);
+    Ok(OpOutcome {
+        changes: changes.into_vec(),
+        ..OpOutcome::default()
+    })
+}
+
+/// The edit that removes the note's `type:` line (R-3.10.22, R-3.10.43), and the frontmatter
+/// when nothing else is left in it, checked to read back with no `type:` and every other field
+/// as it was.
+///
+/// # Errors
+/// [`OpError::Format`] when the note has no `type:` line that can be removed so.
+pub(crate) fn remove_type_line(note: &ParsedNote) -> Result<Edit, OpError> {
     let unrepresentable = || {
         OpError::Format(crate::format::FormatError::Unrepresentable(
             "type".to_owned(),
@@ -317,12 +333,7 @@ pub fn unmark_project(set: &NoteSet<'_>, folder: &VaultPath) -> Result<OpOutcome
     if after.note().note_type.is_some() || !fields_kept {
         return Err(unrepresentable());
     }
-    let mut changes = Changes::default();
-    changes.edit(&note.path, edit);
-    Ok(OpOutcome {
-        changes: changes.into_vec(),
-        ..OpOutcome::default()
-    })
+    Ok(edit)
 }
 
 /// Sets the project `folder`'s status (R-3.1.67): `status: <value>` in its `index.md`'s

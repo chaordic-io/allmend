@@ -21,6 +21,7 @@ import { createProject } from "./projects";
 import { useRecentNotes } from "./recent";
 import { DailyNoteRow } from "./daily";
 import { BookmarksSection } from "./bookmarks";
+import { SidebarProcedures } from "./procedures";
 import { GLYPHS } from "../format";
 import { RowMenu } from "../tasks/RowMenu";
 import { pickableProjects, shownStatus } from "./projectFilter";
@@ -245,6 +246,8 @@ export function SidebarNotes({ route, onNavigate }: { readonly route: Route; rea
       <DailyNoteRow onNavigate={onNavigate} />
       <BookmarksSection route={route} onNavigate={onNavigate} />
       <RecentNotes route={route} filter={filter.text} onNavigate={onNavigate} />
+      {/* The vault-wide procedures (R-3.6.117). */}
+      <SidebarProcedures route={route} onNavigate={onNavigate} />
       {(vaults ?? []).map((v) => (
         <NotesTree
           key={v.id}

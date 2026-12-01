@@ -488,6 +488,85 @@ Agents and the Agents page locally, before app sync:
   tokens" part of the section agents-in-the-app creates (list and revoke, §Q11 (a)), beside the
   local connections, rather than a section of their own. Step 6's estimate is unchanged.
 
+### 3.15 Live co-editing, only when two people have the same note open
+
+Added 2026-12-01 at the owner's request ("Is there a way of making live co-editing conditional? As
+in have a sync server broadcast what documents someone else has open in the vault, and force the
+CRDT mode when that is the case?"). It builds the "Later: live co-editing" overlay of
+docs/spec/04-sync.md, conditionally, without changing what the source of truth is
+(docs/decisions/2026-11-25-markdown-files-are-the-source-of-truth-sync-merges-text-inst.md).
+
+- **Presence.** An app with a note open tells the server so, with a heartbeat (every 15 s,
+  *(convention)*); the server keeps "open by" per note in memory only, per vault, and sends
+  presence changes on the vault's existing event stream (§3.3). Only members of the vault see it
+  (R-2.6, the same check as the stream's re-check, R-3.9.7). Nothing about presence is stored in
+  the vault or in history.
+- **Switching on.** When a second participant opens a note someone has open, the server tells
+  both; each app turns that note's editor into a live session: a Yjs document seeded from the
+  same saved revision of the file (the base both agree on), edits relayed by the server per vault
+  and note, others' cursors shown with their names. Agents never join a session: they keep
+  writing files.
+- **The file stays the truth.** One participant (the one who opened the note first; the next one
+  if they leave, *(convention)*) writes the session's text through the normal sync path every few
+  seconds and when the session ends, with compare-and-swap as any push does (docs/spec/04-sync.md). History, search,
+  the index and agents see ordinary changes.
+- **Outside edits during a session.** A change that reaches the note through sync while a session
+  runs (an agent, another editor, a device not in the session) is diffed against the session's
+  last written text and applied into the Yjs document as edits, so it shows live and is never
+  overwritten. This is the bridge that keeps a CRDT from being the truth; it is the step the
+  tests must pin hardest (property: any outside change during a session is in the file after the
+  session's next write).
+- **Switching off.** When one participant is left, or anyone loses the connection, the session
+  ends; that participant's last write is a normal change, and the note is back to 3-way merging
+  (offline, nobody is ever in a session). A session never blocks editing: if the relay fails, the
+  editor keeps the text and the normal sync takes over.
+- **What it needs:** Yjs and y-codemirror.next in the app (MIT *(verify)*), a relay and presence
+  in `allmend-server` (in memory, per replica, relayed between replicas through Postgres
+  `LISTEN/NOTIFY` as revisions are), isolation tests across vaults, and the outside-edit bridge.
+  About 2–3 days on top of this proposal *(estimate)*. See §Q14–Q16.
+
+### 3.16 Self-hosted and SaaS: one server, provisioned from either side
+
+Added 2026-12-01 at the owner's request ("we need to support both self-hosting, as well as SaaS
+hosting. It probably means that provisioning of the app sync needs to be possible from both a SaaS
+service, or something self hosted. Not sure how to resolve that."). Already decided: the server is
+self-hosted or run by us as SaaS (docs/decisions/2026-11-25-self-hosting-and-saas-with-local-disk-or-s3-compatible-stora.md),
+and SaaS is "the same binary with Postgres and S3, plus multi-tenant config: quotas, billing hooks
+and signup" (docs/spec/05-server.md, Deployment). What is open is how the apps and provisioning
+handle both. Recommended shape: **one open server and one app; the difference is configuration
+and where the app connects, never a second code path** (CLAUDE.md: customer-specific behaviour is
+configuration on a generic engine, E4).
+
+- **Standing up a server.**
+  - Self-hosted: the operator runs the published image or compose file (docs/spec/05-server.md;
+    `make image`, `make smoke` already prove it). The first account becomes the operator (R-3.8.2)
+    and sign-up stays closed unless opened; members join by invite.
+  - SaaS: we run the same image with `[signup] mode = "open"`, Postgres and S3, and a
+    `[hosted]` section that turns on quotas and billing hooks. The billing itself (subscriptions,
+    a payment provider) lives in a small separate service that calls the server's admin API, so the
+    open server carries no payment code and self-hosters carry no SaaS code *(recommended, §Q18)*.
+- **Connecting the app.** The sign-in screen (§3.1) offers two doors: "Allmend Cloud" (our SaaS
+  URL, built into the app's configuration, not hard-coded logic) and "Your own server" (a URL).
+  Both lead to the same sign-in, sign-up and vault lists; nothing else in the app differs.
+- **Finding the server without typing a URL.** An invite link carries its server's URL, so joining
+  a shared vault on a self-hosted server is one click. A company can also publish
+  `https://<their domain>/.well-known/allmend` naming its server, so "Your own server" accepts an
+  email address or a domain *(recommended, §Q19)*.
+- **What differs by host, as configuration:** sign-up open or by invite; OIDC providers (SaaS:
+  Google, GitHub, Apple; self-hosted: password, optionally the company's OIDC, docs/spec/05);
+  quotas and plan limits (SaaS only); billing hooks (SaaS only). The app reads what a server
+  offers from one endpoint (`GET /info`: name, sign-up mode, sign-in methods, limits) rather than
+  from which door was used.
+- **Moving between them.** A vault moves from SaaS to a self-hosted server and back with the
+  existing export (`allmend-server export`, docs/spec/05 Backups) and Upload (§3.2), history
+  included *(to verify in the build: the history archive's import)*; no lock-in is the claim the
+  business model rests on (docs/proposals/business-model.md).
+- **Administration.** A self-hosted operator manages accounts and invites from the app (a small
+  "Server" page for the operator role) or the CLI; on SaaS the same page shows only the account's
+  own vaults and plan *(recommended, §Q20)*.
+- **Licence and the paid part** are business-model questions still open there (its §Q2, §Q5):
+  this design works with any of their answers, as long as the billing service is separate.
+
 ### 3.14 Spec changes in the build steps
 
 - SPEC 3.4.1:
@@ -649,8 +728,11 @@ suites where named.
 | 9 | Web: the fetch transport and event stream in `vault-wasm`; sign-in by cookie; Upload, Open, status, conflicts, claims; Web Lock per vault; spec 3.12 | 4 h |
 | 10 | Web e2e (Chromium and WebKit) journeys 1–6; smoke additions (served web, cookie round, agent on server) | 3.5 h |
 | 11 | Decisions for the answers and conventions, STATUS and the dependent proposals' notes, the review loop over the changed units, the full gate | 3 h |
+| 12 | Hosting (§3.16): `GET /info`; the two doors on sign-in; invite links with the server URL; `/.well-known/allmend` discovery; `[hosted]` config with quotas and a billing webhook (no payment code); isolation and config tests; spec 05 and 3.8 | 4 h |
+| 13 | Hosting: the operator's "Server" page; vault move SaaS ↔ self-hosted with history (export, Upload), in the smoke run | 4 h |
+| 14 | Live co-editing (§3.15), if §Q14 (b): presence on the event stream; the relay; Yjs sessions in the editor; the outside-edit bridge with its property tests; attribution; twelve catalogues; e2e with two browsers | 2–3 days |
 
-Total: about 39 h, plus about 2 h with §Q11 (a): Settings → Agents lists and revokes agent tokens,
+Total: about 39 h, plus about 8 h for hosting (steps 12–13, §3.16) and 2–3 days for live co-editing if it is in this round (§Q14), plus about 2 h with §Q11 (a): Settings → Agents lists and revokes agent tokens,
 added to step 6. Steps 1–3 can run in parallel. Steps 4–7 depend on 1, 2 (for step 6) and 3 (for
 client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4–7.
 
@@ -729,6 +811,51 @@ client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4
     - (b) Desktop and web together.
     - (c) Desktop only for now.
 
+14. **Live co-editing: when.** (§3.15)
+    - (a) *(recommended)* Right after this proposal's steps, as its own step: ship sync with merge
+      and conflict cards first (they lose nothing), then add sessions once presence and the event
+      stream have run for real.
+    - (b) In this round, as steps 12–14.
+    - (c) Later, after notifications.
+15. **Live co-editing: presence and privacy.** (§3.15)
+    - (a) *(recommended)* Members of a vault see who has a note open (names on the note and in the
+      tree); a person can turn off sharing their presence, and then never joins a session (their
+      edits merge as today).
+    - (b) Presence always on for members.
+    - (c) Presence only inside a session, never "who has what open" in the tree.
+16. **Live co-editing: attribution and undo.** (§3.15)
+    - (a) *(recommended)* A session's writes record every participant as authors of that change
+      ("ana and sam"), each person's Ctrl+Z undoes only their own typing (Yjs's per-user undo), and
+      the Changes feed can undo the session's change as a whole.
+    - (b) The writer is recorded alone.
+    - (c) Each participant's edits written as separate changes (more history, exact authorship).
+17. **Hosting: how the app offers servers.** (§3.16)
+    - (a) *(recommended)* Two doors on sign-in: "Allmend Cloud" (our URL, from configuration) and
+      "Your own server".
+    - (b) A URL field only (the cloud URL typed like any other).
+    - (c) Cloud only in store builds, own server only in direct downloads.
+18. **Hosting: where the SaaS-only parts live.** (§3.16)
+    - (a) *(recommended)* The open server has the generic hooks (quotas, a billing webhook, an
+      admin API) behind configuration; payments live in a small separate service of ours.
+    - (b) Everything, payments included, in the open server behind configuration.
+    - (c) A closed SaaS fork of the server.
+19. **Hosting: finding a self-hosted server.** (§3.16)
+    - (a) *(recommended)* Invite links carry the server's URL, and `/.well-known/allmend` on a
+      company's domain lets people sign in with just their email.
+    - (b) Invite links only.
+    - (c) A typed URL only.
+20. **Hosting: administering a self-hosted server.** (§3.16)
+    - (a) *(recommended)* A "Server" page in the app for the operator (accounts, invites, sign-up
+      mode, storage use), plus the CLI.
+    - (b) The CLI and config file only.
+21. **Hosting: moving a vault between SaaS and self-hosted.** (§3.16)
+    - (a) *(recommended)* Supported both ways with history, from the app (export, then Upload),
+      tested in the smoke run.
+    - (b) Export of the files only; history stays behind.
+
 ## Q-a. Answers
 
+
+§Q14–§Q21 (live co-editing and hosting, added 2026-12-01): "I agree to all" (product owner,
+2026-12-01): each takes its recommended answer, (a). §Q1–§Q13 are still open.
 ## Built

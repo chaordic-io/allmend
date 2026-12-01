@@ -1,6 +1,7 @@
 // The end-to-end journeys talk to the app through this interface, so the same spec runs
 // against the desktop app (tauri-driver, WebDriver) and the web build (Playwright). Elements are
 // found by role and accessible name, as a user finds them.
+import type { TestInfo } from "@playwright/test";
 
 export interface Target {
   /** By ARIA role (or the role an element's tag implies) and accessible name. */
@@ -45,6 +46,11 @@ export interface AppDriver {
   /** Runs a script in the page; returns its JSON-able result. */
   evaluate<T>(script: string): Promise<T>;
   close(): Promise<void>;
+}
+
+/** Attaches the window as it looks now to the report, for the visual check. */
+export async function shot(app: AppDriver, testInfo: TestInfo, name: string): Promise<void> {
+  await testInfo.attach(name, { body: await app.screenshot(), contentType: "image/png" });
 }
 
 /** The modifier the app uses for its shortcuts on this machine (R-3.6.3). */

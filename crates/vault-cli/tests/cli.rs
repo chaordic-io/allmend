@@ -2978,3 +2978,223 @@ fn r_3_10_41_a_deleted_notes_path_is_that_note_not_another_of_the_same_name() {
         "Archive/Ideas.md"
     );
 }
+
+/// The last `@id(…)` on the first line of `text` that holds `marker`.
+fn last_id_on_line(text: &str, marker: &str) -> String {
+    let line = text.lines().find(|l| l.contains(marker)).unwrap();
+    let (_, tail) = line.rsplit_once("@id(").unwrap();
+    tail[..tail.find(')').unwrap()].to_owned()
+}
+
+/// How many changes the vault's history holds.
+fn change_count(dir: &Path) -> usize {
+    json(dir, &["history"])["changes"].as_array().unwrap().len()
+}
+
+#[test]
+fn r_3_3_102_procedures_run_and_decide() {
+    // R-3.3.102, R-3.1.77 to R-3.1.80: `procedure mark` marks a note; `procedures` lists it;
+    // `run --set` starts it (in any letter case, by title) as `--as`; its steps are tasks, the
+    // procedure's are not; `done --option` decides and the branch follows; lint is clean, and
+    // a decision ticked in an editor is continued by `lint --fix`.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("sops")).unwrap();
+    let procedure = "---\ninputs: [client]\n---\n# Onboarding\n\n- [ ] Folder for {{client}} @due(+2d)\n- [ ] Which plan?\n  - [ ] Standard → [[#Standard]]\n  - [ ] Enterprise → [[#Enterprise]]\n- [ ] Kick-off with {{client}}\n\n## Standard\n- [ ] Standard setup\n\n## Enterprise\n- [ ] Security review\n";
+    std::fs::write(dir.join("sops/Onboarding.md"), procedure).unwrap();
+    assert!(ok(dir, &["ls"]).contains("Folder for"));
+    assert_eq!(
+        ok(dir, &["procedure", "mark", "Onboarding"]),
+        "Marked sops/Onboarding.md as a procedure\n"
+    );
+    assert!(
+        read(dir, "sops/Onboarding.md")
+            .starts_with("---\ninputs: [client]\ntype: procedure\n---\n")
+    );
+    assert!(!ok(dir, &["ls"]).contains("Folder for"));
+    assert_eq!(
+        ok(dir, &["procedures"]),
+        "sops/Onboarding.md  Onboarding  inputs: client\n"
+    );
+    assert_eq!(
+        json(dir, &["procedures"]),
+        serde_json::json!({ "procedures": [{ "path": "sops/Onboarding.md", "title": "Onboarding", "project": null, "inputs": ["client"] }] })
+    );
+    let v = json(
+        dir,
+        &[
+            "run",
+            "ONBOARDING",
+            "--set",
+            "client=Acme",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    assert!(v["task_id"].as_str().unwrap().starts_with("t-"));
+    let inbox = read(dir, "Inbox.md");
+    assert!(
+        inbox.contains("- [ ] Onboarding: Acme [[Onboarding]] @id("),
+        "{inbox}"
+    );
+    assert!(inbox.contains("@procedure(sops/Onboarding.md)"), "{inbox}");
+    assert!(
+        inbox.contains("  - [ ] Kick-off with Acme @blocked-by("),
+        "{inbox}"
+    );
+    let listed = ok(dir, &["ls"]);
+    assert!(
+        listed.contains("Folder for Acme") && !listed.contains("{{client}}"),
+        "{listed}"
+    );
+    // R-3.3.104: `show` names the run (how far along, what it waits on); R-3.2.35: `procedure:`
+    // finds the run's task, not its steps.
+    let shown = ok(dir, &["show", v["task_id"].as_str().unwrap()]);
+    let want = "  run: 0 of 3 steps done (sops/Onboarding.md)\n    waiting on: Which plan?\n";
+    assert!(shown.contains(want), "{shown}");
+    let runs = ok(dir, &["ls", "procedure:Onboarding"]);
+    assert!(runs.contains("Acme") && !runs.contains("Folder"), "{runs}");
+    let changes = json(dir, &["history"]);
+    assert!(changes.to_string().contains("agent:claude"), "{changes}");
+    let decision = last_id_on_line(&inbox, "Which plan?");
+    let done = ok(dir, &["done", &decision, "--option", "2"]);
+    let decided = read(dir, "Inbox.md");
+    // The chosen option is the one reported done, not the cancelled first one (R-3.1.79).
+    let chosen = last_id_on_line(&decided, "Enterprise →");
+    assert!(done.contains(&format!("Done {chosen}")), "{done}");
+    assert!(decided.contains("Security review"), "{decided}");
+    assert!(!decided.contains("Standard setup"), "{decided}");
+    assert!(decided.contains("@continued"), "{decided}");
+    // Lint is clean, without an error log (E9, review finding vault-cli#6).
+    ok(dir, &["lint"]);
+    // Refusals: an unknown procedure, a `--set` without `=`, an input it does not have; none
+    // writes anything (R-3.3.103, review finding vault-cli#6).
+    let history = change_count(dir);
+    refused(dir, &["run", "Nope"], "", 1);
+    refused(dir, &["run", "Onboarding", "--set", "client"], "", 2);
+    let r = refused(dir, &["run", "Onboarding", "--set", "budget=1"], "", 1);
+    assert!(r.err.contains("no input `budget`"), "{}", r.err);
+    assert_eq!(read(dir, "Inbox.md"), decided);
+    assert_eq!(change_count(dir), history);
+    // Decided in an editor: lint reports it, `--fix` adds the branch.
+    let beta_run = json(
+        dir,
+        &[
+            "run",
+            "Onboarding",
+            "--set",
+            "client=Beta",
+            "--note",
+            "Beta.md",
+        ],
+    );
+    let beta = read(dir, "Beta.md")
+        .replace("- [ ] Which plan?", "- [x] Which plan?")
+        .replace("- [ ] Standard →", "- [x] Standard →");
+    std::fs::write(dir.join("Beta.md"), &beta).unwrap();
+    // R-3.3.104: `show` names the decision whose branch is pending (review finding vault-cli#5).
+    let shown = ok(dir, &["show", beta_run["task_id"].as_str().unwrap()]);
+    let want = "    pending: Which plan? (allmend lint --fix adds its steps)\n";
+    assert!(shown.contains(want), "{shown}");
+    let r = refused(dir, &["lint"], "", 5);
+    assert!(r.out.contains("procedure-branch-pending"), "{}", r.out);
+    ok(dir, &["lint", "--fix"]);
+    assert!(read(dir, "Beta.md").contains("Standard setup"));
+    ok(dir, &["lint"]);
+    assert_eq!(
+        ok(dir, &["procedure", "unmark", "sops/Onboarding.md"]),
+        "sops/Onboarding.md is no longer a procedure\n"
+    );
+}
+
+#[test]
+fn r_3_3_104_show_says_when_a_run_s_procedure_changed_or_is_gone() {
+    // R-3.3.104, R-3.1.81 (review finding vault-cli#5): `show` says the procedure changed since
+    // the run started, and names a procedure that is no longer one as no such procedure.
+    let tmp = init();
+    let dir = tmp.path();
+    let procedure = "---\ntype: procedure\n---\n# Weekly\n\n- [ ] Call\n- [ ] Write\n";
+    std::fs::write(dir.join("Weekly.md"), procedure).unwrap();
+    let id = json(dir, &["run", "Weekly"])["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let changed = "    the procedure changed since the run started\n";
+    let shown = ok(dir, &["show", &id]);
+    assert!(
+        shown.contains("  run: 0 of 2 steps done (Weekly.md)\n") && !shown.contains(changed),
+        "{shown}"
+    );
+    std::fs::write(dir.join("Weekly.md"), format!("{procedure}- [ ] File\n")).unwrap();
+    let shown = ok(dir, &["show", &id]);
+    assert!(shown.contains(changed), "{shown}");
+    ok(dir, &["procedure", "unmark", "Weekly.md"]);
+    let shown = ok(dir, &["show", &id]);
+    let want = "  run: 0 of 2 steps done (Weekly.md (no such procedure))\n";
+    assert!(shown.contains(want), "{shown}");
+}
+
+#[test]
+fn r_3_3_102_procedures_names_a_project_s_and_lists_them_first_for_it() {
+    // R-3.3.102 (review finding vault-cli#5): `procedures` names the project whose folder holds
+    // a procedure; with `--project` that project's own come first, then the vault-wide ones.
+    let tmp = init();
+    let dir = tmp.path();
+    ok(dir, &["project", "new", "Clients", "--key", "clients"]);
+    let marked = "---\ntype: procedure\n---\n";
+    std::fs::write(
+        dir.join("Audit.md"),
+        format!("{marked}# Audit\n\n- [ ] Check\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Clients/Renewal.md"),
+        format!("{marked}# Renewal\n\n- [ ] Ask\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        ok(dir, &["procedures"]),
+        "Audit.md  Audit\nClients/Renewal.md  Renewal  (project clients)\n"
+    );
+    assert_eq!(
+        ok(dir, &["procedures", "--project", "clients"]),
+        "Clients/Renewal.md  Renewal  (project clients)\nAudit.md  Audit\n"
+    );
+}
+
+#[test]
+fn r_3_3_102_run_s_relative_dates_are_the_vault_s_day_not_the_system_s() {
+    // R-3.3.102 (review finding vault-cli#4): `run` starts the run in the vault's zone
+    // (Europe/London here), so `@due(+0d)` is the vault's day, not the system's. At any moment
+    // one of UTC+14 and UTC-12 is on another day than London, so one of the two runs below
+    // tells the zones apart, whatever the hour.
+    let tmp = init();
+    let dir = tmp.path();
+    let procedure =
+        "---\ntype: procedure\n---\n# Dated\n\n- [ ] Now @due(+0d)\n- [ ] Later @due(+2d)\n";
+    std::fs::write(dir.join("Dated.md"), procedure).unwrap();
+    for zone in ["Pacific/Kiritimati", "Etc/GMT+12"] {
+        // Around London's midnight the day may change between the reads: try again then.
+        for _ in 0..3 {
+            let before = day_in("Europe/London");
+            let note = format!("Run {}.md", zone.replace('/', "-"));
+            json_in_zone(dir, zone, &["run", "Dated", "--note", &note]);
+            let text = read(dir, &note);
+            std::fs::remove_file(dir.join(&note)).unwrap();
+            if day_in("Europe/London") != before {
+                continue;
+            }
+            let today: jiff::civil::Date = before.parse().unwrap();
+            let later = today.checked_add(jiff::Span::new().days(2)).unwrap();
+            assert!(
+                text.contains(&format!("Now @due({today})")),
+                "TZ={zone}: {text}"
+            );
+            assert!(
+                text.contains(&format!("Later @due({later})")),
+                "TZ={zone}: {text}"
+            );
+            break;
+        }
+    }
+}

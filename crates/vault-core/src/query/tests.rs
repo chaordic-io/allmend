@@ -370,7 +370,17 @@ fn keys_are_known_lowercase_names() {
         Term::Text("http://example.com".into())
     );
     for key in [
-        "is", "due", "start", "done", "p", "in", "note", "project", "links", "assign",
+        "is",
+        "due",
+        "start",
+        "done",
+        "p",
+        "in",
+        "note",
+        "project",
+        "links",
+        "assign",
+        "procedure",
     ] {
         assert_eq!(
             err(&format!("{key}:")).kind,
@@ -1265,6 +1275,7 @@ pub(crate) fn arb_term() -> impl Strategy<Value = Term> {
         Just(Term::Project(ProjectSpec::None)),
         arb_text().prop_map(|s| Term::Project(ProjectSpec::Named(s))),
         arb_text().prop_map(Term::Links),
+        arb_text().prop_map(Term::Procedure),
         Just(Term::Assign(Assignee::Me)),
         Just(Term::Assign(Assignee::None)),
         arb_text().prop_map(|s| Term::Assign(Assignee::Handle(s))),
@@ -1578,4 +1589,23 @@ fn project_ref_is_named_by_key_or_title() {
     assert!(p.is_named("ROME"));
     assert!(p.is_named("trip to rome"));
     assert!(!p.is_named("Trips"));
+}
+
+#[test]
+fn r_3_2_35_procedure_names_a_procedure_saved_with_an_upper_case_extension() {
+    // R-3.2.35: the name is matched by path without `.md` or file name with or without `.md`,
+    // letter case aside, so a procedure saved as `.MD` is found by its file name and path too.
+    let value = "procedures/Onboarding.MD";
+    for name in [
+        "Onboarding",
+        "onboarding.md",
+        "Onboarding.MD",
+        "procedures/Onboarding",
+        "procedures/onboarding.md",
+    ] {
+        assert!(eval::names_procedure(value, name), "{name}");
+    }
+    for name in ["Onboard", "procedures", "other/Onboarding", ""] {
+        assert!(!eval::names_procedure(value, name), "{name}");
+    }
 }

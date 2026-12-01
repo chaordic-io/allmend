@@ -339,9 +339,13 @@ describe("R-3.6.3: shortcuts", () => {
     // docs/decisions/2026-11-27-print-and-save-as-pdf.md).
     // R-3.6.104 (docs/proposals/notes-round.md step 5): "New note from template" after capture.
     // R-3.6.107 (step 7): with one tab, "Duplicate tab" and "Split view" (Mod+\) after open folder.
+    // R-3.6.118, R-3.6.119 (docs/proposals/procedures.md step 4): "Start procedure" and "New
+    // procedure" after "New note from template".
     expect(actions.map((o) => o.textContent)).toEqual([
       en["capture.title"],
       en["template.newNoteCommand"],
+      en["procedure.startCommand"],
+      en["procedure.new"],
       `${en["print.print"]}Ctrl+P`,
       en["print.savePdf"],
       en["vault.open"],

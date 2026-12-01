@@ -82,6 +82,7 @@ impl Display for Term {
             Term::Project(ProjectSpec::Named(v)) => keyed(f, "project", v, &["none"]),
             Term::Links(v) if wiki_ok(v) => write!(f, "links:[[{v}]]"),
             Term::Links(v) => keyed(f, "links", v, &[]),
+            Term::Procedure(v) => keyed(f, "procedure", v, &[]),
             Term::Assign(Assignee::Me) => f.write_str("assign:me"),
             Term::Assign(Assignee::None) => f.write_str("assign:none"),
             Term::Assign(Assignee::Handle(v)) => keyed(f, "assign", v, &["me", "none"]),

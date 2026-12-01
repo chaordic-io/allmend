@@ -1,9 +1,9 @@
 ---
 title: Procedures — SOPs with decision points and branches, run as task trees
-status: accepted             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-11-27
 area: [format, ux]
-decisions: [2026-11-27-procedures-have-branches-from-the-start-vault-wide-and-per-project, 2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia, 2026-11-28-morning-answers-notes-tree-projects-agents-md-print-licences]
+decisions: [2026-11-27-procedures-have-branches-from-the-start-vault-wide-and-per-project, 2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia, 2026-11-28-morning-answers-notes-tree-projects-agents-md-print-licences, 2026-12-01-a-run-records-its-procedure-s-version-as-a-hash-of-its-steps]
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -226,3 +226,78 @@ inputs: [client, plan owner]
   docs/decisions/2026-11-28-morning-answers-notes-tree-projects-agents-md-print-licences.md.
 
 ## Built
+
+Current state checked against the code on 2026-12-01, before step 1; §1 had moved on:
+- §Q0 is answered (a): a procedure is a note marked `type: procedure`, anywhere; there is no
+  `procedures/` folder rule (Summary and §3 "Where" still describe (c)). Projects are folders
+  whose `index.md` says `type: project`, with no `projects/` folder
+  (decision 2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia).
+- Nested subtasks in lists, `@blocked-by` (R-3.1.70), the Outcome (R-3.1.71) and `get_task` with
+  blockers and their answers (R-3.10.31, R-3.3.80) are built, not "accepted but not built". A
+  decision's options are its direct subtasks; "ticked" is done.
+- Templates exist (R-3.1.75, R-3.1.76): their tasks are no tasks, `{{…}}` they do not know are
+  kept for a procedure's inputs. Procedures reuse that flag and that expansion
+  (decision 2026-12-01-a-procedure-s-steps-are-hidden-by-the-template-flag-in-the-i).
+- Version history is built: every write of a run is one change with its actor, undoable; §Q1's
+  answer (a), the procedure as it is now, stands.
+- `complete_task` had no option: it gains `option` (R-3.3.103), and `complete` too (R-3.10.43).
+
+- **Step 1 (2026-12-01): format and lint.** `vault_core::format::procedure` reads a procedure
+  (main path, `##` sections, decisions, options with sections, inputs, relative dates) and gives
+  a run's steps; R-3.1.77, R-3.1.80; lint codes `procedure-missing-section`,
+  `procedure-unknown-input`, `procedure-invalid-inputs`, `unknown-procedure`,
+  `procedure-branch-pending`, `procedure-loop`. The index hides a procedure's tasks with the
+  template flag. Adjusted: `->` is an arrow too; a `#` heading after a section returns to the main
+  path (assumed).
+- **Step 2 (2026-12-01): starting a run.** `ops::start_procedure`, the session's
+  `start_procedure`, `mark_procedure`, `unmark_procedure` and `procedures()` (R-3.1.78,
+  R-3.10.43); CLI `allmend procedures`, `allmend run`, `allmend procedure mark|unmark`
+  (R-3.3.102); MCP `list_procedures`, `start_procedure` (R-3.3.103); the Tauri command
+  `core_procedures`, the WASM `procedures`, the TS types, `api.procedures` and the fakes.
+  Adjusted, all assumed 2026-12-01: the run keeps its inputs as `Inputs:` bullets (a branch is
+  filled from them later; the proposal did not say where they live); every task of a run gets an
+  `@id`; every top-level step after a decision waits on the nearest decision before it; options in
+  the run link to the procedure's section (`[[Procedure#Section]]`), since `[[#Section]]` would be
+  broken there; the run's title is the procedure's title and the first input; marking is
+  `allmend procedure mark`, as `project mark`.
+- **Step 3 (2026-12-01): branches.** `ops::continue_run`, `continue_pending` and `decide`;
+  `complete` continues a run in the same change, through `ops::then`
+  (decision 2026-12-01-a-decision-s-completion-and-its-branch-are-composed-by-a-lin); nesting
+  and loops; `lint --fix` adds a pending branch; `complete_task`/`allmend done` take `--option`
+  (R-3.1.79). Adjusted, assumed 2026-12-01: the chosen option gets `@continued` once its branch is
+  in (the marker lint and `--fix` read); a branch's relative dates count from the day it is added;
+  several ticked options add nothing until all but one are unticked. Left for step 4/5: the
+  notice when the procedure changed since the run started (§Q1 (a)), the app's watcher notice
+  "Continue the run", `procedure:` in queries, and "New procedure" in `procedures/`.
+- **Step 4 (2026-12-01): the app.** The Notes tab's "Procedures" (vault-wide ones) and a project's
+  third tab "Procedures" (its own, then the vault's, from the core's `offered_procedures`, now
+  `offeredProcedures` on both bridges), "Mark as procedure" / "Unmark as procedure" and "Start
+  procedure…" in a note's "…" (editor and notes tree, the open editor saved first), "New procedure"
+  in `procedures/` of the vault or the project, the one field's "Start procedure" and "New
+  procedure", and the start dialog: one field per input, "Add to" (§Q2 (a)), a refused value marked
+  on its field (`invalidInput` refusal) (R-3.6.117 to R-3.6.119, R-3.10.44). Run progress: the
+  task detail's `run` (R-3.10.44) on every task of a run, shown as "Procedure run" with the
+  procedure, "N of M steps done" and the decision it waits on (R-3.6.120). `procedure:` in queries
+  (R-3.2.35). Adjusted, assumed 2026-12-01: no input is required; the section and the tab's place.
+- **Step 5 (2026-12-01): deciding.** The Outcome dialog asks a decision which option was chosen
+  (radio buttons, one required) and sends `complete` with `option`, so the branch arrives in the
+  same change (R-3.6.121). A decision ticked in a plain editor: the run's panel says so with
+  "Continue the run" (`continue_run`, R-3.10.44). §Q1 (a)'s notice: a run records
+  `@procedure-version` and its panel says when the procedure changed since it started (R-3.1.81;
+  decision 2026-12-01-a-run-records-its-procedure-s-version-as-a-hash-of-its-steps). Adjusted,
+  assumed 2026-12-01: an option is required; the notice is on the run's panel, not vault-wide.
+- **Step 6 (2026-12-01): agents and docs.** AGENTS.md's "Following a procedure" (guide version 19)
+  and the full guide's tokens and query terms; MCP `get_task` and `allmend show` give the run
+  (R-3.3.104); the README; e2e journeys in app/src/test/e2e/procedures.e2e.ts (mark, start with an
+  input, decide with an option and see the branch in the file; on desktop a run started through the
+  real CLI with its progress in the app).
+- **Built (2026-12-01): deciding settles the other options** (review question app-ui-tasks#1 and
+  the e2e screenshots, where "Standard → …" stayed an open to-do after "Enterprise" was chosen):
+  `complete` with `option` (the dialog, `allmend done --option`, MCP `complete_task`) ticks the
+  option and cancels every other option not cancelled already, in the same change as the
+  completion and the branch; inside a run and outside one alike (R-3.1.79, R-3.6.121; assumed
+  2026-12-01, not confirmed).
+- **Built (2026-12-01): a run's steps are always written open** (review question
+  vault-core-format#6): a run and a branch copy every step as `[ ]` without `@done` or
+  `@cancelled`, whatever the procedure note says, so a step written ticked there never makes a
+  decision pending or a loop run on (R-3.1.78, R-3.1.79; assumed 2026-12-01, not confirmed).

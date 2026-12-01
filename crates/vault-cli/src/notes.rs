@@ -16,7 +16,7 @@ use vault_core::session::api::{ApplyResult, Op};
 use vault_core::vault::presence;
 use vault_mcp::{ToolError, VaultService};
 
-use crate::cli::{AsArgs, FileCommand, NoteCommand};
+use crate::cli::{AsArgs, FileCommand, NoteCommand, ProcedureCommand, RunArgs};
 use crate::commands::{
     Failure, create_on, fail, mcp_actor, open, open_in_vault_zone, print, read_upload,
 };
@@ -65,23 +65,37 @@ pub(crate) fn find_note(s: &Session, note: &str) -> Option<VaultPath> {
 /// `.md`) or title is `name`, ignoring letter case; else any note `name` names, as a `[[link]]`
 /// does; exit 1 when none does.
 fn find_template(s: &Session, name: &str) -> Result<VaultPath, Failure> {
+    let templates = s.templates().into_iter().map(|t| (t.path, t.title));
+    find_named(s, templates, name, "template")
+}
+
+/// The first of `items` (path and title) whose path, file name (with or without `.md`) or title
+/// is `name`, ignoring letter case; else any note `name` names, as a `[[link]]` does; exit 1,
+/// naming the `kind` looked for, when none does. One rule for templates (R-3.10.39) and
+/// procedures (R-3.3.102).
+fn find_named(
+    s: &Session,
+    items: impl IntoIterator<Item = (VaultPath, String)>,
+    name: &str,
+    kind: &str,
+) -> Result<VaultPath, Failure> {
     let wanted = name.trim().to_lowercase();
-    let template = s.templates().into_iter().find(|t| {
-        let path = t.path.as_str().to_lowercase();
-        let file = t.path.file_name().to_lowercase();
+    let found = items.into_iter().find(|(path, title)| {
+        let full = path.as_str().to_lowercase();
+        let file = path.file_name().to_lowercase();
         [
-            path.as_str(),
-            path.trim_end_matches(".md"),
+            full.as_str(),
+            full.trim_end_matches(".md"),
             file.as_str(),
             file.trim_end_matches(".md"),
-            &t.title.to_lowercase(),
+            &title.to_lowercase(),
         ]
         .contains(&wanted.as_str())
     });
-    match template {
-        Some(t) => Ok(t.path),
+    match found {
+        Some((path, _)) => Ok(path),
         None => find_note(s, name)
-            .ok_or_else(|| fail(1, format!("no template or note is called `{name}`"))),
+            .ok_or_else(|| fail(1, format!("no {kind} or note is called `{name}`"))),
     }
 }
 
@@ -108,6 +122,92 @@ pub fn templates(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Resul
             text.push('\n');
         }
         text
+    })?;
+    Ok(0)
+}
+
+/// The procedure `name` names (R-3.3.102): a procedure whose path, file name (with or without
+/// `.md`) or title is `name`, ignoring letter case; else any note `name` names, as a `[[link]]`
+/// does (the start then says it is no procedure); exit 1 when none does.
+fn find_procedure(s: &Session, name: &str) -> Result<VaultPath, Failure> {
+    let procedures = s.procedures().into_iter().map(|p| (p.path, p.title));
+    find_named(s, procedures, name, "procedure")
+}
+
+/// `allmend run <procedure> [--set name=value]…` (R-3.3.102): MCP's `start_procedure` as the
+/// actor `--as` names, in the vault's zone (the run's dates are the vault's days); a `--set`
+/// without `=` exits 2.
+///
+/// # Errors
+/// As opening the vault and the tool.
+pub fn run(
+    given: Option<&Path>,
+    a: &RunArgs,
+    who: &AsArgs,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let mut inputs = serde_json::Map::new();
+    for pair in &a.set {
+        let (name, value) = pair
+            .split_once('=')
+            .ok_or_else(|| fail(2, format!("`--set {pair}`: give `name=value`")))?;
+        inputs.insert(name.trim().to_owned(), Value::String(value.to_owned()));
+    }
+    let service = open_in_vault_zone(given)?;
+    let session = service.session();
+    let procedure = find_procedure(&session, &a.procedure)?;
+    let actor = acting(&session, who)?;
+    drop(session);
+    let v = service.call(
+        "start_procedure",
+        json!({
+            "procedure": procedure,
+            "inputs": inputs,
+            "note": a.note,
+            "heading": a.heading,
+            "project": a.project,
+            "title": a.title,
+        }),
+        &actor,
+        false,
+    )?;
+    print(out, json, &v, crate::output::started)?;
+    Ok(0)
+}
+
+/// `allmend procedure mark|unmark <note>` (R-3.3.102): the session's op as the actor `cli`; a
+/// note marked already, or no procedure, writes nothing.
+///
+/// # Errors
+/// Exit 1 for a note no name finds; as the op.
+pub fn procedure(
+    given: Option<&Path>,
+    command: &ProcedureCommand,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let service = open(given)?;
+    let mut session = service.session();
+    let (name, marked) = match command {
+        ProcedureCommand::Mark { note } => (note, true),
+        ProcedureCommand::Unmark { note } => (note, false),
+    };
+    let note = existing_note(&session, name)?;
+    let op = if marked {
+        Op::MarkProcedure { note: note.clone() }
+    } else {
+        Op::UnmarkProcedure { note: note.clone() }
+    };
+    let (_, change) = crate::commands::apply_as_cli(&mut session, &op)?;
+    let v = json!({ "note": note, "procedure": marked, "change": change });
+    print(out, json, &v, |v| {
+        let note = v["note"].as_str().unwrap_or("");
+        if v["procedure"].as_bool() == Some(true) {
+            format!("Marked {note} as a procedure\n")
+        } else {
+            format!("{note} is no longer a procedure\n")
+        }
     })?;
     Ok(0)
 }

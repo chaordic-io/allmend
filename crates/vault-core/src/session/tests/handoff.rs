@@ -18,6 +18,7 @@ fn complete_with(s: &mut Session, line: u32, outcome: Option<&str>) -> ApplyResu
         &[Op::Complete {
             task: at("Plan.md", line),
             outcome: outcome.map(str::to_owned),
+            option: None,
         }],
         &APP,
     )
@@ -142,6 +143,7 @@ fn r_3_10_31_an_outcome_with_a_line_break_is_refused_and_nothing_written() {
             &[Op::Complete {
                 task: at("Plan.md", 3),
                 outcome: Some("a\nb".into()),
+                option: None,
             }],
             &APP,
         )

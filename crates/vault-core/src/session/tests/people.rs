@@ -178,6 +178,7 @@ fn r_3_10_28_completing_a_parent_leaves_its_subtasks_as_they_are() {
         &[Op::Complete {
             task: at("Inbox.md", 2),
             outcome: None,
+            option: None,
         }],
         &APP,
     )

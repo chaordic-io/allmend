@@ -58,6 +58,7 @@ import type {
   TaskQuery,
   TaskRef,
   TaskRow,
+  ProcedureSummary,
   TemplateText,
   VaultId,
   VaultScope,
@@ -136,6 +137,8 @@ export interface FakeData {
   bookmarks: Record<string, Bookmark[]>;
   /** What `templates` answers (R-3.10.39). */
   templates: NoteSummary[];
+  /** What `procedures` answers (R-3.10.43), per vault by its `vault`. */
+  procedures: ProcedureSummary[];
   /** What `templateText` answers per template path (R-3.10.39); any other is not found. */
   templateTexts: Record<string, TemplateText>;
   /** What `resolveLink` answers, by `<vault>|<from>|<target>`: the core's resolution, given. */
@@ -245,7 +248,7 @@ export function agentOf(name: string, extra: Partial<AgentSummary> = {}): AgentS
 }
 
 export function detailOf(row: TaskRow, extra: Partial<TaskDetail> = {}): TaskDetail {
-  return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], reminders: [], blocks: [], outcome: null, answers: [], ...extra };
+  return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], reminders: [], blocks: [], outcome: null, answers: [], run: null, options: [], ...extra };
 }
 
 export interface FakeCore extends CoreApi {
@@ -453,6 +456,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     embeds: {},
     bookmarks: {},
     templates: [],
+    procedures: [],
     templateTexts: {},
     search: [],
     ranked: {},
@@ -749,6 +753,13 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
       answer("embed", (): Embed => data.embeds[link.heading === undefined || link.heading === null ? link.target : `${link.target}#${link.heading}`] ?? { kind: "missing" }),
     bookmarks: (vault) => answer("bookmarks", () => ({ vault, path: "Bookmarks.md" as NotePath, items: data.bookmarks[vault] ?? [] })),
     templates: (vault) => answer("templates", () => data.templates.filter((t) => t.vault === vault)),
+    procedures: (vault) => answer("procedures", () => data.procedures.filter((p) => p.vault === vault)),
+    // As the core's `offered_procedures` (§Q4 (a)): a project's own first, then the vault-wide ones.
+    offeredProcedures: (vault, project) =>
+      answer("offeredProcedures", () => {
+        const mine = data.procedures.filter((p) => p.vault === vault);
+        return [...(project === null ? [] : mine.filter((p) => p.project === project)), ...mine.filter((p) => p.project === null)];
+      }),
     templateText: (_vault, template) =>
       answer("templateText", () => {
         const found = data.templateTexts[template];
@@ -855,6 +866,11 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
             data.projects[at] = { ...found, status: op.status, open_tasks: op.complete_open ? 0 : found.open_tasks };
           }
           if (op.kind === "bookmark" || op.kind === "unbookmark" || op.kind === "move_bookmark") bookmarkOp(data, vault, op);
+          // As the core marks a note a procedure (R-3.10.43): `procedures` lists it from then on, by its file's name.
+          if (op.kind === "mark_procedure" && !data.procedures.some((p) => p.vault === vault && p.path === op.note)) {
+            data.procedures = [...data.procedures, { vault, path: op.note, title: op.note.replace(/^.*\//u, "").replace(/\.md$/u, ""), project: null, inputs: [] }];
+          }
+          if (op.kind === "unmark_procedure") data.procedures = data.procedures.filter((p) => !(p.vault === vault && p.path === op.note));
           // As the core writes `history_days` (R-3.3.100): the vault's summary reports it from then on.
           if (op.kind === "set_history_days") data.vaults = data.vaults.map((v) => (v.id === vault ? { ...v, history_days: op.days ?? 30 } : v));
           if (op.kind === "write_note") {

@@ -11,13 +11,14 @@ use serde::{Deserialize, Serialize};
 use crate::format::{Edit, ParsedNote, parse_task_line, render_task_line, set_token_in_line};
 use crate::ids::{IdGen, IdOwner, TaskId, find_duplicate_ids, plan_id_repairs};
 use crate::model::{KnownKey, LinkKind, Span, Task};
-use crate::ops::{Changes, FileTable, Ids, NoteSet, OpError, OpOutcome, prev_targets};
+use crate::ops::{Changes, FileTable, Ids, NoteSet, OpError, OpOutcome, hides_tasks, prev_targets};
 use crate::paths::{VaultPath, find_case_collisions};
 use crate::project::{ProjectIssue, Projects};
 use crate::recurrence::Rule;
 use crate::vault::{CONFIG_PATH, GuideBlock, VaultConfig, guide_block};
 
 mod blockers;
+mod procedures;
 
 /// How much a diagnostic matters. A vault is lint-clean when it has no errors or warnings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -100,11 +101,26 @@ pub enum Code {
     /// `daily-note-pattern`: the config's `daily_note` names no note (R-3.1.74), so "Today's
     /// note" and `allmend daily` can't open one.
     DailyNotePattern,
+    /// `procedure-missing-section`: a procedure's option points at no `##` section of it
+    /// (R-3.1.80), so choosing it adds nothing.
+    ProcedureMissingSection,
+    /// `procedure-unknown-input`: a `{{…}}` in a procedure's steps that is no input and no
+    /// template variable (R-3.1.80); a run keeps it as written.
+    ProcedureUnknownInput,
+    /// `procedure-invalid-inputs`: a procedure's `inputs:` is not a list of names (R-3.1.80).
+    ProcedureInvalidInputs,
+    /// `unknown-procedure`: a run's `@procedure` names no procedure (R-3.1.80).
+    UnknownProcedure,
+    /// `procedure-branch-pending`: a run's decision is done with an option ticked whose branch
+    /// is not in the run (R-3.1.80); `lint --fix` adds it.
+    ProcedureBranchPending,
+    /// `procedure-loop`: a section was added to one run more than ten times (R-3.1.80).
+    ProcedureLoop,
 }
 
 impl Code {
     /// Every code.
-    pub const ALL: [Code; 28] = [
+    pub const ALL: [Code; 34] = [
         Self::InvalidFrontmatter,
         Self::MalformedToken,
         Self::InvalidDate,
@@ -133,6 +149,12 @@ impl Code {
         Self::UnknownBlocker,
         Self::BlockerCycle,
         Self::DailyNotePattern,
+        Self::ProcedureMissingSection,
+        Self::ProcedureUnknownInput,
+        Self::ProcedureInvalidInputs,
+        Self::UnknownProcedure,
+        Self::ProcedureBranchPending,
+        Self::ProcedureLoop,
     ];
 
     /// The stable code string.
@@ -167,6 +189,12 @@ impl Code {
             Self::UnknownBlocker => "unknown-blocker",
             Self::BlockerCycle => "blocker-cycle",
             Self::DailyNotePattern => "daily-note-pattern",
+            Self::ProcedureMissingSection => "procedure-missing-section",
+            Self::ProcedureUnknownInput => "procedure-unknown-input",
+            Self::ProcedureInvalidInputs => "procedure-invalid-inputs",
+            Self::UnknownProcedure => "unknown-procedure",
+            Self::ProcedureBranchPending => "procedure-branch-pending",
+            Self::ProcedureLoop => "procedure-loop",
         }
     }
 
@@ -178,7 +206,8 @@ impl Code {
             | Self::DuplicateId
             | Self::UnportablePath
             | Self::CaseCollision
-            | Self::DuplicateProjectKey => Severity::Error,
+            | Self::DuplicateProjectKey
+            | Self::ProcedureMissingSection => Severity::Error,
             Self::NonCanonicalTask
             | Self::UnusedAttachment
             | Self::FloatingTime
@@ -555,29 +584,35 @@ fn lint_paths(set: &NoteSet<'_>, files: &[String], out: &mut Vec<Diagnostic>) {
 /// checks. Diagnostics are ordered by path, line and code.
 #[must_use]
 pub fn lint(set: &NoteSet<'_>, files: &[String]) -> Vec<Diagnostic> {
-    let mut out = lint_inner(set, files, &crate::vault::default_statuses());
+    let stripped = without_template_tasks(set, None);
+    let stripped_set;
+    let tasks_set = match &stripped {
+        Some(notes) => {
+            stripped_set = NoteSet::new(notes, set.inbox().clone());
+            &stripped_set
+        }
+        None => set,
+    };
+    let mut out = lint_inner(tasks_set, files, &crate::vault::default_statuses());
+    procedures::lint_procedures(set, None, &mut out);
     sort(&mut out);
     out
 }
 
-/// Whether `path` is a note in `templates`, the vault's templates folder (R-3.1.75).
-fn is_template_note(templates: Option<&VaultPath>, path: &VaultPath) -> bool {
-    templates.is_some_and(|t| crate::index::is_template_in(t.as_str(), path))
-}
-
-/// The notes of `set` with the templates' tasks taken out (R-3.1.75: a template's tasks are no
-/// tasks), when any note is a template; the one set [`lint_vault`] and [`fix`] both read.
+/// The notes of `set` with the templates' and procedures' tasks taken out (R-3.1.75, R-3.1.77:
+/// their tasks are no tasks), when any note is one; the one set [`lint`], [`lint_vault`] and
+/// [`fix`] read.
 fn without_template_tasks(
     set: &NoteSet<'_>,
     templates: Option<&VaultPath>,
 ) -> Option<Vec<ParsedNote>> {
-    let is_template = |p: &VaultPath| is_template_note(templates, p);
-    set.notes().iter().any(|n| is_template(&n.path)).then(|| {
+    let hides = |n: &ParsedNote| hides_tasks(templates, n);
+    set.notes().iter().any(|n| hides(n)).then(|| {
         set.notes()
             .iter()
             .map(|n| {
                 let mut note = (*n).clone();
-                if is_template(&n.path) {
+                if hides(n) {
                     note.tasks.clear();
                 }
                 note
@@ -602,8 +637,9 @@ pub fn lint_vault(
     statuses: &[String],
     templates: Option<&VaultPath>,
 ) -> Vec<Diagnostic> {
-    let is_template = |p: &VaultPath| is_template_note(templates, p);
     let stripped = without_template_tasks(set, templates);
+    let mut procedure_diagnostics = Vec::new();
+    procedures::lint_procedures(set, templates, &mut procedure_diagnostics);
     let without_template_tasks;
     let set = match &stripped {
         Some(notes) => {
@@ -613,10 +649,11 @@ pub fn lint_vault(
         None => set,
     };
     let mut out = lint_inner(set, files, statuses);
+    out.extend(procedure_diagnostics);
     out.retain(|d| {
         let variable_link = matches!(d.code, Code::BrokenLink | Code::BrokenHeadingLink)
             && VaultPath::new(&d.path).is_ok_and(|p| {
-                is_template(&p)
+                set.get(&p).is_some_and(|n| hides_tasks(templates, n))
                     && set.get(&p).zip(d.span).is_some_and(|(n, span)| {
                         n.source()
                             .get(span.start..span.end)
@@ -896,8 +933,10 @@ pub fn project_moves(set: &NoteSet<'_>) -> Vec<ProjectMove> {
 /// (R-3.1.26). Each task line is rewritten at most once, with all three applied; other lines are
 /// untouched. Problems that need a person (broken links, invalid values, conflicts, paths) are
 /// left alone. Next instances move their times in `zone`, the caller's (R-3.1.62). The tasks
-/// of notes in `templates` (the vault's templates folder) are no tasks (R-3.1.75): their lines
-/// are never rewritten, and their ids never count as duplicates.
+/// of notes in `templates` (the vault's templates folder) and of procedures are no tasks
+/// (R-3.1.75, R-3.1.77): their lines are never rewritten, and their ids never count as
+/// duplicates. A run's decision done with its branch not added gets it added (R-3.1.80), its
+/// relative dates counted from `today`.
 ///
 /// # Errors
 /// Id exhaustion; a token edit that cannot be written.
@@ -908,6 +947,7 @@ pub fn fix(
     zone: &jiff::tz::TimeZone,
     id_gen: &mut dyn IdGen,
 ) -> Result<OpOutcome, OpError> {
+    let all = set;
     let stripped = without_template_tasks(set, templates);
     let stripped_set;
     let set = match &stripped {
@@ -959,10 +999,20 @@ pub fn fix(
             }
         }
     }
-    Ok(OpOutcome {
+    let canonical = OpOutcome {
         changes: changes.into_vec(),
         ..OpOutcome::default()
-    })
+    };
+    // Then every run whose decision was decided without its branch (ticked in an editor) is
+    // continued (R-3.1.80), on the vault as the rewrites leave it, in the same outcome; a run
+    // written in a template or a procedure is none, its lines left as they are.
+    let midnight = jiff::civil::Time::midnight();
+    crate::ops::then(
+        all,
+        canonical,
+        &|s, g| crate::ops::continue_pending(s, templates, today, midnight, g),
+        id_gen,
+    )
 }
 
 #[cfg(test)]

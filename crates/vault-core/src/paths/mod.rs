@@ -241,6 +241,19 @@ fn validate_segment(path: &str, segment: &str) -> Result<(), PathError> {
     Ok(())
 }
 
+/// `s` without a final `.md` in any letter case (R-3.1.3), as a note's name is written without
+/// it; `s` itself when it does not end so.
+#[must_use]
+pub fn without_md(s: &str) -> &str {
+    s.len()
+        .checked_sub(3)
+        .filter(|&i| {
+            s.get(i..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(".md"))
+        })
+        .map_or(s, |i| &s[..i])
+}
+
 /// Whether `path` is under `.allmend/` (the vault's own settings and local state, R-3.3.1), letter
 /// case ignored as a case-insensitive filesystem does: never an attachment (R-3.1.59).
 #[must_use]
@@ -459,5 +472,22 @@ mod tests {
         let back: VaultPath = serde_json::from_str("\"a/b.md\"").unwrap();
         assert_eq!(back, p);
         assert!(serde_json::from_str::<VaultPath>("\"../x\"").is_err());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn r_3_1_3_without_md_strips_md_in_any_case_and_nothing_else(
+            stem in "\\PC{0,12}",
+            ext in "[mM][dD]",
+            other in "\\PC{0,3}",
+        ) {
+            // R-3.1.3: `.md`, `.MD`, `.Md` and `.mD` name a note alike; a name not ending so,
+            // multi-byte characters included, comes back whole and never panics.
+            let named = format!("{stem}.{ext}");
+            proptest::prop_assert_eq!(without_md(&named), stem.as_str());
+            let kept = without_md(&other);
+            proptest::prop_assert!(other.starts_with(kept));
+            proptest::prop_assert!(kept == other || other.len() - kept.len() == 3);
+        }
     }
 }

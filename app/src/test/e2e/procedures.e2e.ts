@@ -1,0 +1,100 @@
+// Procedures through the real core (docs/proposals/procedures.md §5, step 6): a note marked as a
+// procedure from its "…" (R-3.6.117), started with an input (R-3.6.118), its decision completed
+// with an option in the decision dialog, and the chosen branch's steps in the file, the other
+// branch's not, the option not chosen cancelled (R-3.6.121, R-3.1.79); on desktop a run started by an agent through the real CLI
+// shows in the app with its progress (R-3.3.102, R-3.6.120). Each journey attaches screenshots
+// for the visual check.
+import { execFileSync } from "node:child_process";
+import { shot, showNotes, showTasks } from "./app";
+import { cliBinary, expect, test } from "./fixtures";
+
+const PROCEDURE = `---
+inputs: [client]
+---
+# Onboarding
+
+- [ ] Create the folder for {{client}}
+- [ ] Which plan?
+  - [ ] Standard → [[#Standard setup]]
+  - [ ] Enterprise → [[#Enterprise setup]]
+- [ ] Kick-off with {{client}}
+
+## Standard setup
+- [ ] Turn on the standard workspace
+
+## Enterprise setup
+- [ ] Ask security for a review
+`;
+
+test("R-3.6.117, R-3.6.118, R-3.6.121: mark a note as a procedure, start it with an input, decide with an option", async ({ launch }, testInfo) => {
+  const { app, vault } = await launch();
+  await vault.write("Onboarding.md", PROCEDURE);
+  await showNotes(app);
+  await app.waitFor({ role: "treeitem", name: "Onboarding" }, 20_000);
+  await app.click({ role: "treeitem", name: "Onboarding" });
+  await app.waitFor({ role: "textbox", name: "Text of Onboarding" }, 15_000);
+
+  // Mark as procedure, from the note's "…": one line of frontmatter.
+  await app.click({ role: "button", name: "More for this note" });
+  await app.click({ role: "menuitem", name: "Mark as procedure" });
+  await expect.poll(() => vault.read("Onboarding.md"), { timeout: 10_000 }).toContain("type: procedure\n");
+  expect(await vault.read("Onboarding.md")).toBe(PROCEDURE.replace("inputs: [client]\n", "inputs: [client]\ntype: procedure\n"));
+  await app.waitForText("“Onboarding” is now a procedure.", 15_000);
+
+  // Start it: one field per input.
+  await app.click({ role: "button", name: "More for this note" });
+  await app.click({ role: "menuitem", name: "Start procedure…" });
+  const dialog = { role: "dialog", name: "Start “Onboarding”" } as const;
+  await app.waitFor(dialog, 15_000);
+  await app.type({ role: "textbox", name: "client", within: dialog }, "Acme");
+  await shot(app, testInfo, "start dialog");
+  await app.click({ role: "button", name: "Start", within: dialog });
+  await expect.poll(() => vault.read("Inbox.md"), { timeout: 10_000 }).toContain("Onboarding: Acme [[Onboarding]]");
+  const started = await vault.read("Inbox.md");
+  expect(started).toContain("@procedure(Onboarding.md)");
+  expect(started).toContain("  - [ ] Create the folder for Acme @id(");
+  expect(started).not.toContain("Ask security");
+  await expect.poll(() => app.hash(), { timeout: 15_000 }).toBe("#/inbox");
+
+  // Decide: the decision dialog asks which option was chosen.
+  await showTasks(app);
+  await app.waitFor({ role: "checkbox", name: "Complete “Which plan?”" }, 20_000);
+  await app.click({ role: "checkbox", name: "Complete “Which plan?”" });
+  const decide = { role: "dialog", name: "What was decided?" } as const;
+  await app.waitFor(decide, 15_000);
+  await app.click({ role: "radio", name: /^Enterprise/, within: decide });
+  await shot(app, testInfo, "decision dialog");
+  await app.click({ role: "button", name: "Complete", within: decide });
+  await expect.poll(() => vault.read("Inbox.md"), { timeout: 10_000 }).toContain("Ask security for a review");
+  const decided = await vault.read("Inbox.md");
+  expect(decided).not.toContain("standard workspace");
+  expect(decided).toMatch(/- \[x\] Enterprise → \[\[Onboarding#Enterprise setup\]\] .*@continued/u);
+  // The option not chosen is cancelled with the decision, so it leaves the Inbox's open to-dos
+  // (R-3.1.79, review question app-ui-tasks#1).
+  expect(decided).toMatch(/- \[-\] Standard → \[\[Onboarding#Standard setup\]\] @cancelled\(/u);
+  expect(decided).not.toContain("- [ ] Standard →");
+  await app.waitForText("Ask security for a review", 20_000);
+  await shot(app, testInfo, "branch in the run");
+});
+
+test("R-3.3.102, R-3.6.120: a run an agent starts through the CLI shows in the app with its progress", async ({ launch }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop only: the CLI writes the vault's folder");
+  const { app, vault } = await launch();
+  const root = vault.root;
+  if (root === undefined) throw new Error("the desktop vault has a folder");
+  await vault.write("Onboarding.md", PROCEDURE.replace("inputs: [client]\n", "inputs: [client]\ntype: procedure\n"));
+  // Once the app has the procedure, the agent starts a run as one without MCP does (R-3.3.84).
+  await showNotes(app);
+  await app.waitFor({ role: "region", name: "Procedures" }, 20_000);
+  execFileSync(cliBinary, ["run", "Onboarding", "--set", "client=Beta", "--as", "agent:scout", "--vault", root], { encoding: "utf8" });
+  await expect.poll(() => vault.read("Inbox.md")).toContain("Onboarding: Beta");
+  await showTasks(app);
+  await app.click({ role: "link", name: "Inbox" });
+  await app.waitForText("Which plan?", 20_000);
+  // The row's details button shows on hover; clicked as the pointer would.
+  expect(await app.evaluate<boolean>("const b = document.querySelector('button[aria-label=\"Details of “Onboarding: Beta [[Onboarding]]”\"]'); b?.click(); return b !== null;")).toBe(true);
+  await app.waitFor({ role: "region", name: "Procedure run" }, 15_000);
+  await app.waitForText("0 of 3 steps done", 15_000);
+  await app.waitForText("Which plan?", 15_000);
+  await shot(app, testInfo, "run panel");
+});

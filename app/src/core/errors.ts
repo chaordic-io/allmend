@@ -47,6 +47,12 @@ export type CoreRefusal =
       readonly why: ConnectionsLock;
     }
   | {
+      /** `invalidInput`: a procedure's input value can't go into the run (R-3.1.78, R-3.10.44); nothing was written. */
+      readonly kind: "invalidInput";
+      /** The input as the procedure names it; empty when the values together are refused. */
+      readonly input: string;
+    }
+  | {
       /** `claimRefused`: "Take this" (or an agent's claim) was refused (R-3.10.30), `reason` says why. */
       readonly kind: "claimRefused";
       readonly reason: ClaimRefusal;
@@ -127,6 +133,9 @@ function refusalIn(raw: unknown): CoreRefusal | undefined {
   }
   if (raw.kind === "connectionsLocked" && "path" in raw && "why" in raw && typeof raw.path === "string" && isConnectionsLock(raw.why)) {
     return { kind: "connectionsLocked", path: raw.path, why: raw.why };
+  }
+  if (raw.kind === "invalidInput" && "input" in raw && typeof raw.input === "string") {
+    return { kind: "invalidInput", input: raw.input };
   }
   if (raw.kind === "claimRefused") {
     const reason = claimRefusalIn(raw);

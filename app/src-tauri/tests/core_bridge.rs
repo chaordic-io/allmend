@@ -3451,3 +3451,129 @@ fn r_3_10_42_bulk_undo_crosses_the_bridge() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn r_3_10_43_procedures_cross_the_bridge() -> TestResult {
+    // R-3.10.43: `core_procedures` answers in app/src/core/types.ts's `ProcedureSummary`;
+    // `start_procedure`, `complete` with `option` and `mark_procedure` go through `apply` with
+    // the UI's argument names; an unknown vault is refused.
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [
+            { "kind": "write_note", "vault": id, "path": "sops/Onboarding.md", "expected": null, "text": "---\ntype: procedure\ninputs: [client]\n---\n# Onboarding\n- [ ] Pick for {{client}}\n  - [ ] Small → [[#Small]]\n  - [ ] Large → [[#Large]]\n## Small\n- [ ] Small step\n## Large\n- [ ] Large step\n" },
+            { "kind": "write_note", "vault": id, "path": "Plan.md", "expected": null, "text": "# Plan\n- [ ] Real\n" },
+        ] }),
+    )?;
+    let list = f.invoke("core_procedures", json!({ "vault": id }))?;
+    assert_eq!(
+        list,
+        json!([{ "vault": id, "path": "sops/Onboarding.md", "title": "Onboarding", "project": null, "inputs": ["client"] }])
+    );
+    // R-3.10.44: the offered ones, outside a project the vault-wide ones.
+    let offered = f.invoke(
+        "core_offered_procedures",
+        json!({ "vault": id, "project": null }),
+    )?;
+    assert_eq!(offered, list);
+    let started = f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [
+            { "kind": "start_procedure", "procedure": "sops/Onboarding.md", "inputs": { "client": "Acme" }, "target": { "kind": "note", "path": "Runs.md", "heading": null }, "title": null },
+        ] }),
+    )?;
+    assert_eq!(started["created"], "Runs.md");
+    let runs = f.invoke("core_read_note", json!({ "vault": id, "path": "Runs.md" }))?;
+    let text = runs["text"].as_str().ok_or("text")?.to_owned();
+    assert!(text.contains("  - [ ] Pick for Acme @id("), "{text}");
+    let line = 1 + text
+        .lines()
+        .position(|l| l.contains("Pick for Acme"))
+        .ok_or("no decision")?;
+    // R-3.10.44: the decision's panel has its options and its run, in the app's shapes.
+    let detail = f.invoke(
+        "core_get_task",
+        json!({ "task": { "vault": id, "path": "Runs.md", "line": line, "id": null } }),
+    )?;
+    assert_eq!(detail["options"][1]["label"], "Large");
+    assert_eq!(detail["options"][1]["number"], 2);
+    assert_eq!(detail["run"]["procedure"]["path"], "sops/Onboarding.md");
+    assert_eq!(detail["run"]["waiting"]["line"], line);
+    assert_eq!(detail["run"]["changed"], false);
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [
+            { "kind": "complete", "task": { "vault": id, "path": "Runs.md", "line": line, "id": null }, "option": "Large" },
+            { "kind": "mark_procedure", "note": "Plan.md" },
+        ] }),
+    )?;
+    let runs = f.invoke("core_read_note", json!({ "vault": id, "path": "Runs.md" }))?;
+    let text = runs["text"].as_str().ok_or("text")?;
+    assert!(
+        text.contains("Large step") && !text.contains("Small step"),
+        "{text}"
+    );
+    let list = f.invoke("core_procedures", json!({ "vault": id }))?;
+    assert_eq!(list.as_array().map(Vec::len), Some(2));
+    let unknown = f
+        .call("core_procedures", json!({ "vault": "nope" }))
+        .err()
+        .ok_or("an unknown vault is refused")?;
+    assert_eq!(unknown["code"], "notFound");
+    Ok(())
+}
+
+#[test]
+fn r_3_10_44_offered_procedures_take_the_project_across_the_bridge() -> TestResult {
+    // §Q4 (a), R-3.10.44: in a project (named by its key, letter case aside), its own
+    // procedures first, then the vault-wide ones; the argument is `project`, so a misnamed one
+    // (read as none) fails here. An unknown vault is refused.
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [
+            { "kind": "write_note", "vault": id, "path": "sops/Onboarding.md", "expected": null, "text": "---\ntype: procedure\n---\n# Onboarding\n- [ ] Welcome\n" },
+            { "kind": "write_note", "vault": id, "path": "Web/index.md", "expected": null, "text": "---\ntype: project\nkey: web\n---\n# Website\n" },
+            { "kind": "write_note", "vault": id, "path": "Web/Release.md", "expected": null, "text": "---\ntype: procedure\n---\n# Release\n- [ ] Tag it\n" },
+        ] }),
+    )?;
+    let titles = |v: &Value| -> Vec<(String, Value)> {
+        v.as_array().map_or_else(Vec::new, |a| {
+            a.iter()
+                .map(|p| {
+                    (
+                        p["title"].as_str().unwrap_or("").to_owned(),
+                        p["project"].clone(),
+                    )
+                })
+                .collect()
+        })
+    };
+    let offered = f.invoke(
+        "core_offered_procedures",
+        json!({ "vault": id, "project": "WEB" }),
+    )?;
+    assert_eq!(
+        titles(&offered),
+        [
+            ("Release".to_owned(), json!("web")),
+            ("Onboarding".to_owned(), Value::Null),
+        ]
+    );
+    let outside = f.invoke(
+        "core_offered_procedures",
+        json!({ "vault": id, "project": null }),
+    )?;
+    assert_eq!(titles(&outside), [("Onboarding".to_owned(), Value::Null)]);
+    let unknown = f
+        .call(
+            "core_offered_procedures",
+            json!({ "vault": "nope", "project": null }),
+        )
+        .err()
+        .ok_or("an unknown vault is refused")?;
+    assert_eq!(unknown["code"], "notFound");
+    Ok(())
+}

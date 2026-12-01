@@ -615,6 +615,40 @@ export interface TaskDetail {
   readonly outcome: string | null;
   /** What each of its blockers that resolves answered, in `blocked_by` order (R-3.10.31). */
   readonly answers: readonly Answer[];
+  /** The run it is in, the run's own task included (R-3.10.44); null outside a run. */
+  readonly run: RunState | null;
+  /** Its options when it is a decision (a direct subtask points at a section, R-3.1.77), in order; empty otherwise (R-3.10.44). */
+  readonly options: readonly DecisionOption[];
+}
+
+/** session::api `RunState`: a run as a task's panel shows it (R-3.10.44). */
+export interface RunState {
+  /** The run's task (the one with `@procedure`), in the same note. */
+  readonly task: RelatedTask;
+  /** The `@procedure` value, as written. */
+  readonly named: string;
+  /** The procedure it names; null when that is no procedure of the vault. */
+  readonly procedure: NoteSummary | null;
+  /** How far along: the run's steps (its direct subtasks) closed, of how many. */
+  readonly progress: Progress;
+  /** The first open decision of the run: what it waits on. */
+  readonly waiting: RelatedTask | null;
+  /** Decisions decided whose branch is not in the run yet (decided in a plain editor): "Continue the run" adds them (R-3.1.79). */
+  readonly pending: readonly RelatedTask[];
+  /** Whether the procedure's steps changed since the run started (R-3.1.81): branches come from it as it is now. */
+  readonly changed: boolean;
+}
+
+/** session::api `DecisionOption`: one option of a decision (R-3.10.44), what the decision dialog offers. */
+export interface DecisionOption {
+  /** Its number among the decision's direct subtasks, from 1: what `complete`'s `option` takes. */
+  readonly number: number;
+  readonly line: number;
+  /** Its title without the arrow and the section link. */
+  readonly label: string;
+  /** The section it continues with; null for an option that only records the choice. */
+  readonly section: string | null;
+  readonly ticked: boolean;
 }
 
 /** session::api `Answer`: a blocker's Outcome, ticked options and linked notes (R-3.10.31). */
@@ -703,6 +737,17 @@ export interface NoteSummary {
   readonly vault: VaultId;
   readonly path: NotePath;
   readonly title: string;
+}
+
+/** session::api `ProcedureSummary`: a note marked `type: procedure` (R-3.1.77, R-3.10.43). */
+export interface ProcedureSummary {
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  readonly title: string;
+  /** The key of the project whose folder holds it; null for a vault-wide procedure. */
+  readonly project: string | null;
+  /** Its inputs, in the order "Start procedure" asks for them. */
+  readonly inputs: readonly string[];
 }
 
 /** session::api `Bookmark`: one bookmark, a list item of the bookmarks note and its first link (R-3.3.99). */
@@ -928,8 +973,12 @@ export interface SearchResult {
  * before `before` (which must be in `note`, R-3.6.16), or at the end of `note` when it is null. `resolve_conflict` is TODO(core-api).
  */
 export type Op =
-  /** With `outcome`, the Outcome the person wrote is written under the task in the same change (R-3.1.71); null or blank writes none. */
-  | { readonly kind: "complete"; readonly task: TaskRef; readonly outcome?: string | null }
+  /**
+   * With `outcome`, the Outcome the person wrote is written under the task in the same change (R-3.1.71); null or blank writes none.
+   * With `option` (its number among the direct subtasks from 1, or its label or title), that option is ticked in the same change,
+   * the other direct subtasks not cancelled already are cancelled, and a run's decision continues with the chosen branch (R-3.1.79, R-3.10.43).
+   */
+  | { readonly kind: "complete"; readonly task: TaskRef; readonly outcome?: string | null; readonly option?: string }
   /** Completes every open subtask, at any depth, in one change; the task itself stays as it is (R-3.10.28). */
   | { readonly kind: "complete_subtasks"; readonly task: TaskRef }
   | { readonly kind: "reopen"; readonly task: TaskRef }
@@ -993,6 +1042,24 @@ export type Op =
   | { readonly kind: "create_note"; readonly folder: string; readonly name: string; readonly template?: NotePath }
   /** A template's tasks with their subtasks, ids dropped and variables filled in, where `create_task` would put a task (R-3.10.39). */
   | { readonly kind: "add_tasks_from_template"; readonly template: NotePath; readonly target: TaskTarget }
+  /**
+   * Starts a procedure (R-3.1.78, R-3.10.43): one task for the run with the main path's steps as subtasks, filled in from `inputs`
+   * (by name); `target` null: the procedure's project's note, else the Inbox; `title` null: the procedure's title and the first input.
+   * The result's `task` is the run's task.
+   */
+  | {
+      readonly kind: "start_procedure";
+      readonly procedure: NotePath;
+      readonly inputs: Readonly<Record<string, string>>;
+      readonly target?: TaskTarget | null;
+      readonly title?: string | null;
+    }
+  /** "Continue the run" (R-3.10.44): every pending branch of the run `task` is in (decided in a plain editor) added, as `lint --fix` does; nothing pending writes nothing. */
+  | { readonly kind: "continue_run"; readonly task: TaskRef }
+  /** "Mark as procedure": `type: procedure` in the note's frontmatter (R-3.10.43); another `type:` is refused. */
+  | { readonly kind: "mark_procedure"; readonly note: NotePath }
+  /** "Unmark as procedure": the `type: procedure` line goes; the note stays (R-3.10.43). */
+  | { readonly kind: "unmark_procedure"; readonly note: NotePath }
   /** `daily_template` in config.toml (R-3.3.98); null removes it. */
   | { readonly kind: "set_daily_template"; readonly template: NotePath | null }
   /** `history_days` in config.toml (R-3.3.100): 30 to 3650 days; null removes it (the default, 30). */

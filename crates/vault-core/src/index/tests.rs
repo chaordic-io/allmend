@@ -943,6 +943,10 @@ fn arb_content() -> impl Strategy<Value = String> {
         "---\ntype: project\ntitle: Web site\nstatus: active\n---\n",
         "---\ntype: project\nstatus: archived\n---\n",
         "---\ntype: project\nkey: web\nstatus: Done\n---\n",
+        // R-3.1.77: a procedure's tasks leave the derived tables by its content, not its path,
+        // so an upsert that marks or unmarks one is under the property too.
+        "---\ntype: procedure\n---\n",
+        "---\ntype: procedure\ntags: [work]\n---\n",
     ]);
     let title = prop::sample::select(vec!["", "# Landing page\n", "# Spec\n", "# Web\n", "# A\n"]);
     (
@@ -1714,4 +1718,35 @@ fn r_3_1_75_a_template_removed_or_renamed_across_the_folder_leaves_the_derived_t
         ix,
         index(&[("templates/Meeting.md", meeting), ("Room.md", room)])
     );
+}
+
+#[test]
+fn r_3_1_77_marking_and_unmarking_a_procedure_by_upsert_leaves_the_derived_tables_right() {
+    // R-3.1.77 (docs/decisions/2026-12-01-a-procedure-s-steps-are-hidden-by-the-template-flag-in-the-i):
+    // a note that becomes a procedure leaves the id lookup and the blockers with the same
+    // upsert, and comes back when unmarked; each time equal to a fresh build's.
+    let room = "# Room\n\n- [ ] Book it @blocked-by(t-aaaa)\n";
+    let plain = "# Steps\n\n- [ ] Send notes @id(t-aaaa)\n";
+    let marked = format!("---\ntype: procedure\n---\n{plain}");
+    let mut ix = index(&[("Steps.md", plain), ("Room.md", room)]);
+    let blockers = |ix: &Index| {
+        ix.tasks()
+            .find(|t| t.title() == "Book it")
+            .unwrap()
+            .blockers()
+            .len()
+    };
+    assert!(ix.task_by_id(&tid("t-aaaa")).is_some());
+    assert_eq!(blockers(&ix), 1);
+    ix.upsert(vp("Steps.md"), marked.clone());
+    assert!(ix.task_by_id(&tid("t-aaaa")).is_none());
+    assert_eq!(ix.tasks_in_note(&vp("Steps.md")), []);
+    assert_eq!(
+        ix,
+        index(&[("Steps.md", marked.as_str()), ("Room.md", room)])
+    );
+    ix.upsert(vp("Steps.md"), plain);
+    assert!(ix.task_by_id(&tid("t-aaaa")).is_some());
+    assert_eq!(blockers(&ix), 1);
+    assert_eq!(ix, index(&[("Steps.md", plain), ("Room.md", room)]));
 }

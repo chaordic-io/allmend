@@ -169,6 +169,9 @@ impl Term<ResolvedDate> {
             Term::Project(ProjectSpec::None) => task.projects().next().is_none(),
             Term::Project(ProjectSpec::Named(n)) => task.projects().any(|p| p.is_named(n)),
             Term::Links(target) => task.links().any(|l| eq_ci(l, target)),
+            Term::Procedure(name) => task
+                .field_values(crate::format::procedure::RUN_KEY)
+                .any(|v| names_procedure(v, name)),
             Term::Assign(Assignee::Me) => task.assignees().any(|a| eq_ci(a, me)),
             Term::Assign(Assignee::None) => task.assignees().next().is_none(),
             Term::Assign(Assignee::Handle(h)) => task.assignees().any(|a| eq_ci(a, h)),
@@ -184,6 +187,21 @@ impl Term<ResolvedDate> {
 /// Case-insensitive equality, NFC first: the index's own folding.
 pub(crate) fn eq_ci(a: &str, b: &str) -> bool {
     crate::model::fold::eq_folded(a, b)
+}
+
+/// Whether a run's `@procedure` value names the procedure `name` (R-3.2.35): the same path, the
+/// path without `.md`, or its file name with or without `.md`, letter case and Unicode form
+/// aside.
+pub(crate) fn names_procedure(value: &str, name: &str) -> bool {
+    use crate::paths::without_md as bare;
+    fn stem(s: &str) -> &str {
+        bare(s.rsplit('/').next().unwrap_or(s))
+    }
+    let value = value.trim();
+    let name = name.trim();
+    !name.is_empty()
+        && (eq_ci(bare(value), bare(name))
+            || (!name.contains('/') && eq_ci(stem(value), bare(name))))
 }
 
 /// `#work` matches `work` and `work/client`, case-insensitively (R-3.2.8).

@@ -24,36 +24,49 @@ import { useUndoToast } from "../tasks/useTaskActions";
 import { NameDialog } from "./NotesDialogs";
 
 /** The templates whose title holds every word of `query` (case and accents folded), in the core's order (by title). */
-export function matchTemplates(templates: readonly NoteSummary[], query: string, locale: string): readonly NoteSummary[] {
+export function matchTemplates<N extends NoteSummary>(templates: readonly N[], query: string, locale: string): readonly N[] {
   return templates.filter((template) => matchesWords(template.title, query, locale));
 }
 
+/** What a note picker lists and says: its notes (loaded again on every change) and its words. */
+export interface PickerSource<N extends NoteSummary> {
+  readonly load: () => Promise<readonly N[]>;
+  /** The field's label and placeholder. */
+  readonly search: string;
+  /** The list's label. */
+  readonly list: string;
+  /** What it says with nothing to list, and with nothing matching. */
+  readonly none: string;
+  readonly noMatch: string;
+}
+
 /**
- * The template picker (R-3.6.104): a dialog holding a combobox over the vault's template notes by
- * title, as the one field's (R-3.6.54). Arrows move, Enter or a click picks, Escape closes. With
- * no templates it says where they come from.
+ * A note picker (R-3.6.104, R-3.6.117): a dialog holding a combobox over some notes by title, as the one
+ * field's (R-3.6.54). Arrows move, Enter or a click picks, Escape closes. With nothing to list it
+ * says where such notes come from.
  */
-export function TemplatePicker({
-  vault,
+export function NotePicker<N extends NoteSummary>({
   title,
+  source,
+  deps,
   onPick,
   onClose,
 }: {
-  readonly vault: VaultId;
-  /** The dialog's title, what the pick is for ("New note from template", "Insert template"). */
+  /** The dialog's title, what the pick is for. */
   readonly title: string;
-  readonly onPick: (template: NoteSummary) => void;
+  readonly source: PickerSource<N>;
+  /** What `source.load` reads, so it is called again when one changes. */
+  readonly deps: readonly unknown[];
+  readonly onPick: (note: N) => void;
   readonly onClose: () => void;
 }) {
-  const t = useT();
   const intl = useIntl();
-  const core = useCore();
   const { revision } = useAppState();
   const titleId = useId();
   const listId = useId();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const loaded = useLoad(() => core.templates(vault), [core, vault, revision]);
+  const loaded = useLoad(source.load, [...deps, revision]);
   const all = loaded.status === "ready" ? loaded.value : [];
   const shown = matchTemplates(all, query, intl.locale);
   const selected = Math.min(active, Math.max(shown.length - 1, 0));
@@ -84,8 +97,8 @@ export function TemplatePicker({
         aria-autocomplete="list"
         aria-controls={listId}
         aria-activedescendant={current === undefined ? undefined : optionId(selected)}
-        aria-label={t("template.search")}
-        placeholder={t("template.search")}
+        aria-label={source.search}
+        placeholder={source.search}
         autoComplete="off"
         value={query}
         onChange={(event) => {
@@ -94,27 +107,52 @@ export function TemplatePicker({
         }}
         onKeyDown={onKeyDown}
       />
-      <div id={listId} role="listbox" aria-label={t("template.list")} className="palette__list">
+      <div id={listId} role="listbox" aria-label={source.list} className="palette__list">
         {loaded.status === "error" && <CoreErrorMessage error={loaded.error} />}
-        {loaded.status === "ready" && all.length === 0 && <p className="palette__empty">{t("template.none")}</p>}
-        {loaded.status === "ready" && all.length > 0 && shown.length === 0 && <p className="palette__empty">{t("template.noMatch")}</p>}
-        {shown.map((template, i) => (
+        {loaded.status === "ready" && all.length === 0 && <p className="palette__empty">{source.none}</p>}
+        {loaded.status === "ready" && all.length > 0 && shown.length === 0 && <p className="palette__empty">{source.noMatch}</p>}
+        {shown.map((note, i) => (
           <ListOption
-            key={template.path}
+            key={note.path}
             id={optionId(i)}
             selected={i === selected}
             className="palette__option palette__option--hit"
             onPick={() => {
-              onPick(template);
+              onPick(note);
             }}
           >
-            <span className="palette__hit-title">{template.title}</span>
-            <span className="palette__hit-path">{template.path}</span>
+            <span className="palette__hit-title">{note.title}</span>
+            <span className="palette__hit-path">{note.path}</span>
           </ListOption>
         ))}
       </div>
     </Dialog>
   );
+}
+
+/** The template picker (R-3.6.104): the vault's template notes by title. */
+export function TemplatePicker({
+  vault,
+  title,
+  onPick,
+  onClose,
+}: {
+  readonly vault: VaultId;
+  /** The dialog's title, what the pick is for ("New note from template", "Insert template"). */
+  readonly title: string;
+  readonly onPick: (template: NoteSummary) => void;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  const core = useCore();
+  const source: PickerSource<NoteSummary> = {
+    load: () => core.templates(vault),
+    search: t("template.search"),
+    list: t("template.list"),
+    none: t("template.none"),
+    noMatch: t("template.noMatch"),
+  };
+  return <NotePicker title={title} source={source} deps={[core, vault]} onPick={onPick} onClose={onClose} />;
 }
 
 /**

@@ -25,6 +25,7 @@ mod lists;
 pub mod merge;
 mod overwrites;
 mod preview;
+mod procedures;
 mod projects;
 mod reads;
 mod search;
@@ -745,6 +746,8 @@ impl Session {
             blocks: t.blocks(),
             outcome: note.outcome(at.index).map(|o| o.text),
             answers: self.answers(&t),
+            run: self.run_state(note, at.index),
+            options: Self::decision_options(note, at.index),
         })
     }
 
