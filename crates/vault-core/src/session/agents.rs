@@ -264,7 +264,7 @@ impl Session {
 
     /// Gives the index the vault's current name and statuses (R-3.3.88), so the index's status
     /// spelling, its status groups and its `vault:` term agree with [`Session::config`].
-    fn sync_index_config(&mut self) {
+    pub(super) fn sync_index_config(&mut self) {
         self.index.set_config(super::index_config(&self.config()));
     }
 }

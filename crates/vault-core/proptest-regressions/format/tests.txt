@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b2f04bb40266d03b4857f8a8ab12901467cc57f636249e5cf1e68357ed8776c7 # shrinks to words = ["# Head", "$5", "**bold**", "($5)", "\n", "- [ ] task"]
+cc 720e5aeeed978a019a2725c1f251fd56d4d672cb1aad5ab4e015e8e73f05e12c # shrinks to words = ["$5", "$5 and $10", "$20,000", "**bold**", "$20,000", "($5)"]

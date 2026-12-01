@@ -4,6 +4,7 @@
 // the file is (its size, the notes linking to it, by title) comes from the core for this file
 // alone (`fileInfo`), its bytes from `readFile`.
 import { useIntl } from "react-intl";
+import { usePane } from "../layout/pane";
 import { useCore } from "../../core/CoreProvider";
 import type { NotePath, VaultSummary } from "../../core/types";
 import { useT } from "../../i18n/useT";
@@ -29,6 +30,7 @@ function ImageView({ vault, path, name }: { readonly vault: VaultSummary; readon
 
 export function FilePage({ vault, path }: { readonly vault: VaultSummary; readonly path: NotePath }) {
   const t = useT();
+  const headingId = usePane().headingId;
   const intl = useIntl();
   const core = useCore();
   const platform = usePlatform();
@@ -45,9 +47,9 @@ export function FilePage({ vault, path }: { readonly vault: VaultSummary; readon
   const info = file.value;
   const folder = parentOf(path);
   return (
-    <article className="file-page" aria-labelledby="section-title">
+    <article className="file-page" aria-labelledby={headingId}>
       <header className="section__header file-page__header">
-        <h1 id="section-title" className="section__title">
+        <h1 id={headingId} className="section__title">
           {name}
         </h1>
         <p className="file-page__detail">

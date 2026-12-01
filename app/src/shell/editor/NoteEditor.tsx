@@ -4,15 +4,15 @@
 import { EditedBy } from "../agents/EditedBy";
 import { autocompletion, startCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { Annotation, Compartment, EditorSelection, EditorState } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider, useIntl } from "react-intl";
 import type { CoreApi } from "../../core/api";
 import { CoreProvider, useCore } from "../../core/CoreProvider";
-import { CoreError, toCoreError } from "../../core/errors";
-import type { ApplyResult, ContentHash, LinkRef, NoteDocument, NotePath, Op, PlainDate, Task, TaskId, TaskRef, VaultId, VaultSummary } from "../../core/types";
+import { toCoreError, type CoreError } from "../../core/errors";
+import type { ApplyResult, Heading, LinkRef, NoteDocument, NotePath, Op, PlainDate, Task, TaskId, TaskRef, VaultId, VaultSummary } from "../../core/types";
 import type { PlatformApi } from "../../platform/api";
 import { PlatformProvider, usePlatform } from "../../platform/PlatformProvider";
 import { addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf } from "../attachments/attach";
@@ -25,7 +25,6 @@ import { formatHash } from "../../routing/routes";
 import { AppStateProvider, useAppState, useInVault, type AppState } from "../AppState";
 import { ConflictCard } from "../ConflictCard";
 import { EmptyState } from "../EmptyState";
-import { registerEditor } from "./openEditor";
 import { CoreErrorMessage, useReportError } from "../CoreErrorMessage";
 import { ERROR_MESSAGES } from "../errors";
 import { ToastBridge, useToast, type ToastMessage } from "../Toast";
@@ -33,7 +32,8 @@ import { useLoad } from "../useLoad";
 import { TaskQueryView } from "../views/TaskSection";
 import { chipLabel } from "./chips";
 import { formatKeymap, freshModel, freshParse, requestParse, runFormat, setParse, whenParsed, type FormatAction, type Parser } from "./editorFormat";
-import { insertDiagram, slashBlocked, slashMatches, slashStarts, type SlashId } from "./slashMenu";
+import { insertDiagram, insertMath, insertTemplate, slashBlocked, slashMatches, slashStarts, type SlashId } from "./slashMenu";
+import { TemplatePicker } from "../notes/templates";
 import { DueDialog } from "../tasks/TaskDialogs";
 import { linkInsertSpec, linkRequest, type LinkRequest } from "./linkPick";
 import { LinkPicker } from "../links/LinkPicker";
@@ -43,7 +43,8 @@ import { findInNote, findLabels, openFindFromPage } from "./findPanel";
 import { formatState, PLAIN, type FormatState } from "./formatting";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { mountDiagram } from "./diagram";
-import { linkOf, livePreview, setRaw, setSpecs } from "./livePreview";
+import { mountMath } from "./math";
+import { linkOf, livePreview, setRaw, setSpecs, type NoteEmbedSpec } from "./livePreview";
 import { chipView, linkKey, linkStatesField, linkStatesSync, refreshLinkStates } from "./linkChips";
 import { linkCard, type CardAnchor } from "./linkCard";
 import { LinkCard } from "../links/LinkCard";
@@ -52,19 +53,21 @@ import { minimalChange } from "./merge";
 import { editorShadow } from "./shadow";
 import { useCompletionToast } from "../tasks/useTaskActions";
 import { buildSpecs, taskId } from "./specs";
-import { keepUnsaved, takeUnsaved } from "./unsaved";
+import { acquireNote, asEditorText, fromCore, fromTwin, type Member, type SharedNote } from "./sharedNote";
+import { usePane } from "../layout/pane";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { GLYPHS } from "../format";
 import { useRegisterPrintable, type Printable } from "../print/printing";
 import { NotePrint } from "../print/PrintViews";
+import { FetchedEmbed, ReadOnlyEnvProvider, type ReadOnlyEnv } from "../print/ReadOnlyNote";
 import { usePrintItems } from "../print/usePrint";
 import { RowMenu } from "../tasks/RowMenu";
 import { insertFor } from "../links/insertFor";
 import { linkContext } from "../linkContext";
 import { OutcomeBridge, useAskOutcome, useCompleteOp } from "../tasks/Outcome";
-
-/** Marks changes that came from the core, so they aren't saved back. */
-const fromCore = Annotation.define<boolean>();
+import { Outline } from "./Outline";
+import { useBookmarkItem } from "../notes/bookmarks";
+import { currentHeading, sameOutline } from "./outline";
 
 /** What a change to a line's task does: its op, and what follows the result (see `taskOpRef`). */
 type TaskChange = (ref: TaskRef, task: Task) => Promise<{ readonly op: Op; readonly after?: (result: ApplyResult) => void } | null>;
@@ -73,13 +76,14 @@ function sameFormat(a: FormatState, b: FormatState): boolean {
   return (Object.keys(a) as (keyof FormatState)[]).every((key) => a[key] === b[key]);
 }
 
-/** `text` as CodeMirror holds it: every line break (CRLF, CR or LF) as LF. */
-export function asEditorText(text: string): string {
-  return text.replace(/\r\n?/g, "\n");
-}
+export { asEditorText, SAVE_DELAY_MS } from "./sharedNote";
 
-/** How long the editor waits after typing before it saves. */
-export const SAVE_DELAY_MS = 800;
+/** The 1-based line at the top of the editor's visible part (R-3.6.101): where the outline's current heading is read. */
+function topLine(editor: EditorView): number {
+  const visible = Math.max(editor.scrollDOM.getBoundingClientRect().top, 0);
+  const block = editor.lineBlockAtHeight(Math.max(0, visible - editor.documentTop));
+  return editor.state.doc.lineAt(Math.min(block.from, editor.state.doc.length)).number;
+}
 
 
 interface QueryWidgetRoot {
@@ -103,18 +107,55 @@ interface EmbedWidgetRoot {
   readonly alt: string;
 }
 
-/** An embedded file (R-3.6.36): its own React root, as a query widget is, with the app's contexts. */
-function renderEmbedWidget(widget: EmbedWidgetRoot, context: WidgetContext, note: { vault: VaultId; path: NotePath; onOpenPdf: (path: NotePath) => void; remote: RemoteLoads }) {
-  widget.root.render(
+/** The note a widget is drawn in: its vault and path, its PDF viewer and its loaded remote images. */
+interface WidgetNote {
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  readonly onOpenPdf: (path: NotePath) => void;
+  readonly remote: RemoteLoads;
+}
+
+/** Draws `content` into a widget's own React root with the app's contexts it needs (the language, the core, the platform, toasts). */
+function renderInWidget(root: Root, context: WidgetContext, content: ReactNode) {
+  root.render(
     <IntlProvider locale={context.intl.locale} defaultLocale="en-US" messages={context.intl.messages}>
       <CoreProvider core={context.core}>
         <PlatformProvider platform={context.platform}>
-          <ToastBridge show={context.toast}>
-            <AttachmentEmbed vault={note.vault} from={note.path} link={widget.link} alt={widget.alt} onOpenPdf={note.onOpenPdf} revision={context.state.revision} remote={note.remote} />
-          </ToastBridge>
+          <ToastBridge show={context.toast}>{content}</ToastBridge>
         </PlatformProvider>
       </CoreProvider>
     </IntlProvider>,
+  );
+}
+
+/** An embedded file (R-3.6.36): its own React root, as a query widget is, with the app's contexts. */
+function renderEmbedWidget(widget: EmbedWidgetRoot, context: WidgetContext, note: WidgetNote) {
+  renderInWidget(widget.root, context, <AttachmentEmbed vault={note.vault} from={note.path} link={widget.link} alt={widget.alt} onOpenPdf={note.onOpenPdf} revision={context.state.revision} remote={note.remote} />);
+}
+
+interface NoteEmbedWidgetRoot {
+  readonly root: Root;
+  readonly spec: NoteEmbedSpec;
+}
+
+/** What an embedded note opens: a note at a line, and a link written in another note. */
+interface EmbedOpeners {
+  readonly openNote: (path: NotePath, line: number | undefined) => void;
+  readonly openLink: (from: NotePath, link: LinkRef) => void;
+}
+
+/**
+ * An embedded note (R-3.6.106): its own React root, as a query widget is, with the app's contexts
+ * and the read-only renderer's place; drawn again on a new revision, so it follows its note.
+ */
+function renderNoteEmbedWidget(widget: NoteEmbedWidgetRoot, context: WidgetContext, note: WidgetNote, open: EmbedOpeners) {
+  const env: ReadOnlyEnv = { vault: note.vault, print: false, remote: note.remote, revision: context.state.revision, onOpenPdf: note.onOpenPdf, openNote: open.openNote, openLink: open.openLink };
+  renderInWidget(
+    widget.root,
+    context,
+    <ReadOnlyEnvProvider value={env}>
+      <FetchedEmbed from={note.path} spec={widget.spec} />
+    </ReadOnlyEnvProvider>,
   );
 }
 
@@ -144,6 +185,11 @@ function renderQueryWidget(widget: QueryWidgetRoot, context: WidgetContext, labe
   );
 }
 
+/** A position in the editor's text, kept in place through changes (`mapPos`). */
+interface Tracked {
+  pos: number;
+}
+
 export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary; readonly path: NotePath; readonly line?: number }) {
   const t = useT();
   const intl = useIntl();
@@ -160,14 +206,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const askOutcome = useAskOutcome();
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const doc = useRef<NoteDocument | null>(null);
-  const hash = useRef<ContentHash | null>(null);
-  const saveTimer = useRef<number | null>(null);
-  /** Counts local edits, so a save's re-read doesn't overwrite edits made while it ran. */
-  const edits = useRef(0);
-  /** `edits` as of the last save that reached the core: fewer means unsaved text (E13). */
-  const savedEdits = useRef(0);
-  const dirty = () => saveTimer.current !== null || edits.current !== savedEdits.current;
+  /**
+   * The note's one document (R-3.6.109): its version, pending save and re-reads, shared with any
+   * other editor of the same note (another pane), so they never save over each other.
+   */
+  const shared = useRef<SharedNote | null>(null);
+  /** The tab this editor is shown in, which remembers its cursor's line when it closes (R-3.6.107). */
+  const pane = usePane();
+  /** Whether this editor's pane is the active one: page-wide keys and commands act on its note only. */
+  const paneActive = useRef(pane.active);
+  useEffect(() => {
+    paneActive.current = pane.active;
+  }, [pane.active]);
   const [state, setState] = useState<"loading" | "ready" | CoreError>("loading");
   const [raw, setRawState] = useState(false);
   /** The toolbar's pressed buttons, from the core's parse of the text (R-3.6.50). */
@@ -176,8 +226,6 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   /** How the editor gets the core's parse of its text on every edit (R-3.6.49). */
   const parser = useRef<Parser | null>(null);
   const [saveError, setSaveError] = useState<CoreError | null>(null);
-  /** The last failed save's error, for the toast when leaving the note fails to save. */
-  const lastSaveError = useRef<CoreError | null>(null);
   const toastRef = useRef(toast);
   useEffect(() => {
     toastRef.current = toast;
@@ -207,6 +255,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const labelCompartment = useRef(new Compartment());
   const widgets = useRef(new Map<number, QueryWidgetRoot>());
   const embeds = useRef(new Map<number, EmbedWidgetRoot>());
+  const noteEmbeds = useRef(new Map<number, NoteEmbedWidgetRoot>());
   const widgetContext = useRef<WidgetContext>({ core, platform, state: appState, intl, toast, askOutcome });
   /** The PDF open in the viewer (R-3.6.37). */
   const [viewing, setViewing] = useState<NotePath | null>(null);
@@ -243,10 +292,23 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
    * `undefined` for none.
    */
   const [dateAsk, setDateAsk] = useState<
-    | { readonly task: false; readonly at: number }
+    | { readonly task: false; readonly at: Tracked }
     | { readonly task: true; readonly due: PlainDate | null; readonly answer: (date: PlainDate | null | undefined) => void }
     | null
   >(null);
+  /** "/" Template (R-3.6.104): where the picked template's text goes, while its picker is open. */
+  const [templateAt, setTemplateAt] = useState<Tracked | null>(null);
+  /**
+   * Where a "/" item's text goes while its picker is open and the core is asked: each kept in
+   * place through every change meanwhile (an agent's or sync's write, typing in the other pane),
+   * so the text never lands mid-word or in another paragraph.
+   */
+  const tracked = useRef(new Set<Tracked>());
+  const track = (at: number): Tracked => {
+    const mark = { pos: at };
+    tracked.current.add(mark);
+    return mark;
+  };
   /** Runs a "/" item once its "/" and filter are gone (R-3.6.99): each an existing action. */
   const slashRef = useRef<(editor: EditorView, id: SlashId, at: number, task: boolean) => void>(() => undefined);
   useEffect(() => {
@@ -286,9 +348,15 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         case "diagram":
           editor.dispatch({ ...insertDiagram(editor.state), userEvent: "input.format", scrollIntoView: true });
           return;
+        case "math":
+          editor.dispatch({ ...insertMath(editor.state), userEvent: "input.format", scrollIntoView: true });
+          return;
+        case "template":
+          setTemplateAt(track(at));
+          return;
         case "date":
           if (!task) {
-            setDateAsk({ task: false, at });
+            setDateAsk({ task: false, at: track(at) });
             return;
           }
           // On a task's line the date is its due date, set by the core: the dialog opens on the
@@ -306,6 +374,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   });
   /** Opens a link as Ctrl/Cmd+click does; set once the editor is made. */
   const openInEditorRef = useRef<(link: LinkRef) => void>(() => undefined);
+  const embedOpenersRef = useRef<EmbedOpeners>({ openNote: () => undefined, openLink: () => undefined });
   /** The remote images loaded while this note is open (R-3.6.36): forgotten when it closes. */
   const embedNote = useRef({ vault: vault.id, path, onOpenPdf: setViewing, remote: new Map() as RemoteLoads });
   const openLink = useOpenResolvedLink();
@@ -313,11 +382,28 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const fileInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const backlinksId = useId();
+  /** The outline (R-3.6.101): the headings of the core's latest parse, and the one the view's top is in. */
+  const [headings, setHeadings] = useState<readonly Heading[]>([]);
+  const [currentAt, setCurrentAt] = useState<number | null>(null);
+  const headingsRef = useRef<readonly Heading[]>([]);
+  /** Puts the outline's list and current heading in step with `next` headings and the view as it is. */
+  const followOutline = useCallback((editor: EditorView, next: readonly Heading[]) => {
+    if (!sameOutline(headingsRef.current, next)) {
+      headingsRef.current = next;
+      setHeadings(next);
+    }
+    const at = currentHeading(headingsRef.current, topLine(editor));
+    setCurrentAt((was) => (was === at ? was : at));
+  }, []);
+  /** The note bar's "Outline" popover, below 1,100 px (R-3.6.101). */
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const outlineButton = useRef<HTMLButtonElement>(null);
+  const outlinePopover = useRef<HTMLDivElement>(null);
+  const outlinePopoverId = useId();
 
-  /** Brings the editor to the core's version of the note, keeping the cursor (merge.ts). */
+  /** Brings this editor to the core's version of the note, keeping the cursor (merge.ts); the
+   * shared document calls it for each of its editors. */
   const applyDocument = useCallback((next: NoteDocument) => {
-    doc.current = next;
-    hash.current = next.hash;
     setTitle(next.parsed.title);
     const editor = view.current;
     if (editor === null) return;
@@ -336,71 +422,32 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     if (!same && parser.current !== null) void requestParse(editor, parser.current);
   }, []);
 
-  /** `applyDocument`, unless the user typed since `editsBefore` or has unsaved text: then the
-   * editor keeps its text, and the pending save merges it with the core's version (E13). */
-  const applyIfUntouched = useCallback(
-    (next: NoteDocument, editsBefore: number) => {
-      const unsaved = saveTimer.current !== null || edits.current !== savedEdits.current;
-      if (edits.current === editsBefore && !unsaved) applyDocument(next);
-    },
-    [applyDocument],
+  /** This editor as a member of the note's one document; `apply` reads the latest `applyDocument`. */
+  const applyRef = useRef(applyDocument);
+  useEffect(() => {
+    applyRef.current = applyDocument;
+  }, [applyDocument]);
+  const member = useMemo<Member>(
+    () => ({
+      view: () => view.current,
+      apply: (next) => {
+        applyRef.current(next);
+      },
+      saveError: (error) => {
+        setSaveError(error);
+      },
+    }),
+    [],
   );
-
-  /** Saves the editor's text; resolves to whether it reached the core. */
-  const save = useCallback(async (): Promise<boolean> => {
-    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    saveTimer.current = null;
-    const editor = view.current;
-    const expected = hash.current;
-    if (editor === null || expected === null) return false;
-    const text = editor.state.doc.toString();
-    const editsAtSave = edits.current;
-    try {
-      await core.applyOps(vault.id, [{ kind: "write_note", vault: vault.id, path, expected, text }]);
-      savedEdits.current = Math.max(savedEdits.current, editsAtSave);
-      setSaveError(null);
-      // The core's parse of what was saved gives fresh spans.
-      const fresh = await core.readNote(vault.id, path);
-      if (edits.current === editsAtSave) applyDocument(fresh);
-      // Typed on meanwhile: the editor now holds `text` plus those keystrokes. Its base moves to
-      // what was saved only when that is `text` itself. If the core merged in another writer's
-      // change, the editor doesn't show it, so the base stays where it was and the next save
-      // merges again, keeping that change (R-3.10.6, E13).
-      else if (asEditorText(fresh.text) === text) hash.current = fresh.hash;
-      return true;
-    } catch (raw: unknown) {
-      // The text stays in the editor; the next edit, leaving the note or an outside change
-      // tries again (never lose an edit, E13).
-      const error = toCoreError(raw);
-      lastSaveError.current = error;
-      setSaveError(error);
-      return false;
-    }
-  }, [core, vault.id, path, applyDocument]);
-
-  // The notes tree saves this note's unsaved text before it renames, moves or deletes it (E13).
-  useEffect(
-    () =>
-      registerEditor(vault.id, path, async () => {
-        const unsaved = saveTimer.current !== null || edits.current !== savedEdits.current;
-        if (!unsaved || (await save())) return null;
-        return lastSaveError.current ?? new CoreError("io");
-      }),
-    [vault.id, path, save],
-  );
-
-  const scheduleSave = useCallback(() => {
-    edits.current += 1;
-    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => void save(), SAVE_DELAY_MS);
-  }, [save]);
 
   // What a clicked checkbox does; the widgets call the latest version through this ref.
   const toggleRef = useRef<(task: number, line: number) => void>(() => undefined);
   useEffect(() => {
     taskOpRef.current = (lineNumber, change) => {
       const run = async () => {
-        const editsBefore = edits.current;
+        const note = shared.current;
+        if (note === null) return;
+        const editsBefore = note.edits;
         // The clicked task is known by its line's text, which a merge keeps, not by its line
         // number, which a merge can move (R-3.10.6).
         const editor = view.current;
@@ -409,7 +456,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         // Unsaved text is saved first (R-3.6.20): the op addresses the stored note, and its
         // re-read must not replace text that was never saved. If the save fails, nothing is
         // toggled.
-        if (dirty() && !(await save())) return;
+        if (note.dirty() && !(await note.save())) return;
         // The stored note now: the saved text, or the core's merge of it with another writer's
         // change, which can have moved the task.
         const current = await core.readNote(vault.id, path);
@@ -419,21 +466,21 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         const found = same.find((c) => c.task.location.line === lineNumber) ?? (same.length === 1 ? same[0] : undefined);
         // Gone, or not told apart from an identical line: toggle nothing rather than another task.
         if (found === undefined) {
-          applyIfUntouched(current, editsBefore);
+          note.applyIfUntouched(current, editsBefore);
           return;
         }
         const { task, at } = found;
         const ref = { vault: vault.id, path, line: task.location.line, id: taskId(current.parsed, at) as TaskId | null };
         const made = await change(ref, task);
         if (made === null) {
-          applyIfUntouched(current, editsBefore);
+          note.applyIfUntouched(current, editsBefore);
           return;
         }
         const result = await core.applyOps(vault.id, [made.op]);
         bump();
         made.after?.(result);
         // Typed on while the change ran: the editor keeps those keystrokes (E13).
-        applyIfUntouched(await core.readNote(vault.id, path), editsBefore);
+        note.applyIfUntouched(await core.readNote(vault.id, path), editsBefore);
       };
       run().catch((raw: unknown) => {
         setSaveError(toCoreError(raw));
@@ -474,7 +521,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
       const refused = tooLarge[0];
       if (refused !== undefined) toast({ text: t("attach.tooLarge", { name: refused.name, limit }) });
       if (accepted.length === 0) return;
-      const noteTitle = doc.current?.parsed.title ?? path;
+      const noteTitle = shared.current?.doc?.parsed.title ?? path;
       void addFiles(core, vault.id, path, accepted).then(async ({ links, added, failed }) => {
         // Where the links go depends on where the frontmatter ends, from the core's parse of
         // the text as it is now (R-3.6.38).
@@ -525,31 +572,38 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   useEffect(
     () =>
       onAttachRequest(() => {
-        // Only once the note is open: there is nowhere to put the links before.
-        if (view.current !== null) fileInput.current?.click();
+        // Only once the note is open: there is nowhere to put the links before. With two panes,
+        // the active pane's note takes it (R-3.6.107).
+        if (view.current !== null && paneActive.current) fileInput.current?.click();
       }),
     [],
   );
 
-  // Load the note and create the editor.
+  // Load the note and create the editor: the note's one document is read once, however many
+  // editors show it (R-3.6.109); a second editor starts from the text the first holds.
   useEffect(() => {
     let alive = true;
-    core.readNote(vault.id, path).then(
-      (note) => {
+    const one = acquireNote(core, vault.id, path, member);
+    shared.current = one;
+    one.loaded.then(
+      (loaded) => {
         if (!alive || host.current === null) return;
-        doc.current = note;
-        hash.current = note.hash;
+        const held = one.text();
+        // The parse is of the text read; another editor's unsaved text gets its own at once.
+        const parsedText = held === null || held === asEditorText(loaded.text);
+        const note = parsedText ? loaded : { ...loaded, text: held };
         setTitle(note.parsed.title);
         let widgetId = 0;
         const shadow = editorShadow(host.current);
-        // Ctrl/Cmd-click on a link, in the text or in a drawn table cell, opens it.
-        const openInEditor = (link: LinkRef) => {
+        // Ctrl/Cmd-click on a link, in the text or in a drawn table cell, opens it; so does a
+        // click on a link in an embedded note, written there (`from`, R-3.6.106).
+        const openFrom = (from: NotePath, link: LinkRef) => {
           setCard(null);
           // The core resolves the link (R-3.2.22) in this note's vault; the UI never does.
           // A task link opens the note the task is written in at the task's line, as
           // "where it is written" does in the detail panel (R-3.6.19); a note that can't
           // be read opens at its top, where the editor says why.
-          openLinkRef.current(vault.id, path, link, {
+          openLinkRef.current(vault.id, from, link, {
             pdf: (_vault, file) => {
               setViewing(file);
             },
@@ -563,7 +617,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             },
           });
         };
+        const openInEditor = (link: LinkRef) => {
+          openFrom(path, link);
+        };
         openInEditorRef.current = openInEditor;
+        // An embed's "Open", a double-click on it (R-3.6.106).
+        const embedOpeners: EmbedOpeners = {
+          openNote: (note, at) => {
+            openNoteRef.current(vault.id, note, at);
+          },
+          openLink: openFrom,
+        };
+        embedOpenersRef.current = embedOpeners;
         // Every edit is parsed by the core at once, apart from the save's pause (R-3.6.49).
         const reparse: Parser = {
           parse: (text) => core.parseNote(path, text),
@@ -581,7 +646,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             extensions: [
               history(),
               // Find and replace (R-3.6.56): its Mod+F before the default keys.
-              findInNote(findLabels(t)),
+              findInNote(findLabels((key, values) => tRef.current(key, values))),
               // Mod+K opens the "Link to…" picker (R-3.6.98).
               formatKeymap(reparse, (editorView) => {
                 openPickerRef.current(editorView);
@@ -611,6 +676,20 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                       });
                     };
                   },
+                  renderNoteEmbed: (container, spec) => {
+                    widgetId += 1;
+                    const id = widgetId;
+                    const widget = { root: createRoot(container), spec };
+                    noteEmbeds.current.set(id, widget);
+                    renderNoteEmbedWidget(widget, widgetContext.current, embedNote.current, embedOpeners);
+                    return () => {
+                      noteEmbeds.current.delete(id);
+                      // CodeMirror destroys widgets during its own updates; unmount afterwards.
+                      queueMicrotask(() => {
+                        widget.root.unmount();
+                      });
+                    };
+                  },
                   // Getters, read when a code block draws, so the labels follow a language change (R-3.6.5).
                   codeLabels: {
                     get language() {
@@ -623,6 +702,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   onOpenLink: openInEditor,
                   chipView: (spec, state) => chipView(spec, state, tRef.current, (items) => chipFormat.current.intl.formatList(items, { type: "conjunction" })),
                   renderDiagram: (container, code) => mountDiagram(container, code, { image: tRef.current("diagram.image"), failed: tRef.current("diagram.failed"), elkUnavailable: tRef.current("diagram.elkUnavailable") }),
+                  // The reason is worded as the language is when it is drawn (R-3.6.5).
+                  renderMath: (container, tex, source, display) => mountMath(container, tex, source, display, { failed: (reason) => tRef.current("math.failed", { reason }) }),
                   renderQuery: (container, query) => {
                     widgetId += 1;
                     const id = widgetId;
@@ -640,10 +721,10 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 },
                 // A CRLF note's parse has the CRLF text's offsets: its decorations come with the
                 // parse of the editor's LF text, asked for once the editor is made.
-                note.text.includes("\r") ? [] : buildSpecs(note.parsed, note.text),
+                note.text.includes("\r") || !parsedText ? [] : buildSpecs(note.parsed, note.text),
               ),
               // The chips' states, asked for when a parse's links change (R-3.6.96).
-              linkStatesSync((links) => core.linkStates(vault.id, path, links), note.text.includes("\r") ? null : note.parsed),
+              linkStatesSync((links) => core.linkStates(vault.id, path, links), note.text.includes("\r") || !parsedText ? null : note.parsed),
               // The preview card's triggers, Escape and Mod+Enter (R-3.6.97).
               linkCard({
                 show: (link, anchor, source) => {
@@ -733,10 +814,19 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 ],
               }),
               EditorView.updateListener.of((update) => {
-                if (update.docChanged && !update.transactions.some((tr) => tr.annotation(fromCore) === true)) scheduleSave();
+                // What was typed here goes to the note's other editors and is saved once; what
+                // came from the core or from another editor isn't saved again (R-3.6.109).
+                for (const tr of update.transactions) {
+                  if (tr.docChanged && tr.annotation(fromCore) !== true && tr.annotation(fromTwin) !== true) one.typed(member, tr.changes);
+                }
+                if (update.docChanged) for (const mark of tracked.current) mark.pos = update.changes.mapPos(mark.pos);
                 const parsed = update.transactions.some((tr) => tr.effects.some((e) => e.is(setParse)));
                 // A new text is parsed now; the save waits for its pause (R-3.6.20, R-3.6.49).
                 if (update.docChanged && !parsed) void requestParse(update.view, reparse);
+                if (parsed) {
+                  const fresh = freshParse(update.state);
+                  if (fresh !== null) followOutline(update.view, fresh.headings);
+                }
                 if (update.docChanged || update.selectionSet || parsed) {
                   const model = freshModel(update.state);
                   if (model !== null) {
@@ -812,12 +902,13 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           }),
         });
         view.current = editor;
+        one.viewMade();
+        followOutline(editor, note.parsed.headings);
         void requestParse(editor, reparse);
         // Text that couldn't be saved when the note was last left comes back as an edit, saved
         // against the version it was made from, so the core merges it (R-3.10.6, E13).
-        const unsaved = takeUnsaved(vault.id, path);
+        const unsaved = one.takeUnsaved();
         if (unsaved !== undefined) {
-          hash.current = unsaved.expected;
           const change = minimalChange(note.text, unsaved.text);
           if (change !== null) editor.dispatch({ changes: change });
         }
@@ -833,20 +924,19 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     );
     return () => {
       alive = false;
-      // Leaving the note saves what isn't saved yet, also after a save that failed (E13). If that
-      // save fails too, the editor is gone: the text is kept for when the note is opened again,
-      // and a toast, which outlives the editor, says so.
       const left = view.current;
-      const expected = hash.current;
-      if (dirty() && left !== null && expected !== null) {
-        const text = left.state.doc.toString();
-        const noteTitle = doc.current?.parsed.title ?? path;
-        void save().then((saved) => {
-          if (saved) return;
-          keepUnsaved(vault.id, path, { text, expected });
-          toastRef.current({ text: tRef.current("editor.leftUnsaved", { title: noteTitle, reason: tRef.current(ERROR_MESSAGES[lastSaveError.current?.code ?? "io"]) }) });
-        });
-      }
+      // The tab remembers where the cursor was, for when it is shown again (R-3.6.107).
+      if (left !== null) pane.leave(left.state.doc.lineAt(left.state.selection.main.head).number);
+      // Leaving the note saves what isn't saved yet, also after a save that failed (E13), unless
+      // another editor of it stays open (R-3.6.109). If that save fails too, the editor is gone:
+      // the text is kept for when the note is opened again, and a toast, which outlives the
+      // editor, says so.
+      const noteTitle = one.doc?.parsed.title ?? path;
+      void one.leave(member)?.then((saved) => {
+        if (saved) return;
+        toastRef.current({ text: tRef.current("editor.leftUnsaved", { title: noteTitle, reason: tRef.current(ERROR_MESSAGES[one.lastSaveError?.code ?? "io"]) }) });
+      });
+      shared.current = null;
       view.current?.destroy();
       view.current = null;
     };
@@ -858,7 +948,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   // takes it first while the text has focus.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      openFindFromPage(event, view.current, keyboard === "mac");
+      // With two panes, the active pane's note finds (R-3.6.107).
+      if (paneActive.current) openFindFromPage(event, view.current, keyboard === "mac");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -866,33 +957,53 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     };
   }, [keyboard]);
 
-  // A change from elsewhere (an agent, another editor): save pending edits first, then merge.
-  useEffect(
-    () =>
-      core.subscribe((event) => {
-        // Every vault has an `Inbox.md`: only this vault's change to this note counts.
-        if (event.kind !== "vaultChanged" || event.vault !== vault.id || !event.paths.includes(path)) return;
-        const refresh = async () => {
-          // Unsaved text (pending, or left by a failed save) is saved first: the core merges it
-          // with the outside change; re-reading instead would replace it (E13).
-          if (dirty()) {
-            await save();
-            return;
-          }
-          const editsBefore = edits.current;
-          // Typed on while the note was read: those keystrokes stay, and their save merges (E13).
-          applyIfUntouched(await core.readNote(vault.id, path), editsBefore);
-        };
-        refresh().catch((raw: unknown) => {
-          setSaveError(toCoreError(raw));
-        });
-      }),
-    [core, vault.id, path, save, applyIfUntouched],
-  );
-
   useEffect(() => {
     view.current?.dispatch({ effects: setRaw.of(raw) });
   }, [raw]);
+
+  // The outline's current heading follows scrolling, wherever the scrolling happens (the page or
+  // the editor), measured once per animation frame (R-3.6.101).
+  useEffect(() => {
+    if (state !== "ready") return;
+    let frame: number | null = null;
+    const measure = () => {
+      frame = null;
+      const editor = view.current;
+      if (editor !== null) followOutline(editor, headingsRef.current);
+    };
+    const onScroll = () => {
+      frame ??= requestAnimationFrame(measure);
+    };
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [state, followOutline]);
+
+  // The popover closes on a press anywhere else (R-3.6.101), as a menu does.
+  useEffect(() => {
+    if (!outlineOpen) return;
+    const away = (event: MouseEvent) => {
+      const path = event.composedPath();
+      if (![outlinePopover.current, outlineButton.current].some((el) => el !== null && path.includes(el))) setOutlineOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => {
+      document.removeEventListener("mousedown", away);
+    };
+  }, [outlineOpen]);
+
+  /** Jumps to a heading (R-3.6.101): the cursor at its line, the line at the top of the view. */
+  const jumpToHeading = useCallback((index: number) => {
+    const editor = view.current;
+    const heading = headingsRef.current[index];
+    if (editor === null || heading === undefined) return;
+    const at = editor.state.doc.line(Math.min(Math.max(heading.line, 1), editor.state.doc.lines)).from;
+    editor.dispatch({ selection: EditorSelection.cursor(at), effects: EditorView.scrollIntoView(at, { y: "start" }) });
+    editor.focus();
+    setCurrentAt(index);
+  }, []);
 
   // The text's accessible name follows the language and the title (R-3.6.5).
   useEffect(() => {
@@ -904,6 +1015,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     widgetContext.current = { core, platform, state: appState, intl, toast, askOutcome };
     for (const widget of widgets.current.values()) renderQueryWidget(widget, widgetContext.current, { label: t("editor.queryLabel") }, embedNote.current);
     for (const widget of embeds.current.values()) renderEmbedWidget(widget, widgetContext.current, embedNote.current);
+    // Embedded notes too: a new revision asks for them again, so they follow their notes (R-3.6.106).
+    for (const widget of noteEmbeds.current.values()) renderNoteEmbedWidget(widget, widgetContext.current, embedNote.current, embedOpenersRef.current);
   }, [core, platform, appState, intl, toast, askOutcome, t]);
 
   // A new revision of the vault may change what the chips' links point at (a task completed
@@ -919,7 +1032,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
       state === "ready"
         ? {
             prepare: async () => {
-              const text = view.current?.state.doc.toString() ?? doc.current?.text ?? "";
+              const text = view.current?.state.doc.toString() ?? shared.current?.doc?.text ?? "";
               const parsed = await core.parseNote(path, text);
               return { title: parsed.title, vault: vault.name, body: <NotePrint vault={vault.id} path={path} text={text} parsed={parsed} remote={embedNote.current.remote} linkStates={view.current?.state.field(linkStatesField, false) ?? new Map()} /> };
             },
@@ -930,6 +1043,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   useRegisterPrintable(printable);
   const printItems = usePrintItems();
   const copyLink = useCopyLink();
+  const bookmarkTarget = useMemo(() => ({ kind: "note" as const, path }), [path]);
+  const bookmarkItem = useBookmarkItem(appState, vault.id, bookmarkTarget);
 
   const backlinks = useLoad(() => core.backlinks(vault.id, path), [core, vault.id, path, revision]);
   // This note's conflict cards (R-3.6.22): its vault's, not another vault's note at the same path.
@@ -971,6 +1086,20 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               if (files.length > 0) attachRef.current(files, false);
             }}
           />
+          {state === "ready" && (
+            <button
+              ref={outlineButton}
+              type="button"
+              className="button note__outline-button"
+              aria-expanded={outlineOpen}
+              aria-controls={outlineOpen ? outlinePopoverId : undefined}
+              onClick={() => {
+                setOutlineOpen((open) => !open);
+              }}
+            >
+              {t("outline.title")}
+            </button>
+          )}
           <button
             type="button"
             className="button"
@@ -993,6 +1122,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                     copyLink({ kind: "note", vault: vault.id, path });
                   },
                 },
+                // "Bookmark" / "Remove bookmark" (R-3.6.105).
+                ...(bookmarkItem === null ? [] : [bookmarkItem]),
                 ...printItems,
               ]}
               className="note__more"
@@ -1002,6 +1133,23 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             </RowMenu>
           )}
         </div>
+        {outlineOpen && (
+          <div ref={outlinePopover} id={outlinePopoverId} className="note__outline-popover">
+            <Outline
+              headings={headings}
+              current={currentAt}
+              autoFocus
+              onJump={(index) => {
+                setOutlineOpen(false);
+                jumpToHeading(index);
+              }}
+              onEscape={() => {
+                setOutlineOpen(false);
+                outlineButton.current?.focus();
+              }}
+            />
+          </div>
+        )}
         {state === "ready" && <EditedBy vault={vault.id} path={path} />}
         {state === "loading" && <p className="section__status">{t("list.loading")}</p>}
         {saveError !== null && (
@@ -1072,6 +1220,36 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             }}
           />
         )}
+        {templateAt !== null && (
+          <TemplatePicker
+            vault={vault.id}
+            title={t("template.insertTitle")}
+            onClose={() => {
+              tracked.current.delete(templateAt);
+              setTemplateAt(null);
+              view.current?.focus();
+            }}
+            onPick={(template) => {
+              const at = templateAt;
+              setTemplateAt(null);
+              // The core fills in the variables, `{{title}}` with this note's (R-3.10.39).
+              core.templateText(vault.id, template.path, path).then(
+                ({ text, cursor }) => {
+                  tracked.current.delete(at);
+                  const editor = view.current;
+                  if (editor === null) return;
+                  editor.dispatch({ ...insertTemplate(editor.state, at.pos, text, cursor), userEvent: "input", scrollIntoView: true });
+                  editor.focus();
+                },
+                (raw: unknown) => {
+                  tracked.current.delete(at);
+                  toast({ text: t("template.insertFailed", { reason: t(ERROR_MESSAGES[toCoreError(raw).code]) }) });
+                  view.current?.focus();
+                },
+              );
+            }}
+          />
+        )}
         {dateAsk !== null && (
           <DueDialog
             initial={dateAsk.task ? dateAsk.due : null}
@@ -1080,6 +1258,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             title={dateAsk.task ? t("task.dueTitle") : t("slash.dateTitle")}
             onClose={() => {
               if (dateAsk.task) dateAsk.answer(undefined);
+              else tracked.current.delete(dateAsk.at);
               setDateAsk(null);
               view.current?.focus();
             }}
@@ -1092,10 +1271,11 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 ask.answer(date);
                 return;
               }
+              tracked.current.delete(ask.at);
               // Off a task's line the date goes in as `YYYY-MM-DD` text, portable and readable
               // by agents; there is no date to clear.
               if (editor === null || date === null) return;
-              const at = Math.min(ask.at, editor.state.doc.length);
+              const at = Math.min(ask.at.pos, editor.state.doc.length);
               editor.dispatch({ changes: { from: at, insert: date }, selection: { anchor: at + date.length }, userEvent: "input" });
             }}
           />
@@ -1110,24 +1290,28 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           />
         )}
       </div>
-      <aside className="note__side" aria-labelledby={backlinksId}>
-        <h2 id={backlinksId} className="note__side-title">
-          {t("detail.backlinks")}
-        </h2>
-        {backlinks.status === "ready" && backlinks.value.length === 0 && <p className="detail__empty">{t("detail.noBacklinks")}</p>}
-        {backlinks.status === "ready" && backlinks.value.length > 0 && (
-          <ul className="mini-list">
-            {[...backlinks.value]
-              .sort((a, b) => Number(a.task?.status === "done") - Number(b.task?.status === "done"))
-              .map((link) => (
-                <li key={`${link.path}:${String(link.line)}`}>
-                  <a href={formatHash({ section: "notes", path: link.path, line: link.line, ...inVault(link.vault) })}>{link.task?.title ?? link.title}</a>
-                  <span className="list__detail">{link.task === null ? link.excerpt : link.title}</span>
-                </li>
-              ))}
-          </ul>
-        )}
-      </aside>
+      {/* The side panel: the outline (its own landmark, R-3.6.101), then what links here. */}
+      <div className="note__side">
+        {state === "ready" && <Outline headings={headings} current={currentAt} onJump={jumpToHeading} />}
+        <aside aria-labelledby={backlinksId}>
+          <h2 id={backlinksId} className="note__side-title">
+            {t("detail.backlinks")}
+          </h2>
+          {backlinks.status === "ready" && backlinks.value.length === 0 && <p className="detail__empty">{t("detail.noBacklinks")}</p>}
+          {backlinks.status === "ready" && backlinks.value.length > 0 && (
+            <ul className="mini-list">
+              {[...backlinks.value]
+                .sort((a, b) => Number(a.task?.status === "done") - Number(b.task?.status === "done"))
+                .map((link) => (
+                  <li key={`${link.path}:${String(link.line)}`}>
+                    <a href={formatHash({ section: "notes", path: link.path, line: link.line, ...inVault(link.vault) })}>{link.task?.title ?? link.title}</a>
+                    <span className="list__detail">{link.task === null ? link.excerpt : link.title}</span>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

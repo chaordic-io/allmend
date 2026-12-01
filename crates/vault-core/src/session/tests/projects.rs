@@ -270,6 +270,7 @@ fn r_3_10_16_a_project_or_note_made_in_another_spelling_of_a_folder_is_refused_w
         let note = Op::CreateNote {
             folder: folder.into(),
             name: "Plan".into(),
+            template: None,
         };
         assert_eq!(refused(&mut s, note), "invalid", "{folder}");
     }

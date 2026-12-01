@@ -9,7 +9,7 @@ import { useTitleLinkState } from "./titleChips";
 import { openableLink } from "./titleLinks";
 
 /** A chip's parts, as the editor's chip draws them (linkChips.ts `LinkChipWidget`): icon or box, text, marks. */
-function ChipParts({ view }: { readonly view: ChipView }) {
+export function ChipParts({ view }: { readonly view: ChipView }) {
   return (
     <>
       <span className={view.check === null ? "cm-link-chip__icon" : `cm-link-chip__check cm-link-chip__check--${view.check}`} aria-hidden="true" />

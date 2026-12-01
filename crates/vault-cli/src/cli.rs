@@ -129,6 +129,17 @@ pub enum Command {
         #[command(subcommand)]
         command: IndexCommand,
     },
+    // R-3.10.39.
+    /// List the templates: the notes in the templates folder (`templates` in the config).
+    Templates,
+    // R-3.3.98.
+    /// Print the path of today's daily note (`daily_note` in the config), creating the note
+    /// when it is missing; an existing note is left as it is.
+    Daily {
+        /// Another day's note, `YYYY-MM-DD` (default: today in the vault's time zone).
+        #[arg(long)]
+        date: Option<String>,
+    },
     /// Check the vault; with `--fix`, write canonical forms.
     Lint {
         /// Repair duplicate ids, add missing recurrence instances, rewrite task lines canonically.
@@ -312,13 +323,18 @@ pub enum TokenCommand {
 pub enum NoteCommand {
     // R-3.3.69.
     /// Create a note titled `<title>`: `<folder>/<title>.md` holding `# <title>`, the file name
-    /// made portable, numbered when taken.
+    /// made portable, numbered when taken; with `--template`, the template's text with its
+    /// variables filled in (`allmend templates` lists them).
     New {
         /// The note's title.
         title: String,
         /// The folder (default: the vault's root).
         #[arg(long, default_value = "")]
         folder: String,
+        // R-3.10.39.
+        /// A template to make it from: its title, file name or path.
+        #[arg(long)]
+        template: Option<String>,
     },
     // R-3.3.84.
     /// Print a note's text as it is; `--json` gives its path, its rev (for `write --if-rev`)

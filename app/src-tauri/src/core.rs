@@ -14,17 +14,18 @@ use crate::changes::{ChangeCheck, Poller};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, State};
 use vault_core::format::ParsedNote;
+use vault_core::format::template::Expanded;
 use vault_core::history::Actor;
 use vault_core::index::{LinkRef, LinkTarget};
 use vault_core::model::Span;
 use vault_core::paths::{VaultPath, is_attachment};
 use vault_core::query::Assignee;
 use vault_core::session::api::{
-    AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, CapturePreview, CaptureRequest,
-    CaptureResult, ChangeEntry, FolderEntry, HistoryFilter, LinkPreview, LinkQuery, LinkState,
-    LinkTo, NoteDocument, NoteSummary, Op, ProjectSummary, ReadsFilter, SearchHit, SearchKind,
-    SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
-    VaultLocation, VaultSummary,
+    AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, Bookmarks, CapturePreview,
+    CaptureRequest, CaptureResult, ChangeEntry, Embed, FolderEntry, HistoryFilter, LinkPreview,
+    LinkQuery, LinkState, LinkTo, NoteDocument, NoteSummary, Op, ProjectSummary, ReadsFilter,
+    SearchHit, SearchKind, SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail,
+    TaskQuery, TaskQueryResult, VaultLocation, VaultSummary,
 };
 use vault_core::session::{ApiError, ContextOptions, ContextPack, Session, merge};
 use vault_core::vault::{
@@ -1355,6 +1356,66 @@ pub fn core_link_preview(
         .get(&vault)?
         .session()
         .link_preview(&note_path(&from)?, &link))
+}
+
+/// What a note embed draws (R-3.10.40): the note or its section, nested embeds resolved.
+///
+/// # Errors
+/// An unknown vault or note.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_embed(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    from: String,
+    link: LinkQuery,
+) -> Result<Embed, ApiError> {
+    Ok(vaults
+        .get(&vault)?
+        .session()
+        .embed(&note_path(&from)?, &link))
+}
+
+/// The vault's bookmarks (R-3.3.99).
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_bookmarks(vaults: State<'_, Vaults>, vault: String) -> Result<Bookmarks, ApiError> {
+    Ok(vaults.get(&vault)?.session().bookmarks())
+}
+
+/// The template notes by title (R-3.10.39).
+///
+/// # Errors
+/// An unknown vault.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_templates(
+    vaults: State<'_, Vaults>,
+    vault: String,
+) -> Result<Vec<NoteSummary>, ApiError> {
+    Ok(vaults.get(&vault)?.session().templates())
+}
+
+/// What "Insert template" puts at the cursor of the note `into` (R-3.10.39).
+///
+/// # Errors
+/// An unknown vault, template or path.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_template_text(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    template: String,
+    into: Option<String>,
+) -> Result<Expanded, ApiError> {
+    let into = into.as_deref().map(note_path).transpose()?;
+    vaults
+        .get(&vault)?
+        .session()
+        .template_text(&note_path(&template)?, into.as_ref())
 }
 
 /// Notes, headings and tasks matching text, across the scope: the suggestion search

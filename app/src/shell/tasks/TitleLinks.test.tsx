@@ -84,9 +84,22 @@ async function openInbox(keyboard: Platform = "other", { extra = [], platform = 
   core.data.linkStates["t-abcd"] = { kind: "task", path: SITE, line: 3, title: "Ship it", status: "open", status_name: null, blocked: false, held_by: [] };
   core.data.linkStates["spec.pdf"] = { kind: "file", path: "attachments/spec.pdf" as NotePath, file_kind: "pdf" };
   core.data.linkStates["notes.txt"] = { kind: "file", path: "attachments/notes.txt" as NotePath, file_kind: "other" };
+  // The states come late, as on a busy machine: a test that doesn't wait for them fails every
+  // time instead of now and then.
+  const states = core.linkStates.bind(core);
+  core.linkStates = (...args) =>
+    new Promise((resolve) => {
+      setTimeout(() => {
+        void states(...args).then(resolve);
+      }, 50);
+    });
   const view = renderApp({ core, platform, keyboard });
   const list = await screen.findByRole("tree", { name: en["nav.inbox"] });
   await within(list).findAllByRole("link", { name: NOTE_NAME, description: say("task.openLink", { target: "Landing page" }) });
+  // Until the list's one linkStates answer lands, every chip is named as a note ("Note: t-abcd"):
+  // wait for a name only that answer gives, or a test races it (the flaky "File: spec.pdf" and
+  // "edits the title on a click on its text", 2026-11-30).
+  await within(list).findAllByRole("link", { name: say("link.chip.task", { text: "Ship it" }) });
   return { ...view, core, platform, list };
 }
 

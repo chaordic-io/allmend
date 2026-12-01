@@ -19,6 +19,8 @@ import { NotesTree } from "./NotesTree";
 import { NewProjectDialog } from "./ProjectFolder";
 import { createProject } from "./projects";
 import { useRecentNotes } from "./recent";
+import { DailyNoteRow } from "./daily";
+import { BookmarksSection } from "./bookmarks";
 import { GLYPHS } from "../format";
 import { RowMenu } from "../tasks/RowMenu";
 import { pickableProjects, shownStatus } from "./projectFilter";
@@ -220,7 +222,7 @@ function RecentNotes({ route, filter, onNavigate }: { readonly route: Route; rea
   );
 }
 
-/** The Notes tab (R-3.6.1): the recent notes, then the notes tree of each open vault with its "+"
+/** The Notes tab (R-3.6.1): "Today's note" (R-3.6.103), the bookmarks (R-3.6.105), the recent notes, then the notes tree of each open vault with its "+"
  * (under the vault's name when several are open); one filter, started by typing in any tree or
  * from a tree's filter icon, narrows them all, its chip above them. */
 export function SidebarNotes({ route, onNavigate }: { readonly route: Route; readonly onNavigate: () => void }) {
@@ -240,6 +242,8 @@ export function SidebarNotes({ route, onNavigate }: { readonly route: Route; rea
           focusTreeIn(container.current, first);
         }}
       />
+      <DailyNoteRow onNavigate={onNavigate} />
+      <BookmarksSection route={route} onNavigate={onNavigate} />
       <RecentNotes route={route} filter={filter.text} onNavigate={onNavigate} />
       {(vaults ?? []).map((v) => (
         <NotesTree

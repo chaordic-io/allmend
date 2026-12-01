@@ -50,6 +50,14 @@ pub struct IndexConfig {
     pub views_dir: String,
     /// The vault's in-between statuses, in order (`config.toml` `statuses`, R-3.1.65).
     pub statuses: Vec<String>,
+    /// The folder whose notes are templates (`config.toml` `templates`, R-3.1.75): their tasks
+    /// are no tasks of the vault; their links still count.
+    #[serde(default = "default_templates_dir")]
+    pub templates_dir: String,
+}
+
+fn default_templates_dir() -> String {
+    crate::vault::DEFAULT_TEMPLATES.to_owned()
 }
 
 impl Default for IndexConfig {
@@ -58,8 +66,21 @@ impl Default for IndexConfig {
             vault: String::new(),
             views_dir: "views".to_owned(),
             statuses: crate::vault::default_statuses(),
+            templates_dir: default_templates_dir(),
         }
     }
+}
+
+/// Whether `path` is under the folder `dir` (R-3.1.75), letter case and Unicode form ignored.
+pub(crate) fn is_template_in(dir: &str, path: &VaultPath) -> bool {
+    let dir = dir.trim_matches('/');
+    if dir.is_empty() {
+        return false;
+    }
+    let fold = crate::model::fold::fold;
+    fold(path.as_str())
+        .strip_prefix(&fold(dir))
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// What [`Index::upsert`] did.
@@ -149,8 +170,27 @@ impl Index {
         if self.config == config {
             return false;
         }
+        let templates_moved =
+            !crate::model::fold::eq_folded(&self.config.templates_dir, &config.templates_dir);
         self.config = config;
+        if templates_moved {
+            // Which notes' tasks count changed (R-3.1.75): the derived tables are rebuilt from
+            // the records, which do not depend on it, so nothing is parsed again.
+            self.derived = Derived::default();
+            for e in self.files.values() {
+                let template = self.is_template(&e.path);
+                self.derived.add(e, template);
+            }
+        }
         true
+    }
+
+    /// Whether `path` is a template (R-3.1.75): a note in the templates folder, at any depth,
+    /// letter case ignored. Its tasks are left out of every task list, query and lookup by id;
+    /// its links still count.
+    #[must_use]
+    pub fn is_template(&self, path: &VaultPath) -> bool {
+        is_template_in(&self.config.templates_dir, path)
     }
 
     /// Adds or replaces a file. A file whose content hash is unchanged is not parsed again;
@@ -192,13 +232,14 @@ impl Index {
 
     fn insert_parsed(&mut self, parsed: &ParsedNote, hash: ContentHash) -> bool {
         let entry = FileEntry::from_parsed(parsed, hash);
+        let template = self.is_template(&parsed.path);
         let old = self.files.remove(&parsed.path);
         if let Some(old) = &old {
-            self.derived.remove(old);
+            self.derived.remove(old, template);
         }
         let projects_changed =
             Self::affects_projects(&entry) || old.as_ref().is_some_and(Self::affects_projects);
-        self.derived.add(&entry);
+        self.derived.add(&entry, template);
         self.files.insert(entry.path.clone(), entry);
         if projects_changed {
             self.projects_changed();
@@ -217,7 +258,8 @@ impl Index {
     pub fn remove(&mut self, path: &VaultPath) -> bool {
         match self.files.remove(path) {
             Some(old) => {
-                self.derived.remove(&old);
+                let template = self.is_template(path);
+                self.derived.remove(&old, template);
                 if Self::affects_projects(&old) {
                     self.projects_changed();
                 }

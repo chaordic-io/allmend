@@ -4,7 +4,7 @@
 // line's style, hidden syntax, checkbox, chip, bullet, embed and block is.
 import { lineParts, type InlinePart, type Mark, type Replacing } from "../editor/inlineParts";
 import type { DecoSpec } from "../editor/specs";
-import type { Alignment } from "../../core/types";
+import type { Alignment, LinkRef } from "../../core/types";
 
 /** A piece of a printed line (../editor/inlineParts.ts). */
 export type PrintPart = InlinePart;
@@ -14,15 +14,24 @@ export type PrintBlock =
   | { readonly kind: "diagram"; readonly code: string }
   | { readonly kind: "code"; readonly code: string; readonly language: string | null }
   | { readonly kind: "query"; readonly query: string }
+  /** Display math alone on its lines (R-3.6.102). */
+  | { readonly kind: "math"; readonly tex: string; readonly source: string }
+  /**
+   * A note embed alone on its line (R-3.6.106), drawn as the note; `line` is its line in the
+   * text (1-based), where an embedding note's answer has what it draws.
+   */
+  | { readonly kind: "noteEmbed"; readonly link: LinkRef; readonly heading: string | null; readonly text: string | null; readonly line: number }
   /** A pipe table as a grid (R-3.6.65): `rows[0]` is the header; each cell its parts. */
   | { readonly kind: "table"; readonly alignments: readonly Alignment[]; readonly rows: readonly (readonly (readonly PrintPart[])[])[] };
 
 export type PrintItem = { readonly kind: "line"; readonly classes: readonly string[]; readonly parts: readonly PrintPart[] } | { readonly kind: "block"; readonly block: PrintBlock };
 
-type Block = Extract<DecoSpec, { type: "diagram" | "codeblock" | "query" | "table" }>;
+type Block = Extract<DecoSpec, { type: "diagram" | "codeblock" | "query" | "table" | "math" | "noteEmbed" }>;
 
-function blockOf(spec: Block): PrintBlock {
+function blockOf(spec: Block, line: number): PrintBlock {
   switch (spec.type) {
+    case "noteEmbed":
+      return { kind: "noteEmbed", link: spec.link, heading: spec.heading, text: spec.text, line };
     case "diagram":
       return { kind: "diagram", code: spec.code };
     case "codeblock":
@@ -31,6 +40,8 @@ function blockOf(spec: Block): PrintBlock {
       return { kind: "query", query: spec.query };
     case "table":
       return { kind: "table", alignments: spec.alignments, rows: spec.rows.map((row) => row.map((cell) => cell.parts)) };
+    case "math":
+      return { kind: "math", tex: spec.tex, source: spec.source };
   }
 }
 
@@ -52,6 +63,7 @@ export function printLayout(text: string, specs: readonly DecoSpec[]): PrintItem
       case "codeblock":
       case "query":
       case "table":
+      case "noteEmbed":
         if (!blocks.has(spec.from)) blocks.set(spec.from, spec);
         break;
       case "checkbox":
@@ -63,16 +75,22 @@ export function printLayout(text: string, specs: readonly DecoSpec[]): PrintItem
       case "link":
         replacing.push(spec);
         break;
+      case "math":
+        if (!spec.block) replacing.push(spec);
+        else if (!blocks.has(spec.from)) blocks.set(spec.from, spec);
+        break;
     }
   }
   const items: PrintItem[] = [];
   let at = 0;
+  let line = 1;
   while (at <= text.length) {
     const block = blocks.get(at);
     if (block !== undefined) {
-      items.push({ kind: "block", block: blockOf(block) });
+      items.push({ kind: "block", block: blockOf(block, line) });
       const next = text.indexOf("\n", block.to);
       if (next === -1) break;
+      for (let i = text.indexOf("\n", at); i !== -1 && i <= next; i = text.indexOf("\n", i + 1)) line += 1;
       at = next + 1;
       continue;
     }
@@ -82,6 +100,7 @@ export function printLayout(text: string, specs: readonly DecoSpec[]): PrintItem
     items.push({ kind: "line", classes: lineClasses.get(at) ?? [], parts: lineParts(text, at, lineEnd, replacing, marks) });
     if (newline === -1) break;
     at = newline + 1;
+    line += 1;
   }
   // The file's last line break makes no empty line of its own.
   const last = items.at(-1);

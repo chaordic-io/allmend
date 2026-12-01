@@ -108,6 +108,21 @@ impl Session {
                 let at = LinkTarget::Task(task.note_path().clone(), task.position());
                 (written, at, None)
             }
+            LinkTo::File { path } => {
+                if !self.files.paths().any(|p| p == path) {
+                    return Err(ApiError::not_found(format!("no file `{path}`")));
+                }
+                if !wiki_safe(path.as_str()) {
+                    return Err(ApiError::invalid(format!(
+                        "`{path}` has `#`, `|` or a bracket in its name, so no link can name it"
+                    )));
+                }
+                let written = match text.filter(|t| *t != path.file_name()) {
+                    Some(t) => format!("[[{path}|{t}]]"),
+                    None => format!("[[{path}]]"),
+                };
+                (written, LinkTarget::File(path.clone()), None)
+            }
             LinkTo::Web { address } => {
                 let ok = (address.starts_with("https://") || address.starts_with("http://"))
                     && !address.contains(|c: char| {
@@ -186,7 +201,7 @@ impl Session {
         links.iter().map(|q| self.link_state(from, q)).collect()
     }
 
-    fn link_state(&self, from: &VaultPath, q: &LinkQuery) -> LinkState {
+    pub(super) fn link_state(&self, from: &VaultPath, q: &LinkQuery) -> LinkState {
         let from = q.from.as_ref().unwrap_or(from);
         if q.kind == LinkKind::External {
             return LinkState::Web {

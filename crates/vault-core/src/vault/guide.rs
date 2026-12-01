@@ -15,7 +15,7 @@ pub const GUIDE_END: &str = "<!-- allmend:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 15;
+pub const GUIDE_VERSION: u32 = 17;
 
 /// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
@@ -73,7 +73,14 @@ A task is a list item with a checkbox:
 - A project whose `index.md` says `status: done` or `status: archived` is finished: its open
   tasks drop out of the task lists. `allmend project status <project> archived` sets it.
 - New tasks without a better home go to the inbox, `Inbox.md` (see `inbox` in the config).
-- Daily notes live under `daily/`, saved views (notes with a `query` block) under `views/`.
+- A day's daily note is at the path `daily_note` in the config gives (by default
+  `daily/{yyyy}-{MM}-{dd}.md`, so `daily/2026-11-30.md`); `allmend daily` prints today's and
+  creates it when it is missing. Saved views (notes with a `query` block) live under `views/`.
+- Notes under `templates/` (see `templates` in the config) are templates: their tasks are not
+  tasks, and `{{date}}`, `{{title}}` and the other `{{…}}` in them are filled in when a note is
+  made from one (`allmend note new <title> --template <name>`). Don't fill them in yourself.
+- `Bookmarks.md` (see `bookmarks` in the config) is the list of links the app shows as
+  bookmarks: one link per list item.
 - Don't edit anything in `.allmend/local/`: it is this device's cache and history.
 
 ## Files and images
@@ -228,7 +235,7 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- allmend:start -->\n",
-    "<!-- allmend:guide-version 15 -->\n",
+    "<!-- allmend:guide-version 17 -->\n",
     guide_body!(),
     "<!-- allmend:end -->\n"
 );
@@ -290,6 +297,7 @@ done instances that a `@prev(...)` points at.
 | `[[@t-8f2k]]` | a task, by id |
 | `[[Note title\|shown text]]` | a link that shows `shown text` |
 | `![[attachments/photo.png]]` | an embedded file; `![[attachments/photo.png\|alt text]]` with its alt text |
+| `![[Note]]`, `![[Note#Heading]]` | on its own line, shows that note's text (or that section) inside this one in the app |
 | `[text](relative/path.md)` | a standard markdown link |
 
 ## Projects
@@ -432,7 +440,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 15] = [
+    const BODY_HASHES: [(u32, &str); 17] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -520,6 +528,18 @@ mod tests {
         (
             15,
             "8f44f3af1a999efe3c7a9b740622be4c39ea88f4f693388337c947897964eab9",
+        ),
+        // Daily notes are where `daily_note` says, not always `daily/`, and `allmend daily`
+        // opens today's (R-3.3.98, notes-round step 3).
+        (
+            16,
+            "495c85198b7f1eb354bf203f617a795d78dec07dfd831d457470f2f76c961c2b",
+        ),
+        // Templates (their tasks aren't tasks, their variables are the app's) and the bookmarks
+        // note (R-3.10.39, R-3.3.99, notes-round steps 4 and 5).
+        (
+            17,
+            "6a9cf8917c71fb10afc72623b7d528f0efb8e975feb96740fc41884d326c71de",
         ),
     ];
 

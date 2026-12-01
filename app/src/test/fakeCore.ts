@@ -13,6 +13,7 @@ import type {
   ApplyResult,
   AssignChoice,
   Backlink,
+  Bookmark,
   CaptureDefaults,
   CapturePreview,
   CaptureRequest,
@@ -25,7 +26,9 @@ import type {
   DateOrder,
   FolderEntry,
   Hold,
+  Embed,
   LinkPreview,
+  NoteEmbed,
   LinkState,
   LinkTarget,
   NewVault,
@@ -48,6 +51,7 @@ import type {
   TaskQuery,
   TaskRef,
   TaskRow,
+  TemplateText,
   VaultId,
   VaultScope,
   VaultSummary,
@@ -119,6 +123,14 @@ export interface FakeData {
   linkStates: Record<string, LinkState>;
   /** What `linkPreview` answers per link target; any other is none. */
   linkPreviews: Record<string, LinkPreview>;
+  /** What `embed` answers per link target (`Note` or `Note#Heading`, R-3.10.40), the core's answer given (`noteEmbed` below builds one); any other is missing. */
+  embeds: Record<string, Embed>;
+  /** Each vault's bookmarks (R-3.3.99), as `bookmarks` answers them; `bookmark`, `unbookmark` and `move_bookmark` change them. */
+  bookmarks: Record<string, Bookmark[]>;
+  /** What `templates` answers (R-3.10.39). */
+  templates: NoteSummary[];
+  /** What `templateText` answers per template path (R-3.10.39); any other is not found. */
+  templateTexts: Record<string, TemplateText>;
   /** What `resolveLink` answers, by `<vault>|<from>|<target>`: the core's resolution, given. */
   links: Record<string, LinkTarget>;
   search: SearchHit[];
@@ -272,6 +284,36 @@ export const emptyPreview = (text: string, ignored: readonly Span[] = []): Captu
   ignored,
 });
 
+/** The bookmark ops on the fake's list (R-3.3.99), as the core writes them: a note or file is added
+ * once at the end, by its file name; a line is removed or moved when its link is still the op's; the lines are renumbered from 3
+ * (below the note's `# Bookmarks` and a blank line). */
+function bookmarkOp(data: FakeData, vault: VaultId, op: Extract<Op, { kind: "bookmark" | "unbookmark" | "move_bookmark" }>): void {
+  const items = [...(data.bookmarks[vault] ?? [])];
+  const at = (line: number) => items.findIndex((b) => b.line === line);
+  if (op.kind === "bookmark") {
+    const target = op.target;
+    if (target.kind !== "note" && target.kind !== "file") throw new CoreError("invalid", "only notes, headings, views and files can be bookmarked", "target");
+    const name = (target.path.split("/").at(-1) ?? "").replace(/\.md$/u, "");
+    const heading = target.kind === "note" ? (target.heading ?? null) : null;
+    if (items.some((b) => "path" in b.state && b.state.path === target.path && (b.link.heading ?? null) === heading)) return;
+    const state: LinkState = target.kind === "note" ? { kind: "note", path: target.path, title: name, heading_found: heading === null ? null : true } : { kind: "file", path: target.path, file_kind: "other" };
+    items.push({ line: 0, link: { kind: heading === null ? "note" : "heading", syntax: "wiki", target: name, heading }, text: null, state });
+  } else {
+    const from = at(op.line);
+    if (from < 0) throw new CoreError("invalid", `line ${String(op.line)} is not a bookmark`);
+    const found = items[from]?.link;
+    if (found !== undefined && (found.kind !== op.link.kind || found.syntax !== op.link.syntax || found.target !== op.link.target || (found.heading ?? null) !== (op.link.heading ?? null))) {
+      throw new CoreError("invalid", "the bookmark on that line has another link; read the bookmarks again", "link");
+    }
+    const [moved] = items.splice(from, 1);
+    if (op.kind === "move_bookmark" && moved !== undefined) {
+      const before = op.before === null ? items.length : items.findIndex((b) => b.line === op.before);
+      items.splice(before < 0 ? items.length : before, 0, moved);
+    }
+  }
+  data.bookmarks[vault] = items.map((b, i) => ({ ...b, line: i + 3 }));
+}
+
 /** Whether a `set_repeat` op's parts make a rule, as session `rule_text` checks them (R-3.10.21). */
 function isRule(repeat: RuleRepeat): boolean {
   const days = (month: number) => new Date(Date.UTC(2024, month, 0)).getUTCDate();
@@ -343,6 +385,28 @@ function queryKey(query: TaskQuery): string {
   }
 }
 
+/**
+ * A drawn note embed as the core gives it (R-3.10.40): `text` parsed by the real core
+ * (./coreParse.ts), each of its links missing unless `extra` says otherwise.
+ */
+export function noteEmbed(path: string, title: string, text: string, extra: Partial<NoteEmbed> = {}): Embed {
+  const parsed = coreParse(path, text);
+  return {
+    kind: "note",
+    path: path as NotePath,
+    title,
+    heading: null,
+    line: null,
+    start_line: 3,
+    text,
+    truncated: false,
+    parsed,
+    link_states: parsed.links.map((): LinkState => ({ kind: "missing" })),
+    embeds: [],
+    ...extra,
+  };
+}
+
 export function createFakeCore(initial: FakeInit = {}): FakeCore {
   const data: FakeData = {
     vaults: [],
@@ -367,6 +431,10 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     links: {},
     linkStates: {},
     linkPreviews: {},
+    embeds: {},
+    bookmarks: {},
+    templates: [],
+    templateTexts: {},
     search: [],
     ranked: {},
     rankedWords: {},
@@ -615,11 +683,22 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         if (text !== null && /[[\]\n\r]/u.test(text)) throw new CoreError("invalid", "a link's text can't hold [, ] or a line break", "text");
         const shown = inTableCell ? null : text;
         if (to.kind === "web") return `[${shown ?? to.address}](${to.address})`;
+        if (to.kind === "file") return shown === null ? `[[${to.path}]]` : `[[${to.path}|${shown}]]`;
         const inner = to.kind === "task" ? `@${to.id}` : `${(to.path.split("/").at(-1) ?? "").replace(/\.md$/u, "")}${to.heading === undefined || to.heading === null ? "" : `#${to.heading}`}`;
         return shown === null ? `[[${inner}]]` : `[[${inner}|${shown}]]`;
       }),
     linkStates: (_vault, _from, links) => answer("linkStates", () => links.map((l): LinkState => data.linkStates[l.target] ?? { kind: "missing" })),
     linkPreview: (_vault, _from, link) => answer("linkPreview", () => data.linkPreviews[link.target] ?? null),
+    embed: (_vault, _from, link) =>
+      answer("embed", (): Embed => data.embeds[link.heading === undefined || link.heading === null ? link.target : `${link.target}#${link.heading}`] ?? { kind: "missing" }),
+    bookmarks: (vault) => answer("bookmarks", () => ({ vault, path: "Bookmarks.md" as NotePath, items: data.bookmarks[vault] ?? [] })),
+    templates: (vault) => answer("templates", () => data.templates.filter((t) => t.vault === vault)),
+    templateText: (_vault, template) =>
+      answer("templateText", () => {
+        const found = data.templateTexts[template];
+        if (found === undefined) throw new CoreError("notFound", `no template ${template}`, "template");
+        return found;
+      }),
     // As the core names an added file (session `add_attachment`): `attachments/<name>`, ` 2`, ` 3`…
     // before the extension when taken, the same bytes reused. The fake takes names as given.
     addAttachment: (vault, note, fileName, bytes) =>
@@ -719,6 +798,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
             if (found === undefined) throw new CoreError("invalid", "not a project", "folder");
             data.projects[at] = { ...found, status: op.status, open_tasks: op.complete_open ? 0 : found.open_tasks };
           }
+          if (op.kind === "bookmark" || op.kind === "unbookmark" || op.kind === "move_bookmark") bookmarkOp(data, vault, op);
           if (op.kind === "write_note") {
             const note = data.notes[op.path];
             revision += 1;

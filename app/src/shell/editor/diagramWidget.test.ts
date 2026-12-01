@@ -1,8 +1,8 @@
-import type { LinkSpecData } from "./linkChips";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 import { NoteBuilder } from "../../test/noteBuilder";
+import { NO_HOOKS } from "../../test/previewHooks";
 import { isMermaid } from "./diagramSpecs";
 import { livePreview, type LivePreviewHooks } from "./livePreview";
 import { buildSpecs } from "./specs";
@@ -13,19 +13,12 @@ function editor(text: string, specs: ReturnType<typeof buildSpecs>, at: number) 
   const drawn: string[] = [];
   const cleaned: string[] = [];
   const hooks: LivePreviewHooks = {
-    onToggleTask: () => undefined,
-    chipLabel: () => "",
-    checkboxLabel: () => "",
-    renderQuery: () => () => undefined,
-    renderEmbed: () => () => undefined,
+    ...NO_HOOKS,
     renderDiagram: (container, code) => {
       drawn.push(code);
       container.textContent = "diagram";
       return () => cleaned.push(code);
     },
-    codeLabels: { language: "Code language", plain: "Plain text" },
-    onOpenLink: () => undefined,
-  chipView: (spec: LinkSpecData) => ({ kind: "note" as const, text: spec.text ?? spec.link.target, check: null, marks: [], label: spec.link.target }),
   };
   const parent = document.createElement("div");
   document.body.append(parent);

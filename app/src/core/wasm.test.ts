@@ -188,16 +188,37 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.linkFor(v, from, to, "the plan", true)).toBe("[[Plan]]");
     expect(await core.linkStates(v, from, [query])).toEqual([{ kind: "missing" }]);
     expect(await core.linkPreview(v, from, query)).toEqual({ kind: "web", address: "https://example.org" });
+    // R-3.10.40: an embed is read from the vault's module as given.
+    const embed = { kind: "embed", syntax: "wiki", target: "Plan", heading: "Goals" } as const;
+    expect(await core.embed(v, from, embed)).toEqual({ kind: "missing" });
     expect(fake.vaults[0]?.links).toEqual([
       ["linkFor", from, to, "the plan", true],
       ["linkStates", from, [query]],
       ["linkPreview", from, query],
+      ["embed", from, embed],
     ]);
     const nope = "nope" as VaultId;
     await expect(core.linkFor(nope, from, to, null, false)).rejects.toMatchObject({ code: "notFound" });
     await expect(core.linkStates(nope, from, [query])).rejects.toMatchObject({ code: "notFound" });
     await expect(core.linkPreview(nope, from, query)).rejects.toMatchObject({ code: "notFound" });
-    expect(fake.vaults[0]?.links).toHaveLength(3);
+    await expect(core.embed(nope, from, embed)).rejects.toMatchObject({ code: "notFound" });
+    expect(fake.vaults[0]?.links).toHaveLength(4);
+  });
+
+  it("hands bookmarks and templates to the vault's module (R-3.3.99, R-3.10.39)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    expect((await core.bookmarks(v)).items).toEqual([]);
+    expect((await core.templates(v)).map((t) => t.title)).toEqual(["Meeting"]);
+    expect(await core.templateText(v, "templates/Meeting.md" as NotePath, null)).toEqual({ text: "templates/Meeting.md>", cursor: null });
+    // The note inserted into reaches the module, so `{{title}}` is its title (R-3.10.39).
+    expect(await core.templateText(v, "templates/Meeting.md" as NotePath, "Plan.md" as NotePath)).toEqual({ text: "templates/Meeting.md>Plan.md", cursor: null });
+    expect(fake.vaults[0]?.calls).toEqual(expect.arrayContaining(["bookmarks", "templates", "templateText"]));
+    const nope = "nope" as VaultId;
+    await expect(core.bookmarks(nope)).rejects.toMatchObject({ code: "notFound" });
+    await expect(core.templates(nope)).rejects.toMatchObject({ code: "notFound" });
+    await expect(core.templateText(nope, "templates/Meeting.md" as NotePath, null)).rejects.toMatchObject({ code: "notFound" });
   });
 
   it("writes through the client, reports flush conflicts and replayed notes as changes, and maps core errors", async () => {

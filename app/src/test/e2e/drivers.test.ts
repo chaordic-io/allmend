@@ -118,3 +118,11 @@ describe("the desktop driver's screenshot", () => {
     expect(requests.at(-1)).toMatchObject({ method: "GET", path: "/session/s/screenshot" });
   });
 });
+
+describe("the desktop driver's resize", () => {
+  it("sets the window's size through WebDriver's window rect", async () => {
+    const { app, requests } = await driver(() => ok(null));
+    await app.resize(1440, 900);
+    expect(requests.at(-1)).toMatchObject({ method: "POST", path: "/session/s/window/rect", body: { width: 1440, height: 900 } });
+  });
+});

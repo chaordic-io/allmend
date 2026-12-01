@@ -51,6 +51,14 @@ fn session(files: &[(&str, &str)]) -> (Session, Arc<MemoryFs>) {
     session_on(Arc::new(MemoryFs::new()), files)
 }
 
+/// `files` as the session helpers take them.
+fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
+    files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect()
+}
+
 /// A session over `fs` holding `files`.
 fn session_on<F: Fs + 'static>(fs: Arc<F>, files: &[(&str, &str)]) -> (Session, Arc<F>) {
     session_configured(fs, VaultConfig::new("Personal", "UTC"), files)
@@ -2590,6 +2598,7 @@ mod agents;
 mod blockers;
 mod claims;
 mod context;
+mod embeds;
 mod file_ops;
 mod files;
 mod handoff;
@@ -2601,6 +2610,7 @@ mod people;
 mod projects;
 mod reads;
 mod statuses;
+mod templates;
 mod times;
 mod views;
 

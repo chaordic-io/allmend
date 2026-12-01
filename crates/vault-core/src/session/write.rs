@@ -195,6 +195,12 @@ impl Session {
             | Op::MarkProject { .. }
             | Op::UnmarkProject { .. }
             | Op::CreateNote { .. }
+            | Op::OpenDailyNote { .. }
+            | Op::AddTasksFromTemplate { .. }
+            | Op::SetDailyTemplate { .. }
+            | Op::Bookmark { .. }
+            | Op::Unbookmark { .. }
+            | Op::MoveBookmark { .. }
             | Op::CreateView { .. }
             | Op::CreateFolder { .. }
             | Op::RenameNote { .. }

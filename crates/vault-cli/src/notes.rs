@@ -17,7 +17,9 @@ use vault_core::vault::presence;
 use vault_mcp::{ToolError, VaultService};
 
 use crate::cli::{AsArgs, FileCommand, NoteCommand};
-use crate::commands::{Failure, create, fail, mcp_actor, open, print, read_upload};
+use crate::commands::{
+    Failure, create_on, fail, mcp_actor, open, open_in_vault_zone, print, read_upload,
+};
 
 /// Who a note or file command (R-3.3.84), or `add`, `done` or `edit` (R-3.3.92), writes as:
 /// `--as agent:<name>`, else the CLI's own actor `cli`. An agent's use is noted as its presence on this device (R-3.3.83), with
@@ -57,6 +59,57 @@ pub(crate) fn note_presence(s: &Session, name: &str, instance: Option<&str>) {
 fn find_note(s: &Session, note: &str) -> Option<VaultPath> {
     let set = NoteSet::from_refs(s.notes(), s.config().inbox.clone());
     set.resolve_wiki(note).map(|n| n.path.clone())
+}
+
+/// The template `name` names (R-3.10.39): a template whose path, file name (with or without
+/// `.md`) or title is `name`, ignoring letter case; else any note `name` names, as a `[[link]]`
+/// does; exit 1 when none does.
+fn find_template(s: &Session, name: &str) -> Result<VaultPath, Failure> {
+    let wanted = name.trim().to_lowercase();
+    let template = s.templates().into_iter().find(|t| {
+        let path = t.path.as_str().to_lowercase();
+        let file = t.path.file_name().to_lowercase();
+        [
+            path.as_str(),
+            path.trim_end_matches(".md"),
+            file.as_str(),
+            file.trim_end_matches(".md"),
+            &t.title.to_lowercase(),
+        ]
+        .contains(&wanted.as_str())
+    });
+    match template {
+        Some(t) => Ok(t.path),
+        None => find_note(s, name)
+            .ok_or_else(|| fail(1, format!("no template or note is called `{name}`"))),
+    }
+}
+
+/// `allmend templates` (R-3.10.39): the template notes by title, one `path  title` line each;
+/// `--json` gives `[{path, title}]`.
+///
+/// # Errors
+/// As opening the vault.
+pub fn templates(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
+    let service = open(given)?;
+    let list: Vec<Value> = service
+        .session()
+        .templates()
+        .into_iter()
+        .map(|t| json!({ "path": t.path, "title": t.title }))
+        .collect();
+    let v = Value::Array(list);
+    print(out, json, &v, |v| {
+        let mut text = String::new();
+        for t in v.as_array().into_iter().flatten() {
+            text.push_str(t["path"].as_str().unwrap_or(""));
+            text.push_str("  ");
+            text.push_str(t["title"].as_str().unwrap_or(""));
+            text.push('\n');
+        }
+        text
+    })?;
+    Ok(0)
 }
 
 /// [`find_note`], or exit 1 when no note has that name.
@@ -185,12 +238,24 @@ pub fn note(
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
     match command {
-        NoteCommand::New { title, folder } => {
+        NoteCommand::New {
+            title,
+            folder,
+            template,
+        } => {
+            // One open for both steps, in the vault's zone: a template's `{{date}}` is the
+            // vault's day through the CLI (R-3.1.76, notes-round §3).
+            let service = open_in_vault_zone(given)?;
+            let template = match template {
+                Some(name) => Some(find_template(&service.session(), &name)?),
+                None => None,
+            };
             let op = Op::CreateNote {
                 folder,
                 name: title,
+                template,
             };
-            return create(given, &op, json, out);
+            return create_on(&service, &op, json, out);
         }
         NoteCommand::Show { note, who } => {
             let service = open(given)?;

@@ -8,6 +8,7 @@
 //! ([`generate_missing_instances`], [`dedup_recurrence`]) are attributed to the actor `system`.
 
 mod blockers;
+mod bookmarks;
 mod claim;
 mod context;
 mod create;
@@ -23,6 +24,9 @@ mod set;
 mod task;
 
 pub use blockers::{add_blocker, blocker_changes, check_blocker_id, remove_blocker};
+pub use bookmarks::{
+    BOOKMARKS_HEADING, add_bookmark, bookmark_lines, move_bookmark, remove_bookmark,
+};
 pub use claim::{
     ClaimPlan, ClaimRefusal, ClaimRules, Claimant, Hold, ReleasePlan, StandingClaim, claim_task,
     decide_claim, decide_release, hold_of, release_task, still_stands,
@@ -31,7 +35,7 @@ pub use context::{ContextChange, context_change, set_context, with_context};
 #[cfg(test)]
 pub(crate) use create::new_task_line;
 pub(crate) use create::require_note_path;
-pub use create::{NewTask, Target, append_to_note, create_task};
+pub use create::{NewTask, Target, add_task_lines, append_to_note, create_task};
 pub use links::{relative_path, resolve_relative};
 pub use project::{
     NewProject, create_project, mark_project, plan_project, set_project_status, unmark_project,
@@ -235,6 +239,26 @@ pub enum OpError {
         note: VaultPath,
         /// Its `type:` as read (empty when it is not a string).
         kind: String,
+    },
+    /// A template has no task to add (R-3.10.39).
+    #[error("the template `{0}` has no tasks")]
+    NoTasks(VaultPath),
+    /// The line of the bookmarks note is no bookmark (R-3.3.99): it changed since it was read.
+    #[error("line {line} of `{path}` is not a bookmark")]
+    NotABookmark {
+        /// The bookmarks note.
+        path: VaultPath,
+        /// The line.
+        line: u32,
+    },
+    /// The bookmark on the line has another link than the caller read there (R-3.3.99): the note
+    /// changed since it was read, and that line holds another bookmark now.
+    #[error("line {line} of `{path}` holds another bookmark now; read the bookmarks again")]
+    OtherBookmark {
+        /// The bookmarks note.
+        path: VaultPath,
+        /// The line.
+        line: u32,
     },
     /// There is no file (other than a note) at this path.
     #[error("no file at `{0}`")]

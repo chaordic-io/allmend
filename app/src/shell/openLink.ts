@@ -43,14 +43,31 @@ export function useOpenNote(): (vault: VaultId, note: NotePath, line?: number) =
 }
 
 /**
+ * Opens a web address in the browser through the platform, saying in a toast when that fails
+ * (the shell refuses it, or it is no http or https address): a link in a note or a task title
+ * and a web bookmark (R-3.6.105) fail the same way.
+ */
+export function useOpenWebLink(): (address: string) => void {
+  const platform = usePlatform();
+  const toast = useToast();
+  const t = useT();
+  return useCallback(
+    (address: string) => {
+      platform.openWebLink(address).catch((raw: unknown) => {
+        toast({ text: t("task.openLinkFailed", { target: address, reason: t(ERROR_MESSAGES[toCoreError(raw).code]) }) });
+      });
+    },
+    [platform, toast, t],
+  );
+}
+
+/**
  * Opens `link` (written in `from` of `vault`): a web address in the browser, anything else as
  * the core resolves it.
  */
 export function useOpenResolvedLink(): (vault: VaultId, from: NotePath, link: LinkRef, handlers: ResolvedLinkHandlers) => void {
   const core = useCore();
-  const platform = usePlatform();
-  const toast = useToast();
-  const t = useT();
+  const openWebLink = useOpenWebLink();
   const openNote = useOpenNote();
   const openFile = useOpenVaultFile();
   return useCallback(
@@ -58,9 +75,7 @@ export function useOpenResolvedLink(): (vault: VaultId, from: NotePath, link: Li
       if (link.kind === "external") {
         // Only http and https addresses open (R-3.6.13, R-3.10.13); the others stay text.
         if (!isWebAddress(link.target)) return;
-        platform.openWebLink(link.target).catch((raw: unknown) => {
-          toast({ text: t("task.openLinkFailed", { target: link.target, reason: t(ERROR_MESSAGES[toCoreError(raw).code]) }) });
-        });
+        openWebLink(link.target);
         return;
       }
       void core.resolveLink(vault, from, link).then(
@@ -92,6 +107,6 @@ export function useOpenResolvedLink(): (vault: VaultId, from: NotePath, link: Li
         () => undefined,
       );
     },
-    [core, platform, toast, t, openNote, openFile],
+    [core, openWebLink, openNote, openFile],
   );
 }

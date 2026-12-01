@@ -11,13 +11,16 @@ use crate::paths::VaultPath;
 pub const CONFIG_PATH: &str = concat!(vault_dir!(), "/config.toml");
 
 /// The keys 01 defines; every other key is kept as it is (R-3.3.4).
-pub const KNOWN_KEYS: [&str; 11] = [
+pub const KNOWN_KEYS: [&str; 14] = [
     "name",
     "timezone",
     "inbox",
     "daily_note",
+    "daily_template",
     "week_start",
     "attachments",
+    "templates",
+    "bookmarks",
     "statuses",
     "claim_status",
     "claim_stale_minutes",
@@ -286,6 +289,15 @@ pub struct VaultConfig {
     pub week_start: Weekday,
     /// The folder added files go into (R-3.1.59): `attachments` by default.
     pub attachments: VaultPath,
+    /// `templates`: the folder whose notes are templates (R-3.1.75), when the file has the key;
+    /// `None` means [`DEFAULT_TEMPLATES`] and is not written back. [`VaultConfig::templates`]
+    /// reads it.
+    pub templates: Option<VaultPath>,
+    /// `daily_template`: the template a new daily note is made from (R-3.3.98), when set.
+    pub daily_template: Option<VaultPath>,
+    /// `bookmarks`: the note holding the bookmarks (R-3.3.99), when the file has the key; `None`
+    /// means [`DEFAULT_BOOKMARKS`] and is not written back. [`VaultConfig::bookmarks`] reads it.
+    pub bookmarks: Option<VaultPath>,
     /// `statuses`, the in-between task statuses in order (R-3.1.65), when the file has the key;
     /// `None` means [`DEFAULT_STATUSES`] and is not written back. [`VaultConfig::statuses`] reads it.
     pub statuses: Option<Vec<String>>,
@@ -320,6 +332,12 @@ pub const DEFAULT_DAILY_NOTE: &str = "daily/{yyyy}-{MM}-{dd}.md";
 /// The default attachments folder (R-3.1.59).
 pub const DEFAULT_ATTACHMENTS: &str = "attachments";
 
+/// The default templates folder (R-3.1.75).
+pub const DEFAULT_TEMPLATES: &str = "templates";
+
+/// The default bookmarks note (R-3.3.99).
+pub const DEFAULT_BOOKMARKS: &str = "Bookmarks.md";
+
 /// The name used when the config has none.
 pub const DEFAULT_NAME: &str = "Vault";
 
@@ -346,6 +364,22 @@ pub fn weekday_name(day: Weekday) -> &'static str {
 }
 
 impl VaultConfig {
+    /// The folder whose notes are templates (R-3.1.75): `templates`, else [`DEFAULT_TEMPLATES`].
+    #[must_use]
+    pub fn templates(&self) -> VaultPath {
+        self.templates
+            .clone()
+            .unwrap_or_else(|| VaultPath::new(DEFAULT_TEMPLATES).unwrap_or_else(|_| unreachable!()))
+    }
+
+    /// The note holding the bookmarks (R-3.3.99): `bookmarks`, else [`DEFAULT_BOOKMARKS`].
+    #[must_use]
+    pub fn bookmarks(&self) -> VaultPath {
+        self.bookmarks
+            .clone()
+            .unwrap_or_else(|| VaultPath::new(DEFAULT_BOOKMARKS).unwrap_or_else(|_| unreachable!()))
+    }
+
     /// The in-between statuses, in order (R-3.1.65): `statuses`, else [`DEFAULT_STATUSES`].
     #[must_use]
     pub fn statuses(&self) -> Vec<String> {
@@ -467,6 +501,9 @@ impl VaultConfig {
         if let Some(v) = take_string(&mut table, "daily_note")? {
             config.daily_note = v;
         }
+        if let Some(v) = take_string(&mut table, "daily_template")? {
+            config.daily_template = Some(note_key(&v, "daily_template")?);
+        }
         if let Some(v) = take_string(&mut table, "week_start")? {
             config.week_start = WEEKDAYS
                 .iter()
@@ -479,6 +516,12 @@ impl VaultConfig {
         }
         if let Some(v) = take_string(&mut table, "attachments")? {
             config.attachments = folder_key(&v, "attachments")?;
+        }
+        if let Some(v) = take_string(&mut table, "templates")? {
+            config.templates = Some(folder_key(&v, "templates")?);
+        }
+        if let Some(v) = take_string(&mut table, "bookmarks")? {
+            config.bookmarks = Some(note_key(&v, "bookmarks")?);
         }
         if let Some(v) = table.remove("statuses") {
             config.statuses = Some(statuses_key(v)?);
@@ -521,6 +564,9 @@ impl VaultConfig {
         known.insert("timezone".into(), Value::String(self.timezone.clone()));
         known.insert("inbox".into(), Value::String(self.inbox.to_string()));
         known.insert("daily_note".into(), Value::String(self.daily_note.clone()));
+        if let Some(path) = &self.daily_template {
+            known.insert("daily_template".into(), Value::String(path.to_string()));
+        }
         known.insert(
             "week_start".into(),
             Value::String(weekday_name(self.week_start).into()),
@@ -529,6 +575,12 @@ impl VaultConfig {
             "attachments".into(),
             Value::String(self.attachments.to_string()),
         );
+        if let Some(path) = &self.templates {
+            known.insert("templates".into(), Value::String(path.to_string()));
+        }
+        if let Some(path) = &self.bookmarks {
+            known.insert("bookmarks".into(), Value::String(path.to_string()));
+        }
         if let Some(statuses) = &self.statuses {
             known.insert(
                 "statuses".into(),
@@ -573,6 +625,9 @@ impl Default for VaultConfig {
             daily_note: DEFAULT_DAILY_NOTE.into(),
             week_start: Weekday::Monday,
             attachments: VaultPath::new(DEFAULT_ATTACHMENTS).unwrap_or_else(|_| unreachable!()),
+            templates: None,
+            daily_template: None,
+            bookmarks: None,
             statuses: None,
             claim_status: None,
             claim_stale_minutes: None,
@@ -817,17 +872,7 @@ pub fn edit_agent(text: &str, name: &str, change: &AgentChange) -> Result<String
         KeyChange::Remove => {
             entry.remove(key);
         }
-        KeyChange::Set(v) => match entry.get_mut(key).and_then(Item::as_value_mut) {
-            // Replacing a value keeps the comments and spacing around it.
-            Some(old) => {
-                let decor = old.decor().clone();
-                *old = toml_edit::Value::from(v);
-                *old.decor_mut() = decor;
-            }
-            None => {
-                entry.insert(key, toml_edit::value(v));
-            }
-        },
+        KeyChange::Set(v) => set_string(entry, key, v),
     };
     set(entry, "label", change.label.as_ref().map(String::as_str));
     set(entry, "color", change.color.map(AgentColor::as_str));
@@ -849,6 +894,138 @@ pub fn edit_agent(text: &str, name: &str, change: &AgentChange) -> Result<String
     Ok(out)
 }
 
+/// Sets `key` of `table` to the string `value`; replacing a value keeps the comments and spacing
+/// around it.
+fn set_string(table: &mut dyn toml_edit::TableLike, key: &str, value: &str) {
+    match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
+        Some(old) => {
+            let decor = old.decor().clone();
+            *old = toml_edit::Value::from(value);
+            *old.decor_mut() = decor;
+        }
+        None => {
+            table.insert(key, toml_edit::value(value));
+        }
+    }
+}
+
+/// `text` with the top-level key `key` set to the string `value`, or removed (`None`): a
+/// minimal edit that keeps every other line, comment and key as written. A new key is added
+/// among the plain keys, before any table.
+///
+/// # Errors
+/// [`ConfigError::Syntax`] for text that is not TOML; any error reading the result gives
+/// (a value the key can't take).
+pub fn edit_key(text: &str, key: &'static str, value: Option<&str>) -> Result<String, ConfigError> {
+    use toml_edit::DocumentMut;
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| ConfigError::Syntax(e.message().to_owned()))?;
+    let root = doc.as_table_mut();
+    match value {
+        None => {
+            root.remove(key);
+        }
+        Some(v) => set_string(root, key, v),
+    }
+    let out = doc.to_string();
+    VaultConfig::parse(&out)?;
+    Ok(out)
+}
+
+/// The tokens a `daily_note` pattern may hold (R-3.1.74): the year (4 digits), month and day
+/// (2 digits each). The pattern keeps single braces, unlike a template's `{{…}}` variables.
+pub const DAILY_NOTE_TOKENS: [&str; 3] = ["{yyyy}", "{MM}", "{dd}"];
+
+/// Why a `daily_note` pattern can't name a note (R-3.1.74); the message is English, for logs,
+/// `allmend lint` and the CLI.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`daily_note = \"{pattern}\"` {problem}")]
+pub struct DailyNotePatternError {
+    /// The pattern as written.
+    pub pattern: String,
+    /// What is wrong with it.
+    pub problem: String,
+}
+
+/// The note for `date` under the `daily_note` pattern (R-3.1.74): `{yyyy}`, `{MM}` and `{dd}`
+/// replaced by the date's year, month and day, every other character kept. The result must be a
+/// portable vault path ending in `.md`, outside `.allmend/`; any other `{…}` is refused. The
+/// pattern is checked here, not when the config is read, so a vault with a bad one still opens
+/// (`allmend lint` reports it as `daily-note-pattern`).
+///
+/// # Errors
+/// [`DailyNotePatternError`] for a pattern that names no note.
+pub fn daily_note_path(
+    pattern: &str,
+    date: jiff::civil::Date,
+) -> Result<VaultPath, DailyNotePatternError> {
+    let problem = |problem: String| DailyNotePatternError {
+        pattern: pattern.to_owned(),
+        problem,
+    };
+    let mut out = String::with_capacity(pattern.len() + 8);
+    let mut rest = pattern;
+    while let Some(at) = rest.find(['{', '}']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let token = DAILY_NOTE_TOKENS.iter().find(|t| rest.starts_with(**t));
+        let value = match token {
+            Some(&"{yyyy}") => format!("{:04}", date.year()),
+            Some(&"{MM}") => format!("{:02}", date.month()),
+            Some(&"{dd}") => format!("{:02}", date.day()),
+            _ => {
+                let end = rest.find('}').map_or(rest.len(), |e| e + 1);
+                return Err(problem(format!(
+                    "has `{}`, which is none of {}",
+                    &rest[..end],
+                    DAILY_NOTE_TOKENS.join(", ")
+                )));
+            }
+        };
+        out.push_str(&value);
+        rest = &rest[token.map_or(0, |t| t.len())..];
+    }
+    out.push_str(rest);
+    let path = VaultPath::new(&out).map_err(|e| {
+        problem(format!(
+            "makes `{out}`, which is not a portable vault path: {e}"
+        ))
+    })?;
+    if !path.is_markdown() {
+        return Err(problem(format!(
+            "makes `{out}`, which is not a note (`.md`)"
+        )));
+    }
+    if crate::paths::is_vault_dir(&path) {
+        return Err(problem(format!(
+            "makes `{out}`, inside `{}/`",
+            crate::paths::VAULT_DIR
+        )));
+    }
+    // The vault's one note-path rule (R-3.1.57, R-3.3.13): a name or folder with a leading dot
+    // is never a note, so the day's note would be written once and then never found.
+    if crate::ops::require_note_path(&path).is_err() {
+        return Err(problem(format!(
+            "makes `{out}`, inside a hidden folder, which holds no notes"
+        )));
+    }
+    Ok(path)
+}
+
+impl VaultConfig {
+    /// The daily note for `date` under this vault's `daily_note` ([`daily_note_path`], R-3.1.74).
+    ///
+    /// # Errors
+    /// As [`daily_note_path`].
+    pub fn daily_note_path(
+        &self,
+        date: jiff::civil::Date,
+    ) -> Result<VaultPath, DailyNotePatternError> {
+        daily_note_path(&self.daily_note, date)
+    }
+}
+
 /// A folder setting, `attachments` (R-3.1.59): a portable vault path
 /// (a trailing `/` is dropped), not under `.allmend/` and not a note.
 fn folder_key(v: &str, key: &'static str) -> Result<VaultPath, ConfigError> {
@@ -861,6 +1038,22 @@ fn folder_key(v: &str, key: &'static str) -> Result<VaultPath, ConfigError> {
     {
         return Err(problem(format!(
             "must be a folder outside `{}/`, not `{v}`",
+            crate::paths::VAULT_DIR
+        )));
+    }
+    Ok(path)
+}
+
+/// A note setting, `daily_template` (R-3.3.98) or `bookmarks` (R-3.3.99): a portable vault
+/// path ending in `.md`, not under `.allmend/` nor any hidden folder (the vault's one note-path
+/// rule, `ops::require_note_path`).
+fn note_key(v: &str, key: &'static str) -> Result<VaultPath, ConfigError> {
+    let problem = |problem: String| ConfigError::Value { key, problem };
+    let path =
+        VaultPath::new(v).map_err(|e| problem(format!("is not a portable vault path: {e}")))?;
+    if crate::paths::is_vault_dir(&path) || crate::ops::require_note_path(&path).is_err() {
+        return Err(problem(format!(
+            "must be a note (`.md`) outside `{}/` and hidden folders, not `{v}`",
             crate::paths::VAULT_DIR
         )));
     }
@@ -948,6 +1141,155 @@ mod tests {
         let err = VaultConfig::parse("name = ").unwrap_err();
         assert!(matches!(err, ConfigError::Syntax(_)));
         assert!(err.to_string().contains("not valid TOML"));
+    }
+
+    fn day(y: i16, m: i8, d: i8) -> jiff::civil::Date {
+        jiff::civil::date(y, m, d)
+    }
+
+    #[test]
+    fn r_3_1_74_the_daily_note_pattern_names_the_day_s_note() {
+        // R-3.1.74
+        let d = day(2026, 3, 7);
+        assert_eq!(
+            daily_note_path(DEFAULT_DAILY_NOTE, d).unwrap().as_str(),
+            "daily/2026-03-07.md"
+        );
+        assert_eq!(
+            VaultConfig::default().daily_note_path(d).unwrap().as_str(),
+            "daily/2026-03-07.md"
+        );
+        for (pattern, want) in [
+            ("journal/{yyyy}.md", "journal/2026.md"),
+            (
+                "Journal/{yyyy}/{MM}/{dd} notes.md",
+                "Journal/2026/03/07 notes.md",
+            ),
+            ("{dd}.{MM}.{yyyy}.md", "07.03.2026.md"),
+            ("day.MD", "day.MD"),
+            ("logs/{yyyy}-{MM}-{dd}-{dd}.md", "logs/2026-03-07-07.md"),
+        ] {
+            assert_eq!(
+                daily_note_path(pattern, d).unwrap().as_str(),
+                want,
+                "{pattern}"
+            );
+        }
+        // A year below 1000 keeps four digits.
+        assert_eq!(
+            daily_note_path("{yyyy}.md", day(987, 1, 2))
+                .unwrap()
+                .as_str(),
+            "0987.md"
+        );
+    }
+
+    #[test]
+    fn r_3_1_74_an_invalid_daily_note_pattern_says_why() {
+        // R-3.1.74
+        let d = day(2026, 11, 30);
+        for (pattern, says) in [
+            (
+                "daily/{YYYY}.md",
+                "`{YYYY}`, which is none of {yyyy}, {MM}, {dd}",
+            ),
+            ("daily/{date}.md", "`{date}`"),
+            ("daily/{{date}}.md", "`{{date}`"),
+            ("daily/{yyyy.md", "`{yyyy.md`"),
+            ("daily/}x.md", "`}`"),
+            ("daily/{yyyy}", "not a note"),
+            ("daily/{yyyy}.txt", "not a note"),
+            ("../{yyyy}.md", "not a portable vault path"),
+            ("daily/a:{dd}.md", "not a portable vault path"),
+            ("", "not a portable vault path"),
+            (".allmend/{dd}.md", "inside `.allmend/`"),
+            ("daily/{yyyy}/.md", "not a note"),
+            (".journal/{dd}.md", "inside a hidden folder"),
+            ("daily/.{dd}.md", "inside a hidden folder"),
+        ] {
+            let err = daily_note_path(pattern, d).unwrap_err();
+            assert_eq!(err.pattern, pattern);
+            assert!(err.to_string().contains(says), "{pattern}: {err}");
+        }
+        // The config still reads: the pattern is checked where it is used.
+        let config = VaultConfig::parse("daily_note = \"daily/{date}.md\"").unwrap();
+        assert!(config.daily_note_path(d).is_err());
+    }
+
+    mod daily_props {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            /// R-3.1.74: any date gives a portable note path under the default pattern, which
+            /// reads back as that date.
+            #[test]
+            fn r_3_1_74_every_day_has_its_own_portable_note(days in 0i32..3_000_000) {
+                // R-3.1.74
+                let date = day(1, 1, 1).checked_add(jiff::Span::new().days(days)).unwrap();
+                let path = daily_note_path(DEFAULT_DAILY_NOTE, date).unwrap();
+                prop_assert!(VaultPath::new(path.as_str()).is_ok());
+                prop_assert!(path.is_markdown());
+                let stem = path.as_str().strip_prefix("daily/").unwrap().strip_suffix(".md").unwrap();
+                prop_assert_eq!(stem.parse::<jiff::civil::Date>().unwrap(), date);
+            }
+        }
+    }
+
+    #[test]
+    fn r_3_3_4_templates_daily_template_and_bookmarks_are_read_and_written_back() {
+        // R-3.3.4, R-3.1.75, R-3.3.98, R-3.3.99: optional keys, written back only when set.
+        let config = VaultConfig::parse(
+            "templates = \"Blueprints/\"\ndaily_template = \"Blueprints/Day.md\"\nbookmarks = \"Pins.md\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.templates().as_str(), "Blueprints");
+        assert_eq!(
+            config.daily_template.as_ref().map(VaultPath::as_str),
+            Some("Blueprints/Day.md")
+        );
+        assert_eq!(config.bookmarks().as_str(), "Pins.md");
+        assert_eq!(VaultConfig::parse(&config.to_toml()).unwrap(), config);
+        let plain = VaultConfig::default();
+        assert_eq!(plain.templates().as_str(), DEFAULT_TEMPLATES);
+        assert_eq!(plain.bookmarks().as_str(), DEFAULT_BOOKMARKS);
+        assert_eq!(plain.daily_template, None);
+        let written = plain.to_toml();
+        for key in ["templates", "daily_template", "bookmarks"] {
+            assert!(!written.contains(key), "{key}");
+        }
+        for (text, key) in [
+            ("templates = \".allmend/t\"", "templates"),
+            ("templates = \"t.md\"", "templates"),
+            ("daily_template = \"Day.txt\"", "daily_template"),
+            ("daily_template = \"../Day.md\"", "daily_template"),
+            ("bookmarks = \".allmend/b.md\"", "bookmarks"),
+            ("bookmarks = \".pins/B.md\"", "bookmarks"),
+            ("daily_template = \"t/.Day.md\"", "daily_template"),
+            ("bookmarks = 3", "bookmarks"),
+        ] {
+            match VaultConfig::parse(text) {
+                Err(ConfigError::Value { key: k, .. }) => assert_eq!(k, key, "{text}"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn r_3_3_98_edit_key_sets_and_removes_one_key_minimally() {
+        // R-3.3.98: "Use as daily template" changes one line and keeps the rest as written.
+        let text =
+            "# My vault\nname = \"Personal\" # mine\n\n[agents.claude]\nclaim = \"assigned\"\n";
+        let set = edit_key(text, "daily_template", Some("templates/Day.md")).unwrap();
+        assert_eq!(
+            set,
+            "# My vault\nname = \"Personal\" # mine\ndaily_template = \"templates/Day.md\"\n\n[agents.claude]\nclaim = \"assigned\"\n"
+        );
+        let changed = edit_key(&set, "daily_template", Some("t/Other.md")).unwrap();
+        assert!(changed.contains("daily_template = \"t/Other.md\"\n"));
+        assert_eq!(edit_key(&set, "daily_template", None).unwrap(), text);
+        assert!(edit_key(text, "daily_template", Some("x.txt")).is_err());
+        assert!(edit_key("not = = toml", "daily_template", None).is_err());
     }
 
     #[test]

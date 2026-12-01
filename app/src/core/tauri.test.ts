@@ -60,6 +60,10 @@ describe("the Tauri core adapter", () => {
     await core.linkFor(vault, "Inbox.md" as NotePath, { kind: "note", path: "Plan.md" as NotePath, heading: null }, "the plan", false);
     await core.linkStates(vault, "Inbox.md" as NotePath, [{ kind: "note", syntax: "wiki", target: "Plan" }]);
     await core.linkPreview(vault, "Inbox.md" as NotePath, { kind: "task", syntax: "wiki", target: "t-1a2b" });
+    await core.embed(vault, "Inbox.md" as NotePath, { kind: "embed", syntax: "wiki", target: "Plan", heading: "Goals" });
+    await core.bookmarks(vault);
+    await core.templates(vault);
+    await core.templateText(vault, "templates/Meeting.md" as NotePath, "Plan.md" as NotePath);
     await core.addAttachment(vault, "Inbox.md" as NotePath, "a.png", new Uint8Array([1]));
     await core.addFile(vault, "Work", "a.pdf", new Uint8Array([1]));
     await core.readFile(vault, "attachments/a.png" as NotePath);
@@ -115,6 +119,12 @@ describe("the Tauri core adapter", () => {
     expect(args["core_link_for"]).toEqual({ vault, from: "Inbox.md", to: { kind: "note", path: "Plan.md", heading: null }, text: "the plan", inTableCell: false });
     expect(args["core_link_states"]).toEqual({ vault, from: "Inbox.md", links: [{ kind: "note", syntax: "wiki", target: "Plan" }] });
     expect(args["core_link_preview"]).toEqual({ vault, from: "Inbox.md", link: { kind: "task", syntax: "wiki", target: "t-1a2b" } });
+    // R-3.10.40: an embed is drawn from the note it is written in.
+    expect(args["core_embed"]).toEqual({ vault, from: "Inbox.md", link: { kind: "embed", syntax: "wiki", target: "Plan", heading: "Goals" } });
+    // R-3.3.99, R-3.10.39: bookmarks and templates are one vault's.
+    expect(args["core_bookmarks"]).toEqual({ vault });
+    expect(args["core_templates"]).toEqual({ vault });
+    expect(args["core_template_text"]).toEqual({ vault, template: "templates/Meeting.md", into: "Plan.md" });
     // R-3.10.37, R-3.10.36: the Agents page's activity and reads, by scope.
     expect(args["core_agent_activity"]).toEqual({ scope: all });
     expect(args["core_agent_reads"]).toEqual({ scope: all, filter: { actor: "agent:claude" } });

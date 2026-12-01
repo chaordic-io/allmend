@@ -10,6 +10,8 @@ export interface Chord {
   readonly mod: boolean;
   /** Shift held too; absent is false. */
   readonly shift?: boolean;
+  /** Control on every platform, macOS included (Ctrl+Tab), where `mod` is false; absent is false. */
+  readonly ctrl?: boolean;
 }
 
 export const SHORTCUTS = {
@@ -26,6 +28,15 @@ export const SHORTCUTS = {
   quickOpen: { key: "o", mod: true },
   /** The search page (R-3.6.55). `Mod+F` is the note editor's own find (R-3.6.56), not here. */
   search: { key: "f", mod: true, shift: true },
+  /** Today's note (R-3.6.103): taken from the browser's "Bookmark all tabs" on the web. */
+  dailyNote: { key: "d", mod: true, shift: true },
+  /** Tabs and split view (R-3.6.107): closes the active tab; desktop only (the browser keeps it on the web). */
+  closeTab: { key: "w", mod: true },
+  /** The next and previous tab of the active pane; desktop only (the browser keeps them on the web). */
+  nextTab: { key: "tab", mod: false, ctrl: true },
+  previousTab: { key: "tab", mod: false, ctrl: true, shift: true },
+  /** Splits the main area in two panes, or joins them. */
+  split: { key: "\\", mod: true },
 } as const satisfies Record<string, Chord>;
 
 export type ShortcutAction = keyof typeof SHORTCUTS;
@@ -63,6 +74,8 @@ export function detectPlatform(nav: {
 function letter(input: Pick<KeyInput, "key" | "code">): string {
   const key = input.key.toLowerCase();
   if (/^[a-z0-9]$/.test(key)) return key;
+  // The backslash key by its place, where the layout gives it another character (German `#`).
+  if (input.code === "Backslash") return "\\";
   const physical = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(input.code);
   return (physical?.[1] ?? physical?.[2])?.toLowerCase() ?? key;
 }
@@ -72,6 +85,7 @@ function letter(input: Pick<KeyInput, "key" | "code">): string {
  * also for keys outside SHORTCUTS (the note's find, R-3.6.56), so every chord reads layouts alike.
  */
 export function matchesChord(input: Omit<KeyInput, "inEditable">, chord: Chord, platform: Platform): boolean {
+  if (chord.ctrl === true) return input.ctrlKey && !input.metaKey && !input.altKey && chord.key === letter(input) && (chord.shift ?? false) === input.shiftKey;
   const mod = platform === "mac" ? input.metaKey : input.ctrlKey;
   const otherMod = platform === "mac" ? input.ctrlKey : input.metaKey;
   if (otherMod || input.altKey) return false;
@@ -81,10 +95,15 @@ export function matchesChord(input: Omit<KeyInput, "inEditable">, chord: Chord, 
 export function matchShortcut(input: KeyInput, platform: Platform): ShortcutAction | null {
   for (const [action, chord] of Object.entries(SHORTCUTS) as [ShortcutAction, Chord][]) {
     if (!matchesChord(input, chord, platform)) continue;
-    if (!chord.mod && input.inEditable) return null;
+    if (!chord.mod && chord.ctrl !== true && input.inEditable) return null;
     return action;
   }
   return null;
+}
+
+/** A chord's key as labelled: a letter in capitals, a named key (`Tab`) by its name. */
+function keyName(chord: Chord): string {
+  return chord.key.length > 1 ? chord.key.charAt(0).toUpperCase() + chord.key.slice(1) : chord.key.toUpperCase();
 }
 
 /**
@@ -92,8 +111,10 @@ export function matchShortcut(input: KeyInput, platform: Platform): ShortcutActi
  * the modifiers' names from the catalogue (German keyboards say `Strg` and `Umschalt`).
  */
 export function formatChord(chord: Chord, platform: Platform, modLabel: string, shiftLabel = "Shift"): string {
-  const key = chord.key.toUpperCase();
+  const key = keyName(chord);
   const shift = chord.shift ?? false;
+  // Control itself is "Ctrl" on every keyboard label we ship (its name in the catalogue is Mod's elsewhere).
+  if (chord.ctrl === true) return platform === "mac" ? `⌃${shift ? "⇧" : ""}${key}` : `${modLabel}+${shift ? `${shiftLabel}+` : ""}${key}`;
   if (!chord.mod) return shift ? `${platform === "mac" ? "⇧" : `${shiftLabel}+`}${key}` : key;
   if (platform === "mac") return `${shift ? "⇧" : ""}⌘${key}`;
   return `${modLabel}+${shift ? `${shiftLabel}+` : ""}${key}`;
@@ -101,8 +122,8 @@ export function formatChord(chord: Chord, platform: Platform, modLabel: string, 
 
 /** The chord in the form `aria-keyshortcuts` takes: `Meta+K` on macOS, `Control+Shift+F` elsewhere. */
 export function ariaChord(chord: Chord, platform: Platform): string {
-  const key = chord.key.toUpperCase();
-  const parts = [...(chord.mod ? [platform === "mac" ? "Meta" : "Control"] : []), ...(chord.shift === true ? ["Shift"] : []), key];
+  const key = keyName(chord);
+  const parts = [...(chord.mod ? [platform === "mac" ? "Meta" : "Control"] : chord.ctrl === true ? ["Control"] : []), ...(chord.shift === true ? ["Shift"] : []), key];
   return parts.join("+");
 }
 

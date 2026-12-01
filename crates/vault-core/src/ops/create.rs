@@ -307,6 +307,40 @@ pub fn create_task(
     })
 }
 
+/// Adds task lines where [`create_task`] would put a task at `target` (R-3.10.39): `lines`
+/// gets the title of the note they go into (its file stem when it is still to be made) and gives
+/// the lines, each ending in `\n`, at the left margin; they are indented as a task there is. No
+/// line gets an `@id`.
+///
+/// # Errors
+/// As [`create_task`]'s target; [`OpError::NoTasks`] when `lines` gives none.
+pub fn add_task_lines(
+    set: &NoteSet<'_>,
+    target: &Target,
+    template: &VaultPath,
+    lines: &dyn Fn(&str) -> String,
+) -> Result<OpOutcome, OpError> {
+    let at = insertion_point(set, target)?;
+    let title = set
+        .get(&at.path)
+        .map_or_else(|| at.path.file_stem().to_owned(), |n| n.title.clone());
+    let block = lines(&title);
+    if block.trim().is_empty() {
+        return Err(OpError::NoTasks(template.clone()));
+    }
+    let mut indented = String::with_capacity(block.len());
+    for l in block.split_inclusive('\n') {
+        indented.push_str(&at.indent);
+        indented.push_str(l);
+    }
+    let mut changes = Changes::default();
+    insert(&mut changes, &at, &indented);
+    Ok(OpOutcome {
+        changes: changes.into_vec(),
+        ..OpOutcome::default()
+    })
+}
+
 /// Appends text to a note (R-3.1.57): at its end, or at the end of the section under the first
 /// heading with this exact text (the heading is added as `## heading` if missing); a missing note
 /// is created. Line breaks in `text` become LF and it ends with one (the session gives them the

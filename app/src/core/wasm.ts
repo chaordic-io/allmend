@@ -65,6 +65,10 @@ export interface WebVaultLike {
   linkFor(from: string, to: unknown, text: string | null, inTableCell: boolean): unknown;
   linkStates(from: string, links: unknown): unknown;
   linkPreview(from: string, link: unknown): unknown;
+  embed(from: string, link: unknown): unknown;
+  bookmarks(): unknown;
+  templates(): unknown;
+  templateText(template: string, into: string | null): unknown;
   addAttachment(note: string, fileName: string, bytes: Uint8Array): unknown;
   addFile(folder: string, fileName: string, bytes: Uint8Array): unknown;
   readFile(path: string): unknown;
@@ -312,6 +316,10 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     linkFor: (vault, from, to, text, inTableCell) => call(() => read(get(vault), (v) => v.linkFor(from, to, text, inTableCell))),
     linkStates: (vault, from, links) => call(() => read(get(vault), (v) => v.linkStates(from, links))),
     linkPreview: (vault, from, link) => call(() => read(get(vault), (v) => v.linkPreview(from, link))),
+    embed: (vault, from, link) => call(() => read(get(vault), (v) => v.embed(from, link))),
+    bookmarks: (vault) => call(() => read(get(vault), (v) => v.bookmarks())),
+    templates: (vault) => call(() => read(get(vault), (v) => v.templates())),
+    templateText: (vault, template, into) => call(() => read(get(vault), (v) => v.templateText(template, into))),
     addAttachment: (vault, note, fileName, bytes) => call(() => write(get(vault), (v) => v.addAttachment(note, fileName, bytes))),
     addFile: (vault, folder, fileName, bytes) => call(() => write(get(vault), (v) => v.addFile(folder, fileName, bytes))),
     readFile: (vault, path) => call(() => read<Uint8Array>(get(vault), (v) => v.readFile(path))),

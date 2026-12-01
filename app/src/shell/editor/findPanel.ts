@@ -238,9 +238,13 @@ const PHRASE_KEYS: Readonly<Record<FindPhrase, MessageKey>> = {
   "replaced match on line $": "find.replacedOnLine",
 };
 
-/** The bar's words and count from the catalogue. */
+/**
+ * The bar's words and count from the catalogue, each read when it is shown (getters), so a bar
+ * opened after the language changed or its catalogue loaded speaks it (R-3.6.5).
+ */
 export function findLabels(t: (key: MessageKey, values?: Record<string, string | number>) => string): FindLabels {
-  const phrases = Object.fromEntries(FIND_PHRASES.map((p) => [p, t(PHRASE_KEYS[p])])) as Record<FindPhrase, string>;
+  const phrases = {} as Record<FindPhrase, string>;
+  for (const phrase of FIND_PHRASES) Object.defineProperty(phrases, phrase, { enumerable: true, get: () => t(PHRASE_KEYS[phrase]) });
   return {
     phrases,
     count: (current, total, more) =>

@@ -14,7 +14,6 @@ import { useTheme } from "../theme/ThemeProvider";
 import { AppStateProvider } from "./AppState";
 import { CaptureDialog, type CaptureDraft } from "./CaptureDialog";
 import { SearchOrCommand } from "./search/SearchOrCommand";
-import { SEARCH_FIELD_ID } from "./search/SearchPage";
 import type { Command } from "./commands";
 import { EmptyState } from "./EmptyState";
 import { CoreErrorMessage } from "./CoreErrorMessage";
@@ -22,6 +21,10 @@ import { CoreErrorMessage } from "./CoreErrorMessage";
 import { writeDeviceSetting } from "../platform/deviceSettings";
 import { formatHash } from "../routing/routes";
 import { rememberNote } from "./notes/recent";
+import { useOpenDailyNote } from "./notes/daily";
+import { useBookmarkItem } from "./notes/bookmarks";
+import type { NotePath, VaultId } from "../core/types";
+import { CommandNewNoteFromTemplate } from "./notes/templates";
 import { initialTab, SIDEBAR_LABELS, SIDEBAR_TAB_KEY, tabOfRoute, type SidebarTab } from "./sidebar";
 import { Sidebar } from "./Sidebar";
 import { waitingDecisions } from "./agents/agents";
@@ -30,7 +33,10 @@ import { ToastProvider, useToast } from "./Toast";
 import { OutcomeProvider } from "./tasks/Outcome";
 import { useLoad } from "./useLoad";
 import { useVaultState } from "./useVaultState";
-import { Main, SectionHeading, TITLES } from "./views/Main";
+import { SectionHeading, TITLES } from "./views/Main";
+import { LayoutActionsProvider, useLayoutModel, useRegionKeys } from "./layout/useLayout";
+import { Workspace } from "./layout/Workspace";
+import type { Route } from "../routing/routes";
 import { useCanPrint } from "./print/printing";
 import { PrintRoot } from "./print/PrintRoot";
 import { usePrint } from "./print/usePrint";
@@ -57,12 +63,20 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const core = useCore();
   const platform = usePlatform();
   const toast = useToast();
-  const { route, navigate } = useRoute();
+  const { navigate } = useRoute();
   const { setPreference } = useTheme();
   const state = useVaultState();
   const { vaults, vault, vaultError, openFolder, openBrowserVault, scope, revision, bump } = state;
+  // The main area's panes and tabs (R-3.6.107); the address is the active tab's route (R-3.6.110).
+  const layoutModel = useLayoutModel({ core, vaults, platform: keyboardPlatform });
+  const { route, narrow, room, tabCount, paneTabs, split, openTabs, actions: layoutActions, closeActive: closeTab, moveActive, cycle, toggleSplit, activate: activateTab } = layoutModel;
   const [overlay, setOverlay] = useState<Overlay>("none");
   const [drawer, setDrawer] = useState(false);
+  // "New note from template" (R-3.6.104): its picker and name dialog, open from the one field.
+  const [fromTemplate, setFromTemplate] = useState(false);
+  const newFromTemplate = useCallback(() => {
+    setFromTemplate(true);
+  }, []);
 
   // The sidebar's tab (R-3.6.1): remembered on the device; going to a note shows Notes, going to a
   // task place shows Tasks (adjusted while rendering, as the route changes, so no frame shows the
@@ -98,6 +112,9 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   useEffect(() => {
     if (recentVault !== undefined && recentPath !== undefined) rememberNote(recentVault, recentPath);
   }, [recentVault, recentPath]);
+  // "Bookmark this note" in the one field while a note is open (R-3.6.105); "Remove bookmark" once it is.
+  const bookmarkTarget = useMemo(() => (recentPath === undefined ? null : { kind: "note" as const, path: recentPath as NotePath }), [recentPath]);
+  const noteBookmark = useBookmarkItem(state, (recentVault ?? null) as VaultId | null, bookmarkTarget);
 
   // Mod-K works inside quick capture too (R-3.6.3); the one field then takes the dialog's place,
   // and what was typed waits for the next time capture opens, so it is never lost.
@@ -122,16 +139,21 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
     if (shown.current === "capture" && draft.current !== null && draft.current.text !== "") setResume(draft.current);
     show("palette");
   }, [show]);
-  // Search (R-3.6.55): the page, its field focused; already on it, the field takes focus again.
+  // Search (R-3.6.55): the page, its field focused; already on it, the field takes focus again:
+  // the active pane's field, two panes each showing the search (R-3.6.107).
   const onSearchPage = route.section === "search";
+  const activePaneId = layoutModel.layout.focus;
   const openSearch = useCallback(
     (text?: string) => {
       setDrawer(false);
       if (shown.current !== "none") show("none");
-      if (onSearchPage && text === undefined) document.getElementById(SEARCH_FIELD_ID)?.focus();
+      if (onSearchPage && text === undefined) {
+        const pane = document.querySelector(`[data-pane="${activePaneId}"]`) ?? document;
+        pane.querySelector<HTMLElement>("[data-search-field]")?.focus();
+      }
       else navigate(text === undefined || text === "" ? { section: "search" } : { section: "search", q: text });
     },
-    [show, navigate, onSearchPage],
+    [show, navigate, onSearchPage, activePaneId],
   );
   const openSearchPage = useCallback(() => {
     openSearch();
@@ -145,14 +167,31 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
 
   const canPrint = useCanPrint();
   const print = usePrint();
+  // Today's note (R-3.6.103), in the vault new things go to.
+  const openDaily = useOpenDailyNote(state);
+  // The tab shortcuts (R-3.6.107): web browsers keep Mod+W and Ctrl+Tab for their own tabs.
+  const desktop = platform.kind === "desktop";
+  useRegionKeys();
+  const nextTab = useCallback(() => {
+    cycle(1);
+  }, [cycle]);
+  const previousTab = useCallback(() => {
+    cycle(-1);
+  }, [cycle]);
+  const tabKeys = {
+    ...(desktop ? { closeTab, nextTab, previousTab } : {}),
+    ...(narrow ? {} : { split: toggleSplit }),
+  };
   // Mod+P prints the note or list shown; with nothing to print it is left to the browser.
   useShortcuts(keyboardPlatform, {
+    ...tabKeys,
     commandPalette: openPalette,
     quickCapture: openCapture,
     tasksTab: showTasks,
     notesTab: showNotes,
     // With no vault open there is nothing to find: the keys are left to the browser.
     ...(vault === null ? {} : { quickOpen: openPalette, search: openSearchPage }),
+    ...(openDaily === null ? {} : { dailyNote: openDaily }),
     ...(canPrint ? { print } : {}),
   });
   useEffect(() => platform.onQuickCapture(openCapture), [platform, openCapture]);
@@ -211,7 +250,14 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
       ...(hasVault
         ? [{ id: "search", group: "navigate" as const, label: t("search.title"), shortcut: formatChord(SHORTCUTS.search, keyboardPlatform, modLabel, shiftLabel), run: openSearchPage }]
         : []),
+      ...(openDaily === null
+        ? []
+        : [{ id: "daily-note", group: "navigate" as const, label: t("daily.title"), shortcut: formatChord(SHORTCUTS.dailyNote, keyboardPlatform, modLabel, shiftLabel), run: openDaily }]),
       { id: "capture", group: "actions", label: t("capture.title"), run: openCapture },
+      ...(hasVault ? [{ id: "new-note-from-template", group: "actions" as const, label: t("template.newNoteCommand"), run: newFromTemplate }] : []),
+      ...(noteBookmark === null
+        ? []
+        : [{ id: "bookmark-note", group: "actions" as const, label: noteBookmark.key === "bookmark" ? t("bookmarks.thisNote") : noteBookmark.label, run: noteBookmark.onSelect }]),
       // The open note's editor takes it (R-3.6.38); offered only while a note is open.
       ...(noteOpen ? [{ id: "attach", group: "actions" as const, label: t("attach.button"), run: requestAttach }] : []),
       ...(canPrint
@@ -221,6 +267,21 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           ]
         : []),
       ...(platform.canPickFolder ? [{ id: "open-folder", group: "actions" as const, label: t("vault.open"), run: () => void openFolder() }] : []),
+      // Tabs and split view (R-3.6.107): on the web these are the way to the tab keys the browser keeps.
+      ...(narrow ? [] : [{ id: "tab-new", group: "actions" as const, label: t("tabs.duplicate"), run: () => { layoutActions.openTab(route); } }]),
+      ...(tabCount > 1 ? [{ id: "tab-close", group: "actions" as const, label: t("tabs.closeCommand"), ...(desktop ? { shortcut: formatChord(SHORTCUTS.closeTab, keyboardPlatform, modLabel) } : {}), run: closeTab }] : []),
+      ...(paneTabs > 1
+        ? [
+            { id: "tab-next", group: "actions" as const, label: t("tabs.next"), ...(desktop ? { shortcut: formatChord(SHORTCUTS.nextTab, keyboardPlatform, modLabel, shiftLabel) } : {}), run: nextTab },
+            { id: "tab-previous", group: "actions" as const, label: t("tabs.previous"), ...(desktop ? { shortcut: formatChord(SHORTCUTS.previousTab, keyboardPlatform, modLabel, shiftLabel) } : {}), run: previousTab },
+          ]
+        : []),
+      ...(narrow || (!split && !room)
+        ? []
+        : [{ id: "split", group: "actions" as const, label: t(split ? "pane.join" : "pane.split"), shortcut: formatChord(SHORTCUTS.split, keyboardPlatform, modLabel), run: toggleSplit }]),
+      ...(narrow || (!split && (!room || paneTabs < 2))
+        ? []
+        : [{ id: "tab-move", group: "actions" as const, label: t("tabs.moveToOther"), run: moveActive }]),
       ...THEME_PREFERENCES.map((preference) => ({
         id: `theme-${preference}`,
         group: "actions" as const,
@@ -230,14 +291,16 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
         },
       })),
     ],
-    [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel, shiftLabel, hasVault, openSearchPage, canPrint, print],
+    [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel, shiftLabel, hasVault, openSearchPage, openDaily, canPrint, print, newFromTemplate, noteBookmark, narrow, layoutActions, route, tabCount, desktop, closeTab, paneTabs, nextTab, previousTab, split, room, toggleSplit, moveActive],
   );
 
+  const noteRoute = (noteVault: string, path: string, line: number | undefined): Route => ({ section: "notes", path, ...(line === undefined ? {} : { line }), ...((vaults?.length ?? 0) > 1 ? { vault: noteVault } : {}) });
   const shortcut = (chord: Chord) => ({ label: formatChord(chord, keyboardPlatform, modLabel, shiftLabel), aria: ariaChord(chord, keyboardPlatform) });
   const title = t(TITLES[route.section]);
 
   return (
     <AppStateProvider value={state}>
+      <LayoutActionsProvider value={layoutActions}>
       <AgentsProvider value={sharedAgents}>
         <div className="app">
           <a className="skip-link" href="#main">
@@ -331,7 +394,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
                 </EmptyState>
               </section>
             ) : (
-              <Main key={`${route.section}:${"path" in route ? (route.path ?? "") : ""}:${"key" in route ? (route.key ?? "") : ""}`} route={route} />
+              <Workspace model={layoutModel} />
             )}
           </main>
           <button type="button" className="fab" aria-label={t("nav.capture")} onClick={openCapture}>
@@ -344,14 +407,28 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
               commands={commands}
               onClose={close}
               onOpen={(noteVault, path, line) => {
-                navigate({ section: "notes", path, ...(line === undefined ? {} : { line }), ...((vaults?.length ?? 0) > 1 ? { vault: noteVault } : {}) });
+                navigate(noteRoute(noteVault, path, line));
               }}
+              // Mod+Enter opens it in the other pane (R-3.6.54, R-3.6.107).
+              onOpenBeside={(noteVault, path, line) => {
+                layoutActions.openBeside(noteRoute(noteVault, path, line));
+              }}
+              // On a phone the open tabs are listed while the field is empty (R-3.6.111).
+              {...(narrow && tabCount > 1 ? { openTabs, onTab: activateTab } : {})}
               onSearch={(text) => {
                 openSearch(text);
               }}
             />
           )}
           <PrintRoot />
+          {fromTemplate && vault !== null && (
+            <CommandNewNoteFromTemplate
+              vault={vault.id}
+              onClose={() => {
+                setFromTemplate(false);
+              }}
+            />
+          )}
           {overlay === "capture" && (
             <CaptureDialog
               vault={vault}
@@ -367,6 +444,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           )}
         </div>
       </AgentsProvider>
+      </LayoutActionsProvider>
     </AppStateProvider>
   );
 }

@@ -15,7 +15,7 @@ use crate::ops::{Changes, FileTable, Ids, NoteSet, OpError, OpOutcome, prev_targ
 use crate::paths::{VaultPath, find_case_collisions};
 use crate::project::{ProjectIssue, Projects};
 use crate::recurrence::Rule;
-use crate::vault::{GuideBlock, guide_block};
+use crate::vault::{CONFIG_PATH, GuideBlock, VaultConfig, guide_block};
 
 mod blockers;
 
@@ -97,11 +97,14 @@ pub enum Code {
     UnknownBlocker,
     /// `blocker-cycle`: the task's blockers lead back to it (R-3.1.70).
     BlockerCycle,
+    /// `daily-note-pattern`: the config's `daily_note` names no note (R-3.1.74), so "Today's
+    /// note" and `allmend daily` can't open one.
+    DailyNotePattern,
 }
 
 impl Code {
     /// Every code.
-    pub const ALL: [Code; 27] = [
+    pub const ALL: [Code; 28] = [
         Self::InvalidFrontmatter,
         Self::MalformedToken,
         Self::InvalidDate,
@@ -129,6 +132,7 @@ impl Code {
         Self::InvalidProjectStatus,
         Self::UnknownBlocker,
         Self::BlockerCycle,
+        Self::DailyNotePattern,
     ];
 
     /// The stable code string.
@@ -162,6 +166,7 @@ impl Code {
             Self::InvalidProjectStatus => "invalid-project-status",
             Self::UnknownBlocker => "unknown-blocker",
             Self::BlockerCycle => "blocker-cycle",
+            Self::DailyNotePattern => "daily-note-pattern",
         }
     }
 
@@ -555,18 +560,71 @@ pub fn lint(set: &NoteSet<'_>, files: &[String]) -> Vec<Diagnostic> {
     out
 }
 
+/// Whether `path` is a note in `templates`, the vault's templates folder (R-3.1.75).
+fn is_template_note(templates: Option<&VaultPath>, path: &VaultPath) -> bool {
+    templates.is_some_and(|t| crate::index::is_template_in(t.as_str(), path))
+}
+
+/// The notes of `set` with the templates' tasks taken out (R-3.1.75: a template's tasks are no
+/// tasks), when any note is a template; the one set [`lint_vault`] and [`fix`] both read.
+fn without_template_tasks(
+    set: &NoteSet<'_>,
+    templates: Option<&VaultPath>,
+) -> Option<Vec<ParsedNote>> {
+    let is_template = |p: &VaultPath| is_template_note(templates, p);
+    set.notes().iter().any(|n| is_template(&n.path)).then(|| {
+        set.notes()
+            .iter()
+            .map(|n| {
+                let mut note = (*n).clone();
+                if is_template(&n.path) {
+                    note.tasks.clear();
+                }
+                note
+            })
+            .collect()
+    })
+}
+
 /// [`lint`], plus `unused-attachment` for every file under the `attachments` folder (the
 /// vault's `attachments` setting) that no link in a note resolves to (R-3.1.59): information
 /// only, so it never makes a vault unclean. `statuses` are the vault's (`config.toml`,
 /// R-3.1.65), which `@status` names are checked against; [`lint`] uses the defaults.
 #[must_use]
+///
+/// Notes in `templates` (the vault's templates folder, R-3.1.75) are templates: their tasks are
+/// no tasks, so none of the task checks (tokens, statuses, ids, recurrence, blockers) look at
+/// them, and a link with a `{{…}}` variable in it is not broken; their other links are checked.
 pub fn lint_vault(
     set: &NoteSet<'_>,
     files: &[String],
     attachments: &VaultPath,
     statuses: &[String],
+    templates: Option<&VaultPath>,
 ) -> Vec<Diagnostic> {
+    let is_template = |p: &VaultPath| is_template_note(templates, p);
+    let stripped = without_template_tasks(set, templates);
+    let without_template_tasks;
+    let set = match &stripped {
+        Some(notes) => {
+            without_template_tasks = NoteSet::new(notes, set.inbox().clone());
+            &without_template_tasks
+        }
+        None => set,
+    };
     let mut out = lint_inner(set, files, statuses);
+    out.retain(|d| {
+        let variable_link = matches!(d.code, Code::BrokenLink | Code::BrokenHeadingLink)
+            && VaultPath::new(&d.path).is_ok_and(|p| {
+                is_template(&p)
+                    && set.get(&p).zip(d.span).is_some_and(|(n, span)| {
+                        n.source()
+                            .get(span.start..span.end)
+                            .is_some_and(|t| t.contains("{{"))
+                    })
+            });
+        !variable_link
+    });
     let table = file_table(files);
     let prefix = format!("{}/", attachments.case_key());
     let mut used = HashSet::new();
@@ -592,6 +650,24 @@ pub fn lint_vault(
     }
     sort(&mut out);
     out
+}
+
+/// The vault's settings (R-3.1.74): `daily-note-pattern` when `daily_note` names no note. The
+/// config is read leniently for this key, so a vault with a bad pattern still opens; this is
+/// where it is reported.
+#[must_use]
+pub fn lint_config(config: &VaultConfig) -> Vec<Diagnostic> {
+    // Whether a pattern names a note does not depend on the day.
+    match config.daily_note_path(jiff::civil::date(2026, 1, 1)) {
+        Ok(_) => Vec::new(),
+        Err(e) => vec![diag(
+            Code::DailyNotePattern,
+            CONFIG_PATH,
+            None,
+            None,
+            e.to_string(),
+        )],
+    }
 }
 
 fn sort(out: &mut Vec<Diagnostic>) {
@@ -819,16 +895,28 @@ pub fn project_moves(set: &NoteSet<'_>) -> Vec<ProjectMove> {
 /// next instances generated (R-3.1.51), and every task line rewritten in canonical form
 /// (R-3.1.26). Each task line is rewritten at most once, with all three applied; other lines are
 /// untouched. Problems that need a person (broken links, invalid values, conflicts, paths) are
-/// left alone. Next instances move their times in `zone`, the caller's (R-3.1.62).
+/// left alone. Next instances move their times in `zone`, the caller's (R-3.1.62). The tasks
+/// of notes in `templates` (the vault's templates folder) are no tasks (R-3.1.75): their lines
+/// are never rewritten, and their ids never count as duplicates.
 ///
 /// # Errors
 /// Id exhaustion; a token edit that cannot be written.
 pub fn fix(
     set: &NoteSet<'_>,
+    templates: Option<&VaultPath>,
     today: Date,
     zone: &jiff::tz::TimeZone,
     id_gen: &mut dyn IdGen,
 ) -> Result<OpOutcome, OpError> {
+    let stripped = without_template_tasks(set, templates);
+    let stripped_set;
+    let set = match &stripped {
+        Some(notes) => {
+            stripped_set = NoteSet::new(notes, set.inbox().clone());
+            &stripped_set
+        }
+        None => set,
+    };
     let repairs = plan_id_repairs(set.notes().iter().copied(), id_gen)?;
     let mut new_ids: BTreeMap<(VaultPath, usize), String> = BTreeMap::new();
     let mut changes = Changes::default();

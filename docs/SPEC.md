@@ -154,7 +154,26 @@ The rules below are the binding form of the parts built in `vault-core` (`paths`
 - **R-3.1.7** A note's title is the text of its first non-empty level-1 heading (ATX `# T` or setext
   `T` over `===`), inline markup removed; otherwise the file name without its extension.
 - **R-3.1.8** Nothing inside a fenced code block (```` ``` ```` or `~~~`), an indented code block, an
-  inline code span or HTML is a task, token, link or tag. Block structure follows CommonMark.
+  inline code span or HTML is a task, token, link or tag; nor is anything inside a formula (R-3.1.73;
+  assumed 2026-11-30, not confirmed: notes-round §Q17 (a)). Block structure follows CommonMark.
+- **R-3.1.73** Formulas (docs/proposals/notes-round.md §3.6, step 2): `$…$` is inline and `$$…$$`
+  display math, read as pulldown-cmark's math extension reads them: the opening `$` not followed by
+  white space, the closing `$` not preceded by it; `\$` is a dollar (CommonMark's backslash escape);
+  in a code span or block a `$` is text. One rule is added, pandoc's `tex_math_dollars` currency
+  guard: inline math whose closing `$` is followed directly by a digit is text, so `$5 and $10`,
+  `$20–$30`, `$20,000 and $30,000` and `US$5 and US$10` stay prose (assumed 2026-11-30, not
+  confirmed: notes-round §Q16 (a); pulldown-cmark alone reads `$20–$30` as the formula `20–`). A
+  formula is like a code span: nothing in it is a link, tag or inline style for the index, backlinks
+  and lint (R-3.1.8). The parse gives each formula in `math` (`display`, `span` with its dollars,
+  `content_span` the source between them, and `tex` the TeX as pulldown-cmark reads it, without
+  the `> ` markers or indentation of a quote's or list item's lines), left out of the JSON when
+  there are none. A span the currency guard turns down is read again as it reads without math, so
+  the links, code spans and styles in it are what they are in any text. A heading's or a link's text
+  keeps a formula as written, so a title does not change, and reads currency text as the text it is,
+  its markup left out as elsewhere (`# Head $5 **bold** ($5)` is "Head $5 bold ($5)", as before
+  formulas were read); in a task line a formula is part of the
+  title and the tokens are read as before. Text without a `$` parses exactly as it did before
+  formulas were read, and prose with prices holds no formula (property tests pin both).
 - **R-3.1.9** A fenced code block whose info string's first word is exactly `query` is a query block;
   its query is the text between the fences (```` ```query ```` and ```` ```query sort:due ```` are;
   ```` ```queryx ```` is not).
@@ -435,7 +454,8 @@ them)
   `type: project` that is no project under R-3.1.36), `unknown-status` (an open task's `@status`
   naming no status of the vault, R-3.1.65), `invalid-project-status` (a project's `status:` other
   than R-3.1.67's), `unknown-blocker` (a `@blocked-by` id no task of the vault has, R-3.1.70),
-  `blocker-cycle` (a task whose blockers lead back to it, R-3.1.70). Info: `non-canonical-task`, `unused-attachment`, `status-on-closed-task` (a done
+  `blocker-cycle` (a task whose blockers lead back to it, R-3.1.70), `daily-note-pattern` (on
+  `.allmend/config.toml`: its `daily_note` names no note, R-3.1.74). Info: `non-canonical-task`, `unused-attachment`, `status-on-closed-task` (a done
   or cancelled task that still has `@status`, R-3.1.65),
   `floating-time` (a `@start`,
   `@due` or `@remind` time without a zone, R-3.1.62), `agents-md-unmanaged` (the root `AGENTS.md`
@@ -688,6 +708,56 @@ them)
   delta2#1) (assumed 2026-11-30, not confirmed).
   An entry whose link (its target and heading, letter case aside, names compared NFC-folded), or the note or file it resolves to from the task's note with that heading, an item of the list already has is written as that item is, its spelling and reason kept, so a list given back as bare links or by path rewrites nothing the person wrote (assumed 2026-11-30, not confirmed).
   Entries given as a task id (`t-…`, `@t-…`) are written `[[@t-…]]`, other text without a link `[[<text>]]` (but for a bullet without a link given back exactly), each link once (assumed 2026-11-30, not confirmed).
+**Daily notes**
+
+- **R-3.1.74** The daily note's path (docs/proposals/notes-round.md §3.2, step 3): `daily_note` in
+  `config.toml` (R-3.3.4) is a pattern in which `{yyyy}` is the day's year (four digits), `{MM}` its
+  month and `{dd}` its day (two digits each); every other character is literal, and any other `{…}`,
+  or a lone `{` or `}`, is refused. The result must be a portable vault path (R-3.1.1) to a note
+  (`.md`, R-3.1.57), outside `.allmend/` and with no name or folder starting with `.` (R-3.3.13). The pattern keeps its single braces, unlike a template's `{{…}}`
+  variables. It is checked where it is used, not when the config is read, so a vault with a bad one
+  still opens: `allmend lint` warns `daily-note-pattern` on `.allmend/config.toml` (R-3.1.54), and
+  opening a daily note (R-3.3.98) is `invalid` with the field `daily_note`. The default
+  `daily/{yyyy}-{MM}-{dd}.md` gives `daily/2026-11-30.md`, which reads back as its date (a property
+  test pins it for every date).
+**Templates**
+
+- **R-3.1.75** Template notes (docs/proposals/notes-round.md §3.1, step 5): every note in the folder
+  `templates` in `config.toml` names (R-3.3.4; default `templates`, at any depth, letter case
+  ignored) is a template. It is an ordinary note, shown in the notes tree, searched and edited like
+  any other, and `allmend init` makes none (assumed 2026-11-30, not confirmed: notes-round §Q1 (a)).
+  Its tasks are no tasks of the vault: they are in no task list, query, agenda, Today, lookup by
+  `@id`, task tree or task search hit, so no reminder or recurrence comes from them; `allmend lint`
+  runs none of its task checks on them (tokens, statuses, ids, recurrence, blockers), and a link with
+  a `{{…}}` in it is no broken link there. Its other links count as any note's: they backlink, are
+  linted and are rewritten on renames (R-3.1.49) (assumed 2026-11-30, not confirmed: notes-round
+  §Q2 (a)). A changed `templates` setting takes effect without parsing a note again (the index
+  rebuilds its derived tables).
+- **R-3.1.76** Expanding a template (`vault_core::format::template`, pure): `{{title}}` (the new
+  note's name, or the title of the note the text goes into), `{{date}}` (ISO `YYYY-MM-DD`, today as
+  the session sees it, R-3.1.62, or the daily note's day), `{{time}}` (`HH:MM`, 24 h),
+  `{{date+Nd}}`, `{{date-Nd}}`, `{{date+Nw}}`, `{{date+Nm}}` (whole days, weeks or months from
+  `{{date}}`, at most six digits; a month past the end of a shorter one is its last day, so
+  `{{date+1m}}` on 31 January is 28 or 29 February) and `{{cursor}}` (removed; the first one's
+  offset is given, where "Insert template" puts the cursor). Names compare ignoring ASCII case and
+  white space inside the braces; anything else in `{{…}}`, or a `{{…}}` across a line break, is kept
+  as written, so a procedure's inputs pass through. Dates are never localised (assumed 2026-11-30,
+  not confirmed: notes-round §Q3 (a)). A copy never keeps the template's ids: its frontmatter `id:`
+  line (the whole frontmatter when nothing else is left in it) and every task's `@id(…)` with the
+  space before it are dropped. A note made from a template has its first level-1 heading replaced by
+  `# <name>`, or one added after the frontmatter when it has none; the name is written as given,
+  never expanded. "Insert template" takes the body without the frontmatter, the first level-1
+  heading and the blank lines after them; "Add tasks from template" takes each top-level task with
+  its subtasks and description (R-3.1.19), dedented. In a note made from a template, a variable
+  that is the whole value of a top-level frontmatter key (`title: {{title}}`, white space after it
+  allowed) is written plain when YAML reads it back as the same string, else double-quoted with
+  escapes as R-3.1.31 writes a value, so a title such as `Q3: plan`, `'Til Friday` or `@home`
+  keeps the YAML valid and the note's other fields; anywhere else (the body, inside a longer or
+  quoted value, a nested key) the value goes in as it is (assumed 2026-12-01, not confirmed: the
+  review question on frontmatter values, its recommended answer). Property tests pin that no `@id` survives a
+  copy, unknown placeholders survive, expanding a copy again changes nothing, a template
+  without variables is copied unchanged but for its title line, and for any title a copy's
+  frontmatter is read and its `title: {{title}}` reads back as exactly the title.
 ### 3.2 Queries and views
 [docs/spec/02-queries.md](spec/02-queries.md): the filter language shared by the UI, CLI and MCP;
 saved views as markdown. `crates/vault-core/src/query/` parses a query, prints it canonically,
@@ -934,7 +1004,7 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   grouped by project: every open task, dated or not; docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md). A file that already exists is kept as it is. Each new file is a change by the
   actor that ran `init`. `init` fails if `.allmend/config.toml` exists.
 - **R-3.3.4** `open` reads `.allmend/config.toml` (TOML) with 01's keys `name`, `timezone`, `inbox` (a
-  portable path), `daily_note`, `week_start` (`monday` … `sunday`), `attachments` (a portable
+  portable path), `daily_note` (a path pattern, R-3.1.74), `week_start` (`monday` … `sunday`), `attachments` (a portable
   folder path outside `.allmend/`, a trailing `/` dropped; R-3.1.59) and `statuses` (an array of
   status names, R-3.1.65), and the claim keys of R-3.3.79: `claim_status` (a status name),
   `claim_stale_minutes` (a whole number, 1 or more) and the `[agents.<name>]` tables (`claim`,
@@ -942,7 +1012,12 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   from 0 to 1440, R-3.3.81). A missing key takes its
   default: `Vault` and `UTC`, `Inbox.md`, `daily/{yyyy}-{MM}-{dd}.md`, `monday`, `attachments`,
   `["In progress", "Blocked", "Waiting"]`; `statuses` is written back only when the file has it,
-  so a vault without it keeps the defaults (product owner, 2026-11-28).
+  so a vault without it keeps the defaults (product owner, 2026-11-28). The notes round adds
+  `templates` (the templates folder, a portable folder path outside `.allmend/`, R-3.1.75; default
+  `templates`), `daily_template` (a note, R-3.3.98; no default) and `bookmarks` (a note, R-3.3.99;
+  default `Bookmarks.md`), each a portable path outside `.allmend/` (the two notes ending in `.md`,
+  with no name or folder starting with `.`, R-3.3.13)
+  and written back only when the file has it.
   There is no projects folder (R-3.1.36): a `projects` key from an older vault is an unknown key.
   Every new vault
   records `timezone = "UTC"`, whichever client creates it (`allmend init`, the desktop app, the web
@@ -1255,8 +1330,13 @@ routes write the same way. Text output is English.
   files that are not notes, one per line with the size and the notes linking to it (`--json`:
   `attachments` as in R-3.3.49). `allmend lint` adds `unused-attachment` for the vault's attachments
   folder (R-3.1.59) (docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md).
-- **R-3.3.69** `allmend note new <title> [--folder <folder>]` creates a note as R-3.10.15 does, as
-  `cli`, printing `Created <path>`; `--json` gives `path` and `change`.
+- **R-3.3.69** `allmend note new <title> [--folder <folder>] [--template <name>]` creates a note as
+  R-3.10.15 does, as `cli`, printing `Created <path>`; `--json` gives `path` and `change`. With
+  `--template`, the note is made from the template (R-3.10.39) whose path, file name (with or
+  without `.md`) or title is `<name>`, letter case ignored, else from any note `<name>` names as a
+  `[[link]]` does; none is exit 1. Its `{{date}}` is today in the vault's zone, as for
+  `allmend daily` (docs/proposals/notes-round.md §3). `allmend templates` lists the templates by title, one
+  `<path>  <title>` line each; `--json` gives `[{path, title}]`.
 - **R-3.3.70** `allmend folder new <path>` creates an empty folder as R-3.10.15 does, printing
   `Created <path>`; `--json` gives `path` and `change` (null: no file is written). A folder that
   exists, holding a file or empty, is a conflict (exit code 4).
@@ -1662,6 +1742,53 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   the vault opens, beside history compaction (R-3.3.12), day files older than 30 days are removed
   (one that can't be removed is removed at a later open). `allmend-server`'s remote MCP keeps no read log. An agent that reads the files directly
   (a shell, its own file tools) leaves no trace: the log covers reads through Allmend only.
+- **R-3.3.98** Today's daily note (docs/proposals/notes-round.md §3.2, step 3): the op
+  `open_daily_note { date }` (`YYYY-MM-DD`; absent: today as the session sees it, in the vault's
+  zone through the CLI) gives the day's note under `daily_note` (R-3.1.74) in `created`. When no
+  note has that path (letter case ignored) it is written first, holding `# YYYY-MM-DD` (the date,
+  ISO, the same on every device and for every agent; assumed 2026-11-30, not confirmed:
+  notes-round §Q8 (a)), as one change by the actor, undoable, its folders made as needed; a note
+  that exists is returned in its own spelling and nothing is written, so opening it again, or on a
+  second device, makes no second note (two devices that both make it offline write the same path,
+  and the merge keeps both texts, section 3.4). A pattern that names no note is `invalid` with the
+  field `daily_note`. When `daily_template` names a note, a new daily note is that template's
+  expansion (R-3.1.76) for the day: titled `# YYYY-MM-DD`, `{{date}}` being that day; a
+  `daily_template` naming no note is passed over and the date heading written, so the day's note
+  always opens (assumed 2026-11-30, not confirmed: notes-round §Q5 (a)). `set_daily_template {
+  template }` sets the key (`null` removes it) as one minimal edit of `config.toml` by the actor,
+  recorded in history; a template that is no note is `notFound` with field `template`. `allmend daily [--date YYYY-MM-DD]` runs it as the actor
+  `cli` and prints the note's path; `--json` gives `{path, created, change}` (`change` the id
+  `allmend undo` takes, null when nothing was written); a date that is not `YYYY-MM-DD`, or a
+  pattern that names no note, exits 1. MCP gets no tool for it in this round: agents append with
+  `append_to_note` to the path the guide names. The agent guide says a day's note is where
+  `daily_note` says (by default `daily/{yyyy}-{MM}-{dd}.md`) and names `allmend daily`: one guide
+  serves every vault (R-3.3.71), so it names the key and its default, not one vault's value.
+- **R-3.3.99** Bookmarks (docs/proposals/notes-round.md §3.5, step 4): the vault's bookmarks are the
+  note `bookmarks` in `config.toml` names (default `Bookmarks.md` at the root), one link per list
+  item: a list item (`-`, `*`, `+` or a number) that is not a task and holds a link is a bookmark,
+  its first link the bookmark; every other line is kept and ignored. The note syncs and merges as
+  any note, renames rewrite its links (R-3.1.49), agents read and edit it, and in a shared vault
+  every member shares it (assumed 2026-11-30, not confirmed: notes-round §Q13 (a)).
+  `bookmarks()` gives `{ vault, path, items }`, each item `{ line, link, text, state }` (its line,
+  1-based; the link as written; its own text; what it points at now from the index alone, as
+  `link_states` gives it, R-3.10.38, `missing` kept, never dropped). `bookmark { target }` (a note,
+  with a heading, or a file, as `LinkTo`; a task or a web address is `invalid` with field
+  `target`) writes the link `link_for` gives as `- <link>` after the last bookmark, or at the note's
+  end after a blank line; a missing note is made holding `# Bookmarks` (English in every locale, as
+  `Inbox.md` is), a blank line and the item. A target a bookmark already points at (the same note or
+  file, and heading, letter case aside) writes nothing. `unbookmark { line, link }` removes that one
+  line; `move_bookmark { line, link, before }` moves it just before the bookmark on `before`, or after the
+  last one (`null`). A new bookmark, or a moved one going to the end, goes after the last bookmark's
+  continuation lines and nested items, their indentation counted in columns with a tab to the next
+  multiple of four (as CommonMark reads it). A line that is no bookmark (the note changed since it
+  was read) is `invalid`. `link` is the bookmark's link as `bookmarks()` gives it; a bookmark on
+  `line` whose first link differs (its kind, syntax, target or heading: a bookmark was added or
+  removed above since the list was read) is `invalid` with field `link` and nothing is written, so
+  a stale line never removes or moves another bookmark (assumed 2026-12-01, not confirmed: the
+  review question on stale lines, its recommended answer; `before` is not checked, a stale one
+  moving the bookmark to another place, no bookmark lost).
+  Each write is one change by the actor, undoable. A property test pins that a bookmarked note
+  stays bookmarked through any rename or move.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -1669,8 +1796,7 @@ time zone for labels come in with the call); the rules below are its binding for
 rules from docs/decisions/2026-11-25-merge-winner-rules-and-history-retention.md and the diff choice
 in docs/decisions/2026-11-25-merge-uses-its-own-diff-over-atoms-instead-of-diffy.md.
 
-**Merging a note** (`merge3(base, local, remote)`)
-
+**Merging a note** (`merge3(base, local, remote)`) The bookmarks note is no backlink of what it bookmarks: "Linked from" leaves it out, though its links still follow a rename (assumed 2026-11-30, not confirmed).
 - **R-3.4.1** If local equals remote, or remote equals the base, the result is local byte for byte;
   if local equals the base, it is remote. So merging a text with itself gives it back.
 - **R-3.4.2** The versions are compared as atoms: lines with their terminators, except that a
@@ -1924,7 +2050,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   arrows, Home and End move between them). Tasks lists, in order: Capture, Inbox, Today, Upcoming,
   Views, Projects, Agents (R-3.6.82); Capture opens quick capture, the others are places, each with its own address.
   Beside Projects is its "+" ("New project", R-3.6.43) and below it the projects (links to their
-  pages). Notes has "Recent" (the last 5 notes opened on this device that still
+  pages). Notes has "Today's note" (R-3.6.103), then "Bookmarks" (R-3.6.105), then "Recent" (the last 5 notes opened on this device that still
   exist, newest first, by title, narrowed by the tree's filter too, R-3.6.41), then the notes tree of each open vault
   (R-3.6.41) under a "Notes" heading (the vault's name when several are open) with its filter icon and its "+"; no filter field. Changes
   and Settings, and the sync, conflict and unavailable-vault indicators, stay below both tabs. The
@@ -1934,10 +2060,12 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   one" action is the same "+" control beside its heading, a bordered button with a tooltip and
   the action's name, never a row of the list below it. The Notes place itself lists nothing: it
   points to the tree (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md, docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
-- **R-3.6.2** The app opens on Today, and an unknown address shows Today.
+- **R-3.6.2** The app opens on Today (or, when two or more tabs were open, on the layout this
+  device last showed, R-3.6.108), and an unknown address shows Today in the shown tab (R-3.6.110).
 - **R-3.6.3** Shortcuts: `Mod-K` opens the one field, "Search or type a command" (R-3.6.54; in a note's text it makes a link, R-3.6.50; confirmed by the product owner, 2026-11-27, docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md), whose commands (the command palette) are every place and action
-  (the places and Settings, the sidebar's two tabs with their shortcuts, Search with its shortcut (R-3.6.55); quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), open folder, the three themes), filtered by words, ignoring case and accents;
-  `q` opens quick capture; `Mod-1` and `Mod-2` show the sidebar's Tasks and Notes tabs, also from a
+  (the places and Settings, the sidebar's two tabs with their shortcuts, Search with its shortcut (R-3.6.55); quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), open folder, the tab and pane commands (R-3.6.107), the three themes), filtered by words, ignoring case and accents;
+  `q` opens quick capture; `Mod-Shift-D` opens today's note (R-3.6.103); `Mod-W`, `Ctrl-Tab`,
+  `Ctrl-Shift-Tab` (desktop) and `Mod-\` work the tabs and panes (R-3.6.107); `Mod-1` and `Mod-2` show the sidebar's Tasks and Notes tabs, also from a
   field, matched by physical key where the digit needs Shift (French AZERTY); web browsers keep
   `Ctrl-1`/`Ctrl-2` for their own tabs (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md). `Mod` is Cmd on Apple platforms and Ctrl elsewhere; the other platform's
   modifier, Alt or Shift held means no match. Single-key shortcuts don't fire while typing in a field.
@@ -2225,7 +2353,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   referrer, and the web policy allows `https:` images for it (R-3.6.40, src/csp.test.ts). An image
   that can't be loaded reads "Couldn't load the image from <host>" with the button again. An
   `http:` image gets no button. Nothing is ever loaded without the click. (docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md)
-  A note embed (`![[Note]]`) stays a link. An embed the core can't resolve reads "<name>
+  A note embed (`![[Note]]`, `![[Note#Heading]]`) alone on its line draws the note, and one inside
+  a sentence is its link's chip (R-3.6.106). A file embed the core can't resolve reads "<name>
   isn't in this vault". A file card opens the file in the
   system's app on desktop (`core_open_file`, which refuses notes, `.allmend/`, paths outside the vault
   and program or script types; a refusal is shown as "Couldn't open <name>" with the reason, and
@@ -2451,6 +2580,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (in its bar, beside the formatting toolbar), in the "…" menu of every task list a place shows
   (Inbox, Today, Upcoming, a project's tasks, a saved view), and in the command palette while one of
   those is shown; `Mod-P` prints it, also from the note's text (elsewhere `Mod-P` is the browser's).
+  With two panes, what prints is the active pane's shown note or list (R-3.6.107; a pane without one
+  prints nothing, and `Mod-P` is then the browser's).
   Both open the system's print dialog, which offers saving as PDF on every platform: on the web the
   browser's; on the desktop the webview's (`window.print()`, which Tauri turns into the native print
   operation on macOS, granted by the `core:webview:allow-print` capability; WebKitGTK and WebView2
@@ -2462,11 +2593,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   do, Done or All, unless its query fixes it) and "Printed" with the date in the user's date format
   (R-3.6.7); then a note as it reads in the normal view (from the core's parse of its text as it is
   now, unsaved edits included: headings, lists, tasks as checkboxes, tokens as chips, `@id` hidden,
-  markup hidden, a note or task link as its chip's text (a task link with a checkbox glyph for its state), a web link with text followed by its address in brackets (R-3.6.96), images and other embeds,
-  Mermaid diagrams drawn in the light theme, code blocks highlighted, tables as grids (R-3.6.65), `query` blocks as their task
-  lists), or a task list as shown (its groups, and each task's checkbox, title, due date, priority
-  and project or note). No sidebar, toolbars, buttons, menus or hover actions; images and diagrams
-  have loaded first (at most 10 s). Pages are numbered in the footer ("Page 2 / 5", the word from the
+  markup hidden, a note or task link as its chip's text (a task link with a checkbox glyph for its state), a web link with text followed by its address in brackets (R-3.6.96), images and other embeds, note embeds framed as on screen without their buttons, a cut one ending in "…" (R-3.6.106),
+  Mermaid diagrams drawn in the light theme, code blocks highlighted, tables as grids (R-3.6.65), formulas as on screen
+  (R-3.6.102), `query` blocks as their task lists), or a task list as shown (its groups, and each task's checkbox, title, due date, priority
+  and project or note). No sidebar, toolbars, buttons, menus or hover actions; images, diagrams
+  and note embeds have loaded first (at most 10 s). Pages are numbered in the footer ("Page 2 / 5", the word from the
   catalogues) with `@page` margin boxes where the engine draws them (Chromium: Chrome, Edge,
   WebView2); elsewhere the print dialog's own headers and footers number the pages (docs/decisions/2026-11-27-print-and-save-as-pdf.md).
 - **R-3.6.53** The live view draws blocks from the core's parse (R-3.1.64, R-3.1.8), off the
@@ -2498,15 +2629,16 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the selection round the ends, Enter runs the selected row (a note opens, a task opens its note at
   its line (assumed 2026-11-29, not confirmed), a command runs, the search row opens the search page),
   Escape closes it; Enter pressed before the typed text's hits arrive runs the row selected once they
-  have, never a row of the earlier list. `Mod+Enter` opens a note beside the open one where the layout has room
-  *(convention)*; with one note pane it opens it as Enter does. Nothing matching says so, above the search row.
+  have, never a row of the earlier list. `Mod+Enter` on a note or task opens it beside the open one: in the other
+  pane, made where the window has room for two, else in a new tab (R-3.6.107). On a phone the open tabs come
+  first while the field is empty (R-3.6.111). Nothing matching says so, above the search row.
 - **R-3.6.55** Search (`Mod+Shift+F`, the one field's last row "Search everywhere" with the field's text (R-3.6.54), the Search command) is a page
   whose field searches as you type (R-3.2.29): hits grouped Notes, Tasks, each with its snippet and
   the matched words highlighted, a task with its checkbox and chips; filters for kind, vault (when
   several are open), folder or project, and To do · Done · All for tasks; query terms typed in the
   field (`invoice #work due:thisweek`) filter as in a view. A note hit opens the note at its line, a
   task hit its details. "Save as view" saves the field's text as a view (R-3.2.17) under a name
-  asked for. No hits says so, with the words searched.
+  asked for, its dialog with a "Bookmark it" checkbox (R-3.6.105). No hits says so, with the words searched.
 - **R-3.6.56** Find in the open note (`Mod+F` while a note is open; the browser's own find
   elsewhere): a bar above the text with the find field, match count, previous and next, match case,
   whole word (the text found and the replacement are taken literally: a backslash is a backslash,
@@ -3125,7 +3257,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   picking an item replaces it and the filter after it with the item's edit; Escape, a space,
   Backspace past the "/" or a filter matching nothing closes the menu and leaves the text as typed.
   Items, each an existing action: Link…, Link to a task…, Task, Heading 1–3, Bulleted list, Numbered
-  list, Quote, Code block, Diagram (a Mermaid fence), Table (R-3.6.66), Date (on a task line the
+  list, Quote, Code block, Diagram (a Mermaid fence), Math (a display formula's `$$` lines,
+  R-3.6.102), Table (R-3.6.66), Date (on a task line the
   date picker sets its due date; elsewhere the picked date is written as `YYYY-MM-DD`). Filtered by
   words, ignoring case and accents, against each item's name and its per-locale keywords from the
   catalogues.
@@ -3137,6 +3270,171 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   reschedule (R-3.6.46) offers the drag as a link only and takes no drop of it. A note or task from
   another vault is not linked: the editor says links work only within one vault (assumed
   2026-11-30, not confirmed).
+- **R-3.6.101** The outline (docs/proposals/notes-round.md §3.4, step 1): an open note's side panel
+  starts with "Outline", above "Linked from" (assumed 2026-11-30, not confirmed: notes-round §Q12
+  (a)): the note's headings, H1 to H6, from the core's parse the editor already runs on every edit
+  (R-3.6.49), so the list follows typing; each heading's text as the core gives it (markup removed),
+  nested by level (under the nearest heading above it with a lower level); "No headings" when there
+  are none. The heading the view's top is in (the last one at or above the first line in view) is
+  marked, following scrolling, measured at most once per animation frame. A click or Enter on a
+  heading puts the cursor at its line and scrolls that line to the top of the view, in source mode
+  too. It is a `nav` landmark named "Outline" holding nested lists, the current heading
+  `aria-current="location"`; one tab stop, the arrows, Home and End moving between the headings (a
+  roving tab index). "Linked from" stays its own landmark beside it. Below 1,100 px, and in a pane
+  of a split view (R-3.6.107), where the side panel is under the note, the note bar has an "Outline" button (`aria-expanded`) opening the same
+  list as a popover: focus goes to the current heading (else the first), Escape closes it and
+  returns focus to the button, a pick or a press elsewhere closes it. Neither prints.
+- **R-3.6.102** Formulas in the editor and in print (docs/proposals/notes-round.md §3.6, step 2):
+  KaTeX (MIT; a direct dependency at the version Mermaid already pulls, 0.18.10, one copy; docs/decisions/2026-11-30-katex-becomes-a-direct-dependency-drawing-formulas-as-mathml.md) draws
+  each formula of the core's parse (R-3.1.73) as MathML, which the platform's own math engine lays
+  out, so no KaTeX stylesheet or font is shipped and the policy stays `style-src 'self'; font-src
+  'self'` (assumed 2026-11-30, not confirmed: notes-round §Q18 (a); the look varies a little between
+  Chromium and WebKit). KaTeX is loaded only when a note shows a formula and runs with `output:
+  "mathml"`, `trust: false` (no `\href`, `\url`, `\includegraphics` or `\html…`), `maxExpand: 1000`
+  and `strict: "ignore"`, building DOM nodes, never an HTML string; a failure is caught, not drawn
+  by KaTeX. In the live view a formula within a line draws in the line, its source showing while
+  the cursor is inside or beside it (as a link's chip, R-3.6.96); display math alone on its lines
+  draws as a centred block in their place, its source showing on the cursor's lines (as a diagram,
+  R-3.6.48); a formula in a table's cell draws in the grid (R-3.6.65). A formula KaTeX can't read,
+  or a library that can't be loaded, shows its source in the error colour with "This formula can't
+  be drawn: <reason>" as its tooltip: never a blank or a crash. A formula is drawn when it comes into
+  view and again only when its source changes; a note with 500 formulas stays within R-3.6.49's
+  frame (pinned by tests: its parse, its specs and decorations, and KaTeX drawing 500 formulas in
+  under 100 ms). The "/" menu's "Math" writes `$$`, an empty line with the cursor on it, and `$$`
+  (R-3.6.99). Print draws formulas as on screen, waiting for them as for diagrams (R-3.6.52). Task
+  lists, titles, the preview card and search snippets show a formula's source as text.
+- **R-3.6.103** Today's note (docs/proposals/notes-round.md §3.2, step 3): "Today's note" opens the
+  note for the device's today (R-3.6.32) in the vault new things go to, made first when missing
+  (R-3.3.98): a row at the top of the sidebar's Notes tab, above Recent (on phones in the drawer's
+  Notes tab), and a command in the one field (R-3.6.54) with the shortcut `Mod-Shift-D` (R-3.6.3),
+  which on the web is taken from the browser's "Bookmark all tabs" (assumed 2026-11-30, not
+  confirmed: notes-round §Q6 (a), §Q7 (a)). A `daily_note` that names no note says "The daily note
+  path in config.toml (daily_note) isn't valid, so today's note can't be opened."; any other
+  failure says why.
+- **R-3.6.104** Templates in the app (docs/proposals/notes-round.md §3.1, step 5): one template
+  picker, a dialog named for what it does ("New note from template", "Insert template", "Add tasks
+  from template") holding a combobox "Find a template" over a listbox "Templates" of the template
+  notes (R-3.10.39), each with its title and path, narrowed by words (ignoring case and accents, as
+  the one field matches); Up and Down move (wrapping), Enter or a click picks, Escape closes and
+  returns focus. With no templates it says that a template is any note in the templates folder.
+  "New note from template…" is in the notes tree's "+" and a folder's row menu after "New note":
+  the picker, then the name dialog, then `create_note` with the template, the new note opened; the
+  one field's command "New note from template" does the same at the top level of the vault new
+  things go to. The "/" menu's last item, "Template", inserts the template's text
+  (`template_text`, `{{title}}` this note's title) where the "/" was as one ordinary edit, the
+  cursor at `{{cursor}}` or after the text. "Add tasks from template…" is in the "…" menu of the
+  Inbox's and a project's task list (`add_tasks_from_template` to that place, with Undo); a
+  template without tasks says so. "Use as daily template" is in a template's row menu in the notes
+  tree (`set_daily_template`, R-3.3.98). Variables are English words in every locale; only the
+  text around them is translated.
+- **R-3.6.105** Bookmarks in the app (docs/proposals/notes-round.md §3.5, step 4): a "Bookmarks"
+  section in the sidebar's Notes tab, below "Today's note" and above "Recent", hidden while there
+  are none (assumed 2026-11-30, not confirmed: notes-round §Q14 (a)): a `nav` named "Bookmarks"
+  listing each vault's bookmarks (R-3.3.99) in the note's order (under the vault's name when
+  several vaults have some), each by its own text, else its note's title (`Title › Heading` for a
+  heading), its file's name; a note opens as a note, a view (a note the vault lists as a view) as
+  its task list, a PDF or image as its page, another file in the system's app. A bookmark that
+  points nowhere shows its link as written, marked "missing" (in words, so screen readers say it),
+  and stays until removed. Each row has a "…" menu: "Move up", "Move down", "Remove bookmark";
+  `Mod-Shift-Up` and `Mod-Shift-Down` on a focused bookmark move it (focus stays on it), and a
+  bookmark dragged onto another goes before it. The section's own "…" has "Edit bookmarks", which
+  opens the bookmarks note. "Bookmark" / "Remove bookmark" is in the open note's "…" menu, the notes
+  tree's row menu of a note or a file, and a view's "…" menu; the one field has "Bookmark this
+  note" ("Remove bookmark" once it is) while a note is open. A search is bookmarked by saving it as
+  a view: the search page's "Bookmark this search" opens "Save as view" with "Bookmark it" ticked
+  ("Save as view" leaves it unticked), and the saved view is then bookmarked (assumed 2026-11-30,
+  not confirmed: notes-round §Q15 (a)). A failed write says why in a toast.
+- **R-3.6.106** Note embeds in the app (docs/proposals/notes-round.md §3.3, step 6): in the live
+  view an embed of a note (`![[Note]]`, `![[Note#Heading]]`; a target without an extension other
+  than `.md`, R-3.6.36) alone on its line, white space around it allowed, draws off the cursor's
+  line as the note, read-only, in a frame, from the core's `embed` (R-3.10.40): a `group` named
+  "Embedded note: <name>", its header the note's icon, its name (its title, `Title › Heading` for a
+  section) and "Open", which opens the note at the section's heading (at its top for a whole note);
+  a double-click on the frame, but not on its links or buttons, does the same. Its text is drawn by
+  the one read-only renderer print uses (`ReadOnlyNote`, app/src/shell/print/ReadOnlyNote.tsx), as
+  the note reads in the normal view: checkboxes show their state but are no controls, links are
+  chips that open on a click as written in the embedded note, file embeds draw as files, `query`
+  blocks as their task lists (assumed 2026-11-30, not confirmed: notes-round §Q9 (a)). No cursor
+  goes into it and nothing in it is edited: the cursor moves onto the embed's line, where the embed
+  shows as typed, and Mod+Enter there opens the note (R-3.6.97); a pause over its header shows the
+  link's preview card. An embed of a note inside a sentence, a list item, a quote or a table cell
+  is its link's chip (R-3.6.96) (assumed 2026-11-30, not confirmed: notes-round §Q11 (a)). A missing
+  note reads "“<target>” isn't in this vault"; a missing heading "“<heading>” isn't in “<title>”"
+  with "Open" to the note. Embeds alone on their lines inside an embed draw nested in it; one of a
+  note already drawn above it (the note itself included) is its note's chip marked "Embedded
+  above", one deeper than three "Too deeply embedded", one past the 50 notes an embed draws its
+  plain chip (assumed 2026-11-30, not confirmed: notes-round §Q10 (a); the 50 is a bound of this
+  step). A cut embed (R-3.10.40's 300 lines) ends with "Show the rest in the note", which opens the
+  note at its first line not shown. An embed is asked for when it is drawn and again on each new
+  vault revision, so it follows its note while open (as chips do, R-3.6.96); typing elsewhere asks
+  nothing. A note with 50 embeds keeps its specs and decorations within one frame (R-3.6.49; pinned
+  by a test). Print draws embeds the same way (R-3.6.52).
+- **R-3.6.107** Tabs and split view in the app (docs/proposals/notes-round.md §3.7, step 7): the main
+  area is one pane, or two side by side, and each pane has its own tabs. A tab holds any place the
+  address can name (a note, Today, a project, a view, the search page…), so tasks can stand on one
+  side and a note on the other (assumed 2026-11-30, not confirmed: notes-round §Q19 (a), §Q21 (a)). A pane's tab strip (the
+  WAI-ARIA tabs pattern, manual activation: the arrows, Home and End move the focus, Enter or Space
+  shows the tab, Delete closes it) shows only once two tabs are open, in either pane (assumed 2026-11-30, not confirmed:
+  §Q20 (a)); each tab is named by its place's title (a note's from its file) and has a close button
+  "Close “<title>”" for the pointer; a middle click on a tab closes it. There is no limit on tabs:
+  the strip scrolls sideways when they don't fit (assumed 2026-11-30, not confirmed: §Q25 (a)). Mod+click or a middle click on a
+  link to a place, on a notes-tree row, and "Open in new tab" in a note's (or a viewable file's)
+  tree menu open it in a new tab right of the shown one, shown; a plain click opens it in the
+  shown tab, as before. "Open to the side" (the tree menu, and Mod+Enter in the one field, R-3.6.54)
+  opens it in the other pane, made when there is one pane and the main area has room for two
+  (a window at least 1,360 px wide: 1,100 px beside the sidebar), else in a new tab. At most two
+  panes. The pane last clicked or focused is the active one, marked by an accent along its top; the
+  address (R-3.6.110), the window's title, print (R-3.6.52), find from the page (R-3.6.56), the
+  one field's Attach (R-3.6.38) and every navigation act on its shown tab. Two panes are `region`s named "Left pane" and "Right pane", their strips
+  "Tabs in the left pane" and "Tabs in the right pane" (one pane's "Tabs"), and a page heading in
+  each, with its own id. The divider between them is a `separator` with `aria-valuenow` (the left
+  pane's share, 20 to 80 %), moved by the pointer and by the arrows (5 %), Home and End. Opening a
+  pane moves the focus into it, closing one back to the other (WCAG 2.4.3); F6 and Shift+F6 move
+  the focus between the sidebar and the panes. Closing a pane's last tab closes the pane; closing
+  the last tab of all leaves one tab showing Today (R-3.6.2). A tab dragged onto the other pane's
+  strip moves there. Shortcuts (R-3.6.3) (assumed 2026-11-30, not confirmed: §Q23 (a)): on the desktop `Mod-W` closes the shown
+  tab (on macOS the desktop shell's default app menu, Tauri's, keeps `Cmd-W` for its "Close Window"
+  item, which takes the key first, so there the tab closes by its button, Delete or the command
+  until that menu is changed: an open question, docs/proposals/notes-round.md step 7), `Ctrl-Tab` and `Ctrl-Shift-Tab` (Control on macOS too) show the next and previous tab of
+  the active pane; everywhere `Mod-\` splits (the shown place again in a new pane beside, where
+  there is room; else in a new tab) or joins the two panes (the other pane's tabs after the active
+  one's). Web browsers keep `Mod-W` and `Ctrl-Tab` for their own tabs, so on the web those are the
+  one field's commands only: "Close tab", "Next tab", "Previous tab", with "Duplicate tab" (the
+  shown place in a new tab), "Split view"/"Join panes" and "Move tab to the other pane" where they
+  apply. Every tab showing a note follows a rename or move of it made in the notes tree, in
+  either pane; a tab whose note was deleted shows the Notes place. No announcements are made beyond the
+  tabs' own roles and states.
+- **R-3.6.108** The layout is kept per device in app storage (the browser's or webview's local
+  storage, as the sidebar's tab and Recent are, R-3.6.1), never in a vault and never synced: its
+  panes, their tabs (each a place's address), the shown tab of each, the active pane, the divider
+  and each note tab's cursor line. At the next start it comes back as left, when two or more tabs
+  were open (one tab alone opens on Today, as before, R-3.6.2) (assumed 2026-11-30, not confirmed: notes-round
+  §Q24 (a)); a tab whose address no longer reads as a place, whose vault is no longer open, or whose
+  note is gone is dropped, and a pane left without tabs goes
+  (docs/decisions/2026-11-30-the-tab-layout-is-per-device-ui-state-in-local-storage.md).
+- **R-3.6.109** One document per note: the same note shown in two panes is one document with one
+  save path and one version, so the two never save over each other; what is typed in one shows in
+  the other at once and is saved once; each keeps its own cursor, scroll and undo. Only the shown
+  tab of each pane is drawn: an inactive tab keeps no editor, only its place and its cursor's line,
+  and opens again from the files at that line. When a tab's editor goes (another tab shown, the tab
+  closed, its pane joined) its unsaved text is saved first; if that fails it is kept and comes
+  back when the note is opened again (R-3.6.20, E13); a note opened again while that save runs
+  opens once it has landed
+  (docs/decisions/2026-11-30-one-document-per-note-the-editors-of-a-note-share-its-versio.md).
+- **R-3.6.110** The address is the active pane's shown tab's route: `#/notes/<path>` and every other
+  address work as before and open in the shown tab (assumed 2026-11-30, not confirmed: notes-round §Q26 (a)); an address the app
+  starts at that names a place opens in the restored layout's active tab, one that names none
+  shows the restored layout. Following a link, showing another tab or opening one is a step in the
+  window's history, marked with its tab; Back and Forward retrace these steps: a step made in a tab
+  still open shows that place in that tab again and makes it active, a step of a closed tab opens
+  in the active tab (docs/decisions/2026-11-30-back-and-forward-retrace-the-window-s-steps-across-tabs.md).
+- **R-3.6.111** Phones and narrow windows (below 768 px, the drawer layout, R-3.6.11): no tab strip
+  and no split; only the active pane's shown tab is drawn, and the open tabs of both panes are
+  listed first in the one field while it is empty ("Open tabs", the shown one marked "Shown now"),
+  where picking one shows it. The panes are kept, so a wider window shows the split again
+  (assumed 2026-11-30, not confirmed: notes-round §Q22 (a); keeping the second pane rather than closing it into a tab is a
+  convention of step 7).
+
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -3536,7 +3834,8 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   first class notes in our new notes navigation tab."; docs/decisions/2026-11-27-new-folder-makes-an-empty-folder-numeric-dates-follow-the-da.md). With `root`, only that
   folder and what is under it. A hidden folder (`.allmend/`, any segment starting with `.`) is
   `invalid` as `root` and never listed, nor is a file whose name starts with `.` (R-3.1.68).
-- **R-3.10.15** `create_note { folder, name }` writes `<folder>/<stem>.md` holding `# <name>`
+- **R-3.10.15** `create_note { folder, name, template? }` writes `<folder>/<stem>.md` holding `# <name>`
+  (with `template`, that template's expansion, R-3.10.39)
   (`""`: the root); the stem is the name made portable as R-3.1.53 makes a promoted note's
   (`#`, `[`, `]` also become `-`; `Untitled` when nothing is left), with ` 2`, ` 3`, … when taken
   (letter case ignored). `create_folder { path }` makes each segment portable the same way and
@@ -3855,7 +4154,8 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
 - **R-3.10.38** Links in the session's shapes (docs/proposals/friendlier-linking.md §3.1; decision 2026-11-30-linking-is-made-friendlier-chips-a-preview-card-one-picker-a):
   the core alone writes link syntax. `link_for(from, to, text, in_table_cell)` gives `[[T]]`,
   `[[T|text]]` (text only when it differs from what the chip would show anyway, R-3.6.96),
-  `[[T#Heading]]`, `[[@id]]`/`[[@id|text]]`, or `[text](https://…)` for a web address, and is
+  `[[T#Heading]]`, `[[@id]]`/`[[@id|text]]`, `[[path]]`/`[[path|text]]` for a file that is not a
+  note (its path; text only when it is not the file's name; R-3.3.99), or `[text](https://…)` for a web address, and is
   checked before it is given: parsed and resolved from `from`, it points at `to`, or it is
   refused; a text with `[`, `]` or a line break is `invalid` with field `text` (R-3.1.23), an
   address that isn't `http`/`https` or has spaces or brackets `invalid` with field `address`, a
@@ -3881,6 +4181,38 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   markup delimiters, heading, list and quote markers, checkboxes and task tokens are left out,
   and code blocks, thematic breaks and HTML comments skipped. A file's kind is the notes tree's
   (R-3.10.14), and a heading is found as lint finds it (letter case and Unicode form ignored).
+- **R-3.10.39** Templates in the session's shapes (docs/proposals/notes-round.md §3.1, step 5):
+  `templates()` gives the template notes (R-3.1.75) as `{ vault, path, title }`, by title (folded),
+  then path. `template_text(template, into?)` gives `{ text, cursor }` for "Insert template": the
+  template's body (R-3.1.76) with `{{title}}` the title of `into`, `cursor` a byte offset into
+  `text` or null. `create_note { folder, name, template }` writes the template's expansion titled
+  `name` instead of `# <name>` (R-3.10.15). `add_tasks_from_template { template, target }` adds the
+  template's tasks (R-3.1.76), `{{title}}` being the title of the note they go into, where
+  `create_task` would put a task at `target` (the inbox, a note, a project, under or before a
+  task), indented as a task there is, without `@id`s, in one change by the actor; a template with no
+  task is `invalid` (assumed 2026-11-30, not confirmed: notes-round §Q4 (a)). A template that is no
+  note is `notFound` with field `template`. Any note can be given as a template. MCP gains no tool:
+  agents read templates as notes (the agent guide says what they are).
+- **R-3.10.40** Note embeds in the session's shapes (docs/proposals/notes-round.md §3.3, step 6):
+  `embed(from, link)` says what the embed `link` (`![[Note]]`, `![[Note#Heading]]`), written in the
+  note at `from`, draws, from the index alone, the same answer for the same vault, writing nothing:
+  `note` with the note's `path`, `title`, `heading` (as the note writes it) and its `line` (both
+  null for the whole note), `start_line`, `text`, `truncated`, `parsed` (the core's parse of `text`,
+  so the app parses nothing), `link_states` (one per link of `parsed`, resolved from the embedded
+  note, R-3.10.38) and `embeds`; `missing` when it names no note or file; `missing_heading`
+  (`path`, `title`, `heading`); `file` for a file that is not a note (drawn as R-3.6.36); `cycle`,
+  `too_deep` and `limit` (`path`, `title`), drawn as links. `text` is the note's lines after its
+  frontmatter and, when only blank lines come before it, its title heading; for a heading (the
+  first one matching it ignoring case, as R-3.1.49 matches headings), the lines below it up to the
+  next heading of the same or a higher level; blank lines at either end left out; at most 300 lines,
+  `truncated` when more were cut. `embeds` are the embeds alone on their lines in `text` (white space
+  around allowed) that don't name a file, each with its line in `text` and resolved from the
+  embedded note the same way: a note already drawn above it (`from` itself included) is `cycle`;
+  an embed below a third (the call's own being the first) `too_deep` (assumed 2026-11-30, not
+  confirmed: notes-round §Q10 (a)); after 50 notes drawn by one call, in reading order, `limit`
+  (assumed 2026-11-30, not confirmed: a bound the proposal leaves open, so the work is at most 50
+  times 300 lines). Both bridges carry it (`core_embed`, `embed`); MCP and the CLI gain nothing:
+  agents read `![[…]]` as written, and the full guide's link table says what it shows.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

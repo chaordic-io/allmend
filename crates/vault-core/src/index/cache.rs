@@ -91,7 +91,8 @@ impl Index {
             if !consistent || index.files.contains_key(&entry.path) {
                 return Err(CacheError::Corrupt);
             }
-            index.derived.add(&entry);
+            let template = index.is_template(&entry.path);
+            index.derived.add(&entry, template);
             index.files.insert(entry.path.clone(), entry);
         }
         index.refresh_projects();

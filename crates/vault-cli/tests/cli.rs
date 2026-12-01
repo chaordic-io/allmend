@@ -2515,3 +2515,184 @@ fn r_3_3_92_instance_without_as_is_a_usage_error_outside_a_vault_too() {
     }
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn r_3_3_98_daily_prints_and_creates_the_day_s_note_once() {
+    // R-3.3.98: `allmend daily` opens the day's note at `daily_note` (R-3.1.74), creating it
+    // with its date as its title only when it is missing; `--json` says whether it was made.
+    let tmp = init();
+    let dir = tmp.path();
+    assert_eq!(
+        ok(dir, &["daily", "--date", "2026-11-30"]),
+        "daily/2026-11-30.md\n"
+    );
+    assert_eq!(read(dir, "daily/2026-11-30.md"), "# 2026-11-30\n");
+    let v = json(dir, &["daily", "--date", "2026-11-30"]);
+    assert_eq!(v["path"], "daily/2026-11-30.md");
+    assert_eq!(v["created"], false);
+    assert!(v["change"].is_null());
+    // Without `--date`, today in the vault's zone.
+    let path = json(dir, &["daily"])["path"].as_str().unwrap().to_owned();
+    let day = path
+        .strip_prefix("daily/")
+        .unwrap()
+        .strip_suffix(".md")
+        .unwrap();
+    assert!(day.parse::<jiff::civil::Date>().is_ok(), "{path}");
+    // A made note's change can be undone.
+    let v = json(dir, &["daily", "--date", "2026-12-24"]);
+    assert_eq!(v["created"], true);
+    ok(dir, &["undo", v["change"].as_str().unwrap()]);
+    assert!(!dir.join("daily/2026-12-24.md").exists());
+    // Exactly `YYYY-MM-DD`: a basic-format date, a time or an offset is refused, not dropped
+    // (regression, review finding vault-cli#2: jiff's parser took them and kept the date part).
+    for date in [
+        "30.11.2026",
+        "20261130",
+        "2026-11-30T10:00",
+        "2026-11-30T23:00-08:00",
+        "+002026-11-30",
+    ] {
+        let r = refused(dir, &["daily", "--date", date], "", 1);
+        assert!(r.err.contains("is not a date"), "{}", r.err);
+    }
+    assert!(!dir.join("daily/2026-11-30T10:00.md").exists());
+}
+
+/// The day it is now in `zone`, `YYYY-MM-DD`.
+fn day_in(zone: &str) -> String {
+    jiff::Timestamp::now()
+        .in_tz(zone)
+        .unwrap()
+        .date()
+        .to_string()
+}
+
+/// Runs `args` on the vault `dir` with the system's time zone `zone`; it must succeed without
+/// logging an error (E9); its `--json` answer.
+fn json_in_zone(dir: &Path, zone: &str, args: &[&str]) -> Value {
+    let mut all = vec!["--vault", dir.to_str().unwrap(), "--json"];
+    all.extend_from_slice(args);
+    let r = run_in_zone(dir, &all, zone);
+    assert_eq!(r.code, 0, "{args:?}: {}{}", r.out, r.err);
+    let errors = test_support::error_log_lines(&r.err);
+    assert!(errors.is_empty(), "{args:?} logged errors: {errors:#?}");
+    serde_json::from_str(&r.out).unwrap()
+}
+
+#[test]
+fn r_3_3_98_daily_and_a_template_s_date_are_the_vault_s_day_not_the_system_s() {
+    // R-3.3.98, notes-round §3: "today" through the CLI is the day in the vault's zone
+    // (Europe/London here). Regression (review finding vault-cli#1): the CLI took the system's
+    // day. At any moment one of UTC+14 and UTC-12 is on another day than London, so one of the
+    // two runs below tells the zones apart, whatever the hour.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(
+        dir.join("templates/Day.md"),
+        "# Day
+
+On {{date}}
+",
+    )
+    .unwrap();
+    for (i, zone) in ["Pacific/Kiritimati", "Etc/GMT+12"].into_iter().enumerate() {
+        // Around London's midnight the day may change between the reads: try again then.
+        for attempt in 0..3 {
+            let before = day_in("Europe/London");
+            let path = json_in_zone(dir, zone, &["daily"])["path"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let name = format!("N{i}-{attempt}");
+            let made = json_in_zone(dir, zone, &["note", "new", &name, "--template", "Day"]);
+            let text = read(dir, made["path"].as_str().unwrap());
+            if day_in("Europe/London") != before {
+                continue;
+            }
+            assert_eq!(path, format!("daily/{before}.md"), "TZ={zone}");
+            assert_eq!(text, format!("# {name}\n\nOn {before}\n"), "TZ={zone}");
+            break;
+        }
+    }
+}
+
+#[test]
+fn r_3_1_74_lint_and_daily_report_a_bad_daily_note_pattern() {
+    // R-3.1.74: a pattern that names no note still opens the vault; `allmend lint` warns
+    // `daily-note-pattern` and `allmend daily` says why (exit 1), writing nothing.
+    let tmp = init();
+    let dir = tmp.path();
+    let config = read(dir, ".allmend/config.toml").replace("{yyyy}-{MM}-{dd}", "{date}");
+    std::fs::write(dir.join(".allmend/config.toml"), config).unwrap();
+    let r = refused(dir, &["lint"], "", 5);
+    assert!(
+        r.out
+            .contains(".allmend/config.toml: warning daily-note-pattern:"),
+        "{}",
+        r.out
+    );
+    let r = refused(dir, &["daily", "--date", "2026-11-30"], "", 1);
+    assert!(r.err.contains("{date}"), "{}", r.err);
+    assert!(!dir.join("daily").exists());
+}
+
+#[test]
+fn r_3_10_39_templates_lists_and_note_new_template_expands() {
+    // R-3.10.39, R-3.1.75, R-3.1.76: `allmend templates` lists the templates folder's notes by
+    // title; `note new --template` names one by title, file name or path; its tasks are no
+    // tasks until copied, and lint passes over them.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(
+        dir.join("templates/Meeting.md"),
+        "# Meeting\n\nOn {{date}}\n- [ ] Send notes @due({{date+1d}}) @id(t-tmpl)\n",
+    )
+    .unwrap();
+    assert_eq!(ok(dir, &["templates"]), "templates/Meeting.md  Meeting\n");
+    assert_eq!(
+        json(dir, &["templates"]),
+        serde_json::json!([{ "path": "templates/Meeting.md", "title": "Meeting" }])
+    );
+    assert!(!ok(dir, &["ls"]).contains("Send notes"));
+    let r = vault(dir, &["lint"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    for name in ["meeting", "Meeting.md", "templates/Meeting"] {
+        let v = json(
+            dir,
+            &[
+                "note",
+                "new",
+                "Kick-off",
+                "--folder",
+                "m",
+                "--template",
+                name,
+            ],
+        );
+        let path = v["path"].as_str().unwrap().to_owned();
+        let text = read(dir, &path);
+        assert!(text.starts_with("# Kick-off\n\nOn "), "{text}");
+        assert!(text.contains("- [ ] Send notes @due("), "{text}");
+        assert!(!text.contains("@id(") && !text.contains("{{"), "{text}");
+    }
+    assert!(ok(dir, &["ls"]).contains("Send notes"));
+    let r = refused(dir, &["note", "new", "X", "--template", "Nope"], "", 1);
+    assert!(
+        r.err.contains("no template or note is called `Nope`"),
+        "{}",
+        r.err
+    );
+    assert!(!dir.join("X.md").exists());
+    // R-3.3.69: a name no template has is any note it names, as a `[[link]]` does; the note
+    // used as the template stays as it was.
+    std::fs::create_dir_all(dir.join("Notes")).unwrap();
+    let plan = "# Plan\n\nFor {{title}}\n";
+    std::fs::write(dir.join("Notes/Plan.md"), plan).unwrap();
+    let v = json(dir, &["note", "new", "Launch", "--template", "Plan"]);
+    assert_eq!(v["path"], "Launch.md");
+    assert_eq!(read(dir, "Launch.md"), "# Launch\n\nFor Launch\n");
+    assert_eq!(read(dir, "Notes/Plan.md"), plan);
+}

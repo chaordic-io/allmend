@@ -25,6 +25,9 @@ const LINES = [
   "[link](https://example.com) and `code` and ~~gone~~",
   "***both*** **open",
   "![[photo.png]]",
+  "![[Plan]]",
+  "  ![[Plan#Goals]]  ",
+  "See ![[Plan]] here.",
   "![alt](https://example.com/x.png)",
   "> quoted **b**",
   "> > deeper",
@@ -73,13 +76,13 @@ function sourceLines(text: string): { from: number; to: number }[] {
 
 const textOf = (item: Extract<PrintItem, { kind: "line" }>) => item.parts.map((p) => (p.kind === "text" ? p.text : "")).join("");
 
-describe("R-3.6.52: the print layout's properties", () => {
+describe("R-3.6.52, R-3.6.106: the print layout's properties", () => {
   it("prints every line once, with only the hidden and replaced syntax gone, and each block once", () => {
     fc.assert(
       fc.property(note, (text) => {
         const specs = buildSpecs(coreParse("a.md", text), text);
         const items = printLayout(text, specs);
-        const blocks = specs.filter((s): s is Extract<DecoSpec, { type: "diagram" | "codeblock" | "query" | "table" }> => s.type === "diagram" || s.type === "codeblock" || s.type === "query" || s.type === "table");
+        const blocks = specs.filter((s): s is Extract<DecoSpec, { type: "diagram" | "codeblock" | "query" | "table" | "noteEmbed" }> => s.type === "diagram" || s.type === "codeblock" || s.type === "query" || s.type === "table" || s.type === "noteEmbed");
         const replacing = specs.filter((s): s is Replacing => REPLACING.has(s.type));
         const lines = sourceLines(text);
         const inBlock = (line: { from: number; to: number }) => blocks.some((b) => b.from <= line.from && line.from <= b.to);
@@ -91,6 +94,9 @@ describe("R-3.6.52: the print layout's properties", () => {
           else if (!inBlock(line)) expected.push({ kind: "line", ...line });
         }
         expect(items.map((i) => i.kind)).toEqual(expected.map((e) => e.kind));
+        // R-3.6.106: a note embed alone on its line is a block that knows its line.
+        const embedLines = lines.flatMap((line, n) => (specs.some((s) => s.type === "noteEmbed" && s.from === line.from) ? [n + 1] : []));
+        expect(items.flatMap((i) => (i.kind === "block" && i.block.kind === "noteEmbed" ? [i.block.line] : []))).toEqual(embedLines);
         let shown = 0;
         expected.forEach((e, i) => {
           const item = items[i];

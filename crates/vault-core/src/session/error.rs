@@ -214,6 +214,8 @@ impl From<OpError> for ApiError {
             | OpError::NoTaskWithId(_)
             | OpError::UnknownProject(_) => Self::not_found(e.to_string()),
             OpError::Exists(_) => Self::conflict(e.to_string()),
+            OpError::NoTasks(_) => Self::invalid(e.to_string()).with_field("template"),
+            OpError::OtherBookmark { .. } => Self::invalid(e.to_string()).with_field("link"),
             OpError::DuplicateBlockerId(ref id) => {
                 let refusal = Refusal::DuplicateBlockerId { id: id.clone() };
                 Self::invalid(e.to_string()).with_refusal(refusal)

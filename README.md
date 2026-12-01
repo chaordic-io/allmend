@@ -42,8 +42,13 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   `allmend` CLI and keeps a copy of it in a fixed folder for you (on Linux
   `~/.local/share/allmend/bin/allmend`), so an agent's setup can point there. Static Linux builds of the CLI, with checksums, come from CI for containers.
 - **Notes:** a live-preview markdown editor with a formatting toolbar, tables, code blocks with
-  syntax highlighting, Mermaid diagrams, find and replace, attachments (inline images, PDF previews),
-  a notes tree with folders and files, and print or save as PDF.
+  syntax highlighting, Mermaid diagrams, formulas (`$…$` and `$$…$$`; a price such as `$20–$30`
+  stays text), find and replace, attachments (inline images, PDF previews), a notes tree with
+  folders and files, and print or save as PDF. An outline of the note's headings beside it; a
+  note embedded in another with `![[Note]]` (read-only, with a button to open it); templates with
+  `{{title}}` and `{{date}}` filled in; today's note (Ctrl/Cmd+Shift+D), by default under
+  `daily/`; bookmarks kept in a plain `Bookmarks.md`; and tabs, with two notes (or the same note
+  twice) side by side.
 - **Tasks:** Inbox, Today, Upcoming (drag a task onto a day to reschedule it) and Projects; a checkbox
   for done (or cancelled) plus your own in-between statuses (In progress, Blocked and Waiting to
   start with), three priorities, subtasks, blockers,
@@ -58,7 +63,8 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
 - **Twelve languages:** English (US and UK), German (Germany and Switzerland), French, Italian,
   Spanish, Dutch, Swedish, Danish, Norwegian Bokmål and Finnish, with light and dark themes.
 - **The `allmend` CLI:** add, list, show, complete, edit, claim and release tasks; show, write,
-  append to, edit, rename, move and delete notes; projects, folders, files and attachments; search,
+  append to, edit, rename, move and delete notes (a new one from a template with `--template`),
+  today's note with `allmend daily`; projects, folders, files and attachments; search,
   lint, history and undo.
 - **Connect an agent** (desktop app, Settings → Agents): pick the agent app and Allmend sets it up
   with one button, after showing you the change: it runs the app's own command (Claude Code, Gemini

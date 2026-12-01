@@ -191,7 +191,7 @@ fn r_3_1_4_lint_fix_adds_a_missing_instance_in_crlf() {
     let (mut s, fs) = session(&[("n.md", note)]);
     let now = s.now_zoned();
     s.run_op(&APP, None, &|set, g| {
-        crate::lint::fix(set, now.date(), now.time_zone(), g)
+        crate::lint::fix(set, None, now.date(), now.time_zone(), g)
     })
     .unwrap();
     let text = bytes(&fs, "n.md");

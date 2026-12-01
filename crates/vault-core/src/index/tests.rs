@@ -29,6 +29,7 @@ fn config() -> IndexConfig {
         vault: "Personal".into(),
         views_dir: "views".into(),
         statuses: crate::vault::default_statuses(),
+        ..IndexConfig::default()
     }
 }
 
@@ -904,6 +905,10 @@ const PATHS: &[&str] = &[
     "views/Today.md",
     "daily/2026-11-25.md",
     "notes/B.MD",
+    // R-3.1.75: notes in the templates folder (any depth, letter case ignored) keep their tasks
+    // out of the derived tables, so their adds and removes are under the property too.
+    "templates/Meeting.md",
+    "Templates/sub/Daily.md",
 ];
 
 const LINES: &[&str] = &[
@@ -1251,6 +1256,7 @@ fn from_cache_uses_the_callers_config() {
         vault: "Renamed".into(),
         views_dir: "views".into(),
         statuses: vec!["Doing".into()],
+        ..IndexConfig::default()
     };
     let loaded = Index::from_cache(&bytes, renamed.clone()).unwrap();
     assert_eq!(loaded.config(), &renamed);
@@ -1635,5 +1641,77 @@ fn r_3_2_34_thousands_of_blockers_cost_a_lookup_per_edge() {
     assert!(
         took < Duration::from_millis(50 * slack),
         "blocks took {took:?}"
+    );
+}
+
+#[test]
+fn r_3_1_75_a_templates_tasks_leave_every_list_and_come_back_when_the_folder_changes() {
+    // R-3.1.75: tasks in the templates folder (any depth, letter case ignored) are in no list,
+    // tree, id lookup or task search; links still backlink. A new `templates` setting rebuilds
+    // the derived tables, which then equal a fresh build's.
+    let files = [
+        (
+            "Templates/a/Meeting.md",
+            "# Meeting\n\n- [ ] Send notes @id(t-tmpl) [[Room]]\n",
+        ),
+        ("Room.md", "# Room\n\n- [ ] Book it\n"),
+    ];
+    let mut ix = index(&files);
+    let all: Vec<String> = ix.tasks().map(|t| t.title().to_owned()).collect();
+    assert_eq!(all, ["Book it"]);
+    assert!(ix.task_by_id(&tid("t-tmpl")).is_none());
+    assert_eq!(ix.tasks_in_note(&vp("Templates/a/Meeting.md")), []);
+    assert_eq!(ix.backlinks(&BacklinkTarget::Note(vp("Room.md"))).len(), 1);
+    assert!(ix.is_template(&vp("templates/x.md")));
+    assert!(!ix.is_template(&vp("templates.md")));
+    assert!(!ix.is_template(&vp("my templates/x.md")));
+    let moved = IndexConfig {
+        templates_dir: "blueprints".into(),
+        ..config()
+    };
+    assert!(ix.set_config(moved.clone()));
+    assert_eq!(ix.tasks().count(), 2);
+    assert!(ix.task_by_id(&tid("t-tmpl")).is_some());
+    let fresh = Index::build(moved, files.iter().map(|(p, c)| (vp(p), (*c).to_owned())));
+    assert_eq!(ix, fresh);
+    // From the cache, under the caller's setting.
+    let bytes = ix.to_cache().unwrap();
+    let cached = Index::from_cache(&bytes, config()).unwrap();
+    assert_eq!(cached.tasks().count(), 1);
+}
+
+#[test]
+fn r_3_1_75_a_template_removed_or_renamed_across_the_folder_leaves_the_derived_tables_right() {
+    // R-3.1.75: removing a template note, and renaming a note into and out of the templates
+    // folder, keeps the id lookup and the blockers equal to a fresh build's.
+    let room = "# Room\n\n- [ ] Book it @blocked-by(t-tmpl)\n";
+    let meeting = "# Meeting\n\n- [ ] Send notes @id(t-tmpl)\n";
+    let mut ix = index(&[("templates/Meeting.md", meeting), ("Room.md", room)]);
+    let book = |ix: &Index| {
+        ix.tasks()
+            .find(|t| t.title() == "Book it")
+            .unwrap()
+            .blockers()
+    };
+    assert!(ix.task_by_id(&tid("t-tmpl")).is_none());
+    assert!(ix.rename(&vp("templates/Meeting.md"), vp("Meeting.md")));
+    assert!(ix.task_by_id(&tid("t-tmpl")).is_some());
+    assert_eq!(book(&ix).len(), 1);
+    assert_eq!(ix, index(&[("Meeting.md", meeting), ("Room.md", room)]));
+    assert!(ix.rename(&vp("Meeting.md"), vp("Templates/x/Meeting.md")));
+    assert!(ix.task_by_id(&tid("t-tmpl")).is_none());
+    assert_eq!(
+        ix,
+        index(&[("Templates/x/Meeting.md", meeting), ("Room.md", room)])
+    );
+    assert!(ix.remove(&vp("Templates/x/Meeting.md")));
+    assert!(ix.task_by_id(&tid("t-tmpl")).is_none());
+    assert_eq!(ix, index(&[("Room.md", room)]));
+    // Upserted again under the folder, then out of it by a new version elsewhere.
+    ix.upsert(vp("templates/Meeting.md"), meeting);
+    assert!(ix.task_by_id(&tid("t-tmpl")).is_none());
+    assert_eq!(
+        ix,
+        index(&[("templates/Meeting.md", meeting), ("Room.md", room)])
     );
 }

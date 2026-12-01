@@ -11,7 +11,7 @@ import { App } from "../../App";
 import de from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, demoConflict, PROJECT_PATH, websiteNote, withAgents } from "../../test/demoData";
-import { detailOf, keyOf, okResult, refOf, task } from "../../test/fakeCore";
+import { detailOf, keyOf, noteEmbed, okResult, refOf, task, VAULT } from "../../test/fakeCore";
 import { coreParse } from "../../test/coreParse";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
@@ -1075,8 +1075,10 @@ describe("R-3.6.99: the \"/\" menu", () => {
     const { root, editor } = await openNote();
     const before = editor.state.doc.toString();
     typeAtEnd(editor, "/");
+    // R-3.6.99 as amended by R-3.6.102 (docs/proposals/notes-round.md step 2): Math after Diagram;
+    // and by R-3.6.104 (step 5): Template last.
     await waitFor(() => {
-      expect(labels(root)).toEqual(["Link…", "Link to a task…", "Task", "Heading 1", "Heading 2", "Heading 3", "Bulleted list", "Numbered list", "Quote", "Code block", "Diagram", "Table", "Date"]);
+      expect(labels(root)).toEqual(["Link…", "Link to a task…", "Task", "Heading 1", "Heading 2", "Heading 3", "Bulleted list", "Numbered list", "Quote", "Code block", "Diagram", "Math", "Table", "Date", "Template"]);
     });
     typeAtEnd(editor, "merm", false);
     await waitFor(() => {
@@ -1138,6 +1140,52 @@ describe("R-3.6.99: the \"/\" menu", () => {
     });
   });
 
+  /** Types "/templ" at the end of the note, picks "Template" and waits for its picker; `template` expands to `text`. */
+  const templatePicker = async (template: NotePath, text: string, cursor: number | null) => {
+    const { root, editor, core } = await openNote(NOTE_HASH, false, createFakePlatform(), (c) => {
+      c.data.templates = [{ vault: VAULT.id, path: template, title: "Meeting" }];
+      c.data.templateTexts = { [template]: { text, cursor } };
+    });
+    const templateText = vi.spyOn(core, "templateText");
+    const before = editor.state.doc.toString();
+    typeAtEnd(editor, "/templ");
+    await waitFor(() => {
+      expect(labels(root)).toEqual(["Template"]);
+    });
+    await accept(editor);
+    const dialog = await screen.findByRole("dialog", { name: en["template.insertTitle"] });
+    return { editor, core, before, dialog, templateText };
+  };
+
+  it("\"Template\" picks a template and inserts the core's text for this note in place of the \"/\", the cursor where `{{cursor}}` was (R-3.6.104)", async () => {
+    const template = "templates/Meeting.md" as NotePath;
+    // `{{cursor}}` after non-ASCII text: the core's byte offset (13) is 10 UTF-16 units here.
+    const text = "Agenda für ✓ \n- [ ] Notes\n";
+    const { editor, core, before, dialog, templateText } = await templatePicker(template, text, new TextEncoder().encode("Agenda für ✓ ").length);
+    await userEvent.click(await within(dialog).findByRole("option", { name: /Meeting/u }));
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toBe(`${before}\n${text}`);
+    });
+    expect(templateText).toHaveBeenCalledWith(VAULT.id, template, PROJECT_PATH);
+    expect(editor.state.selection.main.head).toBe(before.length + 1 + "Agenda für ✓ ".length);
+    expect(editor.hasFocus).toBe(true);
+    await saved(core, editor);
+  });
+
+  it("\"Template\" inserts where the \"/\" was moved to by a change made while its picker was open (R-3.6.104)", async () => {
+    const template = "templates/Meeting.md" as NotePath;
+    const { editor, core, before, dialog } = await templatePicker(template, "Agenda", null);
+    // An outside change (an agent's write, the other pane) lands above the "/" meanwhile.
+    act(() => {
+      editor.dispatch({ changes: { from: 0, insert: "Intro\n" } });
+    });
+    await userEvent.click(await within(dialog).findByRole("option", { name: /Meeting/u }));
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toBe(`Intro\n${before}\nAgenda`);
+    });
+    await saved(core, editor);
+  });
+
   /** Types "Due: /date" on a new line, picks "Date" and waits for its dialog; the text before. */
   const dateOffTask = async () => {
     const opened = await openNote();
@@ -1161,6 +1209,19 @@ describe("R-3.6.99: the \"/\" menu", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: en["task.dueSave"] }));
     await waitFor(() => {
       expect(editor.state.doc.toString()).toBe(`${before}\nDue: 2026-12-24`);
+    });
+    await saved(core, editor);
+  });
+
+  it("/date writes the date where the \"/\" was moved to by a change made while its dialog was open", async () => {
+    const { editor, core, before, dialog } = await dateOffTask();
+    act(() => {
+      editor.dispatch({ changes: { from: 0, insert: "Intro\n" } });
+    });
+    fireEvent.change(within(dialog).getByLabelText(en["slash.dateTitle"]), { target: { value: "2026-12-24" } });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["task.dueSave"] }));
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toBe(`Intro\n${before}\nDue: 2026-12-24`);
     });
     await saved(core, editor);
   });
@@ -1349,5 +1410,60 @@ describe("R-3.6.100: Copy link and drag to link", () => {
     dropLink(editor, { kind: "note", vault: "v-team", path: "Elsewhere.md" });
     expect(await screen.findByText(en["link.otherVault"])).toBeInTheDocument();
     expect(editor.state.doc.toString()).toBe(before);
+  });
+});
+
+describe("R-3.6.106: note embeds in the editor", () => {
+  const EMBEDS = "# Embeds\n\nIntro\n\n![[Plan#Goals]]\n\nSee ![[Plan]] inline.\n\nEnd\n";
+  const open = () =>
+    openNote("#/notes/Embeds.md", false, createFakePlatform(), (c) => {
+      c.data.notes["Embeds.md"] = { text: EMBEDS, parsed: coreParse("Embeds.md", EMBEDS), hash: "h-embeds" };
+      c.data.embeds["Plan#Goals"] = noteEmbed("Plan.md", "Plan", "Ship it.\n", { heading: "Goals", line: 8, start_line: 10 });
+      c.data.linkStates["Plan"] = { kind: "note", path: "Plan.md" as NotePath, title: "Plan", heading_found: null };
+    });
+  const group = (root: ShadowRoot) => [...root.querySelectorAll<HTMLElement>("[role=group]")].find((g) => g.getAttribute("aria-label") === en["embed.label"].replace("{title}", "Plan › Goals"));
+
+  it("draws an embed alone on its line as the section, read-only, and one in a sentence as a chip", async () => {
+    const { root } = await open();
+    await waitFor(() => {
+      expect(group(root)?.textContent).toContain("Ship it.");
+    });
+    const chip = present([...root.querySelectorAll<HTMLElement>(".cm-link-chip:not(.note-embed__title)")].find((c) => c.dataset["kind"] === "embed"));
+    expect(chip).toHaveAttribute("aria-label", en["link.chip.note"].replace("{text}", "Plan"));
+    // Nothing in the drawn note is the editor's text.
+    expect(present(group(root)).closest("[contenteditable=false]")).not.toBeNull();
+  });
+
+  it("opens the note at the section's heading from Open", async () => {
+    const { root } = await open();
+    const frame = await waitFor(() => present(group(root)));
+    const button = present([...frame.querySelectorAll("button")].find((b) => b.textContent === en["embed.open"]));
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/Plan.md?line=8");
+    });
+  });
+
+  it("shows the link's preview card on a pause over its header (R-3.6.97)", async () => {
+    const { root, core } = await open();
+    core.data.linkPreviews["Plan"] = { kind: "note", path: "Plan.md" as NotePath, title: "Plan", folder: null, lines: [[{ kind: "text", text: "The plan's first line" }]] };
+    const frame = await waitFor(() => present(group(root)));
+    fireEvent.mouseOver(present(frame.querySelector(".note-embed__title")));
+    const card = await screen.findByRole("group", { name: en["link.card.label"].replace("{target}", "Plan") }, { timeout: 2000 });
+    expect(card).toHaveTextContent("The plan's first line");
+  });
+
+  it("follows its note: a new revision asks again and draws the new text", async () => {
+    const { root, core } = await open();
+    await waitFor(() => {
+      expect(group(root)?.textContent).toContain("Ship it.");
+    });
+    core.data.embeds["Plan#Goals"] = noteEmbed("Plan.md", "Plan", "Ship it twice.\n", { heading: "Goals", line: 8 });
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: "v-personal" as VaultId, paths: ["Plan.md" as NotePath] });
+    });
+    await waitFor(() => {
+      expect(group(root)?.textContent).toContain("Ship it twice.");
+    });
   });
 });

@@ -127,7 +127,7 @@ function withFiles(type: "paste" | "drop", files: File[], text = ""): Event {
 }
 
 describe("R-3.6.36: attachments in the live preview", () => {
-  it("shows an embedded image inline and a PDF as its card; a note embed stays a link", async () => {
+  it("shows an embedded image inline and a PDF as its card; a note embed in a sentence is a link chip", async () => {
     const { root } = await openBoard();
     const img = await waitFor(() =>
       present(root.querySelector<HTMLImageElement>(".cm-embed img")),
@@ -140,9 +140,11 @@ describe("R-3.6.36: attachments in the live preview", () => {
       ).toContain("2 pages");
     });
     expect(root.querySelectorAll(".cm-embed")).toHaveLength(2);
+    // R-3.6.106 (notes-round §Q11, assumed 2026-11-30) replaced R-3.6.36's "a note embed stays
+    // a link": one inside a sentence is now its link's chip, as any link to a note is.
     expect(
-      [...root.querySelectorAll(".cm-link")].map((l) => l.textContent),
-    ).toContain("![[Landing page]]");
+      [...root.querySelectorAll<HTMLElement>(".cm-link-chip")].find((l) => l.dataset["kind"] === "embed")?.textContent,
+    ).toBe("Landing page");
   });
 
   it("shows an image in every link form, with its alt text, and a remote image as a link to it", async () => {

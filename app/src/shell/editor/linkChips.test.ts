@@ -62,7 +62,7 @@ describe("R-3.6.96: what a chip shows and says", () => {
 describe("R-3.6.96: which links get chips, and when their states are asked for", () => {
   const parsed = (text: string): ParsedNote => coreParse("a.md", text);
 
-  it("every link but embeds and images, each target once", () => {
+  it("every link but files' embeds and images, each target once", () => {
     const links = chipLinks(parsed("[[Plan]] and [[Plan]] [[Plan#Budget]] [[@t-aaaa]] ![[pic.png]] ![x](https://e.org/x.png) [web](https://e.org)\n"));
     expect(links.map((l) => `${l.kind}:${l.target}${l.heading === null || l.heading === undefined ? "" : `#${l.heading}`}`)).toEqual(["note:Plan", "heading:Plan#Budget", "task:t-aaaa", "external:https://e.org"]);
   });

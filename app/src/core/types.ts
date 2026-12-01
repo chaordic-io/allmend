@@ -98,6 +98,17 @@ export interface Task {
   readonly location: Location;
 }
 
+/** A formula (format `MathSpan`, R-3.1.73): `$…$` inline or `$$…$$` display math. */
+export interface MathSpan {
+  readonly display: boolean;
+  /** The whole formula, its dollars included. */
+  readonly span: Span;
+  /** The source between the dollars; in a quote or list its lines keep their `> ` markers and indentation. */
+  readonly content_span: Span;
+  /** The TeX, as the core reads it: without the container markers of its lines. */
+  readonly tex: string;
+}
+
 /** CONFIRMED (format `Heading`, `CodeBlock`, `QueryBlock`, `ListItem`). */
 export interface Heading {
   readonly level: number;
@@ -175,6 +186,8 @@ export interface ParsedNote {
   readonly blocks?: readonly Block[];
   /** Every inline style, in order of their start; left out when empty (R-3.1.63). */
   readonly inline_styles?: readonly InlineStyle[];
+  /** Every formula in the body, in order (format `MathSpan`, R-3.1.73); absent when there are none. */
+  readonly math?: readonly MathSpan[];
 }
 
 /** format `BlockKind` (R-3.1.64, R-3.1.69). CONFIRMED */
@@ -690,6 +703,32 @@ export interface NoteSummary {
   readonly title: string;
 }
 
+/** session::api `Bookmark`: one bookmark, a list item of the bookmarks note and its first link (R-3.3.99). */
+export interface Bookmark {
+  /** Its line in the bookmarks note, 1-based: what `unbookmark` and `move_bookmark` take. */
+  readonly line: number;
+  readonly link: LinkQuery;
+  /** The link's own text (`[[Plan|text]]`), if any. */
+  readonly text: string | null;
+  /** What it points at now; `missing` when nothing (shown as missing, never dropped). */
+  readonly state: LinkState;
+}
+
+/** session::api `Bookmarks`: the vault's bookmarks in the note's order (R-3.3.99). */
+export interface Bookmarks {
+  readonly vault: VaultId;
+  /** The bookmarks note, whether it exists or not. */
+  readonly path: NotePath;
+  readonly items: readonly Bookmark[];
+}
+
+/** format::template `Expanded`: a template's text with its variables filled in, and where `{{cursor}}` was (R-3.10.39). */
+export interface TemplateText {
+  readonly text: string;
+  /** A UTF-8 byte offset into `text`, or null without a `{{cursor}}`. */
+  readonly cursor: number | null;
+}
+
 /**
  * session::api `FolderEntry`: one folder of the notes tree (06 "Notes tree"), from `listFolders`:
  * every folder holding a note or another file at any depth, and every empty folder, parents
@@ -740,7 +779,9 @@ export interface SearchHit {
 export type LinkTo =
   | { readonly kind: "note"; readonly path: NotePath; readonly heading?: string | null }
   | { readonly kind: "task"; readonly id: TaskId }
-  | { readonly kind: "web"; readonly address: string };
+  | { readonly kind: "web"; readonly address: string }
+  /** A file that is not a note, by its path (R-3.3.99). */
+  | { readonly kind: "file"; readonly path: NotePath };
 
 /** session::api `LinkQuery`: a link as the parse gives it, to get its state (R-3.10.38). */
 export interface LinkQuery {
@@ -788,6 +829,42 @@ export type LinkPreview =
   | { readonly kind: "task"; readonly task: TaskDetail }
   | { readonly kind: "file"; readonly path: NotePath; readonly file_kind: FileKind }
   | { readonly kind: "web"; readonly address: string };
+
+/** session::api `NoteEmbed`: an embedded note's text, cut and parsed (R-3.10.40). */
+export interface NoteEmbed {
+  readonly path: NotePath;
+  readonly title: string;
+  /** The heading whose section this is, as the note writes it; null for the whole note. */
+  readonly heading: string | null;
+  /** The heading's line (1-based), where "Open" puts the cursor; null for the whole note. */
+  readonly line: number | null;
+  /** The note's line (1-based) that `text` starts at. */
+  readonly start_line: number;
+  /** The lines drawn (at most 300), as written. */
+  readonly text: string;
+  /** Lines were cut off at the end. */
+  readonly truncated: boolean;
+  /** The core's parse of `text`. */
+  readonly parsed: ParsedNote;
+  /** What each of `parsed.links` points at now, in order. */
+  readonly link_states: readonly LinkState[];
+  /** The embeds alone on their lines in `text` that are not files, by line (1-based, in `text`). */
+  readonly embeds: readonly { readonly line: number; readonly embed: Embed }[];
+}
+
+/** session::api `Embed`: what a note embed draws (R-3.10.40), or why it draws as a link. */
+export type Embed =
+  | ({ readonly kind: "note" } & NoteEmbed)
+  | { readonly kind: "missing" }
+  | { readonly kind: "missing_heading"; readonly path: NotePath; readonly title: string; readonly heading: string }
+  /** A note already drawn above it. */
+  | { readonly kind: "cycle"; readonly path: NotePath; readonly title: string }
+  /** Deeper than three embeds. */
+  | { readonly kind: "too_deep"; readonly path: NotePath; readonly title: string }
+  /** Past the notes one embed draws. */
+  | { readonly kind: "limit"; readonly path: NotePath; readonly title: string }
+  /** A file that is not a note. */
+  | { readonly kind: "file"; readonly path: NotePath };
 
 /** session::api `SearchScope`: what a ranked search returns (R-3.2.29). */
 export type SearchScope = "all" | "notes" | "tasks";
@@ -910,8 +987,20 @@ export type Op =
   | { readonly kind: "unmark_project"; readonly folder: string }
   /** R-3.1.67: writes the project's `status:`; with `complete_open` completes its open tasks first, each its own change. */
   | { readonly kind: "set_project_status"; readonly folder: string; readonly status: ProjectStatus; readonly complete_open: boolean }
-  /** `<folder>/<name>.md` with `# <name>` (`folder` "" is the root). */
-  | { readonly kind: "create_note"; readonly folder: string; readonly name: string }
+  /** `<folder>/<name>.md` with `# <name>` (`folder` "" is the root); with `template`, that template's expansion titled `name` (R-3.10.39). */
+  | { readonly kind: "create_note"; readonly folder: string; readonly name: string; readonly template?: NotePath }
+  /** A template's tasks with their subtasks, ids dropped and variables filled in, where `create_task` would put a task (R-3.10.39). */
+  | { readonly kind: "add_tasks_from_template"; readonly template: NotePath; readonly target: TaskTarget }
+  /** `daily_template` in config.toml (R-3.3.98); null removes it. */
+  | { readonly kind: "set_daily_template"; readonly template: NotePath | null }
+  /** Bookmarks a note, a heading, a view or a file (R-3.3.99): one line appended to the bookmarks note, made when missing; nothing when bookmarked already. */
+  | { readonly kind: "bookmark"; readonly target: LinkTo }
+  /** Removes the bookmark on that line of the bookmarks note (R-3.3.99), when its link is still `link` (the item's `link` from `bookmarks`); another link on that line (the note changed since it was read) is `invalid` with field `link`. */
+  | { readonly kind: "unbookmark"; readonly line: number; readonly link: LinkQuery }
+  /** Moves the bookmark on `line` before the one on `before`, or to the end (null) (R-3.3.99), when its link is still `link`, as `unbookmark`. */
+  | { readonly kind: "move_bookmark"; readonly line: number; readonly link: LinkQuery; readonly before: number | null }
+  /** The day's note (session `OpenDailyNote`, R-3.3.98): made only when missing; its path is `created`. */
+  | { readonly kind: "open_daily_note"; readonly date: PlainDate | null }
   /** A saved view (R-3.10.23, "Save as view" R-3.6.55): `<views folder>/<name>.md` with `# <name>`
    * and a `query` block holding `query`; `created` is its path. `invalid` for a query that doesn't
    * parse (field `query`) or an empty name (field `name`); `conflict` when that view exists. */

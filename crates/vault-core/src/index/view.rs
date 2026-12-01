@@ -574,14 +574,17 @@ pub struct ViewQuery {
 }
 
 impl Index {
-    /// Every task, in path and document order.
+    /// Every task, in path and document order; a template's are none (R-3.1.75).
     pub fn tasks(&self) -> impl Iterator<Item = TaskRef<'_>> {
-        self.files.values().flat_map(move |e| {
-            e.tasks
-                .iter()
-                .enumerate()
-                .map(move |(i, t)| TaskRef::new(self, e, i, t))
-        })
+        self.files
+            .values()
+            .filter(|e| !self.is_template(&e.path))
+            .flat_map(move |e| {
+                e.tasks
+                    .iter()
+                    .enumerate()
+                    .map(move |(i, t)| TaskRef::new(self, e, i, t))
+            })
     }
 
     /// One task by note and position.
@@ -723,9 +726,13 @@ impl Index {
             .collect()
     }
 
-    /// The tasks of one note, in document order, whatever their status.
+    /// The tasks of one note, in document order, whatever their status; none for a template
+    /// (R-3.1.75).
     #[must_use]
     pub fn tasks_in_note(&self, path: &VaultPath) -> Vec<TaskHit> {
+        if self.is_template(path) {
+            return Vec::new();
+        }
         self.files.get(path).map_or_else(Vec::new, |e| {
             e.tasks
                 .iter()
@@ -1022,6 +1029,7 @@ mod tests {
                 vault: "Personal".into(),
                 views_dir: "views".into(),
                 statuses: crate::vault::default_statuses(),
+                ..IndexConfig::default()
             },
             files
                 .iter()

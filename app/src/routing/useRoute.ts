@@ -2,14 +2,14 @@ import { useCallback, useSyncExternalStore } from "react";
 import { DEFAULT_ROUTE, formatHash, parseHash, type Route } from "./routes";
 
 /** Fired when the app replaces the address itself: `replaceState` fires no `hashchange`. */
-const REPLACED = "allmend:route-replaced";
+export const ROUTE_REPLACED = "allmend:route-replaced";
 
 function subscribe(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
-  window.addEventListener(REPLACED, onChange);
+  window.addEventListener(ROUTE_REPLACED, onChange);
   return () => {
     window.removeEventListener("hashchange", onChange);
-    window.removeEventListener(REPLACED, onChange);
+    window.removeEventListener(ROUTE_REPLACED, onChange);
   };
 }
 
@@ -21,7 +21,7 @@ export function replaceRoute(route: Route): void {
   const hash = formatHash(route);
   if (window.location.hash === hash) return;
   window.history.replaceState(window.history.state, "", hash);
-  window.dispatchEvent(new Event(REPLACED));
+  window.dispatchEvent(new Event(ROUTE_REPLACED));
 }
 
 const getHash = () => window.location.hash;

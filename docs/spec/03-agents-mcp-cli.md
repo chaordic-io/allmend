@@ -100,7 +100,8 @@ allmend index status | allmend index rebuild   # the device's search index (.all
 allmend lint [--fix]                    # --fix also moves single-note projects into <Name>/index.md beside them
 allmend attach <file> --note <note>     # copy a file into attachments/<the note's folder>/ and link it from the note
 allmend attachments [--note <note>]     # files that are not notes, with the notes linking to them
-allmend note new <title> [--folder F]   # a note titled <title> (file name made portable)
+allmend note new <title> [--folder F] [--template T]   # a note titled <title> (file name made portable); from template T (SPEC R-3.3.69)
+allmend templates [--json]              # the templates: the notes in the templates folder, by title
 allmend note show <note> [--json]       # its text; --json adds the rev for --if-rev (<note>: path, file name or title)
 allmend note write <note> --if-rev <rev> [--file F] --as agent:claude   # replace the text (stdin); refused if it changed since
 allmend note append <note> [text] [--heading H]   # append (stdin without text); a missing note is created only when <note> is a vault path ending in .md

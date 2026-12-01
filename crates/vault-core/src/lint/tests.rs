@@ -25,6 +25,7 @@ fn notes(files: &[(&str, &str)]) -> Vec<ParsedNote> {
 fn fix_on(set: &NoteSet<'_>, seed: u64) -> OpOutcome {
     fix(
         set,
+        None,
         date(2026, 11, 25),
         &jiff::tz::TimeZone::UTC,
         &mut Seq(seed),
@@ -88,6 +89,8 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
             // Added by R-3.1.70 (docs/proposals/agent-collaboration.md step 2).
             "unknown-blocker",
             "blocker-cycle",
+            // Added by R-3.1.74 (docs/proposals/notes-round.md step 3).
+            "daily-note-pattern",
         ]
     );
     for c in Code::ALL {
@@ -176,6 +179,7 @@ fn r_3_1_65_and_r_3_1_67_statuses_are_linted() {
         &[],
         &VaultPath::new("attachments").unwrap(),
         &["Someday".to_owned()],
+        None,
     );
     assert_eq!(
         codes(&own)
@@ -221,7 +225,13 @@ fn r_3_1_65_unknown_status_in_a_vault_without_statuses_says_so() {
     // R-3.1.65: `statuses = []` is allowed; the message names no empty list.
     let notes = notes(&[("Inbox.md", "- [ ] A @status(Blocked)\n")]);
     let set = NoteSet::new(&notes, VaultPath::new("Inbox.md").unwrap());
-    let d = lint_vault(&set, &[], &VaultPath::new("attachments").unwrap(), &[]);
+    let d = lint_vault(
+        &set,
+        &[],
+        &VaultPath::new("attachments").unwrap(),
+        &[],
+        None,
+    );
     let unknown: Vec<&Diagnostic> = d
         .iter()
         .filter(|x| x.code.as_str() == "unknown-status")
@@ -259,7 +269,13 @@ fn r_3_1_59_unused_attachments_are_information_only() {
     .map(str::to_owned)
     .to_vec();
     let folder = VaultPath::new("attachments").unwrap();
-    let d = lint_vault(&set, &files, &folder, &crate::vault::default_statuses());
+    let d = lint_vault(
+        &set,
+        &files,
+        &folder,
+        &crate::vault::default_statuses(),
+        None,
+    );
     assert_eq!(
         codes(&d),
         [
@@ -276,6 +292,7 @@ fn r_3_1_59_unused_attachments_are_information_only() {
         &files,
         &VaultPath::new("elsewhere").unwrap(),
         &crate::vault::default_statuses(),
+        None,
     );
     assert_eq!(
         codes(&d),
@@ -753,4 +770,74 @@ fn r_3_3_72_an_agents_md_without_the_managed_block_is_information() {
         &[],
     );
     assert_eq!(codes(&d), Vec::<(&str, Option<u32>, &str)>::new());
+}
+
+#[test]
+fn r_3_1_74_lint_reports_a_daily_note_pattern_that_names_no_note() {
+    // R-3.1.74: a warning on the config file, never on a good pattern (the default, or one
+    // without a day).
+    assert_eq!(lint_config(&crate::vault::VaultConfig::default()), []);
+    let mut config = crate::vault::VaultConfig {
+        daily_note: "journal/{yyyy}.md".into(),
+        ..Default::default()
+    };
+    assert_eq!(lint_config(&config), []);
+    config.daily_note = "daily/{date}.md".into();
+    let d = lint_config(&config);
+    assert_eq!(
+        codes(&d),
+        [(".allmend/config.toml", None, "daily-note-pattern")]
+    );
+    assert_eq!(d[0].severity, Severity::Warning);
+    assert!(d[0].message.contains("`{date}`"), "{}", d[0].message);
+}
+
+#[test]
+fn r_3_1_75_fix_leaves_template_tasks_alone() {
+    // R-3.1.75: a template's tasks are no tasks, so `lint --fix` neither renumbers the real
+    // task whose id a template copied, nor rewrites or repeats a template task's line.
+    let real = "# Plan\n\n- [ ] Ship @id(t-1a2b)\n";
+    let template = "# Plan\n\n- [ ] Ship @id(t-1a2b)\n- [ ] Review   @due({{date+1d}})\n- [x] Weekly @every(week) @due(2026-11-20)\n";
+    let n = notes(&[("templates/Plan.md", template), ("work/Plan.md", real)]);
+    let set = NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap());
+    let templates = VaultPath::new("templates").unwrap();
+    let out = fix(
+        &set,
+        Some(&templates),
+        date(2026, 11, 25),
+        &jiff::tz::TimeZone::UTC,
+        &mut Seq(1),
+    )
+    .unwrap();
+    assert_eq!(out.changes, []);
+}
+
+#[test]
+fn r_3_1_75_templates_are_not_linted_as_tasks() {
+    // R-3.1.75 (notes-round §Q2 (a), assumed 2026-11-30, not confirmed): a template's tasks
+    // hold `{{…}}` in tokens and ids a copy drops; lint looks at none of them, and a link with
+    // a variable is no broken link. Its other links are checked, and the same note outside the
+    // templates folder is linted as usual.
+    let template = "# Meeting\n\n- [ ] Send @due({{date+1d}}) @p({{p}}) @id(t-dupe) @blocked-by(t-gone)\n- [ ] [[{{title}} notes]] and [[Missing]]\n";
+    let notes = vec![
+        ParsedNote::parse(VaultPath::new("templates/Meeting.md").unwrap(), template),
+        ParsedNote::parse(
+            VaultPath::new("Real.md").unwrap(),
+            "# Real\n\n- [ ] Task @id(t-dupe)\n",
+        ),
+    ];
+    let set = NoteSet::new(&notes, VaultPath::new("Inbox.md").unwrap());
+    let attachments = VaultPath::new("attachments").unwrap();
+    let statuses = crate::vault::default_statuses();
+    let templates = VaultPath::new("templates").unwrap();
+    let d = lint_vault(&set, &[], &attachments, &statuses, Some(&templates));
+    assert_eq!(
+        codes(&d),
+        [("templates/Meeting.md", Some(4), "broken-link")]
+    );
+    let as_note = lint_vault(&set, &[], &attachments, &statuses, None);
+    let found: Vec<&str> = codes(&as_note).into_iter().map(|c| c.2).collect();
+    for code in ["invalid-date", "duplicate-id", "unknown-blocker"] {
+        assert!(found.contains(&code), "{code}: {found:?}");
+    }
 }

@@ -19,7 +19,7 @@ import { GLYPHS } from "../format";
 import { useRegisterPrintable, type Printable } from "../print/printing";
 import { TaskListPrint } from "../print/PrintViews";
 import { usePrintItems } from "../print/usePrint";
-import { RowMenu } from "../tasks/RowMenu";
+import { RowMenu, type MenuItem } from "../tasks/RowMenu";
 
 /**
  * A task list for a query, with its "Add task" row (06 "Add task"), its status toggle
@@ -35,6 +35,7 @@ export function TaskQueryView({
   listKey,
   reschedule = false,
   printable = false,
+  menuItems = [],
 }: {
   readonly query: TaskQuery;
   /** The vaults to query; the app's scope (every open vault) when not given. */
@@ -48,6 +49,8 @@ export function TaskQueryView({
   readonly reschedule?: boolean;
   /** The list a place shows (not a `query` block in a note): it is what Print prints (R-3.6.52). */
   readonly printable?: boolean;
+  /** The place's own lines at the top of the list's "…" menu (a view's "Bookmark", R-3.6.105). */
+  readonly menuItems?: readonly MenuItem[];
 }) {
   const t = useT();
   const core = useCore();
@@ -143,7 +146,7 @@ export function TaskQueryView({
         {assignable && <AssignFilter value={assign} onChange={setAssign} handles={known} />}
         {!fixed && <StatusToggle value={status} onChange={setStatus} />}
         {printable && (
-          <RowMenu label={t("print.listMenu")} items={printItems} className="tasks__more" tabbable>
+          <RowMenu label={t("print.listMenu")} items={[...menuItems, ...printItems]} className="tasks__more" tabbable>
             <span aria-hidden="true">{GLYPHS.more}</span>
           </RowMenu>
         )}

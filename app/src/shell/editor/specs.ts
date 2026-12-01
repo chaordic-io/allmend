@@ -37,6 +37,12 @@ export type DecoSpec =
   /** A plain list item's marker, shown as a bullet. */
   | { readonly type: "bullet"; readonly from: number; readonly to: number }
   | { readonly type: "query"; readonly from: number; readonly to: number; readonly query: string }
+  /**
+   * An embed of a note alone on its line (`![[Note]]`, `![[Note#Heading]]`, R-3.6.106): drawn off
+   * the cursor's line as the note, read-only; `from`/`to` its line. One inside a sentence is a
+   * `link` spec, a chip (notes-round §Q11).
+   */
+  | { readonly type: "noteEmbed"; readonly from: number; readonly to: number; readonly link: LinkRef; readonly heading: string | null; readonly text: string | null }
   /** An embed of a file that is not a note: shown as the image or a card (R-3.6.36). */
   | { readonly type: "embed"; readonly from: number; readonly to: number; readonly link: LinkRef; readonly alt: string }
   /** A Mermaid block: drawn as the diagram off the cursor's lines (R-3.6.48). */
@@ -48,6 +54,13 @@ export type DecoSpec =
    * the end of the opening fence's line).
    */
   | { readonly type: "codeblock"; readonly from: number; readonly to: number; readonly code: string; readonly language: string | null; readonly infoFrom: number | null }
+  /**
+   * A formula (R-3.1.73), drawn by KaTeX (R-3.6.102): `tex` between its dollars, `source` as typed.
+   * `block`: display math alone on its lines, drawn centred in their place off the cursor's lines
+   * (`from`/`to` the lines); else drawn in the line, its source showing when the cursor is inside
+   * or beside it, as a link's chip unfolds.
+   */
+  | { readonly type: "math"; readonly from: number; readonly to: number; readonly tex: string; readonly source: string; readonly display: boolean; readonly block: boolean }
   /** A pipe table (R-3.1.69): drawn off the cursor's lines as a grid (R-3.6.65); `rows[0]` is the header. */
   | { readonly type: "table"; readonly from: number; readonly to: number; readonly alignments: readonly Alignment[]; readonly rows: readonly (readonly TableCellSpec[])[] };
 
@@ -169,10 +182,14 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     const ref = { kind: link.kind, syntax: link.syntax, target: link.target };
     specs.push({ type: "mark", from, to, cls: "cm-link", target: link.target, link: ref });
     // A link to a note, task or web address is a chip off the cursor (R-3.6.96): its text, else
-    // what it points at; an embed keeps its drawing (R-3.6.36).
-    if (link.kind !== "embed" && link.image !== true) {
-      const text = link.text?.trim();
-      specs.push({ type: "link", from, to, link: ref, heading: link.heading ?? null, text: text === undefined || text === "" ? null : text });
+    // what it points at; a file's embed keeps its drawing (R-3.6.36); a note's embed alone on its
+    // line draws the note (R-3.6.106), one inside a sentence is a chip.
+    const noteEmbed = link.kind === "embed" && !isFileTarget(link.target);
+    if ((link.kind !== "embed" || noteEmbed) && link.image !== true) {
+      const own = link.text?.trim();
+      const shown = own === undefined || own === "" ? null : own;
+      const line = noteEmbed ? aloneOnLine(text, from, to) : null;
+      specs.push(line === null ? { type: "link", from, to, link: ref, heading: link.heading ?? null, text: shown } : { type: "noteEmbed", ...line, link: ref, heading: link.heading ?? null, text: shown });
     }
     // A remote image shows as a link to it, never loaded (R-3.6.36).
     if ((link.kind === "embed" && isFileTarget(link.target)) || (link.kind === "external" && link.image === true)) {
@@ -193,8 +210,44 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     const { from, to } = map.range(tag.span);
     specs.push({ type: "mark", from, to, cls: "cm-tag", target: tag.tag });
   }
+  specs.push(...mathSpecs(parsed, text, map));
   specs.push(...tableSpecs(parsed, text, map, specs));
   return specs;
+}
+
+/**
+ * The line `[from, to)` stands alone on, white space around it allowed: that line's range (its
+ * `\r` outside, as a block's line break is); null when anything else is on the line.
+ */
+export function aloneOnLine(text: string, from: number, to: number): { readonly from: number; readonly to: number } | null {
+  const lineFrom = text.lastIndexOf("\n", from - 1) + 1;
+  const newline = text.indexOf("\n", to);
+  const lineTo = newline === -1 ? text.length : newline;
+  if (text.slice(lineFrom, from).trim() !== "" || text.slice(to, lineTo).trim() !== "") return null;
+  return { from: lineFrom, to: text[lineTo - 1] === "\r" ? lineTo - 1 : lineTo };
+}
+
+/** Each formula (R-3.1.73): its source styled while it shows, and the formula drawn (R-3.6.102). */
+function mathSpecs(parsed: ParsedNote, text: string, map: OffsetMap): DecoSpec[] {
+  const out: DecoSpec[] = [];
+  for (const math of parsed.math ?? []) {
+    const { from, to } = map.range(math.span);
+    // Display math with nothing else on its lines is a block in their place (a CRLF line's
+    // `\r` stays outside, as a block's last line break does).
+    const line = math.display ? aloneOnLine(text, from, to) : null;
+    out.push({ type: "mark", from, to, cls: "cm-math-source" });
+    out.push({
+      type: "math",
+      from: line?.from ?? from,
+      to: line?.to ?? to,
+      // The core's TeX: a quote's `> ` markers are not part of the formula (R-3.1.73).
+      tex: math.tex,
+      source: text.slice(from, to),
+      display: math.display,
+      block: line !== null,
+    });
+  }
+  return out;
 }
 
 /** Each table (R-3.1.69) as a grid spec, its cells' parts from the marks and hidden syntax in them. */
@@ -204,7 +257,7 @@ function tableSpecs(parsed: ParsedNote, text: string, map: OffsetMap, specs: rea
     if (block.table === undefined) continue;
     const { from, to } = map.range(block.span);
     const inside = (s: DecoSpec) => s.type !== "line" && s.from < to && s.to > from;
-    const replacing = specs.filter((s): s is Replacing => inside(s) && (s.type === "delim" || s.type === "hide" || s.type === "embed" || s.type === "link"));
+    const replacing = specs.filter((s): s is Replacing => inside(s) && (s.type === "delim" || s.type === "hide" || s.type === "embed" || s.type === "link" || (s.type === "math" && !s.block)));
     const marks = specs.filter((s): s is Mark => inside(s) && s.type === "mark");
     const rows = block.table.rows.map((row) =>
       row.cells.map((cell) => {

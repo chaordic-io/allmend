@@ -1679,6 +1679,127 @@ svg {
   border-bottom-color: var(--accent);
 }
 
+/* Tabs and split view (R-3.6.107): a pane's tab strip, scrolling sideways when its tabs don't
+   fit; two panes side by side with a divider; the active pane's accent along its top. */
+.tabstrip {
+  display: flex;
+  margin: -8px 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tabstrip__list {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.tabstrip__item {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  max-width: 14rem;
+  border-bottom: 2px solid transparent;
+}
+
+.tabstrip__item--selected {
+  border-bottom-color: var(--accent);
+}
+
+.tabstrip__tab {
+  min-width: 0;
+  padding: 6px 4px 6px 12px;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tabstrip__item--selected .tabstrip__tab {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tabstrip__close {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-inline-end: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tabstrip__close svg {
+  width: 14px;
+  height: 14px;
+}
+
+.tabstrip__close:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.workspace {
+  display: grid;
+  align-items: start;
+  min-height: 100%;
+}
+
+/* One pane: the wrapper is kept (so a split never remounts the pane's content) but lays out nothing. */
+.workspace--single {
+  display: block;
+  min-height: 0;
+}
+
+.pane--split {
+  min-width: 0;
+  padding: 8px 16px 0;
+  border-top: 2px solid transparent;
+}
+
+.pane--active {
+  border-top-color: var(--accent);
+}
+
+.pane--split:focus {
+  outline: none;
+}
+
+.pane--split:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.pane-divider {
+  position: relative;
+  align-self: stretch;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.pane-divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  background: var(--border);
+}
+
+.pane-divider:hover::before,
+.pane-divider:focus-visible::before {
+  background: var(--accent);
+}
+
 /* The note editor (live preview from the core's spans). */
 .note {
   display: grid;
@@ -1687,6 +1808,7 @@ svg {
 }
 
 .note__main {
+  position: relative;
   min-width: 0;
 }
 
@@ -2268,10 +2390,90 @@ svg {
   min-width: 0;
 }
 
+/* The note's outline (R-3.6.101): headings nested by level, the current one marked. */
+.outline__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.outline__list .outline__list {
+  padding-inline-start: 12px;
+}
+
+.outline__item {
+  display: block;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.outline__item:hover {
+  background: var(--accent-soft);
+}
+
+.outline__item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.outline__item[aria-current="location"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.outline__item--1 {
+  font-weight: 600;
+}
+
+/* The note bar's "Outline" button and its popover: only where the side panel is under the note. */
+.note__outline-button {
+  display: none;
+}
+
+.note__outline-popover {
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: 30;
+  width: min(320px, 100%);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 4px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
 @media (max-width: 1099px) {
   .tasks--detail,
   .note {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .note__outline-button {
+    display: inline-flex;
+  }
+}
+
+/* A pane of a split view is as narrow as a tablet's main area (R-3.6.107): the side panel goes
+   under the note there too, with the Outline button in the note bar (R-3.6.101). */
+.pane--split .tasks--detail,
+.pane--split .note {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media screen {
+  .pane--split .note__outline-button {
+    display: inline-flex;
   }
 }
 
@@ -2413,6 +2615,118 @@ svg {
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
+}
+
+/* Note embeds (R-3.6.106): the note drawn read-only in a frame, a header with the note's icon,
+   its name and "Open"; nested embeds frame inside it. No cursor goes in: its text is not the
+   editor's. */
+.note-embed {
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  cursor: default;
+  white-space: normal;
+}
+
+.note-embed--missing {
+  border-left-color: var(--danger);
+}
+
+.note-embed--loading {
+  min-height: 2.5em;
+}
+
+.note-embed__header {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.note-embed__icon {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 1.5h5l3 3v10H4z'/%3E%3Cpath d='M9 1.5v3h3M6 8h4M6 11h4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.note-embed__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* The header's name is the embed's chip to the editor's preview card (R-3.6.97), not drawn as one. */
+.note-embed__title.cm-link-chip {
+  display: block;
+  max-width: none;
+  padding: 0;
+  background: none;
+}
+
+.note-embed__open,
+.note-embed__more {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.note-embed__open:hover,
+.note-embed__more:hover {
+  background: var(--accent-soft);
+}
+
+.note-embed__more {
+  margin: 0 8px 8px;
+}
+
+.note-embed__body {
+  padding: 4px 8px;
+}
+
+.note-embed__missing,
+.note-embed__failed {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--danger);
+}
+
+/* A link in an embedded note: its chip, which opens it on a click (nothing in an embed is edited). */
+.note-embed__link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  max-width: 40ch;
+  padding: 0 0.375em;
+  border: 0;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.note-embed__link--missing {
+  background: transparent;
+  outline: 1px dashed var(--danger);
+  outline-offset: -1px;
+  color: var(--danger);
 }
 
 /* Attachments (06 "Attachments"): images at most the editor's width, no size syntax; PDF and
@@ -3172,6 +3486,24 @@ svg {
   align-items: center;
 }
 
+/* The Notes tab's "Today's note" row (R-3.6.103), above Recent. */
+.sidebar__daily-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sidebar__daily-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .nav__project .nav__subitem {
   flex: 1;
   min-width: 0;
@@ -3897,6 +4229,41 @@ svg {
 /* Mermaid diagrams (R-3.6.48): the drawn diagram as an image, at most the editor's width; a click
    shows the code. Text is measured off-screen in the font the image draws it in (diagram.ts
    DIAGRAM_FONT), as Mermaid's own inline styles don't apply under the policy. */
+/* Formulas (R-3.6.102): KaTeX's MathML, laid out by the platform's own math engine; no KaTeX
+   stylesheet or font. A block is centred; one that can't be drawn shows its source in the error
+   colour; its source, while it shows for editing, is in the code font. */
+.cm-math {
+  cursor: text;
+}
+
+.cm-math--block {
+  display: block;
+  margin: 4px 0;
+  text-align: center;
+  overflow-x: auto;
+}
+
+.cm-math math {
+  font-size: 1.1em;
+}
+
+.cm-math--loading,
+.cm-math--error,
+.cm-math-source {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.cm-math--loading {
+  color: var(--muted);
+}
+
+.cm-math--error {
+  color: var(--danger);
+  text-decoration: underline wavy;
+  text-decoration-thickness: 1px;
+}
+
 .cm-diagram {
   display: block;
   margin: 4px 0;
@@ -4297,6 +4664,9 @@ svg {
   .note__bar button,
   .note__more,
   .note__side,
+  .note__outline-popover,
+  .tabstrip,
+  .pane-divider,
   .tasks__bar,
   .task__actions,
   .toast-region {
@@ -4316,6 +4686,11 @@ svg {
   .cm-diagram,
   .attachment-image {
     break-inside: avoid;
+  }
+
+  /* An embedded note runs on across pages; only its header stays with its first line. */
+  .note-embed__header {
+    break-after: avoid;
   }
 
   .cm-heading {
@@ -5251,4 +5626,92 @@ svg {
 
 .help code {
   overflow-wrap: anywhere;
+}
+
+/* Bookmarks (R-3.6.105): rows like a project's, their "…" shown on hover or focus; a missing
+   bookmark's name stays, marked. */
+.nav__bookmark {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nav__bookmark .nav__subitem {
+  flex: 1;
+  min-width: 0;
+}
+
+.nav__bookmark--dragged {
+  opacity: 0.5;
+}
+
+.nav__bookmark-menu .row-menu__button {
+  opacity: 0;
+}
+
+.nav__bookmark:hover .nav__bookmark-menu .row-menu__button,
+.nav__bookmark-menu .row-menu__button:focus-visible,
+.nav__bookmark-menu .row-menu__button[aria-expanded="true"] {
+  opacity: 1;
+}
+
+/* With a pointer the row's "…" sits inside the row's end, as the notes tree's does, so a
+   bookmark's highlight is as wide as Recent's beside it; on touch screens it stays beside the
+   row, shown, at its full size. */
+@media (hover: hover) {
+  .nav__bookmark {
+    position: relative;
+  }
+
+  .nav__bookmark .nav__subitem {
+    padding-inline-end: 36px;
+  }
+
+  .nav__bookmark-menu {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 2px;
+    display: flex;
+    align-items: center;
+  }
+
+  .nav__bookmark-menu .row-menu__button {
+    width: 32px;
+    height: 28px;
+    color: var(--muted);
+  }
+}
+
+@media (hover: none) {
+  .nav__bookmark-menu .row-menu__button {
+    opacity: 1;
+  }
+}
+
+.nav__subitem--missing {
+  color: var(--muted);
+  cursor: default;
+}
+
+.nav__missing {
+  margin-inline-start: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.8em;
+}
+
+.nav__bookmarks-vault {
+  margin: 4px 0 0;
+  padding-inline-start: 8px;
+  color: var(--muted);
+  font-size: 0.8em;
+}
+
+/* "Bookmark it" in Save as view (R-3.6.105). */
+.dialog__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
 }

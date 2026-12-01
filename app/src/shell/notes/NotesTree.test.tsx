@@ -10,6 +10,7 @@ import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { folder } from "../../test/fakeFolders";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { createFakePlatform, present, renderApp, toggleOf } from "../../test/render";
+import { settle } from "../../test/settle";
 
 // 06 "Notes tree" (docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
 
@@ -1011,5 +1012,125 @@ describe("R-3.6.62, R-3.6.64: files in the notes tree", () => {
     expect(await screen.findByText("Added n.txt to daily")).toBeInTheDocument();
     expect(item(tree, "daily")).toHaveAttribute("aria-expanded", "true");
     expect(item(tree, "Work")).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
+describe("R-3.6.107: the tree opens notes in tabs and panes", () => {
+  const strip = (name = en["tabs.label"]) => screen.getByRole("tablist", { name });
+  const tabNames = (list: HTMLElement) => within(list).getAllByRole("tab").map((tab) => tab.getAttribute("title"));
+
+  it("opens a row in a new tab with Mod+click or a middle click, and beside from its menu", async () => {
+    const { tree } = await sidebarTree();
+    fireEvent.click(item(tree, "Landing page"), { ctrlKey: true });
+    await waitFor(() => {
+      expect(tabNames(strip())).toEqual([en["nav.notes"], "Landing page"]);
+    });
+    fireEvent(item(tree, "Meeting notes"), new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    await waitFor(() => {
+      expect(tabNames(strip())).toEqual([en["nav.notes"], "Landing page", "Meeting notes"]);
+    });
+    // A middle click on a folder opens its index.md in a new tab, as Mod+click does (R-3.6.41).
+    await userEvent.click(toggleOf(item(tree, "projects")));
+    const website = await within(tree).findByRole("treeitem", { name: /^Website relaunch/ });
+    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    fireEvent(website, middle);
+    expect(middle.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(tabNames(strip())).toEqual([en["nav.notes"], "Landing page", "Meeting notes", "Website relaunch"]);
+    });
+    fireEvent.contextMenu(item(tree, "Inbox"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["tabs.openBeside"] }));
+    const right = await screen.findByRole("region", { name: en["pane.right"] });
+    expect(tabNames(within(right).getByRole("tablist"))).toEqual(["Inbox"]);
+    fireEvent.contextMenu(item(tree, "Landing page"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["tabs.openInNew"] }));
+    await waitFor(() => {
+      expect(tabNames(within(right).getByRole("tablist"))).toEqual(["Inbox", "Landing page"]);
+    });
+    await settle();
+  });
+
+  const rightTabs = () => tabNames(within(screen.getByRole("region", { name: en["pane.right"] })).getByRole("tablist"));
+
+  /** Renames "Landing page" to "Home page" with F2 on its row. */
+  async function renameToHomePage(tree: HTMLElement): Promise<void> {
+    focus(item(tree, "Landing page"));
+    await userEvent.keyboard("{F2}");
+    const name = within(screen.getByRole("dialog")).getByRole("textbox", { name: en["notes.name"] });
+    await userEvent.clear(name);
+    await userEvent.type(name, "Home page{Enter}");
+  }
+
+  it("keeps a tab on a renamed note, in whichever pane it is", async () => {
+    const { tree } = await sidebarTree();
+    fireEvent.contextMenu(item(tree, "Landing page"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["tabs.openBeside"] }));
+    await screen.findByRole("region", { name: en["pane.right"] });
+    // The left pane is shown and active; the renamed note is open in the right one.
+    fireEvent.pointerDown(screen.getByRole("region", { name: en["pane.left"] }));
+    await renameToHomePage(tree);
+    await waitFor(() => {
+      expect(rightTabs()).toEqual(["Home page"]);
+    });
+    expect(window.location.hash).toBe("#/notes");
+    await settle();
+  });
+
+  /** "Landing page" open in the right pane with text typed and not yet saved; the left pane active. */
+  async function typedInTheOtherPane() {
+    const view = await sidebarTree((c) => {
+      c.data.notes["Landing page.md"] = { ...new NoteBuilder("Landing page.md", "Landing page").heading(1, "Landing page").build(), hash: "h-landing" };
+    });
+    fireEvent.contextMenu(item(view.tree, "Landing page"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["tabs.openBeside"] }));
+    const right = await screen.findByRole("region", { name: en["pane.right"] });
+    const editor = await waitFor(() => {
+      const content = right.querySelector<HTMLElement>(".note__editor")?.shadowRoot?.querySelector<HTMLElement>(".cm-content");
+      if (content === null || content === undefined) throw new Error("editor not ready");
+      return content;
+    });
+    act(() => {
+      present(EditorView.findFromDOM(editor)).dispatch({ changes: { from: 0, insert: "Typed. " } });
+    });
+    fireEvent.pointerDown(screen.getByRole("region", { name: en["pane.left"] }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes");
+    });
+    return { ...view, before: view.core.applied.length };
+  }
+
+  const opsSince = (core: ReturnType<typeof createDemoCore>, from: number) =>
+    core.applied.slice(from).map((a) => a.ops.map((o) => (o.kind === "write_note" ? `write_note ${o.path} ${o.text.startsWith("Typed. ") ? "typed" : "untyped"}` : o.kind)).join());
+
+  it("saves the other pane's unsaved text before renaming its note from the tree (E13)", async () => {
+    const { tree, core, before } = await typedInTheOtherPane();
+    await renameToHomePage(tree);
+    await waitFor(() => {
+      expect(rightTabs()).toEqual(["Home page"]);
+    });
+    // The typed text is saved to the note before the rename, and nothing writes the old path after.
+    expect(opsSince(core, before)).toEqual(["write_note Landing page.md typed", "rename_note_as"]);
+    await settle();
+  });
+
+  it("saves the other pane's unsaved text before moving its note from the tree (E13)", async () => {
+    const { tree, core, before } = await typedInTheOtherPane();
+    fireEvent.contextMenu(item(tree, "Landing page"));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["notes.moveTo"] }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Work" }));
+    expect(await screen.findByText("Moved “Landing page” to Work")).toBeInTheDocument();
+    expect(opsSince(core, before)).toEqual(["write_note Landing page.md typed", "move_note"]);
+    await settle();
+  });
+
+  it("sends no rename when the other pane's text can't be saved, and says why (E13)", async () => {
+    const { tree, core, before } = await typedInTheOtherPane();
+    core.failNext("applyOps", new CoreError("io", "disk full"));
+    await renameToHomePage(tree);
+    expect(await screen.findByText(/^Couldn’t change “Landing page”/)).toBeInTheDocument();
+    // Only the failed save was tried: the rename was never sent, and the tab stays on the note.
+    expect(opsSince(core, before)).toEqual([]);
+    expect(rightTabs()).toEqual(["Landing page"]);
+    await settle();
   });
 });

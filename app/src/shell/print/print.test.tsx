@@ -12,7 +12,8 @@ import { CoreError } from "../../core/errors";
 import type { LinkState, NotePath, TaskStatus, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
-import { task, type FakeCore } from "../../test/fakeCore";
+import { createFakeCore, noteEmbed, task, type FakeCore } from "../../test/fakeCore";
+import { CoreProvider } from "../../core/CoreProvider";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { coreParse } from "../../test/coreParse";
 import { cssRule } from "../../test/css";
@@ -105,6 +106,8 @@ function lineText(item: PrintItem): string {
           return "•";
         case "embed":
           return `<embed ${p.link.target}>`;
+        case "math":
+          return `<math ${p.tex}>`;
       }
     })
     .join("");
@@ -194,6 +197,31 @@ describe("R-3.6.52: a note's print layout, from the core's parse", () => {
     expect(boxes("Open one")).not.toHaveClass("print-checkbox--checked");
     expect(boxes("Done one")).toHaveClass("print-checkbox--checked");
     expect(boxes("Dropped one")).toHaveClass("print-checkbox--checked");
+  });
+
+  it("draws a note's embeds as on screen, framed with their header and no buttons, waited for as images are (R-3.6.106)", async () => {
+    const text = "# Host\n\n![[Plan]]\n\nSee ![[Plan]] too.\n";
+    const core = createFakeCore();
+    core.data.embeds["Plan"] = noteEmbed("Plan.md", "Plan", "Ship it.\n\n![[Host]]\n", { embeds: [{ line: 3, embed: { kind: "cycle", path: "Host.md" as NotePath, title: "Host" } }] });
+    const { container } = render(
+      <IntlProvider locale="en-US" messages={en}>
+        <CoreProvider core={core}>
+          <NotePrint vault={"v" as VaultId} path={"Host.md" as NotePath} text={text} parsed={coreParse("Host.md", text)} />
+        </CoreProvider>
+      </IntlProvider>,
+    );
+    // Loading, it holds the print back, as an image does (R-3.6.52).
+    expect(container.querySelector(".note-embed--loading")).not.toBeNull();
+    const frame = await screen.findByRole("group", { name: en["embed.label"].replace("{title}", "Plan") });
+    const started = Date.now();
+    await settle(container);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(frame).toHaveTextContent("Ship it.");
+    // The embed of the note being printed, inside it, prints as its link saying why.
+    expect(frame).toHaveTextContent(`Host · ${en["embed.above"]}`);
+    expect(within(frame).queryByRole("button")).toBeNull();
+    // An embed in a sentence prints as its chip's text.
+    expect(container.querySelectorAll(".note-embed")).toHaveLength(1);
   });
 
   it("waits for images and loading blocks before the dialog opens, up to a limit", async () => {

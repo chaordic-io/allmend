@@ -20,10 +20,12 @@ export type InlinePart =
   | { readonly kind: "bullet" }
   | { readonly kind: "embed"; readonly link: LinkRef; readonly alt: string }
   /** A link to a note, task or web address: a chip (R-3.6.96), its text in print. `from` (positioned): where it starts. */
-  | { readonly kind: "link"; readonly link: LinkRef; readonly heading: string | null; readonly text: string | null; readonly from?: number };
+  | { readonly kind: "link"; readonly link: LinkRef; readonly heading: string | null; readonly text: string | null; readonly from?: number }
+  /** A formula in the line (R-3.6.102): drawn by KaTeX, its source if it can't be. */
+  | { readonly kind: "math"; readonly tex: string; readonly source: string; readonly display: boolean };
 
 /** What replaces syntax in a line. */
-export type Replacing = Extract<DecoSpec, { type: "checkbox" | "chip" | "hide" | "delim" | "bullet" | "embed" | "link" }>;
+export type Replacing = Extract<DecoSpec, { type: "checkbox" | "chip" | "hide" | "delim" | "bullet" | "embed" | "link" | "math" }>;
 /** A style or a link over text. */
 export type Mark = Extract<DecoSpec, { type: "mark" }>;
 
@@ -39,6 +41,8 @@ function replacement(spec: Replacing): InlinePart | null {
       return { kind: "embed", link: spec.link, alt: spec.alt };
     case "link":
       return { kind: "link", link: spec.link, heading: spec.heading, text: spec.text };
+    case "math":
+      return { kind: "math", tex: spec.tex, source: spec.source, display: spec.display };
     case "hide":
     case "delim":
       return null;

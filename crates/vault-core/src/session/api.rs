@@ -646,6 +646,35 @@ pub enum LinkTo {
         /// The address.
         address: String,
     },
+    /// A file that is not a note (R-3.1.59), by its path (R-3.3.99).
+    File {
+        /// The file.
+        path: VaultPath,
+    },
+}
+
+/// One bookmark (R-3.3.99): a list item of the bookmarks note and its first link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Bookmark {
+    /// Its line in the bookmarks note, 1-based: what `unbookmark` and `move_bookmark` take.
+    pub line: u32,
+    /// The link as written, for its state and to open it.
+    pub link: LinkQuery,
+    /// The link's own text (`[[Plan|text]]`), if any.
+    pub text: Option<String>,
+    /// What it points at now; `missing` when nothing (shown as missing, never dropped).
+    pub state: LinkState,
+}
+
+/// The vault's bookmarks (R-3.3.99), in the note's order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Bookmarks {
+    /// The vault id.
+    pub vault: String,
+    /// The bookmarks note (`bookmarks` in `config.toml`), whether it exists or not.
+    pub path: VaultPath,
+    /// The bookmarks.
+    pub items: Vec<Bookmark>,
 }
 
 /// A link as the app has it from the core's parse, to get its state (R-3.10.38).
@@ -744,6 +773,88 @@ pub enum LinkPreview {
         /// The address.
         address: String,
     },
+}
+
+/// What an embed of a note (`![[Note]]`, `![[Note#Heading]]`) draws (R-3.10.40): the note's text
+/// or section, or why it draws as a link instead.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Embed {
+    /// The note (or its section), to draw read-only.
+    Note(Box<NoteEmbed>),
+    /// Nothing in the vault, or something that is neither a note nor a file.
+    Missing,
+    /// The note, without the heading the embed names.
+    MissingHeading {
+        /// The note.
+        path: VaultPath,
+        /// Its title.
+        title: String,
+        /// The heading as written in the embed.
+        heading: String,
+    },
+    /// A note already drawn above it (the note itself, or one that embeds it): a link.
+    Cycle {
+        /// The note.
+        path: VaultPath,
+        /// Its title.
+        title: String,
+    },
+    /// Deeper than [`crate::session::EMBED_DEPTH`] embeds: a link.
+    TooDeep {
+        /// The note.
+        path: VaultPath,
+        /// Its title.
+        title: String,
+    },
+    /// Past the [`crate::session::EMBED_NOTES`] notes one embed draws: a link.
+    Limit {
+        /// The note.
+        path: VaultPath,
+        /// Its title.
+        title: String,
+    },
+    /// A file that is not a note: drawn as a file embed is (R-3.6.36).
+    File {
+        /// The file.
+        path: VaultPath,
+    },
+}
+
+/// An embedded note's text, cut and parsed (R-3.10.40).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NoteEmbed {
+    /// The note.
+    pub path: VaultPath,
+    /// Its title.
+    pub title: String,
+    /// The heading whose section this is, as the note writes it; `None` for the whole note.
+    pub heading: Option<String>,
+    /// The heading's line (1-based), where "Open" puts the cursor; `None` for the whole note.
+    pub line: Option<u32>,
+    /// The note's line (1-based) that `text` starts at.
+    pub start_line: u32,
+    /// The lines drawn, as written: the whole note without its frontmatter and title heading,
+    /// or the section below its heading; blank lines around it left out; at most
+    /// [`crate::session::EMBED_LINES`] lines.
+    pub text: String,
+    /// Whether lines were cut off at the end.
+    pub truncated: bool,
+    /// The core's parse of `text`, its spans in `text`.
+    pub parsed: ParsedNote,
+    /// What each of `parsed.links` points at now, in order, resolved from the embedded note.
+    pub link_states: Vec<LinkState>,
+    /// The embeds alone on their lines in `text` that are not files, each drawn as this one is.
+    pub embeds: Vec<EmbedAt>,
+}
+
+/// An embed inside an embedded note (R-3.10.40).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EmbedAt {
+    /// Its line in the embed's `text`, 1-based.
+    pub line: u32,
+    /// What it draws.
+    pub embed: Embed,
 }
 
 /// A piece of a preview card's line (R-3.10.38): the note's text as the core parsed it, markup
@@ -1125,12 +1236,68 @@ pub enum Op {
         /// The query's text (R-3.2.17).
         query: String,
     },
-    /// Create a note titled `name` in `folder` (`""`: the vault's root).
+    /// Create a note titled `name` in `folder` (`""`: the vault's root); with `template`, the
+    /// note holds that template's expansion (R-3.1.76) instead of `# <name>` (R-3.10.15).
     CreateNote {
         /// The folder.
         folder: String,
         /// The title; the file name is made portable from it.
         name: String,
+        /// The template note to make it from (R-3.10.39).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        template: Option<VaultPath>,
+    },
+    /// Add a template's tasks (R-3.1.76: each top-level task with its subtasks and
+    /// description, ids dropped, variables filled in) where `create_task` would put a task at
+    /// `target`, in one change (R-3.10.39).
+    AddTasksFromTemplate {
+        /// The template note.
+        template: VaultPath,
+        /// Where the tasks go.
+        target: Target,
+    },
+    /// Set `daily_template` in `config.toml` (R-3.3.98), or remove it (`null`).
+    SetDailyTemplate {
+        /// The template note; `null` removes the key.
+        #[serde(default)]
+        template: Option<VaultPath>,
+    },
+    /// Bookmark a note, a heading, a view or a file (R-3.3.99): a list item with its link
+    /// appended to the bookmarks note, which is made when missing; nothing is written when it is
+    /// bookmarked already.
+    Bookmark {
+        /// What to bookmark: a note (with a heading) or a file.
+        target: LinkTo,
+    },
+    /// Remove the bookmark on `line` of the bookmarks note (R-3.3.99): that one line, when its
+    /// link is still `link`.
+    Unbookmark {
+        /// The bookmark's line, 1-based, as `bookmarks()` gives it.
+        line: u32,
+        /// Its link as `bookmarks()` gives it; a bookmark on `line` with another link (the note
+        /// changed since it was read) is `invalid` with field `link`, and nothing is written.
+        link: LinkQuery,
+    },
+    /// Move the bookmark on `line` to just before the bookmark on `before`, or after the last
+    /// one (`null`) (R-3.3.99), when its link is still `link`.
+    MoveBookmark {
+        /// The bookmark's line, 1-based.
+        line: u32,
+        /// Its link as `bookmarks()` gives it; checked as `Unbookmark`'s.
+        link: LinkQuery,
+        /// The bookmark it goes before; `null`: the end of the list.
+        #[serde(default)]
+        before: Option<u32>,
+    },
+    /// Open the daily note for `date` (R-3.3.98): the note at the `daily_note` pattern's path for
+    /// that day (R-3.1.74), returned in `created`. It is written, holding `# YYYY-MM-DD`, only
+    /// when no note has that path (letter case ignored), so opening it again, or on another
+    /// device, makes no second note; an existing one is left as it is. A pattern that names no
+    /// note is `invalid` with the field `daily_note`.
+    OpenDailyNote {
+        /// The day, `YYYY-MM-DD`; absent or null: today as the session sees it.
+        #[serde(default, with = "date_text")]
+        date: Option<Date>,
     },
     /// Create an empty folder (R-3.10.15); `created` is its path.
     CreateFolder {
@@ -1273,7 +1440,8 @@ pub struct ApplyResult {
     /// The next instance of a completed recurring task.
     pub next: Option<TaskRow>,
     /// The note a promotion or create made, the folder `create_folder` made; the new path of a
-    /// note or folder renamed to a name (`rename_note_as`, `rename_folder_as`).
+    /// note or folder renamed to a name (`rename_note_as`, `rename_folder_as`); the daily note
+    /// `open_daily_note` opened, made or found (R-3.3.98).
     pub created: Option<VaultPath>,
     /// The task the last op acted on or created, where it is now.
     pub task: Option<TaskAddress>,

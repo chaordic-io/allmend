@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import type { NotePath, VaultId } from "../../core/types";
@@ -13,6 +13,7 @@ import { CoreErrorMessage } from "../CoreErrorMessage";
 import { EmptyState } from "../EmptyState";
 
 import { NotesTree } from "../notes/NotesTree";
+import { useBookmarkItem } from "../notes/bookmarks";
 import { NewProjectButton } from "../notes/SidebarSections";
 import { useLoad } from "../useLoad";
 import { ConflictsView } from "./ConflictsView";
@@ -26,6 +27,8 @@ import { RowMenu } from "../tasks/RowMenu";
 import { filterProjects, shownStatus, useProjectFilter } from "../notes/projectFilter";
 import { ProjectFilterToggle, ProjectStatusLabel, ProjectStatusMenu, useProjectMenu } from "../notes/ProjectStatus";
 import { isNotePath } from "../attachments/files";
+import { useAddTasksFromTemplate } from "../notes/templates";
+import { usePane } from "../layout/pane";
 
 // The editor (CodeMirror) loads only when a note is opened, keeping the first load small.
 const NoteEditor = lazy(() => import("../editor/NoteEditor"));
@@ -54,9 +57,11 @@ export const TITLES: Readonly<Record<Route["section"], MessageKey>> = {
 };
 
 export function Heading({ title, subtitle }: { readonly title: string; readonly subtitle?: string }) {
+  // Each pane's page heading has its own id (R-3.6.107).
+  const headingId = usePane().headingId;
   return (
     <header className="section__header">
-      <h1 id="section-title" className="section__title">
+      <h1 id={headingId} className="section__title">
         {title}
       </h1>
       {subtitle !== undefined && <p className="section__subtitle">{subtitle}</p>}
@@ -120,6 +125,7 @@ function ProjectNotes({ folder, vaultId, title }: { readonly folder: string; rea
 
 function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string; readonly tab: "tasks" | "notes"; readonly vaultId?: string | undefined }) {
   const t = useT();
+  const headingId = usePane().headingId;
   const core = useCore();
   const { scope, revision } = useAppState();
   const projects = useLoad(() => core.listProjects(scope), [core, scope, revision]);
@@ -129,10 +135,12 @@ function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string
   // R-3.6.61: the page's "…" offers the project's status actions; a page whose project was closed stays open.
   const menu = useProjectMenu();
   const all = projects.status === "ready" ? projects.value : [];
+  // "Add tasks from template…" in the list's "…" (R-3.6.104): to the project, in its vault.
+  const fromTemplate = useAddTasksFromTemplate(project?.vault ?? null, project === undefined ? null : { kind: "project", key: project.key, section: null });
   return (
     <>
       <header className="section__header section__header--project">
-        <h1 id="section-title" className="section__title">
+        <h1 id={headingId} className="section__title">
           {project?.title ?? projectKey}
         </h1>
         {project !== undefined && <ProjectStatusLabel status={shownStatus(project, all)} />}
@@ -143,6 +151,7 @@ function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string
         )}
       </header>
       {menu.dialog}
+      {fromTemplate.dialog}
       <nav className="tabs" aria-label={t("project.tabs")}>
         <a className="tabs__tab" href={formatHash({ section: "projects", key: projectKey, tab: "tasks", ...inVault })} aria-current={tab === "tasks" ? "page" : undefined}>
           {t("project.tasks")}
@@ -159,6 +168,7 @@ function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string
           label={project?.title ?? projectKey}
           listKey={`project:${vaultId ?? ""}:${projectKey}`}
           printable
+          menuItems={fromTemplate.item === null ? [] : [fromTemplate.item]}
           emptyTitle="project.emptyTitle"
           emptyBody="project.emptyBody"
         />
@@ -172,9 +182,13 @@ function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string
 function ViewPage({ path, vaultId }: { readonly path: string; readonly vaultId?: string | undefined }) {
   const t = useT();
   const core = useCore();
-  const { revision } = useAppState();
+  const appState = useAppState();
+  const { revision } = appState;
   const vault = useRouteVault(vaultId);
   const note = useLoad(() => (vault === null ? Promise.reject(new Error("no vault")) : core.readNote(vault.id, path as NotePath)), [core, vault, path, revision]);
+  // "Bookmark" / "Remove bookmark" in the view's "…" (R-3.6.105).
+  const bookmarkTarget = useMemo(() => ({ kind: "note" as const, path: path as NotePath }), [path]);
+  const bookmark = useBookmarkItem(appState, vault?.id ?? null, bookmarkTarget);
   if (vault === null && vaultId !== undefined) return <VaultGone />;
   if (note.status === "loading") return <p className="section__status">{t("list.loading")}</p>;
   if (note.status === "error")
@@ -198,6 +212,7 @@ function ViewPage({ path, vaultId }: { readonly path: string; readonly vaultId?:
           label={note.value.parsed.title}
           listKey={`view:${vault?.id ?? ""}:${path}`}
           printable
+          menuItems={bookmark === null ? [] : [bookmark]}
           emptyTitle="view.emptyTitle"
           emptyBody="view.emptyBody"
         />
@@ -209,10 +224,13 @@ function ViewPage({ path, vaultId }: { readonly path: string; readonly vaultId?:
 /** The main area for a route, once a vault is open. */
 export function Main({ route }: { readonly route: Route }) {
   const t = useT();
+  const headingId = usePane().headingId;
   const core = useCore();
-  const { scope, revision } = useAppState();
+  const { scope, revision, vault } = useAppState();
   const inVault = useInVault();
   const groupOf = useVaultGroup();
+  // "Add tasks from template…" in the Inbox's "…" (R-3.6.104): to the inbox of the vault new tasks go to.
+  const inboxTemplate = useAddTasksFromTemplate(route.section === "inbox" ? (vault?.id ?? null) : null, { kind: "inbox" });
   const projects = useLoad(() => (route.section === "projects" ? core.listProjects(scope) : Promise.resolve([])), [core, scope, revision, route.section]);
   // R-3.6.60: the Projects page's own filter, and each project's status menu.
   const [projectFilter, setProjectFilter] = useProjectFilter();
@@ -224,7 +242,7 @@ export function Main({ route }: { readonly route: Route }) {
     case "today":
     case "upcoming":
       return (
-        <section className="section section--wide" aria-labelledby="section-title">
+        <section className="section section--wide" aria-labelledby={headingId}>
           {heading}
           <TaskQueryView
             query={{ kind: "builtin", view: route.section }}
@@ -232,20 +250,22 @@ export function Main({ route }: { readonly route: Route }) {
             listKey={route.section}
             reschedule={route.section === "upcoming"}
             printable
+            menuItems={inboxTemplate.item === null ? [] : [inboxTemplate.item]}
             emptyTitle={EMPTY[route.section][0]}
             emptyBody={EMPTY[route.section][1]}
           />
+          {inboxTemplate.dialog}
         </section>
       );
     case "projects":
       if (route.key !== undefined)
         return (
-          <section className="section section--wide" aria-labelledby="section-title">
+          <section className="section section--wide" aria-labelledby={headingId}>
             <ProjectPage projectKey={route.key} tab={route.tab ?? "tasks"} vaultId={route.vault} />
           </section>
         );
       return (
-        <section className="section" aria-labelledby="section-title">
+        <section className="section" aria-labelledby={headingId}>
           {heading}
           {/* An action above the list, so it never reads as one of the projects (R-3.6.43). */}
           <p className="section__actions section__actions--top">
@@ -286,7 +306,7 @@ export function Main({ route }: { readonly route: Route }) {
       // The notes are the tree in the sidebar (06 "Notes tree"); this place says so, and on a
       // phone the tree is in the drawer behind the menu button.
       return (
-        <section className="section" aria-labelledby="section-title">
+        <section className="section" aria-labelledby={headingId}>
           {heading}
           <EmptyState title={t("notes.pickTitle")} body={t("notes.pickBody")} />
         </section>
@@ -294,12 +314,12 @@ export function Main({ route }: { readonly route: Route }) {
     case "views":
       if (route.path !== undefined)
         return (
-          <section className="section section--wide" aria-labelledby="section-title">
+          <section className="section section--wide" aria-labelledby={headingId}>
             <ViewPage path={route.path} vaultId={route.vault} />
           </section>
         );
       return (
-        <section className="section" aria-labelledby="section-title">
+        <section className="section" aria-labelledby={headingId}>
           {heading}
           <LinkList
             load={
@@ -314,14 +334,14 @@ export function Main({ route }: { readonly route: Route }) {
       );
     case "agents":
       return (
-        <section className="section" aria-labelledby="section-title">
+        <section className="section" aria-labelledby={headingId}>
           {heading}
           <AgentsView />
         </section>
       );
     case "changes":
       return (
-        <section className="section" aria-labelledby="section-title">
+        <section className="section" aria-labelledby={headingId}>
           {heading}
           {/* A new actor in the address starts the feed filtered to it (R-3.6.83). */}
           <ChangesView key={route.actor ?? ""} {...(route.actor === undefined ? {} : { actor: route.actor })} />
@@ -329,28 +349,28 @@ export function Main({ route }: { readonly route: Route }) {
       );
     case "conflicts":
       return (
-        <section className="section" aria-labelledby="section-title">
+        <section className="section" aria-labelledby={headingId}>
           {heading}
           <ConflictsView />
         </section>
       );
     case "settings":
       return (
-        <section className="section" aria-labelledby="section-title">
+        <section className="section" aria-labelledby={headingId}>
           {heading}
           <SettingsView />
         </section>
       );
     case "help":
       return (
-        <section className="section" aria-labelledby="section-title">
+        <section className="section" aria-labelledby={headingId}>
           {heading}
           <AgentsHelp />
         </section>
       );
     case "search":
       return (
-        <section className="section section--wide" aria-labelledby="section-title">
+        <section className="section section--wide" aria-labelledby={headingId}>
           <SearchPage q={route.q} onNavigate={goTo} />
         </section>
       );

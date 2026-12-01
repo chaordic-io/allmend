@@ -3,6 +3,7 @@
 // several are open), folder or project and To do · Done · All, and "Save as view". Query terms
 // typed in the field filter the hits in the core; the UI parses neither the query nor markdown.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { paneScopedId, usePane } from "../layout/pane";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
@@ -13,6 +14,7 @@ import { formatHash } from "../../routing/routes";
 import { replaceRoute } from "../../routing/useRoute";
 import { useAppState, useInVault } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
+import { ERROR_MESSAGES } from "../errors";
 import { EmptyState } from "../EmptyState";
 import { GLYPHS } from "../format";
 import { NameDialog } from "../notes/NotesDialogs";
@@ -29,7 +31,7 @@ import { SEARCH_DELAY_MS, useSettled } from "./SearchOrCommand";
 
 /** How many hits the page asks for. */
 export const SEARCH_LIMIT = 50;
-/** The search field's id, so Mod+Shift+F can focus it on the page (R-3.6.55). */
+/** The search field's id in the first pane; another pane's has its suffix (paneScopedId). */
 export const SEARCH_FIELD_ID = "search-page-field";
 /** What the status choice is remembered by on this device (R-3.6.45). */
 const STATUS_KEY = "search";
@@ -57,6 +59,8 @@ function writeAddress(text: string): void {
 
 export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined; readonly onNavigate: (hash: string) => void }) {
   const t = useT();
+  const pane = usePane();
+  const headingId = pane.headingId;
   const intl = useIntl();
   const core = useCore();
   const toast = useToast();
@@ -80,16 +84,25 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
   const [place, setPlace] = useState<Place>({ kind: "anywhere" });
   const [status, setStatus] = useState<StatusChoice>(() => rememberedStatus(STATUS_KEY));
   const [saving, setSaving] = useState(false);
+  // "Bookmark it" in Save as view (R-3.6.105): ticked when started from "Bookmark this search".
+  const [bookmarkIt, setBookmarkIt] = useState(false);
   const [saveError, setSaveError] = useState<MessageKey | CoreError | null>(null);
   const field = useRef<HTMLInputElement>(null);
 
+  // Only the active pane's page owns the address and the focus (R-3.6.107, R-3.6.110): a search
+  // drawn in the other pane of a split (restored, or widened from narrow) neither moves the
+  // active tab to the search nor takes the focus, which would make its own pane active.
+  // The focus is taken once, as the page opens; a pane made active later is the user's own click
+  // or key, which places the focus itself.
+  const active = pane.active;
+  const [focusOnOpen] = useState(active);
   useEffect(() => {
-    field.current?.focus();
-  }, []);
+    if (focusOnOpen) field.current?.focus();
+  }, [focusOnOpen]);
 
   useEffect(() => {
-    writeAddress(words);
-  }, [words]);
+    if (active) writeAddress(words);
+  }, [words, active]);
 
   const scope = useMemo<VaultScope>(() => (several && vaultId !== "" ? { kind: "vault", vault: vaultId } : app.scope), [several, vaultId, app.scope]);
   const scopeKey = JSON.stringify(scope);
@@ -141,9 +154,22 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
     core.applyOps(target, [{ kind: "create_view", name, query: words }]).then(
       (applied) => {
         setSaving(false);
-        bump();
+        const created = applied.created;
+        // A bookmarked search is its saved view, bookmarked (R-3.6.105, notes-round §Q15 (a)).
+        const bookmarked =
+          bookmarkIt && created !== null
+            ? core.applyOps(target, [{ kind: "bookmark", target: { kind: "note", path: created } }]).then(
+                () => undefined,
+                (failed: unknown) => {
+                  toast({ text: t("bookmarks.failed", { reason: t(ERROR_MESSAGES[toCoreError(failed).code]) }) });
+                },
+              )
+            : Promise.resolve();
+        void bookmarked.then(() => {
+          bump();
+        });
         toast({ text: t("search.viewSaved", { name }) });
-        if (applied.created !== null) onNavigate(formatHash({ section: "views", path: applied.created, ...inVault(target) }));
+        if (created !== null) onNavigate(formatHash({ section: "views", path: created, ...inVault(target) }));
       },
       (raw: unknown) => {
         const error = toCoreError(raw);
@@ -157,7 +183,7 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
   return (
     <>
       <header className="section__header">
-        <h1 id="section-title" className="section__title">
+        <h1 id={headingId} className="section__title">
           {t("search.title")}
         </h1>
       </header>
@@ -170,7 +196,8 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
       >
         <input
           ref={field}
-          id={SEARCH_FIELD_ID}
+          id={paneScopedId(SEARCH_FIELD_ID, pane)}
+          data-search-field=""
           className="capture__input search__field"
           type="search"
           aria-label={t("search.field")}
@@ -261,10 +288,23 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
           disabled={words === "" || app.vault === null}
           onClick={() => {
             setSaveError(null);
+            setBookmarkIt(false);
             setSaving(true);
           }}
         >
           {t("search.saveView")}
+        </button>
+        <button
+          type="button"
+          className="button search__save"
+          disabled={words === "" || app.vault === null}
+          onClick={() => {
+            setSaveError(null);
+            setBookmarkIt(true);
+            setSaving(true);
+          }}
+        >
+          {t("bookmarks.thisSearch")}
         </button>
       </div>
       <div className="search__results" aria-busy={settling || result.status === "loading"}>
@@ -363,6 +403,16 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
           onSave={saveView}
         >
           <p className="dialog__note">{t("search.saveViewNote", { query: words })}</p>
+          <label className="dialog__check">
+            <input
+              type="checkbox"
+              checked={bookmarkIt}
+              onChange={(event) => {
+                setBookmarkIt(event.target.checked);
+              }}
+            />
+            {t("search.bookmarkIt")}
+          </label>
           {saveError !== null &&
             (typeof saveError === "string" ? (
               <p className="dialog__note dialog__note--error" role="alert">

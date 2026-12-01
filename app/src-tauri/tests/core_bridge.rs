@@ -2797,7 +2797,6 @@ fn r_3_6_77_connect_changes_nothing_when_the_records_cant_be_saved() -> TestResu
 #[cfg(unix)]
 #[test]
 fn r_3_6_76_a_failed_command_and_the_terminal_steps_cross_the_bridge() -> TestResult {
-    use std::os::unix::fs::PermissionsExt as _;
     let fixture: Value =
         serde_json::from_str(include_str!("../../src/platform/fixtures/agents.json"))?;
     let f = Fixture::new()?;
@@ -2805,8 +2804,18 @@ fn r_3_6_76_a_failed_command_and_the_terminal_steps_cross_the_bridge() -> TestRe
     let vault = f.open()?;
     // A stand-in `openclaw` whose command fails.
     let program = home.parent().ok_or("base")?.join("bin/openclaw");
-    std::fs::write(&program, "#!/bin/sh\necho 'no gateway' >&2; exit 3\n")?;
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
+    // Written by a shell child: this process never holds it open for writing, so a test thread
+    // forking meanwhile can't make running it fail with "Text file busy" (ETXTBSY).
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(&program)
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    std::io::Write::write_all(
+        &mut writer.stdin.take().ok_or("stdin")?,
+        b"#!/bin/sh\necho 'no gateway' >&2; exit 3\n",
+    )?;
+    assert!(writer.wait()?.success());
     let request =
         json!({ "target": "openclaw", "vault": vault, "agent": "claw", "readOnly": false });
     let plan = f.invoke("agents_plan", json!({ "request": request }))?;
@@ -3104,6 +3113,95 @@ fn r_3_10_36_r_3_10_37_the_agents_activity_and_reads_cross_the_bridge() -> TestR
         ),
         Some(json!("invalid"))
     );
+    Ok(())
+}
+
+#[test]
+fn r_3_10_40_an_embed_is_drawn_across_the_bridge() -> TestResult {
+    // R-3.10.40: an embed's section, its parse and the embeds inside it come in one call.
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [
+            { "kind": "write_note", "vault": id, "path": "Plan.md", "expected": null, "text": "# Plan\n\n## Goals\n\nShip it.\n\n![[Plan]]\n" },
+        ] }),
+    )?;
+    let e = f.invoke(
+        "core_embed",
+        json!({ "vault": id, "from": "Inbox.md", "link": { "kind": "embed", "syntax": "wiki", "target": "Plan", "heading": "goals" } }),
+    )?;
+    assert_eq!(e["kind"], "note");
+    assert_eq!(e["heading"], "Goals");
+    assert_eq!(e["line"], 3);
+    assert_eq!(e["text"], "Ship it.\n\n![[Plan]]\n");
+    assert_eq!(e["embeds"][0]["embed"]["kind"], "cycle");
+    assert!(e["parsed"]["links"].is_array());
+    let missing = f.invoke(
+        "core_embed",
+        json!({ "vault": id, "from": "Inbox.md", "link": { "kind": "embed", "syntax": "wiki", "target": "Nowhere" } }),
+    )?;
+    assert_eq!(missing, json!({ "kind": "missing" }));
+    Ok(())
+}
+
+#[test]
+fn r_3_3_99_r_3_10_39_bookmarks_and_templates_cross_the_bridge() -> TestResult {
+    // R-3.3.99, R-3.10.39: the commands take the UI's argument names and answer in the shapes
+    // app/src/core/types.ts declares (`cursor` a number or null, never left out).
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [
+            { "kind": "write_note", "vault": id, "path": "templates/Meeting.md", "expected": null, "text": "# Meeting\n\nFor {{title}}: {{cursor}}\n" },
+            { "kind": "write_note", "vault": id, "path": "templates/Plain.md", "expected": null, "text": "# Plain\n\nNotes\n" },
+            { "kind": "write_note", "vault": id, "path": "Plan.md", "expected": null, "text": "# Plan\n" },
+            { "kind": "write_note", "vault": id, "path": "Bookmarks.md", "expected": null, "text": "# Bookmarks\n\n- [[Plan]]\n- [[Gone]]\n" },
+        ] }),
+    )?;
+    let templates = f.invoke("core_templates", json!({ "vault": id }))?;
+    let meeting = templates
+        .as_array()
+        .and_then(|t| t.iter().find(|n| n["path"] == "templates/Meeting.md"))
+        .ok_or("no Meeting template")?;
+    assert_eq!(meeting["title"], "Meeting");
+    let into = f.invoke(
+        "core_template_text",
+        json!({ "vault": id, "template": "templates/Meeting.md", "into": "Plan.md" }),
+    )?;
+    assert_eq!(
+        into,
+        json!({ "text": "For Plan: \n", "cursor": "For Plan: ".len() })
+    );
+    let plain = f.invoke(
+        "core_template_text",
+        json!({ "vault": id, "template": "templates/Plain.md", "into": null }),
+    )?;
+    assert_eq!(plain, json!({ "text": "Notes\n", "cursor": null }));
+    let unknown = f
+        .call(
+            "core_template_text",
+            json!({ "vault": id, "template": "templates/Nope.md", "into": null }),
+        )
+        .err()
+        .ok_or("an unknown template is refused")?;
+    assert_eq!(
+        (&unknown["code"], &unknown["field"]),
+        (&json!("notFound"), &json!("template"))
+    );
+    let b = f.invoke("core_bookmarks", json!({ "vault": id }))?;
+    assert_eq!(b["vault"], json!(id));
+    assert_eq!(b["path"], "Bookmarks.md");
+    let items = b["items"].as_array().ok_or("items")?;
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["line"], 3);
+    assert_eq!(items[0]["link"]["target"], "Plan");
+    assert_eq!(items[0]["text"], Value::Null);
+    assert_eq!(items[0]["state"]["kind"], "note");
+    assert_eq!(items[0]["state"]["path"], "Plan.md");
+    assert_eq!(items[1]["line"], 4);
+    assert_eq!(items[1]["state"]["kind"], "missing");
     Ok(())
 }
 

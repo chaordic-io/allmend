@@ -1160,3 +1160,310 @@ fn r_3_1_69_table_json() {
     assert!(v["blocks"][0].get("table").is_none());
     assert!(v["blocks"][1]["table"].get("escapes").is_none());
 }
+
+/// `src` holds no formula, and its links, tags, styles and headings are those of the parse
+/// without math (R-3.1.73: a turned-down span reads as it does without math).
+fn assert_reads_without_math(src: &str) {
+    let n = parse(src);
+    let old = math_props::without_math(src);
+    assert!(n.math.is_empty(), "{src:?}");
+    assert_eq!(n.links, old.links, "{src:?}");
+    assert_eq!(n.tags, old.tags, "{src:?}");
+    assert_eq!(n.inline_styles, old.inline_styles, "{src:?}");
+    assert_eq!(n.headings, old.headings, "{src:?}");
+}
+
+#[test]
+fn r_3_1_73_a_turned_down_price_keeps_its_links_and_code_spans() {
+    // R-3.1.73: currency text reads as the text it is. pulldown-cmark reads `$5 … US$` as one
+    // formula, which the guard turns down; the markdown link in it still counts, and a code
+    // span in it holds no tag or link (R-3.1.8), as in the parse without math.
+    for src in [
+        "Licence $5/seat, see [pricing](Pricing.md) (or US$4).\n",
+        "$5 per run of `#nightly` / `[[Draft]]` **bold** (US$4)\n",
+        "# Price $5 see [pricing](Pricing.md) US$4\n",
+    ] {
+        assert_reads_without_math(src);
+    }
+    let n = parse("Licence $5/seat, see [pricing](Pricing.md) (or US$4).\n");
+    assert_eq!(n.links.len(), 1);
+    assert_eq!(parse("$5 per run of `#nightly` (US$4)\n").tags, []);
+}
+
+#[test]
+fn r_3_1_73_a_turned_down_price_is_read_again_when_the_note_holds_every_marker() {
+    // R-3.1.73. Regression: the guard's marker had to be a character the note never held, so a
+    // note holding all of `%;,?/:"'@^+` kept the first reading, and the link in its price span
+    // was lost. The dollars are now put back by position, the note's own markers kept.
+    let all = "50% off; ok? a/b: 'q' \"r\" @x ^id a+b, end\n\n";
+    for line in [
+        "Licence $5/seat, see [pricing](Pricing.md) (or US$4).\n",
+        "Licence $5/seat; 50% off? see [a: 'b' \"c\" @d ^e f+g](Pricing.md?a=1%2C) (or US$4).\n",
+        "$5 per `#nightly; 50%` @x ^y [p](P.md) (US$4)\n",
+        "Fees $5% [p](a$5%.md) [q](%b.md) US$4\n",
+        "Fees $5 [p](P.md \"t%\") ~~x%~~ US$4\n",
+    ] {
+        assert_reads_without_math(&format!("{all}{line}"));
+    }
+    let n = parse(&format!(
+        "{all}Licence $5/seat, see [pricing](Pricing.md) (or US$4).\n"
+    ));
+    assert_eq!(n.links.len(), 1);
+}
+
+#[test]
+fn r_3_1_73_a_formula_in_a_quote_has_its_tex_without_the_markers() {
+    // R-3.1.73: `tex` is the TeX; a quote's `> ` markers are in `content_span` only.
+    let n = parse("> $$\n> \\sum x\n> $$\n");
+    assert_eq!(n.math.len(), 1);
+    assert!(!n.math[0].tex.contains('>'), "{:?}", n.math[0].tex);
+    assert!(n.math[0].tex.contains("\\sum x"));
+    let n = parse("Euler: $e^{i\\pi}$\n");
+    assert_eq!(n.math[0].tex, "e^{i\\pi}");
+}
+
+/// Each formula as written, and whether it is display math (R-3.1.73).
+fn formulas(text: &str) -> Vec<(bool, &str, &str)> {
+    parse(text)
+        .math
+        .iter()
+        .map(|m| {
+            (
+                m.display,
+                &text[m.span.range()],
+                &text[m.content_span.range()],
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn r_3_1_73_formulas_are_read_inline_and_display() {
+    // R-3.1.73: `$…$` and `$$…$$`, as pulldown-cmark reads them.
+    assert_eq!(
+        formulas("Euler: $e^{i\\pi} + 1 = 0$ and\n\n$$\n\\int_0^1 x\\,dx\n$$\n"),
+        [
+            (false, "$e^{i\\pi} + 1 = 0$", "e^{i\\pi} + 1 = 0"),
+            (true, "$$\n\\int_0^1 x\\,dx\n$$", "\n\\int_0^1 x\\,dx\n"),
+        ]
+    );
+    assert_eq!(formulas("a $$x$$ b"), [(true, "$$x$$", "x")]);
+    // The opening `$` is not followed by white space, the closing one not preceded by it.
+    assert_eq!(formulas("$ x$ and $x $ and $ x $"), []);
+    // `\$` is a dollar (CommonMark's backslash escape).
+    assert_eq!(formulas("\\$x$ and \\$5"), []);
+    assert_eq!(formulas("`$x$` in code"), []);
+    assert_eq!(formulas("```\n$x$\n```\n"), []);
+    // A task's title can hold one; its tokens are parsed as before.
+    let n = parse("- [ ] Solve $x^2 = 4$ @due(2026-12-01)\n");
+    assert_eq!(n.math.len(), 1);
+    assert_eq!(n.tasks[0].title, "Solve $x^2 = 4$");
+    assert!(n.tasks[0].tokens.iter().any(|t| t.key == "due"));
+}
+
+#[test]
+fn r_3_1_73_currency_text_in_a_heading_reads_without_its_markup() {
+    // R-3.1.73, R-3.1.7. Regression (found by r_3_1_73_prices_are_never_formulas): pulldown-cmark
+    // paired `$5 **bold** ($` as a formula, the guard refused it (a digit follows), and the
+    // heading kept its raw text, `**` included, so the heading (and the heading path of the task
+    // under it) differed from the parse without math.
+    let src = "# Head $5 **bold** ($5)
+- [ ] task
+";
+    let n = parse(src);
+    assert_eq!(n.math, Vec::new());
+    assert_eq!(n.headings[0].text, "Head $5 bold ($5)");
+    assert_eq!(n.tasks, math_props::without_math(src).tasks);
+    // A link's text too; a strikethrough's tildes stay, as they do elsewhere in heading text.
+    let link = parse(
+        "[$5 **a** ~~b~~ $5](x.md)
+",
+    );
+    let written = "[$5 **a** ~~b~~ $5](x.md)\n";
+    assert_eq!(
+        link.links[0].text,
+        math_props::without_math(written).links[0].text
+    );
+    let struck = "# $1 ~~old~~ $2
+";
+    assert_eq!(
+        parse(struck).headings,
+        math_props::without_math(struck).headings
+    );
+}
+
+#[test]
+fn r_3_1_73_the_currency_guard_keeps_prices_text() {
+    // R-3.1.73 (assumed 2026-11-30, not confirmed; notes-round §Q16): inline math whose closing
+    // `$` is followed by a digit is text, as pandoc's `tex_math_dollars` reads it. pulldown-cmark
+    // alone reads `$20–$30` as the formula `20–` (verified here, notes-round §2).
+    let pulldown = Parser::new_ext("$20–$30", Options::ENABLE_MATH)
+        .any(|e| matches!(e, Event::InlineMath(ref m) if m.as_ref() == "20–"));
+    assert!(
+        pulldown,
+        "pulldown-cmark reads `$20–$30` as math without the guard"
+    );
+    for text in [
+        "$5",
+        "It costs $5 and $10.",
+        "between $20–$30 a month",
+        "US$5 and US$10",
+        "5 $ each",
+        "CHF 5.–",
+        "$20,000 and $30,000",
+    ] {
+        assert_eq!(formulas(text), [], "{text}");
+    }
+    // A real formula after a price still counts.
+    assert_eq!(formulas("$20–$30, then $x$."), [(false, "$x$", "x")]);
+    // A formula followed by a letter or punctuation is one.
+    assert_eq!(
+        formulas("$x$s and $y$."),
+        [(false, "$x$", "x"), (false, "$y$", "y")]
+    );
+}
+
+#[test]
+fn r_3_1_8_nothing_inside_a_formula_is_a_link_or_tag() {
+    // R-3.1.8 extended by R-3.1.73 (assumed 2026-11-30, not confirmed; notes-round §Q17): a
+    // formula is like a code span.
+    let n = parse("$[[Note]] #tag$ but [[Other]] #real\n");
+    assert_eq!(
+        n.links
+            .iter()
+            .map(|l| l.target.as_str())
+            .collect::<Vec<_>>(),
+        ["Other"]
+    );
+    assert_eq!(
+        n.tags.iter().map(|t| t.tag.as_str()).collect::<Vec<_>>(),
+        ["real"]
+    );
+    // Currency text keeps them.
+    let n = parse("$20 for [[Note]] #tag $30 then $5\n");
+    assert_eq!(n.links.len(), 1);
+    assert_eq!(n.tags.len(), 1);
+    // A heading keeps the formula as written, so the title does not change (R-3.1.7).
+    let n = parse("# Euler $e^{i\\pi}$\n");
+    assert_eq!(n.title, "Euler $e^{i\\pi}$");
+    let v = serde_json::to_value(&n).unwrap();
+    assert_eq!(v["math"][0]["display"], false);
+    assert!(
+        serde_json::to_value(parse("no math"))
+            .unwrap()
+            .get("math")
+            .is_none()
+    );
+}
+
+mod math_props {
+    use super::*;
+    use proptest::prelude::*;
+
+    pub(super) fn without_math(text: &str) -> ParsedNote {
+        ParsedNote::parse_without_math(VaultPath::new("notes/Plan.md").unwrap(), text)
+    }
+
+    const PROSE: &[&str] = &[
+        "the",
+        "costs",
+        "about",
+        "#tag",
+        "[[Note]]",
+        "**bold**",
+        "`code`",
+        "- [ ] task",
+        "# Head",
+        "> quote",
+        "\n",
+        "\n\n",
+        ", ",
+        "x^2",
+        "a_b",
+        "\\",
+        "{",
+        "}",
+        "|",
+        "@due(2026-12-01)",
+        "[pricing](Pricing.md)",
+        "`#tag`",
+        "`[[X]]`",
+        // Every guard marker (R-3.1.73), so no marker is free in the note.
+        "50%; ok? a/b: 'q' \"r\" @x ^id a+b,",
+        "[p%](a%;b.md)",
+        "`%`",
+    ];
+    const PRICES: &[&str] = &[
+        "$5",
+        "$5 and $10",
+        "$20–$30",
+        "5 $",
+        "US$5",
+        "CHF 5.–",
+        "$20,000",
+        "$1.50",
+        "($5)",
+        "US$4",
+        "(US$4)",
+    ];
+    const MATH: &[&str] = &["$x$", "$$y$$", "$a + b$", "$$\nz\n$$", "$e^{i\\pi}$", "\\$"];
+
+    fn text(words: &'static [&'static str]) -> impl Strategy<Value = String> {
+        proptest::collection::vec(proptest::sample::select(words), 0..30).prop_map(|w| w.join(" "))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2000))]
+
+        /// R-3.1.73: text without a `$` parses exactly as before formulas were read.
+        #[test]
+        fn r_3_1_73_text_without_a_dollar_parses_as_before(src in text(PROSE), free in "[^$]{0,80}") {
+            // R-3.1.73
+            for s in [src, free] {
+                prop_assert_eq!(parse(&s), without_math(&s), "{:?}", s);
+            }
+        }
+
+        /// R-3.1.73: prose with prices in any of the usual forms holds no formula, and its links
+        /// and tags are those of the parse without math.
+        #[test]
+        fn r_3_1_73_prices_are_never_formulas(words in proptest::collection::vec(
+            proptest::sample::select([PROSE, PRICES].concat()), 0..30)) {
+            // R-3.1.73
+            let src = words.join(" ");
+            let n = parse(&src);
+            prop_assert!(n.math.is_empty(), "{:?}: {:?}", src, n.math);
+            let old = without_math(&src);
+            prop_assert_eq!(&n.links, &old.links);
+            prop_assert_eq!(&n.tags, &old.tags);
+            prop_assert_eq!(&n.tasks, &old.tasks);
+            prop_assert_eq!(&n.inline_styles, &old.inline_styles);
+            prop_assert_eq!(&n.headings, &old.headings);
+        }
+
+        /// R-3.1.73, R-3.1.25: with formulas the parse changes nothing, and every formula's span
+        /// holds its dollars around its content, never followed by a digit when inline.
+        #[test]
+        fn r_3_1_73_formula_spans_hold_their_dollars(words in proptest::collection::vec(
+            proptest::sample::select([PROSE, PRICES, MATH].concat()), 0..30)) {
+            // R-3.1.73, R-3.1.25
+            let src = words.join(" ");
+            prop_assert_eq!(apply_edits(&src, &[]).unwrap(), src.clone());
+            let n = parse(&src);
+            let mut last = 0;
+            for m in &n.math {
+                let d = if m.display { "$$" } else { "$" };
+                prop_assert!(m.span.start >= last);
+                last = m.span.end;
+                prop_assert!(src[m.span.range()].starts_with(d) && src[m.span.range()].ends_with(d));
+                prop_assert_eq!(m.content_span, Span::new(m.span.start + d.len(), m.span.end - d.len()));
+                if !m.display {
+                    prop_assert!(!src.as_bytes().get(m.span.end).is_some_and(u8::is_ascii_digit));
+                }
+                // Nothing inside is a link or tag (R-3.1.8).
+                prop_assert!(!n.links.iter().any(|l| m.span.contains(l.span)));
+                prop_assert!(!n.tags.iter().any(|t| m.span.contains(t.span)));
+            }
+        }
+    }
+}

@@ -6,11 +6,11 @@ use proptest::prelude::*;
 use super::*;
 use crate::ops::FieldChange;
 
-fn apply(s: &mut Session, op: Op) -> ApplyResult {
+pub(super) fn apply(s: &mut Session, op: Op) -> ApplyResult {
     s.apply_ops(&[op], &APP).unwrap()
 }
 
-fn text(s: &Session, path: &str) -> String {
+pub(super) fn text(s: &Session, path: &str) -> String {
     s.read_note(&vp(path)).unwrap().text
 }
 
@@ -19,7 +19,7 @@ fn exists(fs: &MemoryFs, path: &str) -> bool {
 }
 
 /// Undoes every change of `result`, newest first.
-fn undo_all(s: &mut Session, result: &ApplyResult) {
+pub(super) fn undo_all(s: &mut Session, result: &ApplyResult) {
     for c in result.changes.iter().rev() {
         s.undo(c.as_str(), &APP).unwrap();
     }
@@ -33,6 +33,7 @@ fn r_3_10_15_create_note_portable_and_numbered() {
         Op::CreateNote {
             folder: "notes".into(),
             name: "Plan: Q1 #big".into(),
+            template: None,
         },
     );
     assert_eq!(r.created, Some(vp("notes/Plan- Q1 -big.md")));
@@ -43,6 +44,7 @@ fn r_3_10_15_create_note_portable_and_numbered() {
         Op::CreateNote {
             folder: "notes".into(),
             name: "plan: q1 #big".into(),
+            template: None,
         },
     );
     // Taken ignoring letter case: numbered.
@@ -52,6 +54,7 @@ fn r_3_10_15_create_note_portable_and_numbered() {
         Op::CreateNote {
             folder: String::new(),
             name: "  ".into(),
+            template: None,
         },
     );
     assert_eq!(r.created, Some(vp("Untitled.md")));
@@ -62,6 +65,7 @@ fn r_3_10_15_create_note_portable_and_numbered() {
                 &[Op::CreateNote {
                     folder: folder.into(),
                     name: name.into(),
+                    template: None,
                 }],
                 &APP,
             )
@@ -123,6 +127,7 @@ fn r_3_10_15_create_folder_makes_an_empty_folder() {
         Op::CreateNote {
             folder: "Areas/Health- body".into(),
             name: "Run".into(),
+            template: None,
         },
     )
     .created
@@ -1274,6 +1279,7 @@ fn r_3_6_42_rename_changes_only_the_file_name() {
         Op::CreateNote {
             folder: "notes".into(),
             name: "Apple".into(),
+            template: None,
         },
     );
     let tree = s.list_folders(Some("notes")).unwrap();
@@ -1456,4 +1462,117 @@ fn r_3_10_17_a_folder_still_holding_a_stray_file_is_left_in_place() {
     assert!(exists(&fs, "x/m.md"));
     assert!(exists(&fs, "r/.allmend-tmp-2"));
     assert_eq!(fs.empty_folders().unwrap(), [vp("x/e")]);
+}
+
+#[test]
+fn r_3_3_98_open_daily_note_writes_once_and_finds_it_after() {
+    // R-3.3.98: the day's note under `daily_note` (R-3.1.74) is made when missing, with its date
+    // as its title (notes-round §Q8(a), assumed 2026-11-30, not confirmed), through history by
+    // the actor, undoable; opening it again writes nothing.
+    let (mut s, fs) = session(&[]);
+    let day = Some(jiff::civil::date(2026, 11, 30));
+    let r = apply(&mut s, Op::OpenDailyNote { date: day });
+    assert_eq!(r.created, Some(vp("daily/2026-11-30.md")));
+    assert_eq!(r.changes.len(), 1);
+    assert_eq!(text(&s, "daily/2026-11-30.md"), "# 2026-11-30\n");
+    let history = s.history(&HistoryFilter::default()).unwrap();
+    assert_eq!(history[0].actor, APP);
+    // Idempotent: the note exists, so nothing is written, whatever it holds now.
+    apply(
+        &mut s,
+        Op::AppendToNote {
+            path: vp("daily/2026-11-30.md"),
+            text: "Met Sam.".into(),
+            heading: None,
+        },
+    );
+    let again = apply(&mut s, Op::OpenDailyNote { date: day });
+    assert_eq!(again.created, Some(vp("daily/2026-11-30.md")));
+    assert!(again.changes.is_empty() && again.files.is_empty());
+    assert_eq!(text(&s, "daily/2026-11-30.md"), "# 2026-11-30\nMet Sam.\n");
+    // Another day is another note; without a date it is today (the session's day).
+    let today = apply(&mut s, Op::OpenDailyNote { date: None });
+    let today_path = format!("daily/{}.md", s.today());
+    assert_eq!(today.created, Some(vp(&today_path)));
+    assert_eq!(today.changes.len(), 1);
+    assert_eq!(text(&s, &today_path), format!("# {}\n", s.today()));
+    // Undo takes a made note away.
+    let made = apply(
+        &mut s,
+        Op::OpenDailyNote {
+            date: Some(jiff::civil::date(2026, 12, 24)),
+        },
+    );
+    assert!(exists(&fs, "daily/2026-12-24.md"));
+    undo_all(&mut s, &made);
+    assert!(!exists(&fs, "daily/2026-12-24.md"));
+}
+
+#[test]
+fn r_3_3_98_a_daily_note_that_arrived_unseen_is_returned_not_a_conflict() {
+    // R-3.3.98: a day's note another device wrote (through sync or a tool) before the session
+    // heard of it is returned and nothing is written, not a `conflict`.
+    let (mut s, fs) = session(&[]);
+    fs.write_atomic(&vp("daily/2026-12-01.md"), b"# From the phone\n")
+        .unwrap();
+    let r = apply(
+        &mut s,
+        Op::OpenDailyNote {
+            date: Some(jiff::civil::date(2026, 12, 1)),
+        },
+    );
+    assert_eq!(r.created, Some(vp("daily/2026-12-01.md")));
+    assert!(r.changes.is_empty() && r.files.is_empty());
+    assert_eq!(text(&s, "daily/2026-12-01.md"), "# From the phone\n");
+}
+
+#[test]
+fn r_3_3_98_open_daily_note_finds_the_note_in_any_letter_case() {
+    // R-3.3.98: a note at the path in another letter case is the day's note: no second one.
+    let (mut s, _) = session(&[("Daily/2026-11-30.md", "# Monday\n")]);
+    let r = apply(
+        &mut s,
+        Op::OpenDailyNote {
+            date: Some(jiff::civil::date(2026, 11, 30)),
+        },
+    );
+    assert_eq!(r.created, Some(vp("Daily/2026-11-30.md")));
+    assert_eq!(r.changes, []);
+}
+
+#[test]
+fn r_3_3_98_open_daily_note_follows_the_pattern_and_refuses_a_bad_one() {
+    // R-3.3.98, R-3.1.74: the vault's own pattern; one that names no note is `invalid` about
+    // `daily_note`, and writes nothing.
+    let mut config = VaultConfig::new("Personal", "UTC");
+    config.daily_note = "Journal/{yyyy}/{MM}/{dd}.md".into();
+    let (mut s, fs) = session_configured(Arc::new(MemoryFs::new()), config, &[]);
+    let day = Some(jiff::civil::date(2027, 1, 5));
+    let r = apply(&mut s, Op::OpenDailyNote { date: day });
+    assert_eq!(r.created, Some(vp("Journal/2027/01/05.md")));
+    assert!(exists(&fs, "Journal/2027/01/05.md"));
+    let mut bad = VaultConfig::new("Personal", "UTC");
+    bad.daily_note = "daily/{date}.md".into();
+    let (mut s, _) = session_configured(Arc::new(MemoryFs::new()), bad, &[]);
+    let e = s
+        .apply_ops(&[Op::OpenDailyNote { date: day }], &APP)
+        .unwrap_err();
+    assert_eq!((e.code, e.field), ("invalid", Some("daily_note")));
+    assert!(e.message.contains("{date}"), "{}", e.message);
+}
+
+#[test]
+fn r_3_3_98_open_daily_note_reads_its_date_from_json() {
+    // R-3.3.98: the app's and MCP's shape: `{ "kind": "open_daily_note", "date": "YYYY-MM-DD" }`,
+    // the date optional.
+    let op: Op = serde_json::from_str(r#"{"kind":"open_daily_note","date":"2026-11-30"}"#).unwrap();
+    assert_eq!(
+        op,
+        Op::OpenDailyNote {
+            date: Some(jiff::civil::date(2026, 11, 30))
+        }
+    );
+    let op: Op = serde_json::from_str(r#"{"kind":"open_daily_note"}"#).unwrap();
+    assert_eq!(op, Op::OpenDailyNote { date: None });
+    assert!(serde_json::from_str::<Op>(r#"{"kind":"open_daily_note","date":"tomorrow"}"#).is_err());
 }

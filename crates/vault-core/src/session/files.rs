@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::api::{ApplyResult, FileKind, FileSummary, FolderEntry, NoteSummary, Op};
+use super::templates::BookmarkEdit;
 use super::{ApiError, Session};
 use crate::history::Actor;
 use crate::ops::{self, FileChange, UNTITLED, free_path, portable_stem};
@@ -106,7 +107,26 @@ impl Session {
         result: &mut ApplyResult,
     ) -> Result<bool, ApiError> {
         match op {
-            Op::CreateNote { folder, name } => self.create_note(folder, name, actor, result)?,
+            Op::CreateNote {
+                folder,
+                name,
+                template,
+            } => self.create_note(folder, name, template.as_ref(), actor, result)?,
+            Op::AddTasksFromTemplate { template, target } => {
+                self.add_tasks_from_template(template, target, actor, result)?;
+            }
+            Op::SetDailyTemplate { template } => {
+                self.set_daily_template(template.as_ref(), actor, result)?;
+            }
+            Op::Bookmark { target } => self.bookmark(target, actor, result)?,
+            Op::Unbookmark { line, link } => {
+                self.edit_bookmark(*line, link, BookmarkEdit::Remove, actor, result)?;
+            }
+            Op::MoveBookmark { line, link, before } => {
+                let to = BookmarkEdit::MoveBefore(*before);
+                self.edit_bookmark(*line, link, to, actor, result)?;
+            }
+            Op::OpenDailyNote { date } => self.open_daily_note(*date, actor, result)?,
             Op::CreateView { name, query } => self.create_view(name, query, actor, result)?,
             Op::CreateFolder { path } => self.create_folder(path, actor, result)?,
             Op::RenameNote { path, to } => self.rename_note(path, to, actor, result)?,
@@ -273,11 +293,13 @@ impl Session {
     }
 
     /// Creates a note titled `name` in `folder` as `actor` (R-3.10.15): `<folder>/<stem>.md`
-    /// holding `# <name>`, the stem made portable ([`note_stem`]), ` 2`, ` 3`, … when taken.
+    /// holding `# <name>`, or `template`'s expansion titled `name` (R-3.10.39), the stem made
+    /// portable ([`note_stem`]), ` 2`, ` 3`, … when taken.
     pub(crate) fn create_note(
         &mut self,
         folder: &str,
         name: &str,
+        template: Option<&VaultPath>,
         actor: &Actor,
         result: &mut ApplyResult,
     ) -> Result<(), ApiError> {
@@ -292,13 +314,17 @@ impl Session {
         if let Some(folder) = &folder {
             self.check_folder_spelling(folder)?;
         }
+        let content = match template {
+            Some(t) => self.note_from_template(t, &title)?,
+            None => format!("# {title}\n"),
+        };
         let applied = self.run(
             &|set, _| {
                 let path = free_path(set, folder.as_ref(), &stem)?;
                 Ok(ops::OpOutcome {
                     changes: vec![FileChange::Create {
                         path,
-                        content: format!("# {title}\n"),
+                        content: content.clone(),
                     }],
                     ..ops::OpOutcome::default()
                 })
@@ -307,6 +333,63 @@ impl Session {
             result,
         )?;
         result.created = created_path(&applied);
+        Ok(())
+    }
+
+    /// Opens the daily note for `date` (today when absent) as `actor` (R-3.3.98): its path under
+    /// the `daily_note` pattern (R-3.1.74) in `created`; written with
+    /// [`Session::daily_note_text`] (the daily template, R-3.3.98) only when no note has that
+    /// path, letter case ignored (then an existing note's own spelling is returned and nothing is
+    /// written).
+    pub(crate) fn open_daily_note(
+        &mut self,
+        date: Option<jiff::civil::Date>,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let date = date.unwrap_or_else(|| self.today());
+        let path = self
+            .vault
+            .config()
+            .daily_note_path(date)
+            .map_err(|e| ApiError {
+                field: Some("daily_note"),
+                ..ApiError::invalid(e.to_string())
+            })?;
+        if let Some(found) = self.notes.keys().find(|p| p.case_key() == path.case_key()) {
+            result.created = Some(found.clone());
+            return Ok(());
+        }
+        if let Some(folder) = path.parent() {
+            self.check_folder_spelling(&folder)?;
+        }
+        let daily_note_text = self.daily_note_text(date);
+        // The day's note can arrive (sync, another tool) after the check above; the write then
+        // finds it in the set it reads, after the retry's reload, and returns it (R-3.3.98).
+        let existing: std::cell::RefCell<Option<VaultPath>> = std::cell::RefCell::new(None);
+        self.run(
+            &|set, _| {
+                if let Some(found) = set
+                    .notes()
+                    .iter()
+                    .find(|n| n.path.case_key() == path.case_key())
+                {
+                    *existing.borrow_mut() = Some(found.path.clone());
+                    return Ok(ops::OpOutcome::default());
+                }
+                *existing.borrow_mut() = None;
+                Ok(ops::OpOutcome {
+                    changes: vec![FileChange::Create {
+                        path: path.clone(),
+                        content: daily_note_text.clone(),
+                    }],
+                    ..ops::OpOutcome::default()
+                })
+            },
+            actor,
+            result,
+        )?;
+        result.created = Some(existing.into_inner().unwrap_or(path));
         Ok(())
     }
 

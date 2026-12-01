@@ -8,6 +8,7 @@ import type {
   AssignChoice,
   AttachmentInfo,
   Backlink,
+  Bookmarks,
   CapturePreview,
   CaptureRequest,
   CaptureResult,
@@ -18,6 +19,7 @@ import type {
   ContextTextCheck,
   CoreEvent,
   DateOrder,
+  Embed,
   FileInfo,
   FolderEntry,
   HistoryFilter,
@@ -46,6 +48,7 @@ import type {
   TaskQuery,
   TaskQueryResult,
   TaskRef,
+  TemplateText,
   VaultId,
   VaultScope,
   VaultSummary,
@@ -130,6 +133,14 @@ export interface CoreApi {
   linkStates(vault: VaultId, from: NotePath, links: readonly LinkQuery[]): Promise<readonly LinkState[]>;
   /** What a link's preview card shows (R-3.10.38), or null for a link that points nowhere. */
   linkPreview(vault: VaultId, from: NotePath, link: LinkQuery): Promise<LinkPreview | null>;
+  /** What a note embed written in `from` draws (R-3.10.40): the note or its section, nested embeds resolved. */
+  embed(vault: VaultId, from: NotePath, link: LinkQuery): Promise<Embed>;
+  /** The vault's bookmarks, each with its line and state (R-3.3.99). */
+  bookmarks(vault: VaultId): Promise<Bookmarks>;
+  /** The template notes, by title (R-3.10.39). */
+  templates(vault: VaultId): Promise<readonly NoteSummary[]>;
+  /** What "Insert template" puts at the cursor of the note `into` (R-3.10.39). */
+  templateText(vault: VaultId, template: NotePath, into: NotePath | null): Promise<TemplateText>;
   /** Titles, headings and tasks matching what's typed, for `[[` autocomplete and the capture pickers (R-3.2.24). */
   suggest(scope: VaultScope, text: string, kinds: readonly SearchKind[]): Promise<readonly SearchHit[]>;
   /**

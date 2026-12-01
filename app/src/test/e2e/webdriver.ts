@@ -76,6 +76,11 @@ export class WebDriverSession {
     return Buffer.from(await this.call<string>("GET", "/screenshot"), "base64");
   }
 
+  /** Sets the window's outer size (WebDriver "Set Window Rect"). */
+  async setWindowSize(width: number, height: number): Promise<void> {
+    await this.call("POST", "/window/rect", { width, height });
+  }
+
   /** Runs a script in the page; `arguments` are passed through. */
   execute<T>(script: string, args: readonly unknown[] = []): Promise<T> {
     return this.call<T>("POST", "/execute/sync", { script, args });

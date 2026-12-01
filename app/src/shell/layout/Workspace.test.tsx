@@ -1,0 +1,609 @@
+// R-3.6.107 to R-3.6.111: tabs and split view in the app — the strip, its keys, the panes and
+// their divider, the shortcuts, the address, restoring the layout, print per pane and phones.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { undo } from "@codemirror/commands";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import en from "../../i18n/locales/en-US.json";
+import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
+import { noteEditors } from "../../test/noteEditors";
+import { createFakePlatform, present, renderApp } from "../../test/render";
+import { settle } from "../../test/settle";
+import { media, resizeWindow } from "../../test/setup";
+import type { NotePath, VaultId } from "../../core/types";
+import { formatHash, type Route } from "../../routing/routes";
+import * as L from "./layout";
+import { LAYOUT_KEY } from "./useLayout";
+
+const note = (path: string): Route => ({ section: "notes", path });
+
+/** Keeps `layout` on the device, as a previous run of the app left it. */
+function store(layout: L.Layout): void {
+  window.localStorage.setItem(LAYOUT_KEY, L.serializeLayout(layout));
+}
+
+/** The layout kept on the device now. */
+function stored(): L.Layout | null {
+  return L.parseLayout(window.localStorage.getItem(LAYOUT_KEY));
+}
+
+const strip = (name = en["tabs.label"]) => screen.getByRole("tablist", { name });
+const tabNames = (list: HTMLElement) => within(list).getAllByRole("tab").map((tab) => tab.textContent);
+const selected = (list: HTMLElement) => within(list).getAllByRole("tab").find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent;
+const heading = () => screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent);
+
+/** Waits for the main area's first page (two panes have two headings), then lets its loads land. */
+async function shown(): Promise<void> {
+  await screen.findAllByRole("heading", { level: 1 });
+  await settle();
+}
+
+async function start(layout: L.Layout | null, options: { readonly web?: boolean; readonly hash?: string } = {}) {
+  if (layout !== null) store(layout);
+  window.location.hash = options.hash ?? "";
+  const view = renderApp({ core: createDemoCore(), ...(options.web === true ? { platform: createFakePlatform("web") } : {}) });
+  await shown();
+  return view;
+}
+
+/** Closes the Today tab with its close button, named by its title; one tab left, the strip goes. */
+async function closeTodayTab(): Promise<void> {
+  await userEvent.click(screen.getByRole("button", { name: en["tabs.close"].replace("{title}", en["nav.today"]) }));
+  await settle();
+  expect(screen.queryByRole("tablist", { name: en["tabs.label"] })).toBeNull();
+}
+
+describe("R-3.6.107: the tab strip", () => {
+  it("shows no strip with one tab, and one once Mod+click opens a second", async () => {
+    await start(null, { hash: "#/today" });
+    expect(screen.queryByRole("tablist", { name: en["tabs.label"] })).toBeNull();
+    const sidebar = screen.getByRole("navigation", { name: en["nav.label"] });
+    fireEvent.click(within(sidebar).getByRole("link", { name: en["nav.inbox"] }), { ctrlKey: true });
+    await settle();
+    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.inbox"]]);
+    expect(selected(strip())).toBe(en["nav.inbox"]);
+    expect(window.location.hash).toBe("#/inbox");
+    // A middle click opens one too; a plain click follows the link in the shown tab.
+    fireEvent(within(sidebar).getByRole("link", { name: en["nav.upcoming"] }), new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    await settle();
+    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.inbox"], en["nav.upcoming"]]);
+  });
+
+  it("follows the tabs pattern: arrows, Home and End move, Enter shows, Delete closes", async () => {
+    let layout = L.initialLayout({ section: "today" });
+    layout = L.openTab(layout, { section: "inbox" });
+    layout = L.openTab(layout, { section: "upcoming" });
+    layout = L.activateTab(layout, layout.panes[0]?.tabs[0]?.id ?? "");
+    await start(layout);
+    const list = strip();
+    const tabs = within(list).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+    expect(tabs[0]).toHaveAttribute("aria-controls", screen.getByRole("tabpanel", { name: en["nav.today"] }).id);
+    act(() => {
+      tabs[0]?.focus();
+    });
+    await userEvent.keyboard("{ArrowRight}");
+    expect(tabs[1]).toHaveFocus();
+    // Manual activation: moving the focus shows nothing yet.
+    expect(selected(list)).toBe(en["nav.today"]);
+    await userEvent.keyboard("{Enter}");
+    await settle();
+    expect(selected(list)).toBe(en["nav.inbox"]);
+    expect(heading()).toEqual([en["nav.inbox"]]);
+    await userEvent.keyboard("{End}");
+    expect(within(list).getAllByRole("tab")[2]).toHaveFocus();
+    await userEvent.keyboard("{Home}");
+    expect(within(list).getAllByRole("tab")[0]).toHaveFocus();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(within(list).getAllByRole("tab")[2]).toHaveFocus();
+    await userEvent.keyboard("{Delete}");
+    await settle();
+    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.inbox"]]);
+    expect(within(strip()).getAllByRole("tab")[1]).toHaveFocus();
+    // Its close button, named by its title.
+    await closeTodayTab();
+    expect(heading()).toEqual([en["nav.inbox"]]);
+  });
+
+  it("names a note's tab by its title", async () => {
+    await start(L.openTab(L.initialLayout({ section: "today" }), note(PROJECT_PATH)));
+    await waitFor(() => {
+      expect(tabNames(strip())).toEqual([en["nav.today"], "Website relaunch"]);
+    });
+    await settle();
+  });
+});
+
+describe("R-3.6.107: the tab shortcuts", () => {
+  const three = () => L.activateTab(L.openTab(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }), { section: "upcoming" }), "t2");
+
+  it("on the desktop, Ctrl+Tab and Ctrl+Shift+Tab move between tabs and Mod+W closes one", async () => {
+    await start(three());
+    await userEvent.keyboard("{Control>}{Tab}{/Control}");
+    await settle();
+    expect(selected(strip())).toBe(en["nav.inbox"]);
+    await userEvent.keyboard("{Control>}{Shift>}{Tab}{/Shift}{/Control}");
+    await userEvent.keyboard("{Control>}{Shift>}{Tab}{/Shift}{/Control}");
+    await settle();
+    expect(selected(strip())).toBe(en["nav.upcoming"]);
+    await userEvent.keyboard("{Control>}w{/Control}");
+    await settle();
+    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.inbox"]]);
+  });
+
+  it("on the web leaves Mod+W and Ctrl+Tab to the browser: the commands do it there", async () => {
+    await start(three(), { web: true });
+    const closing = new KeyboardEvent("keydown", { key: "w", code: "KeyW", ctrlKey: true, bubbles: true, cancelable: true });
+    act(() => {
+      window.dispatchEvent(closing);
+    });
+    const next = new KeyboardEvent("keydown", { key: "Tab", code: "Tab", ctrlKey: true, bubbles: true, cancelable: true });
+    act(() => {
+      window.dispatchEvent(next);
+    });
+    expect(closing.defaultPrevented).toBe(false);
+    expect(next.defaultPrevented).toBe(false);
+    expect(tabNames(strip())).toHaveLength(3);
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await userEvent.type(screen.getByRole("combobox", { name: en["palette.title"] }), en["tabs.closeCommand"]);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: en["tabs.closeCommand"] }));
+    await settle();
+    expect(tabNames(strip())).toEqual([en["nav.inbox"], en["nav.upcoming"]]);
+  });
+});
+
+describe("R-3.6.107: two panes", () => {
+  it("splits with Mod+\\, each pane a region with its strip, the divider a separator the keys move", async () => {
+    await start(null, { hash: "#/today" });
+    await userEvent.keyboard("{Control>}\\{/Control}");
+    await settle();
+    const left = screen.getByRole("region", { name: en["pane.left"] });
+    const right = screen.getByRole("region", { name: en["pane.right"] });
+    // The new pane has the focus (WCAG 2.4.3) and shows the same place.
+    expect(right).toHaveFocus();
+    expect(within(left).getByRole("tablist", { name: en["tabs.labelLeft"] })).toBeInTheDocument();
+    expect(within(right).getByRole("heading", { level: 1 })).toHaveTextContent(en["nav.today"]);
+    // Each heading names its own page.
+    const ids = screen.getAllByRole("heading", { level: 1 }).map((h) => h.id);
+    expect(new Set(ids).size).toBe(2);
+    const divider = screen.getByRole("separator", { name: en["pane.resize"] });
+    expect(divider).toHaveAttribute("aria-valuenow", "50");
+    act(() => {
+      divider.focus();
+    });
+    await userEvent.keyboard("{ArrowRight}");
+    expect(divider).toHaveAttribute("aria-valuenow", "55");
+    await userEvent.keyboard("{Home}");
+    expect(divider).toHaveAttribute("aria-valuenow", "20");
+    expect(stored()?.divider).toBe(L.DIVIDER_MIN);
+    // A link followed in the left pane opens there: a click makes it the active one.
+    fireEvent.pointerDown(within(left).getByRole("heading", { level: 1 }));
+    await settle();
+    expect(left).toHaveClass("pane--active");
+    await userEvent.keyboard("{Control>}\\{/Control}");
+    await settle();
+    expect(screen.queryByRole("separator", { name: en["pane.resize"] })).toBeNull();
+    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.today"]]);
+    // Joining moves the focus back to the main area (WCAG 2.4.3).
+    expect(document.getElementById("main")).toHaveFocus();
+  });
+
+  it("moves the focus to the remaining main area when a pane's last tab is closed (WCAG 2.4.3)", async () => {
+    await start(L.openBeside(L.initialLayout({ section: "today" }), { section: "inbox" }, true));
+    const right = screen.getByRole("region", { name: en["pane.right"] });
+    await userEvent.click(within(right).getByRole("button", { name: en["tabs.close"].replace("{title}", en["nav.inbox"]) }));
+    await settle();
+    expect(screen.queryByRole("region", { name: en["pane.right"] })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.getElementById("main")).toHaveFocus();
+  });
+
+  it("names a project's tab by its title, as its page heading", async () => {
+    await start(L.openTab(L.initialLayout({ section: "today" }), { section: "projects", key: "website" }));
+    await waitFor(() => {
+      expect(tabNames(strip())).toEqual([en["nav.today"], "Website relaunch"]);
+    });
+    expect(screen.getByRole("button", { name: en["tabs.close"].replace("{title}", "Website relaunch") })).toBeInTheDocument();
+    await settle();
+  });
+
+  it("opens a note from the one field beside the open one with Mod+Enter", async () => {
+    await start(null, { hash: "#/today" });
+    await userEvent.keyboard("{Control>}k{/Control}");
+    // The field's first row: the vault's note, listed while the field is empty.
+    await within(await screen.findByRole("group", { name: en["nav.notes"] })).findByRole("option", { name: /Website relaunch/ });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: en["palette.title"] }), { key: "Enter", ctrlKey: true });
+    const right = await screen.findByRole("region", { name: en["pane.right"] });
+    expect(await within(right).findByRole("heading", { level: 1, name: "Website relaunch" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: en["pane.left"] })).getByRole("heading", { level: 1 })).toHaveTextContent(en["nav.today"]);
+    await settle();
+  });
+
+  it("opens a tab instead where the window has no room for two panes", async () => {
+    media.width = 1200;
+    await start(null, { hash: "#/today" });
+    await userEvent.keyboard("{Control>}\\{/Control}");
+    await settle();
+    expect(screen.queryByRole("separator")).toBeNull();
+    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.today"]]);
+  });
+});
+
+describe("R-3.6.52, R-3.6.107: print prints the active pane", () => {
+  let printed: string[];
+  let spy: { mockRestore: () => void } | null = null;
+  beforeEach(() => {
+    printed = [];
+    spy = vi.spyOn(window, "print").mockImplementation(() => {
+      printed.push(document.querySelector('[data-testid="print-view"] h1')?.textContent ?? "");
+    });
+  });
+  afterEach(() => {
+    spy?.mockRestore();
+  });
+
+  it("prints the list of the pane last clicked", async () => {
+    await start(L.openBeside(L.initialLayout({ section: "today" }), { section: "inbox" }, true));
+    await screen.findAllByRole("tree");
+    await userEvent.keyboard("{Control>}p{/Control}");
+    await waitFor(() => {
+      expect(printed).toEqual([en["nav.inbox"]]);
+    });
+    fireEvent.pointerDown(within(screen.getByRole("region", { name: en["pane.left"] })).getByRole("heading", { level: 1 }));
+    await userEvent.keyboard("{Control>}p{/Control}");
+    await waitFor(() => {
+      expect(printed).toEqual([en["nav.inbox"], en["nav.today"]]);
+    });
+    await settle();
+  });
+});
+
+describe("R-3.6.108: the layout is kept on the device", () => {
+  it("comes back after a restart, its active tab shown; a note gone since is dropped", async () => {
+    let layout = L.openTab(L.initialLayout({ section: "today" }), note("Gone.md"));
+    layout = L.openTab(layout, { section: "inbox" });
+    layout = L.openBeside(layout, { section: "upcoming" }, true);
+    const first = await start(layout);
+    await waitFor(() => {
+      expect(tabNames(screen.getByRole("tablist", { name: en["tabs.labelLeft"] }))).toEqual([en["nav.today"], en["nav.inbox"]]);
+    });
+    expect(screen.getByRole("region", { name: en["pane.right"] })).toHaveClass("pane--active");
+    expect(window.location.hash).toBe("#/upcoming");
+    first.unmount();
+    window.location.hash = "";
+    renderApp({ core: createDemoCore() });
+    await shown();
+    expect(tabNames(screen.getByRole("tablist", { name: en["tabs.labelLeft"] }))).toEqual([en["nav.today"], en["nav.inbox"]]);
+    expect(tabNames(screen.getByRole("tablist", { name: en["tabs.labelRight"] }))).toEqual([en["nav.upcoming"]]);
+    expect(stored()?.panes.map((p) => p.tabs.length)).toEqual([2, 1]);
+  });
+
+  it("drops a tab whose vault is no longer open; a tab without a vault is the first vault's", async () => {
+    const core = createDemoCore();
+    const personal = core.data.vaults[0];
+    if (personal === undefined) throw new Error("the demo has a vault");
+    const team = { ...personal, id: "v-team" as VaultId, name: "Team" };
+    core.data.vaults = [...core.data.vaults, team];
+    // A note only the second vault has: without a vault key the tab looks in the first and finds none.
+    core.data.noteList = [...core.data.noteList, { vault: team.id, path: "Team plan.md" as NotePath, title: "Team plan" }];
+    const kept: Route[] = [{ section: "today" }, note("Landing page.md"), { section: "notes", path: "Team plan.md", vault: team.id }];
+    let layout = L.initialLayout(kept[0] ?? { section: "today" });
+    for (const route of [kept[1], { section: "notes", path: "Landing page.md", vault: "v-gone" } as Route, note("Team plan.md"), kept[2]]) {
+      if (route !== undefined) layout = L.openTab(layout, route);
+    }
+    store(layout);
+    window.location.hash = "";
+    renderApp({ core });
+    await shown();
+    await waitFor(() => {
+      expect(L.allTabs(stored() ?? layout).map(({ tab }) => tab.route)).toEqual(kept);
+    });
+  });
+
+  it("opens on Today as before when only one tab was left (R-3.6.2)", async () => {
+    await start(L.initialLayout({ section: "inbox" }));
+    expect(heading()).toEqual([en["nav.today"]]);
+    expect(screen.queryByRole("tablist", { name: en["tabs.label"] })).toBeNull();
+  });
+
+  it("opens the address it starts at in the active tab (R-3.6.110)", async () => {
+    await start(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }), { hash: "#/upcoming" });
+    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.upcoming"]]);
+    expect(heading()).toEqual([en["nav.upcoming"]]);
+  });
+});
+
+describe("R-3.6.107, R-3.6.110: a search in the inactive pane", () => {
+  // The search page keeps its words in the address; drawn in the pane that is not active (a
+  // restored split, or a window widened from narrow), it neither moves the active tab to the
+  // search nor takes the focus, which would make its own pane the active one.
+  const layout = () => L.openBeside(L.initialLayout({ section: "search", q: "plan" }), { section: "upcoming" }, true);
+  const right = () => screen.getByRole("region", { name: en["pane.right"] });
+  async function keepsTheActiveTab(): Promise<void> {
+    await settle();
+    expect(window.location.hash).toBe("#/upcoming");
+    expect(right()).toHaveClass("pane--active");
+    expect(tabNames(screen.getByRole("tablist", { name: en["tabs.labelRight"] }))).toEqual([en["nav.upcoming"]]);
+    expect(L.activeTab(stored() ?? layout()).route).toEqual({ section: "upcoming" });
+  }
+
+  it("leaves the active tab and pane as they were left after a restart", async () => {
+    await start(layout());
+    await keepsTheActiveTab();
+  });
+
+  it("leaves them when the window is widened from narrow", async () => {
+    media.width = 500;
+    await start(layout());
+    expect(heading()).toEqual([en["nav.upcoming"]]);
+    act(() => {
+      resizeWindow(1440);
+    });
+    await screen.findByRole("tablist", { name: en["tabs.labelLeft"] });
+    await keepsTheActiveTab();
+  });
+});
+
+describe("R-3.6.110: the address and Back", () => {
+  it("keeps the address the active tab's, and Back returns to the tab a step was made in", async () => {
+    await start(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }));
+    expect(window.location.hash).toBe("#/inbox");
+    // Following a link changes the shown tab only.
+    window.location.hash = "#/upcoming";
+    await waitFor(() => {
+      expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.upcoming"]]);
+    });
+    // Showing the first tab is a step of its own.
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
+    expect(window.location.hash).toBe("#/today");
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => {
+      expect(selected(strip())).toBe(en["nav.upcoming"]);
+    });
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => {
+      expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.inbox"]]);
+    });
+    expect(selected(strip())).toBe(en["nav.inbox"]);
+    expect(formatHash({ section: "inbox" })).toBe(window.location.hash);
+    await settle();
+  });
+});
+
+describe("R-3.6.111: phones", () => {
+  it("draw no strip and no split, and list the open tabs in the empty one field", async () => {
+    media.width = 500;
+    await start(L.openBeside(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }), { section: "upcoming" }, true));
+    expect(screen.queryByRole("tablist", { name: en["tabs.label"] })).toBeNull();
+    expect(screen.queryByRole("separator")).toBeNull();
+    expect(heading()).toEqual([en["nav.upcoming"]]);
+    await userEvent.keyboard("{Control>}k{/Control}");
+    const open = await screen.findByRole("group", { name: en["tabs.open"] });
+    expect(within(open).getAllByRole("option").map((o) => o.textContent)).toEqual([en["nav.today"], en["nav.inbox"], `${en["nav.upcoming"]}${en["tabs.current"]}`]);
+    fireEvent.mouseDown(within(open).getByRole("option", { name: en["nav.inbox"] }));
+    await settle();
+    expect(heading()).toEqual([en["nav.inbox"]]);
+    // The split is kept for a wider window.
+    expect(stored()?.panes).toHaveLength(2);
+  });
+});
+
+describe("R-3.6.109: a layout change keeps the shown note's editor", () => {
+  it("keeps its view, and its undo, when the hidden tab closes and when the view splits", async () => {
+    await start(L.openTab(L.initialLayout({ section: "today" }), note(PROJECT_PATH)));
+    const [view] = await noteEditors(1);
+    if (view === undefined) throw new Error("an editor");
+    const before = view.state.doc.toString();
+    act(() => {
+      view.dispatch({ changes: { from: 0, insert: "Typed " } });
+    });
+    // Closing the tab not shown takes the strip away.
+    await closeTodayTab();
+    expect((await noteEditors(1))[0]).toBe(view);
+    act(() => {
+      view.contentDOM.blur();
+    });
+    await userEvent.keyboard("{Control>}\\{/Control}");
+    await settle();
+    const left = screen.getByRole("region", { name: en["pane.left"] });
+    const [first] = await noteEditors(2);
+    expect(first).toBe(view);
+    const root = view.dom.getRootNode();
+    expect(root instanceof ShadowRoot && left.contains(root.host)).toBe(true);
+    // Its own history still holds the typing.
+    act(() => {
+      undo(view);
+    });
+    expect(view.state.doc.toString()).toBe(before);
+    await settle();
+  });
+});
+
+describe("R-3.6.107: F6 moves between the sidebar and the panes", () => {
+  it("goes from the sidebar to each pane and round, Shift+F6 back", async () => {
+    await start(L.openBeside(L.initialLayout({ section: "today" }), { section: "inbox" }, true));
+    const sidebarTab = screen.getByRole("tab", { name: en["sidebar.tasks"] });
+    act(() => {
+      sidebarTab.focus();
+    });
+    await userEvent.keyboard("{F6}");
+    expect(screen.getByRole("region", { name: en["pane.left"] })).toHaveFocus();
+    await userEvent.keyboard("{F6}");
+    expect(screen.getByRole("region", { name: en["pane.right"] })).toHaveFocus();
+    await userEvent.keyboard("{F6}");
+    expect(sidebarTab).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{F6}{/Shift}");
+    expect(screen.getByRole("region", { name: en["pane.right"] })).toHaveFocus();
+    await settle();
+  });
+
+  it("leaves the focus in an open dialog", async () => {
+    await start(L.openBeside(L.initialLayout({ section: "today" }), { section: "inbox" }, true));
+    await userEvent.keyboard("{Control>}k{/Control}");
+    const field = await screen.findByRole("combobox", { name: en["palette.title"] });
+    expect(field).toHaveFocus();
+    await userEvent.keyboard("{F6}");
+    expect(field).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{F6}{/Shift}");
+    expect(field).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await settle();
+  });
+
+
+});
+
+describe("R-3.6.107: the pointer on tabs and the divider", () => {
+  it("moves a tab dragged onto the other pane's strip, and closes one with a middle click", async () => {
+    await start(L.openBeside(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }), { section: "upcoming" }, true));
+    const leftStrip = screen.getByRole("tablist", { name: en["tabs.labelLeft"] });
+    const rightStrip = screen.getByRole("tablist", { name: en["tabs.labelRight"] });
+    const carried = new Map<string, string>();
+    const data = {
+      effectAllowed: "",
+      dropEffect: "",
+      get types() {
+        return [...carried.keys()];
+      },
+      setData: (type: string, value: string) => carried.set(type, value),
+      getData: (type: string) => carried.get(type) ?? "",
+    };
+    fireEvent.dragStart(within(leftStrip).getByRole("tab", { name: en["nav.inbox"] }), { dataTransfer: data });
+    // Dropping it back onto its own strip moves nothing.
+    fireEvent.drop(leftStrip, { dataTransfer: data });
+    const over = fireEvent.dragOver(rightStrip, { dataTransfer: data });
+    expect(over).toBe(false);
+    fireEvent.drop(rightStrip, { dataTransfer: data });
+    await settle();
+    expect(tabNames(screen.getByRole("tablist", { name: en["tabs.labelRight"] }))).toEqual([en["nav.upcoming"], en["nav.inbox"]]);
+    expect(tabNames(screen.getByRole("tablist", { name: en["tabs.labelLeft"] }))).toEqual([en["nav.today"]]);
+    // A drag that carries no tab is left alone.
+    expect(fireEvent.dragOver(rightStrip, { dataTransfer: { types: ["Files"] } })).toBe(true);
+    fireEvent(within(screen.getByRole("tablist", { name: en["tabs.labelRight"] })).getByRole("tab", { name: en["nav.upcoming"] }), new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    await settle();
+    expect(tabNames(screen.getByRole("tablist", { name: en["tabs.labelRight"] }))).toEqual([en["nav.inbox"]]);
+  });
+
+  it("follows the pointer dragging the divider, within its bounds", async () => {
+    await start(L.openBeside(L.initialLayout({ section: "today" }), { section: "inbox" }, true));
+    const divider = screen.getByRole("separator", { name: en["pane.resize"] });
+    const workspace = divider.parentElement;
+    if (workspace === null) throw new Error("no workspace");
+    workspace.getBoundingClientRect = () => new DOMRect(100, 0, 1000, 800);
+    fireEvent.pointerDown(divider, { button: 0, clientX: 600 });
+    fireEvent.pointerMove(window, { clientX: 400 });
+    expect(divider).toHaveAttribute("aria-valuenow", "30");
+    expect(workspace.style.gridTemplateColumns).toBe("minmax(0px, 0.3fr) auto minmax(0px, 0.7fr)");
+    fireEvent.pointerMove(window, { clientX: 1090 });
+    expect(divider).toHaveAttribute("aria-valuenow", "80");
+    // A move writes nothing to the device; letting go keeps the share once (R-3.6.49, R-3.6.108).
+    expect(stored()?.divider).toBe(0.5);
+    fireEvent.pointerUp(window);
+    expect(stored()?.divider).toBe(L.DIVIDER_MAX);
+    expect(divider).toHaveAttribute("aria-valuenow", "80");
+    fireEvent.pointerMove(window, { clientX: 400 });
+    expect(divider).toHaveAttribute("aria-valuenow", "80");
+    // Another button than the main one doesn't drag.
+    fireEvent.pointerDown(divider, { button: 2, clientX: 600 });
+    fireEvent.pointerMove(window, { clientX: 400 });
+    expect(divider).toHaveAttribute("aria-valuenow", "80");
+    await settle();
+  });
+});
+
+describe("R-3.6.55, R-3.6.107: the search shortcut acts on the active pane", () => {
+  it("focuses the active pane's field when both panes show the search, and keeps that pane active", async () => {
+    await start(null, { hash: "#/search" });
+    await userEvent.keyboard("{Control>}\\{/Control}");
+    await settle();
+    const left = screen.getByRole("region", { name: en["pane.left"] });
+    const right = screen.getByRole("region", { name: en["pane.right"] });
+    expect(right).toHaveClass("pane--active");
+    const fields = [left, right].map((pane) => within(pane).getByRole("searchbox", { name: en["search.field"] }));
+    // Each pane's field has an id of its own.
+    expect(new Set(fields.map((f) => f.id)).size).toBe(2);
+    await userEvent.keyboard("{Control>}{Shift>}f{/Shift}{/Control}");
+    await settle();
+    expect(fields[1]).toHaveFocus();
+    expect(right).toHaveClass("pane--active");
+    expect(left).not.toHaveClass("pane--active");
+  });
+});
+
+describe("R-3.6.108, R-3.6.109: a note tab opens again at its cursor's line", () => {
+  const LINE = 6;
+  const cursorLine = (view: { state: { doc: { lineAt: (at: number) => { number: number } }; selection: { main: { head: number } } } }) => view.state.doc.lineAt(view.state.selection.main.head).number;
+
+  it("comes back at the line its cursor was left on after another tab was shown", async () => {
+    await start(L.openTab(L.initialLayout({ section: "today" }), note(PROJECT_PATH)));
+    const [view] = await noteEditors(1);
+    if (view === undefined) throw new Error("an editor");
+    await settle();
+    act(() => {
+      view.dispatch({ selection: { anchor: view.state.doc.line(LINE).from } });
+    });
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
+    await settle();
+    expect(document.querySelector(".note__editor")).toBeNull();
+    expect(stored()?.panes[0]?.tabs.find((tab) => tab.route.section === "notes")?.line).toBe(LINE);
+    await userEvent.click(within(strip()).getByRole("tab", { name: "Website relaunch" }));
+    const [again] = await noteEditors(1);
+    if (again === undefined) throw new Error("an editor");
+    expect(again).not.toBe(view);
+    await waitFor(() => {
+      expect(cursorLine(again)).toBe(LINE);
+    });
+    await settle();
+  });
+
+  it("opens a restored note tab at the line kept with the layout", async () => {
+    const layout = L.openTab(L.initialLayout({ section: "today" }), note(PROJECT_PATH));
+    const tab = L.activeTab(layout);
+    await start(L.rememberLine(layout, tab.id, formatHash(tab.route), LINE));
+    const [view] = await noteEditors(1);
+    if (view === undefined) throw new Error("an editor");
+    await waitFor(() => {
+      expect(cursorLine(view)).toBe(LINE);
+    });
+    await settle();
+  });
+});
+
+describe("R-3.6.107: the one field's \"Move tab to the other pane\"", () => {
+  const command = () => screen.queryByRole("option", { name: en["tabs.moveToOther"] });
+  async function openField(): Promise<void> {
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await screen.findByRole("combobox", { name: en["palette.title"] });
+    await settle();
+  }
+
+  it("moves the active tab into a new pane beside, the other tab staying", async () => {
+    await start(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }));
+    await openField();
+    fireEvent.mouseDown(present(command()));
+    await settle();
+    const right = screen.getByRole("region", { name: en["pane.right"] });
+    expect(right).toHaveClass("pane--active");
+    expect(tabNames(screen.getByRole("tablist", { name: en["tabs.labelRight"] }))).toEqual([en["nav.inbox"]]);
+    expect(tabNames(screen.getByRole("tablist", { name: en["tabs.labelLeft"] }))).toEqual([en["nav.today"]]);
+    // Split, it is offered with one tab per pane too.
+    await openField();
+    expect(command()).not.toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await settle();
+  });
+
+  it("is not offered with one pane where the window has no room for two", async () => {
+    media.width = 1200;
+    await start(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }));
+    await openField();
+    expect(screen.getAllByRole("option").length).toBeGreaterThan(0);
+    expect(command()).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await settle();
+  });
+});

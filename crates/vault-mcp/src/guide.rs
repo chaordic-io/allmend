@@ -40,10 +40,12 @@ a `[[link]]` names it.
 | `allmend search <words…> [--kind notes\|tasks\|all] [--limit N]` | ranked full-text search over notes and tasks, best first, with snippets; `"phrases"`, and query terms (`#tag`, `due:`, `is:`) filter |
 | `allmend index status` | the device's search index: notes, tasks, size, language, last update |
 | `allmend index rebuild` | rebuild the search index from the notes |
+| `allmend daily [--date YYYY-MM-DD]` | print the path of today's daily note (`daily_note` in the config), creating the note when it is missing |
 | `allmend lint [--fix]` | check the vault; `--fix` writes the canonical forms |
 | `allmend attach <file> --note <note>` | copy a file into the attachments folder and link it from the note |
 | `allmend attachments [--note <note>]` | the files that are not notes, with the notes linking to them |
-| `allmend note new <title>` | create a note |
+| `allmend note new <title> [--template <name>]` | create a note, from a template with `--template` |
+| `allmend templates` | the templates: the notes in the templates folder, by title |
 | `allmend note show <note>` | print a note's text; `--json` gives its `path`, `rev` and `content` |
 | `allmend note write <note> [--if-rev <rev>] [--file <path>]` | replace a note's whole text with stdin (or the file); a note that exists needs `--if-rev` with the rev `note show --json` gave, and is refused when it changed since; without it, only a new note (a path ending in `.md`) is written |
 | `allmend note append <note> [text] [--heading <heading>]` | append the text (or stdin) to a note, under the heading if given; a missing note is created when `<note>` is a path ending in `.md` |

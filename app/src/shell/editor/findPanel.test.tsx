@@ -242,6 +242,16 @@ describe("R-3.6.56: the find bar's words and count", () => {
     expect(labels.count(4, 1000, true)).toBe('find.countAtMany{"current":4,"total":1000}');
   });
 
+  // Regression: the words were read once, when the editor was made, so a note opened before the
+  // language's catalogue had loaded kept an English find bar (R-3.6.5).
+  it("reads its words when the bar is shown, so a language loaded after the editor was made applies", () => {
+    let catalogue: Readonly<Record<string, string>> = en;
+    const labels = findLabels((key) => catalogue[key] ?? key);
+    catalogue = de;
+    expect(labels.phrases.Find).toBe(de["find.find"]);
+    expect(EditorState.create({ extensions: EditorState.phrases.of(labels.phrases) }).phrase("Find")).toBe(de["find.find"]);
+  });
+
   it("counts matches, the selected one's number, and stops at the limit", () => {
     const state = EditorState.create({ doc: "ab ab ab", selection: { anchor: 3, head: 5 } });
     expect(countMatches(state, new SearchQuery({ search: "ab" }))).toEqual({ current: 2, total: 3, more: false });

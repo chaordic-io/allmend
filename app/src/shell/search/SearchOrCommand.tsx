@@ -18,6 +18,8 @@ import { RECENT_LIMIT, useRecentNotes } from "../notes/recent";
 import { GLYPHS } from "../format";
 import { groupChoices, GroupedList, ListOption, type Indexed } from "../GroupedList";
 import { useLoad, type Load } from "../useLoad";
+import type { Route } from "../../routing/routes";
+import { useTabTitle } from "../layout/tabTitle";
 
 /** How many notes the field lists. */
 export const NOTE_LIMIT = 10;
@@ -30,6 +32,8 @@ export const COMMANDS_ONLY = ">";
 
 /** One row of the list, in the order the rows are shown. */
 type Choice =
+  /** An open tab, listed on a phone while the field is empty (R-3.6.111). */
+  | { readonly kind: "tab"; readonly id: string; readonly route: Route; readonly current: boolean }
   | { readonly kind: "note"; readonly vault: VaultId; readonly path: NotePath; readonly title: string; readonly recent: boolean }
   | { readonly kind: "task"; readonly vault: VaultId; readonly path: NotePath; readonly line: number; readonly title: string }
   | { readonly kind: "command"; readonly command: Command }
@@ -72,18 +76,32 @@ export function readField(text: string): { readonly commandsOnly: boolean; reado
   return { commandsOnly, query: (commandsOnly ? start.slice(COMMANDS_ONLY.length) : start).trim() };
 }
 
+/** An open tab's name, as its strip says it. */
+function TabName({ route }: { readonly route: Route }) {
+  return <span className="palette__hit-title">{useTabTitle(route)}</span>;
+}
+
 export function SearchOrCommand({
   commands,
   onClose,
   onOpen,
+  onOpenBeside,
   onSearch,
+  openTabs,
+  onTab,
 }: {
   readonly commands: readonly Command[];
   readonly onClose: () => void;
   /** Opens a note, at a task's line for a task. */
   readonly onOpen: (vault: VaultId, path: NotePath, line?: number) => void;
+  /** Mod+Enter: opens a note in the other pane (R-3.6.107); without it, as Enter does. */
+  readonly onOpenBeside?: (vault: VaultId, path: NotePath, line?: number) => void;
   /** Opens the search page with the text ("Search everywhere"). */
   readonly onSearch: (text: string) => void;
+  /** The open tabs, listed first while the field is empty (a phone, R-3.6.111). */
+  readonly openTabs?: readonly { readonly id: string; readonly route: Route; readonly current: boolean }[];
+  /** Shows an open tab. */
+  readonly onTab?: (id: string) => void;
 }) {
   const t = useT();
   const intl = useIntl();
@@ -153,6 +171,7 @@ export function SearchOrCommand({
 
   const choices = useMemo<readonly Choice[]>(() => {
     const items: Choice[] = [];
+    if (empty && text.trim() === "" && openTabs !== undefined) items.push(...openTabs.map((tab) => ({ kind: "tab" as const, ...tab })));
     if (wanted && empty && notes.status === "ready" && notes.value.ok && recentNotes.status === "ready" && recentNotes.value.ok) {
       const key = (vault: string, path: string) => `${vault}\u0000${path}`;
       const first = recentNotes.value.value.filter((c) => c !== null);
@@ -173,23 +192,28 @@ export function SearchOrCommand({
     for (const group of ["navigate", "actions"] as const) items.push(...matching.filter((c) => c.group === group).map((command) => ({ kind: "command" as const, command })));
     if (wanted) items.push({ kind: "search", text: query });
     return items;
-  }, [wanted, empty, notes, recentNotes, found, commands, query, intl.locale]);
+  }, [wanted, empty, notes, recentNotes, found, commands, query, intl.locale, openTabs, text]);
 
   const selected = Math.min(active, Math.max(choices.length - 1, 0));
   const current = choices[selected];
   const optionId = (i: number) => `${listId}-${String(i)}`;
   const vaultName = (id: string) => vaults?.find((v) => v.id === id)?.name ?? id;
 
+  /** Mod+Enter was pressed: a note or task opens beside (R-3.6.54). */
+  const beside = useRef(false);
   const run = useCallback(
     (choice: Choice | undefined) => {
       if (choice === undefined) return;
+      const open = beside.current && onOpenBeside !== undefined ? onOpenBeside : onOpen;
+      beside.current = false;
       onClose();
-      if (choice.kind === "note") onOpen(choice.vault, choice.path);
-      else if (choice.kind === "task") onOpen(choice.vault, choice.path, choice.line);
+      if (choice.kind === "tab") onTab?.(choice.id);
+      else if (choice.kind === "note") open(choice.vault, choice.path);
+      else if (choice.kind === "task") open(choice.vault, choice.path, choice.line);
       else if (choice.kind === "command") choice.command.run();
       else onSearch(choice.text);
     },
-    [onClose, onOpen, onSearch],
+    [onClose, onOpen, onOpenBeside, onSearch, onTab],
   );
   // Until the settled text's own answer arrives; the list meanwhile shows the earlier one.
   const searching = wanted && (settled !== query || (empty ? !answered(notes, emptyKey) || !answered(recentNotes, emptyKey) : !answered(found, foundKey)));
@@ -207,9 +231,10 @@ export function SearchOrCommand({
       event.preventDefault();
       setActive(next);
     } else if (event.key === "Enter") {
-      // Mod+Enter opens a note beside the open one where the layout has room (R-3.6.54); the
-      // app has one note pane so far (06 "Later": split view), so it opens it as Enter does.
+      // Mod+Enter opens a note beside the open one, in the other pane, where the layout has
+      // room; else in a new tab (R-3.6.54, R-3.6.107).
       event.preventDefault();
+      beside.current = event.metaKey || event.ctrlKey;
       if (searching) enterPending.current = true;
       else run(current);
     }
@@ -218,6 +243,7 @@ export function SearchOrCommand({
   const failure = <T,>(load: Load<Answer<T>>): CoreError | null => (load.status === "ready" && !load.value.ok ? load.value.error : null);
   const failed = !wanted ? null : empty ? failure(notes) : failure(found);
   const groups = groupChoices(choices, [
+    { key: "tabs", label: t("tabs.open"), test: (c) => c.kind === "tab" },
     { key: "recent", label: t("notes.recent"), test: (c) => c.kind === "note" && c.recent },
     { key: "notes", label: t("nav.notes"), test: (c) => c.kind === "note" && !c.recent },
     { key: "tasks", label: t("sidebar.tasks"), test: (c) => c.kind === "task" },
@@ -230,7 +256,7 @@ export function SearchOrCommand({
 
   const option = ({ c, i }: Indexed<Choice>) => (
     <ListOption
-      key={c.kind === "command" ? `command:${c.command.id}` : c.kind === "search" ? "search" : `${c.kind}:${c.vault}:${c.path}:${c.kind === "task" ? String(c.line) : ""}`}
+      key={c.kind === "command" ? `command:${c.command.id}` : c.kind === "search" ? "search" : c.kind === "tab" ? `tab:${c.id}` : `${c.kind}:${c.vault}:${c.path}:${c.kind === "task" ? String(c.line) : ""}`}
       id={optionId(i)}
       selected={i === selected}
       className={`palette__option${c.kind === "note" || c.kind === "task" ? " palette__option--hit" : ""}${c.kind === "search" ? " palette__option--search" : ""}`}
@@ -238,7 +264,12 @@ export function SearchOrCommand({
         run(c);
       }}
     >
-      {c.kind === "command" ? (
+      {c.kind === "tab" ? (
+        <>
+          <TabName route={c.route} />
+          {c.current && <span className="palette__hit-path">{t("tabs.current")}</span>}
+        </>
+      ) : c.kind === "command" ? (
         <>
           {c.command.label}
           {c.command.shortcut !== undefined && (

@@ -568,6 +568,39 @@ impl WebVault {
         read_session!(self, |s| to_js(&s.link_preview(&p, &l)))
     }
 
+    /// `embed`: what a note embed (`{kind, syntax, target, heading?}`) written in `from` draws
+    /// (R-3.10.40): the note or its section, nested embeds resolved.
+    #[wasm_bindgen(js_name = embed)]
+    pub fn embed(&self, from: &str, link: JsValue) -> Result<JsValue, JsValue> {
+        let p = path(from)?;
+        let l: vault_core::session::api::LinkQuery = from_js(link)?;
+        read_session!(self, |s| to_js(&s.embed(&p, &l)))
+    }
+
+    /// `bookmarks`: the vault's bookmarks, each with its line and state (R-3.3.99).
+    #[wasm_bindgen(js_name = bookmarks)]
+    pub fn bookmarks(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.bookmarks()))
+    }
+
+    /// `templates`: the template notes by title (R-3.10.39).
+    #[wasm_bindgen(js_name = templates)]
+    pub fn templates(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.templates()))
+    }
+
+    /// `templateText`: what "Insert template" puts at the cursor of the note `into`,
+    /// `{text, cursor}` (R-3.10.39).
+    #[wasm_bindgen(js_name = templateText)]
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
+    pub fn template_text(&self, template: &str, into: Option<String>) -> Result<JsValue, JsValue> {
+        let t = path(template)?;
+        let i = into.as_deref().map(path).transpose()?;
+        read_session!(self, |s| to_js(
+            &s.template_text(&t, i.as_ref()).map_err(|e| err(&e))?
+        ))
+    }
+
     /// `addAttachment`: copies a file into the attachments folder (R-3.10.10) and returns
     /// `{path, link}`; the note is not changed (the editor inserts `link`). Writes to memory;
     /// call `flush` afterwards.

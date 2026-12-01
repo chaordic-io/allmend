@@ -12,8 +12,9 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Test build 3c and friendlier linking committed (steps 0–7, verified 2026-11-30). Next: the
-**notes round** (queue row 6): write its proposal first. Follow-up: preview cards show quoted callouts raw.
+Test build 3c, friendlier linking and the notes round committed (verified 2026-12-01). Next:
+**LikeC4** (queue row 7): proposal first. Owner: macOS Cmd+W (Tauri menu); embeds ≤ 50 notes; §Q of
+notes-round.md all assumed. Follow-ups: callouts show raw in previews/embeds; split-pane "Source" wraps.
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
@@ -33,7 +34,6 @@ Test build 3c and friendlier linking committed (steps 0–7, verified 2026-11-30
 
 | # | Step | Est. | Where |
 |---|---|---|---|
-| 6 | Notes round: templates, "Today's note", note embeds, outline panel, bookmarks, KaTeX math, tabs + split view (proposal to write first) | 23 h | decision 2026-11-30-first-release-adds-templates-… |
 | 7 | LikeC4 diagrams in notes (proposal to write first) | 8 h | |
 | 8 | Version history + retention, then TEST BUILD 4 | 15.5 h | proposals/version-history.md |
 | 9 | Procedures | 12.5 h | proposals/procedures.md |

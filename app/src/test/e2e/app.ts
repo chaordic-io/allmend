@@ -37,6 +37,11 @@ export interface AppDriver {
   hash(): Promise<string>;
   /** The window as it looks now, as a PNG: for the visual check of UI work, attached to the report. */
   screenshot(): Promise<Buffer>;
+  /**
+   * Sets the window's (desktop) or the viewport's (web) size, for a journey that needs room for
+   * two panes (R-3.6.107) or a phone's width (R-3.6.111) after the app has started.
+   */
+  resize(width: number, height: number): Promise<void>;
   /** Runs a script in the page; returns its JSON-able result. */
   evaluate<T>(script: string): Promise<T>;
   close(): Promise<void>;

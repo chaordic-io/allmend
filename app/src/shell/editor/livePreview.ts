@@ -25,8 +25,15 @@ export interface LivePreviewHooks {
   readonly checkboxLabel: (checked: boolean) => string;
   /** Renders an embedded file (an image or a card) into the container; returns a cleanup. */
   readonly renderEmbed: (container: HTMLElement, link: LinkRef, alt: string) => () => void;
+  /**
+   * Draws an embedded note into the container (R-3.6.106): read-only, with its header and "Open";
+   * returns a cleanup.
+   */
+  readonly renderNoteEmbed: (container: HTMLElement, embed: NoteEmbedSpec) => () => void;
   /** Draws a Mermaid diagram into the container (R-3.6.48); returns a cleanup. */
   readonly renderDiagram: (container: HTMLElement, code: string) => () => void;
+  /** Draws a formula into the container (R-3.6.102): `tex`, or `source` if it can't be; returns a cleanup. */
+  readonly renderMath: (container: HTMLElement, tex: string, source: string, display: boolean) => () => void;
   /** The code block's language picker's name and its "Plain text" choice (R-3.6.53). */
   readonly codeLabels: { readonly language: string; readonly plain: string };
   /**
@@ -166,6 +173,45 @@ class EmbedWidget extends WidgetType {
   }
 }
 
+/** A note embed alone on its line (R-3.6.106). */
+export type NoteEmbedSpec = Extract<DecoSpec, { type: "noteEmbed" }>;
+
+/**
+ * An embedded note drawn in place of its line (R-3.6.106): read-only, so no cursor goes into it
+ * and the editor takes none of its events (its "Open", links and double-click are its own); the
+ * cursor moving onto its line shows the embed as typed. Only hover reaches the editor, for the
+ * header's preview card (R-3.6.97). Equal by what it embeds, so typing elsewhere keeps it; its
+ * cleanup is kept by DOM node, as the query widget's is.
+ */
+class NoteEmbedWidget extends WidgetType {
+  readonly spec: NoteEmbedSpec;
+  readonly hooks: LivePreviewHooks;
+  constructor(spec: NoteEmbedSpec, hooks: LivePreviewHooks) {
+    super();
+    this.spec = spec;
+    this.hooks = hooks;
+  }
+  override eq(other: NoteEmbedWidget): boolean {
+    const a = this.spec;
+    const b = other.spec;
+    return a.link.target === b.link.target && a.link.syntax === b.link.syntax && a.heading === b.heading && a.text === b.text;
+  }
+  toDOM(): HTMLElement {
+    const container = document.createElement("div");
+    container.className = "cm-note-embed";
+    container.setAttribute("contenteditable", "false");
+    queryCleanups.set(container, this.hooks.renderNoteEmbed(container, this.spec));
+    return container;
+  }
+  override destroy(dom: HTMLElement): void {
+    queryCleanups.get(dom)?.();
+    queryCleanups.delete(dom);
+  }
+  override ignoreEvent(event: Event): boolean {
+    return event.type !== "mouseover" && event.type !== "mouseout";
+  }
+}
+
 /**
  * A Mermaid block drawn as its diagram (R-3.6.48). A click puts the cursor in the block, where its
  * code shows for editing. Its cleanup is kept by DOM node, as the query widget's is.
@@ -190,6 +236,48 @@ class DiagramWidget extends WidgetType {
       view.focus();
     });
     queryCleanups.set(container, this.hooks.renderDiagram(container, this.code));
+    return container;
+  }
+  override destroy(dom: HTMLElement): void {
+    queryCleanups.get(dom)?.();
+    queryCleanups.delete(dom);
+  }
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+/**
+ * A formula drawn by KaTeX (R-3.6.102): in the line, or as a centred block in place of its lines.
+ * Equal by what it draws, so one KaTeX call per changed formula. A click puts the cursor at it,
+ * where its source shows for editing. Its cleanup is kept by DOM node, as the query widget's is.
+ */
+class MathWidget extends WidgetType {
+  readonly tex: string;
+  readonly source: string;
+  readonly display: boolean;
+  readonly block: boolean;
+  readonly hooks: LivePreviewHooks;
+  constructor(spec: Extract<DecoSpec, { type: "math" }>, hooks: LivePreviewHooks) {
+    super();
+    this.tex = spec.tex;
+    this.source = spec.source;
+    this.display = spec.display;
+    this.block = spec.block;
+    this.hooks = hooks;
+  }
+  override eq(other: MathWidget): boolean {
+    return other.tex === this.tex && other.source === this.source && other.display === this.display && other.block === this.block;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const container = document.createElement(this.block ? "div" : "span");
+    container.className = this.block ? "cm-math cm-math--block" : "cm-math";
+    container.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      view.dispatch({ selection: { anchor: view.posAtDOM(container) } });
+      view.focus();
+    });
+    queryCleanups.set(container, this.hooks.renderMath(container, this.tex, this.source, this.display));
     return container;
   }
   override destroy(dom: HTMLElement): void {
@@ -434,6 +522,13 @@ class TableWidget extends WidgetType {
         cleanups.push(this.hooks.renderEmbed(container, part.link, part.alt));
         return container;
       }
+      case "math": {
+        // A formula in a cell, drawn as in the text (R-3.6.102).
+        const container = document.createElement("span");
+        container.className = "cm-math";
+        cleanups.push(this.hooks.renderMath(container, part.tex, part.source, part.display));
+        return container;
+      }
       case "chip": {
         const chip = document.createElement("span");
         chip.className = "cm-chip";
@@ -575,6 +670,16 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
         // On the cursor's line the link shows as typed, as its mark (R-3.6.36).
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new EmbedWidget(spec.link, spec.alt, hooks) }), replace: true });
         break;
+      case "noteEmbed":
+        // On the cursor's line the embed shows as typed, as a file's does (R-3.6.106, R-3.6.36).
+        if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new NoteEmbedWidget(spec, hooks), block: true }), replace: true, block: true });
+        break;
+      case "math":
+        // A block shows its source on the cursor's lines (as a diagram does); a formula in the
+        // line only while the cursor is inside or beside it (as a link's chip, R-3.6.96).
+        if (spec.block ? live : !cursorAt(state, spec.from, spec.to))
+          ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new MathWidget(spec, hooks) }), replace: true });
+        break;
       case "diagram":
         // On the cursor's lines the code shows as typed, highlighted by its marks.
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new DiagramWidget(spec.code, hooks), block: true }), replace: true });
@@ -622,7 +727,9 @@ interface PreviewState {
 /** A link spec: a link that shows as a chip off the cursor (R-3.6.96). */
 export type LinkSpec = Extract<DecoSpec, { type: "link" }>;
 
-const linksOf = (specs: readonly DecoSpec[]): readonly LinkSpec[] => specs.filter((s): s is LinkSpec => s.type === "link");
+/** The link specs, and each note embed's line as its link (Mod+Enter on it opens the note, R-3.6.106). */
+const linksOf = (specs: readonly DecoSpec[]): readonly LinkSpec[] =>
+  specs.flatMap((s): LinkSpec[] => (s.type === "link" ? [s] : s.type === "noteEmbed" ? [{ ...s, type: "link" }] : []));
 
 /** The note's link specs, kept where the text puts them, for what acts on the link at the cursor (R-3.6.97). */
 export const linkSpecsField = StateField.define<readonly LinkSpec[]>({

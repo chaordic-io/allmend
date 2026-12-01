@@ -1,10 +1,11 @@
 // Print and Save as PDF (R-3.6.52). The view on screen that can be printed (the open note, the
-// task list of a place) registers what it prints; "Print…", "Save as PDF…", the command palette
-// and Mod+P print that. Printing mounts the print view (./PrintRoot.tsx, hidden on screen, the
+// task list of a place) registers what it prints, per pane (R-3.6.107); "Print…", "Save as PDF…",
+// the command palette and Mod+P print the active pane's. Printing mounts the print view (./PrintRoot.tsx, hidden on screen, the
 // only thing on paper), waits for its images and diagrams, and opens the system's print dialog,
 // which offers saving as PDF on every platform: the browser's on the web, and in the desktop shell
 // the webview's (`window.print()`, which Tauri turns into the native print operation on macOS).
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { usePane } from "../layout/pane";
 
 /** What a print shows: its header and its body. */
 export interface PrintContent {
@@ -27,7 +28,10 @@ export interface PrintJob {
   readonly content: PrintContent;
 }
 
-let printable: Printable | null = null;
+/** What each pane's view prints, by pane id. */
+const printables = new Map<string, Printable>();
+/** The active pane, while the panes are shown; null outside them. */
+let printPane: string | null = null;
 let job: PrintJob | null = null;
 let jobs = 0;
 const listeners = new Set<() => void>();
@@ -41,23 +45,38 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-/** Registers what the view on screen prints while it is shown; the latest view wins. */
+/** What prints now: the active pane's view; outside the panes, the latest view registered. */
+function printable(): Printable | null {
+  if (printPane !== null) return printables.get(printPane) ?? null;
+  return [...printables.values()].at(-1) ?? null;
+}
+
+/** Registers what the view on screen prints while it is shown, for its pane; the latest view of a pane wins. */
 export function useRegisterPrintable(value: Printable | null): void {
+  const pane = usePane().id;
   useEffect(() => {
     if (value === null) return;
-    printable = value;
+    printables.delete(pane);
+    printables.set(pane, value);
     notify();
     return () => {
-      if (printable !== value) return;
-      printable = null;
+      if (printables.get(pane) !== value) return;
+      printables.delete(pane);
       notify();
     };
-  }, [value]);
+  }, [value, pane]);
+}
+
+/** Makes pane `id` the one printing prints (the active pane, R-3.6.107); null outside the panes. */
+export function setPrintPane(id: string | null): void {
+  if (printPane === id) return;
+  printPane = id;
+  notify();
 }
 
 /** Whether the view on screen can be printed (its menus and the palette offer it). */
 export function useCanPrint(): boolean {
-  return useSyncExternalStore(subscribe, () => printable !== null);
+  return useSyncExternalStore(subscribe, () => printable() !== null);
 }
 
 /** The print being shown in the print view, if any. */
@@ -109,7 +128,7 @@ export function endPrint(id?: number): void {
  * when nothing on screen can be printed.
  */
 export async function startPrint(): Promise<boolean> {
-  const source = printable;
+  const source = printable();
   if (source === null) return false;
   const content = await source.prepare();
   jobs += 1;

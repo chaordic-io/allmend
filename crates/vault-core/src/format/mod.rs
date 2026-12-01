@@ -17,8 +17,11 @@ mod line_endings;
 mod lines;
 mod outcome;
 mod task_line;
+pub mod template;
 #[cfg(test)]
 pub(crate) mod test_notes;
+pub(crate) use context::indent_width;
+pub(crate) use frontmatter::reads_back_plain;
 pub(crate) use task_line::{token_starts_if_escaped, token_value_end};
 
 pub use context::{
@@ -246,6 +249,22 @@ pub struct InlineStyle {
     pub close_span: Span,
 }
 
+/// A formula (R-3.1.73): `$…$` inline or `$$…$$` display math, as pulldown-cmark reads it, with
+/// the currency guard: inline math whose closing `$` is followed by a digit is text (`$20–$30`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MathSpan {
+    /// `$$…$$` rather than `$…$`.
+    pub display: bool,
+    /// The whole formula, its dollars included.
+    pub span: Span,
+    /// The source between the dollars. In a block quote or list its lines keep their container
+    /// markers and indentation (`> `), so it is the TeX only outside containers; see `tex`.
+    pub content_span: Span,
+    /// The TeX, as pulldown-cmark reads it: the text between the dollars without the container
+    /// markers of its lines (R-3.1.73).
+    pub tex: String,
+}
+
 /// A note's text taken apart, losslessly: every element has its span in [`Self::source`].
 ///
 /// The JSON shape is the struct's public fields (the source text and line table are not
@@ -283,6 +302,9 @@ pub struct ParsedNote {
     /// JSON when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inline_styles: Vec<InlineStyle>,
+    /// Every formula in the body, in order (R-3.1.73); left out of the JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub math: Vec<MathSpan>,
     #[serde(skip)]
     source: String,
     #[serde(skip)]
@@ -320,6 +342,9 @@ struct Walk {
     quote_markers: Vec<Span>,
     blocks: Vec<Block>,
     styles: Vec<InlineStyle>,
+    math: Vec<MathSpan>,
+    /// The opening dollars of formulas the currency guard turned down (R-3.1.73).
+    rejected: Vec<usize>,
 }
 
 impl Walk {
@@ -728,8 +753,206 @@ struct OpenCode {
     text: String,
 }
 
+/// Whether the formula over `r` (its dollars included) is math, and if so the span (R-3.1.73):
+/// inline math whose closing `$` is followed by an ASCII digit is currency text, as pandoc's
+/// `tex_math_dollars` reads it (`$20–$30`, `US$5 and US$10`).
+fn math_span(source: &str, r: Span, display: bool, tex: &str) -> Option<MathSpan> {
+    let n = if display { 2 } else { 1 };
+    if r.len() < 2 * n || (!display && source.as_bytes().get(r.end).is_some_and(u8::is_ascii_digit))
+    {
+        return None;
+    }
+    Some(MathSpan {
+        display,
+        span: r,
+        content_span: Span::new(r.start + n, r.end - n),
+        tex: tex.to_owned(),
+    })
+}
+
+/// Inert ASCII punctuation a turned-down formula's opening `$` is swapped for while
+/// pulldown-cmark reads the text again (R-3.1.73): punctuation as `$` is, so emphasis flanking
+/// reads the same, and special to none of `CommonMark`, strikethrough or tables at the place of a
+/// `$` that can open a formula (one followed by a non-space).
+const GUARD_MARKERS: &[u8] = b"%;,?/:\"'@^+";
+
+/// The opening dollars of turned-down formulas, swapped for `marker` in the text pulldown-cmark
+/// reads, so their spans parse as text does without math: links, code spans and styles in them
+/// count (R-3.1.73), as `$` is text without math. The dollars are put back by position, not by
+/// character, so the marker may be one the note holds too: a marker the note holds stays.
+struct Guard {
+    marker: u8,
+    /// The guarded byte offsets in the source, sorted.
+    at: Vec<usize>,
+}
+
+impl Guard {
+    /// A guard for `source`, with the marker the note holds least (none, mostly), so a text
+    /// put back by position rarely has another marker to tell apart.
+    fn new(source: &str) -> Self {
+        let count = |m: &u8| source.bytes().filter(|b| b == m).count();
+        let marker = GUARD_MARKERS
+            .iter()
+            .copied()
+            .min_by_key(count)
+            .unwrap_or(b'%');
+        Self {
+            marker,
+            at: Vec::new(),
+        }
+    }
+
+    /// Adds turned-down formulas' opening dollars.
+    fn add(&mut self, at: &mut Vec<usize>) {
+        self.at.append(at);
+        self.at.sort_unstable();
+        self.at.dedup();
+    }
+
+    /// Whether `i` holds a guarded dollar.
+    fn guards(&self, i: usize) -> bool {
+        self.at.binary_search(&i).is_ok()
+    }
+
+    /// `source` with the guarded dollars swapped for the marker (the same length, so offsets
+    /// stay the same).
+    fn apply<'s>(&self, source: &'s str) -> std::borrow::Cow<'s, str> {
+        if self.at.is_empty() {
+            return std::borrow::Cow::Borrowed(source);
+        }
+        let mut bytes = source.as_bytes().to_vec();
+        for &i in &self.at {
+            if bytes.get(i) == Some(&b'$') {
+                bytes[i] = self.marker;
+            }
+        }
+        // Only ASCII `$` became ASCII, so the bytes are still UTF-8.
+        std::borrow::Cow::Owned(String::from_utf8(bytes).unwrap_or_else(|_| source.to_owned()))
+    }
+
+    /// `text`, read by pulldown-cmark from `parsed` within `r`, with the markers that stand for
+    /// guarded dollars read back as `$`, and every other marker kept. The text is found in its
+    /// range as written (the last match for a link's destination, which follows its text);
+    /// when escapes or entities make it differ, its markers pair in order with those of the
+    /// range (after the `](` for a destination).
+    fn restore<'a>(
+        &self,
+        parsed: &str,
+        r: Span,
+        text: pulldown_cmark::CowStr<'a>,
+        dest: bool,
+    ) -> pulldown_cmark::CowStr<'a> {
+        let marker = char::from(self.marker);
+        let Some(s) = parsed.get(r.range()) else {
+            return text;
+        };
+        if !text.contains(marker) || !(r.start..r.end).any(|i| self.guards(i)) {
+            return text;
+        }
+        let mut out = text.as_bytes().to_vec();
+        let found = if dest {
+            s.rfind(&*text)
+        } else {
+            s.find(&*text)
+        };
+        if let Some(o) = found {
+            for (k, b) in out.iter_mut().enumerate() {
+                if *b == self.marker && self.guards(r.start + o + k) {
+                    *b = b'$';
+                }
+            }
+        } else {
+            let from = if dest {
+                s.rfind("](").map_or(0, |p| p + 2)
+            } else {
+                0
+            };
+            let sources = s
+                .bytes()
+                .enumerate()
+                .skip(from)
+                .filter(|&(_, b)| b == self.marker);
+            let targets: Vec<usize> = (0..out.len()).filter(|&k| out[k] == self.marker).collect();
+            for ((i, _), k) in sources.zip(targets) {
+                if self.guards(r.start + i) {
+                    out[k] = b'$';
+                }
+            }
+        }
+        // Only ASCII markers became ASCII `$`, so the bytes are still UTF-8.
+        String::from_utf8(out).map_or(text, Into::into)
+    }
+
+    /// `event`, read from `parsed` within `r`, with every text it carries restored.
+    fn restore_event<'a>(&self, parsed: &str, r: Span, event: Event<'a>) -> Event<'a> {
+        let restore = |t, dest| self.restore(parsed, r, t, dest);
+        match event {
+            Event::Text(t) => Event::Text(restore(t, false)),
+            Event::Code(t) => Event::Code(restore(t, false)),
+            Event::Start(MdTag::CodeBlock(CodeBlockKind::Fenced(info))) => Event::Start(
+                MdTag::CodeBlock(CodeBlockKind::Fenced(restore(info, false))),
+            ),
+            Event::Start(MdTag::Link {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) => Event::Start(MdTag::Link {
+                link_type,
+                dest_url: restore(dest_url, true),
+                title,
+                id,
+            }),
+            Event::Start(MdTag::Image {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) => Event::Start(MdTag::Image {
+                link_type,
+                dest_url: restore(dest_url, true),
+                title,
+                id,
+            }),
+            other => other,
+        }
+    }
+}
+
+/// `raw`, inline markdown read without math, as heading and link text hold it: its text and code
+/// spans, markup left out, line breaks as spaces (R-3.1.73's currency text).
+fn plain_text(raw: &str) -> String {
+    let mut out = String::new();
+    // No strikethrough: its tildes stay in heading and link text, as `walk` keeps them.
+    for event in Parser::new_ext(raw, Options::empty()) {
+        match event {
+            Event::Text(t) | Event::Code(t) => out.push_str(&t),
+            Event::SoftBreak | Event::HardBreak => out.push(' '),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// [`walk`], with formulas the currency guard turned down (R-3.1.73) read again: they swallowed
+/// links and code spans pulldown-cmark had not formed yet, so the text is read again with their
+/// opening dollars neutralised ([`Guard`]), and parses as it does without math.
+fn walk_guarded(source: &str, body_start: usize, lines: &Lines, math: bool) -> Walk {
+    let mut w = walk(source, body_start, lines, math, None);
+    if !w.rejected.is_empty() {
+        let mut guard = Guard::new(source);
+        // Each pass neutralises at least one more dollar, so this ends; a paragraph's prices
+        // take a pass per turned-down pair, other paragraphs read alongside.
+        while !w.rejected.is_empty() {
+            guard.add(&mut w.rejected);
+            w = walk(source, body_start, lines, math, Some(&guard));
+        }
+    }
+    w
+}
+
 #[allow(clippy::too_many_lines)] // One match over every event kind reads best in one place.
-fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
+fn walk(source: &str, body_start: usize, lines: &Lines, math: bool, guard: Option<&Guard>) -> Walk {
     let mut w = Walk::default();
     let mut item_stack: Vec<usize> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
@@ -754,11 +977,18 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
         }
         w.add_region(d);
     };
-    let body = &source[body_start..];
-    for (event, r) in Parser::new_ext(body, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES)
-        .into_offset_iter()
-    {
+    let parsed = guard.map_or(std::borrow::Cow::Borrowed(source), |g| g.apply(source));
+    let body = &parsed[body_start..];
+    let mut options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES;
+    if math {
+        options |= Options::ENABLE_MATH;
+    }
+    for (event, r) in Parser::new_ext(body, options).into_offset_iter() {
         let r = Span::new(r.start + body_start, r.end + body_start);
+        let event = match guard {
+            Some(g) => g.restore_event(&parsed, r, event),
+            None => event,
+        };
         match event {
             Event::Start(MdTag::Heading { level, .. }) => {
                 heading = Some((heading_level(level), r, String::new()));
@@ -984,6 +1214,36 @@ fn walk(source: &str, body_start: usize, lines: &Lines) -> Walk {
                     l.text.push_str(&text);
                 }
             }
+            Event::InlineMath(ref tex) | Event::DisplayMath(ref tex) => {
+                // Heading and link text keep the formula as written, as they did before math
+                // was parsed (a title does not change, R-3.1.7); currency text reads as the
+                // text it is, its markup left out as anywhere else (`$5 **bold** ($5)`).
+                let display = matches!(event, Event::DisplayMath(_));
+                let span = math_span(source, r, display, tex);
+                let raw = &source[r.range()];
+                let shown = if span.is_some() {
+                    raw.to_owned()
+                } else {
+                    plain_text(raw)
+                };
+                if let Some((_, _, h)) = &mut heading {
+                    h.push_str(&shown);
+                }
+                if let Some(l) = open_links.last_mut() {
+                    l.text.push_str(&shown);
+                }
+                if let Some(m) = span {
+                    // Nothing inside a formula is a link or tag (R-3.1.8): not scanned.
+                    w.math.push(m);
+                } else {
+                    // Currency text is text: its links and tags count. The parse reads it again
+                    // with its opening dollars neutralised (`Guard`); a span still turned down
+                    // then is scanned as one text region.
+                    w.rejected
+                        .extend(r.start..r.start + if display { 2 } else { 1 });
+                    w.add_region(r);
+                }
+            }
             Event::SoftBreak | Event::HardBreak => {
                 if let Some((_, _, h)) = &mut heading {
                     h.push(' ');
@@ -1002,14 +1262,24 @@ impl ParsedNote {
     /// Parses a note. Never fails and never panics: any text is a note (R-3.1.4 to R-3.1.24).
     #[must_use]
     pub fn parse(path: VaultPath, source: impl Into<String>) -> Self {
-        let source: String = source.into();
+        Self::parse_with(path, source.into(), true)
+    }
+
+    /// The parse as it was before formulas were read (R-3.1.73): the oracle the math property
+    /// tests compare with.
+    #[cfg(test)]
+    pub(crate) fn parse_without_math(path: VaultPath, source: impl Into<String>) -> Self {
+        Self::parse_with(path, source.into(), false)
+    }
+
+    fn parse_with(path: VaultPath, source: String, math: bool) -> Self {
         let lines = Lines::new(&source);
         let frontmatter = frontmatter::parse(&source, &lines);
         // Without frontmatter the body starts after a byte order mark (R-3.1.4).
         let body_start = frontmatter
             .as_ref()
             .map_or_else(|| bom_len(&source), |f| f.span.end);
-        let w = walk(&source, body_start, &lines);
+        let w = walk_guarded(&source, body_start, &lines, math);
 
         let mut body_links = w.links;
         let mut tags = Vec::new();
@@ -1037,6 +1307,9 @@ impl ParsedNote {
         let mut inline_styles = w.styles;
         inline_styles.retain(|s| outside(s.span));
         inline_styles.sort_by_key(|s| (s.span.start, std::cmp::Reverse(s.span.end)));
+        let mut math = w.math;
+        math.retain(|m| outside(m.span));
+        math.sort_by_key(|m| m.span.start);
         let tasks = attach_inline(tasks, &body_links, &tags);
 
         let list_items = w
@@ -1102,6 +1375,7 @@ impl ParsedNote {
             quote_markers,
             blocks: w.blocks,
             inline_styles,
+            math,
             source,
             lines,
         }

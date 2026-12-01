@@ -1,8 +1,8 @@
-import type { LinkSpecData } from "./linkChips";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { coreParse } from "../../test/coreParse";
 import { NoteBuilder } from "../../test/noteBuilder";
+import { NO_HOOKS } from "../../test/previewHooks";
 import { decorate, type LivePreviewHooks } from "./livePreview";
 import { buildSpecs, taskId } from "./specs";
 
@@ -16,14 +16,9 @@ const note = () =>
     .build();
 
 const hooks: LivePreviewHooks = {
-  onToggleTask: () => undefined,
+  ...NO_HOOKS,
   chipLabel: (token) => `chip:${token.key}`,
-  renderQuery: () => () => undefined,
   checkboxLabel: () => "box",
-  renderEmbed: () => () => undefined, renderDiagram: () => () => undefined,
-  codeLabels: { language: "Code language", plain: "Plain text" },
-  onOpenLink: () => undefined,
-  chipView: (spec: LinkSpecData) => ({ kind: "note" as const, text: spec.text ?? spec.link.target, check: null, marks: [], label: spec.link.target }),
 };
 
 describe("R-3.6.19: live preview from the core's spans", () => {

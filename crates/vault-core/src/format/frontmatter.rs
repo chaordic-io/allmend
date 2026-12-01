@@ -184,6 +184,15 @@ fn top_level_keys(source: &str, lines: &Lines, from: usize, to: usize) -> Vec<Fr
     keys
 }
 
+/// Whether YAML reads `key: <value>`, written plain on one line, back as `value` itself.
+pub(crate) fn reads_back_plain(value: &str) -> bool {
+    !value.contains(['\n', '\r'])
+        && YamlLoader::load_from_str(&format!("k: {value}"))
+            .ok()
+            .and_then(|d| d.into_iter().next())
+            .is_some_and(|d| d["k"].as_str() == Some(value))
+}
+
 /// Renders `value` as a YAML scalar: plain when YAML reads it back as the same string, else
 /// double-quoted with escapes (R-3.1.31).
 #[must_use]
@@ -196,14 +205,8 @@ pub fn yaml_scalar(value: &str) -> String {
         .next()
         .is_some_and(|c| c.is_alphanumeric() || c == '_')
         && !value.ends_with(' ');
-    if plain_chars && edges_ok {
-        let reads_back = YamlLoader::load_from_str(&format!("k: {value}"))
-            .ok()
-            .and_then(|d| d.into_iter().next())
-            .is_some_and(|d| d["k"].as_str() == Some(value));
-        if reads_back {
-            return value.to_owned();
-        }
+    if plain_chars && edges_ok && reads_back_plain(value) {
+        return value.to_owned();
     }
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');

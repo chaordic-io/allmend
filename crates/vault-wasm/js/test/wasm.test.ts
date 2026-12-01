@@ -9,6 +9,9 @@ import { VaultClient } from "../src/client";
 import { MemoryStorage, VAULT_DIR } from "../src/storage";
 import { MemoryWal } from "../src/wal";
 
+/** Whether this run is under coverage (vitest.config.ts). */
+const UNDER_COVERAGE = process.env["ALLMEND_COVERAGE"] === "1";
+
 const pkg = fileURLToPath(new URL("../../pkg/", import.meta.url));
 type Wasm = typeof import("../../pkg/vault_wasm.js");
 type WebVault = import("../../pkg/vault_wasm.js").WebVault;
@@ -400,6 +403,13 @@ describe("vault-wasm in Node", () => {
     });
     expect(vault.linkPreview("Inbox.md", { kind: "note", syntax: "wiki", target: "photo.heic" })).toEqual({ kind: "file", path: "photo.heic", file_kind: "image" });
     expect(vault.linkPreview("Inbox.md", { kind: "note", syntax: "wiki", target: "Nowhere" })).toBeNull();
+    // embed (R-3.10.40): the section, its parse, its links' states, in the app's `Embed` shape.
+    const section = vault.embed("Inbox.md", { kind: "embed", syntax: "wiki", target: "Plan", heading: "budget" });
+    expect(section).toMatchObject({ kind: "note", path: "Plan.md", title: "Plan", heading: "Budget", line: 5, start_line: 7, text: "- [ ] Book the venue @id(t-book)\n", truncated: false, link_states: [], embeds: [] });
+    expect(section.parsed.tasks).toHaveLength(1);
+    expect(vault.embed("Inbox.md", { kind: "embed", syntax: "wiki", target: "Plan" })).toMatchObject({ kind: "note", heading: null, line: null, link_states: [{ kind: "note", path: "Inbox.md" }] });
+    expect(vault.embed("Inbox.md", { kind: "embed", syntax: "wiki", target: "photo.heic" })).toEqual({ kind: "file", path: "photo.heic" });
+    expect(vault.embed("Inbox.md", { kind: "embed", syntax: "wiki", target: "Nowhere" })).toEqual({ kind: "missing" });
   });
 
   it("reads the browser's time zone for times typed in a capture and stores them in UTC (R-3.1.62)", async () => {
@@ -491,6 +501,36 @@ describe("vault-wasm in Node", () => {
     expect(text(storage.files.get("views/Invoices.md")?.data)).toBe("# Invoices\n\n```query\ninvoice #work\n```\n");
     expect((vault.listViews() as { title: string }[]).map((v) => v.title)).toContain("Invoices");
     expect(thrown(() => vault.applyOps([{ kind: "create_view", name: "Bad", query: "due:" }]))).toMatchObject({ code: "invalid" });
+  });
+
+  it("bookmarks, lists templates and makes notes and tasks from one in the app's shapes (R-3.3.99, R-3.10.39)", async () => {
+    const { vault, storage, client } = await fresh();
+    await storage.write("templates/Meeting.md", new TextEncoder().encode("# Meeting\n\nFor {{title}}: {{cursor}}\n- [ ] Send notes @id(t-tmpl)\n"));
+    await storage.write("Plan.md", new TextEncoder().encode("# Plan\n"));
+    await client.refresh();
+    expect(vault.templates()).toEqual([{ vault: expect.any(String) as string, path: "templates/Meeting.md", title: "Meeting" }]);
+    expect(vault.templateText("templates/Meeting.md", "Plan.md")).toEqual({ text: "For Plan: \n- [ ] Send notes\n", cursor: "For Plan: ".length });
+    expect(vault.templateText("templates/Meeting.md", null)).toMatchObject({ text: "For : \n- [ ] Send notes\n" });
+    expect(thrown(() => vault.templateText("templates/Nope.md", null))).toMatchObject({ code: "notFound", field: "template" });
+    // A malformed note to insert into is `invalid`.
+    for (const into of ["../x.md", ""]) expect(thrown(() => vault.templateText("templates/Meeting.md", into)), into).toMatchObject({ code: "invalid" });
+    // `cursor` is a UTF-8 byte offset, not UTF-16 units.
+    await storage.write("templates/Für.md", new TextEncoder().encode("Für {{title}} ✓ {{cursor}}!\n"));
+    await client.refresh();
+    const prefix = "Für Plan ✓ ";
+    expect(vault.templateText("templates/Für.md", "Plan.md")).toEqual({ text: `${prefix}!\n`, cursor: new TextEncoder().encode(prefix).length });
+    expect(new TextEncoder().encode(prefix).length).not.toBe(prefix.length);
+    await client.write((v) => v.applyOps([{ kind: "create_note", folder: "", name: "Kick-off", template: "templates/Meeting.md" }]));
+    expect(text(storage.files.get("Kick-off.md")?.data)).toBe("# Kick-off\n\nFor Kick-off: \n- [ ] Send notes\n");
+    await client.write((v) => v.applyOps([{ kind: "add_tasks_from_template", template: "templates/Meeting.md", target: { kind: "note", path: "Plan.md", heading: null } }]));
+    expect(text(storage.files.get("Plan.md")?.data)).toBe("# Plan\n- [ ] Send notes\n");
+    expect(vault.bookmarks()).toEqual({ vault: expect.any(String) as string, path: "Bookmarks.md", items: [] });
+    await client.write((v) => v.applyOps([{ kind: "bookmark", target: { kind: "note", path: "Plan.md" } }]));
+    expect(vault.bookmarks()).toMatchObject({
+      items: [{ line: 3, link: { kind: "note", syntax: "wiki", target: "Plan", heading: null }, text: null, state: { kind: "note", path: "Plan.md", title: "Plan", heading_found: null } }],
+    });
+    await client.write((v) => v.applyOps([{ kind: "unbookmark", line: 3, link: { kind: "note", syntax: "wiki", target: "Plan", heading: null } }]));
+    expect(text(storage.files.get("Bookmarks.md")?.data)).toBe("# Bookmarks\n\n");
   });
 
   it("adds, reads and lists attachments as bytes (R-3.10.10, R-3.10.11)", async () => {
@@ -699,7 +739,23 @@ describe("the bytes a flush writes", () => {
   // (`make wasm`: the wasm-release profile, as shipped). Not flaky: after a warm-up, the median of
   // 15 runs is compared, so one slow run (a GC pause, a busy CI machine) does not decide it, and
   // the note takes about 9 ms here (opt-level 3, Cargo.toml `wasm-release`), well under the bound.
-  it("parses a 2,000-line note within one frame (R-3.6.49)", () => {
+  // v8's coverage instruments the glue that carries the parse into JavaScript, so under coverage
+  // these timings measure the instrumentation (16.0 ms against about 12 without): they skip
+  // themselves there, and `make wasm-js-test` runs them again without coverage.
+  /** Runs `parse` 3 times to warm up, then 15 times: the median must fit one frame (16 ms). */
+  const withinFrame = (parse: () => void) => {
+    for (let i = 0; i < 3; i += 1) parse();
+    const times: number[] = [];
+    for (let i = 0; i < 15; i += 1) {
+      const started = performance.now();
+      parse();
+      times.push(performance.now() - started);
+    }
+    times.sort((a, b) => a - b);
+    const median = times[7] ?? Infinity;
+    expect(median, `median ${median.toFixed(2)} ms of ${times.map((t) => t.toFixed(1)).join(", ")}`).toBeLessThan(16);
+  };
+  it.skipIf(UNDER_COVERAGE)("parses a 2,000-line note within one frame (R-3.6.49)", () => {
     const lines: string[] = [];
     for (let i = 0; lines.length < 2000; i += 1) {
       if (i % 25 === 0) lines.push(`## Section ${String(i)}`, "");
@@ -708,17 +764,25 @@ describe("the bytes a flush writes", () => {
       if (i % 10 === 0) lines.push("> a quote with ~~struck~~ text", "");
     }
     const text = `# Big note\n\n${lines.join("\n")}\n`;
-    const parse = () => wasm.parseNote("Big.md", text) as { tasks: unknown[] };
-    for (let i = 0; i < 3; i += 1) parse();
-    const times: number[] = [];
-    for (let i = 0; i < 15; i += 1) {
-      const started = performance.now();
-      const parsed = parse();
-      times.push(performance.now() - started);
+    withinFrame(() => {
+      const parsed = wasm.parseNote("Big.md", text) as { tasks: unknown[] };
       expect(parsed.tasks.length).toBeGreaterThan(600);
+    });
+  });
+  // R-3.6.102, R-3.1.73: formulas keep the parse in its frame. A 2,000-line note with 500
+  // formulas (every fifth display math) and prose with prices, parsed with its crossing into
+  // JavaScript, stays within R-3.6.49's 16 ms; median of 15 after a warm-up, as above.
+  it.skipIf(UNDER_COVERAGE)("parses a 2,000-line note with 500 formulas within one frame (R-3.6.102)", () => {
+    const lines: string[] = [];
+    for (let i = 0; lines.length < 2000; i += 1) {
+      if (i % 25 === 0) lines.push(`## Section ${String(i)}`, "");
+      if (i < 500) lines.push(i % 5 === 0 ? `$$\\sum_{k=0}^{${String(i)}} k^2$$` : `- [ ] Task ${String(i)} with $x_{${String(i)}}^2$, costs $5 and [[Note ${String(i % 40)}]] #tag`);
+      else lines.push(`- [ ] Task ${String(i)} with **bold** and [[Note ${String(i % 40)}]] #tag${String(i % 9)} @due(2026-12-01)`);
     }
-    times.sort((a, b) => a - b);
-    const median = times[7] ?? Infinity;
-    expect(median, `median ${median.toFixed(2)} ms of ${times.map((t) => t.toFixed(1)).join(", ")}`).toBeLessThan(16);
+    const text = `# Big note\n\n${lines.join("\n")}\n`;
+    withinFrame(() => {
+      const parsed = wasm.parseNote("Math.md", text) as { math: unknown[] };
+      expect(parsed.math).toHaveLength(500);
+    });
   });
 });

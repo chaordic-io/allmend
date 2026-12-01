@@ -84,6 +84,9 @@ export default defineConfig({
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: { sourcemap: true },
   test: {
+    // Whether this run is under coverage, for the timing claims a coverage run can't measure
+    // (src/test/timing.ts).
+    env: { ALLMEND_COVERAGE: process.argv.includes("--coverage") ? "1" : "" },
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],

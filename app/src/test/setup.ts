@@ -5,8 +5,24 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { settle } from "./settle";
 
-/** jsdom has no matchMedia; tests drive `prefers-color-scheme` through this stub. */
-export const media = { dark: false, listeners: new Set<() => void>() };
+/** jsdom has no matchMedia; tests drive `prefers-color-scheme` and the window's width (a
+ * desktop's by default; `(min-width: …)` and `(max-width: …)` read it) through this stub. */
+export const media = { dark: false, width: 1440, listeners: new Set<() => void>() };
+
+/** Whether `query` matches the stub's window. */
+function matches(query: string): boolean {
+  if (query.includes("prefers-color-scheme")) return query.includes("dark") && media.dark;
+  const min = /min-width:\s*(\d+)px/.exec(query);
+  const max = /max-width:\s*(\d+)px/.exec(query);
+  if (min === null && max === null) return false;
+  return (min === null || media.width >= Number(min[1])) && (max === null || media.width <= Number(max[1]));
+}
+
+/** Sets the stub window's width and tells the listeners, as a resize does. */
+export function resizeWindow(width: number): void {
+  media.width = width;
+  for (const listener of media.listeners) listener();
+}
 
 function installMatchMedia(): void {
   Object.defineProperty(window, "matchMedia", {
@@ -15,7 +31,7 @@ function installMatchMedia(): void {
       ({
         media: query,
         get matches() {
-          return query.includes("dark") && media.dark;
+          return matches(query);
         },
         addEventListener: (_: string, listener: () => void) => media.listeners.add(listener),
         removeEventListener: (_: string, listener: () => void) => media.listeners.delete(listener),
@@ -64,6 +80,7 @@ let unexpected: string[] = [];
 
 beforeEach(() => {
   media.dark = false;
+  media.width = 1440;
   media.listeners.clear();
   installMatchMedia();
   installBlobUrls();

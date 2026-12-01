@@ -15,6 +15,7 @@ mod attach;
 mod capture_save;
 mod claims;
 mod context;
+mod embeds;
 mod error;
 mod file_ops;
 mod files;
@@ -26,6 +27,7 @@ mod preview;
 mod projects;
 mod reads;
 mod search;
+mod templates;
 mod views;
 mod write;
 
@@ -64,6 +66,7 @@ pub use context::{
     CONTEXT_RECENT_DAYS, CONTEXT_TIER_CAP, ContextEntry, ContextKind, ContextOptions, ContextPack,
     ContextReason, ContextTask, ContextTier,
 };
+pub use embeds::{EMBED_DEPTH, EMBED_LINES, EMBED_NOTES};
 pub use error::{ApiError, Locked, Refusal};
 pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
 
@@ -825,9 +828,14 @@ impl Session {
     }
 
     fn backlinks_to(&self, target: &BacklinkTarget) -> Vec<Backlink> {
+        // The bookmarks note links to what is bookmarked, not about it: it is no backlink of
+        // each bookmark (R-3.3.99; assumed 2026-11-30, not confirmed). Its links still follow
+        // a rename like any other.
+        let bookmarks = self.config().bookmarks().case_key();
         self.index
             .backlinks(target)
             .into_iter()
+            .filter(|b| b.source.case_key() != bookmarks)
             .filter_map(|b| {
                 let source = self.notes.get(&b.source)?;
                 let text = source.source();
@@ -1013,11 +1021,13 @@ impl Session {
     }
 }
 
-/// What the index needs from the vault's settings: its name and its statuses.
+/// What the index needs from the vault's settings: its name, its statuses and its templates
+/// folder.
 fn index_config(config: &VaultConfig) -> IndexConfig {
     IndexConfig {
         vault: config.name.clone(),
         statuses: config.statuses(),
+        templates_dir: config.templates().to_string(),
         ..IndexConfig::default()
     }
 }

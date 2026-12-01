@@ -15,6 +15,8 @@ my-vault/
   Inbox.md             # default capture target (configurable)
   daily/2026-11-25.md  # daily notes (path template configurable)
   views/Today.md       # saved views (see 02-queries.md)
+  templates/Meeting.md # templates: notes whose tasks are not tasks (configurable; SPEC R-3.1.75)
+  Bookmarks.md         # the bookmarks: one link per list item (configurable; SPEC R-3.3.99)
   projects/Website relaunch/index.md   # a project: a folder whose index.md says type: project
   attachments/
 ```
@@ -25,9 +27,12 @@ my-vault/
 name = "Personal"
 timezone = "Europe/London"        # the zone times are read in when no viewer zone applies (MCP, the server); new vaults get "UTC"
 inbox = "Inbox.md"
-daily_note = "daily/{yyyy}-{MM}-{dd}.md"
+daily_note = "daily/{yyyy}-{MM}-{dd}.md"   # where a day's note is: {yyyy}, {MM}, {dd} (SPEC R-3.1.74)
 week_start = "monday"
 attachments = "attachments"        # the folder added files go into
+templates = "templates"            # optional: the folder whose notes are templates (default "templates"; SPEC R-3.1.75)
+daily_template = "templates/Daily.md"   # optional: the template a new daily note is made from (SPEC R-3.3.98)
+bookmarks = "Bookmarks.md"         # optional: the note holding the bookmarks (default "Bookmarks.md"; SPEC R-3.3.99)
 statuses = ["In progress", "Blocked", "Waiting"]   # the in-between task statuses, in menu order (this is the default when the key is missing)
 claim_status = "In progress"       # optional: the status a claim sets (default: the first of statuses; SPEC R-3.3.79)
 claim_stale_minutes = 120          # optional: a claimed task unchanged this long is shown stale (default 120)
@@ -102,6 +107,19 @@ tags: [work]
 - **A table never holds a task:** a row is not a list item, so `| - [ ] x |` is text in a cell.
   A task goes on a list line of its own, above or below the table (a list line right after the
   table ends it).
+- **Formulas** are TeX between dollars: `$e^{i\pi} + 1 = 0$` in a line, and `$$ … $$` as display
+  math (alone on its lines, the app draws it as a centred block). A `$` opens a formula only when no
+  space follows it, closes one only when no space comes before it, and a closing `$` followed by a
+  digit is no formula, so prices stay text: `$5 and $10`, `$20–$30`. `\$` is a dollar. Nothing in a
+  formula is a link or tag, as in a code span (SPEC R-3.1.73, R-3.1.8).
+
+```markdown
+The area is $\pi r^2$; a ticket costs $20–$30.
+
+$$
+\int_0^1 x^2\,dx = \frac{1}{3}
+$$
+```
 
 ## Tasks
 
@@ -342,10 +360,18 @@ way note renames rewrite links. `@project(...)` resolves only within its own vau
 | `![[image.png]]` | an embed |
 | `[[Note title\|shown text]]` | a link that shows `shown text`; the target is before the first `\|` (also `[[Note#Heading\|text]]`, `[[@t-8f2k\|text]]`) |
 | `![[image.png\|alt text]]` | an embed with its alt text after `\|`; no size syntax: `![[image.png\|300]]` has the alt text `300` |
+| `![[Note title]]`, `![[Note#Heading]]` | an embed of a note, or of the section under that heading |
 | `[text](relative/path.md)` | a standard markdown link, also indexed |
 
 Backlinks are computed both ways: a note shows the tasks and notes linking to it, and a
 task shows the notes linking to `[[@its-id]]`.
+
+An embed of a note alone on its line shows that note's text inside this one in the app, read-only:
+the whole note without its frontmatter and title heading, or a heading's section (from below the
+heading to the next heading of the same or a higher level), at most 300 lines; embeds inside it
+show too, three deep, and an embed of a note already shown above it shows as a link. Inside a
+sentence it is a link. Nothing is written; the file keeps `![[…]]` as typed (SPEC R-3.10.40,
+R-3.6.106).
 
 ## Attachments
 
@@ -379,9 +405,55 @@ docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mi
 
 ## Daily notes
 
-A daily note is a normal note at the configured path. The app can add a
-`## Completed` section listing tasks finished that day, as links. This is opt-in per
-vault, because it writes to files.
+A daily note is a normal note at the path `daily_note` in `config.toml` gives for its day:
+`{yyyy}` is the year, `{MM}` the month and `{dd}` the day (`daily/{yyyy}-{MM}-{dd}.md` by default,
+so `daily/2026-11-30.md`); every other character is kept as written, and any other `{…}` makes the
+pattern invalid, which `allmend lint` reports as `daily-note-pattern` (SPEC R-3.1.74). "Today's
+note" in the app and `allmend daily` open the day's note, creating it with its date as its title
+(`# 2026-11-30`) only when it is missing, so it is never made twice (SPEC R-3.3.98, R-3.6.103).
+With `daily_template` set, a new daily note is that template filled in for its day, still titled
+with its date (SPEC R-3.3.98; assumed 2026-11-30, not confirmed).
+
+## Templates
+
+A template is a normal note in the templates folder (`templates/` unless `templates` in
+`config.toml` says otherwise). Its tasks are not tasks: they are in no list, query or reminder,
+and lint leaves them alone; its links count as any note's (SPEC R-3.1.75; assumed 2026-11-30, not
+confirmed). When a note, text or tasks are made from it, `{{title}}`, `{{date}}`, `{{time}}`,
+`{{date+3d}}`/`{{date-1w}}`/`{{date+2m}}` and `{{cursor}}` are filled in (ISO dates, 24-hour
+times), any other `{{…}}` stays as written, and the template's `id:` and `@id(…)` are left out of
+the copy (SPEC R-3.1.76):
+
+```markdown
+---
+tags: [meeting]
+---
+# Meeting
+
+Date: {{date}}
+
+## Actions
+- [ ] Send the notes @due({{date+1d}})
+```
+
+## Bookmarks
+
+`Bookmarks.md` (the `bookmarks` key) holds the bookmarks the app shows in the Notes tab: each list
+item with a link is one bookmark (its first link); other lines are kept and ignored. The app
+appends, removes and moves one line at a time; renames rewrite the links as in any note
+(SPEC R-3.3.99; assumed 2026-11-30, not confirmed):
+
+```markdown
+# Bookmarks
+
+- [[Q3 plan]]
+- [[Handbook#Onboarding]]
+- [[views/Invoices]]
+- [[attachments/Floor plan.pdf]]
+```
+
+Not built yet: the app adding a `## Completed` section listing tasks finished that day, as links,
+opt-in per vault because it writes to files.
 
 ## AGENTS.md
 
@@ -413,6 +485,6 @@ Code reads `AGENTS.md` itself (SPEC R-3.3.75).
 ## Validation
 
 `allmend lint` reports: malformed tokens, invalid dates, duplicate ids, broken links,
-recurring tasks missing their next instance, `@status` names the config does not define and
-project `status:` values other than the four; as information, attachments nothing links to,
+recurring tasks missing their next instance, `@status` names the config does not define,
+project `status:` values other than the four and a `daily_note` pattern that names no note; as information, attachments nothing links to,
 an `AGENTS.md` without Allmend's markers and a `@status` left on a done or cancelled task. `allmend lint --fix` writes canonical forms.

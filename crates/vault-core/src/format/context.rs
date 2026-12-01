@@ -230,7 +230,7 @@ fn unlinked_entries(list: Option<&ContextList>) -> Vec<String> {
 }
 
 /// The display width of a line's indentation: a tab to the next multiple of four.
-pub(super) fn indent_width(raw: &str) -> usize {
+pub(crate) fn indent_width(raw: &str) -> usize {
     let mut w = 0;
     for c in raw.chars() {
         match c {
@@ -299,10 +299,18 @@ impl ParsedNote {
     /// heading through this one rule.
     #[must_use]
     pub fn has_heading(&self, heading: &str) -> bool {
+        self.find_heading(heading).is_some()
+    }
+
+    /// The index in `headings` of the first heading matching `heading` as links match headings
+    /// (trimmed and folded, as [`ParsedNote::has_heading`] says); the one rule
+    /// links, context packs and embeds share (R-3.10.40).
+    #[must_use]
+    pub fn find_heading(&self, heading: &str) -> Option<usize> {
         let want = crate::model::fold::fold(heading.trim());
         self.headings
             .iter()
-            .any(|h| crate::model::fold::fold(h.text.trim()) == want)
+            .position(|h| crate::model::fold::fold(h.text.trim()) == want)
     }
 
     /// Whether the span lies in a code block.

@@ -943,6 +943,9 @@ describe("R-3.6.14: a long list renders only the rows in view", () => {
   it("renders the rows a scroll brings into view, with their group's heading", async () => {
     renderApp({ core: longCore() });
     const list = await screen.findByRole("tree", { name: en["nav.today"] });
+    // The list's rows, not only the list: under a busy machine the scroll below could come before
+    // the tasks had loaded, and draw nothing new (a flaky failure, 2026-11-30).
+    await within(list).findByText("Task 0");
     expect(within(list).queryByText("Task 500")).toBeNull();
     // jsdom has no layout: the list says it has scrolled 500 estimated rows (and 25 headings) up.
     vi.spyOn(list, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: -(500 * 58 + 25 * 36), width: 600, height: 60_000 }));

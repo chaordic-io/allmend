@@ -7,7 +7,7 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
   const calls: string[] = [];
   /** Each capturePreview's arguments, as the module got them. */
   const previews: unknown[][] = [];
-  /** Each linkFor, linkStates and linkPreview call: its name, then its arguments as the module got them. */
+  /** Each linkFor, linkStates, linkPreview and embed call: its name, then its arguments as the module got them. */
   const links: unknown[][] = [];
   const linkCall = (name: string, args: unknown[], value: unknown) => {
     links.push([name, ...args]);
@@ -35,6 +35,10 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     linkFor: (...args) => linkCall("linkFor", args, "[[Plan]]"),
     linkStates: (...args) => linkCall("linkStates", args, [{ kind: "missing" }]),
     linkPreview: (...args) => linkCall("linkPreview", args, { kind: "web", address: "https://example.org" }),
+    embed: (...args) => linkCall("embed", args, { kind: "missing" }),
+    bookmarks: () => record("bookmarks", { vault: id, path: "Bookmarks.md", items: [] }),
+    templates: () => record("templates", [{ vault: id, path: "templates/Meeting.md", title: "Meeting" }]),
+    templateText: (template, into) => record("templateText", { text: `${template}>${into ?? ""}`, cursor: null }),
     // The agent's name goes into the call's name, so a test sees what the module was handed.
     setAgent: (name) => record(`setAgent ${name}`, undefined),
     readNote: (n) => record("readNote", { text: n }),

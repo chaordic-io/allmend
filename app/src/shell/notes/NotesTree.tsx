@@ -21,12 +21,17 @@ import { AddButton } from "../AddButton";
 import { DeleteDialog, MoveDialog, NameDialog } from "./NotesDialogs";
 import { useOpenVaultFile } from "../attachments/Attachments";
 import { addEach, prepareFiles, refusalOf } from "../attachments/attach";
-import { formatSize, MAX_ATTACHMENT_BYTES } from "../attachments/files";
+import { formatSize, kindOf, MAX_ATTACHMENT_BYTES } from "../attachments/files";
 import { canMove, fileStem, folderPaths, isWithin, joinPath, loadExpanded, parentOf, renameExpanded, saveExpanded, treeRows, withoutFolders, type TreeRow } from "./tree";
 import { closedProjectFolders, useShowClosedProjects } from "./projectFilter";
 import { ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
 import { RowMenu } from "../tasks/RowMenu";
+import { useBookmarkItems } from "./bookmarks";
 import { FilterButton, FilterChip, focusTreeIn, typesIntoFilter, useTreeFilter, type TreeFilter } from "./TreeFilter";
+import { NewNoteFromTemplate, useSetDailyTemplate, useTemplatePaths } from "./templates";
+import { useLayoutActions, wantsNewTab } from "../layout/useLayout";
+import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
+import type { Route } from "../../routing/routes";
 
 /** What a row's menu, or a dialog, acts on: a row, or a folder to make something in. */
 interface Target {
@@ -35,7 +40,7 @@ interface Target {
   readonly name: string;
 }
 type Dialogs =
-  | { readonly kind: "newNote" | "newFolder"; readonly folder: string }
+  | { readonly kind: "newNote" | "newFolder" | "newFromTemplate"; readonly folder: string }
   | { readonly kind: "rename" | "move" | "delete"; readonly target: Target };
 interface Menu {
   /** The row the menu is for; null for the tree's own "+" (new things at the top). */
@@ -171,11 +176,15 @@ export function NotesTree({
 }) {
   const t = useT();
   const copyLink = useCopyLink();
+  // "Bookmark" / "Remove bookmark" on a note's or a file's row (R-3.6.105).
+  const bookmarkItem = useBookmarkItems(useAppState(), vault.id);
   const intl = useIntl();
   const core = useCore();
   const toast = useToast();
   const inVault = useInVault();
-  const { revision, bump } = useAppState();
+  const { revision, bump, vault: firstVault } = useAppState();
+  const layout = useLayoutActions();
+  const keyboard = useKeyboardPlatform();
   const id = useId();
   const storageId = `${vault.id}|${root}`;
   const folders = useLoad(() => core.listFolders(vault.id, root === "" ? undefined : (root as NotePath)), [core, vault.id, root, revision]);
@@ -215,6 +224,9 @@ export function NotesTree({
   const pickerId = `${id}-files`;
   const [pickFolder, setPickFolder] = useState<string | null>(null);
   const openFile = useOpenVaultFile();
+  // Templates (R-3.6.104): a template's row offers "Use as daily template".
+  const templates = useTemplatePaths(vault.id);
+  const setDailyTemplate = useSetDailyTemplate();
 
   const entries = useMemo(() => (folders.status === "ready" ? folders.value : []), [folders]);
   const shownEntries = useMemo(() => withoutFolders(entries, hidden, root), [entries, hidden, root]);
@@ -238,20 +250,24 @@ export function NotesTree({
     items.current.get(path)?.focus();
   };
 
-  const open = (path: string) => {
-    go(formatHash({ section: "notes", path, ...inVault(vault.id) }));
+  /** Opens `path` here, in a new tab or in the other pane (R-3.6.107). */
+  const open = (path: string, where: "here" | "tab" | "beside" = "here") => {
+    const route: Route = { section: "notes", path, ...inVault(vault.id) };
+    if (where === "tab") layout.openTab(route);
+    else if (where === "beside") layout.openBeside(route);
+    else go(formatHash(route));
     onNavigate?.();
   };
 
   /** A click or Enter: a note opens; a PDF or an image opens as a page, any other file in the
    * system's app or as a download (R-3.6.62); a folder opens its `index.md`, or opens and closes
-   * without one (R-3.6.41, assumed 2026-11-27). */
-  const activate = (row: TreeRow) => {
-    if (row.kind === "note") open(row.path);
+   * without one (R-3.6.41, assumed 2026-11-27). Mod+click or a middle click opens it in a new tab. */
+  const activate = (row: TreeRow, where: "here" | "tab" = "here") => {
+    if (row.kind === "note") open(row.path, where);
     else if (row.kind === "file") {
       if (row.fileKind === "other") openFile(vault.id, row.path);
-      else open(row.path);
-    } else if (row.index !== null) open(row.index);
+      else open(row.path, where);
+    } else if (row.index !== null) open(row.index, where);
     else toggle(row.path);
   };
 
@@ -263,8 +279,9 @@ export function NotesTree({
    * to its new path, or leaves it when it is deleted, so no save writes the old path again (E13). */
   const write = async (op: Op, name: string): Promise<ApplyResult | null> => {
     const opened = current !== undefined && touches(op, current) ? current : null;
-    if (opened !== null) {
-      const unsaved = await saveOpenEditor(vault.id, opened);
+    // Every editor of a note the op touches saves first: the active one and the other pane's.
+    for (const path of new Set([...(opened === null ? [] : [opened]), ...openEditorPaths(vault.id).filter((p) => touches(op, p))])) {
+      const unsaved = await saveOpenEditor(vault.id, path);
       if (unsaved !== null) {
         toast({ text: t("notes.failed", { name, reason: reason(unsaved) }) });
         return null;
@@ -278,6 +295,13 @@ export function NotesTree({
       toast({ text: t("notes.failed", { name, reason: reason(error) }) });
       return null;
     }
+    // Every tab showing a note the op moved follows it; one whose note was deleted shows the
+    // Notes place, as the active one does (R-3.6.107).
+    layout.retarget((route) => {
+      if (route.section !== "notes" || route.path === undefined || (route.vault ?? firstVault?.id) !== vault.id || !touches(op, route.path)) return route;
+      const next = pathAfter(op, route.path, result);
+      return next === null ? { section: "notes", ...inVault(vault.id) } : { ...route, path: next };
+    });
     if (opened !== null) {
       const next = pathAfter(op, opened, result);
       go(formatHash(next === null ? { section: "notes", ...inVault(vault.id) } : { section: "notes", path: next, ...inVault(vault.id) }));
@@ -332,6 +356,8 @@ export function NotesTree({
     if (dialog === null) return;
     setDialog(null);
     switch (dialog.kind) {
+      case "newFromTemplate":
+        return;
       case "newNote": {
         const result = await write({ kind: "create_note", folder: dialog.folder, name }, name);
         if (dialog.folder !== root) changeExpanded(new Set(expanded).add(dialog.folder));
@@ -363,6 +389,14 @@ export function NotesTree({
       case "delete":
         return;
     }
+  };
+
+  /** "New note from template…" (R-3.6.104): made as New note makes one, from the template. */
+  const createFromTemplate = async (folder: string, name: string, template: NotePath) => {
+    setDialog(null);
+    const result = await write({ kind: "create_note", folder, name, template }, name);
+    if (folder !== root) changeExpanded(new Set(expanded).add(folder));
+    if (result !== null && result.created !== null) open(result.created);
   };
 
   const remove = async (target: Target) => {
@@ -553,16 +587,21 @@ export function NotesTree({
   const menuItems = (m: Menu): (readonly [string, () => void] | MenuItem)[] => {
     const make: (readonly [string, () => void])[] = [
       [t("notes.newNote"), () => { setDialog({ kind: "newNote", folder: m.folder }); }],
+      [t("template.newNote"), () => { setDialog({ kind: "newFromTemplate", folder: m.folder }); }],
       [t("notes.newFolder"), () => { setDialog({ kind: "newFolder", folder: m.folder }); }],
       [t("notes.addFile"), () => { pickFiles(m.folder); }],
     ];
     const target = m.target;
     if (target === null) return make;
+    // A template note's row (R-3.6.104).
+    const template = target.kind === "note" ? templates.get(target.path) : undefined;
     const project = target.kind === "folder" ? projectHref(target.path) : null;
     // Every folder is marked or unmarked as a project from here (R-3.6.43, R-3.10.22); the
     // tree's own top level has no row, so the vault's root offers neither.
     const marking: Op = { kind: project === null ? "mark_project" : "unmark_project", folder: target.path };
     const summary = target.kind === "folder" ? projectAt.get(target.path) : undefined;
+    // A note, or a PDF or an image's page, opens in a new tab or the other pane (R-3.6.107).
+    const opens = target.kind === "note" || (target.kind === "file" && kindOf(target.path) !== "other");
     const own: (readonly [string, () => void] | MenuItem)[] = [
       ...(project === null ? [] : ([[t("notes.openProjectItem"), () => { go(project); onNavigate?.(); }]] as const)),
       ...(summary === undefined ? [] : projectMenu.items(summary, projects.status === "ready" ? projects.value : [])),
@@ -573,6 +612,14 @@ export function NotesTree({
       [t("notes.moveTo"), () => { setDialog({ kind: "move", target }); }],
       // "Copy link" (R-3.6.100): a note's link, to paste into another note or a task.
       ...(target.kind === "note" ? ([[t("link.copy"), () => { copyLink({ kind: "note", vault: vault.id, path: target.path as NotePath }); }]] as const) : []),
+      ...(opens
+        ? ([
+            [t("tabs.openInNew"), () => { open(target.path, "tab"); }],
+            [t("tabs.openBeside"), () => { open(target.path, "beside"); }],
+          ] as const)
+        : []),
+      ...(target.kind === "folder" ? [] : [bookmarkItem({ kind: target.kind, path: target.path as NotePath })].filter((i): i is MenuItem => i !== null)),
+      ...(template === undefined ? [] : ([[t("template.useDaily"), () => { setDailyTemplate(vault.id, template); }]] as const)),
       [t("notes.delete"), () => { setDialog({ kind: "delete", target }); }],
     ];
     return target.kind === "folder" ? [...make, ...own] : own;
@@ -669,7 +716,13 @@ export function NotesTree({
                 onClick={(event) => {
                   event.stopPropagation();
                   setFocused(row.path);
-                  activate(row);
+                  activate(row, wantsNewTab(event, keyboard) ? "tab" : "here");
+                }}
+                onAuxClick={(event) => {
+                  if (event.button !== 1 || (row.kind === "folder" && row.index === null)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  activate(row, "tab");
                 }}
                 onContextMenu={(event) => {
                   event.preventDefault();
@@ -750,6 +803,16 @@ export function NotesTree({
         <NameDialog
           title={t(dialog.kind === "newNote" ? "notes.newNoteTitle" : "notes.newFolderTitle", { folder: folderLabel(dialog.folder) })}
           onSave={(name) => void save(name)}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "newFromTemplate" && (
+        <NewNoteFromTemplate
+          vault={vault.id}
+          folderLabel={folderLabel(dialog.folder)}
+          onCreate={(name, template) => void createFromTemplate(dialog.folder, name, template)}
           onClose={() => {
             setDialog(null);
           }}

@@ -105,6 +105,13 @@ pub(crate) fn open(given: Option<&Path>) -> Result<VaultService, Failure> {
     ))
 }
 
+/// The vault for a command whose "today" is the vault's, not the system's: its clock read in the
+/// vault's `timezone` (UTC if unknown), as the daily note and a template's `{{date}}` take it
+/// through the CLI (R-3.3.98, notes-round §3).
+pub(crate) fn open_in_vault_zone(given: Option<&Path>) -> Result<VaultService, Failure> {
+    Ok(VaultService::from_session(session(given)?))
+}
+
 /// The vault's session with what every command shares: the search index stems in the
 /// system's language (R-3.2.29).
 fn session(given: Option<&Path>) -> Result<Session, Failure> {
@@ -271,6 +278,8 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             output::hits,
         ),
         Command::Index { command } => index(given, &command, json, out),
+        Command::Daily { date } => daily(given, date.as_deref(), json, out),
+        Command::Templates => crate::notes::templates(given, json, out),
         Command::Lint { fix } => lint_cmd(given, fix, json, out),
         Command::Attach {
             file,
@@ -574,8 +583,9 @@ fn lint_cmd(
     let mut fixed = None;
     if fix {
         let now = session.now_zoned();
+        let templates = session.config().templates();
         let mut v = VaultService::run_op(&mut session, &Actor::Cli, None, &|set, g| {
-            lint::fix(set, now.date(), now.time_zone(), g)
+            lint::fix(set, Some(&templates), now.date(), now.time_zone(), g)
         })?;
         // R-3.1.56: single-note projects move into their own folders, links rewritten. A
         // conflict that outlasted the retries exits 4, as other writes do (R-3.3.53).
@@ -624,12 +634,15 @@ fn lint_cmd(
     files.extend(listing.skipped.iter().map(|k| k.path.clone()));
     let notes: Vec<ParsedNote> = session.notes().cloned().collect();
     let set = NoteSet::new(&notes, session.config().inbox.clone());
-    let diagnostics = lint::lint_vault(
+    let mut diagnostics = lint::lint_vault(
         &set,
         &files,
         &session.config().attachments,
         &session.config().statuses(),
+        Some(&session.config().templates()),
     );
+    // The settings' own problems (R-3.1.74), after the notes'.
+    diagnostics.extend(lint::lint_config(&session.config()));
     let problems = diagnostics
         .iter()
         .filter(|d| d.severity != Severity::Info)
@@ -804,12 +817,42 @@ fn project_new(
     Ok(0)
 }
 
-/// Applies one op to the vault as the actor `cli`.
-fn apply_one(
+/// `allmend daily [--date YYYY-MM-DD]` (R-3.3.98): the day's note through `OpenDailyNote`, as the
+/// actor `cli`; prints its path, and with `--json` whether it was `created` and the `change`
+/// `allmend undo` takes (null when it already existed).
+///
+/// # Errors
+/// Exit 1 for a date that is not `YYYY-MM-DD` or a `daily_note` pattern that names no note.
+fn daily(
     given: Option<&Path>,
-    op: &Op,
-) -> Result<vault_core::session::api::ApplyResult, Failure> {
-    let s = open(given)?;
+    date: Option<&str>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let date = date.map(iso_date).transpose()?;
+    let r = apply_on(&open_in_vault_zone(given)?, &Op::OpenDailyNote { date })?;
+    let change = r.change.as_ref().map(ToString::to_string);
+    let v = json!({ "path": r.created, "created": change.is_some(), "change": change });
+    print(out, json, &v, |v| {
+        format!("{}\n", v["path"].as_str().unwrap_or(""))
+    })?;
+    Ok(0)
+}
+
+/// A date given as exactly `YYYY-MM-DD` (R-3.3.98), read by the core's own date parser: a
+/// basic-format date, a time or an offset is not one, so nothing given is dropped silently.
+///
+/// # Errors
+/// Exit 1 for anything else.
+fn iso_date(d: &str) -> Result<jiff::civil::Date, Failure> {
+    match d.parse::<vault_core::model::DateValue>() {
+        Ok(vault_core::model::DateValue::Date(date)) => Ok(date),
+        _ => Err(fail(1, format!("`{d}` is not a date (YYYY-MM-DD)"))),
+    }
+}
+
+/// Applies one op to an open vault as the actor `cli`.
+fn apply_on(s: &VaultService, op: &Op) -> Result<vault_core::session::api::ApplyResult, Failure> {
     let mut session = s.session();
     Ok(session
         .apply_ops(std::slice::from_ref(op), &Actor::Cli)
@@ -862,7 +905,17 @@ pub(crate) fn create(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
-    let r = apply_one(given, op)?;
+    create_on(&open(given)?, op, json, out)
+}
+
+/// [`create`] on a vault already open.
+pub(crate) fn create_on(
+    s: &VaultService,
+    op: &Op,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let r = apply_on(s, op)?;
     let change = r.change.as_ref().map(ToString::to_string);
     let v = json!({ "path": r.created, "change": change });
     print(out, json, &v, |v| {

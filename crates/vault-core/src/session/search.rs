@@ -202,7 +202,7 @@ impl Session {
             let tasks = self
                 .notes
                 .values()
-                .filter(|n| searchable(&n.path))
+                .filter(|n| searchable(&n.path) && !self.index.is_template(&n.path))
                 .map(|n| n.tasks.len())
                 .sum();
             let _ = st;
@@ -222,11 +222,23 @@ impl Session {
     /// A note's fields for the index.
     fn note_text<'a>(&'a self, note: &'a ParsedNote) -> NoteText<'a> {
         let tags = self.index.note_tags(&note.path).unwrap_or_default();
-        let hash = self
+        let template = self.index.is_template(&note.path);
+        let mut hash = self
             .index
             .hash(&note.path)
             .map_or_else(String::new, crate::vault::ContentHash::to_hex);
-        NoteText::new(note, hash, tags)
+        // Whether it is a template is part of the version indexed: a note that becomes one, or
+        // stops being one, when the `templates` setting changes is taken in again, though its
+        // text is the same (R-3.1.75).
+        if template {
+            hash.push_str("+template");
+        }
+        let mut text = NoteText::new(note, hash, tags);
+        // A template's tasks are no tasks (R-3.1.75): the note is found, its tasks are not.
+        if template {
+            text.tasks.clear();
+        }
+        text
     }
 
     /// Brings the index up to date for notes the session re-read (or dropped).

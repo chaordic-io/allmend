@@ -4,11 +4,12 @@
 // picker), run by the editor. Prose with a "/" types as before: the menu only offers.
 import { EditorSelection, type EditorState, type TransactionSpec } from "@codemirror/state";
 import { OffsetMap } from "../../core/spans";
+import { asEditorText } from "./sharedNote";
 import type { ParsedNote, Span } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { matchesWords } from "../commands";
 
-export type SlashId = "link" | "taskLink" | "task" | "heading1" | "heading2" | "heading3" | "bullets" | "numbers" | "quote" | "code" | "diagram" | "table" | "date";
+export type SlashId = "link" | "taskLink" | "task" | "heading1" | "heading2" | "heading3" | "bullets" | "numbers" | "quote" | "code" | "diagram" | "math" | "table" | "date" | "template";
 
 /** The items in order, each with its name and its per-locale keywords (R-3.6.99; no locale branches, E4). */
 export const SLASH_ITEMS: readonly { readonly id: SlashId; readonly name: MessageKey; readonly keywords: MessageKey }[] = [
@@ -23,8 +24,11 @@ export const SLASH_ITEMS: readonly { readonly id: SlashId; readonly name: Messag
   { id: "quote", name: "format.quote", keywords: "slash.quote.keywords" },
   { id: "code", name: "format.codeBlock", keywords: "slash.code.keywords" },
   { id: "diagram", name: "slash.diagram", keywords: "slash.diagram.keywords" },
+  { id: "math", name: "slash.math", keywords: "slash.math.keywords" },
   { id: "table", name: "slash.table", keywords: "slash.table.keywords" },
   { id: "date", name: "slash.date", keywords: "slash.date.keywords" },
+  // Last, so the items before keep their places (R-3.6.104).
+  { id: "template", name: "slash.template", keywords: "slash.template.keywords" },
 ];
 
 /**
@@ -57,10 +61,35 @@ export function slashMatches(filter: string, say: (key: MessageKey) => string, l
   return SLASH_ITEMS.filter((item) => matchesWords(`${say(item.name)} ${say(item.keywords)}`, filter, locale));
 }
 
+/** `block` at the cursor's line, the cursor at `inside` in it: on a blank line in its place, else on a line after it. */
+function insertBlock(state: EditorState, block: string, inside: number): TransactionSpec {
+  const line = state.doc.lineAt(state.selection.main.head);
+  if (line.text.trim() === "") return { changes: { from: line.from, to: line.to, insert: block }, selection: EditorSelection.cursor(line.from + inside) };
+  return { changes: { from: line.to, insert: `\n${block}` }, selection: EditorSelection.cursor(line.to + 1 + inside) };
+}
+
 /** A Mermaid fence (R-3.6.53) at the cursor's line, the cursor inside it: on a blank line in its place, else after it. */
 export function insertDiagram(state: EditorState): TransactionSpec {
-  const line = state.doc.lineAt(state.selection.main.head);
-  const fence = "```mermaid\n\n```";
-  if (line.text.trim() === "") return { changes: { from: line.from, to: line.to, insert: fence }, selection: EditorSelection.cursor(line.from + 11) };
-  return { changes: { from: line.to, insert: `\n${fence}` }, selection: EditorSelection.cursor(line.to + 12) };
+  return insertBlock(state, "```mermaid\n\n```", 11);
+}
+
+/** A display formula's `$$` lines (R-3.6.102), the cursor on the empty line between them: on a blank line in its place, else after it. */
+export function insertMath(state: EditorState): TransactionSpec {
+  return insertBlock(state, "$$\n\n$$", 3);
+}
+
+/**
+ * A template's text (`templateText`, R-3.10.39) inserted at `at` as one edit (R-3.6.104), the
+ * cursor where its `{{cursor}}` was (`cursor`, a UTF-8 byte offset into `text`), or after the text.
+ * A template keeps its file's line breaks; the editor holds each as `\n` (`asEditorText`), so the
+ * cursor moves back by the `\r` of each CRLF before it.
+ */
+export function insertTemplate(state: EditorState, at: number, text: string, cursor: number | null): TransactionSpec {
+  const from = Math.min(Math.max(at, 0), state.doc.length);
+  const unit = cursor === null ? text.length : new OffsetMap(text).toUnit(cursor);
+  const crlfBefore = text.slice(0, unit).match(/\r\n/g)?.length ?? 0;
+  // A cursor between a CRLF's `\r` and `\n` is at that line break.
+  const splitPair = unit > 0 && text[unit - 1] === "\r" && text[unit] === "\n" ? 1 : 0;
+  const insert = asEditorText(text);
+  return { changes: { from, insert }, selection: EditorSelection.cursor(from + unit - crlfBefore - splitPair) };
 }

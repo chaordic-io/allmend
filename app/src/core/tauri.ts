@@ -37,6 +37,10 @@ export const CORE_COMMANDS = {
   linkFor: "core_link_for",
   linkStates: "core_link_states",
   linkPreview: "core_link_preview",
+  embed: "core_embed",
+  bookmarks: "core_bookmarks",
+  templates: "core_templates",
+  templateText: "core_template_text",
   addAttachment: "core_add_attachment",
   addFile: "core_add_file",
   readFile: "core_read_file",
@@ -100,6 +104,10 @@ export function createTauriCore(): CoreApi {
     linkFor: (vault, from, to, text, inTableCell) => call(c.linkFor, { vault, from, to, text, inTableCell }),
     linkStates: (vault, from, links) => call(c.linkStates, { vault, from, links }),
     linkPreview: (vault, from, link) => call(c.linkPreview, { vault, from, link }),
+    embed: (vault, from, link) => call(c.embed, { vault, from, link }),
+    bookmarks: (vault) => call(c.bookmarks, { vault }),
+    templates: (vault) => call(c.templates, { vault }),
+    templateText: (vault, template, into) => call(c.templateText, { vault, template, into }),
     // The file crosses as the raw request body (tauri::ipc::Request), its other arguments as
     // headers, percent-encoded so any file name survives: no base64, no JSON array of numbers.
     addAttachment: (vault, note, fileName, bytes) =>

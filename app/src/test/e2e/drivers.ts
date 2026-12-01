@@ -187,6 +187,7 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
     hash: () => session.execute<string>("return location.hash;"),
     evaluate: (script) => session.execute(script),
     screenshot: () => session.screenshot(),
+    resize: (width, height) => session.setWindowSize(width, height),
     close: () => session.delete(),
   };
   return app;
@@ -271,6 +272,7 @@ export function webApp(page: Page): AppDriver {
     hash: () => page.evaluate(() => location.hash),
     evaluate: (script) => page.evaluate(`(function () { ${script} })()`),
     screenshot: () => page.screenshot(),
+    resize: (width, height) => page.setViewportSize({ width, height }),
     close: () => page.close(),
   };
 }

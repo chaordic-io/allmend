@@ -9,6 +9,32 @@ use crate::connect::targets::{self, Hint};
 
 const CLI: &str = "/opt/allmend/bin/allmend";
 
+/// Writes an executable script without this process ever holding it open for writing. A test
+/// thread that forks meanwhile would inherit that handle until its child execs, and running the
+/// script in that window fails with ETXTBSY, "Text file busy" (seen under a parallel build,
+/// 2026-11-30): a shell child writes it instead.
+#[cfg(unix)]
+fn write_script(file: &Path, text: &str) {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(file)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    assert!(
+        child.wait().unwrap().success(),
+        "writing {}",
+        file.display()
+    );
+}
+
 struct Home {
     dir: tempfile::TempDir,
     bin: PathBuf,
@@ -39,10 +65,7 @@ impl Home {
     /// A program on the test `PATH` that runs `script` (sh).
     #[cfg(unix)]
     fn program(&self, name: &str, script: &str) {
-        use std::os::unix::fs::PermissionsExt as _;
-        let file = self.bin.join(name);
-        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&self.bin.join(name), &format!("#!/bin/sh\n{script}\n"));
     }
 
     fn vault(&self, name: &str) -> VaultRef {
@@ -1073,7 +1096,9 @@ fn r_3_6_76_a_command_is_stopped_after_its_time_and_runs_with_its_folder_on_path
         .into_iter()
         .find(|p| Path::new(p).exists())
         .unwrap();
-    home.program("slow", &format!("exec {sleep} 5"));
+    // Far longer than the limit: returning well before it ends proves the program was stopped,
+    // with room for a loaded machine (a 5 s program and a 4 s bound failed under a parallel build).
+    home.program("slow", &format!("exec {sleep} 30"));
     let started = Instant::now();
     let out = run(
         &env,
@@ -1084,16 +1109,11 @@ fn r_3_6_76_a_command_is_stopped_after_its_time_and_runs_with_its_folder_on_path
     );
     let out = out.unwrap_err();
     assert!(out.contains("stopped after"), "{out}");
-    assert!(started.elapsed() < Duration::from_secs(4));
+    assert!(started.elapsed() < Duration::from_secs(15));
     // An npm-installed CLI starts through the `node` beside it.
     let other = home.path().join("npm-bin");
     std::fs::create_dir_all(&other).unwrap();
-    std::fs::write(other.join("tool"), "#!/bin/sh\necho \"$PATH\"\n").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(other.join("tool"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-    }
+    write_script(&other.join("tool"), "#!/bin/sh\necho \"$PATH\"\n");
     let out = run(&env, &other.join("tool"), &[], None, COMMAND_TIMEOUT).unwrap();
     assert!(out.starts_with(&other.display().to_string()), "{out}");
 }

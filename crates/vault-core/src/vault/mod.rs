@@ -25,10 +25,11 @@ mod watch;
 
 pub use case_rename::{CASE_RENAME_RECORD, FolderCaseRename};
 pub use config::{
-    AgentChange, AgentColor, CONFIG_PATH, ClaimMode, ConfigError, DEFAULT_CLAIM_STALE_MINUTES,
-    DEFAULT_DAILY_NOTE, DEFAULT_INBOX, DEFAULT_NAME, DEFAULT_STATUSES, DEFAULT_TIMEZONE,
-    KNOWN_KEYS, KeyChange, MAX_AGENT_LABEL_CHARS, VaultConfig, checked_statuses, default_statuses,
-    edit_agent, valid_agent_label, weekday_name,
+    AgentChange, AgentColor, CONFIG_PATH, ClaimMode, ConfigError, DAILY_NOTE_TOKENS,
+    DEFAULT_BOOKMARKS, DEFAULT_CLAIM_STALE_MINUTES, DEFAULT_DAILY_NOTE, DEFAULT_INBOX,
+    DEFAULT_NAME, DEFAULT_STATUSES, DEFAULT_TEMPLATES, DEFAULT_TIMEZONE, DailyNotePatternError,
+    KNOWN_KEYS, KeyChange, MAX_AGENT_LABEL_CHARS, VaultConfig, checked_statuses, daily_note_path,
+    default_statuses, edit_agent, edit_key, valid_agent_label, weekday_name,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use env::SystemClock;
@@ -546,6 +547,31 @@ impl Vault {
         change: &AgentChange,
         actor: &Actor,
     ) -> Result<Option<ChangeRecord>, VaultError> {
+        self.edit_config(actor, &|text| edit_agent(text, name, change))
+    }
+
+    /// Sets or removes one top-level key of `config.toml` as `actor` (`daily_template`,
+    /// R-3.3.98): a minimal edit ([`edit_key`]) written and taken in as [`Vault::edit_agent`]
+    /// does.
+    ///
+    /// # Errors
+    /// As [`Vault::edit_agent`].
+    pub fn edit_config_key(
+        &self,
+        key: &'static str,
+        value: Option<&str>,
+        actor: &Actor,
+    ) -> Result<Option<ChangeRecord>, VaultError> {
+        self.edit_config(actor, &|text| edit_key(text, key, value))
+    }
+
+    /// Writes `edit` of `config.toml`'s text with compare-and-swap as `actor`, retried on the
+    /// text another program wrote, and takes the result in as the vault's settings.
+    fn edit_config(
+        &self,
+        actor: &Actor,
+        edit: &dyn Fn(&str) -> Result<String, config::ConfigError>,
+    ) -> Result<Option<ChangeRecord>, VaultError> {
         let path = config_path();
         // Another program writing the file between the read and the write is retried on the
         // text it wrote, a few times.
@@ -553,7 +579,7 @@ impl Vault {
             let bytes = self.inner.fs.read(&path)?;
             let hash = hash_of(bytes.as_deref());
             let text = to_text(&path, bytes)?.ok_or(VaultError::NotInitialised)?;
-            let edited = edit_agent(&text, name, change)?;
+            let edited = edit(&text)?;
             let config = VaultConfig::parse(&edited)?;
             if edited == text {
                 self.set_config(config);

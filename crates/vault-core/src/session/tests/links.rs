@@ -58,14 +58,6 @@ fn claim_by_claude(s: &mut Session, id: &str) {
     );
 }
 
-/// `files` as the session helpers take them.
-fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
-    files
-        .iter()
-        .map(|(p, t)| (p.as_str(), t.as_str()))
-        .collect()
-}
-
 /// Each preview line's parts as the text they show, joined.
 fn texts(lines: &[Vec<PreviewPart>]) -> Vec<String> {
     lines
@@ -845,4 +837,38 @@ fn r_3_6_96_a_title_mark_carries_its_links_heading_and_text() {
     let json = serde_json::to_value(&row.title_marks[0]).unwrap();
     assert_eq!(json["heading"], "Budget");
     assert!(json.get("text").is_none(), "{json}");
+}
+
+#[test]
+fn r_3_10_38_a_file_link_is_written_by_its_path() {
+    // R-3.10.38, R-3.3.99: `link_for` writes a file as `[[path]]`, its text only when it is
+    // not the file's name; a file that isn't there is not found.
+    let (mut s, fs) = session(&[]);
+    fs.write_atomic(&vp("attachments/Floor plan.pdf"), b"pdf")
+        .unwrap();
+    s.reload().unwrap();
+    let from = vp("Inbox.md");
+    let file = LinkTo::File {
+        path: vp("attachments/Floor plan.pdf"),
+    };
+    assert_eq!(
+        s.link_for(&from, &file, None, false).unwrap(),
+        "[[attachments/Floor plan.pdf]]"
+    );
+    assert_eq!(
+        s.link_for(&from, &file, Some("Floor plan.pdf"), false)
+            .unwrap(),
+        "[[attachments/Floor plan.pdf]]"
+    );
+    assert_eq!(
+        s.link_for(&from, &file, Some("Plan"), false).unwrap(),
+        "[[attachments/Floor plan.pdf|Plan]]"
+    );
+    let gone = LinkTo::File {
+        path: vp("attachments/gone.pdf"),
+    };
+    assert_eq!(
+        s.link_for(&from, &gone, None, false).unwrap_err().code,
+        "notFound"
+    );
 }

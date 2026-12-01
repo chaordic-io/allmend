@@ -1069,3 +1069,33 @@ proptest! {
 /// Words none of which starts another or is one edit from it, so each matches alone as it
 /// matches under `or` (where only the last word is a prefix).
 const OR_WORDS: [&str; 5] = ["apple", "berry", "cherry", "lemon", "fig"];
+
+#[test]
+fn r_3_1_75_a_new_templates_folder_reaches_ranked_search() {
+    // Regression: a note that stopped being a template when `templates` changed kept its tasks
+    // out of ranked search until a rebuild, its text being unchanged.
+    let mut s = session(&[("templates/T.md", "# T\n\n- [ ] Book the venue\n")]);
+    let tasks = |s: &Session| {
+        s.search(&SearchRequest {
+            text: "venue".into(),
+            kind: SearchScope::Tasks,
+            limit: Some(10),
+            ..SearchRequest::default()
+        })
+        .unwrap()
+        .total
+    };
+    assert_eq!(tasks(&s), 0, "a template's task is no task");
+    let config = vp(".allmend/config.toml");
+    let text = String::from_utf8(s.vault().fs().read(&config).unwrap().unwrap()).unwrap();
+    // At the top: a key after a `[table]` header would belong to that table.
+    s.vault()
+        .fs()
+        .write_atomic(
+            &config,
+            format!("templates = \"Blueprints\"\n{text}").as_bytes(),
+        )
+        .unwrap();
+    s.refresh().unwrap();
+    assert_eq!(tasks(&s), 1, "no longer a template: its task is found");
+}

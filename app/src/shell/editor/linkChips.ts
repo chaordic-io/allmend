@@ -7,6 +7,7 @@ import type { LinkQuery, LinkRef, LinkState, ParsedNote, TaskStatus } from "../.
 import type { MessageKey } from "../../i18n/messages";
 import { parseField, setParse } from "./editorFormat";
 import { holderNames, type ListFormat } from "../tasks/claims";
+import { isFileTarget } from "../attachments/files";
 
 /** A link spec's own facts, from the parse: what it is, its heading part and its text. */
 export interface LinkSpecData {
@@ -21,11 +22,14 @@ export function linkKey(link: { readonly kind: string; readonly syntax: string; 
   return JSON.stringify([link.kind, link.syntax, link.target, link.heading ?? null]);
 }
 
-/** The links of a parse that show as chips (embeds and images keep their drawing, R-3.6.36), each once. */
+/**
+ * The links of a parse that show as chips, each once: a file's embed and an image keep their
+ * drawing (R-3.6.36); a note's embed is a chip inside a sentence (R-3.6.106).
+ */
 export function chipLinks(parsed: ParsedNote): LinkQuery[] {
   const out = new Map<string, LinkQuery>();
   for (const l of parsed.links) {
-    if (l.kind === "embed" || l.image === true) continue;
+    if ((l.kind === "embed" && isFileTarget(l.target)) || l.image === true) continue;
     const q: LinkQuery = { kind: l.kind, syntax: l.syntax, target: l.target, heading: l.heading ?? null };
     out.set(linkKey(q), q);
   }
