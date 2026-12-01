@@ -3,13 +3,11 @@
 // `set_description`), so nothing here writes markdown. Undo is the Changes feed's.
 import { useId, useState } from "react";
 import { useIntl } from "react-intl";
-import { useCore } from "../../core/CoreProvider";
 import type { DateValueText, FieldChange, Op, PlainDate, RuleRepeat, RuleWeekday, TaskDetail, TaskRow } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { useAppState, useWeekStart } from "../AppState";
+import { useWeekStart } from "../AppState";
 import { DatePicker } from "../datepicker/DatePicker";
 import { formatDateValue, GLYPHS, handle } from "../format";
-import { useLoad } from "../useLoad";
 import { localDate } from "./dates";
 import { describeRule, RULE_WEEK, weekdayName } from "./recurrence";
 import { ProjectDialog } from "./TaskDialogs";
@@ -18,6 +16,7 @@ import { PRIORITIES, priorityOf } from "./priority";
 import { currentPick } from "./statusMenu";
 import { TaskStatusMenu, useStatusLabel } from "./StatusMenu";
 import { TitleInput } from "./TitleInput";
+import { AssigneePicker } from "../people/AssigneePicker";
 
 type Apply = (row: TaskRow, ops: readonly Op[]) => Promise<unknown>;
 
@@ -295,13 +294,10 @@ export function TitleField({ row, apply, titleId, children }: { readonly row: Ta
 export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; readonly apply: Apply }) {
   const t = useT();
   const intl = useIntl();
-  const core = useCore();
-  const { revision } = useAppState();
   const row = detail.task;
   const ref = refOf(row);
-  const ids = { due: useId(), time: useId(), start: useId(), priority: useId(), assign: useId(), assignList: useId(), remind: useId(), description: useId() };
+  const ids = { due: useId(), time: useId(), start: useId(), priority: useId(), assign: useId(), remind: useId(), description: useId() };
   const [time, setTime] = useSynced(row.due_time ?? "");
-  const [assignee, setAssignee] = useState("");
   const [reminderDate, setReminderDate] = useState<PlainDate | null>(null);
   // Set while the reminder's date field holds text that isn't a date: Add is off then.
   const [reminderInvalid, setReminderInvalid] = useState(false);
@@ -314,7 +310,6 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
   // What the status field shows: the checked choice; none for an open task without one or a done task (R-3.6.57).
   const picked = currentPick(row);
   const statusShown = picked === null ? null : statusWord(picked);
-  const assignees = useLoad(() => core.listAssignees({ kind: "vault", vault: row.vault }), [core, row.vault, revision]);
   const update = (changes: readonly FieldChange[]) => void apply(row, [{ kind: "update_task", task: ref, changes }]);
   const reminders = detail.reminders;
   const showReminder = (value: string) => formatDateValue(intl, value);
@@ -420,31 +415,16 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
           <ListField values={row.assignees} render={handle} removeLabel={(name) => t("detail.removeAssignee", { name })} onChange={(next) => {
               update(replaceAll("assign", next));
             }}>
-            <input
+            <AssigneePicker
               id={ids.assign}
-              type="text"
-              list={ids.assignList}
-              autoComplete="off"
+              vault={row.vault}
+              assigned={row.assignees}
               placeholder={t("detail.addAssignee")}
-              value={assignee}
-              onChange={(event) => {
-                setAssignee(event.target.value);
-              }}
-              onKeyDown={(event) => {
-                event.stopPropagation();
-                if (event.key !== "Enter") return;
-                event.preventDefault();
-                const name = assignee.trim().replace(/^@/, "");
-                if (name === "" || row.assignees.includes(name)) return;
-                setAssignee("");
+              onAssign={(name) => {
+                if (row.assignees.includes(name)) return;
                 update([{ kind: "add", key: "assign", value: name }]);
               }}
             />
-            <datalist id={ids.assignList}>
-              {(assignees.status === "ready" ? assignees.value : []).map((name) => (
-                <option key={name} value={name} />
-              ))}
-            </datalist>
           </ListField>
         </dd>
         <dt>{t("detail.repeat")}</dt>

@@ -79,6 +79,8 @@ export function TaskQueryView({
   };
   const assignKey = JSON.stringify(assign);
   const handles = useLoad(() => core.listAssignees(scope), [core, scopeKey, revision]);
+  // The names the "Assigned to" options show (R-3.6.68, R-3.6.122).
+  const people = useLoad(() => core.people(scope), [core, scopeKey, revision]);
   // The whole request the rows were asked for with (its scope, the query, the status and
   // "Assigned to" choices), carried with them: the previous rows stay shown while the next ones
   // load, also after moving to another list this view shows, so the list starts anew only once the
@@ -143,7 +145,7 @@ export function TaskQueryView({
     <div className="tasks__bar">
       {addable ? <AddTaskRow vault={vault} defaults={defaults} /> : <span />}
       <div className="tasks__bar-end">
-        {assignable && <AssignFilter value={assign} onChange={setAssign} handles={known} />}
+        {assignable && <AssignFilter value={assign} onChange={setAssign} handles={known} people={people.status === "ready" ? people.value : []} />}
         {!fixed && <StatusToggle value={status} onChange={setStatus} />}
         {printable && (
           <RowMenu label={t("print.listMenu")} items={[...menuItems, ...printItems]} className="tasks__more" tabbable>

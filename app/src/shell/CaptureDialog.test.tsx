@@ -176,6 +176,14 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
     expect(input).toHaveValue("Ask @sam ");
   });
 
+  it("R-3.6.18: the @ picker finds a word anywhere in the name or handle, as the assignee field does", async () => {
+    // Review question delta1#1 (recommended answer): it had matched by the start only.
+    const { dialog, input } = await openCapture();
+    await userEvent.type(input, "Ask @am");
+    const options = await within(dialog).findByRole("listbox", { name: en["capture.pickAssignee"] });
+    expect(within(options).getAllByRole("button").map((b) => b.textContent)).toEqual(["@sam"]);
+  });
+
   it("uses the target wording when the core found a target", async () => {
     const { dialog, input } = await openCapture();
     await userEvent.type(input, "Plan launch >Website");
@@ -340,7 +348,8 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
   it("still saves when the preview fails, and the pickers stay quiet when lookups fail", async () => {
     const { core, dialog, input } = await openCapture();
     core.failNext("capturePreview", new CoreError("internal"));
-    core.failNext("listAssignees", new CoreError("internal"));
+    // The `@` picker lists the people list since R-3.6.122 (docs/proposals/people-and-agents-list.md §3.6).
+    core.failNext("people", new CoreError("internal"));
     await userEvent.type(input, "@");
     expect(within(dialog).queryByRole("listbox")).toBeNull();
     await userEvent.clear(input);

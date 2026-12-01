@@ -48,6 +48,14 @@ describe("the Tauri core adapter", () => {
     await core.listAssignees(all);
     await core.listAgents(all);
     await core.setAgent(vault, "claude", { label: "Claude", color: null });
+    await core.people(all);
+    await core.peopleFile(vault);
+    await core.defaultPersonHandle(vault, "Lee Chen");
+    await core.addPerson(vault, "Lee Chen");
+    await core.setPerson(vault, "lee-chen", "Lee C.");
+    await core.removePerson(vault, "lee-chen");
+    await core.setAsideMembersFile(vault);
+    await core.registerAgent(vault, "claude", "Claude Code");
     await core.agentActivity(all);
     await core.agentReads(all, { actor: "agent:claude" });
     await core.readsEnabled(all);
@@ -94,6 +102,10 @@ describe("the Tauri core adapter", () => {
     expect(calls.map(([cmd]) => cmd)).toEqual(Object.values(CORE_COMMANDS));
     const args = Object.fromEntries(calls);
     expect(args["core_open_vault"]).toEqual({ folder: "/home/me/Vault" });
+    // R-3.10.45, R-3.10.46: the people list and its writes; an absent handle or label goes as null.
+    expect(args["core_add_person"]).toEqual({ vault, name: "Lee Chen", handle: null });
+    expect(args["core_set_person"]).toEqual({ vault, handle: "lee-chen", name: "Lee C." });
+    expect(args["core_register_agent"]).toEqual({ vault, name: "claude", label: "Claude Code" });
     expect(args["core_retry_vault"]).toEqual({ folder: "/media/usb/Notes" });
     // Tauri maps arguments by name to `core_restore(vault, change)` (R-3.10.32).
     expect(args["core_restore"]).toEqual({ vault, change: "c-1" });

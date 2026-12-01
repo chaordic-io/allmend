@@ -24,6 +24,7 @@ mod links;
 mod lists;
 pub mod merge;
 mod overwrites;
+mod people;
 mod preview;
 mod procedures;
 mod projects;

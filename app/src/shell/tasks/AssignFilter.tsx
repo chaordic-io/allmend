@@ -1,6 +1,7 @@
 import { useId } from "react";
-import type { AssignChoice } from "../../core/types";
+import type { AssignChoice, Person } from "../../core/types";
 import { useT } from "../../i18n/useT";
+import { personLabel } from "../people/people";
 import { choiceOf, choiceValue, isAgent, shownName } from "./assignees";
 
 /**
@@ -12,18 +13,28 @@ export function AssignFilter({
   value,
   onChange,
   handles,
+  people = [],
   me = null,
 }: {
   readonly value: AssignChoice | null;
   readonly onChange: (choice: AssignChoice | null) => void;
   /** Everyone assigned in the vault (the core's `listAssignees`). */
   readonly handles: readonly string[];
+  /** The vault's people list (R-3.10.45), whose names the options show (R-3.6.122): "Sam Meier", "Claude Code (agent)", "@old (former member)". */
+  readonly people?: readonly Person[];
   /** The handle "Me" stands for; none on a device without one (assumed 2026-11-29, not confirmed). */
   readonly me?: string | null;
 }) {
   const t = useT();
   const id = useId();
   const chosen = choiceValue(value);
+  const named = new Map(people.map((p) => [p.handle.toLowerCase(), p]));
+  const label = (handle: string): string => {
+    const person = named.get(handle.toLowerCase());
+    // A person with no display name shows by handle, as written (R-3.6.68).
+    if (person !== undefined && (person.kind === "agent" || person.former || person.name !== null)) return personLabel(t, { ...person, handle });
+    return isAgent(handle) ? t("tasks.assign.agent", { name: shownName(handle) }) : handle;
+  };
   // A remembered handle nobody has any more stays choosable, so the list can say why it is empty.
   const listed = typeof value === "object" && value !== null && !handles.includes(value.handle) ? [...handles, value.handle] : handles;
   return (
@@ -44,7 +55,7 @@ export function AssignFilter({
         <option value="none">{t("tasks.assign.none")}</option>
         {listed.map((handle) => (
           <option key={handle} value={choiceValue({ handle })}>
-            {isAgent(handle) ? t("tasks.assign.agent", { name: shownName(handle) }) : handle}
+            {label(handle)}
           </option>
         ))}
       </select>

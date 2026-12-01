@@ -2079,3 +2079,85 @@ pub enum ContextTextCheck {
     /// Has a line break: a bullet is one line.
     LineBreak,
 }
+
+/// Whether an entry of the people list is a person or an agent (R-3.10.45).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonKind {
+    /// A person: a collaborator, a member, or a person handle in use.
+    Person,
+    /// An agent, assigned as `agent:<name>`.
+    Agent,
+}
+
+/// Where an entry of the people list comes from (R-3.10.45).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonSource {
+    /// A member of the vault on its sync server, from the device's member cache.
+    Member,
+    /// A collaborator in the local-only vault's `.allmend/members.json`.
+    Collaborator,
+    /// An agent with an `[agents.<name>]` table in `config.toml`.
+    AgentConfig,
+    /// Assigned to a task (or, for an agent, holding one).
+    InUse,
+    /// An agent history has a change by.
+    History,
+    /// An agent with presence on this device.
+    Presence,
+}
+
+/// One entry of the people list: whom a task in the vault can be assigned to (R-3.10.45).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    /// The vault id.
+    pub vault: String,
+    /// The handle as written in `@assign(…)`: `sam`, `agent:claude`.
+    pub handle: String,
+    /// The display name: a collaborator's or member's `name`, an agent's `label`.
+    pub name: Option<String>,
+    /// A person or an agent.
+    pub kind: PersonKind,
+    /// Where it comes from, in [`PersonSource`] order.
+    pub sources: Vec<PersonSource>,
+    /// A member's role, from the cache.
+    pub role: Option<String>,
+    /// A person handle in use in a vault on a sync server that no member has, only against a
+    /// member cache this device has and can read (R-3.10.45).
+    pub former: bool,
+    /// An agent's colour, as on its card (R-3.3.88).
+    pub color: Option<crate::vault::AgentColor>,
+    /// How many open tasks are assigned to it.
+    pub open_tasks: usize,
+}
+
+/// A local vault's collaborators file as Settings → People shows it (R-3.10.45, R-3.6.123).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeopleFile {
+    /// The vault id.
+    pub vault: String,
+    /// Whether the vault is on a sync server (it has a remote): its people are its members and
+    /// the file's collaborators are leftovers.
+    pub synced: bool,
+    /// The collaborators in `.allmend/members.json`, in handle order.
+    pub collaborators: Vec<Collaborator>,
+    /// Why the file can't be read, when it can't: it is never saved over until "Start a new
+    /// list" moves it aside.
+    pub damaged: Option<String>,
+    /// The entries of the file that were skipped, each with why.
+    pub skipped: Vec<String>,
+    /// When the member cache was last replaced from the server (RFC 3339), in a synced vault.
+    pub members_as_of: Option<String>,
+}
+
+/// One collaborator in `.allmend/members.json` (R-3.1.82).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collaborator {
+    /// Its handle.
+    pub handle: String,
+    /// Its display name, when valid.
+    pub name: Option<String>,
+    /// How many open tasks are assigned to it.
+    pub open_tasks: usize,
+}

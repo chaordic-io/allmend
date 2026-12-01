@@ -98,6 +98,10 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
             "unknown-procedure",
             "procedure-branch-pending",
             "procedure-loop",
+            // Added by R-3.1.84 (docs/proposals/people-and-agents-list.md §3.9).
+            "invalid-members-file",
+            "invalid-member-entry",
+            "members-file-on-server",
         ]
     );
     for c in Code::ALL {
@@ -119,6 +123,10 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
     assert_eq!(Code::ProcedureMissingSection.severity(), Severity::Error);
     assert_eq!(Code::ProcedureLoop.severity(), Severity::Warning);
     assert_eq!(Code::ProcedureBranchPending.severity(), Severity::Warning);
+    // R-3.1.84: the three collaborators-file codes are all warnings.
+    assert_eq!(Code::InvalidMembersFile.severity(), Severity::Warning);
+    assert_eq!(Code::InvalidMemberEntry.severity(), Severity::Warning);
+    assert_eq!(Code::MembersFileOnServer.severity(), Severity::Warning);
 }
 
 #[test]

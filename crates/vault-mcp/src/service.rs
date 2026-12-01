@@ -52,7 +52,7 @@ pub struct ToolSpec {
 }
 
 /// Every tool, in the order of 03's table, plus `capture`.
-pub const TOOLS: [ToolSpec; 28] = [
+pub const TOOLS: [ToolSpec; 29] = [
     ToolSpec {
         name: "list_vaults",
         description: "The vaults this server serves.",
@@ -206,6 +206,12 @@ pub const TOOLS: [ToolSpec; 28] = [
     ToolSpec {
         name: "deleted_notes",
         description: "The notes deleted within the vault's history retention (or since `since`), newest first: path, title, who deleted it and when, and the `change` that `restore_version` takes to bring it back.",
+        read_only: true,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "list_people",
+        description: "Whom tasks in this vault can be assigned to: people and agents. Assign with the exact `handle` (`@assign(sam)`, `@assign(agent:claude)`). Each has its `name` (display name, or null), `kind` (`person` or `agent`), `sources` (`collaborator`, `member`, `agent_config`, `in_use`, `history`, `presence`), a member's `role`, `former` (a person handle in use that no member of a synced vault has) and `open_tasks` (open tasks assigned to it). Assigning a handle on no list still works, but nobody may be watching it.",
         read_only: true,
         destructive: false,
     },
@@ -610,6 +616,7 @@ impl VaultService {
             "note_history" => note_history(s, &parse_args(args)?),
             "read_version" => read_version(s, &parse_args(args)?),
             "deleted_notes" => deleted_notes(s, &parse_args(args)?),
+            "list_people" => list_people(s, &parse_args(args)?),
             "restore_version" => restore_version(s, &parse_args(args)?, actor),
             "undo" => undo_tool(s, parse_args(args)?, actor),
             _ => recent_changes(s, &parse_args(args)?),
@@ -1465,6 +1472,27 @@ fn add_attachment(
     v["path"] = json!(added.path);
     v["link"] = json!(added.link);
     Ok(v)
+}
+
+/// `list_people` (R-3.3.106): whom a task in the vault can be assigned to, as the session's
+/// people list (R-3.10.45).
+fn list_people(s: &Session, _: &args::NoArgs) -> Result<Value, ToolError> {
+    let people: Vec<Value> = s
+        .people()?
+        .into_iter()
+        .map(|p| {
+            json!({
+                "handle": p.handle,
+                "name": p.name,
+                "kind": p.kind,
+                "sources": p.sources,
+                "role": p.role,
+                "former": p.former,
+                "open_tasks": p.open_tasks,
+            })
+        })
+        .collect();
+    Ok(json!({ "people": people }))
 }
 
 fn list_attachments(s: &Session, a: &args::ListAttachments) -> Result<Value, ToolError> {

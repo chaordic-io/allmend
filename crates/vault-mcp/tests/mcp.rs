@@ -260,6 +260,21 @@ async fn r_3_3_40_every_tool_through_mcp() {
     assert!(read(dir, "projects/Website relaunch/index.md").contains("- [ ] Moodboard @id("));
     ok(&client, "capture", json!({"text": "Log it >\"Daily\""})).await;
     assert!(read(dir, "daily/2026-11-25.md").contains("- [ ] Log it @id("));
+    // R-3.7.9 regression (docs/proposals/people-and-agents-list.md §1): `@agent:<name>` assigns
+    // the agent; before the fix it stayed in the title.
+    let v = ok(
+        &client,
+        "capture",
+        json!({"text": "Draft shortlist @agent:claude @sam >\"Daily\""}),
+    )
+    .await;
+    assert_eq!(v["title"], "Draft shortlist");
+    assert!(
+        read(dir, "daily/2026-11-25.md")
+            .contains("- [ ] Draft shortlist @assign(agent:claude) @assign(sam) @id("),
+        "{}",
+        read(dir, "daily/2026-11-25.md")
+    );
     assert_eq!(
         err(&client, "capture", json!({"text": "x >Nowhere"})).await["code"],
         "not_found"
@@ -2774,4 +2789,40 @@ fn r_3_3_103_list_procedures_start_procedure_and_decide_with_an_option() {
         )
         .unwrap_err();
     assert_eq!(e.code, "read_only");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_106_list_people_names_whom_a_task_can_be_assigned_to() {
+    // R-3.3.106 R-3.3.42: read-only, so a viewer's server offers it too.
+    let tmp = tempfile::tempdir().unwrap();
+    vault(tmp.path());
+    std::fs::write(
+        tmp.path().join(".allmend/members.json"),
+        "{\n  \"version\": 1,\n  \"members\": [\n    {\"handle\": \"sam\", \"name\": \"Sam Meier\", \"kind\": \"person\"}\n  ]\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("Inbox.md"),
+        "# Inbox\n- [ ] Draft @assign(agent:claude) @assign(lee)\n",
+    )
+    .unwrap();
+    for read_only in [false, true] {
+        let client = connect(tmp.path(), read_only).await;
+        let v = ok(&client, "list_people", json!({})).await;
+        assert_eq!(
+            v["people"],
+            json!([
+                { "handle": "sam", "name": "Sam Meier", "kind": "person", "sources": ["collaborator"], "role": null, "former": false, "open_tasks": 0 },
+                { "handle": "agent:claude", "name": null, "kind": "agent", "sources": ["in_use"], "role": null, "former": false, "open_tasks": 1 },
+                // The caller itself, by its presence (R-3.3.83).
+                { "handle": "agent:test-agent", "name": null, "kind": "agent", "sources": ["presence"], "role": null, "former": false, "open_tasks": 0 },
+                { "handle": "lee", "name": null, "kind": "person", "sources": ["in_use"], "role": null, "former": false, "open_tasks": 1 },
+            ])
+        );
+        assert_eq!(
+            err(&client, "list_people", json!({ "x": 1 })).await["code"],
+            "invalid_input"
+        );
+        client.cancel().await.unwrap();
+    }
 }

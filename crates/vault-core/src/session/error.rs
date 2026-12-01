@@ -88,6 +88,12 @@ pub enum Refusal {
         /// Why it can't be changed.
         why: Locked,
     },
+    /// The vault is on a sync server, so its people are its members: a collaborator can't be
+    /// added or renamed (R-3.10.46).
+    SyncedVault,
+    /// The collaborators file can't be read, so it is never saved over until "Start a new
+    /// list" moves it aside (R-3.1.82, R-3.10.46).
+    DamagedMembersFile,
 }
 
 /// Why the app's record of connections can't be changed now (R-3.6.77).

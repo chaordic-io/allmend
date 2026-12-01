@@ -11,6 +11,8 @@ import type {
   AgentReads,
   AgentSummary,
   ApplyResult,
+  PeopleFile,
+  Person,
   AssignChoice,
   Backlink,
   Bookmark,
@@ -177,6 +179,16 @@ export interface FakeData {
    * nothing. A task without one gets a pack with no items.
    */
   contexts: Record<string, ContextPack>;
+  /** Each local vault's collaborators in `.allmend/members.json` (R-3.1.82), as `peopleFile` lists them; `addPerson`, `setPerson` and `removePerson` change them. */
+  collaborators: { vault: VaultId; handle: string; name: string | null }[];
+  /** The vaults on a sync server (R-3.1.82): their people are `members`, their collaborators leftovers. */
+  synced: VaultId[];
+  /** A synced vault's members from the device's cache, as `people` lists them (R-3.10.45). */
+  members: Person[];
+  /** When each synced vault's member cache was replaced, by vault. */
+  membersAsOf: Record<string, string>;
+  /** Why a vault's collaborators file can't be read, by vault (R-3.1.82). */
+  membersDamaged: Record<string, string>;
 }
 
 export const VAULT: VaultSummary = {
@@ -265,6 +277,8 @@ export interface FakeCore extends CoreApi {
   readonly acknowledged: string[];
   /** Every setAgent call, in order (R-3.3.88). */
   readonly agentChanges: { vault: VaultId; name: string; change: AgentChange }[];
+  /** Every registerAgent call, in order (R-3.6.124). */
+  readonly registered: { vault: VaultId; name: string; label: string | undefined }[];
   readonly previews: { text: string; ignored: readonly Span[]; locale: string; vault?: VaultId; dateOrder?: DateOrder | null }[];
   /** Every ranked search, in order (R-3.6.54, R-3.6.55). */
   readonly searched: { scope: VaultScope; request: SearchRequest }[];
@@ -446,6 +460,11 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     views: [],
     assignees: [],
     agents: [],
+    collaborators: [],
+    synced: [],
+    members: [],
+    membersAsOf: {},
+    membersDamaged: {},
     activity: [],
     reads: [],
     readLog: { on: true, reads: 0 },
@@ -587,6 +606,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     bulkUndos: [],
     acknowledged: [],
     agentChanges: [],
+    registered: [],
     previews: [],
     queried: [],
     searched: [],
@@ -706,6 +726,64 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         const forgotten = data.readLog.reads;
         data.readLog = { ...data.readLog, reads: 0 };
         return forgotten;
+      }),
+    people: (scope) => answer("people", () => fakePeople(data, scope)),
+    peopleFile: (vault) =>
+      answer("peopleFile", (): PeopleFile => {
+        const damaged = data.membersDamaged[vault];
+        const open = openCounts(data);
+        return {
+          vault,
+          synced: data.synced.includes(vault),
+          collaborators:
+            damaged === undefined
+              ? data.collaborators
+                  .filter((c) => c.vault === vault)
+                  .map((c) => ({ handle: c.handle, name: c.name, open_tasks: open.get(c.handle) ?? 0 }))
+                  .sort((a, b) => (a.handle < b.handle ? -1 : 1))
+              : [],
+          damaged: damaged ?? null,
+          skipped: [],
+          members_as_of: data.membersAsOf[vault] ?? null,
+        };
+      }),
+    // As the core's default handle (R-3.1.83) for the names tests use: lower case, accents
+    // and other characters reduced, `-2` while taken.
+    defaultPersonHandle: (vault, name) => answer("defaultPersonHandle", () => fakeHandle(data, vault, name)),
+    addPerson: (vault, name, handle) =>
+      answer("addPerson", () => {
+        refuseMembers(data, vault);
+        const written = handle ?? fakeHandle(data, vault, name);
+        if (data.collaborators.some((c) => c.vault === vault && c.handle === written)) throw new CoreError("invalid", "taken", "handle");
+        data.collaborators.push({ vault, handle: written, name });
+        return written;
+      }),
+    setPerson: (vault, handle, name) =>
+      answer("setPerson", () => {
+        refuseMembers(data, vault);
+        const found = data.collaborators.find((c) => c.vault === vault && c.handle === handle);
+        if (found === undefined) throw new CoreError("notFound", handle, "handle");
+        found.name = name;
+      }),
+    removePerson: (vault, handle) =>
+      answer("removePerson", () => {
+        const before = data.collaborators.length;
+        data.collaborators = data.collaborators.filter((c) => c.vault !== vault || c.handle !== handle);
+        if (data.collaborators.length === before) throw new CoreError("notFound", handle, "handle");
+      }),
+    setAsideMembersFile: (vault) =>
+      answer("setAsideMembersFile", () => {
+        if (data.membersDamaged[vault] === undefined) throw new CoreError("invalid");
+        data.membersDamaged = Object.fromEntries(Object.entries(data.membersDamaged).filter(([v]) => v !== vault));
+        return ".allmend/members.json.damaged-20261201T100000Z";
+      }),
+    registerAgent: (vault, name, label) =>
+      answer("registerAgent", () => {
+        core.registered.push({ vault, name, label });
+        const known = data.agents.find((a) => a.vault === vault && a.name.toLowerCase() === name.toLowerCase());
+        if (known?.configured === true) return false;
+        data.agents = [...data.agents.filter((a) => a !== known), { ...(known ?? agentOf(name, { vault })), configured: true, label: label ?? known?.label ?? null }];
+        return true;
       }),
     setAgent: (vault, name, change) =>
       answer("setAgent", () => {
@@ -1048,4 +1126,73 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     },
   };
   return core;
+}
+
+/** How many open tasks each handle is assigned to in the fake's lists (each row once). */
+function openCounts(data: FakeData): Map<string, number> {
+  const seen = new Set<string>();
+  const counts = new Map<string, number>();
+  for (const rows of Object.values(data.tasks)) {
+    for (const row of rows) {
+      const key = `${row.vault}:${row.path}:${String(row.line)}`;
+      if (row.status !== "open" || seen.has(key)) continue;
+      seen.add(key);
+      for (const a of row.assignees) counts.set(a.toLowerCase(), (counts.get(a.toLowerCase()) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function refuseMembers(data: FakeData, vault: VaultId): void {
+  if (data.synced.includes(vault)) throw new CoreError("invalid", "synced", undefined, { kind: "syncedVault" });
+  if (data.membersDamaged[vault] !== undefined) throw new CoreError("invalid", "damaged", undefined, { kind: "damagedMembersFile" });
+}
+
+function fakeHandle(data: FakeData, vault: VaultId, name: string): string {
+  const base =
+    name
+      .normalize("NFKD")
+      .replace(/[^\x20-\x7e]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "-")
+      .replace(/^[-_]+|-+$/g, "")
+      .slice(0, 28) || "person";
+  const taken = (h: string) => data.collaborators.some((c) => c.vault === vault && c.handle === h);
+  if (!taken(base)) return base;
+  let n = 2;
+  while (taken(`${base}-${String(n)}`)) n += 1;
+  return `${base}-${String(n)}`;
+}
+
+/**
+ * The people list as the core builds it (R-3.10.45), from the fake's data: each vault's
+ * collaborators (or a synced vault's members), its agents, then the handles in use on no list
+ * (`assignees`, counted as the first vault's), a synced vault's person handle on no list a former member
+ * (only when that vault has a readable member list).
+ */
+export function fakePeople(data: FakeData, scope: VaultScope): Person[] {
+  const vaults = data.vaults.length === 0 ? [VAULT.id] : data.vaults.map((v) => v.id);
+  const inScope = scope.kind === "all" ? vaults : vaults.filter((v) => v === scope.vault);
+  const open = openCounts(data);
+  const out: Person[] = [];
+  const base = (vault: VaultId, handle: string): Person => ({ vault, handle, name: null, kind: "person", sources: [], role: null, former: false, color: null, open_tasks: open.get(handle.toLowerCase()) ?? 0 });
+  for (const vault of inScope) {
+    const synced = data.synced.includes(vault);
+    // As the core: former only against a member list this device has and can read (R-3.10.45).
+    const knownMembers = synced && data.members.some((m) => m.vault === vault) && data.membersDamaged[vault] === undefined;
+    const listed: Person[] = synced
+      ? data.members.filter((m) => m.vault === vault)
+      : data.membersDamaged[vault] === undefined
+        ? data.collaborators.filter((c) => c.vault === vault).map((c) => ({ ...base(vault, c.handle), name: c.name, sources: ["collaborator"] }))
+        : [];
+    const agents: Person[] = data.agents
+      .filter((a) => a.vault === vault)
+      .map((a) => ({ ...base(vault, `agent:${a.name}`), name: a.label, kind: "agent", color: a.color, sources: a.configured ? ["agent_config"] : ["history"] }));
+    const known = new Set([...listed, ...agents].map((p) => p.handle.toLowerCase()));
+    const others: Person[] = (vault === inScope[0] ? data.assignees : [])
+      .filter((h) => !known.has(h.toLowerCase()))
+      .map((h) => ({ ...base(vault, h), kind: h.startsWith("agent:") ? "agent" : "person", sources: ["in_use"], former: knownMembers && !h.startsWith("agent:") }));
+    out.push(...listed, ...agents, ...others);
+  }
+  return out;
 }

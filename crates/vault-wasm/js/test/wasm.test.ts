@@ -148,6 +148,62 @@ describe("vault-wasm in Node", () => {
     expect(claude(again)).toMatchObject({ color: "teal", claim: "unassigned" });
   });
 
+  it("lists and writes the vault's people in the app's shapes, with the core's refusals (R-3.10.45, R-3.10.46)", async () => {
+    const { vault, storage, client } = await fresh();
+    await client.write((v) =>
+      v.applyOps([{ kind: "write_note", vault: "v1", path: "Inbox.md", expected: (v.readNote("Inbox.md") as { hash: string }).hash, text: "# Inbox\n- [ ] Plan @assign(lee-chen)\n" }]),
+    );
+    expect(vault.defaultPersonHandle("Lee Chen")).toBe("lee-chen");
+    // `null` for no handle: the default one is written and returned.
+    expect((await client.write((v) => v.addPerson("Lee Chen", null))).result).toBe("lee-chen");
+    expect((await client.write((v) => v.addPerson("Sam", "sam"))).result).toBe("sam");
+    expect(text(storage.files.get(".allmend/members.json")?.data)).toContain('"handle": "sam"');
+    const file = vault.peopleFile() as Record<string, unknown>;
+    expect(Object.keys(file).sort()).toEqual(["collaborators", "damaged", "members_as_of", "skipped", "synced", "vault"]);
+    expect(file).toEqual({
+      vault: "v1",
+      synced: false,
+      collaborators: [
+        { handle: "lee-chen", name: "Lee Chen", open_tasks: 1 },
+        { handle: "sam", name: "Sam", open_tasks: 0 },
+      ],
+      damaged: null,
+      skipped: [],
+      members_as_of: null,
+    });
+    const people = vault.people() as Record<string, unknown>[];
+    expect(Object.keys(people[0] ?? {}).sort()).toEqual(["color", "former", "handle", "kind", "name", "open_tasks", "role", "sources", "vault"]);
+    expect(people[0]).toEqual({ vault: "v1", handle: "lee-chen", name: "Lee Chen", kind: "person", sources: ["collaborator"], role: null, former: false, color: null, open_tasks: 1 });
+
+    await client.write((v) => v.setPerson("sam", "Sam Meier"));
+    expect((vault.peopleFile() as { collaborators: { name: string }[] }).collaborators[1]?.name).toBe("Sam Meier");
+    await client.write((v) => v.removePerson("sam"));
+    expect((vault.people() as { handle: string }[]).map((p) => p.handle)).toEqual(["lee-chen"]);
+
+    // `null` for no label: the agent's table is written once.
+    expect((await client.write((v) => v.registerAgent("claude", null))).result).toBe(true);
+    expect((await client.write((v) => v.registerAgent("Claude", "Claude Code"))).result).toBe(false);
+    expect(text(storage.files.get(".allmend/config.toml")?.data)).toContain('[agents.claude]\nclaim = "assigned"\n');
+    expect((vault.people() as { handle: string; kind: string }[]).find((p) => p.kind === "agent")?.handle).toBe("agent:claude");
+
+    // A damaged file is refused with `damagedMembersFile` until it is set aside.
+    await storage.write(".allmend/members.json", new TextEncoder().encode("{ not json"));
+    const damaged = (await wasm.openVault("v1", storage, undefined)) as WebVault;
+    expect((damaged.peopleFile() as { damaged: string | null }).damaged).not.toBeNull();
+    expect(thrown(() => damaged.addPerson("Mia", null))).toMatchObject({ code: "invalid", refusal: { kind: "damagedMembersFile" } });
+    const aside = new VaultClient(damaged);
+    const moved = (await aside.write((v) => v.setAsideMembersFile())).result as string;
+    expect(moved).toMatch(/^\.allmend\/members\.json\.damaged-\d{8}T\d{6}Z$/);
+    expect(text(storage.files.get(moved)?.data)).toBe("{ not json");
+    expect(storage.files.has(".allmend/members.json")).toBe(false);
+
+    // A vault on a sync server refuses collaborator writes with `syncedVault`.
+    await storage.write(".allmend/local/remote.json", new TextEncoder().encode("{}"));
+    const synced = (await wasm.openVault("v1", storage, undefined)) as WebVault;
+    expect((synced.peopleFile() as { synced: boolean }).synced).toBe(true);
+    expect(thrown(() => synced.addPerson("Mia", null))).toMatchObject({ code: "invalid", refusal: { kind: "syncedVault" } });
+  });
+
   it("gives an agent's activity as plain objects and an empty read log, with the core's error codes (R-3.10.36, R-3.10.37)", async () => {
     const { storage, client } = await fresh();
     await client.write((v) =>

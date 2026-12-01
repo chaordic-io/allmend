@@ -3198,3 +3198,120 @@ fn r_3_3_102_run_s_relative_dates_are_the_vault_s_day_not_the_system_s() {
         }
     }
 }
+
+// R-3.7.9 regression (docs/proposals/people-and-agents-list.md §1): `allmend add` with
+// `@agent:claude` assigns the agent; before the fix it stayed in the title.
+#[test]
+fn r_3_7_9_add_assigns_an_agent_handle() {
+    let tmp = init();
+    let d = tmp.path();
+    ok(d, &["add", "Draft shortlist @agent:claude @sam"]);
+    let inbox = read(d, "Inbox.md");
+    assert!(
+        inbox.contains("- [ ] Draft shortlist @assign(agent:claude) @assign(sam) @id("),
+        "{inbox}"
+    );
+}
+
+// R-3.3.105: `allmend people` lists whom tasks can be assigned to; `add`, `rename` and
+// `remove` change the local vault's collaborators, as the CLI or `--as`.
+#[test]
+fn r_3_3_105_people_lists_and_changes_collaborators() {
+    let tmp = init();
+    let d = tmp.path();
+    assert_eq!(
+        ok(d, &["people"]),
+        "Nobody yet: assign a task, or `allmend people add <name>`\n"
+    );
+    assert_eq!(
+        ok(d, &["people", "add", "Lee Chen"]),
+        "Added Lee Chen: assign with @lee-chen\n"
+    );
+    let v = json(
+        d,
+        &[
+            "people",
+            "add",
+            "Sam Meier",
+            "--handle",
+            "sam",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    assert_eq!(
+        v,
+        serde_json::json!({ "handle": "sam", "name": "Sam Meier" })
+    );
+    ok(d, &["add", "Draft @agent:claude @sam @old"]);
+    assert_eq!(
+        ok(d, &["people"]),
+        "lee-chen  Lee Chen  (collaborator)  0 open\n\
+         sam  Sam Meier  (collaborator)  1 open\n\
+         agent:claude  (agent)  1 open\n\
+         old  (in use only)  1 open\n"
+    );
+    let v = json(d, &["people"]);
+    assert_eq!(
+        v["people"][1]["sources"],
+        serde_json::json!(["collaborator"])
+    );
+    assert_eq!(v["people"][2]["kind"], "agent");
+    ok(d, &["people", "rename", "sam", "Sam M."]);
+    assert!(read(d, ".allmend/members.json").contains("\"name\": \"Sam M.\""));
+    assert_eq!(
+        ok(d, &["people", "remove", "lee-chen"]),
+        "Removed @lee-chen; tasks assigned to them keep it\n"
+    );
+    // The history names who changed the file.
+    let changes = json(d, &["history", "--path", ".allmend/members.json"]);
+    let actors: Vec<&str> = changes["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["actor"].as_str().unwrap())
+        .collect();
+    assert!(
+        actors.contains(&"agent:claude") && actors.contains(&"cli"),
+        "{actors:?}"
+    );
+    // Refusals: a handle the rules refuse, one not in the list (exit 1); no error logged and
+    // nothing written (E9).
+    let before = read(d, ".allmend/members.json");
+    refused(d, &["people", "add", "X", "--handle", "Due"], "", 1);
+    refused(d, &["people", "rename", "nobody", "N"], "", 1);
+    assert_eq!(read(d, ".allmend/members.json"), before);
+    // A vault on a sync server: its people are its members (exit 2 to add or rename), lint
+    // says so.
+    std::fs::write(
+        d.join(".allmend/local/remote.json"),
+        r#"{"server": "https://sync.example.org", "vault_id": "v"}"#,
+    )
+    .unwrap();
+    let r = refused(d, &["people", "add", "Mia"], "", 2);
+    assert!(r.err.contains("its people are its members"), "{}", r.err);
+    refused(d, &["people", "rename", "sam", "S"], "", 2);
+    assert_eq!(read(d, ".allmend/members.json"), before);
+    let lint = |d: &Path| -> (i32, Value) {
+        let r = vault(d, &["--json", "lint"]);
+        let errors = test_support::error_log_lines(&r.err);
+        assert!(errors.is_empty(), "lint logged errors: {errors:#?}");
+        (r.code, serde_json::from_str(&r.out).unwrap())
+    };
+    let on_server = |v: &Value| {
+        v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["code"] == "members-file-on-server")
+    };
+    let (code, v) = lint(d);
+    assert_eq!(code, 5, "a warning is a problem: {v}");
+    assert!(on_server(&v), "{v}");
+    // Removing is allowed there, so the leftover can be cleared: the file goes with its last
+    // entry, and lint stops warning.
+    ok(d, &["people", "remove", "sam"]);
+    assert!(!d.join(".allmend/members.json").exists());
+    let (_, v) = lint(d);
+    assert!(!on_server(&v), "{v}");
+}

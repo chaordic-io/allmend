@@ -36,6 +36,11 @@ describe("toCoreError", () => {
     }
     expect(toCoreError({ code: "invalid", refusal: { kind: "invalidInput", input: 3 } }).refusal).toBeUndefined();
     expect(toCoreError({ code: "invalid", refusal: { kind: "invalidInput" } }).refusal).toBeUndefined();
+    // R-3.10.46: the collaborators file's refusals carry only their kind; anything else is dropped.
+    for (const kind of ["syncedVault", "damagedMembersFile"]) {
+      expect(toCoreError({ code: "invalid", refusal: { kind } }).refusal).toEqual({ kind });
+      expect(toCoreError({ code: "invalid", refusal: { kind, path: ".allmend/members.json" } }).refusal).toEqual({ kind });
+    }
   });
 
   it("R-3.10.30: keeps a claimRefused refusal with each reason's names, and drops a malformed one", () => {

@@ -3842,6 +3842,102 @@ svg {
   margin-top: 8px;
 }
 
+/* The assignee combobox (R-3.6.122): the detail panel's Assignees field. */
+.assignee-picker {
+  position: relative;
+}
+
+.assignee-picker__list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.assignee-picker__option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.assignee-picker__option .agent-mark {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+
+.assignee-picker__name,
+.assignee-picker__handle {
+  grid-column: 2;
+}
+
+.assignee-picker__option:hover,
+.assignee-picker__option[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.assignee-picker__option--new .assignee-picker__name {
+  font-style: italic;
+}
+
+.assignee-picker__handle {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.people__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Settings → People (R-3.6.123). */
+.people__vault-name {
+  margin: 16px 0 4px;
+  font-size: 1rem;
+}
+
+.people__subheading {
+  margin: 12px 0 4px;
+  font-size: 0.9375rem;
+}
+
+.people__form,
+.people__confirm {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
+.people__fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 20rem);
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.people__add {
+  margin-top: 12px;
+}
+
+.settings__input {
+  max-width: 100%;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+}
+
 .blocker-search__input {
   width: 100%;
 }
@@ -3893,7 +3989,8 @@ svg {
 .fields--edit input,
 .fields--edit select,
 .detail__description-edit,
-.blocker-search__input {
+.blocker-search__input,
+.assignee-picker__input {
   max-width: 100%;
   padding: 4px 8px;
   border: 1px solid var(--border);

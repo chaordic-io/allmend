@@ -12,6 +12,16 @@ afterEach(() => {
 
 const all = { kind: "all" } as const;
 
+/** A web core over a fake module made with `options`, the browser vault open, its events recorded. */
+async function watched(options: Parameters<typeof fakeModule>[0]) {
+  const fake = fakeModule(options);
+  const core = createWasmCore(() => Promise.resolve(fake.module));
+  const events: CoreEvent[] = [];
+  const stop = core.subscribe((e) => events.push(e));
+  const v = (await core.openVault(BROWSER_VAULT)).id;
+  return { fake, core, events, stop, v };
+}
+
 /** On fake timers, the browser vault open in a core whose every refresh finds `Inbox.md`
  * changed outside the tab; the events the core emits. */
 async function browserVaultWithOutsideChange(): Promise<CoreEvent[]> {
@@ -228,11 +238,7 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
   });
 
   it("writes through the client, reports flush conflicts and replayed notes as changes, and maps core errors", async () => {
-    const fake = fakeModule({ conflicts: ["a.md"], replayed: [{ path: "b.md", conflicts: [] }] });
-    const core = createWasmCore(() => Promise.resolve(fake.module));
-    const events: CoreEvent[] = [];
-    const stop = core.subscribe((e) => events.push(e));
-    const v = (await core.openVault(BROWSER_VAULT)).id;
+    const { fake, core, events, stop, v } = await watched({ conflicts: ["a.md"], replayed: [{ path: "b.md", conflicts: [] }] });
     expect(events).toEqual([{ kind: "vaultChanged", vault: v, paths: ["b.md"] }]);
     expect(await core.applyOps(v, [])).toEqual({ files: [] });
     expect(await core.undo(v, "c")).toEqual({ files: [] });
@@ -281,6 +287,47 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     await expect(core.acknowledge(v, [])).rejects.toMatchObject({ code: "unavailable" });
     expect(await core.listConflicts(all)).toEqual([]);
     expect(await core.syncStatus()).toEqual({ state: "local" });
+    stop();
+  });
+
+  it("hands the people list's reads and writes to the vault's module, the writes flushed (R-3.10.45, R-3.10.46)", async () => {
+    const { fake, core, events, stop, v } = await watched({ conflicts: ["a.md"] });
+    const calls = () => fake.vaults[0]?.calls ?? [];
+    // Reads: no flush, so no change from the flush's conflicts.
+    const reads = events.length;
+    expect(await core.people({ kind: "all" })).toEqual([{ vault: v, handle: "sam" }]);
+    expect(await core.peopleFile(v)).toMatchObject({ vault: v, synced: false });
+    expect(await core.defaultPersonHandle(v, "Lee Chen")).toBe("lee");
+    expect(calls()).toEqual(expect.arrayContaining(["people", "peopleFile", "defaultPersonHandle Lee Chen"]));
+    expect(events.length).toBe(reads);
+    // Writes go through the client and flush; a missing handle or label reaches the module as null.
+    const flushed = async (write: () => Promise<unknown>) => {
+      const before = events.length;
+      const result = await write();
+      expect(events.slice(before)).toEqual([{ kind: "vaultChanged", vault: v, paths: ["a.md"] }]);
+      return result;
+    };
+    expect(await flushed(() => core.addPerson(v, "Lee Chen"))).toBe("lee");
+    expect(await flushed(() => core.addPerson(v, "Lee", "lee"))).toBe("lee");
+    expect(await flushed(() => core.setPerson(v, "lee", "Lee C."))).toBeUndefined();
+    expect(await flushed(() => core.removePerson(v, "lee"))).toBeUndefined();
+    expect(await flushed(() => core.setAsideMembersFile(v))).toBe(".allmend/members.json.damaged-x");
+    expect(await flushed(() => core.registerAgent(v, "claude"))).toBe(true);
+    expect(await flushed(() => core.registerAgent(v, "claude", "Claude Code"))).toBe(true);
+    expect(calls()).toEqual(
+      expect.arrayContaining([
+        "addPerson Lee Chen null",
+        "addPerson Lee lee",
+        "setPerson lee Lee C.",
+        "removePerson lee",
+        "setAsideMembersFile",
+        "registerAgent claude null",
+        "registerAgent claude Claude Code",
+      ]),
+    );
+    const nope = "nope" as VaultId;
+    await expect(core.addPerson(nope, "Lee")).rejects.toMatchObject({ code: "notFound" });
+    await expect(core.peopleFile(nope)).rejects.toMatchObject({ code: "notFound" });
     stop();
   });
 

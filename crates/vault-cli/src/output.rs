@@ -340,6 +340,45 @@ pub fn procedures(v: &Value) -> String {
     out
 }
 
+/// `people` (R-3.3.105): one line per entry: the handle, the display name, what it is and
+/// its open tasks.
+pub fn people(v: &Value) -> String {
+    let mut out = String::new();
+    for p in v["people"].as_array().into_iter().flatten() {
+        let sources: Vec<&str> = p["sources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let what = if p["former"].as_bool() == Some(true) {
+            "former member".to_owned()
+        } else if sources.contains(&"member") {
+            match p["role"].as_str() {
+                Some(role) => format!("member, {role}"),
+                None => "member".to_owned(),
+            }
+        } else if sources.contains(&"collaborator") {
+            "collaborator".to_owned()
+        } else if p["kind"] == "agent" && sources != ["in_use"] {
+            "agent".to_owned()
+        } else if p["kind"] == "agent" {
+            "agent, in use only".to_owned()
+        } else {
+            "in use only".to_owned()
+        };
+        let _ = write!(out, "{}", s(&p["handle"]));
+        if let Some(name) = p["name"].as_str() {
+            let _ = write!(out, "  {name}");
+        }
+        let _ = writeln!(out, "  ({what})  {} open", p["open_tasks"]);
+    }
+    if out.is_empty() {
+        out.push_str("Nobody yet: assign a task, or `allmend people add <name>`\n");
+    }
+    out
+}
+
 /// `run` (R-3.3.102).
 pub fn started(v: &Value) -> String {
     format!("Started {}\n", s(&v["task_id"]))
@@ -409,4 +448,53 @@ pub fn context(v: &Value) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    // R-3.3.105: each kind of entry gets its own label, the checks in the order the spec lists
+    // them (review finding vault-cli#2: only three labels were tested).
+    #[test]
+    fn r_3_3_105_people_label_every_kind_of_entry() {
+        let entry = |handle: &str, name: Option<&str>, kind: &str, sources: &[&str]| {
+            json!({ "handle": handle, "name": name, "kind": kind, "sources": sources,
+                    "role": null, "former": false, "open_tasks": 1 })
+        };
+        let mut owner = entry(
+            "sam",
+            Some("Sam Meier"),
+            "person",
+            &["member", "collaborator"],
+        );
+        owner["role"] = json!("owner");
+        let mut former = entry("old", None, "person", &["in_use"]);
+        former["former"] = json!(true);
+        let v = json!({ "people": [
+            owner,
+            entry("lee", Some("Lee Chen"), "person", &["member"]),
+            former,
+            entry("mia", Some("Mia"), "person", &["collaborator"]),
+            entry("agent:claude", Some("Claude"), "agent", &["agent_config", "in_use"]),
+            entry("agent:bot", None, "agent", &["in_use"]),
+            entry("ghost", None, "person", &["in_use"]),
+        ]});
+        assert_eq!(
+            people(&v),
+            "sam  Sam Meier  (member, owner)  1 open\n\
+             lee  Lee Chen  (member)  1 open\n\
+             old  (former member)  1 open\n\
+             mia  Mia  (collaborator)  1 open\n\
+             agent:claude  Claude  (agent)  1 open\n\
+             agent:bot  (agent, in use only)  1 open\n\
+             ghost  (in use only)  1 open\n"
+        );
+        assert_eq!(
+            people(&json!({ "people": [] })),
+            "Nobody yet: assign a task, or `allmend people add <name>`\n"
+        );
+    }
 }

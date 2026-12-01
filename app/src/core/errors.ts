@@ -56,6 +56,14 @@ export type CoreRefusal =
       /** `claimRefused`: "Take this" (or an agent's claim) was refused (R-3.10.30), `reason` says why. */
       readonly kind: "claimRefused";
       readonly reason: ClaimRefusal;
+    }
+  | {
+      /** `syncedVault`: the vault is on a sync server, so its people are its members; no collaborator was added or renamed (R-3.10.46). */
+      readonly kind: "syncedVault";
+    }
+  | {
+      /** `damagedMembersFile`: the collaborators file can't be read, so nothing was written to it (R-3.10.46). */
+      readonly kind: "damagedMembersFile";
     };
 
 /**
@@ -137,6 +145,7 @@ function refusalIn(raw: unknown): CoreRefusal | undefined {
   if (raw.kind === "invalidInput" && "input" in raw && typeof raw.input === "string") {
     return { kind: "invalidInput", input: raw.input };
   }
+  if (raw.kind === "syncedVault" || raw.kind === "damagedMembersFile") return { kind: raw.kind };
   if (raw.kind === "claimRefused") {
     const reason = claimRefusalIn(raw);
     return reason === undefined ? undefined : { kind: "claimRefused", reason };

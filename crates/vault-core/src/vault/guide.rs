@@ -15,7 +15,7 @@ pub const GUIDE_END: &str = "<!-- allmend:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 19;
+pub const GUIDE_VERSION: u32 = 20;
 
 /// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
@@ -101,6 +101,8 @@ People and agents share this vault as equals: assign, track and hand over work t
   lists an agent's tasks (`assign:me`, `assign:none` work too); a saved view can hold the same
   filter, such as `assign:agent:claude -is:blocked`. People filter any list in the app by
   who a task is assigned to.
+- To see whom you can hand work to, call `list_people` (or `allmend people`) and use a handle
+  from it exactly; assigning to a name on no list still works but nobody may be watching it.
 - When a task can't go on until another one is done, add `@blocked-by(<that task's id>)`
   (`allmend edit <id> --blocked-by <other id>`, or `add_blocked_by` in MCP `update_task`); a
   task can wait on several. It counts as blocked while any of them is open, and stops counting
@@ -264,7 +266,7 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- allmend:start -->\n",
-    "<!-- allmend:guide-version 19 -->\n",
+    "<!-- allmend:guide-version 20 -->\n",
     guide_body!(),
     "<!-- allmend:end -->\n"
 );
@@ -473,7 +475,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 19] = [
+    const BODY_HASHES: [(u32, &str); 20] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -584,6 +586,12 @@ mod tests {
         (
             19,
             "e1a6107e78d0043be4b17b20fabf0f98b89d443750407400c77162393e2c931f",
+        ),
+        // Whom to hand work to: `list_people` and `allmend people`
+        // (docs/proposals/people-and-agents-list.md step 3; R-3.3.105, R-3.3.106).
+        (
+            20,
+            "9ebca140d5b0f04c41dc30f820db19c7acb730dad45d612f3196504c80536361",
         ),
     ];
 

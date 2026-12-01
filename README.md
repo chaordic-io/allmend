@@ -88,7 +88,14 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   the agent can see is up to how you run that sandbox; **Check connection** then runs `allmend check`
   in the sandbox and shows whether it sees the same vault, whether its changes reach the app, whether
   the write lock is shared and whether the files are yours. **Copy setup** covers any other MCP client. A live check shows when the agent's first call
-  arrives. "Use `allmend` in my terminal" puts the CLI on your `PATH`, with Undo.
+  arrives. "Use `allmend` in my terminal" puts the CLI on your `PATH`, with Undo. A connected agent
+  is added to the vault's list of people at once, under its app's name.
+- **Assign from a list.** A task's Assignees field autocompletes from the vault's people and
+  agents ("Sam Meier", "Claude Code (agent)"); typing a new name offers to add them as a
+  collaborator. A local vault keeps its collaborators in `.allmend/members.json`, a plain file that
+  travels with the vault; they are names to assign to and get no access. Settings → People edits
+  them, `allmend people` lists and changes them, and agents ask MCP `list_people` whom they can
+  hand work to. `@agent:claude` in quick capture assigns the agent.
 - **The Agents page** (in the sidebar's Tasks tab): one card per agent with its mark on a colour,
   when it was last used on this computer, Working on, Waiting on you (with the count on the sidebar
   item), Stale (with Release claim) and Assigned, and its claim mode. Its display name and colour

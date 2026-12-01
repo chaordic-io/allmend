@@ -20,6 +20,7 @@ import { insertPick, pickerAt, rankProjects, shiftIgnored, SIGIL_OF } from "./ca
 import { GLYPHS, handle } from "./format";
 import { isClosed, pickableProjects, shownStatus } from "./notes/projectFilter";
 import { useProjectStatusWord } from "./notes/ProjectStatus";
+import { labelHasHandle, matchPeople, orderPeople, personLabel } from "./people/people";
 
 const FIELD_LABELS: Readonly<Record<Field, MessageKey>> = {
   due: "capture.field.due",
@@ -60,7 +61,10 @@ export interface CaptureDraft {
 
 interface Suggestion {
   readonly key: string;
+  /** What a pick writes after the sigil. */
   readonly name: string;
+  /** What the option shows, when not the name (a person's display name and handle, R-3.6.122). */
+  readonly label?: string;
 }
 
 /** The capture text's state: what is typed, the core's reading of it, and the picker. */
@@ -90,6 +94,7 @@ export interface CaptureState {
 export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDraft, onDraft?: (draft: CaptureDraft) => void): CaptureState {
   const core = useCore();
   const intl = useIntl();
+  const t = useT();
   // R-3.7.12: the grammar the core parses with, chosen for the UI locale.
   const grammar = captureGrammarFor(intl.locale);
   // The order numeric dates are typed in (Settings → Date format); null follows the grammar.
@@ -138,7 +143,13 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
     let current = true;
     const load =
       picker.kind === "assign"
-        ? core.listAssignees(scope).then((names) => names.filter((n) => n.toLowerCase().startsWith(picker.query.toLowerCase())).map((name) => ({ key: name, name })))
+        ? // The people list with names, matched as the assignee combobox matches (any word anywhere, those starting with it first; R-3.6.18, R-3.6.122): a pick writes `@handle`; each handle once across vaults.
+          core.people(scope).then((people) => {
+            const seen = new Set<string>();
+            return matchPeople(orderPeople(people, intl.locale), picker.query, intl.locale)
+              .filter((p) => !seen.has(p.handle.toLowerCase()) && Boolean(seen.add(p.handle.toLowerCase())))
+              .map((p) => ({ key: p.handle, name: p.handle, label: labelHasHandle(p) ? personLabel(t, p) : `${personLabel(t, p)}${GLYPHS.separator}${handle(p.handle)}` }));
+          })
         : picker.kind === "project"
           ? // Only active and paused projects are offered (R-3.6.60); a closed one's exact name still resolves.
             core.listProjects(scope).then((projects) => rankProjects(pickableProjects(projects), picker.query, intl.locale).map((p) => ({ key: `${p.vault}:${p.key}`, name: p.title })))
@@ -160,7 +171,7 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
     };
     // pickerKey stands for the picker's kind and query, scopeKey for the scope.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `picker` and `scope` are new objects every render
-  }, [core, scopeKey, vault, pickerKey, intl.locale]);
+  }, [core, scopeKey, vault, pickerKey, intl.locale, t]);
 
   const change = useCallback(
     (next: string, nextCaret: number) => {
@@ -423,7 +434,7 @@ export function CaptureInput({
                   });
                 }}
               >
-                {picker.kind === "assign" ? handle(s.name) : s.name}
+                {s.label ?? (picker.kind === "assign" ? handle(s.name) : s.name)}
               </button>
             </li>
           ))}

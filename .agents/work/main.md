@@ -12,8 +12,8 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Committed through procedures (verified 2026-12-01). Next: **people-and-agents list** (row 9b),
-then insights. LikeC4 dropped (owner 2026-12-01: Mermaid's C4
+Committed through the people-and-agents list (verified 2026-12-01). Next: **insights** (row 10,
+proposals/insights.md). Watch: bridge r_3_10_32 failed 3× for an agent, never here. LikeC4 dropped (owner 2026-12-01: Mermaid's C4
 diagrams instead; decision). Owner: macOS Cmd+W (Tauri menu); embeds ≤ 50 notes; §Q of
 notes-round.md assumed. Follow-ups: callouts raw in previews/embeds; split-pane "Source" wraps.
 
@@ -35,7 +35,6 @@ notes-round.md assumed. Follow-ups: callouts raw in previews/embeds; split-pane 
 
 | # | Step | Est. | Where |
 |---|---|---|---|
-| 9b | People-and-agents list (owner request) | 7.5 h | proposals/people-and-agents-list.md |
 | 10 | Insights | 15 h | proposals/insights.md |
 | 11 | Agent scorecards, then TEST BUILD 5 | 13.5 h | proposals/agent-scorecards.md |
 | 12 | Publishing pass: history scan, LICENSE AGPL-3.0-or-later + headers + crate metadata, licence checks, trademark notice, CONTRIBUTING, README final pitch (decision 2026-11-30-the-pitch-…), release notes, CLI token out of the vault, crate rename decision → prepare 0.1.0 locally, final test build | 7 h | |
@@ -62,10 +61,9 @@ README: each step updates it for what it built (claims only what exists).
 
 ## In progress
 
-People-and-agents list next (proposals/people-and-agents-list.md; owner answers, else recommended;
-step 1 fixes capture refusing @agent:claude). Asked owner: local agents' attribution in app-sync?
+nothing
 
 ## State
 
-- Last commits: procedures, af8073d (version history, TEST BUILD 4), da3354d (notes round).
+- Last commits: people-and-agents list, 685297e (procedures), af8073d (version history, TEST BUILD 4).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

@@ -1,7 +1,14 @@
 // People and agents in task lists through the real core (docs/proposals/agent-collaboration.md
 // steps 1 to 5): nested subtasks (R-3.6.67), the "Assigned to" choice (R-3.6.68), blockers
 // (R-3.6.69), claims (R-3.6.70), the decision handoff's Outcome (R-3.6.71) and overwrites in the
-// Changes feed (R-3.6.72).
+// Changes feed (R-3.6.72). The people list (docs/proposals/people-and-agents-list.md step 6): an
+// agent connected is in the Assignees combobox at once and assigned by typing part of its name
+// (R-3.6.124, R-3.6.122), a typed name added as a collaborator from the picker and listed in
+// Settings → People (R-3.6.123), and `@agent:claude` in capture assigning the agent (R-3.7.9).
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { shot } from "./app";
 import { expect, test, type Launched, type LaunchOptions } from "./fixtures";
 
 const NESTED =
@@ -168,4 +175,85 @@ test("R-3.6.72: another app's write over a change of a minute ago is flagged, an
   await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[x\] Buy a birthday present for Mia/m);
   expect(await vault.read("Inbox.md")).toMatch(/^- \[ \] Added by another app$/m);
   await app.waitForText("Restored");
+});
+
+/** The detail panel of the Inbox task `title`, opened from its row. */
+async function detailsOf(app: Launched["app"], title: string) {
+  await app.click({ role: "link", name: "Inbox" });
+  await app.waitForText(title, 15_000);
+  await app.hover({ role: "treeitem", name: new RegExp(title) });
+  await app.click({ role: "button", name: `Details of “${title}”` });
+  const panel = { role: "complementary", name: title } as const;
+  await app.waitFor(panel, 15_000);
+  return { role: "combobox", name: "Assigned to", within: panel } as const;
+}
+
+test("R-3.6.124, R-3.6.122: an agent (connected, on desktop) is in the Assignees combobox at once, and typing “cla” assigns it", async ({ launch }, testInfo) => {
+  const desktop = testInfo.project.name === "desktop";
+  // The desktop connects through the real engine, in a home folder of the journey's own; the web
+  // build connects no agent (R-3.6.78), so there the agent's table is written as Connect writes it.
+  const home = desktop ? mkdtempSync(join(tmpdir(), "allmend-e2e-home-")) : undefined;
+  try {
+    const { app, vault } = await launch(home === undefined ? {} : { home });
+    if (desktop) {
+      const dialog = { role: "dialog", name: "Connect an agent" } as const;
+      await app.click({ role: "link", name: "Settings" });
+      await app.waitFor({ role: "region", name: "Agents" });
+      await app.click({ role: "button", name: "Connect an agent" });
+      await app.waitFor(dialog);
+      await app.click({ role: "button", name: /^Claude Code/, within: dialog });
+      await app.click({ role: "button", name: /^Copy setup/, within: dialog });
+      await app.waitFor({ role: "heading", name: "Name and access", within: dialog });
+      await app.waitForText("Tasks assigned to @agent:claude go to this agent.");
+      await app.click({ role: "button", name: "Next", within: dialog });
+      // Copy setup shown: the agent is recorded with its product name (R-3.6.124, §Q7 (a)).
+      await expect.poll(() => vault.read(".allmend/config.toml"), { timeout: 15_000 }).toContain('[agents.claude]\nlabel = "Claude Code"\n');
+      await app.press("Escape");
+    } else {
+      // The browser's vault keeps its settings out of reach of a journey: the agent is one a task
+      // is assigned to already, listed by its name.
+      await vault.write("Inbox.md", `${await vault.read("Inbox.md")}- [ ] Draft the agenda @assign(agent:claude)\n`);
+    }
+    const field = await detailsOf(app, "Buy a birthday present for Mia");
+    await app.type(field, "cla");
+    await app.waitFor({ role: "option", name: desktop ? "Claude Code (agent)" : "claude (agent)" }, 15_000);
+    await shot(app, testInfo, "assignee combobox");
+    await app.press("Enter");
+    await expect.poll(() => vault.read("Inbox.md"), { timeout: 15_000 }).toMatch(/^- \[ \] Buy a birthday present for Mia @assign\(agent:claude\)/m);
+    await app.waitFor({ role: "button", name: "Remove @agent:claude" }, 15_000);
+  } finally {
+    if (home !== undefined) rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("R-3.6.122, R-3.6.123: a typed name is added as a collaborator from the picker, assigned, and listed in Settings → People", async ({ launch }, testInfo) => {
+  const { app, vault } = await launch();
+  const field = await detailsOf(app, "Buy a birthday present for Mia");
+  await app.type(field, "Lee Chen");
+  const add = { role: "option", name: "Add “Lee Chen” as a collaborator (@lee-chen)" } as const;
+  await app.waitFor(add, 15_000);
+  await shot(app, testInfo, "add as collaborator");
+  await app.click(add);
+  await expect.poll(() => vault.read("Inbox.md"), { timeout: 15_000 }).toMatch(/^- \[ \] Buy a birthday present for Mia @assign\(lee-chen\)/m);
+  // The vault file, one entry per line, written by the core (R-3.1.82).
+  expect(await vault.read(".allmend/members.json")).toBe('{\n  "version": 1,\n  "members": [\n    {"handle": "lee-chen", "name": "Lee Chen", "kind": "person"}\n  ]\n}\n');
+  await app.click({ role: "link", name: "Settings" });
+  const people = { role: "region", name: "People" } as const;
+  await app.waitFor(people, 15_000);
+  await app.waitForText("Collaborators are names to assign tasks to. They don’t get access to this vault.");
+  await app.waitFor({ role: "button", name: "Edit the name of Lee Chen" }, 15_000);
+  await app.waitForText(/^@lee-chen · 1 open task$/);
+  await app.evaluate("document.querySelector('.people__vault')?.scrollIntoView({ block: 'center' }); return true;");
+  await shot(app, testInfo, "settings people");
+});
+
+test("R-3.7.9: @agent:claude in quick capture assigns the agent and leaves the title", async ({ launch }) => {
+  const { app, vault } = await launch();
+  await app.click({ role: "link", name: "Inbox" });
+  await app.click({ role: "button", name: "Add task" });
+  await app.type({ role: "combobox", name: "New task" }, "Draft shortlist @agent:claude @sam");
+  // The preview reads it as an assignee (the chip), as the saved line does.
+  await app.waitFor({ role: "button", name: "Keep “@agent:claude” as text (Assignee)" }, 15_000);
+  await app.press("Enter");
+  await expect.poll(() => vault.read("Inbox.md"), { timeout: 15_000 }).toMatch(/^- \[ \] Draft shortlist @assign\(agent:claude\) @assign\(sam\)/m);
 });

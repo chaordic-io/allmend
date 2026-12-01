@@ -21,7 +21,7 @@ pub const GUIDE_CLI: &str = r#"## Command line
 Run `allmend <command> --help` for a command's options. Every command works on the vault at
 `--vault <path>`, else the nearest folder at or above the current one with a `.allmend/`
 folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli`; `run`,
-claims, `add`, `done`, `edit`, `undo` and every `note` and `file` command but `note new` take `--as agent:<name>` (and
+claims, `add`, `done`, `edit`, `undo`, `people add`/`rename`/`remove` and every `note` and `file` command but `note new` take `--as agent:<name>` (and
 `--instance <name>` for one of several copies) to record them as that agent. A `<note>` is a note's path, file name or title, as
 a `[[link]]` names it.
 
@@ -47,6 +47,8 @@ a `[[link]]` names it.
 | `allmend note new <title> [--template <name>]` | create a note, from a template with `--template` |
 | `allmend templates` | the templates: the notes in the templates folder, by title |
 | `allmend procedures [--project <project>]` | the procedures: the notes marked `type: procedure`, with their project and inputs; a project's own first with `--project` |
+| `allmend people` | whom tasks can be assigned to: the vault's people (collaborators, or a synced vault's members), its agents and the handles in use, each with its handle and open tasks; assign with the handle exactly |
+| `allmend people [add <name> [--handle <handle>] \| rename <handle> <name> \| remove <handle>] [--as agent:<name>] [--instance <name>]` | a local vault's collaborators (names to assign tasks to; no access): add one (the handle comes from the name unless given), change a display name (the handle and every task stay), or remove one (tasks keep the assignment) |
 | `allmend run <procedure> [--set name=value]… [--note <note>] [--heading <heading>] [--project <project>] [--title <title>] [--as agent:<name>] [--instance <name>]` | start a procedure: one task for the run with its steps as subtasks, `{{inputs}}` filled in; decide a decision with `allmend done <id> --option <n>`, which adds the chosen branch |
 | `allmend procedure mark <note>` | make a note a procedure: `type: procedure` in its frontmatter |
 | `allmend procedure unmark <note>` | make a procedure a plain note again; the note stays |

@@ -850,6 +850,49 @@ them)
   with no `@procedure-version`, or whose procedure is gone, is never "changed". Property tests pin
   that the version ignores ids, line endings and prose and changes with a step's text.
   The version is recorded in the run's line as `@procedure-version`, a hash of the steps (assumed 2026-12-01, not confirmed).
+- **R-3.1.82** The people a task can be assigned to are kept as `members.json` (docs/proposals/people-and-agents-list.md §3.1,
+  §Q1 (a): the owner's "So probably a members.json whether local only or synced?", 2026-12-01;
+  decision docs/decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md): a local-only vault's collaborators in `.allmend/members.json`, a vault file that
+  only vault-core writes and that travels with the vault (git, Syncthing, a copied folder); a
+  vault on a sync server's members in the device cache `.allmend/local/sync/members.json`, never a
+  vault file, replaced in full from the server by app sync (it may carry `as_of`, RFC 3339, when it
+  was replaced). A vault is on a sync server when it has a remote, `.allmend/local/remote.json`
+  (R-3.3.62; decision docs/decisions/2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.md). The shape: `{"version": 1, "members": [{"handle": …, "name": …,
+  "kind": "person", "role": …}]}`, `name` optional, `role` (`owner`, `editor`, `viewer`) in the
+  cache only. Written canonically: `version`, then `members` with one entry per line in handle
+  order (entries without a valid handle kept, last), each entry's `handle`, `name`, `kind`, `role`
+  first and its other keys by name, then the other top-level keys by name, two-space indent and a
+  trailing newline, so a change touches only its own line (adding the last entry also puts a comma
+  on the line before) and parse-then-write of the canonical form changes nothing; unknown keys, at
+  the top and in each entry, are kept. Read forgivingly: a missing file is an empty list; a file
+  that is not UTF-8, not JSON, not of this shape, without `version` 1 or of a newer version is
+  *damaged*: the list is empty, it is reported (lint R-3.1.84, Settings R-3.6.123) and never saved
+  over until "Start a new list" moves it aside as `.allmend/members.json.damaged-<YYYYMMDDTHHMMSSZ>`
+  (UTC), recorded in history (assumed 2026-12-01, not confirmed); an entry without a valid handle
+  (R-3.1.83), or with a handle an earlier entry has, is skipped and reported; an invalid `name`
+  shows the handle. A collaborator is a label: it grants no access and nothing reads the file for
+  permissions; membership, roles and tokens never go into vault files (CLAUDE.md). In a vault on a
+  sync server the file's people are leftovers: never offered, adding or renaming one is refused
+  (`invalid`, refusal `syncedVault`), removing one is allowed, and removing the last removes the
+  file, recorded in history (assumed 2026-12-01, not confirmed); they are never removed silently
+  (§Q4 (a) (product owner, 2026-12-01: recommendations)).
+- **R-3.1.83** A person's handle (docs/proposals/people-and-agents-list.md §3.3) is 1 to 32 of `a-z 0-9 - _`, starting with a letter
+  or digit: the server's member handle rule (R-3.8.9), so a collaborator's handle can become a
+  member's unchanged. The rule is vault-core's `PersonHandle::parse`, which the server's
+  `Handle::parse` calls; both are tested against one case table (`crates/vault-core/src/vault/person_handles.txt`) and a property test
+  that they accept the same strings (decision docs/decisions/2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.md). A collaborator's handle is never one of the
+  format's token keys (`due`, `p`, `assign`, …, which capture reads as tokens, R-3.7.9) and is unique
+  in the file. The default handle comes from the display name: NFKD, ASCII only, lower case, each
+  run of other characters one `-`, a leading `-` or `_` dropped, cut at 28 characters, a trailing
+  `-` dropped, `person` when nothing is left; then `-2`, `-3`, … while it is taken or a token key
+  ("Lee Chen" → `lee-chen`, "Zoë" → `zoe`). A display name follows the agent label rule (R-3.3.88):
+  one line, 1 to 64 characters, no spaces around it, no control characters. Handles are never
+  changed: the display name is (§Q6 (a) (product owner, 2026-12-01: recommendations)).
+- **R-3.1.84** Lint reports the collaborators file (docs/proposals/people-and-agents-list.md §3.9; §Q2 (a) (product owner, 2026-12-01: recommendations): no warning for an
+  assignee on no list), each at `.allmend/members.json`, after the config's own problems:
+  `invalid-members-file` (a damaged file, R-3.1.82), `invalid-member-entry` (an entry skipped) and
+  `members-file-on-server` (the file in a vault on a sync server: "remove it or invite them in
+  Settings"), all warnings.
 ### 3.2 Queries and views
 [docs/spec/02-queries.md](spec/02-queries.md): the filter language shared by the UI, CLI and MCP;
 saved views as markdown. `crates/vault-core/src/query/` parses a query, prints it canonically,
@@ -945,7 +988,10 @@ resolves its relative dates and matches it against one task; the index supplies 
   format takes (R-3.1.18), a set (R-3.4.7). `assign:agent:claude` matches it, and query hits and
   rows carry every task's `assignees`. The vault's assignee list (`list_assignees`) is every handle
   on any task, sorted, each once. Linking handles to a shared vault's members and agent tokens
-  comes with sharing (docs/proposals/agent-collaboration.md "Summary" 1).
+  comes with sharing (docs/proposals/agent-collaboration.md "Summary" 1). Whom a task can be
+  assigned to is the vault's people list (R-3.10.45): its collaborators or members, its agents and
+  the handles in use; any handle the format takes still assigns (§Q3 (a) of
+  docs/proposals/people-and-agents-list.md, product owner, 2026-12-01: recommendations).
 - **R-3.2.34** A task is *blocked* when it is open and has at least one open blocker (R-3.1.70;
   docs/decisions/2026-11-29-blocked-is-a-state-worked-out-from-blocked-by-never-a-status.md);
   when every blocker is done, cancelled or missing it is not blocked any more, and nothing is
@@ -1121,6 +1167,8 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   records `timezone = "UTC"`, whichever client creates it (`allmend init`, the desktop app, the web
   build); the viewer's own zone applies to what a client shows (R-3.6.32, docs/decisions/2026-11-27-new-vaults-are-in-utc-and-the-app-shows-the-device-s-time-zo.md). Unknown keys are kept and written back unchanged. Invalid
   TOML, or a known key of the wrong type or form, is an error, never silently replaced.
+  A local vault's collaborators are not settings: they are `.allmend/members.json` (R-3.1.82), which
+  `open` does not read and whose damage never stops a vault opening.
 - **R-3.3.5** Every write is a compare-and-swap on the file's content hash (SHA-256 of its bytes, 64
   lowercase hex digits): it names the hash it expects (or "absent" to create; deleting names the
   hash), and the new content, span edits of the expected version, or removal. If the file's hash is
@@ -1260,7 +1308,8 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   names the agent instead (R-3.3.82).
 - **R-3.3.42** A read-only server (a viewer, `allmend mcp --read-only`) lists only `list_vaults`,
   `query_tasks`, `get_task`, `search`, `read_note`, `list_attachments`, `get_backlinks`, `agenda`,
-  `recent_changes`, `note_history`, `read_version` and `deleted_notes` (R-3.10.42), and refuses
+  `recent_changes`, `note_history`, `read_version`, `deleted_notes` (R-3.10.42) and `list_people`
+  (R-3.3.106), and refuses
   every other tool with `read_only` without writing.
 - **R-3.3.43** A write with `expected_rev` fails with `rev_mismatch` when the note's rev differs,
   returning the note's path, current rev (`null` if it does not exist) and content, and writes
@@ -1685,6 +1734,11 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   and those with presence on this device (R-3.3.83), each once by name (R-3.10.33).
   An agent's name folds case as claims fold it (NFC, lower case): `agent:Claude` and `agent:claude` are one agent, in the Changes feed and in `recent_changes`' `actor` filter alike (review question vault-core-session#2; assumed 2026-11-30, not confirmed).
   Its `[agents.<name>]` table is the one of exactly that name, else the first whose name folds to it, for its claim mode, label and colour alike, and a change to them is written to that same table, never to a second one in another case (vault-core-session#2; assumed 2026-11-30, not confirmed).
+  Connecting an agent records it (`register_agent`, R-3.10.46, R-3.6.124; docs/proposals/people-and-agents-list.md
+  §Q7 (a), product owner, 2026-12-01: recommendations): a missing `[agents.<name>]` gets `label`, the
+  agent app's name, or without one `claim = "assigned"` (the default written out, so the table is
+  not empty and not removed); an existing table, in any letter case, is left byte for byte.
+  Disconnect and Forget leave the table.
 - **R-3.3.89** Context packs through MCP (docs/proposals/context-packs.md §3.4, step 5c; decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links): the
   read-only tool `get_task_context { id, exclude?, include? }` returns R-3.10.34's pack for the task
   with that id: `{ task: {id, path, line, title}, items: [{kind, path, line, id, heading, title,
@@ -1967,6 +2021,26 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   `pending` (decisions decided whose branch is not in the run yet: `allmend lint --fix` adds
   them) and `changed` (the procedure's steps changed since the run started, R-3.1.81). The agent
   guide's "Following a procedure" says how to read it.
+- **R-3.3.105** `allmend people [--json]` (docs/proposals/people-and-agents-list.md §3.8, step 3) lists whom tasks can be assigned to
+  (the people list, R-3.10.45), one line per entry: the handle, the display name when there is
+  one, what it is in brackets (`collaborator`, `member, <role>`, `agent`, `agent, in use only`, `in
+  use only`, `former member`) and `<n> open`, its open tasks; with nobody: "Nobody yet: assign a
+  task, or `allmend people add <name>`" (the wording assumed 2026-12-01, not confirmed). `--json` is
+  MCP `list_people`'s result. `allmend people add <name> [--handle <h>] [--as agent:<n>]` adds a
+  collaborator to a local vault's `.allmend/members.json` (R-3.1.82), the handle from the name when
+  none is given (R-3.1.83), and prints "Added Lee Chen: assign with @lee-chen"; `allmend people
+  rename <handle> <name>` changes the display name; `allmend people remove <handle>` removes one
+  (tasks keep their `@assign`). Each is a change by `cli` or the `--as` agent (R-3.10.46). Exit
+  codes: 2 for `add` or `rename` in a vault on a sync server ("its people are its members"), 1 for a
+  handle or name the rules refuse or a handle not in the list, 4 for a file that kept changing.
+  `allmend lint` adds R-3.1.84's diagnostics.
+- **R-3.3.106** MCP `list_people { vault? }` (docs/proposals/people-and-agents-list.md §3.8; §Q10 (a) (product owner, 2026-12-01: recommendations)): read-only, so a read-only
+  server offers it (R-3.3.42); it returns `{ people: [{ handle, name, kind, sources, role, former,
+  open_tasks }] }`, the people list (R-3.10.45). Its description: "Whom tasks in this vault can be
+  assigned to: people and agents. Assign with the exact `handle` (`@assign(sam)`,
+  `@assign(agent:claude)`)." There is no MCP tool that writes the list: people add collaborators in
+  the app or the CLI, and an agent may still assign any handle. The agent guide (version 20) says
+  to call `list_people` (or `allmend people`) and use a handle from it exactly.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -2354,8 +2428,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   due date (`set_due`, keeping a time) and time (`set_due_time`: a time on the device's clock,
   stored in UTC, keeping the date, R-3.1.62), start date, status (the status menu, R-3.6.57),
   priority (high, medium, low or none, `set_priority`),
-  project (the triage picker, `set_project`; it offers no "None"), assignees (added with the vault's handles offered,
-  removed one by one), repeat (doesn't repeat, every day, every weekday, weekly on chosen days, every
+  project (the triage picker, `set_project`; it offers no "None"), assignees (added through the
+  assignee combobox over the vault's people list, R-3.6.122, removed one by one), repeat (doesn't repeat, every day, every weekday, weekly on chosen days, every
   N days, weeks, months or years, monthly on a day, yearly on a date, optionally counted from
   completion; written as the canonical `@every` value, with the rule in words below) and reminders
   (a date and time each, `@remind`) through `update_task`, and the description (saved when the field
@@ -2372,12 +2446,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   Over a highlighted phrase the pointer is a hand and the tooltip says "Keep as text"; Mod+Shift+
   Backspace (Cmd on macOS, Ctrl elsewhere) with the caret in or right after one (only spaces
   between) keeps it as text and deletes nothing (docs/decisions/2026-11-27-click-a-highlighted-phrase-in-capture-to-keep-it-as-text.md). After `>` a picker offers notes and projects,
-  after `@` the assignees in use, after `#` the vault's projects whose title, key or folder name has
+  after `@` the vault's people list (R-3.10.45) with display names, matched as the assignee
+  combobox matches them (see the end of this requirement) and worded as R-3.6.122 words them (`@agent:claude` assigns the agent,
+  R-3.7.9), after `#` the vault's projects whose title, key or folder name has
   every word typed (ignoring case and accents), those that start with it first (R-3.7.15); a pick is
   written as `>Name`, `#Name` (quoted when it has spaces) or `@handle`; `\#` opens no picker. The
   preview names the vault the task goes to, whose projects a `#Name` matches; an unknown `#Name`'s
   chip reads "New project: Name", and saving one says the project was made (§Q7 of
-  docs/proposals/projects-tasks-notes-ux.md, docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md). Saving sends the text, the ignored spans and that grammar's locale; the core writes the line.
+  docs/proposals/projects-tasks-notes-ux.md, docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md). Saving sends the text, the ignored spans and that grammar's locale; the core writes the line. Its `@` picker finds people as the assignee combobox does: every typed word anywhere in the name or handle, ignoring case and accents, those starting with it first (review question delta1#1; assumed 2026-12-01, not confirmed).
 - **R-3.6.19** The note editor (CodeMirror 6) decorates only from the core's parse: heading lines,
   checkboxes, tokens as chips worded per locale, `@id` hidden, links as chips (R-3.6.96) and tags marked, code and
   frontmatter lines styled, bold, italic, strikethrough and code spans styled with their delimiters
@@ -2993,7 +3069,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   rows nested, every parent unfolded (docs/decisions/2026-11-29-task-lists-are-an-aria-tree-and-the-index-keeps-each-note-s-.md).
 - **R-3.6.68** Every task list's bar has "Assigned to" beside "To do · Done · All" (R-3.6.45): a
   select of Anyone (the default), Me, Unassigned, then everyone assigned in the list's vaults
-  (`listAssignees`, R-3.2.33), an agent shown as "<name> (agent)". The choice goes to the core with
+  (`listAssignees`, R-3.2.33), each named from the people list (R-3.10.45): a display name
+  ("Sam Meier"), an agent as "<label or name> (agent)", a person handle no member has in a vault on a
+  sync server as "@old (former member)" (§Q5 (a) of docs/proposals/people-and-agents-list.md, product
+  owner, 2026-12-01: recommendations), else the handle. The choice goes to the core with
   the query (`queryTasks(scope, query, status, assign)`, R-3.10.28) as `assign:<handle>`,
   `assign:me` or `assign:none` (R-3.2.13), so a saved view holds the same filter as query text.
   It is remembered per list on the device as the status choice is (storage that refuses means
@@ -3150,7 +3229,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   For a symbolic link the record also keeps the file written at its end (`link_target`), and Undo applies only while the link still leads there; Undo of a file Connect created through a dangling link removes that file and leaves the link (assumed 2026-11-29, not confirmed).
   `connections.json` is never saved over what it can't read (review question app-shell#8): a file that isn't JSON of this shape is moved aside to `connections.json.damaged-<UTC time>` (never deleted) before anything is saved, and Settings → Agents says so once; while it can't be read (any error but "not found") or a newer version wrote it (`version` above the one this build writes), Connect, Disconnect, Undo and Forget refuse with the reason ("Can't change connections now: …"), shown in Settings → Agents, and nothing is written; a save keeps the fields this build doesn't know, at the top and in each record (assumed 2026-11-29, not confirmed).
 - **R-3.6.78** Settings → Agents (docs/proposals/agents-in-the-app.md §3.2, step 3), after the
-  vaults: the connected agents (row, agent name, vault, access, how, the file or "through its own
+  vaults, and Settings → People after it (R-3.6.123): the connected agents (row, agent name, vault, access, how, the file or "through its own
   command", last seen from presence R-3.3.83; Disconnect, Undo while it applies, Forget once
   disconnecting can't), "Connect an agent", and "Use `allmend` in my terminal" (R-3.6.81). The
   Connect dialog: choose the agent (detected ones first and marked, then the rest, then "Another
@@ -3161,7 +3240,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   dialog: focus moves into it and stays there, Escape closes it, every step has a heading and its
   controls are labelled, the diff is text a screen reader reads. The web build shows "Connect
   agents from the desktop app; connecting from here comes with sync." instead. Product names,
-  commands and file contents are never translated.
+  commands and file contents are never translated. Connecting records the agent in the vault
+  (R-3.6.124).
 - **R-3.6.79** The live check (§3.2 step 5): after connecting, or "Check connection" after the
   sandbox or Copy setup steps, the dialog says "Waiting for <name>…" with one thing to ask the
   agent ("What's in my Allmend inbox?", in the UI language), and turns to "Connected" when the
@@ -3729,6 +3809,46 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (R-3.1.79; the other options cancelled assumed 2026-12-01, not confirmed); Cancel and Escape
   complete nothing. The Outcome is not pre-filled from a decision's ticked options, which the
   choice records. That an option must be chosen is assumed 2026-12-01, not confirmed.
+- **R-3.6.122** The assignee combobox (`AssigneePicker`, docs/proposals/people-and-agents-list.md §3.6, step 5; §Q3 (a) (product owner, 2026-12-01: recommendations)) is the
+  task detail's Assignees field, in place of the free-text field with its datalist. It follows the
+  WAI-ARIA combobox pattern: an input with `role="combobox"`, `aria-expanded`, `aria-controls` naming
+  its listbox and `aria-autocomplete="list"`, the highlighted option as `aria-activedescendant` while
+  focus stays in the input; typing, Down or Alt+Down opens it, and so does a click, listing everyone
+  before anything is typed (assumed 2026-12-01, not confirmed); Down and Up move, Enter assigns the
+  highlighted option, Escape closes the list and a second Escape clears the text. Its options are
+  the people list (R-3.10.45) without those already assigned, each matching every typed word in its
+  display name or handle, ignoring case and accents, those starting with the text first, each group
+  in the locale's collation: "Sam Meier" with "@sam" under it; an agent with its mark on its colour
+  and "Claude Code (agent)" with "@agent:claude" under it; a former member "@sam (former member)";
+  the handle under a name is not part of the option's accessible name. Each option's accessible
+  name says "agent" or "former member" in words, so the mark is never the only cue (R-3.6.82). For a
+  text on no list: when the text is a handle the format can hold (no space, no `)`), "Assign @lee"
+  (in a vault on a sync server "Assign @lee anyway (not a member)"), and last, in a local vault,
+  "Add “Lee” as a collaborator (@lee)", which adds the collaborator (the handle
+  `default_person_handle` gives, R-3.1.83) and assigns. A text the format can't hold offers neither,
+  and the field says "No one matches “x)”." The capture `@` picker shows "Claude Code (agent) ·
+  @agent:claude" on one line. A pick writes
+  `update_task` `add` `assign` as before. "Give this to an agent" (R-3.6.85) is unchanged.
+- **R-3.6.123** Settings → People (docs/proposals/people-and-agents-list.md §3.6; §Q4 (a), §Q6 (a) (product owner, 2026-12-01: recommendations)), after Settings → Agents, one
+  block per mounted vault. A local vault: its collaborators (the display name and `@handle`, "Edit
+  name", and "Remove", which asks first, saying how many open tasks are assigned to them and that
+  those keep the assignment), "Add a collaborator" (the name, then the handle filled in from it and
+  editable, with "Will be assigned as @lee-chen"), and the line "Collaborators are names to assign
+  tasks to. They don't get access to this vault." A damaged file (R-3.1.82): "The collaborators file
+  can't be read." with "Start a new list"; skipped entries are counted. A vault on a sync server: its
+  members, read-only, with their roles and "Members as of <time>" (the cache's `as_of`), or that the
+  list comes from the server at the next sync; then "Not members" for leftover collaborators, each
+  with Remove. Refusals are worded by the app (`syncedVault`, `damagedMembersFile`, a handle or name
+  refused by `field`).
+- **R-3.6.124** Connect records the agent (docs/proposals/people-and-agents-list.md §3.6, step 4; §Q7 (a) (product owner, 2026-12-01: recommendations)). The name field's hint
+  says what the name becomes: "Tasks assigned to @agent:<name> go to this agent", or, when the vault
+  already knows that agent (R-3.10.45), "Already in this vault's list: its tasks and history carry
+  over." (two apps may share an agent's identity on purpose). When the setup is given (Connect
+  done, the sandbox setup shown, or Copy setup shown; the last two as soon as they show, assumed
+  2026-12-01, not confirmed) the app calls `register_agent { name, label }` (R-3.10.46), `label`
+  the row's product name and none for "Another agent", so the agent is in the picker and on the
+  Agents page at once. A failed write is said in the dialog and does not undo the connection.
+  Disconnect and Forget leave `[agents.<name>]` as it is.
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -3781,7 +3901,11 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   time, 09:00, and one with a time and no day is today, or
   tomorrow once it has passed.
 - **R-3.7.9** `@handle` adds an assignee, except the format's token keys (`@due`, `@p`, …); in
-  capture `@name` is always an assignee, never a flag token.
+  capture `@name` is always an assignee, never a flag token. A handle is a letter or digit, then
+  letters, digits, `_`, `.` and `-`, or an agent's `agent:` followed by such a name:
+  `@agent:claude` assigns `agent:claude` (docs/proposals/people-and-agents-list.md §1, step 1: before
+  the fix it stayed in the title). `@agent:` alone, a handle with `)` (`@agent:x)`) and any other
+  colon (`@sam:x`) stay text.
   `>Name` or `>"Quoted name"` picks the note or project the task is written to.
 - **R-3.7.10** A single-valued field (due, start, every, priority, target, project) takes its first phrase;
   later phrases for it stay text.
@@ -4609,6 +4733,39 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   project }` and the WASM `offeredProcedures(project)`. A value an input refuses (R-3.1.78) is
   `invalid` with field `inputs` and the refusal `invalidInput { input }`, `input` the input as the
   procedure names it, empty when the values together are refused.
+- **R-3.10.45** The people list (docs/proposals/people-and-agents-list.md §3.2, step 2; decisions docs/decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md and docs/decisions/2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.md): `people()` gives whom a
+  task in the vault can be assigned to, each `{ vault, handle, name, kind, sources, role, former,
+  color, open_tasks }`. People: in a local-only vault the collaborators in `.allmend/members.json`
+  (`collaborator`); in a vault on a sync server the members in the device cache (`member`, with
+  `role`), a leftover collaborator a member has adding `collaborator` to that member's sources
+  (§Q4 (a) (product owner, 2026-12-01: recommendations)). Agents (`kind: agent`, handle `agent:<name>`): the same set `list_agents` knows
+  (R-3.3.88), worked out by one helper for both, with the sources `agent_config`, `in_use` (assigned
+  to any task, or holding an open one), `history` and `presence`, `name` its label and `color` its
+  colour. Then every handle in use on no list, as written (`in_use`): an `agent:` one is an agent
+  with its generated colour; a person one in a vault on a sync server is `former` (§Q5 (a)).
+  Handles match with their case folded, as `assign:` does (R-3.2.13). The order: people, then
+  agents, then handles in use only, each by display name (else handle) folded, then handle; the app
+  orders each group in the locale's collation. `open_tasks` counts the open tasks assigned to it.
+  `people_file()` gives Settings → People `{ vault, synced, collaborators: [{ handle, name,
+  open_tasks }], damaged, skipped, members_as_of }`; `default_person_handle(name)` the handle
+  `add_person` would give that name now (R-3.1.83). `list_assignees` stays (R-3.2.33). The desktop
+  commands are `core_people { scope }`, `core_people_file { vault }` and
+  `core_default_person_handle { vault, name }`; the WASM ones `people()`, `peopleFile()` and
+  `defaultPersonHandle(name)`. A person handle is `former` only against a member list this device has fetched and can read: with none yet, or a damaged one, nobody is called a former member (review question vault-core-session#2; assumed 2026-12-01, not confirmed).
+- **R-3.10.46** The people list's writes (docs/proposals/people-and-agents-list.md §3.5): `add_person(name, handle?)` adds a collaborator
+  (the default handle from the name, R-3.1.83) and returns the handle written; `set_person(handle,
+  name)` changes the display name only; `remove_person(handle)` removes it, tasks keeping their
+  `@assign`; `set_aside_members_file()` is "Start a new list" (R-3.1.82) and returns where the
+  damaged file went; `register_agent(name, label?)` records a connected agent (R-3.3.88) and returns
+  whether it wrote anything. Each is a compare-and-swap write of its one file, retried on the text
+  another program wrote, recorded in history as the caller's change (the app's `app`, the CLI's
+  `cli` or `--as`); one that changes nothing writes nothing. Errors: `invalid` with `field` `handle`,
+  `name` or `label` for what the rules refuse or a handle the file has; `notFound` with `field`
+  `handle` for one it doesn't; `invalid` with the refusal `syncedVault` for adding or renaming in a
+  vault on a sync server and `damagedMembersFile` for a file that can't be read; `conflict`. The
+  desktop commands are `core_add_person`, `core_set_person`, `core_remove_person`,
+  `core_set_aside_members_file` and `core_register_agent`; the WASM ones `addPerson`, `setPerson`,
+  `removePerson`, `setAsideMembersFile` and `registerAgent`.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

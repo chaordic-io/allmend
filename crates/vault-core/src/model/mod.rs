@@ -29,6 +29,14 @@ pub use tag::{Tag, TagError, TagOccurrence};
 pub use task::{DescriptionLine, Location, Task, TaskStatus, defined_status, status_spelling};
 pub use token::{Estimate, KnownKey, Priority, Token, TokenValueError};
 
+/// The agent a handle names (`agent:claude` → `claude`, the prefix in any letter case, R-3.10.33),
+/// if any. Quick capture and the session both read handles through it.
+pub(crate) fn agent_of(handle: &str) -> Option<&str> {
+    let prefix = handle.get(..6)?;
+    let name = handle.get(6..)?;
+    (prefix.eq_ignore_ascii_case("agent:") && !name.is_empty()).then_some(name)
+}
+
 use serde::{Deserialize, Serialize};
 
 /// A byte range in a note's text: `start..end`, UTF-8 byte offsets, end exclusive.

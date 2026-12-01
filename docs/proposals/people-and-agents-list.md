@@ -1,9 +1,9 @@
 ---
 title: People and agents list — one list of whom a task can be assigned to, from members, collaborators and connected agents
-status: proposal             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-01
 area: [ux, agents]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions: [2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md, 2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.md] # the docs/decisions/ files this proposal led to
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -700,8 +700,59 @@ owner's own direction of 2026-12-01 and only need a confirmation.
 
 ## Q-a. Answers
 
-<!-- Filled in when the user answers, with their words and the date. -->
+- **§Q1 (a)**, the owner's own direction: "So probably a members.json whether local only or
+  synced?" (product owner, 2026-12-01), after "what makes sense for both local only, as well as
+  synced from sync server, but available offline? I suspect .toml?" and "I think the list of
+  collaborators, if using sync server, should be synced on connection every time, so old users get
+  cleaned up." `.allmend/members.json` is a vault file of local-only vaults: a format addition in
+  docs/spec/01 ("Layout", "Members"), R-3.1.82.
+- **§Q1 to §Q10, each its recommended answer:** "take your recommendations." (product owner,
+  2026-12-01). §Q4 and §Q5 restate the owner's "synced on connection every time, so old users get
+  cleaned up".
+
+Recorded in decision 2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j; the
+technical choices in 2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.
 
 ## Built
 
-<!-- Conventions taken during the build, so they can be revisited. -->
+Steps 0 to 6 (the "(app sync)" row stays app sync's: the member cache is read when it exists, but
+nothing writes it yet, and `retire_members_file` is not built). Spec: R-3.1.82 to R-3.1.84,
+R-3.3.105, R-3.3.106, R-3.6.122 to R-3.6.124, R-3.10.45, R-3.10.46, and R-3.2.33, R-3.3.4, R-3.3.42,
+R-3.3.88, R-3.6.17, R-3.6.18, R-3.6.68, R-3.6.78 and R-3.7.9 amended.
+
+- **Step 1, the capture fix:** a capture handle is a letter or digit then letters, digits, `_`,
+  `.`, `-`, or `agent:` followed by such a name; `@agent:` alone, `@agent:x)` and `@sam:x` stay
+  text (R-3.7.9). A regression test in the grammar, the MCP `capture` tool and `allmend add`, and
+  property tests: any valid handle assigns, and the title never keeps an assign token.
+- **The file:** `crates/vault-core/src/vault/members.rs`; the canonical form written by hand, one
+  entry per line, entries without a valid handle kept and sorted last; a file not UTF-8, not JSON,
+  of another shape, without `version` 1 or of a newer version is damaged.
+- **A remote** is `.allmend/local/remote.json` (R-3.3.62).
+- **Damaged file:** "Start a new list" moves it aside as `.allmend/members.json.damaged-<YYYYMMDDTHHMMSSZ>`
+  (UTC), recorded in history (assumed 2026-12-01, not confirmed).
+- **Synced vault:** add and rename are refused (refusal `syncedVault`); remove is allowed for
+  leftovers, and the last one removes the file (assumed 2026-12-01, not confirmed). "Members as
+  of" reads the cache's `as_of`.
+- **Handles:** the rule is vault-core's `PersonHandle::parse`, which the server's `Handle::parse`
+  calls (one implementation, E2); both are tested on the case table
+  `crates/vault-core/src/vault/person_handles.txt`, with a proptest that they agree; the default
+  handle also drops a leading `-` or `_` and a trailing `-`, and is `person` when nothing is left.
+- **`people()`:** agents come from one helper shared with `list_agents` (`known_agents`); an agent
+  assigned only on a closed task is listed as in use (it isn't on the Agents page); the cache and
+  file are read on every call. `default_person_handle(name)` gives the picker and Settings the
+  handle an add would write.
+- **Lint:** `invalid-members-file`, `invalid-member-entry`, `members-file-on-server`, warnings
+  (R-3.1.84).
+- **CLI and MCP:** `allmend people [add|rename|remove]` with the text output of R-3.3.105 (its
+  wording assumed 2026-12-01, not confirmed); `list_people` read-only; the agent guide is version
+  20.
+- **App:** the `AssigneePicker` combobox in the detail panel also opens on a click, listing
+  everyone before anything is typed (assumed 2026-12-01, not confirmed); the capture `@` picker
+  lists the people list with names; the filter's options are named from it; Settings → People is
+  one block per mounted vault, after Agents.
+- **Connect** registers the agent as soon as the setup is given: Connect done, or the sandbox or
+  Copy setup shown (assumed 2026-12-01, not confirmed).
+- **Not built this round:** "Give this to an agent" (R-3.6.85) still lists agents as before, not
+  through the picker.
+- **e2e:** the journeys in `app/src/test/e2e/people.e2e.ts` (connect then assign by typing,
+  add a collaborator from the picker, capture `@agent:claude`), on web and desktop.

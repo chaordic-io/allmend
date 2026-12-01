@@ -138,6 +138,14 @@ pub enum Command {
     // R-3.10.39.
     /// List the templates: the notes in the templates folder (`templates` in the config).
     Templates,
+    // R-3.3.105.
+    /// List whom tasks can be assigned to (the vault's people and agents), or change the local
+    /// vault's collaborators: `allmend people add|rename|remove`.
+    People {
+        /// What to do; none lists them.
+        #[command(subcommand)]
+        command: Option<PeopleCommand>,
+    },
     // R-3.3.102.
     /// List the procedures: the notes marked `type: procedure`, with their project and inputs.
     Procedures {
@@ -339,6 +347,39 @@ pub enum HistoryCommand {
     /// Apply the retention rules now (they also run when a vault opens, at most once a day):
     /// changes older than 30 days are merged into one per file and day.
     Compact,
+}
+
+/// People commands (R-3.3.105): the collaborators of a local-only vault, in
+/// `.allmend/members.json`. A collaborator is a name to assign tasks to; it grants no access.
+#[derive(Debug, Subcommand)]
+pub enum PeopleCommand {
+    /// Add a collaborator: `<name>`, with the handle `--handle` gives or one made from the name.
+    Add {
+        /// The display name, e.g. "Lee Chen".
+        name: String,
+        /// The handle tasks are assigned with (`@assign(<handle>)`): 1 to 32 of a-z, 0-9, - and
+        /// _ (default: from the name, `lee-chen`).
+        #[arg(long)]
+        handle: Option<String>,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    /// Change a collaborator's display name; the handle, and so every task, stays.
+    Rename {
+        /// The collaborator's handle.
+        handle: String,
+        /// The new display name.
+        name: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    /// Remove a collaborator; tasks assigned to them keep the assignment.
+    Remove {
+        /// The collaborator's handle.
+        handle: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
 }
 
 /// Remote commands.
@@ -940,11 +981,24 @@ mod tests {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        assert!(
-            intro.contains(
-                "claims, `add`, `done`, `edit`, `undo` and every `note` and `file` command"
-            )
-        );
+        // R-3.3.105: `people add`, `rename` and `remove` take `--as` too, so the intro names
+        // them (review finding vault-mcp#1: it left them out).
+        let people = args.find_subcommand("people").unwrap();
+        for name in ["add", "rename", "remove"] {
+            let longs: BTreeSet<&str> = people
+                .find_subcommand(name)
+                .unwrap()
+                .get_arguments()
+                .filter_map(clap::Arg::get_long)
+                .collect();
+            assert!(
+                longs.contains("as") && longs.contains("instance"),
+                "people {name}"
+            );
+        }
+        assert!(intro.contains(
+            "claims, `add`, `done`, `edit`, `undo`, `people add`/`rename`/`remove` and every `note` and `file` command"
+        ));
     }
 
     #[test]

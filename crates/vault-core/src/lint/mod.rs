@@ -116,11 +116,20 @@ pub enum Code {
     ProcedureBranchPending,
     /// `procedure-loop`: a section was added to one run more than ten times (R-3.1.80).
     ProcedureLoop,
+    /// `invalid-members-file`: `.allmend/members.json` can't be read, so the vault's
+    /// collaborators list is empty and the file is never saved over (R-3.1.84).
+    InvalidMembersFile,
+    /// `invalid-member-entry`: an entry of `.allmend/members.json` is skipped: no valid handle,
+    /// or one listed twice (R-3.1.84).
+    InvalidMemberEntry,
+    /// `members-file-on-server`: a vault on a sync server has a `.allmend/members.json`; its
+    /// people are its members, so the collaborators are leftovers (R-3.1.84).
+    MembersFileOnServer,
 }
 
 impl Code {
     /// Every code.
-    pub const ALL: [Code; 34] = [
+    pub const ALL: [Code; 37] = [
         Self::InvalidFrontmatter,
         Self::MalformedToken,
         Self::InvalidDate,
@@ -155,6 +164,9 @@ impl Code {
         Self::UnknownProcedure,
         Self::ProcedureBranchPending,
         Self::ProcedureLoop,
+        Self::InvalidMembersFile,
+        Self::InvalidMemberEntry,
+        Self::MembersFileOnServer,
     ];
 
     /// The stable code string.
@@ -195,6 +207,9 @@ impl Code {
             Self::UnknownProcedure => "unknown-procedure",
             Self::ProcedureBranchPending => "procedure-branch-pending",
             Self::ProcedureLoop => "procedure-loop",
+            Self::InvalidMembersFile => "invalid-members-file",
+            Self::InvalidMemberEntry => "invalid-member-entry",
+            Self::MembersFileOnServer => "members-file-on-server",
         }
     }
 

@@ -43,6 +43,15 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     templateText: (template, into) => record("templateText", { text: `${template}>${into ?? ""}`, cursor: null }),
     // The agent's name goes into the call's name, so a test sees what the module was handed.
     setAgent: (name) => record(`setAgent ${name}`, undefined),
+    people: () => record("people", [{ vault: id, handle: "sam" }]),
+    peopleFile: () => record("peopleFile", { vault: id, synced: false, collaborators: [], damaged: null, skipped: [], members_as_of: null }),
+    defaultPersonHandle: (name) => record(`defaultPersonHandle ${name}`, "lee"),
+    // `String(...)` so an `undefined` the adapter should have made `null` shows as such.
+    addPerson: (name, handle) => record(`addPerson ${name} ${String(handle)}`, handle ?? "lee"),
+    setPerson: (handle, name) => record(`setPerson ${handle} ${name}`, undefined),
+    removePerson: (handle) => record(`removePerson ${handle}`, undefined),
+    setAsideMembersFile: () => record("setAsideMembersFile", ".allmend/members.json.damaged-x"),
+    registerAgent: (name, label) => record(`registerAgent ${name} ${String(label)}`, true),
     readNote: (n) => record("readNote", { text: n }),
     backlinks: () => record("backlinks", []),
     resolveLink: (from, link) => record("resolveLink", { note: `${from}>${(link as { target: string }).target}` }),

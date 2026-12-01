@@ -4,6 +4,8 @@ import type {
   AgentChange,
   AgentReads,
   AgentSummary,
+  PeopleFile,
+  Person,
   ApplyResult,
   AssignChoice,
   AttachmentInfo,
@@ -114,6 +116,22 @@ export interface CoreApi {
   listAgents(scope: VaultScope): Promise<readonly AgentSummary[]>;
   /** An agent's `label`, `color` or `claim` in the vault's `config.toml`, written as the app (R-3.3.88). */
   setAgent(vault: VaultId, name: string, change: AgentChange): Promise<void>;
+  /** Whom a task can be assigned to in the scope's vaults (R-3.10.45): people, then agents, then handles in use only, vault after vault. */
+  people(scope: VaultScope): Promise<readonly Person[]>;
+  /** A vault's collaborators file for Settings → People (R-3.10.45). */
+  peopleFile(vault: VaultId): Promise<PeopleFile>;
+  /** The handle a collaborator named `name` would get now (R-3.10.45), shown before saving. */
+  defaultPersonHandle(vault: VaultId, name: string): Promise<string>;
+  /** Adds a collaborator to a local vault's `.allmend/members.json` (R-3.10.46); the handle written (from the name when none is given). */
+  addPerson(vault: VaultId, name: string, handle?: string): Promise<string>;
+  /** Changes a collaborator's display name (R-3.10.46); the handle stays. */
+  setPerson(vault: VaultId, handle: string, name: string): Promise<void>;
+  /** Removes a collaborator (R-3.10.46); their tasks keep the assignment. */
+  removePerson(vault: VaultId, handle: string): Promise<void>;
+  /** "Start a new list": moves a collaborators file that can't be read aside (R-3.10.46); where it went. */
+  setAsideMembersFile(vault: VaultId): Promise<string>;
+  /** Records a connected agent as `[agents.<name>]` in `config.toml` (R-3.10.46, R-3.6.124); whether anything was written. */
+  registerAgent(vault: VaultId, name: string, label?: string): Promise<boolean>;
   /** Each agent's activity by local day in the scope's vaults (R-3.10.37): one entry per vault an agent changed. */
   agentActivity(scope: VaultScope): Promise<readonly AgentActivity[]>;
   /** What agents read through Allmend, grouped for the timeline (R-3.10.36), newest first; the web keeps none. */

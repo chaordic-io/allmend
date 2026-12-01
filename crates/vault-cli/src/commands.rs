@@ -286,6 +286,7 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             json!({ "project": project }),
             output::procedures,
         ),
+        Command::People { command } => crate::notes::people(given, command, json, out),
         Command::Run { run, who } => crate::notes::run(given, &run, &who, json, out),
         Command::Procedure { command } => crate::notes::procedure(given, &command, json, out),
         Command::Lint { fix } => lint_cmd(given, fix, json, out),
@@ -673,6 +674,8 @@ fn lint_cmd(
     );
     // The settings' own problems (R-3.1.74), after the notes'.
     diagnostics.extend(lint::lint_config(&session.config()));
+    // The collaborators file's (R-3.1.84).
+    diagnostics.extend(session.members_diagnostics().map_err(api_failure)?);
     let problems = diagnostics
         .iter()
         .filter(|d| d.severity != Severity::Info)

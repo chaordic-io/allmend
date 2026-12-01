@@ -59,6 +59,14 @@ export interface WebVaultLike {
   agentActivity(): unknown;
   agentReads(filter: unknown): unknown;
   setAgent(name: string, change: unknown): unknown;
+  people(): unknown;
+  peopleFile(): unknown;
+  defaultPersonHandle(name: string): unknown;
+  addPerson(name: string, handle: string | null): unknown;
+  setPerson(handle: string, name: string): unknown;
+  removePerson(handle: string): unknown;
+  setAsideMembersFile(): unknown;
+  registerAgent(name: string, label: string | null): unknown;
   readNote(note: string): unknown;
   backlinks(note: string): unknown;
   resolveLink(from: string, link: unknown): unknown;
@@ -313,6 +321,20 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
       call(async () => {
         await write(get(vault), (v) => v.setAgent(name, change));
       }),
+    people: (scope) => call(() => all(scope, (v) => v.people())),
+    peopleFile: (vault) => call(() => read(get(vault), (v) => v.peopleFile())),
+    defaultPersonHandle: (vault, name) => call(() => read(get(vault), (v) => v.defaultPersonHandle(name))),
+    addPerson: (vault, name, handle) => call(() => write(get(vault), (v) => v.addPerson(name, handle ?? null))),
+    setPerson: (vault, handle, name) =>
+      call(async () => {
+        await write(get(vault), (v) => v.setPerson(handle, name));
+      }),
+    removePerson: (vault, handle) =>
+      call(async () => {
+        await write(get(vault), (v) => v.removePerson(handle));
+      }),
+    setAsideMembersFile: (vault) => call(() => write(get(vault), (v) => v.setAsideMembersFile())),
+    registerAgent: (vault, name, label) => call(() => write(get(vault), (v) => v.registerAgent(name, label ?? null))),
     agentActivity: (scope) => call(() => all(scope, (v) => v.agentActivity())),
     agentReads: (scope, filter) => call(() => all(scope, (v) => v.agentReads(filter))),
     // The web runs no `allmend mcp`, so it keeps no read log (R-3.3.97): always off, nothing to forget.

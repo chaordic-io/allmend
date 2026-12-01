@@ -65,6 +65,7 @@ The same tools are available over two transports:
 | `note_history` | `path`, `limit?` (50) | read-only: a note's versions, newest first, as far as history keeps them, across renames, one entry per author's sitting (SPEC R-3.10.41) |
 | `read_version` | `path`, `change` | read-only: a version's `text`, `rev` and `compare` (the lines from it to the text now); `unavailable` once history no longer has it |
 | `deleted_notes` | `since?` | read-only: the notes deleted within the history retention, with the `change` that restores each |
+| `list_people` | | read-only: whom tasks can be assigned to, people and agents: `handle` (use it exactly in `@assign(…)`), `name`, `kind`, `sources`, `role`, `former`, `open_tasks`; no tool writes the list (SPEC R-3.3.106, R-3.10.45) |
 | `restore_version` | `path`, `change`, `expected_rev?` | writes a version back as a new change (undoable); `expected_rev` needed while the note exists; a deleted note whose path is taken comes back as `<name> (restored YYYY-MM-DD).md`; only over the agent's own changes (`not_permitted`); marked destructive (SPEC R-3.10.42) |
 | `undo` | `changes?` or `since?` (with `until?`, `actor?`, `actor_kind?`), `dry_run?` | undoes changes newest first: what is clean is undone, the rest listed in `skipped` with its reason and left, never written with a conflict; `dry_run` reports only; an agent undoes only its own changes (`not_permitted`); marked destructive (SPEC R-3.10.42) |
 
@@ -116,6 +117,8 @@ allmend attachments [--note <note>]     # files that are not notes, with the not
 allmend note new <title> [--folder F] [--template T]   # a note titled <title> (file name made portable); from template T (SPEC R-3.3.69)
 allmend templates [--json]              # the templates: the notes in the templates folder, by title
 allmend procedures [--project P] [--json]   # the procedures (notes marked type: procedure), with project and inputs (SPEC R-3.3.102)
+allmend people [--json]                 # whom tasks can be assigned to: collaborators or members, agents, handles in use (SPEC R-3.3.105)
+allmend people add <name> [--handle h] [--as agent:claude]   # a local vault's collaborator in .allmend/members.json; rename <handle> <name>, remove <handle>; exit 2 in a synced vault
 allmend run <procedure> [--set name=value]… [--note N] [--heading H] [--project P] [--title T] [--as agent:claude]   # start a run: the steps as tasks, inputs filled in
 allmend done <id> --option <n|label>    # decide: tick the option, cancel the others and complete; a run adds the chosen branch (SPEC R-3.1.79)
 allmend procedure mark|unmark <note>    # write or remove type: procedure

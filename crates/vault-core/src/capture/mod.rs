@@ -1070,11 +1070,19 @@ impl Parser<'_> {
         self.word(i)?;
         let t = &self.toks[i];
         let handle = self.input[t.start..t.core_end].strip_prefix('@')?;
-        let ok = handle
+        // `@agent:` with nothing after the colon is no handle: the colon was read as punctuation.
+        if handle.eq_ignore_ascii_case("agent") && self.input[t.core_end..t.end].starts_with(':') {
+            return None;
+        }
+        // An agent is `agent:<name>` (R-3.2.33): the name follows the same rule as a person's
+        // handle here.
+        // The prefix counts in any letter case, as everywhere else (R-3.10.33).
+        let name = crate::model::agent_of(handle).unwrap_or(handle);
+        let ok = name
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphanumeric())
-            && handle
+            && name
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
             // The format's own token keys (`@due`, `@status`, …) are never assignees (R-3.7.9).

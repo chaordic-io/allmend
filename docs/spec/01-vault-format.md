@@ -10,6 +10,7 @@ variations, and write the canonical form when the app itself changes a line.
 my-vault/
   .allmend/
     config.toml        # synced: vault settings
+    members.json       # synced, local-only vaults: the collaborators tasks can be assigned to (SPEC R-3.1.82)
     local/             # NOT synced: index.sqlite, sync state, caches, the write lock (SPEC R-3.3.7)
   AGENTS.md            # conventions for agents (its marked block is kept current; the rest is yours)
   Inbox.md             # default capture target (configurable)
@@ -162,7 +163,7 @@ is the line text with tokens removed. Tags (`#tag`) and links (`[[...]]`) stay i
 | `@every(rule)` | recurrence (see below) | `@every(monday)`, `@every(2w)`, `@every(month on 1)` |
 | `@p(high\|medium\|low)` | priority; no token means none | `@p(high)` |
 | `@est(duration)` | estimate | `@est(30m)`, `@est(2h)` |
-| `@assign(handle)` | assignee, a person or an agent (`agent:<name>`), repeatable | `@assign(sam)`, `@assign(agent:claude)` |
+| `@assign(handle)` | assignee, a person or an agent (`agent:<name>`), repeatable; any value the format takes, the vault's people listed in [Members](#members) | `@assign(sam)`, `@assign(agent:claude)` |
 | `@blocked-by(id)` | waits on the task with that `@id`, repeatable; while one of them is open the task counts as blocked, which is never written as a status (SPEC R-3.1.70, R-3.2.34) | `@blocked-by(t-8f2k)` |
 | `@project(key)` | explicit project membership (see Projects) | `@project(website)` |
 | `@done(date)` | when it was completed: the app, CLI and MCP write the instant in UTC; a date alone (by hand, by an agent) reads as that day | `@done(2026-11-25T16:52Z)`, `@done(2026-11-25)` |
@@ -513,6 +514,41 @@ appends, removes and moves one line at a time; renames rewrite the links as in a
 
 Not built yet: the app adding a `## Completed` section listing tasks finished that day, as links,
 opt-in per vault because it writes to files.
+
+## Members
+
+Whom a task can be assigned to (SPEC R-3.1.82, R-3.1.83, R-3.10.45;
+docs/proposals/people-and-agents-list.md; decision
+2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j). A local-only vault keeps
+its collaborators in `.allmend/members.json`, a vault file only vault-core writes, so it travels
+with the vault. A vault on a sync server (one with a remote, `.allmend/local/remote.json`) keeps its
+members in the device cache `.allmend/local/sync/members.json` instead, replaced in full from the
+server and never synced. Both have one shape:
+
+```json
+{
+  "version": 1,
+  "members": [
+    {"handle": "lee-chen", "name": "Lee Chen", "kind": "person"},
+    {"handle": "sam", "name": "Sam Meier", "kind": "person"}
+  ]
+}
+```
+
+- `handle`: 1 to 32 of `a-z 0-9 - _`, starting with a letter or digit (the server's member handle
+  rule, SPEC R-3.8.9), never a token key (`due`, `p`, …), unique; what `@assign(…)` holds. The
+  default comes from the name ("Lee Chen" → `lee-chen`, "Zoë" → `zoe`, then `-2`, `-3` while taken).
+- `name`: optional display name, one line of 1 to 64 characters without spaces around it.
+- `kind`: `person`. `role` (`owner`, `editor`, `viewer`) only in the cache; the cache may carry
+  `as_of`, when it was replaced.
+
+Written canonically: one entry per line, in handle order, two-space indent, a trailing newline, so
+two devices' edits merge line by line; unknown keys are kept. Read forgivingly: no file is an empty
+list; a file that can't be read is reported (`allmend lint`, Settings) and never saved over until
+"Start a new list" moves it aside as `members.json.damaged-<UTC time>`; an entry without a valid
+handle is skipped and kept. A collaborator is a label and grants no access. In a vault on a sync
+server the file's collaborators are leftovers: never offered, and only removed. Agents are not
+listed here: they stay in `config.toml`'s `[agents.<name>]`.
 
 ## AGENTS.md
 

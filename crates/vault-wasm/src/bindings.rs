@@ -508,6 +508,71 @@ impl WebVault {
         write_session!(self, |s| s.set_agent(name, &c, &APP).map_err(|e| err(&e)))
     }
 
+    /// `people`: whom a task can be assigned to (R-3.10.45).
+    pub fn people(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.people().map_err(|e| err(&e))?))
+    }
+
+    /// `peopleFile`: the collaborators file for Settings → People (R-3.10.45).
+    #[wasm_bindgen(js_name = peopleFile)]
+    pub fn people_file(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.people_file().map_err(|e| err(&e))?))
+    }
+
+    /// `defaultPersonHandle`: the handle a collaborator named `name` would get now (R-3.10.45).
+    #[wasm_bindgen(js_name = defaultPersonHandle)]
+    pub fn default_person_handle(&self, name: &str) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(
+            &s.default_person_handle(name).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `addPerson`: adds a collaborator as the app (R-3.10.46); the handle written. Call
+    /// `flush` afterwards.
+    #[wasm_bindgen(js_name = addPerson)]
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
+    pub fn add_person(&self, name: &str, handle: Option<String>) -> Result<JsValue, JsValue> {
+        write_session!(self, |s| to_js(
+            &s.add_person(name, handle.as_deref(), &APP)
+                .map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `setPerson`: a collaborator's display name, as the app (R-3.10.46); call `flush`
+    /// afterwards.
+    #[wasm_bindgen(js_name = setPerson)]
+    pub fn set_person(&self, handle: &str, name: &str) -> Result<(), JsValue> {
+        write_session!(self, |s| s
+            .set_person(handle, name, &APP)
+            .map_err(|e| err(&e)))
+    }
+
+    /// `removePerson`: removes a collaborator, as the app (R-3.10.46); call `flush` afterwards.
+    #[wasm_bindgen(js_name = removePerson)]
+    pub fn remove_person(&self, handle: &str) -> Result<(), JsValue> {
+        write_session!(self, |s| s.remove_person(handle, &APP).map_err(|e| err(&e)))
+    }
+
+    /// `setAsideMembersFile`: "Start a new list" (R-3.10.46); where the damaged file went.
+    /// Call `flush` afterwards.
+    #[wasm_bindgen(js_name = setAsideMembersFile)]
+    pub fn set_aside_members_file(&self) -> Result<JsValue, JsValue> {
+        write_session!(self, |s| to_js(
+            &s.set_aside_members_file(&APP).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `registerAgent`: records a connected agent in `config.toml` (R-3.10.46); whether
+    /// anything was written. Call `flush` afterwards.
+    #[wasm_bindgen(js_name = registerAgent)]
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
+    pub fn register_agent(&self, name: &str, label: Option<String>) -> Result<JsValue, JsValue> {
+        write_session!(self, |s| to_js(
+            &s.register_agent(name, label.as_deref(), &APP)
+                .map_err(|e| err(&e))?
+        ))
+    }
+
     /// `readNote`: a note's text, hash and `ParsedNote`.
     #[wasm_bindgen(js_name = readNote)]
     pub fn read_note(&self, note: &str) -> Result<JsValue, JsValue> {

@@ -13,6 +13,7 @@ import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { AgentsSection } from "./AgentsSection";
 import { HistorySetting } from "./HistorySetting";
+import { PeopleSection } from "../people/PeopleSection";
 
 /** The last part of a folder's path, `\\` or `/` separated: the name an unavailable vault is shown by. */
 function folderName(folder: string): string {
@@ -30,7 +31,7 @@ const DATE_FORMAT_LABELS: Readonly<Record<DateFormat, MessageKey>> = {
 
 const THEME_LABELS = { system: "theme.system", light: "theme.light", dark: "theme.dark" } as const;
 
-/** Settings: the mounted vaults, the agents (R-3.6.78), the vaults' version history (R-3.6.113), the language, the date format, the theme, and the sync server (phase 2). */
+/** Settings: the mounted vaults, the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, and the sync server (phase 2). */
 export function SettingsView() {
   const t = useT();
   const platform = usePlatform();
@@ -86,6 +87,7 @@ export function SettingsView() {
         {!platform.canPickFolder && !platform.browserStorage && <p className="detail__empty">{t("vault.none.unsupported")}</p>}
       </section>
       <AgentsSection />
+      <PeopleSection />
       <HistorySetting />
       <section className="settings__section" aria-labelledby={languageId}>
         <h2 id={languageId}>{t("language.label")}</h2>

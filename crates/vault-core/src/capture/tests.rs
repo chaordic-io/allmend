@@ -678,6 +678,32 @@ fn format_token_keys_are_never_assignees() {
     }
 }
 
+// R-3.7.9 regression: `@agent:<name>` assigns the agent; before the fix the `:` kept it in the
+// title (docs/proposals/people-and-agents-list.md §1).
+#[test]
+fn an_agent_handle_assigns() {
+    table(&[
+        (
+            "Draft shortlist @agent:claude @sam",
+            "Draft shortlist",
+            &["assign=agent:claude", "assign=sam"],
+        ),
+        (
+            "Ask @agent:claude-desktop.",
+            "Ask.",
+            &["assign=agent:claude-desktop"],
+        ),
+        ("Ask @agent: now", "Ask @agent: now", &[]),
+        ("Ask @agent:x) now", "Ask @agent:x) now", &[]),
+        ("Ask @agent:due", "Ask", &["assign=agent:due"]),
+        ("Ask @sam:x", "Ask @sam:x", &[]),
+        ("Ask @agent::x", "Ask @agent::x", &[]),
+        // The prefix counts in any letter case (R-3.10.33).
+        ("Ask @Agent:claude", "Ask", &["assign=Agent:claude"]),
+        ("Ask @AGENT:claude", "Ask", &["assign=AGENT:claude"]),
+    ]);
+}
+
 // R-3.7.9
 #[test]
 fn assignees_and_targets() {
@@ -1611,6 +1637,62 @@ proptest! {
             prop_assert_eq!(reads, next.map(|x| x.to_string()), "{}", yearless);
         } else {
             prop_assert_eq!(reads, None, "{}", yearless);
+        }
+    }
+}
+
+/// A handle quick capture assigns (R-3.7.9): a person's, or an agent's as `agent:<name>`, never a
+/// token key of the format.
+fn a_handle() -> impl Strategy<Value = String> {
+    (
+        "[A-Za-z0-9]([A-Za-z0-9_.-]{0,14}[A-Za-z0-9])?",
+        // An agent's prefix, in any letter case (R-3.10.33), or none.
+        proptest::option::of("[aA][gG][eE][nN][tT]"),
+    )
+        .prop_filter("a token key is no handle", |(name, agent)| {
+            agent.is_some()
+                || !crate::model::KnownKey::ALL
+                    .iter()
+                    .any(|k| k.as_str().eq_ignore_ascii_case(name))
+        })
+        .prop_map(|(name, agent)| match agent {
+            Some(prefix) => format!("{prefix}:{name}"),
+            None => name,
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    // R-3.7.9: any valid handle, an agent's or a person's, assigns, wherever it stands among
+    // plain words, and the title never keeps the `@handle` that assigned.
+    #[test]
+    fn any_handle_assigns_and_leaves_the_title(
+        handle in a_handle(),
+        before in prop::collection::vec(prop::sample::select(&["Draft", "the", "shortlist", "x"][..]), 1..4),
+        after in prop::collection::vec(prop::sample::select(&["now", "please", "a"][..]), 0..3),
+        punct in prop::sample::select(&["", ",", ".", ":", "!"][..]),
+        ctx in any_ctx(),
+    ) {
+        let input = format!("{} @{handle}{punct} {}", before.join(" "), after.join(" "));
+        let c = parse(&input, &ctx);
+        prop_assert_eq!(&c.assign, &vec![handle.clone()], "{}", input);
+        prop_assert!(
+            !c.title.split_whitespace().any(|w| w.trim_end_matches([',', '.', ':', '!']) == format!("@{handle}")),
+            "{} kept in {:?}", handle, c.title
+        );
+    }
+
+    // R-3.7.9: whatever the input, no assignee is left in the title as `@<handle>`.
+    #[test]
+    fn the_title_never_keeps_an_assign_token(input in input(), ctx in any_ctx()) {
+        let c = parse(&input, &ctx);
+        for a in &c.assign {
+            let token = format!("@{a}");
+            prop_assert!(
+                !c.title.split_whitespace().any(|w| w.trim_end_matches([',', '.', ';', ':', '!', '?']) == token),
+                "{:?} kept in {:?} from {:?}", token, c.title, input
+            );
         }
     }
 }

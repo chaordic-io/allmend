@@ -393,6 +393,50 @@ export interface AgentSummary {
   readonly counts: AgentCounts;
 }
 
+/** session::api::PersonKind (R-3.10.45). */
+export type PersonKind = "person" | "agent";
+
+/** session::api::PersonSource: where an entry of the people list comes from (R-3.10.45). */
+export type PersonSource = "member" | "collaborator" | "agent_config" | "in_use" | "history" | "presence";
+
+/** session::api::Person: whom a task can be assigned to (R-3.10.45). */
+export interface Person {
+  readonly vault: VaultId;
+  /** As written in `@assign(…)`: `sam`, `agent:claude`. */
+  readonly handle: string;
+  /** A collaborator's or member's display name, an agent's label. */
+  readonly name: string | null;
+  readonly kind: PersonKind;
+  readonly sources: readonly PersonSource[];
+  /** A member's role, from the device's member cache. */
+  readonly role: string | null;
+  /** A person handle in use in a synced vault that no member has (only against a member cache this device has and can read, R-3.10.45). */
+  readonly former: boolean;
+  /** An agent's colour (R-3.3.88). */
+  readonly color: AgentColor | null;
+  readonly open_tasks: number;
+}
+
+/** session::api::Collaborator: one entry of `.allmend/members.json` (R-3.1.82). */
+export interface Collaborator {
+  readonly handle: string;
+  readonly name: string | null;
+  readonly open_tasks: number;
+}
+
+/** session::api::PeopleFile: a vault's collaborators file for Settings → People (R-3.10.45). */
+export interface PeopleFile {
+  readonly vault: VaultId;
+  /** On a sync server: its people are its members, the collaborators are leftovers. */
+  readonly synced: boolean;
+  readonly collaborators: readonly Collaborator[];
+  /** Why the file can't be read; it is never saved over until "Start a new list". */
+  readonly damaged: string | null;
+  readonly skipped: readonly string[];
+  /** When the member cache was last replaced, RFC 3339. */
+  readonly members_as_of: string | null;
+}
+
 /** How an agent reached the vault's folder (R-3.3.83): a FUSE or 9P mount is a sandbox's or a VM's. One list, platform/agents.ts's MOUNTS, pinned to vault_core's Mount. */
 export type AgentMount = Mount;
 

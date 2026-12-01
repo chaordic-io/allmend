@@ -8,7 +8,7 @@ import type { VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
 import { callsOf, type FakeAgents } from "../../test/fakeAgents";
-import { VAULT } from "../../test/fakeCore";
+import { agentOf, VAULT, type FakeCore } from "../../test/fakeCore";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
 import { lastCheck } from "../agents/sandboxChecks";
 import { CHECK_POLL_MS, HINT_AFTER_MS, POLL_MS } from "./ConnectDialog";
@@ -20,17 +20,18 @@ afterEach(() => {
 
 type User = ReturnType<typeof userEvent.setup>;
 
-async function openConnect({ platform = createFakePlatform("desktop"), vaults }: { platform?: FakePlatform; vaults?: VaultSummary[] } = {}) {
+async function openConnect({ platform = createFakePlatform("desktop"), vaults, prepare }: { platform?: FakePlatform; vaults?: VaultSummary[]; prepare?: (core: FakeCore) => void } = {}) {
   window.location.hash = "#/settings";
   const core = createDemoCore({ conflicts: false });
   if (vaults !== undefined) core.data.vaults = vaults;
+  prepare?.(core);
   const user: User = vi.isFakeTimers() ? userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) }) : userEvent.setup();
   renderApp({ core, platform });
   const open = await screen.findByRole("button", { name: en["agents.connect"] });
   await user.click(open);
   const dialog = await screen.findByRole("dialog", { name: en["connect.title"] });
   await within(dialog).findByRole("heading", { name: en["connect.step.agent"] });
-  return { dialog, user, open, agents: present(platform.agents) };
+  return { dialog, user, open, agents: present(platform.agents), core };
 }
 
 const choose = (dialog: HTMLElement, name: RegExp | string) => within(dialog).getByRole("button", { name: typeof name === "string" ? new RegExp(`^${name}`) : name });
@@ -43,6 +44,14 @@ async function toDetails(dialog: HTMLElement, user: User, target: string, way?: 
     await user.click(choose(dialog, way));
   }
   await within(dialog).findByRole("heading", { name: en["connect.step.details"] });
+}
+
+/** Picks Cursor's Connect, reviews the change and presses Connect. */
+async function connectCursor(dialog: HTMLElement, user: User) {
+  await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+  await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+  await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+  await user.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
 }
 
 const PLAN_REQUEST = (target: string, agent: string, readOnly = false) => ({ target, vault: VAULT.id, agent, readOnly });
@@ -164,10 +173,7 @@ describe("R-3.6.78: the Connect dialog", () => {
   it("R-3.6.76: a file changed since the review is planned again and shown again", async () => {
     const { dialog, user, agents } = await openConnect();
     agents.connectOutcomes.push("changedSincePlan");
-    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
-    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
-    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
-    await user.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
+    await connectCursor(dialog, user);
     expect(await within(dialog).findByText(en["connect.review.changed"])).toBeInTheDocument();
     expect(within(dialog).getByRole("heading", { name: en["connect.step.review"] })).toBeInTheDocument();
     expect(callsOf(agents, "plan")).toHaveLength(2);
@@ -593,6 +599,106 @@ describe("R-3.6.78: Copy setup", () => {
     expect(callsOf(agents, "plan")).toEqual([PLAN_REQUEST("other", "helper")]);
     await user.click(within(dialog).getByRole("button", { name: en["connect.checkConnection"] }));
     await within(dialog).findByRole("heading", { name: "Waiting for agent:helper…" });
+  });
+});
+
+describe("R-3.6.124: Connect records the agent in the vault's list", () => {
+  /** Another agent named "helper", to its Copy setup step. */
+  const toHelperCopy = async (dialog: HTMLElement, user: Awaited<ReturnType<typeof openConnect>>["user"]) => {
+    await toDetails(dialog, user, en["connect.other"]);
+    await user.type(within(dialog).getByRole("textbox", { name: en["connect.name"] }), "helper");
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.copy"] });
+  };
+  const say = (key: keyof typeof en, values: Record<string, string>) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
+
+  it("says what the name becomes, then records the agent with the row's product name once it is connected", async () => {
+    const { dialog, user, core } = await openConnect();
+    await toDetails(dialog, user, "Claude Code", en["connect.how.connect"]);
+    const name = within(dialog).getByRole("textbox", { name: en["connect.name"] });
+    const hint = say("connect.name.hint", { handle: "@agent:claude" });
+    expect(name).toHaveAccessibleDescription(hint);
+    await user.clear(name);
+    await user.type(name, "claude-laptop");
+    expect(name).toHaveAccessibleDescription(say("connect.name.hint", { handle: "@agent:claude-laptop" }));
+    expect(core.registered).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    expect(core.registered).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Claude Code…" });
+    await waitFor(() => {
+      expect(core.registered).toEqual([{ vault: VAULT.id, name: "claude-laptop", label: "Claude Code" }]);
+    });
+    // The agent is in the people list at once, with its product name.
+    expect((await core.people({ kind: "vault", vault: VAULT.id })).map((p) => [p.handle, p.name])).toContainEqual(["agent:claude-laptop", "Claude Code"]);
+  });
+
+  it("says when the vault knows the agent already: its tasks and history carry over", async () => {
+    const { dialog, user } = await openConnect({
+      prepare: (core) => {
+        core.data.agents = [agentOf("Claude", { configured: true })];
+      },
+    });
+    await toDetails(dialog, user, "Claude Code", en["connect.how.connect"]);
+    const name = within(dialog).getByRole("textbox", { name: en["connect.name"] });
+    await waitFor(() => {
+      expect(name).toHaveAccessibleDescription(en["connect.name.known"]);
+    });
+  });
+
+  it("records it as soon as Copy setup is shown, Another agent without a label", async () => {
+    const { dialog, user, core } = await openConnect();
+    await toHelperCopy(dialog, user);
+    await waitFor(() => {
+      expect(core.registered).toEqual([{ vault: VAULT.id, name: "helper", label: undefined }]);
+    });
+  });
+
+  it("says a failed write in the dialog and keeps the connection", async () => {
+    const { dialog, user, core, agents } = await openConnect();
+    core.failNext("registerAgent", new CoreError("io"));
+    await connectCursor(dialog, user);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(en["connect.registerFailed"]);
+    expect(callsOf(agents, "connect")).toHaveLength(1);
+    expect(callsOf(agents, "disconnect")).toEqual([]);
+  });
+
+  it("records it as soon as the sandbox setup is shown, with the row's product name", async () => {
+    const { dialog, user, core } = await openConnect();
+    await toDetails(dialog, user, "Claude Code", en["connect.how.sandbox"]);
+    expect(core.registered).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.sandbox"] });
+    await waitFor(() => {
+      expect(core.registered).toEqual([{ vault: VAULT.id, name: "claude", label: "Claude Code" }]);
+    });
+  });
+
+  it("never says the agent is connected when the write fails as a setup is shown", async () => {
+    const { dialog, user, core } = await openConnect();
+    core.failNext("registerAgent", new CoreError("io"));
+    await toHelperCopy(dialog, user);
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(en["connect.registerFailedSetup"]);
+    expect(alert).not.toHaveTextContent(en["connect.registerFailed"]);
+  });
+
+  it("clears the failure once a later write succeeds", async () => {
+    const { dialog, user, core } = await openConnect();
+    core.failNext("registerAgent", new CoreError("io"));
+    await toHelperCopy(dialog, user);
+    await within(dialog).findByRole("alert");
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    const name = within(dialog).getByRole("textbox", { name: en["connect.name"] });
+    await user.clear(name);
+    await user.type(name, "helper-2");
+    await user.click(within(dialog).getByRole("button", { name: en["connect.next"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.copy"] });
+    await waitFor(() => {
+      expect(core.registered).toContainEqual({ vault: VAULT.id, name: "helper-2", label: undefined });
+    });
+    expect(within(dialog).queryByRole("alert")).toBeNull();
   });
 });
 

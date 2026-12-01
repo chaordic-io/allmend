@@ -24,9 +24,9 @@ use vault_core::session::api::{
     AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, Bookmarks, BulkUndo,
     CapturePreview, CaptureRequest, CaptureResult, ChangeEntry, DeletedNote, Embed, FolderEntry,
     HistoryFilter, LinkPreview, LinkQuery, LinkState, LinkTo, NoteDocument, NoteSummary,
-    NoteVersions, Op, ProcedureSummary, ProjectSummary, ReadsFilter, SearchHit, SearchKind,
-    SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult,
-    UndoSince, VaultLocation, VaultSummary, VersionText,
+    NoteVersions, Op, PeopleFile, Person, ProcedureSummary, ProjectSummary, ReadsFilter, SearchHit,
+    SearchKind, SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery,
+    TaskQueryResult, UndoSince, VaultLocation, VaultSummary, VersionText,
 };
 use vault_core::session::{ApiError, ContextOptions, ContextPack, Session, merge};
 use vault_core::vault::{
@@ -1128,6 +1128,128 @@ pub fn core_set_agent(
         .get(&vault)?
         .session()
         .set_agent(&name, &change, &ACTOR)
+}
+
+/// Whom a task can be assigned to in the scope's vaults (R-3.10.45): each vault's people list,
+/// one after another.
+///
+/// # Errors
+/// An unknown vault; as the session's `people`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_people(vaults: State<'_, Vaults>, scope: Scope) -> Result<Vec<Person>, ApiError> {
+    let mut out = Vec::new();
+    for open in vaults.scoped(&scope)? {
+        out.extend(open.session().people()?);
+    }
+    Ok(out)
+}
+
+/// A vault's collaborators file for Settings → People (R-3.10.45).
+///
+/// # Errors
+/// An unknown vault; storage errors.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_people_file(vaults: State<'_, Vaults>, vault: String) -> Result<PeopleFile, ApiError> {
+    vaults.get(&vault)?.session().people_file()
+}
+
+/// The handle a collaborator named `name` would get now (R-3.10.45), shown before saving.
+///
+/// # Errors
+/// An unknown vault; storage errors.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_default_person_handle(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    name: String,
+) -> Result<String, ApiError> {
+    vaults.get(&vault)?.session().default_person_handle(&name)
+}
+
+/// Adds a collaborator as the app (R-3.10.46); the handle written.
+///
+/// # Errors
+/// An unknown vault; as the session's `add_person`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_add_person(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    name: String,
+    handle: Option<String>,
+) -> Result<String, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .add_person(&name, handle.as_deref(), &ACTOR)
+}
+
+/// Changes a collaborator's display name as the app (R-3.10.46).
+///
+/// # Errors
+/// An unknown vault; as the session's `set_person`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_set_person(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    handle: String,
+    name: String,
+) -> Result<(), ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .set_person(&handle, &name, &ACTOR)
+}
+
+/// Removes a collaborator as the app (R-3.10.46).
+///
+/// # Errors
+/// An unknown vault; as the session's `remove_person`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_remove_person(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    handle: String,
+) -> Result<(), ApiError> {
+    vaults.get(&vault)?.session().remove_person(&handle, &ACTOR)
+}
+
+/// "Start a new list": moves a damaged collaborators file aside as the app (R-3.10.46); the
+/// path it was moved to.
+///
+/// # Errors
+/// An unknown vault; as the session's `set_aside_members_file`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_set_aside_members_file(
+    vaults: State<'_, Vaults>,
+    vault: String,
+) -> Result<String, ApiError> {
+    vaults.get(&vault)?.session().set_aside_members_file(&ACTOR)
+}
+
+/// Records a connected agent in the vault's `config.toml` as the app (R-3.10.46, R-3.6.124);
+/// whether anything was written.
+///
+/// # Errors
+/// An unknown vault; as the session's `register_agent`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_register_agent(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    name: String,
+    label: Option<String>,
+) -> Result<bool, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .register_agent(&name, label.as_deref(), &ACTOR)
 }
 
 /// Each agent's activity by local day in the scope's vaults (R-3.10.37): one entry per vault.

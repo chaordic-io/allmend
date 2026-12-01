@@ -1278,6 +1278,158 @@ fn every_command_the_ui_calls_is_registered() -> TestResult {
     Ok(())
 }
 
+// R-3.10.45, R-3.10.46, R-3.6.124: the people list's commands cross the bridge with the
+// argument names `app/src/core/tauri.ts` sends (`handle`/`label` as `null` too), each write is
+// the app's in history, and the scope `all` lists one vault after the other.
+#[test]
+fn r_3_10_46_the_people_commands_cross_the_bridge_as_the_app() -> TestResult {
+    let f = Fixture::new()?;
+    let first = f.open()?;
+    let other = second_vault(&f, "Team")?;
+    let second = f.open_folder(&other)?;
+    assert_eq!(
+        f.invoke(
+            "core_default_person_handle",
+            json!({ "vault": first, "name": "Lee Chen" })
+        )?,
+        json!("lee-chen")
+    );
+    assert_eq!(
+        f.invoke(
+            "core_add_person",
+            json!({ "vault": first, "name": "Lee Chen", "handle": null })
+        )?,
+        json!("lee-chen")
+    );
+    assert_eq!(
+        f.invoke(
+            "core_add_person",
+            json!({ "vault": second, "name": "Sam", "handle": "sam" })
+        )?,
+        json!("sam")
+    );
+    f.invoke(
+        "core_set_person",
+        json!({ "vault": first, "handle": "lee-chen", "name": "Lee C." }),
+    )?;
+    let file = f.invoke("core_people_file", json!({ "vault": first }))?;
+    assert_eq!(file["vault"], json!(first));
+    assert_eq!(file["synced"], false);
+    assert_eq!(
+        file["collaborators"],
+        json!([{ "handle": "lee-chen", "name": "Lee C.", "open_tasks": 0 }])
+    );
+    let people = f.invoke("core_people", json!({ "scope": { "kind": "all" } }))?;
+    let listed: Vec<(String, String)> = people.as_array().map_or_else(Vec::new, |a| {
+        a.iter()
+            .map(|p| {
+                (
+                    p["vault"].as_str().unwrap_or_default().to_owned(),
+                    p["handle"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    });
+    assert!(
+        listed.contains(&(first.clone(), "lee-chen".to_owned())),
+        "{listed:?}"
+    );
+    assert!(
+        listed.contains(&(second.clone(), "sam".to_owned())),
+        "{listed:?}"
+    );
+    // One vault after the other: every entry of the first vault before any of the second.
+    let last_first = listed.iter().rposition(|(v, _)| *v == first);
+    let first_second = listed.iter().position(|(v, _)| *v == second);
+    assert!(last_first < first_second, "{listed:?}");
+    f.invoke(
+        "core_remove_person",
+        json!({ "vault": second, "handle": "sam" }),
+    )?;
+    let file = f.invoke("core_people_file", json!({ "vault": second }))?;
+    assert_eq!(file["collaborators"], json!([]));
+    // Lee added and renamed, Sam added and removed: each the app's.
+    let members = actors_on(&f, ".allmend/members.json")?;
+    assert!(members.len() >= 4, "{members:?}");
+    assert!(members.iter().all(|a| a == "app"), "{members:?}");
+    Ok(())
+}
+
+/// The actor of every change in history that touches a path starting with `path`.
+fn actors_on(f: &Fixture, path: &str) -> Result<Vec<Value>, String> {
+    let changes = f.invoke(
+        "core_history",
+        json!({ "scope": { "kind": "all" }, "filter": {} }),
+    )?;
+    Ok(changes.as_array().map_or_else(Vec::new, |a| {
+        a.iter()
+            .filter(|e| {
+                e["paths"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|p| p.as_str().is_some_and(|p| p.starts_with(path)))
+                })
+            })
+            .map(|e| e["actor"].clone())
+            .collect()
+    }))
+}
+
+// R-3.10.46, R-3.6.124: Connect's record of an agent (`label` as `null` too) and "Start a new
+// list" cross the bridge as the app; a damaged file is refused with its refusal.
+#[test]
+fn r_3_10_46_register_agent_and_set_aside_cross_the_bridge_as_the_app() -> TestResult {
+    let f = Fixture::new()?;
+    let first = f.open()?;
+    assert_eq!(
+        f.invoke(
+            "core_register_agent",
+            json!({ "vault": first, "name": "claude", "label": null })
+        )?,
+        json!(true)
+    );
+    assert_eq!(
+        f.invoke(
+            "core_register_agent",
+            json!({ "vault": first, "name": "claude", "label": "Claude Code" })
+        )?,
+        json!(false)
+    );
+    let config = std::fs::read_to_string(f.root.join(".allmend/config.toml"))?;
+    assert!(
+        config.ends_with("[agents.claude]\nclaim = \"assigned\"\n"),
+        "{config}"
+    );
+    // A damaged file: refused with its refusal, then set aside.
+    std::fs::write(f.root.join(".allmend/members.json"), "{ not json")?;
+    let refused = f
+        .call(
+            "core_add_person",
+            json!({ "vault": first, "name": "Mia", "handle": null }),
+        )
+        .err()
+        .ok_or("a damaged file is refused")?;
+    assert_eq!(refused["code"], "invalid");
+    assert_eq!(refused["refusal"], json!({ "kind": "damagedMembersFile" }));
+    let aside = f.invoke("core_set_aside_members_file", json!({ "vault": first }))?;
+    let aside = aside.as_str().ok_or("the path set aside")?;
+    assert!(
+        aside.starts_with(".allmend/members.json.damaged-"),
+        "{aside}"
+    );
+    assert_eq!(std::fs::read_to_string(f.root.join(aside))?, "{ not json");
+    // The set aside is the app's; the damaged file written above the one outside write.
+    let members = actors_on(&f, ".allmend/members.json")?;
+    assert_eq!(
+        members.iter().filter(|a| *a != "app").collect::<Vec<_>>(),
+        [&json!("external")],
+        "{members:?}"
+    );
+    assert!(members.iter().any(|a| a == "app"), "{members:?}");
+    let configs = actors_on(&f, ".allmend/config.toml")?;
+    assert!(configs.iter().all(|a| a == "app"), "{configs:?}");
+    Ok(())
+}
+
 /// The fixture vault copied into a second folder next to the first.
 fn second_vault(f: &Fixture, name: &str) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     let root = f.root.with_file_name(name);

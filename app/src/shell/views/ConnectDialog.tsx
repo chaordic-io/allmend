@@ -3,6 +3,7 @@
 // connect, or follow the sandbox or Copy setup steps; then the live check. What the engine names
 // (products, commands, paths, file contents) is shown as it comes, never translated.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
 import type { VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
@@ -14,6 +15,7 @@ import { CLI_NAME, PRODUCT_NAME } from "../../product";
 import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { Dialog } from "../Dialog";
+import { useLoad } from "../useLoad";
 
 /** Every setup names the agent `agent:<name>` (R-3.6.75); never translated. */
 export const AGENT_PREFIX = "agent:";
@@ -450,10 +452,12 @@ function SandboxWhy({ back, headingRef, headingId }: { readonly back: ReactNode;
 export function ConnectDialog({ agents, onClose, onConnected }: { readonly agents: AgentsApi; readonly onClose: () => void; readonly onConnected: () => void }) {
   const t = useT();
   const { vaults, vault: current } = useAppState();
+  const core = useCore();
   const titleId = useId();
   const stepId = useId();
   const nameId = useId();
   const nameErrorId = useId();
+  const nameHintId = useId();
   const vaultId = useId();
   const accessId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -471,6 +475,17 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const [busy, setBusy] = useState(false);
   /** Where the sandbox mounts the vault, once its setup is shown. */
   const [mount, setMount] = useState<string | null>(null);
+  /**
+   * Whether the latest recording of the agent in the vault's list failed (R-3.6.124), and on
+   * which path: after Connect the agent is connected; when a setup is shown, nothing is yet.
+   */
+  const [registerFailed, setRegisterFailed] = useState<"connected" | "setup" | null>(null);
+  /** The latest recording, so an earlier one's failure never shows after it. */
+  const registering = useRef(0);
+  // The agents this vault knows already (R-3.6.124): the name field says when the name is one.
+  const people = useLoad(() => (vault === null ? Promise.resolve([]) : core.people({ kind: "vault", vault })), [core, vault]);
+  const handle = `${AGENT_PREFIX}${name}`.toLowerCase();
+  const known = people.status === "ready" && people.value.some((p) => p.kind === "agent" && p.handle.toLowerCase() === handle);
 
   useEffect(() => {
     let active = true;
@@ -508,7 +523,23 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const folder = vaultSummary?.location.kind === "folder" ? vaultSummary.location.path : "";
   const request = (): PlanRequest | null => (choice === null || vault === null ? null : { target: choice === "other" ? "other" : choice.id, vault, agent: name, readOnly });
 
+  /**
+   * Records the agent as `[agents.<name>]` with the row's product name once its setup is given
+   * (R-3.6.124, §Q7 (a)). The write is a vault change like any other: the app takes it in as it
+   * takes in every change to `config.toml`, so nothing is reloaded here.
+   */
+  const register = (asked: PlanRequest, label: string | null, connected: boolean) => {
+    const attempt = ++registering.current;
+    setRegisterFailed(null);
+    core.registerAgent(asked.vault, asked.agent, label ?? undefined).catch(() => {
+      if (attempt === registering.current) setRegisterFailed(connected ? "connected" : "setup");
+    });
+  };
+
   const pick = (next: Choice) => {
+    // Another agent: an earlier one's failed recording no longer applies.
+    registering.current++;
+    setRegisterFailed(null);
     setChoice(next);
     setName(next === "other" ? "" : next.defaultAgent);
     setNameError(false);
@@ -545,11 +576,13 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
         setNameError(false);
         setMount(setup.mount);
         setStep({ kind: "sandbox", setup });
+        register(asked, targetName, false);
         return;
       }
       const planned = await agents.plan(asked);
       setNameError(false);
       setStep(how === "connect" ? { kind: "review", plan: planned, changed, failed: null } : { kind: "copy", plan: planned });
+      if (how !== "connect") register(asked, targetName, false);
     });
 
   const connect = (planned: AgentPlan) =>
@@ -559,6 +592,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
       const outcome = await agents.connect(asked, planned.token);
       if (outcome.kind === "connected") {
         onConnected();
+        register(asked, targetName, true);
         setStep({ kind: "check" });
       } else if (outcome.kind === "changedSincePlan") {
         // The file changed since it was shown: the user reviews the change as it is now (R-3.6.76).
@@ -702,17 +736,24 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
               spellCheck={false}
               value={name}
               aria-invalid={nameError}
-              aria-describedby={nameError ? nameErrorId : undefined}
+              aria-describedby={nameError ? nameErrorId : name === "" ? undefined : nameHintId}
               onChange={(event) => {
                 setName(event.target.value);
                 setNameError(false);
               }}
             />
           </div>
-          {nameError && (
+          {nameError ? (
             <p id={nameErrorId} className="dialog__note dialog__note--error">
               {t("connect.name.invalid")}
             </p>
+          ) : (
+            name !== "" && (
+              // What the name becomes (R-3.6.124): an agent the vault knows keeps its tasks and history.
+              <p id={nameHintId} className="dialog__note">
+                {known ? t("connect.name.known") : t("connect.name.hint", { handle: `@${AGENT_PREFIX}${name}` })}
+              </p>
+            )
           )}
         </div>
         <fieldset className="connect__field connect__access">
@@ -890,6 +931,11 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
       </h2>
       {body}
       {error !== null && <CoreErrorMessage error={error} />}
+      {registerFailed !== null && (
+        <p className="dialog__note dialog__note--error" role="alert">
+          {t(registerFailed === "connected" ? "connect.registerFailed" : "connect.registerFailedSetup")}
+        </p>
+      )}
       {step.kind !== "check" && (
         <div className="dialog__actions connect__close">
           <button type="button" className="button" onClick={onClose}>

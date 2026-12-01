@@ -12,6 +12,7 @@ mod env;
 mod fs;
 mod guide;
 mod hash;
+pub mod members;
 pub mod presence;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod probe;
@@ -580,8 +581,12 @@ impl Vault {
     }
 
     /// Writes `edit` of `config.toml`'s text with compare-and-swap as `actor`, retried on the
-    /// text another program wrote, and takes the result in as the vault's settings.
-    fn edit_config(
+    /// text another program wrote, and takes the result in as the vault's settings. `edit` runs
+    /// on exactly the text swapped, so a condition it checks holds for the write.
+    ///
+    /// # Errors
+    /// As [`Vault::edit_agent`].
+    pub(crate) fn edit_config(
         &self,
         actor: &Actor,
         edit: &dyn Fn(&str) -> Result<String, config::ConfigError>,

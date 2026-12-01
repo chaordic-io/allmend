@@ -11,12 +11,12 @@ use serde_json::{Value, json};
 use vault_core::history::Actor;
 use vault_core::ops::NoteSet;
 use vault_core::paths::VaultPath;
-use vault_core::session::Session;
 use vault_core::session::api::{ApplyResult, Op};
+use vault_core::session::{ApiError, Refusal, Session};
 use vault_core::vault::presence;
 use vault_mcp::{ToolError, VaultService};
 
-use crate::cli::{AsArgs, FileCommand, NoteCommand, ProcedureCommand, RunArgs};
+use crate::cli::{AsArgs, FileCommand, NoteCommand, PeopleCommand, ProcedureCommand, RunArgs};
 use crate::commands::{
     Failure, create_on, fail, mcp_actor, open, open_in_vault_zone, print, read_upload,
 };
@@ -622,4 +622,59 @@ fn add_file(
     print(out, json, &v, |v| {
         format!("Added {}\n", v["path"].as_str().unwrap_or(""))
     })
+}
+
+/// A refusal of a collaborators write as R-3.3.105's exit codes: 2 in a vault on a sync server
+/// (its people are its members), else as any session error.
+fn people_failure(e: ApiError) -> Failure {
+    if matches!(e.refusal, Some(Refusal::SyncedVault)) {
+        return fail(2, e.message);
+    }
+    ToolError::from(e).into()
+}
+
+/// `allmend people [add|rename|remove]` (R-3.3.105): the list is MCP `list_people`'s; the
+/// writes change the local-only vault's `.allmend/members.json` as the CLI or `--as`.
+///
+/// # Errors
+/// 2 in a vault on a sync server; 1 for a handle or name the rules refuse, or one not in the
+/// list; 4 for a file that kept changing.
+pub fn people(
+    given: Option<&Path>,
+    command: Option<PeopleCommand>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let service = open(given)?;
+    let Some(command) = command else {
+        let v = service.call("list_people", json!({}), &Actor::Cli, false)?;
+        print(out, json, &v, crate::output::people)?;
+        return Ok(0);
+    };
+    let mut s = service.session();
+    let (v, text) = match command {
+        PeopleCommand::Add { name, handle, who } => {
+            let actor = acting(&s, &who)?;
+            let handle = s
+                .add_person(&name, handle.as_deref(), &actor)
+                .map_err(people_failure)?;
+            let text = format!("Added {name}: assign with @{handle}\n");
+            (json!({ "handle": handle, "name": name }), text)
+        }
+        PeopleCommand::Rename { handle, name, who } => {
+            let actor = acting(&s, &who)?;
+            s.set_person(&handle, &name, &actor)
+                .map_err(people_failure)?;
+            let text = format!("Renamed @{handle} to {name}\n");
+            (json!({ "handle": handle, "name": name }), text)
+        }
+        PeopleCommand::Remove { handle, who } => {
+            let actor = acting(&s, &who)?;
+            s.remove_person(&handle, &actor).map_err(people_failure)?;
+            let text = format!("Removed @{handle}; tasks assigned to them keep it\n");
+            (json!({ "handle": handle }), text)
+        }
+    };
+    print(out, json, &v, |_| text)?;
+    Ok(0)
 }

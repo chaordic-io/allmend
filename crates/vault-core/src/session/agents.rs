@@ -20,12 +20,7 @@ use crate::vault::presence;
 /// The most rows one section of an agent's card lists; its count says how many there are.
 pub const AGENT_SECTION_LIMIT: usize = 50;
 
-/// The agent a handle names (`agent:claude` → `claude`, the prefix in any letter case), if any.
-pub(super) fn agent_of(handle: &str) -> Option<&str> {
-    let prefix = handle.get(..6)?;
-    let name = handle.get(6..)?;
-    (prefix.eq_ignore_ascii_case("agent:") && !name.is_empty()).then_some(name)
-}
+pub(super) use crate::model::agent_of;
 
 /// Whether blocker `d` is a decision a person is to answer (R-3.6.71): open, and assigned to
 /// nobody or to nobody who is an agent. The Agents page's "Waiting on you" and the activity's
@@ -54,6 +49,86 @@ fn push(rows: &mut Vec<TaskRow>, count: &mut usize, row: impl FnOnce() -> TaskRo
     }
 }
 
+/// The agents known in a vault (R-3.3.88, R-3.10.33), worked out by [`Session::known_agents`]
+/// for the Agents page and the people list alike (R-3.10.45), so the two can't disagree.
+pub(super) struct KnownAgents {
+    /// Each agent's spelling by its folded name.
+    pub(super) names: BTreeMap<String, String>,
+    /// The newest change in history of each folded name.
+    pub(super) last_changes: BTreeMap<String, Timestamp>,
+    /// The newest presence on this device of each folded name.
+    pub(super) seen: BTreeMap<String, presence::Presence>,
+}
+
+impl Session {
+    /// The agents known in this vault (R-3.3.88): `config.toml`'s tables, history's actors,
+    /// this device's presence and `on_tasks` (the agents given or holding an open task), each
+    /// once by folded name, spelled as config, else history (newest first), else presence,
+    /// else the tasks spell it.
+    ///
+    /// # Errors
+    /// History can't be read.
+    pub(super) fn known_agents(
+        &self,
+        on_tasks: impl Iterator<Item = String>,
+    ) -> Result<KnownAgents, ApiError> {
+        let config = self.config();
+        // Every spelling by its folded name, newest change first, and the newest change.
+        let mut changed: Vec<(String, Timestamp)> =
+            self.vault.history().agents()?.into_iter().collect();
+        changed.sort_by(|(a, a_at), (b, b_at)| b_at.cmp(a_at).then_with(|| a.cmp(b)));
+        let mut last_changes: BTreeMap<String, Timestamp> = BTreeMap::new();
+        for (name, at) in &changed {
+            last_changes.entry(fold(name)).or_insert(*at);
+        }
+        // The newest presence of each folded name.
+        let mut seen: BTreeMap<String, presence::Presence> = BTreeMap::new();
+        for p in presence::list(self.vault.fs().as_ref()) {
+            let key = fold(&p.name);
+            if seen.get(&key).is_none_or(|q| q.last_seen < p.last_seen) {
+                seen.insert(key, p);
+            }
+        }
+        // Each agent's spelling: config, then history, then presence, then its tasks.
+        let mut names: BTreeMap<String, String> = BTreeMap::new();
+        let spellings = config
+            .agent_names()
+            .map(str::to_owned)
+            .chain(changed.into_iter().map(|(n, _)| n))
+            .chain(seen.values().map(|p| p.name.clone()))
+            .chain(on_tasks);
+        for name in spellings.filter(|n| Actor::agent(n).is_ok()) {
+            names.entry(fold(&name)).or_insert(name);
+        }
+        Ok(KnownAgents {
+            names,
+            last_changes,
+            seen,
+        })
+    }
+
+    /// The agents given or holding an open task, each spelled as on the task: the agents
+    /// [`Session::agent_cards`] makes cards for, without building them.
+    pub(super) fn task_agents(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for t in self.index.tasks() {
+            if t.status() != TaskStatus::Open {
+                continue;
+            }
+            out.extend(t.assignees().filter_map(agent_of).map(str::to_owned));
+            if let Some(hold) = self.hold_by(t.note_path(), t.position()) {
+                out.extend(
+                    hold.by
+                        .iter()
+                        .filter_map(|h| agent_of(h))
+                        .map(str::to_owned),
+                );
+            }
+        }
+        out
+    }
+}
+
 impl Session {
     /// Every agent known in this vault (R-3.3.88, R-3.10.33): those `config.toml` has an
     /// `[agents.<name>]` table for, those assigned to a task (`agent:<name>`), those history has
@@ -74,34 +149,12 @@ impl Session {
     /// History can't be read.
     pub fn list_agents(&self) -> Result<Vec<AgentSummary>, ApiError> {
         let config = self.config();
-        // Every spelling by its folded name, newest change first, and the newest change.
-        let mut changed: Vec<(String, Timestamp)> =
-            self.vault.history().agents()?.into_iter().collect();
-        changed.sort_by(|(a, a_at), (b, b_at)| b_at.cmp(a_at).then_with(|| a.cmp(b)));
-        let mut last_changes: BTreeMap<String, Timestamp> = BTreeMap::new();
-        for (name, at) in &changed {
-            last_changes.entry(fold(name)).or_insert(*at);
-        }
-        // The newest presence of each folded name.
-        let mut seen: BTreeMap<String, presence::Presence> = BTreeMap::new();
-        for p in presence::list(self.vault.fs().as_ref()) {
-            let key = fold(&p.name);
-            if seen.get(&key).is_none_or(|q| q.last_seen < p.last_seen) {
-                seen.insert(key, p);
-            }
-        }
         let mut cards = self.agent_cards();
-        // Each agent's spelling: config, then history, then presence, then its tasks.
-        let mut names: BTreeMap<String, String> = BTreeMap::new();
-        let spellings = config
-            .agent_names()
-            .map(str::to_owned)
-            .chain(changed.into_iter().map(|(n, _)| n))
-            .chain(seen.values().map(|p| p.name.clone()))
-            .chain(cards.values().map(|c| c.name.clone()));
-        for name in spellings.filter(|n| Actor::agent(n).is_ok()) {
-            names.entry(fold(&name)).or_insert(name);
-        }
+        let KnownAgents {
+            names,
+            last_changes,
+            mut seen,
+        } = self.known_agents(cards.values().map(|c| c.name.clone()))?;
         let mut out: Vec<(Option<Timestamp>, AgentSummary)> = names
             .into_iter()
             .map(|(key, name)| {

@@ -1,0 +1,22 @@
+# Person handles (R-3.1.83, R-3.8.9): `+ <handle>` is accepted, `- <handle>` refused, by both
+# vault-core's `PersonHandle::parse` and allmend-server's `Handle::parse`. Both crates' tests
+# read this one table, so the two rules can't drift (E2).
++ sam
++ s
++ 0x
++ sam-2
++ a_b
++ lee-chen
++ 9
++ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+- 
+- Sam
+- -sam
+- _sam
+- sam!
+- sa m
+- sâm
+- sam.smith
+- agent:claude
+- aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+- sam 

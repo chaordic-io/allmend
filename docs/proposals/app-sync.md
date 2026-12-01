@@ -567,6 +567,62 @@ configuration on a generic engine, E4).
 - **Licence and the paid part** are business-model questions still open there (its §Q2, §Q5):
   this design works with any of their answers, as long as the billing service is separate.
 
+### 3.17 Local agents on a synced vault: who made the change
+
+Added 2026-12-01 (owner: "does local agents work well with the intended sync server?"). A local
+agent (`allmend mcp` over stdio, or the CLI with `--as agent:<name>`) writes the vault folder on a
+device; the app's sync pushes those writes like any other. That works, offline included, and
+claims stay server-confirmed (R-3.4.30). The gap: a push made with a device token is recorded as
+its user and device (R-3.9.8), and local-only actors map to the pushing device (R-3.4.27), so an
+agent's change reaches the server and every other device as the person's. The Changes feed, the
+Agents page, scorecards, "agents undo only their own changes" (R-3.10.42) and bulk undo by agent
+then see it as the person's.
+
+- **The device vouches for its agents** *(§Q22 (a))*: a pushed change carries its actor; the
+  server accepts `agent:<name>` from a device token and records it as that agent, with the device
+  and the device's user as who vouched ("agent:claude, on Wille's laptop"). Not a privilege
+  escalation: the device can already write anything as its user; the label only says more. The
+  agent's name must be a valid agent name (R-3.3.88); `user:` and `device:` actors other than the
+  device's own are refused. Every device then shows, undoes and counts the agent's work as the
+  agent's.
+- **Optionally, an agent token per local agent** *(§Q22 (b))*: Connect can issue the agent its
+  own server token (R-3.8.7), which the local `allmend mcp` uses for that agent's pushes, so the
+  server knows the agent and enforces its role (a read-only agent can't push) and the owner can
+  revoke it. Offered in Connect for agents that should be held to a role on the server; (a)
+  stays the default.
+- **Limits that stay:** without (b), the server can't hold a local agent to read-only (the local
+  MCP enforces the role on that device only); a claim needs a connection (on purpose).
+- **Cost:** (a) a field in the push and the server's change record, validation, isolation and
+  attribution tests (~3 h); (b) Connect issues and stores a token per agent, the MCP's sync uses
+  it (~4 h).
+
+### 3.18 The server scales by adding replicas: no state of its own
+
+Product owner, 2026-12-01: "one more thing re sync server, we should obviously be able to scale by
+adding more servers, so should be stateless in itself". A requirement, not a question: any
+request may reach any replica, and a replica can be added or removed at any time without losing
+anything or needing sticky routing.
+
+- **Already so** (docs/spec/05-server.md): vault data lives in the store, written with
+  create-only conditional writes, so racing replicas are safe and the loser retries; accounts,
+  members, tokens and invites live in Postgres; each replica's head cache is rebuilt from the store
+  when missing and never trusted for a refusal; event streams fan out between replicas through
+  Postgres `LISTEN/NOTIFY`; GC runs under a lease in the store. SQLite stays the single-server
+  self-hosting option.
+- **To fix in this round:**
+  - **Rate limits** are token buckets per process (R-3.8.10), so N replicas allow N times the
+    limit: count them in Postgres (a bucket row per key, updated atomically), keeping the
+    per-process buckets for SQLite.
+  - **Remote MCP sessions** (R-3.13.2) keep caches on the replica's disk: they become caches any
+    replica rebuilds, and the MCP session id and its state live in Postgres, so `/mcp` needs no
+    sticky routing.
+  - **The web sign-in session** (§3.1) lives in Postgres, never in a replica's memory.
+  - **Presence and the co-editing relay** (§3.15) fan out through `LISTEN/NOTIFY`, as revisions do.
+- **Proved by a test:** a smoke run with two replicas behind a round-robin proxy, Postgres and the
+  store, running the app-sync journeys and the remote MCP journey; a replica is stopped and started
+  mid-run, and nothing is lost or refused that one server would have accepted. Isolation tests
+  run against both replicas.
+
 ### 3.14 Spec changes in the build steps
 
 - SPEC 3.4.1:
@@ -730,6 +786,8 @@ suites where named.
 | 11 | Decisions for the answers and conventions, STATUS and the dependent proposals' notes, the review loop over the changed units, the full gate | 3 h |
 | 12 | Hosting (§3.16): `GET /info`; the two doors on sign-in; invite links with the server URL; `/.well-known/allmend` discovery; `[hosted]` config with quotas and a billing webhook (no payment code); isolation and config tests; spec 05 and 3.8 | 4 h |
 | 13 | Hosting: the operator's "Server" page; vault move SaaS ↔ self-hosted with history (export, Upload), in the smoke run | 4 h |
+| 16 | Stateless replicas (§3.18): rate limits in Postgres, MCP sessions rebuildable with their id in Postgres, the web session in Postgres; the two-replica smoke run with a replica restarted mid-run; spec 05 and 3.8 | 6 h |
+| 15 | Local agents' attribution (§3.17, §Q22): the actor in a push, its validation and recording; per-agent tokens from Connect for the local MCP; attribution and isolation tests on a real server | 7 h |
 | 14 | Live co-editing (§3.15), if §Q14 (b): presence on the event stream; the relay; Yjs sessions in the editor; the outside-edit bridge with its property tests; attribution; twelve catalogues; e2e with two browsers | 2–3 days |
 
 Total: about 39 h, plus about 8 h for hosting (steps 12–13, §3.16) and 2–3 days for live co-editing if it is in this round (§Q14), plus about 2 h with §Q11 (a): Settings → Agents lists and revokes agent tokens,
@@ -853,9 +911,20 @@ client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4
       tested in the smoke run.
     - (b) Export of the files only; history stays behind.
 
+22. **Local agents' changes on the server.** (§3.17)
+    - (a) *(recommended)* The device vouches for its agents: pushes carry the actor, and the
+      server records `agent:<name>` with the device and user who vouched; plus (b) offered in
+      Connect for agents that should be held to a role on the server.
+    - (b) Only per-agent tokens: every local agent gets its own server token.
+    - (c) Leave it: an agent's synced changes count as its device's person.
+
 ## Q-a. Answers
 
 
 §Q14–§Q21 (live co-editing and hosting, added 2026-12-01): "I agree to all" (product owner,
 2026-12-01): each takes its recommended answer, (a). §Q1–§Q13 are still open.
+
+§Q22 (local agents' changes on the server, added 2026-12-01): "take your recommendations" (product
+owner, 2026-12-01): (a), the device vouches for its agents, with (b) per-agent tokens offered in
+Connect.
 ## Built
