@@ -233,6 +233,7 @@ export class NoteBuilder {
         headings: this.headings,
         code_blocks: this.codeBlocks,
         query_blocks: this.queryBlocks,
+        stats_blocks: [],
         list_items: this.tasks.map((task, i) => ({
           line: task.location.line,
           last_line: task.location.last_line,

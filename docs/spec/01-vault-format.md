@@ -124,6 +124,21 @@ $$
 $$
 ```
 
+- **Stats blocks** show numbers about the vault in a note, as `query` blocks show tasks: a fenced
+  block whose info string's first word is `stats`, holding `key: value` lines: `show:` (`notes`,
+  `tasks`, the default, or `actors`), `days:` (the window, a whole number), `project:` (with
+  `tasks`) and `actor:` (with `actors`). Any other line is an error the app shows; nothing is
+  guessed. The app draws the block read-only (SPEC R-3.1.85; 02-queries.md "Insights";
+  assumed 2026-12-01, not confirmed).
+
+````markdown
+```stats
+show: tasks
+project: website
+days: 28
+```
+````
+
 ## Tasks
 
 A task is a markdown list item with a checkbox. The `@key(value)` token syntax below is a published format that agents and other tools will depend on

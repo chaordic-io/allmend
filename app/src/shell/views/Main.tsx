@@ -35,6 +35,8 @@ import { usePane } from "../layout/pane";
 // The editor (CodeMirror) loads only when a note is opened, keeping the first load small.
 const NoteEditor = lazy(() => import("../editor/NoteEditor"));
 const FilePage = lazy(() => import("../attachments/FilePage"));
+// Insights load when opened too: the graphs' layout (d3-force) stays out of the first load.
+const InsightsPage = lazy(() => import("../insights/InsightsPage"));
 
 const EMPTY: Readonly<Record<"inbox" | "today" | "upcoming", readonly [MessageKey, MessageKey]>> = {
   inbox: ["empty.inbox.title", "empty.inbox.body"],
@@ -52,6 +54,7 @@ export const TITLES: Readonly<Record<Route["section"], MessageKey>> = {
   agents: "nav.agents",
   notes: "nav.notes",
   changes: "nav.changes",
+  insights: "nav.insights",
   conflicts: "conflict.title",
   settings: "settings.title",
   search: "search.title",
@@ -354,6 +357,15 @@ export function Main({ route }: { readonly route: Route }) {
           {heading}
           {/* A new actor in the address starts the feed filtered to it (R-3.6.83). */}
           <ChangesView key={route.actor ?? ""} {...(route.actor === undefined ? {} : { actor: route.actor })} />
+        </section>
+      );
+    case "insights":
+      return (
+        <section className="section section--wide" aria-labelledby={headingId}>
+          {heading}
+          <Suspense fallback={<p className="section__status">{t("list.loading")}</p>}>
+            <InsightsPage tab={route.tab ?? "graph"} />
+          </Suspense>
         </section>
       );
     case "conflicts":

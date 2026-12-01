@@ -54,6 +54,10 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     registerAgent: (name, label) => record(`registerAgent ${name} ${String(label)}`, true),
     readNote: (n) => record("readNote", { text: n }),
     backlinks: () => record("backlinks", []),
+    graph: (request) => record("graph", { nodes: [], edges: [], truncated: false, clustered: false, matched: 0, request }),
+    // The request goes into the call's name, so a test sees the module got it whole.
+    noteHealth: (request) => record(`noteHealth ${JSON.stringify(request)}`, { kind: (request as { kind: string }).kind, items: [], next: null }),
+    stats: (request) => record(`stats ${JSON.stringify(request)}`, { kind: (request as { kind: string }).kind }),
     resolveLink: (from, link) => record("resolveLink", { note: `${from}>${(link as { target: string }).target}` }),
     suggest: () => record("suggest", [{ label: "x" }]),
     search: () => record("search", { hits: [], total: 0, words: [], filter: null }),

@@ -136,6 +136,21 @@ export interface QueryBlock {
   readonly span: Span;
   readonly content_span: Span;
 }
+/** format `StatsBlockError` (R-3.1.85): the first line of a `stats` block that couldn't be read. */
+export interface StatsBlockError {
+  /** 1-based, in the note. */
+  readonly line: number;
+  readonly code: "unknown_key" | "bad_value" | "repeated" | "not_for_kind";
+  readonly key: string;
+}
+/** format `StatsBlock` (R-3.1.85): a ```` ```stats ```` block, its request or why it has none. */
+export interface StatsBlock {
+  readonly line: number;
+  readonly span: Span;
+  readonly content_span: Span;
+  readonly request: StatsRequest | null;
+  readonly error: StatsBlockError | null;
+}
 export interface ListItem {
   readonly line: number;
   readonly last_line: number;
@@ -176,6 +191,8 @@ export interface ParsedNote {
   readonly headings: readonly Heading[];
   readonly code_blocks: readonly CodeBlock[];
   readonly query_blocks: readonly QueryBlock[];
+  /** `stats` blocks in order (R-3.1.85). */
+  readonly stats_blocks: readonly StatsBlock[];
   readonly list_items: readonly ListItem[];
   readonly tasks: readonly Task[];
   readonly links: readonly Link[];
@@ -1584,3 +1601,173 @@ export type CoreEvent =
   /** The device's time zone changed: today, overdue and every time shown follow it (R-3.6.32). */
   | { readonly kind: "timeZoneChanged" }
   | { readonly kind: "syncStatus"; readonly status: SyncStatus };
+
+// Insights (R-3.10.47; docs/proposals/insights.md): the link graph, note health and stats.
+
+/** index `GraphNodeKind`. */
+export type GraphNodeKind = "note" | "task" | "cluster";
+
+/** index `GraphNode`: one node of a graph answer (R-3.2.37). */
+export interface GraphNode {
+  readonly kind: GraphNodeKind;
+  /** The note; for a task, its note; for a cluster, its folder. */
+  readonly path: NotePath;
+  /** A task's position in its note's tasks. */
+  readonly task: number | null;
+  readonly title: string;
+  readonly status: TaskStatus | null;
+  /** Hops from the centre (0 for the centre and its tasks, and in an overview). */
+  readonly depth: number;
+  /** Links from other notes into the note (a cluster: into its notes from outside it). */
+  readonly backlinks: number;
+  /** How many notes a cluster stands for; 1 for a note, 0 for a task. */
+  readonly notes: number;
+}
+
+/** index `GraphEdgeKind`. */
+export type GraphEdgeKind = "link" | "task" | "blocked_by";
+
+/** index `GraphEdge`: between two nodes of the same answer, by position. */
+export interface GraphEdge {
+  readonly from: number;
+  readonly to: number;
+  readonly kind: GraphEdgeKind;
+  /** How many links it stands for. */
+  readonly count: number;
+}
+
+/** index `Subgraph`: a bounded part of the graph (R-3.2.37). */
+export interface Subgraph {
+  readonly nodes: readonly GraphNode[];
+  readonly edges: readonly GraphEdge[];
+  /** Nodes were left out to stay within the bound. */
+  readonly truncated: boolean;
+  /** An overview folded its notes into folder clusters. */
+  readonly clustered: boolean;
+  /** The notes the request matched before any bound. */
+  readonly matched: number;
+}
+
+/** index `GraphFilter`: which notes an overview covers. */
+export interface GraphFilter {
+  /** Only notes under this folder, letter case ignored. */
+  readonly folder?: string | null;
+  /** Only notes carrying this tag or one nested under it. */
+  readonly tag?: string | null;
+}
+
+/** session::api::GraphRequest: a neighbourhood (with `centre`) or an overview of `filter`. */
+export interface GraphRequest {
+  readonly centre?: NotePath | null;
+  /** 1 to 3; default 1. */
+  readonly depth?: number | null;
+  /** Default 2,000; at most 2,000 for a neighbourhood, 10,000 for an overview. */
+  readonly max_nodes?: number | null;
+  /** The centre's tasks as nodes too. */
+  readonly tasks?: boolean;
+  readonly filter?: GraphFilter;
+}
+
+/** session::api::HealthKind (R-3.2.36). */
+export type HealthKind = "orphans" | "broken" | "hubs" | "untouched";
+
+/** session::api::HealthRequest: a page of a note-health list. */
+export interface HealthRequest {
+  readonly kind: HealthKind;
+  /** Default 50, at most 500. */
+  readonly limit?: number | null;
+  /** The previous page's `next`. */
+  readonly cursor?: string | null;
+  /** For `untouched`: months without a change (default 6). */
+  readonly months?: number | null;
+}
+
+/** index `BrokenLink`: a link naming no note, task or file (R-3.2.36). */
+export interface BrokenLink {
+  readonly source: NotePath;
+  readonly link: number;
+  readonly kind: LinkKind;
+  readonly markdown: boolean;
+  readonly target: string;
+  readonly line: number;
+}
+
+/** session::api::HealthItem. */
+export interface HealthItem {
+  readonly path: NotePath;
+  readonly title: string;
+  /** A hub's links in. */
+  readonly backlinks: number | null;
+  /** A broken link. */
+  readonly link: BrokenLink | null;
+  /** An untouched note's last change in history (RFC 3339), or null when history has none. */
+  readonly last_change: string | null;
+}
+
+/** session::api::HealthPage. */
+export interface HealthPage {
+  readonly kind: HealthKind;
+  readonly items: readonly HealthItem[];
+  /** The next page's cursor; null on the last. */
+  readonly next: string | null;
+}
+
+/** session::api::StatsKind. */
+export type StatsKind = "notes" | "tasks" | "actors";
+
+/** session::api::StatsRequest. */
+export interface StatsRequest {
+  readonly kind: StatsKind;
+  /** The window in days ending today: default 28, 1 to 3,660. */
+  readonly days?: number | null;
+  /** For `tasks`: one project's, by key. */
+  readonly project?: string | null;
+  /** For `actors`: one actor (`agent:claude`). */
+  readonly actor?: string | null;
+}
+
+/** index `TaskTotals` (R-3.2.38). */
+export interface TaskTotals {
+  readonly open: number;
+  readonly done: number;
+  readonly cancelled: number;
+  /** Open tasks due before today in the viewer's zone. */
+  readonly overdue: number;
+}
+
+/** history `DayCounts`: what one actor did on one UTC day (R-3.2.39). */
+export interface DayCounts {
+  readonly changes: number;
+  readonly created: number;
+  readonly completed: number;
+  readonly reopened: number;
+  readonly cancelled: number;
+  readonly removed: number;
+  readonly claimed: number;
+  readonly released: number;
+  readonly outcomes: number;
+  /** The actor's changes another actor undid that day. */
+  readonly undone_by_others: number;
+}
+
+/** session::api::ActorStats. */
+export interface ActorStats {
+  /** As history writes it: `agent:claude`, `user:sam`, `app`. */
+  readonly actor: string;
+  readonly totals: DayCounts;
+  /** Days with a change, in order. */
+  readonly days: readonly { readonly day: string; readonly counts: DayCounts }[];
+}
+
+/** session::api::Stats, by kind. */
+export type Stats =
+  | { readonly kind: "notes"; readonly notes: number; readonly links: number; readonly broken: number; readonly orphans: number }
+  | {
+      readonly kind: "tasks";
+      readonly from: string;
+      readonly to: string;
+      readonly project: string | null;
+      readonly totals: TaskTotals;
+      readonly done_per_day: readonly { readonly day: string; readonly count: number }[];
+    }
+  | { readonly kind: "actors"; readonly from: string; readonly to: string; readonly actors: readonly ActorStats[] };

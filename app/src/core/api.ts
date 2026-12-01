@@ -1,5 +1,11 @@
 import type {
   AddedAttachment,
+  GraphRequest,
+  HealthPage,
+  HealthRequest,
+  Stats,
+  StatsRequest,
+  Subgraph,
   AgentActivity,
   AgentChange,
   AgentReads,
@@ -150,6 +156,12 @@ export interface CoreApi {
   parseNote(path: NotePath, text: string): Promise<ParsedNote>;
   /** Notes and tasks that link to a note. */
   backlinks(vault: VaultId, path: NotePath): Promise<readonly Backlink[]>;
+  /** The link graph (R-3.10.47, R-3.2.37): a note's neighbourhood, or an overview clustered by folder above its bound. */
+  graph(vault: VaultId, request: GraphRequest): Promise<Subgraph>;
+  /** A page of a note-health list (R-3.10.47, R-3.2.36): orphans, broken links, hubs or untouched notes. */
+  noteHealth(vault: VaultId, request: HealthRequest): Promise<HealthPage>;
+  /** Stats from the index's counters and history's daily buckets (R-3.10.47, R-3.2.36 to R-3.2.39). */
+  stats(vault: VaultId, request: StatsRequest): Promise<Stats>;
   /** What a link written in the note `from` points at (R-3.2.22), or null when nothing matches. */
   resolveLink(vault: VaultId, from: NotePath, link: LinkRef): Promise<LinkTarget | null>;
   /** The text of a link from `from` to `to`, with `text` when it adds something (none in a table cell), checked to resolve back (R-3.10.38). */

@@ -1683,14 +1683,20 @@ proptest! {
         );
     }
 
-    // R-3.7.9: whatever the input, no assignee is left in the title as `@<handle>`.
+    // R-3.7.9: whatever the input, no assignee is left in the title as `@<handle>`, outside
+    // the text R-3.7.2 keeps literal (an unclosed `[[Note @sam` is link text, never parsed:
+    // regression seed `@sam [[Note @sam `).
     #[test]
     fn the_title_never_keeps_an_assign_token(input in input(), ctx in any_ctx()) {
         let c = parse(&input, &ctx);
+        let mut parsed = c.title.clone();
+        for r in super::literal_regions(&c.title).into_iter().rev() {
+            parsed.replace_range(r, " ");
+        }
         for a in &c.assign {
             let token = format!("@{a}");
             prop_assert!(
-                !c.title.split_whitespace().any(|w| w.trim_end_matches([',', '.', ';', ':', '!', '?']) == token),
+                !parsed.split_whitespace().any(|w| w.trim_end_matches([',', '.', ';', ':', '!', '?']) == token),
                 "{:?} kept in {:?} from {:?}", token, c.title, input
             );
         }

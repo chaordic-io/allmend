@@ -281,6 +281,40 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
         Command::Index { command } => index(given, &command, json, out),
         Command::Daily { date } => daily(given, date.as_deref(), json, out),
         Command::Templates => crate::notes::templates(given, json, out),
+        Command::Stats {
+            kind,
+            days,
+            project,
+            actor,
+            limit,
+            cursor,
+            months,
+        } => {
+            let args = json!({
+                "kind": kind, "days": days, "project": project, "actor": actor,
+                "limit": limit, "cursor": cursor, "months": months,
+            });
+            match kind {
+                Some(_) => tool("vault_stats", args, crate::insights::stats_text),
+                None => crate::insights::summary(given, &args, json, out),
+            }
+        }
+        Command::Graph {
+            centre,
+            depth,
+            max_nodes,
+            tasks,
+            folder,
+            tag,
+        } => tool(
+            "get_graph",
+            json!({
+                "centre": centre, "depth": depth, "max_nodes": max_nodes,
+                "tasks": tasks, "folder": folder, "tag": tag,
+            }),
+            crate::insights::graph_text,
+        ),
+
         Command::Procedures { project } => tool(
             "list_procedures",
             json!({ "project": project }),

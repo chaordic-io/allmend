@@ -20,6 +20,7 @@ mod embeds;
 mod error;
 mod file_ops;
 mod files;
+mod insights;
 mod links;
 mod lists;
 pub mod merge;
@@ -72,6 +73,10 @@ pub use context::{
 };
 pub use embeds::{EMBED_DEPTH, EMBED_LINES, EMBED_NOTES};
 pub use error::{ApiError, Locked, Refusal};
+pub use insights::{
+    HEALTH_DEFAULT_LIMIT, HEALTH_MAX_LIMIT, OVERVIEW_MAX_NODES, STATS_DEFAULT_DAYS, STATS_MAX_DAYS,
+    UNTOUCHED_DEFAULT_MONTHS,
+};
 pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
 
 /// Whether an actor is of a kind the feed filters by.
@@ -1035,13 +1040,14 @@ impl Session {
     }
 }
 
-/// What the index needs from the vault's settings: its name, its statuses and its templates
-/// folder.
+/// What the index needs from the vault's settings: its name, its statuses, its templates
+/// folder and its bookmarks note.
 fn index_config(config: &VaultConfig) -> IndexConfig {
     IndexConfig {
         vault: config.name.clone(),
         statuses: config.statuses(),
         templates_dir: config.templates().to_string(),
+        bookmarks: Some(config.bookmarks()),
         ..IndexConfig::default()
     }
 }

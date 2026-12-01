@@ -146,6 +146,55 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<PeopleCommand>,
     },
+    // R-3.3.108.
+    /// Numbers from the vault's index and history: `notes`, `tasks` (over `--days`, optionally
+    /// one `--project`), `actors` (per actor over `--days`), or a page of a note-health list:
+    /// `orphans`, `broken`, `hubs`, `untouched`. Without a kind, the notes and tasks summaries.
+    Stats {
+        /// `notes`, `tasks`, `actors`, `orphans`, `broken`, `hubs` or `untouched`.
+        kind: Option<String>,
+        /// The window in days ending today (default 28, 1 to 3,660).
+        #[arg(long)]
+        days: Option<u32>,
+        /// `tasks`: one project's, by key.
+        #[arg(long)]
+        project: Option<String>,
+        /// `actors`: one actor (`agent:claude`, `user:sam`, `app`).
+        #[arg(long)]
+        actor: Option<String>,
+        /// A health list: entries per page (default 50, at most 500).
+        #[arg(long)]
+        limit: Option<usize>,
+        /// A health list: the previous page's `next`.
+        #[arg(long)]
+        cursor: Option<String>,
+        /// `untouched`: months of 30 days without a change (default 6).
+        #[arg(long)]
+        months: Option<u32>,
+    },
+    // R-3.3.108.
+    /// The link graph, bounded: a note's neighbourhood with `--centre`, else an overview of the
+    /// notes `--folder` and `--tag` cover, clustered by sub-folder above `--max-nodes`.
+    Graph {
+        /// The centre note: a path or a note id (`n-…`).
+        #[arg(long)]
+        centre: Option<String>,
+        /// Links from the centre, 1 to 3 (default 1).
+        #[arg(long)]
+        depth: Option<u8>,
+        /// The most nodes (default 2,000; an overview at most 10,000).
+        #[arg(long)]
+        max_nodes: Option<usize>,
+        /// The centre's tasks as nodes too.
+        #[arg(long)]
+        tasks: bool,
+        /// An overview's folder.
+        #[arg(long)]
+        folder: Option<String>,
+        /// An overview's tag.
+        #[arg(long)]
+        tag: Option<String>,
+    },
     // R-3.3.102.
     /// List the procedures: the notes marked `type: procedure`, with their project and inputs.
     Procedures {

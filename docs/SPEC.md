@@ -893,6 +893,17 @@ them)
   `invalid-members-file` (a damaged file, R-3.1.82), `invalid-member-entry` (an entry skipped) and
   `members-file-on-server` (the file in a vault on a sync server: "remove it or invite them in
   Settings"), all warnings.
+- **R-3.1.85** A fenced code block whose info string's first word is exactly `stats` is a stats
+  block (docs/proposals/insights.md §3.6, step 3): it shows the stats of R-3.2.36 to R-3.2.39 in a
+  note, as a query block shows tasks. Its body is `key: value` lines, blank lines ignored, each
+  key once, keys lower-case: `show:` `notes`, `tasks` or `actors` (default `tasks`); `days:` a
+  whole number (the window, checked as `stats` checks it); `project:` a project key, only with
+  `tasks`; `actor:` an actor, only with `actors` (assumed 2026-12-01, not confirmed: the keys and
+  their names). Anything else is an error, never guessed: a line that is no known `key:`
+  (`unknown_key`), a value a key does not take (`bad_value`), a key written twice (`repeated`),
+  `project:` or `actor:` with another `show:` (`not_for_kind`); the first error is reported with
+  its line in the note and its key. The parse gives each block's request or its error
+  (`stats_blocks`), never both; the note's text is never rewritten.
 ### 3.2 Queries and views
 [docs/spec/02-queries.md](spec/02-queries.md): the filter language shared by the UI, CLI and MCP;
 saved views as markdown. `crates/vault-core/src/query/` parses a query, prints it canonically,
@@ -1106,6 +1117,61 @@ does no IO; queries are evaluated over it.
   adds about 1.2 MB gzipped to the web build's WASM; the web app's search and quick open use the
   same API with the suggestion search's matching (R-3.2.24: every word a prefix, no stems, phrases
   or one-edit matches), every hit scored 0 in path order, with snippets and highlights.
+#### 3.2.2 Insights
+The link graph, note health and stats (docs/proposals/insights.md, accepted with every
+recommendation by the product owner on 2026-11-28; decision
+2026-11-28-insights-are-built-for-100-000-note-vaults-local-graph-first; how they are kept:
+2026-12-01-insights-keep-their-counters-in-the-index-and-history-s-dail). Every number is derived
+from the files and history and can be rebuilt; nothing new is written into the vault. Details in
+[docs/spec/02-queries.md](spec/02-queries.md) "Insights".
+
+- **R-3.2.36** The index keeps the link graph up to date as files change: every note's links
+  resolved by R-3.2.22, and per note its links in (from other notes, a link to one of its tasks
+  included) and out (to other notes). A link to the note itself, an external link and the links of
+  the bookmarks note (R-3.3.99) are no edges; a link that names no note or task is *broken*, except
+  one that names a file that is not a note (R-3.1.59). Note health lists, each paged (`limit`, at
+  most 500, default 50; `next`, a cursor that neither repeats nor skips an entry that stayed):
+  *orphans* (no link in or out; never the bookmarks note) in path order; *broken links* by note and
+  position, each with its target as written and its line; *hubs* (notes with links in), most first,
+  then in path order; *untouched* notes, whose last change in history is older than `months`
+  months of 30 days (default 6), or that history has no change of, those first, then the longest
+  untouched (assumed 2026-12-01, not confirmed: a month is 30 days, and the default 6). The
+  starter notes (`AGENTS.md`, `Inbox.md`, the views) are notes like any other.
+- **R-3.2.37** The graph is asked for in bounded parts. A *neighbourhood*: the notes within
+  `depth` links of a centre note (1 to 3, default 1), in or out, at most `max_nodes` nodes (default
+  and most 2,000), the most linked first at each depth, then path order, the centre first; with
+  `tasks`, the centre's tasks are nodes too, a link written in one of them starts at it, a task
+  link to one ends at it, and its `@blocked-by` blockers are edges to the blocker (its note when
+  that is another note in the answer). An *overview* of the notes a filter covers (`folder`,
+  letter case ignored; `tag`, nested tags included as `#` terms match them): every note and the
+  links between them when there are at most `max_nodes` (default 2,000, at most 10,000); else one
+  cluster per folder directly under the filter's folder, with its note count and its links in from
+  outside it, and the notes directly in the folder, most linked first, as far as the bound allows.
+  Edges count the links between two nodes. Each answer says whether it was cut (`truncated`),
+  clustered, and how many notes it matched. Clusters count against the bound too: past it, the most linked folders (by their links in from outside them, as the cluster shows) are kept (in folder order) and the answer says it was cut (review question vault-core-query-index#4; assumed 2026-12-01, not confirmed).
+- **R-3.2.38** The index counts the vault's tasks (a template's or a procedure's are none,
+  R-3.1.75, R-3.1.77) by status, the open ones by `@due` and the done ones by `@done`, as files
+  change. Task stats over a window of `days` days ending today (default 28, 1 to 3,660): open, done
+  and cancelled now, *overdue* (open, due before today, R-3.2.5's local days) and done per day by
+  `@done` on the viewer's day, every day of the window listed (a done task without `@done` is on no
+  day). With `project`, the same over the tasks `project:<key>` finds (R-3.2.21), any status;
+  an unknown key is `notFound`.
+- **R-3.2.39** History's daily buckets: per UTC day and actor (as history writes it,
+  `agent:claude`, `user:sam`, `app`), the changes made (a compacted record counts for the changes
+  it merged) and the task events of R-3.3.95 it made (created, completed, reopened, cancelled,
+  removed, claimed, released, an Outcome), events in a template's or a procedure's note left out,
+  and how many of the actor's changes another actor undid that day. They are kept on the device in
+  `.allmend/local/insights/buckets.json` (never synced), brought up to date with the records added
+  since, and computed again when unreadable or of another version. Compaction (R-3.3.12) brings
+  kept buckets up to date before it merges a day's records, so a bucketed count never changes.
+  Actor stats over the window (UTC days; assumed 2026-12-01, not confirmed: the Agents page's
+  week, R-3.10.37, counts local days) give each actor with a change in it, in actor order, with
+  its totals and its counts per day, optionally for one `actor`.
+- **R-3.2.40** Built for 100,000 notes, 500,000 tasks and 1,000,000 links (decision
+  2026-11-28-insights-…): in a release build, stats and a health page answer in under 100 ms, a
+  neighbourhood in under 200 ms, an overview in under 1 s, an edit keeps the graph and counters up
+  to date in under 50 ms, and resolving every link again (part of opening a vault) takes under
+  3 s. A benchmark on a generated vault pins each bound (`make scale`).
 ### 3.3 Agents: MCP and CLI
 [docs/spec/03-agents-mcp-cli.md](spec/03-agents-mcp-cli.md): MCP tools and transports, CLI commands,
 attribution, agent tokens.
@@ -2041,6 +2107,25 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   `@assign(agent:claude)`)." There is no MCP tool that writes the list: people add collaborators in
   the app or the CLI, and an agent may still assign any handle. The agent guide (version 20) says
   to call `list_people` (or `allmend people`) and use a handle from it exactly.
+- **R-3.3.107** Insights through MCP (docs/proposals/insights.md step 3): `get_graph { vault?,
+  centre?, depth?, max_nodes?, tasks?, folder?, tag? }` gives the session's graph (R-3.2.37,
+  R-3.10.47): with `centre` (a note's path, or its note id `n-…`) its neighbourhood, else an
+  overview of `folder` and `tag` (a leading `#` ignored); `vault_stats { vault?, kind, days?,
+  project?, actor?, limit?, cursor?, months? }` gives the stats of `kind` `notes`, `tasks` or
+  `actors` (R-3.2.36, R-3.2.38, R-3.2.39) or a page of the note-health list `orphans`, `broken`,
+  `hubs` or `untouched` (R-3.2.36), each as the core answers it. Both are read-only, so a
+  read-only server offers them (R-3.3.42), and answer for the vault the call names (R-3.3.48).
+  A value out of range is `invalid_input` with `data.field` naming the argument (`depth`,
+  `max_nodes`, `days`, `limit`, `cursor`, `months`, `kind`); a centre that is no note or an
+  unknown project is `not_found`. Agent scorecards (docs/proposals/agent-scorecards.md) will add
+  a kind to `vault_stats`.
+- **R-3.3.108** Insights from the command line (docs/proposals/insights.md step 3): `allmend
+  stats [notes|tasks|actors|orphans|broken|hubs|untouched] [--days N] [--project KEY] [--actor A]
+  [--limit N] [--cursor C] [--months N]` prints `vault_stats`' answer (without a kind, the
+  notes and tasks summaries together, as `{notes, tasks}` in JSON), and `allmend graph [--centre
+  PATH|ID] [--depth N] [--max-nodes N] [--tasks] [--folder F] [--tag T]` prints `get_graph`'s:
+  as plain text (counts, one line per list entry, a graph's nodes then its edges as `a -> b
+  (n)`) or with `--json` as MCP gives them. A refusal exits 1 (R-3.3.53).
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -3849,6 +3934,72 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the row's product name and none for "Another agent", so the agent is in the picker and on the
   Agents page at once. A failed write is said in the dialog and does not undo the connection.
   Disconnect and Forget leave `[agents.<name>]` as it is.
+- **R-3.6.125** The local graph (docs/proposals/insights.md §3.2, step 2; every §Q answer the
+  recommendation, product owner 2026-11-28; decision
+  2026-12-01-graphs-are-drawn-with-d3-force-in-a-worker-svg-locally-and-c) is a "Local graph"
+  section of a note's side panel, below "Linked from": the note's neighbourhood (R-3.2.37, depth 1,
+  "Two links away" a toggle for depth 2, its tasks as small nodes, at most 300 nodes) drawn as SVG,
+  laid out by d3-force in a worker of the app's own (in the page where no worker can run), frames
+  drawn as they come and a changed answer starting from where its nodes were. The note is pinned
+  in the middle and drawn larger, a note's size grows with its links in, a done task is faded, and
+  a pointed-at or focused node lights its neighbours and dims the rest; every colour has a light and
+  a dark value. Each node is a link with a name ("Ideas, 3 links in", "Done task: Write copy"): the
+  drawing is one tab stop (the note first), the arrows move to the nearest node that way, Home and
+  End to the first and last, Enter or a click opens the node's note. Labels show for up to 12
+  nodes, else for the note and the lit neighbourhood. "Show as list" (its text alternative) lists
+  every node with how it is linked: links here, linked from this note, linked both ways, task in
+  this note, or N links away. A note with no links (or not yet indexed) says "No links to or from
+  this note yet."; a cut answer says how many of how many notes it shows. With 300 nodes the
+  layout settles in under 200 ms and the drawing appears in under 100 ms (measured without
+  coverage).
+- **R-3.6.126** The graphs' layout is deterministic: the same answer and seed (the note's vault
+  and path, or the overview's filter) give the same positions (a property test); the worker is
+  loaded from the app's own files under the content security policy's `'self'` (no Blob URL), and
+  d3-force is a direct, pinned dependency (decision 2026-12-01-graphs-are-drawn-with-d3-force-…).
+- **R-3.6.127** The Insights page (docs/proposals/insights.md §3.6, step 3) is reached from
+  "Insights" below "Changes" under both sidebar tabs (and "Go to Insights"), at `#/insights`, with
+  tabs Graph, Notes, Tasks, People and agents (`?tab=`), for the vault new things go to or, with
+  several open, the vault chosen in its "Vault" field (assumed 2026-12-01, not confirmed: the
+  place in the sidebar and the tabs). The Graph tab draws an overview (R-3.2.37, at most 2,000
+  notes; more come clustered by folder, insights §Q3 (a)) on a Canvas2D, laid out as R-3.6.126:
+  folders purple and sized by their notes, notes by their links in, labels for the folders and
+  the 30 most linked notes (all when zoomed in), edges thicker for more links. Pointing lights a
+  node's neighbours; a click opens a note or expands a folder (the same request with that
+  folder); dragging pans, the wheel and Zoom in / Zoom out / Fit to view zoom. The folder path
+  shows as breadcrumbs from "All notes"; a Tag field filters by tag. The drawing is one tab stop
+  named by its summary ("Link graph. 2,701 notes; 2 folders drawn as one node each."): the arrows
+  move between nodes as in R-3.6.125, each node's name read out as it is reached, a ring marking
+  it, Enter opens or expands, + and − zoom. "Show as list" lists its nodes, folders first then the
+  most linked, 100 at a time ("Show more"), each a link or an "Open folder" button.
+- **R-3.6.128** The Notes tab: the notes stats (R-3.2.36: notes, links, broken links, orphans) and
+  the note health lists, each with a line saying what it holds: Broken links (each note at the
+  link's line, "Gone on line 7"), Orphans, Hubs ("42 links in") and Untouched (an "Untouched for"
+  choice of 1, 3, 6, 12 or 24 months, default 6; "Last changed <date>" or "No change
+  recorded"), with the count where the notes stats know it. Each list shows the core's first
+  page (50) and "Show more" continues from its `next`; a new vault revision starts it over.
+- **R-3.6.129** The Tasks tab: a "Period" (last 7, 28, 90 or 365 days, default 28) and a
+  "Project" (all, or one of the vault's projects) over R-3.2.38's task stats: tiles for open,
+  overdue, done in the period, done all time and cancelled all time, and "Tasks done per day" as
+  bars. Insights §3.4's open and overdue over time, burn-down, stale projects and capture-to-done
+  time need a per-task history the vault doesn't keep yet; they come with
+  docs/proposals/agent-scorecards.md's lifecycle table.
+- **R-3.6.130** The People and agents tab: a "Period" and "Who" (everyone, or one actor) over
+  R-3.2.39's actor stats: a table, a row per actor named as the people list names it (R-3.10.45:
+  a display name or an agent's label, else as the Changes feed does), with changes, created,
+  completed, reopened, cancelled, removed, claimed, released, Outcomes and undone by others, then
+  "Changes per day" as bars, and the line "Days are counted in UTC." (R-3.2.39's assumption).
+  Every member of a shared vault sees them (insights §Q4 (a)). Agent scorecards add their own
+  comparison here (docs/proposals/agent-scorecards.md §3.5).
+- **R-3.6.131** A ```` ```stats ```` block (R-3.1.85) is drawn read-only off the cursor's lines, as
+  a query block is (R-3.6.19): its title (Notes, Tasks, People and agents, "… in <project>" or
+  "…: <actor>") and the numbers as the Insights page shows them for its request, again on every
+  vault revision; a block the core couldn't read says why ("“colour” on line 4 isn't a setting it
+  knows", a value it can't use, a setting given twice, one that doesn't apply to what it shows).
+  An embedded or printed note draws it the same way, and printing waits for its numbers. Every
+  chart (R-3.6.129, R-3.6.130 and these blocks) is our own SVG (insights §Q5 (a)): bars per day
+  named by a summary ("Tasks done per day: 5 in total from Nov 23 to Nov 25, at most 4 on a day."),
+  each bar's day and count as its tooltip, and "Show as table" with the same numbers, every number
+  and date formatted for the language.
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -4766,6 +4917,19 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   desktop commands are `core_add_person`, `core_set_person`, `core_remove_person`,
   `core_set_aside_members_file` and `core_register_agent`; the WASM ones `addPerson`, `setPerson`,
   `removePerson`, `setAsideMembersFile` and `registerAgent`.
+- **R-3.10.47** Insights (docs/proposals/insights.md; R-3.2.36 to R-3.2.39): `graph(request)` gives
+  a neighbourhood (`centre`, `depth`, `max_nodes`, `tasks`) or an overview (`filter`: `folder`,
+  `tag`; `max_nodes`) as `{nodes, edges, truncated, clustered, matched}`, each node `{kind: note |
+  task | cluster, path, task, title, status, depth, backlinks, notes}`, each edge `{from, to, kind:
+  link | task | blocked_by, count}` by node position; `note_health({kind: orphans | broken | hubs |
+  untouched, limit?, cursor?, months?})` gives `{kind, items, next}`; `stats({kind: notes | tasks |
+  actors, days?, project?, actor?})` gives the counts tagged by `kind`. Errors: `invalid` with
+  `field` (`depth`, `max_nodes`, `limit`, `cursor`, `months`, `days`) for a value outside its range
+  or a cursor of another list; `notFound` for a centre that is no note or an unknown project. Each
+  answers for one vault. The desktop commands are `core_graph`, `core_note_health` and
+  `core_stats`; the WASM ones `graph`, `noteHealth` and `stats`. MCP `get_graph`, `vault_stats`
+  and the CLI's `allmend stats` and `allmend graph --json` give the same answers
+  (R-3.3.107, R-3.3.108), and a note's `stats` block (R-3.1.85) asks `stats` too.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

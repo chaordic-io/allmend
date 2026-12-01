@@ -592,7 +592,7 @@ mod marker_props {
     use super::*;
     use proptest::prelude::*;
 
-    const LINES: [&str; 38] = [
+    const LINES: [&str; 40] = [
         "\u{feff}> é quote",
         "Zürich — café",
         "> 東京 > x",
@@ -618,6 +618,8 @@ mod marker_props {
         "```",
         "~~~~",
         "```query",
+        "```stats",
+        "show: notes",
         "  ```",
         "> ```",
         "",

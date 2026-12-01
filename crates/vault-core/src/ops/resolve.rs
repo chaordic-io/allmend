@@ -147,6 +147,12 @@ impl FileTable {
         }
     }
 
+    /// Whether the table has no file.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.by_path.is_empty()
+    }
+
     /// Whether the table has `path`.
     #[must_use]
     pub fn contains(&self, path: &VaultPath) -> bool {

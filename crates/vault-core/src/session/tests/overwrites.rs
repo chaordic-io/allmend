@@ -610,3 +610,23 @@ fn r_3_3_81_a_note_moved_onto_the_path_is_never_put_down_to_the_one_before() {
     let err = s.restore(entry.id.as_str(), &APP).unwrap_err();
     assert_eq!(err.code, "invalid");
 }
+
+#[test]
+fn r_3_10_32_an_outside_write_recorded_before_the_session_reads_it_is_not_shown_restored() {
+    // R-3.3.81, R-3.10.32 (regression: the desktop's watcher records an outside write in
+    // history on its own thread, and the feed could be read before the session took the file
+    // in; the flag then compared with the session's older text, which still had the person's
+    // line, and said "restored"). The flag compares with the note as it is on disk.
+    let (mut s, fs, clock) = on_clock(VaultConfig::new("Personal", "UTC"));
+    write(&mut s, SAMS, &APP);
+    clock.advance(jiff::SignedDuration::from_mins(4));
+    fs.write_atomic(&vp("Plan.md"), STALE.as_bytes()).unwrap();
+    // Recorded, as the watcher does, but not yet read into the session.
+    s.vault()
+        .observe(&vp("Plan.md"), &Actor::External)
+        .unwrap()
+        .unwrap();
+    let entry = newest(&s);
+    assert_eq!(entry.actor, Actor::External);
+    assert!(!entry.overwrote.unwrap().restored);
+}

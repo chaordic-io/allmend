@@ -367,6 +367,65 @@ fn r_3_2_29_ranked_search_crosses_the_bridge() -> TestResult {
 }
 
 #[test]
+fn r_3_10_47_graph_note_health_and_stats_cross_the_bridge() -> TestResult {
+    let f = Fixture::new()?;
+    let vault = f.open()?;
+    // R-3.10.47: the neighbourhood of a linked note, a health page and each kind of stats.
+    let graph = f.invoke(
+        "core_graph",
+        json!({ "vault": vault, "request": { "centre": "projects/Website relaunch/index.md", "depth": 1, "tasks": true } }),
+    )?;
+    assert_eq!(graph["nodes"][0]["kind"], "note", "{graph}");
+    assert_eq!(graph["nodes"][0]["depth"], 0);
+    assert!(
+        graph["edges"].as_array().is_some_and(|e| !e.is_empty()),
+        "{graph}"
+    );
+    let overview = f.invoke(
+        "core_graph",
+        json!({ "vault": vault, "request": { "filter": { "folder": "PROJECTS" } } }),
+    )?;
+    assert_eq!(overview["clustered"], false, "{overview}");
+    let page = f.invoke(
+        "core_note_health",
+        json!({ "vault": vault, "request": { "kind": "orphans", "limit": 1 } }),
+    )?;
+    assert_eq!(page["kind"], "orphans");
+    assert!(
+        page["items"].as_array().is_some_and(|i| i.len() <= 1),
+        "{page}"
+    );
+    let notes = f.invoke(
+        "core_stats",
+        json!({ "vault": vault, "request": { "kind": "notes" } }),
+    )?;
+    assert_eq!(notes["kind"], "notes");
+    assert!(notes["notes"].as_u64().is_some_and(|n| n >= 3), "{notes}");
+    let tasks = f.invoke(
+        "core_stats",
+        json!({ "vault": vault, "request": { "kind": "tasks", "days": 7 } }),
+    )?;
+    assert_eq!(
+        tasks["done_per_day"].as_array().map(Vec::len),
+        Some(7),
+        "{tasks}"
+    );
+    let actors = f.invoke(
+        "core_stats",
+        json!({ "vault": vault, "request": { "kind": "actors" } }),
+    )?;
+    assert!(actors["actors"].is_array(), "{actors}");
+    assert_eq!(
+        f.error_code(
+            "core_graph",
+            json!({ "vault": vault, "request": { "centre": "Gone.md" } }),
+        ),
+        Some(json!("notFound"))
+    );
+    Ok(())
+}
+
+#[test]
 fn quick_open_lists_the_first_notes_only() -> TestResult {
     // R-3.6.54: quick open's list with its field empty asks for its first rows only.
     let f = Fixture::new()?;

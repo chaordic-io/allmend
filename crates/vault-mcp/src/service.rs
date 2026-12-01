@@ -25,7 +25,9 @@ use vault_core::ops::{
 };
 use vault_core::paths::VaultPath;
 use vault_core::query;
-use vault_core::session::api::{SearchRequest, SearchScope};
+use vault_core::session::api::{
+    GraphRequest, HealthKind, HealthRequest, SearchRequest, SearchScope, StatsKind, StatsRequest,
+};
 use vault_core::session::{
     ApiError, Applied, ClaimResult, ContextOptions, ContextPack, NoteWrite, OpFn, ReleaseResult,
     Session, SessionError, WriteMode,
@@ -52,7 +54,7 @@ pub struct ToolSpec {
 }
 
 /// Every tool, in the order of 03's table, plus `capture`.
-pub const TOOLS: [ToolSpec; 29] = [
+pub const TOOLS: [ToolSpec; 31] = [
     ToolSpec {
         name: "list_vaults",
         description: "The vaults this server serves.",
@@ -176,6 +178,18 @@ pub const TOOLS: [ToolSpec; 29] = [
     ToolSpec {
         name: "get_backlinks",
         description: "Links to a note (by path or id) or a task (by id).",
+        read_only: true,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "get_graph",
+        description: "The link graph, bounded (R-3.2.37): with `centre` (a path or note id) the notes within `depth` links of it (1 to 3), the most linked first, at most `max_nodes` (default and at most 2,000), and with `tasks` its tasks as nodes; without it an overview of the notes `folder` and `tag` cover, every note up to `max_nodes` (default 2,000, at most 10,000), else one cluster per sub-folder with its note count. Answers `{nodes, edges, truncated, clustered, matched}`: each node `{kind: note|task|cluster, path, task, title, status, depth, backlinks, notes}`, each edge `{from, to, kind: link|task|blocked_by, count}` by node position.",
+        read_only: true,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "vault_stats",
+        description: "Numbers from the vault's index and history, never by re-reading files. `kind`: `notes` (notes, links, broken links, orphans); `tasks` (open, done, cancelled, overdue now, done per day over `days`, default 28, optionally one `project`); `actors` (per actor and UTC day over `days`: changes, created, completed, reopened, cancelled, removed, claimed, released, outcomes, undone_by_others; optionally one `actor`); or a page of a note-health list: `orphans`, `broken` (links naming nothing), `hubs` (most linked first) or `untouched` (no change for `months`, default 6), `limit` per page (50, at most 500), continued with the page's `next` as `cursor`.",
         read_only: true,
         destructive: false,
     },
@@ -612,6 +626,8 @@ impl VaultService {
             "add_attachment" => add_attachment(s, &parse_args(args)?, actor),
             "list_attachments" => list_attachments(s, &parse_args(args)?),
             "get_backlinks" => get_backlinks(s, &parse_args(args)?),
+            "get_graph" => get_graph(s, parse_args(args)?),
+            "vault_stats" => vault_stats(s, &parse_args(args)?),
             "agenda" => agenda(s, &parse_args(args)?, actor),
             "note_history" => note_history(s, &parse_args(args)?),
             "read_version" => read_version(s, &parse_args(args)?),
@@ -1518,6 +1534,86 @@ fn backlink_target(s: &Session, a: &args::NoteRef) -> Result<BacklinkTarget, Too
 fn get_backlinks(s: &Session, a: &args::NoteRef) -> Result<Value, ToolError> {
     let target = backlink_target(s, a)?;
     Ok(json!({ "backlinks": s.index().backlinks(&target) }))
+}
+
+/// An insights error as the tools' error, naming the argument it is about (R-3.3.107).
+fn with_field(e: ApiError) -> ToolError {
+    let field = e.field;
+    let err = ToolError::from(e);
+    match field {
+        Some(field) => err.with_data(json!({ "field": field })),
+        None => err,
+    }
+}
+
+/// `get_graph` (R-3.3.107): the session's `graph` (R-3.2.37), its centre by path or note id.
+fn get_graph(s: &Session, a: args::GetGraph) -> Result<Value, ToolError> {
+    let centre = a
+        .centre
+        .as_deref()
+        .map(|c| {
+            // A note id when it reads as one: a vault path (`n-gram.md`) never does.
+            let by_id = NoteId::parse(c).is_ok();
+            note_path(
+                s,
+                &args::NoteRef {
+                    path: (!by_id).then(|| c.to_owned()),
+                    id: by_id.then(|| c.to_owned()),
+                },
+            )
+        })
+        .transpose()?;
+    let graph = s
+        .graph(&GraphRequest {
+            centre,
+            depth: a.depth,
+            max_nodes: a.max_nodes,
+            tasks: a.tasks,
+            filter: vault_core::index::GraphFilter {
+                folder: a.folder,
+                tag: a.tag.map(|t| t.trim_start_matches('#').to_owned()),
+            },
+        })
+        .map_err(with_field)?;
+    Ok(json!(graph))
+}
+
+/// `vault_stats` (R-3.3.107): the session's `stats` or a page of `note_health`. Agent
+/// scorecards (docs/proposals/agent-scorecards.md) add a kind here.
+fn vault_stats(s: &Session, a: &args::VaultStats) -> Result<Value, ToolError> {
+    let stats = |kind| {
+        s.stats(&StatsRequest {
+            kind,
+            days: a.days,
+            project: a.project.clone(),
+            actor: a.actor.clone(),
+        })
+        .map(|v| json!(v))
+        .map_err(with_field)
+    };
+    let health = |kind| {
+        s.note_health(&HealthRequest {
+            kind,
+            limit: a.limit,
+            cursor: a.cursor.clone(),
+            months: a.months,
+        })
+        .map(|v| json!(v))
+        .map_err(with_field)
+    };
+    match a.kind.as_str() {
+        "notes" => stats(StatsKind::Notes),
+        "tasks" => stats(StatsKind::Tasks),
+        "actors" => stats(StatsKind::Actors),
+        "orphans" => health(HealthKind::Orphans),
+        "broken" => health(HealthKind::Broken),
+        "hubs" => health(HealthKind::Hubs),
+        "untouched" => health(HealthKind::Untouched),
+        other => Err(invalid(format!(
+            "kind must be notes, tasks, actors, orphans, broken, hubs or untouched, not `{other}`"
+        ))
+        .with_data(json!({ "field": "kind" }))),
+    }
 }
 
 /// What a read tool that answered `args` read, for the read log (R-3.3.97): its kind, and the

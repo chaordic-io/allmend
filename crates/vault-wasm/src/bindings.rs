@@ -755,6 +755,26 @@ impl WebVault {
         read_session!(self, |s| to_js(&s.search(&r).map_err(|e| err(&e))?))
     }
 
+    /// `graph` (R-3.10.47): a `GraphRequest` to a `Subgraph`, a note's neighbourhood or an
+    /// overview.
+    pub fn graph(&self, request: JsValue) -> Result<JsValue, JsValue> {
+        let r: vault_core::session::api::GraphRequest = from_js(request)?;
+        read_session!(self, |s| to_js(&s.graph(&r).map_err(|e| err(&e))?))
+    }
+
+    /// `noteHealth` (R-3.10.47): a `HealthRequest` to a `HealthPage`.
+    #[wasm_bindgen(js_name = noteHealth)]
+    pub fn note_health(&self, request: JsValue) -> Result<JsValue, JsValue> {
+        let r: vault_core::session::api::HealthRequest = from_js(request)?;
+        read_session!(self, |s| to_js(&s.note_health(&r).map_err(|e| err(&e))?))
+    }
+
+    /// `stats` (R-3.10.47): a `StatsRequest` to `Stats`.
+    pub fn stats(&self, request: JsValue) -> Result<JsValue, JsValue> {
+        let r: vault_core::session::api::StatsRequest = from_js(request)?;
+        read_session!(self, |s| to_js(&s.stats(&r).map_err(|e| err(&e))?))
+    }
+
     /// `history`: a `HistoryFilter` to `ChangeEntry`s, newest first.
     pub fn history(&self, filter: JsValue) -> Result<JsValue, JsValue> {
         let f: HistoryFilter = if filter.is_undefined() {

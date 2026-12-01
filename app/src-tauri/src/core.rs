@@ -16,17 +16,18 @@ use tauri::{AppHandle, Emitter, Runtime, State};
 use vault_core::format::ParsedNote;
 use vault_core::format::template::Expanded;
 use vault_core::history::Actor;
-use vault_core::index::{LinkRef, LinkTarget};
+use vault_core::index::{LinkRef, LinkTarget, Subgraph};
 use vault_core::model::Span;
 use vault_core::paths::{VaultPath, is_attachment};
 use vault_core::query::Assignee;
 use vault_core::session::api::{
     AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, Bookmarks, BulkUndo,
     CapturePreview, CaptureRequest, CaptureResult, ChangeEntry, DeletedNote, Embed, FolderEntry,
-    HistoryFilter, LinkPreview, LinkQuery, LinkState, LinkTo, NoteDocument, NoteSummary,
-    NoteVersions, Op, PeopleFile, Person, ProcedureSummary, ProjectSummary, ReadsFilter, SearchHit,
-    SearchKind, SearchRequest, SearchResult, StatusChoice, TaskAddress, TaskDetail, TaskQuery,
-    TaskQueryResult, UndoSince, VaultLocation, VaultSummary, VersionText,
+    GraphRequest, HealthPage, HealthRequest, HistoryFilter, LinkPreview, LinkQuery, LinkState,
+    LinkTo, NoteDocument, NoteSummary, NoteVersions, Op, PeopleFile, Person, ProcedureSummary,
+    ProjectSummary, ReadsFilter, SearchHit, SearchKind, SearchRequest, SearchResult, Stats,
+    StatsRequest, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult, UndoSince,
+    VaultLocation, VaultSummary, VersionText,
 };
 use vault_core::session::{ApiError, ContextOptions, ContextPack, Session, merge};
 use vault_core::vault::{
@@ -1405,6 +1406,48 @@ pub fn core_backlinks(
     path: String,
 ) -> Result<Vec<Backlink>, ApiError> {
     Ok(vaults.get(&vault)?.session().backlinks(&note_path(&path)?))
+}
+
+/// The link graph of a vault (R-3.10.47, R-3.2.37): a note's neighbourhood or an overview.
+///
+/// # Errors
+/// An unknown vault; as the session's `graph`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_graph(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    request: GraphRequest,
+) -> Result<Subgraph, ApiError> {
+    vaults.get(&vault)?.session().graph(&request)
+}
+
+/// A page of a note-health list of a vault (R-3.10.47, R-3.2.36).
+///
+/// # Errors
+/// An unknown vault; as the session's `note_health`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_note_health(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    request: HealthRequest,
+) -> Result<HealthPage, ApiError> {
+    vaults.get(&vault)?.session().note_health(&request)
+}
+
+/// Stats of a vault (R-3.10.47, R-3.2.36 to R-3.2.39).
+///
+/// # Errors
+/// An unknown vault; as the session's `stats`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_stats(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    request: StatsRequest,
+) -> Result<Stats, ApiError> {
+    vaults.get(&vault)?.session().stats(&request)
 }
 
 /// What a link written in the note `from` points at (R-3.2.22), for the editor's Ctrl/Cmd-click

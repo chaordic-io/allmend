@@ -23,9 +23,9 @@ COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: name-check image smoke bundles portability check lint fmt-check clippy test coverage deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+.PHONY: name-check image smoke bundles portability check lint fmt-check clippy test coverage scale deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
 
-check: name-check lint coverage portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
+check: name-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
 
 # The product's earlier name appears nowhere outside history (allow-list in the script; decision
 # 2026-11-29-the-product-is-renamed-to-allmend). Its own test runs first.
@@ -54,6 +54,18 @@ test:
 coverage:
 	cargo llvm-cov --workspace --exclude vault-app --locked --fail-under-lines $(COVERAGE_MIN)
 	CARGO_TARGET_DIR=$(CURDIR)/target/coverage-app cargo llvm-cov -p vault-app --locked --fail-under-lines $(COVERAGE_SHELL_MIN)
+
+# The scale benchmarks a debug or coverage build is too slow for (R-3.2.40: insights at 100,000
+# notes; decision 2026-12-01-insights-keep-their-counters-in-the-index-and-history-s-dail): each is an
+# `#[ignore]`d test of vault-core named `scale_…` that fails over its bound, run here in a release
+# build, one at a time so they time nothing but themselves. (Other ignored tests are measurements,
+# not checks, and stay out.) vault-core's `benchmarks_are_named_for_make_scale` keeps the
+# names and the ignore marker together, and this target fails when no benchmark ran.
+scale:
+	@out=$$(cargo test -p vault-core --release --locked --lib -- --ignored --test-threads=1 ::scale_ 2>&1); \
+	status=$$?; printf '%s\n' "$$out"; \
+	[ $$status -eq 0 ] || exit $$status; \
+	printf '%s\n' "$$out" | grep -q 'test result: ok\. [1-9]' || { echo "make scale: no scale benchmark ran" >&2; exit 1; }
 
 # The core must compile for every client platform: web (WASM), Android, iOS, macOS and Windows
 # (docs/decisions/2026-11-25-web-desktop-and-mobile-are-equal-clients-web-client-in-phase.md).

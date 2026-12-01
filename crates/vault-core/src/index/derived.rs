@@ -36,6 +36,8 @@ pub(crate) struct Derived {
     pub terms: Multi<String, Doc>,
     /// Each note's task tree (R-3.2.32).
     pub trees: BTreeMap<VaultPath, FileTree>,
+    /// The task counters (R-3.2.38).
+    pub counters: super::stats::TaskCounters,
 }
 
 fn put<K: Ord, V: Ord>(map: &mut Multi<K, V>, key: K, value: V, insert: bool) {
@@ -88,6 +90,7 @@ impl Derived {
             if let Some(id) = &t.id {
                 put(&mut self.task_ids, id.clone(), (p.clone(), i), insert);
             }
+            self.counters.apply(t, insert);
             for blocker in t.blocked_by.iter().filter_map(|v| TaskId::parse(v).ok()) {
                 put(&mut self.blocked_by, blocker, (p.clone(), i), insert);
             }

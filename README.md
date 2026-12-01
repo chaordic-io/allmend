@@ -63,6 +63,14 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   Linux the global hotkey works under X11 only; under Wayland, bind a desktop shortcut to
   `allmend add --gui`, which opens the app's quick capture (starting the app if it isn't running).
 - **Ranked full-text search** across your vaults.
+- **Insights:** a note's local graph beside it (the notes it links to and that link to it, and its
+  tasks; navigable with the keyboard and listed as text), and an Insights page with the
+  vault's link graph (grouped by folder above 2,000 notes, a folder opening on a click), note
+  health (broken links, orphans, the most linked notes, notes untouched for months), task stats
+  (open, overdue, done per day, for the vault or a project) and what each person and agent did
+  (changes, tasks created, completed, reopened, claimed, and changes someone else undid). A
+  ```` ```stats ```` block shows the same numbers in a note; agents read them through MCP
+  (`vault_stats`, `get_graph`) and `allmend stats` / `allmend graph`.
 - **History and undo:** every write records who made it; undo any change in the app or with
   `allmend undo`. Each note has a History panel to view, compare and restore its versions (as far
   as history keeps them: every change for 30 days by default, then one version a day), and
@@ -75,7 +83,7 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   append to, edit, rename, move and delete notes (a new one from a template with `--template`),
   today's note with `allmend daily`; procedures (`allmend procedures`, `allmend run`, `allmend
   procedure mark`); projects, folders, files and attachments; search,
-  lint, history and undo; a note's versions (`allmend note history`, `note show --at`,
+  lint, history and undo; insights (`allmend stats`, `allmend graph --json`); a note's versions (`allmend note history`, `note show --at`,
   `note restore`, `note deleted`).
 - **Connect an agent** (desktop app, Settings → Agents): pick the agent app and Allmend sets it up
   with one button, after showing you the change: it runs the app's own command (Claude Code, Gemini
@@ -111,7 +119,8 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   try, added only when you click.
 - **MCP for agents:** `allmend mcp` serves a vault over stdio to a local agent (Claude Code or any
   other MCP client), with tools to query, create, update, claim, release and complete tasks,
-  and to read and edit notes. A read-only mode offers only the read tools.
+  to read and edit notes, and to read the link graph and stats. A read-only mode offers only the
+  read tools.
 - **A web build** of the app, running the same core in the browser as WebAssembly, on a folder you
   pick (Chromium-based browsers) or in the browser's own storage.
 
@@ -125,16 +134,14 @@ desktop and web apps can't yet. It becomes part of a release with app sync (belo
 
 Planned, in roughly this order. None of it is in the first release.
 
-1. **Insights:** a link graph, note health (orphans, broken links) and stats on tasks, projects,
-   people and agents.
-2. **App sync:** the desktop and web apps sign in to a sync server and keep vaults in sync.
-3. **Notifications:** reminders, due and overdue tasks, and work assigned to you or waiting on you,
+1. **App sync:** the desktop and web apps sign in to a sync server and keep vaults in sync.
+2. **Notifications:** reminders, due and overdue tasks, and work assigned to you or waiting on you,
    on desktop, web and mobile.
-4. **Mobile:** iOS and Android apps with quick capture and widgets.
-5. **Sharing:** vaults shared with a team, with members and roles. The one-liner then becomes:
+3. **Mobile:** iOS and Android apps with quick capture and widgets.
+4. **Sharing:** vaults shared with a team, with members and roles. The one-liner then becomes:
    *where you, your team and your agents get work done together, in files you own.* A hosted
    service run by us, next to self-hosting, comes with it.
-7. **Approvals:** when an agent needs to act on the outside world (deploy, send, pay), it asks, you
+5. **Approvals:** when an agent needs to act on the outside world (deploy, send, pay), it asks, you
    approve, and the action is carried out with credentials the agent never sees. The gateway that
    does this will be a separate product.
 

@@ -73,3 +73,32 @@ group: project
   creating a file with the same name. Upcoming lists every open task with a due date, overdue
   ones first, grouped by day; `allmend init` also writes a "By project" view of every open task,
   grouped by project (R-3.3.3).
+
+## Insights
+
+The link graph, note health and stats (SPEC R-3.2.36 to R-3.2.40, R-3.10.47;
+docs/proposals/insights.md). The core computes them, the app draws them; every answer is bounded
+and comes from counters kept as files change, never from re-reading files.
+
+- **The graph.** Each note's links are resolved as for backlinks (SPEC R-3.2.22). A note's
+  *backlinks* count links from other notes to it or its tasks; links to itself, external links and
+  the bookmarks note's links count for nothing. A link naming nothing (and no attachment) is
+  *broken*.
+- **Neighbourhood** (the local graph): `centre`, `depth` 1–3, `max_nodes` up to 2,000, `tasks`.
+  Each depth's notes are admitted most backlinks first until the bound, so a hub's neighbourhood
+  shows its best-linked neighbours.
+- **Overview** (the global graph): `filter.folder` (any letter case) and `filter.tag`. Up to
+  `max_nodes` notes (default 2,000, the decision's clustering threshold) come as notes; more come
+  as one cluster per sub-folder, sized by its notes, and the folder's own notes, most linked first.
+  Expanding a cluster is the same request with its folder.
+- **Note health:** orphans, broken links, hubs, untouched notes (no change in history for
+  `months`, default 6); 50 per page by default, at most 500, continued with the page's `next`.
+- **Stats:** `notes` (notes, links, broken links, orphans); `tasks` over `days` (default 28):
+  open, done, cancelled, overdue now, and done per day by `@done` on the viewer's day, optionally
+  for one `project`; `actors` over `days`: per actor and UTC day, changes, created, completed,
+  reopened, cancelled, removed, claimed, released, Outcomes and changes undone by someone else,
+  from history's daily buckets in `.allmend/local/insights/` (device-local, rebuilt when missing).
+- **Stats blocks** (SPEC R-3.1.85): a note's ```` ```stats ```` block names one of the stats above
+  (`show: notes | tasks | actors`, `days:`, `project:`, `actor:`); the format reads it and the
+  answer is the same as `stats` gives. Agents ask MCP `vault_stats` and `get_graph`, and the CLI
+  has `allmend stats` and `allmend graph --json` (SPEC R-3.3.107, R-3.3.108; 03-agents-mcp-cli.md).

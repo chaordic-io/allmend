@@ -1538,8 +1538,129 @@ proptest! {
         prop_assert_eq!(history.get(&ChangeId::new(ts("2027-01-01T00:00:00Z"), 999)).unwrap(), None);
         for name in ["a.md", "b.md", "W/a.md", "none.md"] {
             let path = VaultPath::new(name).unwrap();
-            let scanned = records.iter().rfind(|r| r.touches(&path)).map(|r| r.id.clone());
-            prop_assert_eq!(history.last_touching(&path).map(|r| r.id), scanned);
+            let scanned = records.iter().rfind(|r| r.touches(&path));
+            prop_assert_eq!(history.last_touching(&path).map(|r| r.id), scanned.map(|r| r.id.clone()));
+            prop_assert_eq!(history.last_touching_time(&path), scanned.map(|r| r.time));
         }
     }
+}
+
+/// A run of three changes to `a.md` by `agent:claude` on 2026-10-01 (created, done, reopened),
+/// its blobs stored; `upto` of them appended.
+fn task_run(history: &History, from: usize, upto: usize) {
+    const TEXTS: [&str; 3] = [
+        "- [ ] Book @id(t-book)\n",
+        "- [x] Book @id(t-book)\n",
+        "- [ ] Book @id(t-book)\n",
+    ];
+    for (i, text) in TEXTS.iter().enumerate().take(upto).skip(from) {
+        history.store_blob(text.as_bytes()).unwrap();
+        let before = i.checked_sub(1).map(|j| TEXTS[j]);
+        let time = format!("2026-10-01T0{i}:00:00Z");
+        history
+            .append(&rec(
+                i as u64,
+                &time,
+                agent("claude"),
+                "a.md",
+                before,
+                Some(text),
+            ))
+            .unwrap();
+    }
+}
+
+fn kept_buckets(fs: &MemoryFs) -> Option<Buckets> {
+    fs.read(&fixed(BUCKETS_PATH))
+        .unwrap()
+        .and_then(|bytes| Buckets::from_bytes(&bytes))
+}
+
+#[test]
+fn r_3_2_39_compaction_without_kept_buckets_computes_none() {
+    // R-3.2.39: a vault whose stats were never asked for pays nothing at compaction.
+    let (fs, history) = history_with(&[]);
+    task_run(&history, 0, 3);
+    let report = history
+        .compact(ts("2026-11-25T00:00:00Z"), &Retention::default())
+        .unwrap();
+    assert_eq!(report.records_after, 1);
+    assert_eq!(kept_buckets(&fs), None);
+}
+
+#[test]
+fn r_3_2_39_compaction_brings_kept_buckets_up_to_date_before_merging() {
+    // R-3.2.39: buckets kept in the file are advanced to the last record before the merge.
+    let (fs, history) = history_with(&[]);
+    fs.write_atomic(&fixed(BUCKETS_PATH), &Buckets::default().to_bytes())
+        .unwrap();
+    task_run(&history, 0, 3);
+    let last = history.records().unwrap().last().unwrap().id.clone();
+    history
+        .compact(ts("2026-11-25T00:00:00Z"), &Retention::default())
+        .unwrap();
+    let b = kept_buckets(&fs).unwrap();
+    assert_eq!(b.through.map(|m| m.id), Some(last));
+    let day = &b.days[&jiff::civil::date(2026, 10, 1)]["agent:claude"];
+    assert_eq!(
+        (day.changes, day.created, day.completed, day.reopened),
+        (3, 1, 1, 1)
+    );
+}
+
+#[test]
+fn r_3_2_39_buckets_held_in_memory_follow_another_process_compaction() {
+    // R-3.2.39 (regression): a process holding buckets through a record that another process's
+    // compaction merged away read them again from the file, not from its own copy, so nothing
+    // was counted twice.
+    let (fs, app) = history_with(&[]);
+    task_run(&app, 0, 2);
+    let none = |_: &VaultPath| false;
+    app.buckets("", &none).unwrap();
+    task_run(&app, 2, 3);
+    let cli = History::new(fs.clone());
+    cli.compact(ts("2026-11-25T00:00:00Z"), &Retention::default())
+        .unwrap();
+    let compacted = kept_buckets(&fs).unwrap();
+    assert_eq!(app.buckets("", &none).unwrap(), compacted);
+    let day = &compacted.days[&jiff::civil::date(2026, 10, 1)]["agent:claude"];
+    assert_eq!((day.changes, day.completed), (3, 1));
+}
+
+#[test]
+fn r_3_2_39_compaction_never_reads_an_attachment_to_bring_buckets_up_to_date() {
+    // R-3.2.39 (regression): compaction's catch-up judged every touched file by its front
+    // matter, so it read and parsed each attachment in full; a file that is not markdown is
+    // judged by its path only, as `Index::tasks_hidden` does.
+    let fs = Arc::new(crate::vault::TestFs::default());
+    let history = History::new(fs.clone());
+    fs.write_atomic(&fixed(BUCKETS_PATH), &Buckets::default().to_bytes())
+        .unwrap();
+    let photo = p("photo.png");
+    fs.write_atomic(&photo, &[0xff, 0xd8, 0xff, 0x00]).unwrap();
+    let note = p("a.md");
+    fs.write_atomic(&note, b"# A\n").unwrap();
+    for (n, path) in [(0, "photo.png"), (1, "a.md")] {
+        history
+            .append(&rec(
+                n,
+                "2026-10-01T10:00:00Z",
+                agent("claude"),
+                path,
+                None,
+                Some("x"),
+            ))
+            .unwrap();
+    }
+    history
+        .compact(ts("2026-11-25T00:00:00Z"), &Retention::default())
+        .unwrap();
+    let read = fs.read_paths.lock().unwrap().clone();
+    assert!(!read.contains(&photo), "{read:?}");
+    assert!(read.contains(&note), "a note is still read: {read:?}");
+    let b = Buckets::from_bytes(&fs.read(&fixed(BUCKETS_PATH)).unwrap().unwrap()).unwrap();
+    assert_eq!(
+        b.days[&jiff::civil::date(2026, 10, 1)]["agent:claude"].changes,
+        2
+    );
 }

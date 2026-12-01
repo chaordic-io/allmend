@@ -2,7 +2,7 @@
 // E12): headings, tasks' checkboxes, tokens as chips (`@id` hidden), links, tags, code and
 // `query` blocks. Positions are converted from the core's UTF-8 bytes to the editor's UTF-16.
 import { OffsetMap } from "../../core/spans";
-import type { Alignment, InlineKind, LinkRef, ParsedNote, Token } from "../../core/types";
+import type { Alignment, InlineKind, LinkRef, ParsedNote, StatsBlock, Token } from "../../core/types";
 import { fileNameOf, isFileTarget } from "../attachments/files";
 import { languageOf } from "./codeHighlight";
 import { diagramSpecs, isMermaid } from "./diagramSpecs";
@@ -37,6 +37,8 @@ export type DecoSpec =
   /** A plain list item's marker, shown as a bullet. */
   | { readonly type: "bullet"; readonly from: number; readonly to: number }
   | { readonly type: "query"; readonly from: number; readonly to: number; readonly query: string }
+  /** A `stats` block (R-3.1.85): drawn off the cursor's lines as its numbers, read-only (R-3.6.131). */
+  | { readonly type: "stats"; readonly from: number; readonly to: number; readonly block: StatsBlock }
   /**
    * An embed of a note alone on its line (`![[Note]]`, `![[Note#Heading]]`, R-3.6.106): drawn off
    * the cursor's line as the note, read-only; `from`/`to` its line. One inside a sentence is a
@@ -87,7 +89,8 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     const { from } = map.range(heading.span);
     specs.push({ type: "line", from, cls: `cm-heading cm-heading-${String(Math.min(Math.max(heading.level, 1), 6))}` });
   }
-  const queryStarts = new Set(parsed.query_blocks.map((q) => q.span.start));
+  // Query and stats blocks draw as their widgets, not as code (R-3.6.19, R-3.6.131).
+  const queryStarts = new Set([...parsed.query_blocks, ...parsed.stats_blocks].map((q) => q.span.start));
   for (const block of parsed.code_blocks) {
     if (queryStarts.has(block.span.start)) continue;
     const { from, to } = map.range(block.span);
@@ -98,6 +101,10 @@ export function buildSpecs(parsed: ParsedNote, text: string): DecoSpec[] {
     // The block's last line break stays outside, so the widget replaces whole lines.
     const end = text[to - 1] === "\n" ? to - 1 : to;
     specs.push({ type: "query", from, to: end, query: block.query });
+  }
+  for (const block of parsed.stats_blocks) {
+    const { from, to } = map.range(block.span);
+    specs.push({ type: "stats", from, to: text[to - 1] === "\n" ? to - 1 : to, block });
   }
   specs.push(...diagramSpecs(parsed.code_blocks, text, map));
   for (const block of parsed.code_blocks) {

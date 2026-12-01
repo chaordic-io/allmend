@@ -172,6 +172,19 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     // R-3.6.85: the module's verdict on a note for the agent, which needs no vault either.
     expect(await core.contextText("- Ask Sam")).toEqual({ kind: "text", text: "Ask Sam" });
     expect(await core.backlinks(v, "a.md" as NotePath)).toEqual([]);
+    // R-3.10.47: the insights requests go to the vault's module as they are.
+    expect(await core.graph(v, { centre: "a.md" as NotePath })).toEqual({ nodes: [], edges: [], truncated: false, clustered: false, matched: 0, request: { centre: "a.md" } });
+    expect(await core.noteHealth(v, { kind: "hubs" })).toEqual({ kind: "hubs", items: [], next: null });
+    expect(await core.stats(v, { kind: "notes" })).toEqual({ kind: "notes" });
+    // Every field of a request reaches the module unchanged: the cursor of Show more, the
+    // Untouched months, the Tasks tab's project and the People tab's actor (R-3.6.128).
+    const untouched = { kind: "untouched", limit: 10, cursor: "a.md", months: 3 } as const;
+    const tasks = { kind: "tasks", days: 7, project: "web" } as const;
+    const actors = { kind: "actors", days: 90, actor: "agent:claude" } as const;
+    expect(await core.noteHealth(v, untouched)).toMatchObject({ kind: "untouched" });
+    expect(await core.stats(v, tasks)).toEqual({ kind: "tasks" });
+    expect(await core.stats(v, actors)).toEqual({ kind: "actors" });
+    expect(fake.vaults[0]?.calls).toEqual(expect.arrayContaining([`noteHealth ${JSON.stringify(untouched)}`, `stats ${JSON.stringify(tasks)}`, `stats ${JSON.stringify(actors)}`]));
     expect(await core.resolveLink(v, "a.md" as NotePath, { kind: "note", syntax: "wiki", target: "b" })).toEqual({ note: "a.md>b" });
     expect(await core.suggest(all, "x", ["notes"])).toEqual([{ label: "x" }]);
     // R-3.2.29: each vault's ranked answer goes to the core's merge with the request's limit.

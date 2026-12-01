@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::claims::task;
 use super::*;
-use crate::history::{ChangeFilter, ChangeOp, ChangeRecord};
+use crate::history::{ChangeFilter, ChangeOp};
 use crate::ops::Claimant;
 use crate::vault::presence;
 use crate::vault::{AgentChange, AgentColor, ClaimMode, KeyChange, NativeFs};
@@ -706,26 +706,12 @@ fn r_3_10_33_the_agents_page_stays_within_its_budget_on_a_large_vault() {
     .unwrap();
     let mut log = String::new();
     for i in 0..5_000_u32 {
-        let record = ChangeRecord {
-            id: crate::history::ChangeId::new(
-                NOW + jiff::SignedDuration::from_secs(i.into()),
-                u64::from(i),
-            ),
-            time: NOW + jiff::SignedDuration::from_secs(i.into()),
-            actor: Actor::Agent("claude".into()),
-            op: ChangeOp::Modify,
-            path: vp(&format!("area{}/note{}.md", i % 20, i)),
-            from: None,
-            before: None,
-            after: Some(crate::vault::ContentHash::of(format!("v{i}").as_bytes())),
-            undoes: None,
-            restores: None,
-            merged: 0,
-            merge: None,
-            claim: None,
-            extra: std::collections::BTreeMap::new(),
-        };
-        log.push_str(&record.to_line());
+        log.push_str(&super::modify_line(
+            NOW + jiff::SignedDuration::from_secs(i.into()),
+            u64::from(i),
+            Actor::Agent("claude".into()),
+            &format!("area{}/note{}.md", i % 20, i),
+        ));
     }
     fs.append(&crate::history::log_path(), log.as_bytes())
         .unwrap();

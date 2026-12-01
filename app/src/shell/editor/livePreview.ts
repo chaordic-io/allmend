@@ -3,7 +3,7 @@
 // clickable, tokens are chips, `@id` is hidden and `query` blocks render as live task lists.
 import { type EditorState, type Extension, MapMode, RangeSetBuilder, StateEffect, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
-import type { Alignment, LinkKind, LinkRef, LinkState, LinkSyntax, Token } from "../../core/types";
+import type { Alignment, LinkKind, LinkRef, LinkState, LinkSyntax, StatsBlock, Token } from "../../core/types";
 import { LinkChipWidget, linkKey, linkStatesField, setLinkStates, type ChipView, type LinkSpecData } from "./linkChips";
 import { CODE_LANGUAGES, highlightRuns, pickerChoice } from "./codeHighlight";
 import type { InlinePart } from "./inlineParts";
@@ -21,6 +21,8 @@ export interface LivePreviewHooks {
   readonly chipLabel: (token: Token) => string;
   /** Renders a `query` block's live results into the container; returns a cleanup. */
   readonly renderQuery: (container: HTMLElement, query: string) => () => void;
+  /** Renders a `stats` block's numbers into the container, read-only (R-3.6.131); returns a cleanup. */
+  readonly renderStats: (container: HTMLElement, block: StatsBlock) => () => void;
   /** Accessible names for the checkbox widget. */
   readonly checkboxLabel: (checked: boolean) => string;
   /** Renders an embedded file (an image or a card) into the container; returns a cleanup. */
@@ -115,21 +117,29 @@ const BULLET = new BulletWidget();
  */
 const queryCleanups = new WeakMap<HTMLElement, () => void>();
 
-class QueryWidget extends WidgetType {
-  readonly query: string;
+/**
+ * A block drawn by the app into its own container (a query's results, a `stats` block's numbers):
+ * equal to another of its kind with the same `key`, its cleanup kept by DOM node, read-only.
+ */
+abstract class ReactBlockWidget extends WidgetType {
   readonly hooks: LivePreviewHooks;
-  constructor(query: string, hooks: LivePreviewHooks) {
+  readonly key: string;
+  constructor(hooks: LivePreviewHooks, key: string) {
     super();
-    this.query = query;
     this.hooks = hooks;
+    this.key = key;
   }
-  override eq(other: QueryWidget): boolean {
-    return other.query === this.query;
+  /** The container's class. */
+  protected abstract readonly className: string;
+  /** Draws the block into `container`; returns its cleanup. */
+  protected abstract render(container: HTMLElement): () => void;
+  override eq(other: ReactBlockWidget): boolean {
+    return other.className === this.className && other.key === this.key;
   }
   toDOM(): HTMLElement {
     const container = document.createElement("div");
-    container.className = "cm-query";
-    queryCleanups.set(container, this.hooks.renderQuery(container, this.query));
+    container.className = this.className;
+    queryCleanups.set(container, this.render(container));
     return container;
   }
   override destroy(dom: HTMLElement): void {
@@ -138,6 +148,31 @@ class QueryWidget extends WidgetType {
   }
   override ignoreEvent(): boolean {
     return true;
+  }
+}
+
+class QueryWidget extends ReactBlockWidget {
+  protected readonly className = "cm-query";
+  readonly query: string;
+  constructor(query: string, hooks: LivePreviewHooks) {
+    super(hooks, query);
+    this.query = query;
+  }
+  protected render(container: HTMLElement): () => void {
+    return this.hooks.renderQuery(container, this.query);
+  }
+}
+
+/** A `stats` block (R-3.6.131): its numbers, read-only; equal while the core reads the block the same way. */
+class StatsWidget extends ReactBlockWidget {
+  protected readonly className = "cm-stats";
+  readonly block: StatsBlock;
+  constructor(block: StatsBlock, hooks: LivePreviewHooks) {
+    super(hooks, JSON.stringify([block.request, block.error]));
+    this.block = block;
+  }
+  protected render(container: HTMLElement): () => void {
+    return this.hooks.renderStats(container, this.block);
   }
 }
 
@@ -695,6 +730,10 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
         break;
       case "query":
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new QueryWidget(spec.query, hooks), block: true }), replace: true });
+        else ranges.push({ from: spec.from, to: spec.to, deco: Decoration.mark({ class: "cm-code" }) });
+        break;
+      case "stats":
+        if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new StatsWidget(spec.block, hooks), block: true }), replace: true });
         else ranges.push({ from: spec.from, to: spec.to, deco: Decoration.mark({ class: "cm-code" }) });
         break;
     }

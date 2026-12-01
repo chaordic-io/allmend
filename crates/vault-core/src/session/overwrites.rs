@@ -44,7 +44,19 @@ impl Session {
         let NoteNow::At(path) = scan.note_now(&r.path, &r.id) else {
             return None;
         };
-        let current = self.notes.get(&path).map_or("", |n| n.source());
+        // The note as it is on disk: the desktop's watcher records an outside write in history
+        // on its own thread, so the feed can be read before this session has taken the file in,
+        // and its parsed text would still hold what the write removed.
+        let on_disk = self
+            .vault
+            .fs()
+            .read(&path)
+            .ok()
+            .flatten()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let current = on_disk
+            .as_deref()
+            .unwrap_or_else(|| self.notes.get(&path).map_or("", |n| n.source()));
         let lines: Vec<String> = found
             .changes
             .iter()

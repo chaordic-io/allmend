@@ -37,6 +37,13 @@
   --agent-violet: #6d28d9;
   --agent-purple: #86198f;
   --agent-pink: #be185d;
+  /* The graphs (R-3.6.125, R-3.6.127): nodes at 3:1 or more on the page; the lit colour marks a
+     node's neighbourhood, never alone (a ring or the dimming of the rest goes with it). */
+  --graph-note: #2f5fd0;
+  --graph-cluster: #6d28d9;
+  --graph-task: #67625a;
+  --graph-edge: #b8b2a8;
+  --graph-lit: #c2410c;
   --shadow: 0 12px 40px rgb(20 18 15 / 18%);
   --radius: 8px;
   --sidebar-width: 260px;
@@ -101,6 +108,11 @@
   --agent-violet: #c4b5fd;
   --agent-purple: #f0abfc;
   --agent-pink: #f9a8d4;
+  --graph-note: #8aa9f5;
+  --graph-cluster: #c4b5fd;
+  --graph-task: #a39d93;
+  --graph-edge: #55514a;
+  --graph-lit: #fdba74;
   --shadow: 0 12px 40px rgb(0 0 0 / 55%);
 }
 
@@ -2386,8 +2398,141 @@ svg {
   display: none;
 }
 
+/* A `stats` block (R-3.6.131): its numbers in place of its lines, read-only. */
+.cm-stats,
+.print-root .stats-block {
+  margin: 8px 0;
+}
+
+.stats-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.stats-block__title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.stats-block__error {
+  margin: 0;
+  color: var(--danger);
+}
+
 .note__side {
   min-width: 0;
+}
+
+/* The local graph (R-3.6.125): SVG, its nodes links; colours from the theme's graph tokens. */
+.local-graph__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.graph-svg {
+  display: block;
+  width: 100%;
+  height: 240px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.graph-edge {
+  stroke: var(--graph-edge);
+  stroke-width: 1.2;
+}
+
+.graph-edge--task {
+  stroke-dasharray: 3 2;
+}
+
+.graph-edge--blocked_by {
+  stroke-dasharray: 1 2;
+}
+
+.graph-edge--lit {
+  stroke: var(--graph-lit);
+  stroke-width: 2;
+}
+
+.graph-node circle {
+  fill: var(--graph-note);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.graph-node--centre circle {
+  fill: var(--accent);
+}
+
+.graph-node--task circle {
+  fill: var(--graph-task);
+}
+
+.graph-node--cluster circle {
+  fill: var(--graph-cluster);
+}
+
+.graph-node--done circle {
+  opacity: 0.55;
+}
+
+.graph-node--active circle {
+  fill: var(--graph-lit);
+}
+
+.graph-node--dim {
+  opacity: 0.35;
+}
+
+.graph-node:focus {
+  outline: none;
+}
+
+/* The focused node: a ring in the text colour, so focus never relies on colour alone. */
+.graph-node:focus-visible circle {
+  stroke: var(--text);
+  stroke-width: 2.5;
+}
+
+.graph-node__label {
+  fill: var(--text);
+  font-size: 10px;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+/* The label is part of its node's link: a click on it opens the node too. */
+.graph-node {
+  cursor: pointer;
+}
+
+.local-graph__summary {
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.local-graph__list summary,
+.insights__list summary,
+.bar-chart__table summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  color: var(--accent);
+}
+
+.local-graph__list .mini-list {
+  margin-top: 8px;
 }
 
 /* The note's outline (R-3.6.101): headings nested by level, the current one marked. */
@@ -6001,4 +6146,203 @@ svg {
 /* R-3.6.115: "Recently deleted" below the notes tree. */
 .sidebar__deleted {
   margin-top: 0.5rem;
+}
+
+/* The Insights page (R-3.6.127 to R-3.6.130). */
+.insights {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.insights__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 24px;
+}
+
+.insights__field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+}
+
+.insights__field label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.insights__crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.insights__crumbs li + li::before {
+  content: "/";
+  margin-right: 4px;
+  color: var(--muted);
+}
+
+.insights__heading {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.insights__list .mini-list {
+  margin: 8px 0;
+}
+
+.graph-canvas {
+  position: relative;
+}
+
+.graph-canvas__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.graph-canvas__drawing {
+  display: block;
+  width: 100%;
+  height: 480px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  touch-action: none;
+  cursor: grab;
+}
+
+.graph-canvas--pointing {
+  cursor: pointer;
+}
+
+.graph-canvas__drawing:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.stat-tile {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.stat-tile__label {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.stat-tile__value {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-chart {
+  margin: 0;
+}
+
+.bar-chart__title {
+  margin-bottom: 4px;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.bar-chart__body {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.bar-chart__max {
+  min-width: 2ch;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: right;
+}
+
+.bar-chart__bars {
+  flex: 1;
+  height: 120px;
+  border-bottom: 1px solid var(--border);
+}
+
+.bar-chart__bar {
+  fill: var(--accent);
+  /* Not the icons' outline (svg's default above): a bar is its fill. */
+  stroke: none;
+}
+
+.bar-chart__axis {
+  display: flex;
+  justify-content: space-between;
+  margin-left: calc(2ch + 6px);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.stats-table,
+.bar-chart__table table {
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-table th,
+.stats-table td,
+.bar-chart__table th,
+.bar-chart__table td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.stats-table th[scope="row"],
+.stats-table thead th:first-child,
+.bar-chart__table th[scope="row"],
+.bar-chart__table thead th:first-child {
+  text-align: left;
+}
+
+.health-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 24px;
+}
+
+.health-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.health-list .section__subtitle {
+  margin: 0;
 }

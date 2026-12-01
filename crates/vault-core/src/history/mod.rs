@@ -8,6 +8,7 @@
 
 pub mod activity;
 pub mod actor;
+pub mod buckets;
 pub mod compact;
 pub mod feed;
 pub mod overwrite;
@@ -16,6 +17,7 @@ pub mod versions;
 
 pub use activity::{EventKind, TaskEvent};
 pub use actor::{Actor, ActorError, ActorKind};
+pub use buckets::{BUCKETS_PATH, Buckets, DayCounts};
 pub use compact::{CompactReport, Retention, compact_records};
 pub use feed::{FeedGroup, group_feed};
 pub use overwrite::Overwritten;
@@ -475,6 +477,8 @@ pub struct History {
     fs: Arc<dyn Fs>,
     state: Mutex<LogState>,
     activity: activity::ActivityCache,
+    /// The daily buckets as last brought up to date (R-3.2.39), once read.
+    buckets: Mutex<Option<Buckets>>,
 }
 
 impl fmt::Debug for History {
@@ -508,6 +512,7 @@ impl History {
             fs,
             state: Mutex::new(LogState::default()),
             activity: activity::ActivityCache::default(),
+            buckets: Mutex::new(None),
         }
     }
 
@@ -521,19 +526,31 @@ impl History {
     /// # Errors
     /// Storage errors.
     pub fn refresh(&self) -> Result<(), FsError> {
+        if self.refresh_log()? {
+            // Another process may have compacted the log past the buckets held here; it brought
+            // [`BUCKETS_PATH`] up to date first, so read them from there again (R-3.2.39).
+            *self.buckets.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+        Ok(())
+    }
+
+    /// [`History::refresh`] of the log alone; whether the log was rewritten or removed since it
+    /// was last read.
+    fn refresh_log(&self) -> Result<bool, FsError> {
         let mut state = self.state();
         let tail_len = state.tail.len() as u64;
         let start = state.offset.saturating_sub(tail_len);
         let Some(bytes) = self.fs.read_from(&log_path(), start)? else {
+            let had = state.offset > 0;
             *state = LogState::default();
-            return Ok(());
+            return Ok(had);
         };
         let (rest, base) = if bytes.starts_with(&state.tail) {
             (&bytes[state.tail.len()..], state.offset)
         } else {
             // Rewritten underneath us: start over.
             *state = LogState::default();
-            return self.reload(state);
+            return self.reload(state).map(|()| true);
         };
         let (records, consumed, corrupt) = parse_log(rest);
         if consumed > 0 {
@@ -542,7 +559,7 @@ impl History {
         state.offset = base + consumed as u64;
         state.corrupt += corrupt;
         state.absorb(records);
-        Ok(())
+        Ok(false)
     }
 
     fn reload(&self, mut state: MutexGuard<'_, LogState>) -> Result<(), FsError> {
@@ -596,6 +613,100 @@ impl History {
             .ok()
             .flatten()
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// The daily buckets (R-3.2.39), brought up to date with the records added since they were
+    /// last: their events counted, except in the notes `hidden` names (a template's or a
+    /// procedure's, R-3.1.75, R-3.1.77; `templates` is the templates folder they are found by),
+    /// and written to [`BUCKETS_PATH`]. A failed write leaves them in memory only: they are
+    /// derived, and the next call writes them again.
+    ///
+    /// # Errors
+    /// Storage errors reading the log.
+    pub fn buckets(
+        &self,
+        templates: &str,
+        hidden: &dyn Fn(&VaultPath) -> bool,
+    ) -> Result<Buckets, FsError> {
+        self.refresh()?;
+        let mut held = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut b = match held.take() {
+            Some(b) => b,
+            None => self
+                .fs
+                .read(&fixed(BUCKETS_PATH))?
+                .and_then(|bytes| Buckets::from_bytes(&bytes))
+                .unwrap_or_default(),
+        };
+        let new: Vec<ChangeRecord> = {
+            let state = self.state();
+            let at = b
+                .through
+                .as_ref()
+                .and_then(|m| state.by_id.get(&m.id).copied());
+            let start = b.start_in(&state.records, at);
+            state.records.get(start..).unwrap_or_default().to_vec()
+        };
+        templates.clone_into(&mut b.templates);
+        if !new.is_empty() {
+            let events = self.activity(&new);
+            let actor_of = |id: &ChangeId| {
+                let state = self.state();
+                state
+                    .by_id
+                    .get(id)
+                    .and_then(|&i| state.records.get(i))
+                    .map(|r| r.actor.clone())
+            };
+            b.absorb(&new, &events, &actor_of, hidden);
+            let _ = self.fs.write_atomic(&fixed(BUCKETS_PATH), &b.to_bytes());
+        }
+        *held = Some(b.clone());
+        Ok(b)
+    }
+
+    /// Brings kept buckets up to date before compaction merges the records (R-3.2.39): only
+    /// when there are any, in memory or in [`BUCKETS_PATH`], so a vault whose stats were never
+    /// asked for pays nothing.
+    fn finish_buckets(&self) -> Result<(), FsError> {
+        let kept = self
+            .buckets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|b| b.templates.clone());
+        let templates = match kept {
+            Some(t) => t,
+            None => match self
+                .fs
+                .read(&fixed(BUCKETS_PATH))?
+                .and_then(|bytes| Buckets::from_bytes(&bytes))
+            {
+                Some(b) => b.templates,
+                None => return Ok(()),
+            },
+        };
+        // The notes the session hides (`Index::tasks_hidden`): under the templates folder, or a
+        // procedure by the note's front matter as it is now; a note that is gone, and a file that
+        // is not markdown (an attachment, which the index never holds), by its path only, so an
+        // attachment is never read.
+        let seen: Mutex<HashMap<VaultPath, bool>> = Mutex::new(HashMap::new());
+        let hidden = |p: &VaultPath| {
+            if !p.is_markdown() {
+                return crate::index::hides_tasks_of(&templates, p, None);
+            }
+            let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+            *seen.entry(p.clone()).or_insert_with(|| {
+                let note_type = self.fs.read(p).ok().flatten().and_then(|bytes| {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    crate::format::ParsedNote::parse(p.clone(), text)
+                        .note()
+                        .note_type
+                });
+                crate::index::hides_tasks_of(&templates, p, note_type.as_deref())
+            })
+        };
+        self.buckets(&templates, &hidden).map(|_| ())
     }
 
     /// Every agent that made a change, with the time of its newest one (R-3.3.88), after a
@@ -740,6 +851,17 @@ impl History {
             .cloned()
     }
 
+    /// The time of [`History::last_touching`]'s record, without copying the record.
+    #[must_use]
+    pub fn last_touching_time(&self, path: &VaultPath) -> Option<Timestamp> {
+        let state = self.state();
+        state
+            .last_touching
+            .get(path)
+            .and_then(|&i| state.records.get(i))
+            .map(|r| r.time)
+    }
+
     /// The newest recorded hash of `path`: `None` if history has no record of it, `Some(None)`
     /// if its last record removed it. Call [`History::refresh`] first for other processes'
     /// records.
@@ -845,11 +967,13 @@ impl History {
     /// Applies the retention rules (R-3.3.12): records younger than `retention.full` stay as they
     /// are; older ones are merged into one record per file and day, and blobs nothing refers to
     /// any more are removed. Lines this version cannot read stay as they are, in their place,
-    /// and so do the blobs they name. Takes the write lock.
+    /// and so do the blobs they name. Kept daily buckets are brought up to date first
+    /// (R-3.2.39). Takes the write lock.
     ///
     /// # Errors
     /// Storage errors.
     pub fn compact(&self, now: Timestamp, retention: &Retention) -> Result<CompactReport, FsError> {
+        self.finish_buckets()?;
         let mut report = CompactReport::default();
         self.fs.with_lock(&mut || {
             let bytes = self.fs.read(&log_path())?.unwrap_or_default();

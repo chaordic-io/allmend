@@ -18,7 +18,7 @@ interface LanguageState {
 
 const LanguageContext = createContext<LanguageState | null>(null);
 
-interface DateFormatState {
+export interface DateFormatState {
   /** The date format setting: follow the language, or a fixed one (R-3.6.7, R-3.6.25). */
   readonly preference: DateFormat;
   readonly setPreference: (preference: DateFormat) => void;
@@ -111,6 +111,14 @@ export function useLanguage(): LanguageState {
   const state = use(LanguageContext);
   if (state === null) throw new Error("useLanguage outside I18nProvider");
   return state;
+}
+
+/**
+ * Hands the date format setting into a tree rendered in its own React root (an editor widget), so
+ * its dates follow the setting as the app's do (R-3.6.7).
+ */
+export function DateFormatBridge({ state, children }: { readonly state: DateFormatState; readonly children: ReactNode }) {
+  return <DateFormatContext value={state}>{children}</DateFormatContext>;
 }
 
 /** The date format setting and its setter (Settings, R-3.6.25); "language" outside the provider. */

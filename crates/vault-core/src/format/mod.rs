@@ -17,6 +17,7 @@ mod line_endings;
 mod lines;
 mod outcome;
 pub mod procedure;
+mod stats_block;
 mod task_line;
 pub mod template;
 #[cfg(test)]
@@ -35,6 +36,9 @@ pub use frontmatter::yaml_scalar;
 pub use line_endings::{dominant_ending, keep_line_endings, with_ending};
 pub use lines::Line;
 pub use outcome::{OUTCOME_MARKER, Outcome, OutcomeError};
+pub use stats_block::{
+    StatsBlock, StatsBlockError, StatsBlockErrorCode, StatsBlockKind, StatsSpec,
+};
 pub use task_line::{
     TaskLine, add_token_in_line, is_valid_key, parse_task_line, remove_token_in_line,
     remove_token_value_in_line, render_task_line, set_status_in_line, set_token_in_line,
@@ -285,6 +289,8 @@ pub struct ParsedNote {
     pub code_blocks: Vec<CodeBlock>,
     /// `query` blocks in order.
     pub query_blocks: Vec<QueryBlock>,
+    /// `stats` blocks in order (R-3.1.85).
+    pub stats_blocks: Vec<StatsBlock>,
     /// List items in order, tasks included.
     pub list_items: Vec<ListItem>,
     /// Tasks in order.
@@ -1357,6 +1363,8 @@ impl ParsedNote {
             })
             .collect();
 
+        let stats_blocks = stats_block::stats_blocks(&w.code_blocks);
+
         let title = w
             .headings
             .iter()
@@ -1370,6 +1378,7 @@ impl ParsedNote {
             headings: w.headings,
             code_blocks: w.code_blocks,
             query_blocks,
+            stats_blocks,
             list_items,
             tasks,
             links: body_links,

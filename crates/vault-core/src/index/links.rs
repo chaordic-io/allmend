@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 
 use super::Index;
-use super::derived::fold;
 use super::record::LinkRecord;
 use crate::ids::TaskId;
 use crate::model::{LinkKind, LinkSyntax, Span};
@@ -169,18 +168,7 @@ impl Index {
                 let Some(e) = self.files.get(p) else {
                     return Vec::new();
                 };
-                // Folded first, so a note `Plan.MD` loses its extension as `plan.md` does.
-                let path = fold(p.as_str());
-                let bare = path.strip_suffix(".md").unwrap_or(&path);
-                vec![
-                    format!("p:{path}"),
-                    format!("p:{bare}"),
-                    format!("w:{path}"),
-                    format!("w:{bare}"),
-                    format!("w:{}", fold(p.file_name())),
-                    format!("w:{}", fold(p.file_stem())),
-                    format!("w:{}", fold(&e.title)),
-                ]
+                super::graph::note_keys(p, &e.title)
             }
         };
         let mut found = std::collections::BTreeSet::<(VaultPath, usize)>::new();

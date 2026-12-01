@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6a33e1af87ff63a71dbf48bf30c371ceffba191a9199ed98bc0253fb916d8dcb # shrinks to edits = [Write(0, "- [ ] Far east @due(2026-11-25T00:30+14:00)\n")]

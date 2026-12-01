@@ -96,6 +96,7 @@ impl Index {
             index.files.insert(entry.path.clone(), entry);
         }
         index.refresh_projects();
+        index.rebuild_graph();
         Ok(index)
     }
 }

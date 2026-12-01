@@ -51,6 +51,28 @@ fn session(files: &[(&str, &str)]) -> (Session, Arc<MemoryFs>) {
     session_on(Arc::new(MemoryFs::new()), files)
 }
 
+/// A history log line: `actor` modified `path` at `time`, the `n`th change of a log written
+/// straight to storage (as an earlier session left it), for tests at scale.
+fn modify_line(time: Timestamp, n: u64, actor: Actor, path: &str) -> String {
+    crate::history::ChangeRecord {
+        id: crate::history::ChangeId::new(time, n),
+        time,
+        actor,
+        op: crate::history::ChangeOp::Modify,
+        path: vp(path),
+        from: None,
+        before: None,
+        after: Some(crate::vault::ContentHash::of(format!("v{n}").as_bytes())),
+        undoes: None,
+        restores: None,
+        merged: 0,
+        merge: None,
+        claim: None,
+        extra: std::collections::BTreeMap::new(),
+    }
+    .to_line()
+}
+
 /// `files` as the session helpers take them.
 fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
     files
@@ -2608,6 +2630,7 @@ mod embeds;
 mod file_ops;
 mod files;
 mod handoff;
+mod insights;
 mod line_endings;
 mod links;
 mod lists;

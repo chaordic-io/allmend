@@ -13,7 +13,7 @@ import { IntlProvider, useIntl } from "react-intl";
 import type { CoreApi } from "../../core/api";
 import { CoreProvider, useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
-import type { ApplyResult, Heading, LinkRef, NoteDocument, NotePath, Op, PlainDate, Task, TaskId, TaskRef, VaultId, VaultSummary } from "../../core/types";
+import type { ApplyResult, Heading, LinkRef, NoteDocument, NotePath, Op, PlainDate, StatsBlock, Task, TaskId, TaskRef, VaultId, VaultSummary } from "../../core/types";
 import type { PlatformApi } from "../../platform/api";
 import { PlatformProvider, usePlatform } from "../../platform/PlatformProvider";
 import { addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf } from "../attachments/attach";
@@ -56,11 +56,13 @@ import { useCompletionToast } from "../tasks/useTaskActions";
 import { buildSpecs, taskId } from "./specs";
 import { acquireNote, asEditorText, fromCore, fromTwin, type Member, type SharedNote } from "./sharedNote";
 import { usePane } from "../layout/pane";
-import { useDateFormat } from "../../i18n/I18nProvider";
+import { DateFormatBridge, useDateFormat, type DateFormatState } from "../../i18n/I18nProvider";
 import { GLYPHS } from "../format";
 import { useRegisterPrintable, type Printable } from "../print/printing";
 import { NotePrint } from "../print/PrintViews";
 import { FetchedEmbed, ReadOnlyEnvProvider, type ReadOnlyEnv } from "../print/ReadOnlyNote";
+import { LocalGraph } from "../insights/LocalGraph";
+import { StatsBlockView } from "../insights/StatsBlockView";
 import { usePrintItems } from "../print/usePrint";
 import { RowMenu } from "../tasks/RowMenu";
 import { insertFor } from "../links/insertFor";
@@ -98,9 +100,21 @@ interface WidgetContext {
   readonly platform: PlatformApi;
   readonly state: AppState;
   readonly intl: ReturnType<typeof useIntl>;
+  /** The date format setting (R-3.6.7), so a widget's dates follow it. */
+  readonly dates: DateFormatState;
   readonly toast: (message: ToastMessage) => void;
   /** The app's Outcome dialog (R-3.6.71), for a task completed in a query block's list. */
   readonly askOutcome: ReturnType<typeof useAskOutcome>;
+}
+
+interface StatsWidgetRoot {
+  readonly root: Root;
+  readonly block: StatsBlock;
+}
+
+/** A `stats` block's numbers (R-3.6.131): its own React root, as a query widget is, drawn again on a new revision. */
+function renderStatsWidget(widget: StatsWidgetRoot, context: WidgetContext, note: { vault: VaultId }) {
+  renderInWidget(widget.root, context, <StatsBlockView vault={note.vault} block={widget.block} revision={context.state.revision} />);
 }
 
 interface EmbedWidgetRoot {
@@ -117,16 +131,36 @@ interface WidgetNote {
   readonly remote: RemoteLoads;
 }
 
+/**
+ * Mounts a widget drawn by its own React root: `make` builds it around a new root in
+ * `container`, it is kept in `map` under `id` (so the app's changes draw it again) and drawn
+ * with `render`. The returned cleanup, for CodeMirror's destroy, forgets it and unmounts the
+ * root after CodeMirror's own update (unmounting an embed also revokes its image's blob: URL).
+ */
+function mountWidget<W extends { readonly root: Root }>(map: Map<number, W>, id: number, container: HTMLElement, make: (root: Root) => W, render: (widget: W) => void): () => void {
+  const widget = make(createRoot(container));
+  map.set(id, widget);
+  render(widget);
+  return () => {
+    map.delete(id);
+    queueMicrotask(() => {
+      widget.root.unmount();
+    });
+  };
+}
+
 /** Draws `content` into a widget's own React root with the app's contexts it needs (the language, the core, the platform, toasts). */
 function renderInWidget(root: Root, context: WidgetContext, content: ReactNode) {
   root.render(
-    <IntlProvider locale={context.intl.locale} defaultLocale="en-US" messages={context.intl.messages}>
-      <CoreProvider core={context.core}>
-        <PlatformProvider platform={context.platform}>
-          <ToastBridge show={context.toast}>{content}</ToastBridge>
-        </PlatformProvider>
-      </CoreProvider>
-    </IntlProvider>,
+    <DateFormatBridge state={context.dates}>
+      <IntlProvider locale={context.intl.locale} defaultLocale="en-US" messages={context.intl.messages}>
+        <CoreProvider core={context.core}>
+          <PlatformProvider platform={context.platform}>
+            <ToastBridge show={context.toast}>{content}</ToastBridge>
+          </PlatformProvider>
+        </CoreProvider>
+      </IntlProvider>
+    </DateFormatBridge>,
   );
 }
 
@@ -195,7 +229,8 @@ interface Tracked {
 export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary; readonly path: NotePath; readonly line?: number }) {
   const t = useT();
   const intl = useIntl();
-  const { preference: dateFormat } = useDateFormat();
+  const dates = useDateFormat();
+  const dateFormat = dates.preference;
   const core = useCore();
   const reportError = useReportError();
   const platform = usePlatform();
@@ -256,9 +291,10 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   /** The text's accessible name, reconfigured as the language or the title changes. */
   const labelCompartment = useRef(new Compartment());
   const widgets = useRef(new Map<number, QueryWidgetRoot>());
+  const statsWidgets = useRef(new Map<number, StatsWidgetRoot>());
   const embeds = useRef(new Map<number, EmbedWidgetRoot>());
   const noteEmbeds = useRef(new Map<number, NoteEmbedWidgetRoot>());
-  const widgetContext = useRef<WidgetContext>({ core, platform, state: appState, intl, toast, askOutcome });
+  const widgetContext = useRef<WidgetContext>({ core, platform, state: appState, intl, dates, toast, askOutcome });
   /** The PDF open in the viewer (R-3.6.37). */
   const [viewing, setViewing] = useState<NotePath | null>(null);
   /** The preview card (R-3.6.97): its link, where it goes, and what asked for it. */
@@ -667,34 +703,14 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   },
                   chipLabel: (token) => chipLabel(token, chipFormat.current.intl, tRef.current, chipFormat.current.dateFormat),
                   checkboxLabel: (checked) => tRef.current(checked ? "editor.reopen" : "editor.complete"),
-                  renderEmbed: (container, link, alt) => {
-                    widgetId += 1;
-                    const id = widgetId;
-                    const widget = { root: createRoot(container), link, alt };
-                    embeds.current.set(id, widget);
-                    renderEmbedWidget(widget, widgetContext.current, embedNote.current);
-                    return () => {
-                      embeds.current.delete(id);
-                      // Unmounting revokes the image's blob: URL; after CodeMirror's own update.
-                      queueMicrotask(() => {
-                        widget.root.unmount();
-                      });
-                    };
-                  },
-                  renderNoteEmbed: (container, spec) => {
-                    widgetId += 1;
-                    const id = widgetId;
-                    const widget = { root: createRoot(container), spec };
-                    noteEmbeds.current.set(id, widget);
-                    renderNoteEmbedWidget(widget, widgetContext.current, embedNote.current, embedOpeners);
-                    return () => {
-                      noteEmbeds.current.delete(id);
-                      // CodeMirror destroys widgets during its own updates; unmount afterwards.
-                      queueMicrotask(() => {
-                        widget.root.unmount();
-                      });
-                    };
-                  },
+                  renderEmbed: (container, link, alt) =>
+                    mountWidget(embeds.current, (widgetId += 1), container, (root) => ({ root, link, alt }), (widget) => {
+                      renderEmbedWidget(widget, widgetContext.current, embedNote.current);
+                    }),
+                  renderNoteEmbed: (container, spec) =>
+                    mountWidget(noteEmbeds.current, (widgetId += 1), container, (root) => ({ root, spec }), (widget) => {
+                      renderNoteEmbedWidget(widget, widgetContext.current, embedNote.current, embedOpeners);
+                    }),
                   // Getters, read when a code block draws, so the labels follow a language change (R-3.6.5).
                   codeLabels: {
                     get language() {
@@ -709,20 +725,14 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   renderDiagram: (container, code) => mountDiagram(container, code, { image: tRef.current("diagram.image"), failed: tRef.current("diagram.failed"), elkUnavailable: tRef.current("diagram.elkUnavailable") }),
                   // The reason is worded as the language is when it is drawn (R-3.6.5).
                   renderMath: (container, tex, source, display) => mountMath(container, tex, source, display, { failed: (reason) => tRef.current("math.failed", { reason }) }),
-                  renderQuery: (container, query) => {
-                    widgetId += 1;
-                    const id = widgetId;
-                    const widget = { root: createRoot(container), query };
-                    widgets.current.set(id, widget);
-                    renderQueryWidget(widget, widgetContext.current, { label: tRef.current("editor.queryLabel") }, embedNote.current);
-                    return () => {
-                      widgets.current.delete(id);
-                      // CodeMirror destroys widgets during its own updates; unmount afterwards.
-                      queueMicrotask(() => {
-                        widget.root.unmount();
-                      });
-                    };
-                  },
+                  renderStats: (container, block) =>
+                    mountWidget(statsWidgets.current, (widgetId += 1), container, (root) => ({ root, block }), (widget) => {
+                      renderStatsWidget(widget, widgetContext.current, embedNote.current);
+                    }),
+                  renderQuery: (container, query) =>
+                    mountWidget(widgets.current, (widgetId += 1), container, (root) => ({ root, query }), (widget) => {
+                      renderQueryWidget(widget, widgetContext.current, { label: tRef.current("editor.queryLabel") }, embedNote.current);
+                    }),
                 },
                 // A CRLF note's parse has the CRLF text's offsets: its decorations come with the
                 // parse of the editor's LF text, asked for once the editor is made.
@@ -1017,12 +1027,13 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
 
   // Query widgets follow the app: new revision, locale or theme of answers.
   useEffect(() => {
-    widgetContext.current = { core, platform, state: appState, intl, toast, askOutcome };
+    widgetContext.current = { core, platform, state: appState, intl, dates, toast, askOutcome };
     for (const widget of widgets.current.values()) renderQueryWidget(widget, widgetContext.current, { label: t("editor.queryLabel") }, embedNote.current);
+    for (const widget of statsWidgets.current.values()) renderStatsWidget(widget, widgetContext.current, embedNote.current);
     for (const widget of embeds.current.values()) renderEmbedWidget(widget, widgetContext.current, embedNote.current);
     // Embedded notes too: a new revision asks for them again, so they follow their notes (R-3.6.106).
     for (const widget of noteEmbeds.current.values()) renderNoteEmbedWidget(widget, widgetContext.current, embedNote.current, embedOpenersRef.current);
-  }, [core, platform, appState, intl, toast, askOutcome, t]);
+  }, [core, platform, appState, intl, dates, toast, askOutcome, t]);
 
   // A new revision of the vault may change what the chips' links point at (a task completed
   // elsewhere): ask for their states again (R-3.6.96).
@@ -1339,6 +1350,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             </ul>
           )}
         </aside>
+        {/* The local graph (R-3.6.125): this note, its links both ways, its tasks. */}
+        {state === "ready" && <LocalGraph vault={vault.id} path={path} title={title} />}
       </div>
     </div>
   );

@@ -4,7 +4,7 @@
 // line's style, hidden syntax, checkbox, chip, bullet, embed and block is.
 import { lineParts, type InlinePart, type Mark, type Replacing } from "../editor/inlineParts";
 import type { DecoSpec } from "../editor/specs";
-import type { Alignment, LinkRef } from "../../core/types";
+import type { Alignment, LinkRef, StatsBlock } from "../../core/types";
 
 /** A piece of a printed line (../editor/inlineParts.ts). */
 export type PrintPart = InlinePart;
@@ -14,6 +14,8 @@ export type PrintBlock =
   | { readonly kind: "diagram"; readonly code: string }
   | { readonly kind: "code"; readonly code: string; readonly language: string | null }
   | { readonly kind: "query"; readonly query: string }
+  /** A `stats` block's numbers (R-3.6.131). */
+  | { readonly kind: "stats"; readonly block: StatsBlock }
   /** Display math alone on its lines (R-3.6.102). */
   | { readonly kind: "math"; readonly tex: string; readonly source: string }
   /**
@@ -26,7 +28,7 @@ export type PrintBlock =
 
 export type PrintItem = { readonly kind: "line"; readonly classes: readonly string[]; readonly parts: readonly PrintPart[] } | { readonly kind: "block"; readonly block: PrintBlock };
 
-type Block = Extract<DecoSpec, { type: "diagram" | "codeblock" | "query" | "table" | "math" | "noteEmbed" }>;
+type Block = Extract<DecoSpec, { type: "diagram" | "codeblock" | "query" | "stats" | "table" | "math" | "noteEmbed" }>;
 
 function blockOf(spec: Block, line: number): PrintBlock {
   switch (spec.type) {
@@ -38,6 +40,8 @@ function blockOf(spec: Block, line: number): PrintBlock {
       return { kind: "code", code: spec.code, language: spec.language };
     case "query":
       return { kind: "query", query: spec.query };
+    case "stats":
+      return { kind: "stats", block: spec.block };
     case "table":
       return { kind: "table", alignments: spec.alignments, rows: spec.rows.map((row) => row.map((cell) => cell.parts)) };
     case "math":
@@ -62,6 +66,7 @@ export function printLayout(text: string, specs: readonly DecoSpec[]): PrintItem
       case "diagram":
       case "codeblock":
       case "query":
+      case "stats":
       case "table":
       case "noteEmbed":
         if (!blocks.has(spec.from)) blocks.set(spec.from, spec);

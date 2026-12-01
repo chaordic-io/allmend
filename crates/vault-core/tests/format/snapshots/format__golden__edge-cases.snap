@@ -36,6 +36,7 @@ expression: json
   ],
   "code_blocks": [],
   "query_blocks": [],
+  "stats_blocks": [],
   "list_items": [
     {
       "line": 3,

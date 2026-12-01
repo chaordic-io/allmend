@@ -5,8 +5,8 @@ kind: product                # product | technical
 decided-by: together         # agent | together | people
 people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [ux, queries]          # one or two of the spec's areas, e.g. invoicing
-spec: []                     # written in the build steps
-tests: []
+spec: [R-3.2.36, R-3.2.37, R-3.2.38, R-3.2.39, R-3.2.40]
+tests: [crates/vault-core/src/index/graph_tests.rs]
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 

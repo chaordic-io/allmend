@@ -69,6 +69,9 @@ export interface WebVaultLike {
   registerAgent(name: string, label: string | null): unknown;
   readNote(note: string): unknown;
   backlinks(note: string): unknown;
+  graph(request: unknown): unknown;
+  noteHealth(request: unknown): unknown;
+  stats(request: unknown): unknown;
   resolveLink(from: string, link: unknown): unknown;
   linkFor(from: string, to: unknown, text: string | null, inTableCell: boolean): unknown;
   linkStates(from: string, links: unknown): unknown;
@@ -344,6 +347,9 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     readNote: (vault, path) => call(() => read(get(vault), (v) => v.readNote(path))),
     parseNote: (path, text) => call(async () => (await wasm()).parseNote(path, text) as never),
     backlinks: (vault, path) => call(() => read(get(vault), (v) => v.backlinks(path))),
+    graph: (vault, request) => call(() => read(get(vault), (v) => v.graph(request))),
+    noteHealth: (vault, request) => call(() => read(get(vault), (v) => v.noteHealth(request))),
+    stats: (vault, request) => call(() => read(get(vault), (v) => v.stats(request))),
     resolveLink: (vault, from, link) => call(() => read(get(vault), (v) => v.resolveLink(from, link))),
     linkFor: (vault, from, to, text, inTableCell) => call(() => read(get(vault), (v) => v.linkFor(from, to, text, inTableCell))),
     linkStates: (vault, from, links) => call(() => read(get(vault), (v) => v.linkStates(from, links))),

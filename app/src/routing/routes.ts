@@ -2,7 +2,7 @@
 // shells and in a static web build. Paths inside a vault are carried percent-encoded per segment.
 
 /** The sidebar's places (06-ux "Information architecture"); Capture is an action. */
-export const SECTIONS = ["inbox", "today", "upcoming", "views", "projects", "agents", "notes", "changes"] as const;
+export const SECTIONS = ["inbox", "today", "upcoming", "views", "projects", "agents", "notes", "changes", "insights"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 /** Pages reached from elsewhere: the conflicts list (from the indicator), settings, search (R-3.6.55), help (R-3.6.95) and Recently deleted (from the Notes tab, R-3.6.115). */
@@ -13,6 +13,11 @@ export type Page = (typeof PAGES)[number];
 export const PROJECT_TABS = ["tasks", "notes", "procedures"] as const;
 export type ProjectTab = (typeof PROJECT_TABS)[number];
 const isProjectTab = (tab: string): tab is ProjectTab => (PROJECT_TABS as readonly string[]).includes(tab);
+
+/** The Insights page's tabs (R-3.6.127): the graph, note health, tasks, people and agents. */
+export const INSIGHTS_TABS = ["graph", "notes", "tasks", "people"] as const;
+export type InsightsTab = (typeof INSIGHTS_TABS)[number];
+const isInsightsTab = (tab: string): tab is InsightsTab => (INSIGHTS_TABS as readonly string[]).includes(tab);
 
 /**
  * A route to something inside a vault carries the vault (`?vault=<id>`) when it was opened from a
@@ -27,6 +32,8 @@ export type Route =
   | { readonly section: "help"; readonly topic: "agents" }
   /** The search page with what is typed in its field (R-3.6.55), so going back finds it again. */
   | { readonly section: "search"; readonly q?: string }
+  /** The Insights page on one of its tabs (R-3.6.127); without one, the graph. */
+  | { readonly section: "insights"; readonly tab?: InsightsTab }
   | { readonly section: "views"; readonly path?: string; readonly vault?: string }
   /** A note, optionally scrolled to a 1-based line (task `o`, 06). */
   | { readonly section: "notes"; readonly path?: string; readonly line?: number; readonly vault?: string }
@@ -110,6 +117,12 @@ export function parseHash(hash: string): Route | null {
         return null;
       }
     }
+    case "insights": {
+      const tab = params.get("tab");
+      if (rest.length !== 0 || params.size !== (tab === undefined ? 0 : 1)) return null;
+      if (tab === undefined) return { section: head };
+      return isInsightsTab(tab) ? { section: head, tab } : null;
+    }
     case "search": {
       const q = params.get("q");
       if (rest.length !== 0 || vault !== undefined || params.size !== (q === undefined ? 0 : 1)) return null;
@@ -164,6 +177,8 @@ export function formatHash(route: Route): string {
       return route.q === undefined ? base : `${base}${queryOf([["q", route.q]])}`;
     case "changes":
       return route.actor === undefined ? base : `${base}${queryOf([["actor", route.actor]])}`;
+    case "insights":
+      return `${base}${queryOf([["tab", route.tab]])}`;
     case "help":
       return `${base}/${route.topic}`;
     case "projects":

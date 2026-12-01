@@ -387,3 +387,44 @@ pub struct Undo {
     #[serde(default)]
     pub dry_run: bool,
 }
+
+/// `get_graph` (R-3.3.107): a note's neighbourhood (with `centre`), or an overview of the notes
+/// `folder` and `tag` cover, clustered by sub-folder above `max_nodes`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetGraph {
+    /// The centre note: a vault path or a note id (`n-…`). Without it, an overview.
+    pub centre: Option<String>,
+    /// Links from the centre, 1 to 3 (default 1).
+    pub depth: Option<u8>,
+    /// The most nodes: default 2,000; at most 2,000 for a neighbourhood, 10,000 for an overview.
+    pub max_nodes: Option<usize>,
+    /// The centre's tasks as nodes too.
+    #[serde(default)]
+    pub tasks: bool,
+    /// An overview's folder (letter case ignored).
+    pub folder: Option<String>,
+    /// An overview's tag (nested tags included), with or without `#`.
+    pub tag: Option<String>,
+}
+
+/// `vault_stats` (R-3.3.107).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VaultStats {
+    /// `notes`, `tasks` or `actors` (counts), or a note-health list: `orphans`, `broken`,
+    /// `hubs` or `untouched`.
+    pub kind: String,
+    /// `notes`, `tasks`, `actors`: the window in days ending today (default 28, 1 to 3,660).
+    pub days: Option<u32>,
+    /// `tasks`: one project's, by key.
+    pub project: Option<String>,
+    /// `actors`: one actor (`agent:claude`, `user:sam`, `app`).
+    pub actor: Option<String>,
+    /// A health list: entries per page (default 50, at most 500).
+    pub limit: Option<usize>,
+    /// A health list: the previous page's `next`.
+    pub cursor: Option<String>,
+    /// `untouched`: months of 30 days without a change (default 6).
+    pub months: Option<u32>,
+}

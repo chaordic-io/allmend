@@ -57,20 +57,55 @@ export function formatDayHeading(intl: IntlShape, date: string): string {
   return intl.formatDate(instant, { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", ...yearOf(date) });
 }
 
+/** An instant's day in the zone the UI shows instants in (the device's), in digits in a fixed date format. */
+function numericDayOf(intl: IntlShape, instant: Date, format: Exclude<DateFormat, "language">): string {
+  const parts = intl.formatDateToParts(instant, { day: "numeric", month: "numeric", year: "numeric", numberingSystem: "latn" });
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return formatNumericParts(intl.locale, format, part("year"), part("month"), part("day"));
+}
+
 /** An instant (ISO 8601 with offset) in the user's locale and time zone; its date in digits in a
  * fixed date format when one is set (R-3.6.7). */
 export function formatInstant(intl: IntlShape, at: string, format: DateFormat = "language"): string {
   const instant = new Date(at);
   if (Number.isNaN(instant.getTime())) return at;
   if (format !== "language") {
-    // The day it is in the zone the UI shows instants in (the device's).
-    const parts = intl.formatDateToParts(instant, { day: "numeric", month: "numeric", year: "numeric", numberingSystem: "latn" });
-    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-    const numeric = formatNumericParts(intl.locale, format, part("year"), part("month"), part("day"));
     // The locale's short date and time, its date then replaced: the time reads as `dateStyle`'s does.
-    return withNumericDate(intl, instant, { dateStyle: "short", timeStyle: "short" }, numeric);
+    return withNumericDate(intl, instant, { dateStyle: "short", timeStyle: "short" }, numericDayOf(intl, instant, format));
   }
   return intl.formatDate(instant, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** The day of an instant (ISO 8601 with offset) in the user's locale and time zone, without its
+ * time; in digits in a fixed date format when one is set (R-3.6.7). */
+export function formatInstantDay(intl: IntlShape, at: string, format: DateFormat = "language"): string {
+  const instant = new Date(at);
+  if (Number.isNaN(instant.getTime())) return at;
+  if (format !== "language") return numericDayOf(intl, instant, format);
+  return intl.formatDate(instant, { dateStyle: "medium" });
+}
+
+/**
+ * A floating calendar date (`YYYY-MM-DD`) in full, with its year and without its weekday (a
+ * chart's table rows); in digits in a fixed date format when one is set (R-3.6.7).
+ */
+export function formatPlainDay(intl: IntlShape, date: string, format: DateFormat = "language"): string {
+  const instant = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(instant.getTime())) return date;
+  if (format !== "language") return formatNumericDate(intl.locale, format, date);
+  return intl.formatDate(instant, { timeZone: "UTC", dateStyle: "medium" });
+}
+
+/**
+ * A floating calendar date (`YYYY-MM-DD`) at its shortest, for a chart's axis and bars: day and
+ * month, with the year when it is not this year (R-3.6.13); in digits in a fixed date format
+ * when one is set (R-3.6.7).
+ */
+export function formatShortDay(intl: IntlShape, date: string, format: DateFormat = "language"): string {
+  const instant = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(instant.getTime())) return date;
+  if (format !== "language") return formatNumericDate(intl.locale, format, date);
+  return intl.formatDate(instant, { timeZone: "UTC", day: "numeric", month: "short", ...yearOf(date) });
 }
 
 /** A wall-clock time (`HH:MM`, floating) in the user's locale: `3:00 PM`, `15:00`. */

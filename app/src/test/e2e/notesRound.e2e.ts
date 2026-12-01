@@ -10,7 +10,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { TestInfo } from "@playwright/test";
-import { MOD, showNotes, showTasks, type AppDriver } from "./app";
+import { MOD, openNote, showNotes, showTasks, type AppDriver } from "./app";
 import { expect, test, type VaultFiles } from "./fixtures";
 import { LOCATE_SOURCE, targetArgs } from "./locate";
 
@@ -33,10 +33,7 @@ async function shot(app: AppDriver, testInfo: TestInfo, name: string): Promise<v
  */
 async function writeAndOpen(app: AppDriver, vault: VaultFiles, title: string, text: string): Promise<void> {
   await vault.write(`${title}.md`, text);
-  await showNotes(app);
-  await app.waitFor({ role: "treeitem", name: title }, 20_000);
-  await app.click({ role: "treeitem", name: title });
-  await app.waitFor({ role: "textbox", name: `Text of ${title}` }, 15_000);
+  await openNote(app, title);
 }
 
 /** Focuses a notes-tree row without opening it, so Shift+F10 opens that row's menu. */

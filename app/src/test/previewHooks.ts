@@ -7,6 +7,7 @@ export const NO_HOOKS: LivePreviewHooks = {
   chipLabel: () => "",
   checkboxLabel: () => "",
   renderQuery: () => () => undefined,
+  renderStats: () => () => undefined,
   renderEmbed: () => () => undefined,
   renderNoteEmbed: () => () => undefined,
   renderDiagram: () => () => undefined,

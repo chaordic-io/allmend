@@ -2161,3 +2161,189 @@ pub struct Collaborator {
     /// How many open tasks are assigned to it.
     pub open_tasks: usize,
 }
+
+/// What `graph` draws (R-3.10.47, R-3.2.37): a note's neighbourhood, or an overview of the notes
+/// a filter covers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphRequest {
+    /// The centre note: its neighbourhood. Without one, an overview of `filter`.
+    #[serde(default)]
+    pub centre: Option<VaultPath>,
+    /// How many links from the centre (1 to 3; default 1).
+    #[serde(default)]
+    pub depth: Option<u8>,
+    /// The most nodes in the answer (default and at most [`crate::index::GRAPH_MAX_NODES`] for
+    /// a neighbourhood; up to 10,000 for an overview, default 2,000).
+    #[serde(default)]
+    pub max_nodes: Option<usize>,
+    /// Whether the centre's tasks are nodes too.
+    #[serde(default)]
+    pub tasks: bool,
+    /// Which notes an overview covers.
+    #[serde(default)]
+    pub filter: crate::index::GraphFilter,
+}
+
+/// Which note-health list `note_health` gives (R-3.2.36).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthKind {
+    /// Notes with no link in or out.
+    Orphans,
+    /// Links naming no note, task or file.
+    Broken,
+    /// Notes with the most links in.
+    Hubs,
+    /// Notes history has no change of for `months`.
+    Untouched,
+}
+
+/// A page of a note-health list (R-3.10.47).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthRequest {
+    /// Which list.
+    pub kind: HealthKind,
+    /// The most entries (default 50, at most 500).
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// Where the page starts: the previous page's `next`.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// For `untouched`: how many months without a change (default 6, at least 1).
+    #[serde(default)]
+    pub months: Option<u32>,
+}
+
+/// One entry of a note-health list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthItem {
+    /// The note (for a broken link, the note it is written in).
+    pub path: VaultPath,
+    /// The note's title.
+    pub title: String,
+    /// For a hub, its links in.
+    pub backlinks: Option<u32>,
+    /// For a broken link, the link.
+    pub link: Option<crate::index::BrokenLink>,
+    /// For an untouched note, its last change in history; `None` when history has none.
+    pub last_change: Option<jiff::Timestamp>,
+}
+
+/// A page of a note-health list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthPage {
+    /// Which list.
+    pub kind: HealthKind,
+    /// The entries.
+    pub items: Vec<HealthItem>,
+    /// The cursor of the next page; `None` on the last.
+    pub next: Option<String>,
+}
+
+/// Which stats `stats` gives (R-3.2.38, R-3.2.39).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatsKind {
+    /// The link graph's counts.
+    Notes,
+    /// Tasks by status, overdue, and done per day.
+    Tasks,
+    /// Per actor: changes and what they did to tasks, from history.
+    Actors,
+}
+
+/// What `stats` answers (R-3.10.47).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatsRequest {
+    /// Which stats.
+    pub kind: StatsKind,
+    /// The window, in days ending today (default 28, 1 to 3,660).
+    #[serde(default)]
+    pub days: Option<u32>,
+    /// For `tasks`: only this project's tasks (by key, as `project:` matches, R-3.2.21).
+    #[serde(default)]
+    pub project: Option<String>,
+    /// For `actors`: only this actor (`agent:claude`, `user:sam`, `app`).
+    #[serde(default)]
+    pub actor: Option<String>,
+}
+
+impl From<&crate::format::StatsSpec> for StatsRequest {
+    /// A `stats` block's request (R-3.1.85), answered as any other.
+    fn from(spec: &crate::format::StatsSpec) -> Self {
+        use crate::format::StatsBlockKind;
+        Self {
+            kind: match spec.kind {
+                StatsBlockKind::Notes => StatsKind::Notes,
+                StatsBlockKind::Tasks => StatsKind::Tasks,
+                StatsBlockKind::Actors => StatsKind::Actors,
+            },
+            days: spec.days,
+            project: spec.project.clone(),
+            actor: spec.actor.clone(),
+        }
+    }
+}
+
+/// A count on one day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayCount {
+    /// The day.
+    pub day: Date,
+    /// The count.
+    pub count: u32,
+}
+
+/// One actor's counts over the window (R-3.2.39).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActorStats {
+    /// The actor, as history writes it.
+    pub actor: String,
+    /// Its totals over the window.
+    pub totals: crate::history::DayCounts,
+    /// Its counts per day, only days with a change, in order.
+    pub days: Vec<ActorDay>,
+}
+
+/// One actor's counts on one day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActorDay {
+    /// The day (UTC).
+    pub day: Date,
+    /// What the actor did.
+    pub counts: crate::history::DayCounts,
+}
+
+/// What `stats` gives, by kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Stats {
+    /// The link graph's counts (R-3.2.36); broken links leave out links to attachments.
+    Notes {
+        /// The counts.
+        #[serde(flatten)]
+        counts: crate::index::GraphCounts,
+    },
+    /// Tasks (R-3.2.38).
+    Tasks {
+        /// The window's first day (the viewer's).
+        from: Date,
+        /// Its last day: today.
+        to: Date,
+        /// The project, when asked for one.
+        project: Option<String>,
+        /// By status now, and overdue today.
+        totals: crate::index::TaskTotals,
+        /// Done per day over the window, every day.
+        done_per_day: Vec<DayCount>,
+    },
+    /// Per actor (R-3.2.39).
+    Actors {
+        /// The window's first day (UTC).
+        from: Date,
+        /// Its last day (UTC): today.
+        to: Date,
+        /// Each actor with a change in the window, in actor order.
+        actors: Vec<ActorStats>,
+    },
+}

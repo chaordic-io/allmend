@@ -10,13 +10,17 @@
 mod blockers;
 mod cache;
 pub(crate) mod derived;
+mod graph;
 mod links;
 pub(crate) mod order;
 mod project;
 mod record;
+mod stats;
 mod tree;
 mod view;
 
+#[cfg(test)]
+mod graph_tests;
 #[cfg(test)]
 mod tests;
 
@@ -31,7 +35,12 @@ use crate::vault::ContentHash;
 
 pub use blockers::{Blocker, LinkedTask};
 pub use cache::{CACHE_VERSION, CacheError};
+pub use graph::{
+    BrokenLink, BrokenRef, GRAPH_MAX_DEPTH, GRAPH_MAX_NODES, GraphCounts, GraphEdge, GraphEdgeKind,
+    GraphFilter, GraphNode, GraphNodeKind, Subgraph,
+};
 pub use links::{Backlink, BacklinkTarget, LinkRef, LinkTarget, OutgoingLink};
+pub use stats::TaskTotals;
 pub use tree::{Progress, RelatedTask};
 pub use view::{
     GroupKey, HeadingHit, NoteInfo, ProjectInfo, SearchHit, SearchKind, TaskHit, TaskRef, ViewInfo,
@@ -54,6 +63,10 @@ pub struct IndexConfig {
     /// are no tasks of the vault; their links still count.
     #[serde(default = "default_templates_dir")]
     pub templates_dir: String,
+    /// The bookmarks note (`config.toml` `bookmarks`, R-3.3.99): its links are no edges of the
+    /// link graph (R-3.2.36), and it is never an orphan.
+    #[serde(default)]
+    pub bookmarks: Option<VaultPath>,
 }
 
 fn default_templates_dir() -> String {
@@ -67,6 +80,7 @@ impl Default for IndexConfig {
             views_dir: "views".to_owned(),
             statuses: crate::vault::default_statuses(),
             templates_dir: default_templates_dir(),
+            bookmarks: None,
         }
     }
 }
@@ -111,6 +125,11 @@ pub struct Index {
     config: IndexConfig,
     files: BTreeMap<VaultPath, FileEntry>,
     derived: Derived,
+    /// The resolved link graph and its counters (R-3.2.36).
+    graph: graph::LinkGraph,
+    /// Inside [`Index::bulk`]: whether the graph must be rebuilt when it ends. Always false
+    /// outside it.
+    graph_stale: bool,
     projects: Projects,
     /// Inside [`Index::bulk`]: whether the projects must be recomputed when it ends. Always
     /// false outside it.
@@ -125,6 +144,8 @@ impl Index {
             config,
             files: BTreeMap::new(),
             derived: Derived::default(),
+            graph: graph::LinkGraph::default(),
+            graph_stale: false,
             projects: Projects::default(),
             projects_pending: None,
         }
@@ -145,17 +166,22 @@ impl Index {
         index
     }
 
-    /// Runs `f`, which adds and removes files, and recomputes the projects once at the end
-    /// instead of after each file that affects them (R-3.2.28: opening a vault stays linear).
-    /// The projects seen inside `f` may be out of date.
+    /// Runs `f`, which adds and removes files, and recomputes the projects and the link graph
+    /// once at the end instead of after each file that affects them (R-3.2.28: opening a vault
+    /// stays linear). The projects and the graph seen inside `f` may be out of date.
     pub fn bulk<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = self.projects_pending.replace(false);
         let result = f(self);
         let pending = self.projects_pending.take().unwrap_or(false);
-        match outer {
-            Some(o) => self.projects_pending = Some(o || pending),
-            None if pending => self.refresh_projects(),
-            None => {}
+        if let Some(o) = outer {
+            self.projects_pending = Some(o || pending);
+        } else {
+            if pending {
+                self.refresh_projects();
+            }
+            if std::mem::take(&mut self.graph_stale) {
+                self.rebuild_graph();
+            }
         }
         result
     }
@@ -183,6 +209,8 @@ impl Index {
         }
         let templates_moved =
             !crate::model::fold::eq_folded(&self.config.templates_dir, &config.templates_dir);
+        let bookmarks_moved = self.config.bookmarks.as_ref().map(VaultPath::case_key)
+            != config.bookmarks.as_ref().map(VaultPath::case_key);
         self.config = config;
         if templates_moved {
             // Which notes' tasks count changed (R-3.1.75): the derived tables are rebuilt from
@@ -192,6 +220,11 @@ impl Index {
                 let hidden = self.hides_tasks(e);
                 self.derived.add(e, hidden);
             }
+        }
+        if templates_moved || bookmarks_moved {
+            // Task links resolve through the ids of the tasks that count, and the bookmarks
+            // note's links count for nothing (R-3.2.36).
+            self.rebuild_graph();
         }
         true
     }
@@ -268,10 +301,12 @@ impl Index {
             Self::affects_projects(&entry) || old.as_ref().is_some_and(Self::affects_projects);
         let hidden = self.hides_tasks(&entry);
         self.derived.add(&entry, hidden);
-        self.files.insert(entry.path.clone(), entry);
+        let path = entry.path.clone();
+        self.files.insert(path.clone(), entry);
         if projects_changed {
             self.projects_changed();
         }
+        self.graph_changed(&path, old.as_ref());
         old.is_some()
     }
 
@@ -291,6 +326,7 @@ impl Index {
                 if Self::affects_projects(&old) {
                     self.projects_changed();
                 }
+                self.graph_changed(path, Some(&old));
                 true
             }
             None => false,

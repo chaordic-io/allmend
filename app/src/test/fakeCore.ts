@@ -65,6 +65,9 @@ import type {
   VaultId,
   VaultScope,
   VaultSummary,
+  HealthPage,
+  Stats,
+  Subgraph,
 } from "../core/types";
 import { coreContextText, coreDateOrder, coreParse } from "./coreParse";
 
@@ -129,6 +132,12 @@ export interface FakeData {
   /** The read log on this device (R-3.3.97): on, and how many reads it holds; `forgetReads` empties it. */
   readLog: { on: boolean; reads: number };
   backlinks: Record<string, Backlink[]>;
+  /** What `graph` answers (R-3.10.47) per `vault|centre` (an overview: `vault|` and its folder, then `#tag` with a tag), the core's answer given; any other is empty, a centre that is no note not found. */
+  graphs: Record<string, Subgraph>;
+  /** What `noteHealth` answers per `vault|kind`, the core's first page given; any other is empty. */
+  health: Record<string, HealthPage>;
+  /** What `stats` answers per `vault|kind`, the core's answer given; any other kind is zeros. */
+  stats: Record<string, Stats>;
   /** What `linkStates` answers per link target (R-3.10.38), the core's states given; any other target is missing. */
   linkStates: Record<string, LinkState>;
   /** What `linkPreview` answers per link target; any other is none. */
@@ -469,6 +478,9 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     reads: [],
     readLog: { on: true, reads: 0 },
     backlinks: {},
+    graphs: {},
+    health: {},
+    stats: {},
     links: {},
     linkStates: {},
     linkPreviews: {},
@@ -814,6 +826,17 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     // The real core's parse (./coreParse.ts): the fake makes up no parse of edited text.
     parseNote: (path, text) => answer("parseNote", () => coreParse(path, text)),
     backlinks: (_vault, path) => answer("backlinks", () => data.backlinks[path] ?? []),
+    graph: (vault, request) =>
+      answer("graph", () => {
+        const tag = request.filter?.tag ?? null;
+        const key = request.centre ? `${vault}|${request.centre}` : `${vault}|${request.filter?.folder ?? ""}${tag === null ? "" : `#${tag}`}`;
+        const known = data.graphs[key];
+        if (known !== undefined) return known;
+        if (request.centre) throw new CoreError("notFound");
+        return emptyGraph;
+      }),
+    noteHealth: (vault, request) => answer("noteHealth", () => data.health[`${vault}|${request.kind}`] ?? { kind: request.kind, items: [], next: null }),
+    stats: (vault, request) => answer("stats", () => data.stats[`${vault}|${request.kind}`] ?? zeroStats(request.kind)),
     resolveLink: (vault, from, link) => answer("resolveLink", () => data.links[`${vault}|${from}|${link.target}`] ?? null),
     // As the core writes them (R-3.10.38): a note by its file name, text only when it differs.
     linkFor: (_vault, _from, to, text, inTableCell) =>
@@ -955,12 +978,12 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
             const note = data.notes[op.path];
             revision += 1;
             // The fake can't parse: a written note keeps its old structure only if unchanged.
-            if (note !== undefined) data.notes[op.path] = { text: op.text, parsed: op.text === note.text ? note.parsed : { ...note.parsed, headings: [], tasks: [], links: [], tags: [], query_blocks: [], code_blocks: [], list_items: [] }, hash: `h-${String(revision)}` };
+            if (note !== undefined) data.notes[op.path] = { text: op.text, parsed: op.text === note.text ? note.parsed : { ...note.parsed, headings: [], tasks: [], links: [], tags: [], query_blocks: [], stats_blocks: [], code_blocks: [], list_items: [] }, hash: `h-${String(revision)}` };
           }
           if (op.kind === "append_to_note") {
             // As ops::append_to_note with no heading: the text goes at the end, on lines of its own;
             // a missing note is created holding only the text, as the core does (R-3.1.57).
-            const note = data.notes[op.path] ?? { text: "", parsed: { path: op.path, title: op.path.replace(/^.*\//, "").replace(/\.md$/, ""), frontmatter: null, headings: [], code_blocks: [], query_blocks: [], list_items: [], tasks: [], links: [], tags: [] }, hash: "" };
+            const note = data.notes[op.path] ?? { text: "", parsed: { path: op.path, title: op.path.replace(/^.*\//, "").replace(/\.md$/, ""), frontmatter: null, headings: [], code_blocks: [], query_blocks: [], stats_blocks: [], list_items: [], tasks: [], links: [], tags: [] }, hash: "" };
             revision += 1;
             const sep = note.text === "" || note.text.endsWith("\n") ? "" : "\n";
             data.notes[op.path] = { ...note, text: `${note.text}${sep}${op.text}\n`, hash: `h-${String(revision)}` };
@@ -1195,4 +1218,19 @@ export function fakePeople(data: FakeData, scope: VaultScope): Person[] {
     out.push(...listed, ...agents, ...others);
   }
   return out;
+}
+
+/** The graph of nothing: an overview of a filter that matches no note. */
+const emptyGraph: Subgraph = { nodes: [], edges: [], truncated: false, clustered: false, matched: 0 };
+
+/** Stats with every count 0, over the default 28 days ending the fake's today (as the core answers an empty vault). */
+function zeroStats(kind: Stats["kind"]): Stats {
+  switch (kind) {
+    case "notes":
+      return { kind, notes: 0, links: 0, broken: 0, orphans: 0 };
+    case "tasks":
+      return { kind, from: "2026-10-29", to: "2026-11-25", project: null, totals: { open: 0, done: 0, cancelled: 0, overdue: 0 }, done_per_day: [] };
+    case "actors":
+      return { kind, from: "2026-10-29", to: "2026-11-25", actors: [] };
+  }
 }

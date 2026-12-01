@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ROUTE, formatHash, PAGES, parseHash, PROJECT_TABS, SECTIONS, type Route } from "./routes";
+import { DEFAULT_ROUTE, formatHash, INSIGHTS_TABS, PAGES, parseHash, PROJECT_TABS, SECTIONS, type Route } from "./routes";
 
 const segment = fc.string({ minLength: 1, maxLength: 12 }).filter((s) => !s.includes("/"));
 const path = fc.array(segment, { minLength: 1, maxLength: 4 }).map((parts) => parts.join("/"));
@@ -16,6 +16,8 @@ const route: fc.Arbitrary<Route> = fc.oneof(
   fc.record({ section: fc.constant("search" as const), q: fc.string({ maxLength: 30 }) }),
   fc.record({ section: fc.constant("projects" as const), key: segment }),
   fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom(...PROJECT_TABS) }),
+  fc.constant({ section: "insights" } as const),
+  fc.record({ section: fc.constant("insights" as const), tab: fc.constantFrom(...INSIGHTS_TABS) }),
 );
 
 describe("routes", () => {
@@ -32,6 +34,15 @@ describe("routes", () => {
     expect(parseHash("#/projects/website?tab=procedures")).toEqual(procedures);
     expect(parseHash(formatHash(procedures))).toEqual(procedures);
     expect(formatHash(procedures)).toBe("#/projects/website?tab=procedures");
+  });
+
+  it("R-3.6.127: addresses the Insights page and its tabs, and no other", () => {
+    expect(formatHash({ section: "insights" })).toBe("#/insights");
+    expect(formatHash({ section: "insights", tab: "people" })).toBe("#/insights?tab=people");
+    expect(parseHash("#/insights?tab=notes")).toEqual({ section: "insights", tab: "notes" });
+    expect(parseHash("#/insights?tab=other")).toBeNull();
+    expect(parseHash("#/insights/x")).toBeNull();
+    expect(parseHash("#/insights?tab=graph&x=1")).toBeNull();
   });
 
   it("R-3.6.115: addresses Recently deleted, and nothing under it", () => {

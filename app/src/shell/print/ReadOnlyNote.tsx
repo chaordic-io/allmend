@@ -9,7 +9,8 @@ import { createContext, use, useEffect, useRef, useState, type MouseEvent, type 
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
-import type { Embed, LinkRef, LinkState, NoteEmbed, NotePath, ParsedNote, TaskRow, VaultId, VaultScope } from "../../core/types";
+import type { Embed, LinkRef, LinkState, NoteEmbed, NotePath, ParsedNote, StatsBlock, TaskRow, VaultId, VaultScope } from "../../core/types";
+import { StatsBlockView } from "../insights/StatsBlockView";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { useList, useT } from "../../i18n/useT";
 import { AttachmentEmbed, InPrint, type RemoteLoads } from "../attachments/Attachments";
@@ -154,6 +155,12 @@ function QueryTasks({ query }: { readonly query: string }) {
   return <TaskListPrint rows={shown.rows} />;
 }
 
+/** A `stats` block's numbers (R-3.6.131), as the editor draws them. */
+function StatsInNote({ block }: { readonly block: StatsBlock }) {
+  const { vault, revision } = useEnv();
+  return <StatsBlockView vault={vault} block={block} revision={revision} />;
+}
+
 function Block({ block }: { readonly block: PrintBlock }) {
   switch (block.kind) {
     case "diagram":
@@ -162,6 +169,8 @@ function Block({ block }: { readonly block: PrintBlock }) {
       return <Code code={block.code} language={block.language} />;
     case "query":
       return <QueryTasks query={block.query} />;
+    case "stats":
+      return <StatsInNote block={block.block} />;
     case "math":
       return <MathPrint tex={block.tex} source={block.source} display block />;
     case "table":

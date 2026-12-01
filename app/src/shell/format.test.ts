@@ -3,7 +3,7 @@ import { createIntl } from "react-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCALES } from "../i18n/locales";
 import { restoreZoneAfterEach } from "../test/zone";
-import { formatAgo, formatDateValue, formatDayHeading, formatDue, formatInstant, formatPlainDate, localParts } from "./format";
+import { formatAgo, formatDateValue, formatDayHeading, formatDue, formatInstant, formatInstantDay, formatPlainDate, formatPlainDay, formatShortDay, localParts } from "./format";
 
 const intl = (locale: string, timeZone?: string) => createIntl({ locale, messages: {}, ...(timeZone === undefined ? {} : { timeZone }) });
 
@@ -150,6 +150,24 @@ describe("R-3.6.7: a fixed date format writes the date in its digits (docs/decis
     const at = "2026-11-28T23:30:00Z";
     expect(formatInstant(intl("en-GB", "Europe/Helsinki"), at, "ymd")).toBe("2026-11-29, 01:30");
     expect(formatInstant(intl("en-US", "UTC"), at, "dmy-dot")).toBe("28.11.2026, 11:30 PM");
+  });
+
+  it("writes the days of Insights (a last change, a chart's days) in the format too", () => {
+    // An instant's day on the device's clock, without its time.
+    expect(formatInstantDay(intl("en-GB", "Europe/Helsinki"), "2026-11-28T23:30:00Z", "ymd")).toBe("2026-11-29");
+    expect(formatInstantDay(intl("de-DE", "UTC"), "2026-01-05T10:00:00Z", "mdy")).toBe("01/05/2026");
+    expect(formatInstantDay(intl("en-US", "UTC"), "2026-01-05T10:00:00Z")).toBe("Jan 5, 2026");
+    expect(formatInstantDay(intl("en-US"), "never")).toBe("never");
+    // A chart's table row: the day in full.
+    expect(formatPlainDay(intl("en-US", "Pacific/Pago_Pago"), "2026-11-23")).toBe("Nov 23, 2026");
+    expect(formatPlainDay(intl("fi"), "2026-11-23", "ymd")).toBe("2026-11-23");
+    expect(formatPlainDay(intl("en-US"), "x", "ymd")).toBe("x");
+    // A chart's axis and bars: day and month, the year outside this one
+    // (docs/decisions/2026-11-27-dates-outside-the-current-year-show-the-year.md).
+    expect(formatShortDay(intl("en-US", "Pacific/Pago_Pago"), "2026-11-23")).toBe("Nov 23");
+    expect(formatShortDay(intl("en-US"), "2025-11-23")).toBe("Nov 23, 2025");
+    expect(formatShortDay(intl("en-GB"), "2025-11-23", "dmy-dot")).toBe("23.11.2025");
+    expect(formatShortDay(intl("en-US"), "x")).toBe("x");
   });
 
   it("follows the language unchanged when the setting does", () => {

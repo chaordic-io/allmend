@@ -64,6 +64,9 @@ describe("the Tauri core adapter", () => {
     await core.readNote(vault, "Inbox.md" as NotePath);
     await core.parseNote("Inbox.md" as NotePath, "# Inbox\n");
     await core.backlinks(vault, "Inbox.md" as NotePath);
+    await core.graph(vault, { centre: "Inbox.md" as NotePath, depth: 2, tasks: true });
+    await core.noteHealth(vault, { kind: "orphans", limit: 10, cursor: "a.md" });
+    await core.stats(vault, { kind: "tasks", days: 7, project: "web" });
     await core.resolveLink(vault, "Inbox.md" as NotePath, { kind: "note", syntax: "wiki", target: "Plan" });
     await core.linkFor(vault, "Inbox.md" as NotePath, { kind: "note", path: "Plan.md" as NotePath, heading: null }, "the plan", false);
     await core.linkStates(vault, "Inbox.md" as NotePath, [{ kind: "note", syntax: "wiki", target: "Plan" }]);
@@ -102,6 +105,10 @@ describe("the Tauri core adapter", () => {
     expect(calls.map(([cmd]) => cmd)).toEqual(Object.values(CORE_COMMANDS));
     const args = Object.fromEntries(calls);
     expect(args["core_open_vault"]).toEqual({ folder: "/home/me/Vault" });
+    // R-3.10.47: the insights requests go as the core's request shapes.
+    expect(args["core_graph"]).toEqual({ vault, request: { centre: "Inbox.md", depth: 2, tasks: true } });
+    expect(args["core_note_health"]).toEqual({ vault, request: { kind: "orphans", limit: 10, cursor: "a.md" } });
+    expect(args["core_stats"]).toEqual({ vault, request: { kind: "tasks", days: 7, project: "web" } });
     // R-3.10.45, R-3.10.46: the people list and its writes; an absent handle or label goes as null.
     expect(args["core_add_person"]).toEqual({ vault, name: "Lee Chen", handle: null });
     expect(args["core_set_person"]).toEqual({ vault, handle: "lee-chen", name: "Lee C." });

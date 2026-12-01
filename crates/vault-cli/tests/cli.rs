@@ -3315,3 +3315,142 @@ fn r_3_3_105_people_lists_and_changes_collaborators() {
     let (_, v) = lint(d);
     assert!(!on_server(&v), "{v}");
 }
+
+// R-3.3.108, R-3.3.107: `allmend stats` and `allmend graph` print MCP `vault_stats` and
+// `get_graph`'s answers, as plain text or with `--json` as they are; a bound out of range or an
+// unknown centre fails with 1 and no error log.
+#[test]
+fn r_3_3_108_stats_and_graph_from_the_command_line() {
+    let tmp = init();
+    let d = tmp.path();
+    std::fs::write(
+        d.join("Hub.md"),
+        "# Hub\n\n- [ ] Plan @id(t-plan)\n- [ ] Write it @blocked-by(t-plan)\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(d.join("a")).unwrap();
+    std::fs::write(d.join("a/One.md"), "# One\n\n[[Hub]] and [[Nowhere]].\n").unwrap();
+    std::fs::write(d.join("a/Two.md"), "# Two\n\n[[Hub]]\n").unwrap();
+    let both = ok(d, &["stats"]);
+    assert!(
+        both.starts_with("Notes: 8, links: 2, broken links: 1, orphans: 5\n"),
+        "{both}"
+    );
+    assert!(both.contains("Tasks: "), "{both}");
+    let v = json(d, &["stats"]);
+    assert_eq!(v["notes"]["kind"], "notes");
+    assert_eq!(v["tasks"]["kind"], "tasks");
+    let v = json(d, &["stats", "tasks", "--days", "7"]);
+    assert_eq!(v["done_per_day"].as_array().unwrap().len(), 7);
+    assert_eq!(v["totals"]["open"], 2);
+    assert_eq!(ok(d, &["stats", "broken"]), "a/One.md:3  Nowhere\n");
+    assert_eq!(
+        ok(d, &["stats", "hubs", "--limit", "1"]),
+        "Hub.md  2 links in\n"
+    );
+    let page = ok(d, &["stats", "orphans", "--limit", "1"]);
+    assert!(
+        page.ends_with("More: the next page's cursor is `next` in --json\n"),
+        "{page}"
+    );
+    let v = json(d, &["stats", "orphans", "--limit", "1"]);
+    let next = v["next"].as_str().unwrap().to_owned();
+    let v2 = json(d, &["stats", "orphans", "--limit", "1", "--cursor", &next]);
+    assert_ne!(v["items"][0]["path"], v2["items"][0]["path"]);
+    assert!(json(d, &["stats", "actors"])["actors"].is_array());
+    assert!(ok(d, &["stats", "untouched"]).contains("no change in history"));
+
+    let text = ok(d, &["graph", "--centre", "Hub.md", "--tasks"]);
+    assert!(
+        text.starts_with("5 nodes, 5 edges, 3 notes matched\nHub.md\na/One.md\na/Two.md\nHub.md › Plan\nHub.md › Write it\n"),
+        "{text}"
+    );
+    assert!(text.contains("a/One.md -> Hub.md (1)\n"), "{text}");
+    assert!(
+        text.contains("Hub.md › Write it -> Hub.md › Plan (1, blocked_by)\n"),
+        "{text}"
+    );
+    let g = json(d, &["graph", "--folder", "a"]);
+    assert_eq!(g["matched"], 2);
+    assert_eq!(g["edges"].as_array().unwrap().len(), 0);
+    let g = json(d, &["graph", "--max-nodes", "3"]);
+    assert_eq!(g["clustered"], true);
+    assert!(ok(d, &["graph", "--max-nodes", "3"]).contains("a/ (2 notes)"));
+
+    refused(d, &["stats", "tasks", "--days", "0"], "", 1);
+    refused(d, &["stats", "graphs"], "", 1);
+    refused(d, &["graph", "--centre", "Gone.md"], "", 1);
+    refused(d, &["graph", "--centre", "Hub.md", "--depth", "4"], "", 1);
+}
+
+#[test]
+fn r_3_3_108_stats_text_and_flags_with_history() {
+    // R-3.3.108, R-3.2.36 to R-3.2.39: the per-actor lines, a project's tasks, untouched notes
+    // with and without a last change, an empty page, and the graph's tag filter and bound.
+    let tmp = init();
+    let d = tmp.path();
+    std::fs::create_dir_all(d.join("projects/web")).unwrap();
+    std::fs::write(
+        d.join("projects/web/index.md"),
+        "---\ntype: project\nkey: web\n---\n# Web\n\n- [ ] Launch @id(t-lnch)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("Solo.md"),
+        "---\ntags: [solo]\n---\n# Solo\n\n[[Web]]\n",
+    )
+    .unwrap();
+    ok(d, &["add", "--as", "agent:claude", "Draft the copy"]);
+    ok(d, &["done", "t-lnch", "--as", "agent:claude"]);
+    // Solo.md was last changed 60 days ago.
+    let old = (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(60 * 24)).to_string();
+    let solo = std::fs::read_to_string(d.join("Solo.md")).unwrap();
+    let after = vault_core::vault::ContentHash::of(solo.as_bytes());
+    let log = d.join(".allmend/local/history/log.jsonl");
+    let line = format!(
+        "{{\"id\":\"c-0000000000000000000001\",\"time\":\"{old}\",\"actor\":\"cli\",\"op\":\"create\",\"path\":\"Solo.md\",\"before\":null,\"after\":\"{after}\"}}\n"
+    );
+    std::fs::write(&log, std::fs::read_to_string(&log).unwrap() + &line).unwrap();
+
+    let actors = ok(d, &["stats", "actors"]);
+    assert!(
+        actors.contains("agent:claude  2 changes, 1 created, 1 completed\n"),
+        "{actors}"
+    );
+    assert_eq!(
+        ok(d, &["stats", "actors", "--actor", "agent:claude"]),
+        "agent:claude  2 changes, 1 created, 1 completed\n"
+    );
+    let none = ok(
+        d,
+        &["stats", "actors", "--actor", "agent:nobody", "--days", "1"],
+    );
+    assert!(
+        none.starts_with("No changes from ") && none.ends_with(" (UTC)\n"),
+        "{none}"
+    );
+    let web = ok(d, &["stats", "tasks", "--project", "web"]);
+    let mut lines = web.lines();
+    assert_eq!(
+        lines.next(),
+        Some("Tasks in project web: 0 open (0 overdue), 1 done, 0 cancelled")
+    );
+    let done = lines.next().unwrap();
+    assert!(
+        done.starts_with("Done ") && !done.ends_with(": none"),
+        "{web}"
+    );
+    refused(d, &["stats", "tasks", "--project", "nope"], "", 1);
+    let untouched = ok(d, &["stats", "untouched", "--months", "1"]);
+    assert_eq!(untouched, format!("Solo.md  last changed {}\n", &old[..10]));
+    assert_eq!(ok(d, &["stats", "broken"]), "None\n");
+
+    assert_eq!(
+        ok(d, &["graph", "--tag", "#solo"]),
+        "1 nodes, 0 edges, 1 notes matched\nSolo.md\n"
+    );
+    assert_eq!(
+        ok(d, &["graph", "--centre", "Solo.md", "--max-nodes", "1"]),
+        "1 nodes, 0 edges, 2 notes matched, cut to the bound\nSolo.md\n"
+    );
+}

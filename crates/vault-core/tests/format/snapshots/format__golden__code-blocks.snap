@@ -152,6 +152,7 @@ expression: json
       }
     }
   ],
+  "stats_blocks": [],
   "list_items": [
     {
       "line": 18,

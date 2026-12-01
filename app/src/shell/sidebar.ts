@@ -20,6 +20,7 @@ export const SIDEBAR_LABELS: Readonly<Record<SidebarItem | Section, MessageKey>>
   agents: "nav.agents",
   notes: "nav.notes",
   changes: "nav.changes",
+  insights: "nav.insights",
 };
 
 export const SIDEBAR_TABS = ["tasks", "notes"] as const;
@@ -32,7 +33,7 @@ export const SIDEBAR_TAB_KEY = "sidebar-tab";
 
 /**
  * The tab a route shows: a note (or the Notes place, or Recently deleted, R-3.6.115) the Notes tab, a task place the Tasks tab;
- * Changes, conflicts, Settings and Search keep whichever is shown.
+ * Changes, Insights (R-3.6.127), conflicts, Settings and Search keep whichever is shown.
  */
 export function tabOfRoute(route: Route): SidebarTab | null {
   switch (route.section) {
@@ -47,6 +48,7 @@ export function tabOfRoute(route: Route): SidebarTab | null {
     case "agents":
       return "tasks";
     case "changes":
+    case "insights":
     case "conflicts":
     case "settings":
     case "help":

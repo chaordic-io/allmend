@@ -12,10 +12,10 @@ owns: []
 
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
-Committed through the people-and-agents list (verified 2026-12-01). Next: **insights** (row 10,
-proposals/insights.md). Watch: bridge r_3_10_32 failed 3× for an agent, never here. LikeC4 dropped (owner 2026-12-01: Mermaid's C4
-diagrams instead; decision). Owner: macOS Cmd+W (Tauri menu); embeds ≤ 50 notes; §Q of
-notes-round.md assumed. Follow-ups: callouts raw in previews/embeds; split-pane "Source" wraps.
+Committed through insights (verified 2026-12-01). Next: the small UX batch (In progress), then
+**agent scorecards** (row 11). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
+diagrams instead; decision). Cmd+W agreed (decision 2026-12-01-on-macos-cmd-w-…; build after insights); embeds ≤ 50 notes; §Q of
+notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source" wraps.
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
@@ -35,19 +35,17 @@ notes-round.md assumed. Follow-ups: callouts raw in previews/embeds; split-pane 
 
 | # | Step | Est. | Where |
 |---|---|---|---|
-| 10 | Insights | 15 h | proposals/insights.md |
 | 11 | Agent scorecards, then TEST BUILD 5 | 13.5 h | proposals/agent-scorecards.md |
+| 11b | PDF contents in search (owner 2026-12-01: pre-sync scope) | ~3 days dev | proposals/pdf-search.md |
+| 11c | Visual table editing (owner: "the right shape. Pre-release."; proposal written, accepted) | ~4 days dev | proposals/visual-tables.md |
 | 12 | Publishing pass: history scan, LICENSE AGPL-3.0-or-later + headers + crate metadata, licence checks, trademark notice, CONTRIBUTING, README final pitch (decision 2026-11-30-the-pitch-…), release notes, CLI token out of the vault, crate rename decision → prepare 0.1.0 locally, final test build | 7 h | |
 | | **STOP** before app sync | ~120 h | |
-
-README: each step updates it for what it built (claims only what exists).
 
 ## Open for the owner (none blocking; report at check-in)
 
 - 23 review questions (incl. Q app-shell#7: real agent CLIs in CI) (`discipline review questions`) and 69 assumptions (`discipline assumptions`),
   each with its recommendation (recent: context packs, step 7's Q-7.1–7.3, the lease timings).
 - Two product decisions made by an agent alone, to confirm (`discipline check` warns): context-packs-are-assembled-… (partly superseded), the-sidebar-s-projects-filter-is-a-menu-button.
-- Assumed 2026-11-30: read log off stops only new entries (R-3.6.90).
 - New, assumed (2026-11-30): an editor task card has "Open note" only (R-3.6.97); a `|` in a web address written into a table cell becomes `%7C`
   (review question delta1#2, R-3.10.38); step 8's timeline place/limit, bar design, help page.
 - Not tracked elsewhere: touch-screen row actions (recommend selected row only); `[[Note\|text]]` in
@@ -56,14 +54,15 @@ README: each step updates it for what it built (claims only what exists).
   "Übernehmen", "in: <parent>", fi blocker headings); a column-0 lazy first description line still
   refuses an Outcome; handoff follow-ups (single-choice, tick-to-answer); app sync's 13; the launch
   plan's 3 (private/launch.md).
-- Unverified on real machines: Docker Desktop (macOS, Windows/WSL 2) lock and change behaviour
-  (docs/spikes/2026-11-30-sandbox-mounts.md); the Windows terminal line for Claude Code in Give.
+- Unverified on real machines: Docker Desktop lock/change behaviour (docs/spikes/2026-11-30-…); Windows Give line.
 
 ## In progress
 
-nothing
+nothing. Next: Cmd+W (decision), the outline in the sticky toolbar (owner: right-aligned; + sticky
+side outline, shortcut if free) and the owner's subtask rule (closed parent takes its subtree; ticked
+subtasks stay under an open parent; core-wide (a) unless the owner says lists only).
 
 ## State
 
-- Last commits: people-and-agents list, 685297e (procedures), af8073d (version history, TEST BUILD 4).
+- Last commits: insights, f1c0cc4 (people-and-agents list), 685297e (procedures).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

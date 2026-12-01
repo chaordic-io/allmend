@@ -14,11 +14,11 @@ export interface ShortcutLabel {
   readonly aria: string;
 }
 
-function Icon({ item }: { readonly item: SidebarItem | "changes" }) {
+function Icon({ item }: { readonly item: SidebarItem | "changes" | "insights" }) {
   // The agent mark is the one drawn everywhere (R-3.6.68).
   if (item === "agents") return <AgentGlyph className="nav__icon" />;
   // Simple line icons, drawn inline so nothing is fetched from elsewhere (E7).
-  const paths: Record<Exclude<SidebarItem, "agents"> | "changes", string> = {
+  const paths: Record<Exclude<SidebarItem, "agents"> | "changes" | "insights", string> = {
     capture: "M12 5v14M5 12h14",
     inbox: "M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5",
     today: "M5 6h14v14H5zM5 10h14M9 3v4M15 3v4",
@@ -26,6 +26,8 @@ function Icon({ item }: { readonly item: SidebarItem | "changes" }) {
     views: "M4 6h16M7 12h10M10 18h4",
     projects: "M4 7h6l2 2h8v10H4z",
     changes: "M12 7v5l3 3M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
+    // Three linked nodes: the link graph.
+    insights: "M5 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM12 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM19 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 15.5l4.8-6.8M13.2 8.7l4.8 6.8M7 17h10",
   };
   return (
     <svg className="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -212,6 +214,11 @@ export function Sidebar({
               {unreviewed}
             </span>
           )}
+        </a>
+        {/* Insights (R-3.6.127): the graph, note health and stats, for notes and tasks alike. */}
+        <a className="nav__item" href={formatHash({ section: "insights" })} aria-current={route.section === "insights" ? "page" : undefined} onClick={onNavigate}>
+          <Icon item="insights" />
+          <span>{t(SIDEBAR_LABELS.insights)}</span>
         </a>
         <SyncStatusIndicator />
         {conflicts > 0 && (

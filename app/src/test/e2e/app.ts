@@ -66,6 +66,14 @@ export async function showTasks(app: AppDriver): Promise<void> {
   await app.click({ role: "tab", name: "Tasks" });
 }
 
+/** Opens a note from the notes tree in the sidebar (R-3.6.41), once the tree lists it, and waits for its text. */
+export async function openNote(app: AppDriver, title: string): Promise<void> {
+  await showNotes(app);
+  await app.waitFor({ role: "treeitem", name: title }, 20_000);
+  await app.click({ role: "treeitem", name: title });
+  await app.waitFor({ role: "textbox", name: `Text of ${title}` }, 15_000);
+}
+
 /** Opens a note from the notes tree in the sidebar (R-3.6.41) and puts the cursor at its end. */
 export async function openNoteAtEnd(app: AppDriver, title: string): Promise<void> {
   await showNotes(app);

@@ -572,12 +572,14 @@ fn r_3_3_7_a_rename_back_goes_through_a_lost_lock_and_never_replaces() {
 fn r_3_3_7_a_hold_without_beats_for_half_the_lease_writes_nothing() {
     // R-3.3.7
     let dir = tempfile::tempdir().unwrap();
-    // A beat far longer than the lease: no beat comes during the hold.
-    let fs = NativeFs::portable(dir.path()).with_seams(across_kernels(200, 60_000));
+    // A beat far longer than the lease: no beat comes during the hold. The lease is long enough
+    // that the early write lands within half of it on a loaded machine too (with 200 ms it
+    // failed once under a parallel build: the first write took longer than 100 ms).
+    let fs = NativeFs::portable(dir.path()).with_seams(across_kernels(2_000, 600_000));
     fs.write_atomic(&p("a.md"), b"base").unwrap();
     fs.with_lock(&mut || {
         assert_eq!(fs.write_atomic(&p("a.md"), b"early"), Ok(()));
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(1_200));
         assert_eq!(fs.write_atomic(&p("a.md"), b"late"), Err(FsError::LockLost));
         Ok(())
     })
@@ -909,7 +911,10 @@ fn r_3_3_7_a_writer_that_lost_its_lock_leaves_another_writers_rename_alone() {
 fn r_3_3_7_beats_keep_a_long_hold() {
     // R-3.3.7
     let dir = tempfile::tempdir().unwrap();
-    let seams = across_kernels(300, 40);
+    // Margins a loaded machine keeps: the beat thread may be starved for up to half the lease
+    // (500 ms) before the lock is lost (with 300 ms and 40 ms beats, 150 ms of starvation under a
+    // parallel build lost it once).
+    let seams = across_kernels(1_000, 100);
     let holder = NativeFs::portable(dir.path()).with_seams(seams);
     let mut waiter_seams = seams;
     waiter_seams.lease.liveness = false; // judged as from another kernel: by the lease alone
@@ -924,7 +929,7 @@ fn r_3_3_7_beats_keep_a_long_hold() {
             holder
                 .with_lock(&mut || {
                     holding.wait();
-                    std::thread::sleep(Duration::from_millis(1_200)); // four leases
+                    std::thread::sleep(Duration::from_millis(4_000)); // four leases
                     let record = the_record(holder.root());
                     assert!(record.beat >= 10, "{record:?}");
                     let out = holder.swap(&p("a.md"), Some(&base), Some(b"long"))?;

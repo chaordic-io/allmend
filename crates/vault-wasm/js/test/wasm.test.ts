@@ -241,6 +241,39 @@ describe("vault-wasm in Node", () => {
     expect(thrown(() => vault.agentReads({ since: "not a time" }))).toMatchObject({ code: "invalid" });
   });
 
+  it("gives the link graph, note health and stats in the app's shapes, with the core's error codes (R-3.10.47)", async () => {
+    const { vault, client } = await fresh();
+    await client.write((v) =>
+      v.applyOps([
+        { kind: "write_note", vault: "v1", path: "Plan.md", expected: null, text: "# Plan\n\n[[Venue]] [[Nowhere]]\n- [ ] Book @due(2020-01-01)\n" },
+        { kind: "write_note", vault: "v1", path: "Venue.md", expected: null, text: "# Venue\n" },
+      ]),
+    );
+    const graph = vault.graph({ centre: "Plan.md", tasks: true }) as { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] };
+    expect(graph.nodes.map((n) => [n.kind, n.title])).toEqual([
+      ["note", "Plan"],
+      ["note", "Venue"],
+      ["task", "Book"],
+    ]);
+    expect(Object.keys(graph.nodes[0] ?? {}).sort()).toEqual(["backlinks", "depth", "kind", "notes", "path", "status", "task", "title"]);
+    expect(graph.edges).toContainEqual({ from: 0, to: 1, kind: "link", count: 1 });
+    expect(thrown(() => vault.graph({ centre: "Gone.md" }))).toMatchObject({ code: "notFound" });
+    expect(thrown(() => vault.graph({ depth: 4 }))).toMatchObject({ code: "invalid" });
+    const broken = vault.noteHealth({ kind: "broken" }) as { items: { link: { target: string } }[]; next: string | null };
+    expect(broken.items.map((i) => i.link.target)).toEqual(["Nowhere"]);
+    expect(broken.next).toBeNull();
+    // The flattened counts reach JS as a plain object, never as a Map.
+    const notes = vault.stats({ kind: "notes" }) as Record<string, unknown>;
+    expect(notes).not.toBeInstanceOf(Map);
+    expect(notes).toMatchObject({ kind: "notes", links: 1, broken: 1 });
+    const tasks = vault.stats({ kind: "tasks", days: 3 }) as { totals: Record<string, number>; done_per_day: unknown[] };
+    expect(tasks.totals).toMatchObject({ open: 1, overdue: 1 });
+    expect(tasks.done_per_day).toHaveLength(3);
+    const actors = vault.stats({ kind: "actors" }) as { actors: { actor: string; totals: Record<string, number> }[] };
+    expect(actors.actors.find((a) => a.actor === "app")?.totals.created).toBe(1);
+    expect(thrown(() => vault.stats({ kind: "tasks", days: 0 }))).toMatchObject({ code: "invalid" });
+  });
+
   it("restores what an outside write overwrote, and refuses what it cannot (R-3.10.32)", async () => {
     const { vault, storage, client } = await fresh();
     await client.flush();
