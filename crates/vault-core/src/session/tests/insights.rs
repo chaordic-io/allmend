@@ -642,7 +642,7 @@ fn r_3_1_85_a_stats_blocks_request_is_answered_by_stats() {
 #[ignore = "release-build benchmark: `make scale`"]
 fn scale_r_3_2_40_session_insights_with_attachments_and_history() {
     use std::fmt::Write as _;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const NOTES: usize = 100_000;
     let fs = Arc::new(MemoryFs::new());
@@ -678,37 +678,45 @@ fn scale_r_3_2_40_session_insights_with_attachments_and_history() {
     fs.write_atomic(&vp(crate::vault::CONFIG_PATH), b"name = \"Big\"\n")
         .unwrap();
     let s = Session::open("v1", fs, env()).unwrap().with_now(now());
-    let budget = |what: &str, took: Duration| {
-        eprintln!("perf: {what} {took:?}");
-        assert!(took < Duration::from_millis(100), "{what} took {took:?}");
+    // Each bound is on the warm run (`test_support::bench`): a first run can wait on the
+    // machine, not the code (the binary's pages read back from disk), and answers the same.
+    let budget = |t: test_support::bench::Timings, what: &str| {
+        assert!(t.warm < Duration::from_millis(100), "{what} took {t:?}");
     };
-
-    let start = Instant::now();
-    let Stats::Notes { counts } = stats(&s, StatsKind::Notes) else {
-        panic!()
-    };
-    budget("notes stats", start.elapsed());
-    assert_eq!(counts.broken, NOTES / 10);
+    let mut notes = None;
+    let t = test_support::bench::first_and_warm_of("notes stats", &[()], |()| {
+        let Stats::Notes { counts } = stats(&s, StatsKind::Notes) else {
+            panic!()
+        };
+        notes = Some(counts);
+        counts
+    });
+    budget(t, "notes stats");
+    assert_eq!(notes.unwrap().broken, NOTES / 10);
 
     // The first broken link is past the attachment links of the notes before it in path order.
-    let start = Instant::now();
     let broken = health(&s, HealthKind::Broken, 50, None);
-    budget("broken links", start.elapsed());
-    assert_eq!(broken.items.len(), 50);
-    let start = Instant::now();
-    let more = health(&s, HealthKind::Broken, 50, broken.next);
-    budget("broken links, a later page", start.elapsed());
-    assert_eq!(more.items.len(), 50);
-
-    let start = Instant::now();
-    let untouched = health(&s, HealthKind::Untouched, 50, None);
-    budget("untouched notes", start.elapsed());
-    assert!(untouched.items.iter().all(|i| i.last_change.is_none()));
-    let start = Instant::now();
     // Past the last note history has no change of.
     let past = Some(format!("-1\t{}", note(NOTES - 1)));
-    let dated = health(&s, HealthKind::Untouched, 50, past);
-    budget("untouched notes, a later page", start.elapsed());
+    let pages = [
+        (HealthKind::Broken, None),
+        (HealthKind::Broken, broken.next.clone()),
+        (HealthKind::Untouched, None),
+        (HealthKind::Untouched, past),
+    ];
+    let mut got = Vec::new();
+    let t = test_support::bench::first_and_warm_of("note health", &pages, |(kind, cursor)| {
+        let page = health(&s, *kind, 50, cursor.clone());
+        got.push(page.clone());
+        (page.items.len(), page.next)
+    });
+    budget(t, "note health");
+    let [broken, more, untouched, dated] = &got[..4] else {
+        panic!("{got:?}")
+    };
+    assert_eq!(broken.items.len(), 50);
+    assert_eq!(more.items.len(), 50);
+    assert!(untouched.items.iter().all(|i| i.last_change.is_none()));
     assert_eq!(dated.items.len(), 50);
     assert!(dated.items.iter().all(|i| i.last_change.is_some()));
 }

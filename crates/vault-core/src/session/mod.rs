@@ -25,6 +25,7 @@ mod links;
 mod lists;
 pub mod merge;
 mod overwrites;
+mod pdfs;
 mod people;
 mod preview;
 mod procedures;
@@ -78,6 +79,11 @@ pub use insights::{
     HEALTH_DEFAULT_LIMIT, HEALTH_MAX_LIMIT, OVERVIEW_MAX_NODES, STATS_DEFAULT_DAYS, STATS_MAX_DAYS,
     UNTOUCHED_DEFAULT_MONTHS,
 };
+pub use pdfs::{
+    Hashed, Kept, PdfJob, PdfPlan, PlanItem, Reported, WithSession, WithSessionRef, with_session,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use pdfs::{PassEnd, PdfScanner, run_pdf_pass};
 pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
 
 /// Whether an actor is of a kind the feed filters by.
@@ -182,6 +188,8 @@ pub struct Session {
     /// Per note and task, how far history's records were read for its standing claim
     /// (R-3.3.79): a later look reads only the records added since.
     claim_scans: std::sync::Mutex<claims::ClaimScans>,
+    /// The vault's PDFs: their hashes, what the cache holds of each (R-3.2.48).
+    pdf: std::sync::Mutex<pdfs::PdfIndex>,
 }
 
 impl std::fmt::Debug for Session {
@@ -219,6 +227,7 @@ impl Session {
     #[must_use]
     pub fn from_vault(id: &str, vault: Vault) -> Self {
         let config = index_config(&vault.config());
+        let pdf = pdfs::PdfIndex::new(vault.fs());
         let mut session = Self {
             id: id.to_owned(),
             vault,
@@ -231,6 +240,7 @@ impl Session {
             search: std::sync::Mutex::default(),
             claimed: std::sync::Mutex::default(),
             claim_scans: std::sync::Mutex::default(),
+            pdf: std::sync::Mutex::new(pdf),
         };
         // A note that cannot be read now is read on the next `file_changed` or `reload`, which
         // report the error; opening a vault does not fail on one unreadable note.

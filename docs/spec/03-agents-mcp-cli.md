@@ -64,7 +64,7 @@ The same tools are available over two transports:
 | `list_procedures` | `project?` | read-only: `{procedures: [{path, title, project, inputs}]}`, every procedure, or a project's own first, then the vault-wide ones (SPEC R-3.3.103) |
 | `start_procedure` | `procedure`, `inputs?` (name → value), `note?`, `heading?`, `project?`, `title?` | starts a run: one task linked to the procedure with `@procedure(<path>)`, its inputs as `Inputs:` lines, the main path's steps as subtasks filled in, each with a new id, the steps after a decision `@blocked-by` it; default target the procedure's project's note, else the inbox; returns `task_id` (SPEC R-3.1.78, R-3.3.103) |
 | `move_task` | `id`, `note`, `under?` | moves the line and its subtree |
-| `search` | `query`, `kind?: notes\|tasks\|all`, `limit?` (20) | ranked full text (SPEC R-3.2.29, R-3.3.76): `{hits, total, words, filter}`, each hit `{kind, vault, path, line, title, snippet, highlights, score, task}`, best first; query terms in `query` filter; read-only |
+| `search` | `query`, `kind?: notes\|tasks\|files\|all`, `limit?` (20) | ranked full text over notes, tasks and PDF pages (SPEC R-3.2.29, R-3.2.48, R-3.3.76): `{hits, total, words, filter}`, each hit `{kind, vault, path, line, title, snippet, highlights, score, task, page, more_pages}`, best first, one hit per PDF at its best page; PDFs still being read are missing; PDF text only through the local `allmend mcp`, not allmend-server, which reads no PDF yet (assumed 2026-12-02, not confirmed); query terms in `query` filter; read-only |
 | `read_note` | `path` or `id` | returns markdown and the rev |
 | `write_note` | `path`, `content`, `expected_rev?` | full replace; rejected on rev mismatch; marked destructive |
 | `edit_note` | `path`, `edits: [{find, replace}]`, `expected_rev?` | targeted edits, preferred over `write_note`; marked destructive |
@@ -123,8 +123,9 @@ allmend release <id> [--as agent:claude --instance laptop-1]           # a perso
 allmend next --for agent:claude [--claim]   # the next claimable task, by Today's order (priority, then due date)
 allmend edit <id> --blocked-by <other id> | --unblock <other id>   # @blocked-by; show lists "blocked by" and "blocks"
 allmend edit <id> --context <link> | --uncontext <link or text> | --context-text "<summary>"   # the task's Context: list (SPEC R-3.3.90)
-allmend search <text> [--kind notes|tasks|all] [--limit N] [--json]   # ranked, with snippets
-allmend index status | allmend index rebuild   # the device's search index (.allmend/local/search/)
+allmend search <text> [--kind notes|tasks|files|all] [--limit N] [--json]   # ranked, with snippets; a PDF hit: file <path> p.<page>
+allmend index status | allmend index rebuild [--pdfs]   # the device's search index (.allmend/local/search/), PDFs read
+allmend index update [--retry]   # read the vault's PDFs now, to the end (SPEC R-3.2.48)
 allmend lint [--fix]                    # --fix also moves single-note projects into <Name>/index.md beside them
 allmend attach <file> --note <note>     # copy a file into attachments/<the note's folder>/ and link it from the note
 allmend attachments [--note <note>]     # files that are not notes, with the notes linking to them

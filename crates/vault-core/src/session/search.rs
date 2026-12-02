@@ -3,8 +3,11 @@
 //! follows every change the session takes in (`Session::search_changed`).
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use crate::format::ParsedNote;
+use crate::index::NoteTasks;
+use crate::paths::VaultPath;
 use crate::query::eval::{eq_ci, path_has_prefix, tag_matches};
 use crate::query::{Expr, ProjectSpec, Query, ResolvedDate, ResolvedQuery, Term};
 use crate::search::language::{Lang, Stemmer, lang_name};
@@ -35,6 +38,17 @@ pub(crate) struct SearchState {
     engine: Option<crate::search::engine::Engine>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl SearchState {
+    pub(super) fn engine_mut(&mut self) -> Option<&mut crate::search::engine::Engine> {
+        self.engine.as_mut()
+    }
+
+    pub(super) fn engine_ref(&self) -> Option<&crate::search::engine::Engine> {
+        self.engine.as_ref()
+    }
+}
+
 /// A note as the filter reads it.
 struct NoteCtx<'a> {
     session: &'a Session,
@@ -53,9 +67,11 @@ impl NoteCtx<'_> {
                 self.note.title.to_lowercase().contains(&needle)
                     || self.note.source().to_lowercase().contains(&needle)
             }
+            // Not through `Index::note`, whose copy of the note's summary cost every
+            // candidate of a `#tag` search an allocation or more (R-3.2.29).
             Term::Tag(q) => index
-                .note(path)
-                .is_some_and(|n| n.tags.iter().any(|t| tag_matches(t, q))),
+                .note_tags(path)
+                .is_some_and(|mut tags| tags.any(|t| tag_matches(t, q))),
             Term::In(prefix) => path_has_prefix(path.as_str(), prefix),
             Term::Note(title) => eq_ci(&self.note.title, title),
             Term::Project(ProjectSpec::None) => index.note_projects(path).is_empty(),
@@ -126,24 +142,36 @@ impl Session {
         if plan.is_empty() && !filters.any {
             return Ok(result);
         }
+        // One entry per PDF (R-3.2.48), so a file's many pages cost one entry in the sort and
+        // the filters.
         let mut found = self.candidates(&plan, request.titles, lang)?;
-        found.sort_by(|(a, x), (b, y)| b.partial_cmp(a).unwrap_or(Ordering::Equal).then(x.cmp(y)));
         let now = self.now_zoned();
-        let hits: Vec<(f32, Doc)> = found
-            .into_iter()
-            .filter(|(_, d)| match request.kind {
+        // Filtered before the sort, which then orders only what passes: a word at one edit from
+        // every task's (`invoice3` beside `invoice1`) or a filter alone makes every document a
+        // candidate (R-3.2.29). Each note's tasks are looked up once, not once per task.
+        let mut tasks: HashMap<VaultPath, Option<NoteTasks<'_>>> = HashMap::new();
+        found.retain(|(_, d, _)| {
+            let kind = match request.kind {
                 SearchScope::All => true,
-                SearchScope::Notes => d.task.is_none(),
+                SearchScope::Notes => d.task.is_none() && d.page.is_none(),
                 SearchScope::Tasks => d.task.is_some(),
-            })
-            .filter(|(_, d)| self.passes(d, &filters, &now))
-            .collect();
-        result.total = hits.len();
+                SearchScope::Files => d.page.is_some(),
+            };
+            kind && self.passes(d, &filters, &now, &mut tasks)
+        });
+        found.sort_by(|(a, x, _), (b, y, _)| {
+            b.partial_cmp(a).unwrap_or(Ordering::Equal).then(x.cmp(y))
+        });
+        result.total = found.len();
         let limit = request.limit.unwrap_or(DEFAULT_LIMIT);
-        result.hits = hits
+        result.hits = found
             .into_iter()
             .take(limit)
-            .filter_map(|(score, d)| self.hit(score, &d, &plan, &mut stemmer, &now))
+            .filter_map(|(score, d, more)| {
+                let mut hit = self.hit(score, &d, &plan, &mut stemmer, &now)?;
+                hit.more_pages = more;
+                Some(hit)
+            })
             .collect();
         Ok(result)
     }
@@ -173,13 +201,13 @@ impl Session {
         Ok(self.status_of(&st, lang))
     }
 
-    fn search_state(&self) -> Result<std::sync::MutexGuard<'_, SearchState>, ApiError> {
+    pub(super) fn search_state(&self) -> Result<std::sync::MutexGuard<'_, SearchState>, ApiError> {
         self.search
             .lock()
             .map_err(|_| ApiError::io("the search index is unusable after a failure"))
     }
 
-    fn search_lang(&self, locale: Option<&str>) -> Option<Lang> {
+    pub(super) fn search_lang(&self, locale: Option<&str>) -> Option<Lang> {
         let session = self.search.lock().ok().and_then(|st| st.locale.clone());
         Lang::for_locale(locale.or(session.as_deref()).unwrap_or(DEFAULT_LOCALE))
     }
@@ -209,6 +237,22 @@ impl Session {
             let _ = st;
             (Storage::Memory, (notes, tasks), 0, None)
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (pdfs, scanning) = {
+            let engine = st.engine.as_ref();
+            let indexed = |p: &crate::paths::VaultPath| {
+                engine.and_then(|e| e.file_hash(p)).map(str::to_owned)
+            };
+            let (mut pdfs, scanning) = self.pdf_status(&indexed);
+            pdfs.pages = engine.map_or(0, |e| e.file_counts().1);
+            (pdfs, scanning)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (mut pdfs, scanning) = self.pdf_status(&|_| None);
+        #[cfg(target_arch = "wasm32")]
+        {
+            pdfs.pages = self.pdf_page_count();
+        }
         SearchIndexStatus {
             vault: self.id.clone(),
             storage: storage.name().to_owned(),
@@ -217,12 +261,17 @@ impl Session {
             tasks,
             bytes,
             updated,
+            pdfs,
+            scanning,
         }
     }
 
     /// A note's fields for the index.
     fn note_text<'a>(&'a self, note: &'a ParsedNote) -> NoteText<'a> {
-        let tags = self.index.note_tags(&note.path).unwrap_or_default();
+        let tags = self
+            .index
+            .note_tags(&note.path)
+            .map_or_default(Iterator::collect);
         let template = self.index.is_template(&note.path);
         let mut hash = self
             .index
@@ -267,7 +316,11 @@ impl Session {
     /// Opens the index for `lang` when there is none or it is of another language, and brings
     /// it up to date with every note: on disk it may lag behind files changed while no session
     /// had it open.
-    fn ensure_engine(&self, st: &mut SearchState, lang: Option<Lang>) -> Result<(), ApiError> {
+    pub(super) fn ensure_engine(
+        &self,
+        st: &mut SearchState,
+        lang: Option<Lang>,
+    ) -> Result<(), ApiError> {
         self.open_engine(st, lang, false)
     }
 
@@ -302,6 +355,8 @@ impl Session {
             for note in self.notes.values().filter(|n| searchable(&n.path)) {
                 engine.upsert(&self.note_text(note)).map_err(io)?;
             }
+            // The PDFs' pages from the cache (R-3.2.48): a rebuild reads no PDF again.
+            self.pdf_reindex(&mut engine).map_err(io)?;
             st.engine = Some(engine);
         }
         if let Some(engine) = st.engine.as_mut() {
@@ -328,7 +383,7 @@ impl Session {
         plan: &Plan,
         titles: bool,
         lang: Option<Lang>,
-    ) -> Result<Vec<(f32, Doc)>, ApiError> {
+    ) -> Result<Vec<(f32, Doc, Vec<u32>)>, ApiError> {
         let mut st = self.search_state()?;
         self.ensure_engine(&mut st, lang)?;
         let Some(engine) = st.engine.as_ref() else {
@@ -346,8 +401,8 @@ impl Session {
         plan: &Plan,
         titles: bool,
         _lang: Option<Lang>,
-    ) -> Result<Vec<(f32, Doc)>, ApiError> {
-        Ok(self.simple_candidates(plan, titles))
+    ) -> Result<Vec<(f32, Doc, Vec<u32>)>, ApiError> {
+        Ok(one_per_file(self.simple_candidates(plan, titles)))
     }
 
     /// The web build's candidates (R-3.2.29): the suggestion search's matching (R-3.2.24),
@@ -355,10 +410,42 @@ impl Session {
     /// all scored 0, so they stay in path order; with `titles`, of the note's title or path.
     #[cfg(any(test, target_arch = "wasm32"))]
     pub(crate) fn simple_candidates(&self, plan: &Plan, titles: bool) -> Vec<(f32, Doc)> {
-        self.simple_matching(&plan.text, titles)
-            .into_iter()
-            .map(|d| (0.0, d))
-            .collect()
+        let mut docs = self.simple_matching(&plan.text, titles);
+        if !titles {
+            // PDF pages join the matching (R-3.2.48): every word a prefix of a word on the page.
+            docs.extend(self.simple_page_matching(&plan.text));
+        }
+        docs.into_iter().map(|d| (0.0, d)).collect()
+    }
+
+    /// The PDF pages holding every piece of `pieces` as the web build matches them, in path
+    /// and page order; none for pieces without words.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    fn simple_page_matching(&self, pieces: &[Piece]) -> Vec<Doc> {
+        fn page_has(have: &[crate::search::words::Word], piece: &Piece) -> bool {
+            match piece {
+                Piece::Word(t) => have.iter().any(|h| h.norm.starts_with(t.norm.as_str())),
+                Piece::Phrase(ts) => ts
+                    .iter()
+                    .all(|t| have.iter().any(|h| h.norm.starts_with(t.norm.as_str()))),
+                Piece::Any(branches) => {
+                    branches.iter().any(|b| b.iter().all(|p| page_has(have, p)))
+                }
+            }
+        }
+        if pieces.is_empty() {
+            return Vec::new();
+        }
+        self.pdf_pages_matching(&|path, have| {
+            searchable(path) && pieces.iter().all(|piece| page_has(have, piece))
+        })
+        .into_iter()
+        .map(|(path, page)| Doc {
+            path,
+            task: None,
+            page: Some(page),
+        })
+        .collect()
     }
 
     /// The documents holding every piece of `pieces` as [`Self::simple_candidates`] matches
@@ -394,6 +481,7 @@ impl Session {
                 .map(|h| Doc {
                     path: h.path,
                     task: h.task,
+                    page: None,
                 })
                 .collect()
         });
@@ -424,6 +512,7 @@ impl Session {
                         .map(|task| Doc {
                             path: n.path.clone(),
                             task,
+                            page: None,
                         })
                 })
                 .collect()
@@ -464,7 +553,21 @@ impl Session {
         }
     }
 
-    fn passes(&self, d: &Doc, f: &Filters, now: &jiff::ZonedDateTime) -> bool {
+    /// Whether a candidate passes the request's filters; `tasks` holds the notes whose tasks
+    /// were looked up already.
+    fn passes<'a>(
+        &'a self,
+        d: &Doc,
+        f: &Filters,
+        now: &jiff::ZonedDateTime,
+        tasks: &mut HashMap<VaultPath, Option<NoteTasks<'a>>>,
+    ) -> bool {
+        if d.page.is_some() {
+            return self.files.contains(&d.path)
+                && f.notes
+                    .as_ref()
+                    .is_none_or(|e| self.file_matches(&d.path, e));
+        }
         match d.task {
             None => self.notes.get(&d.path).is_some_and(|note| {
                 f.notes.as_ref().is_none_or(|e| {
@@ -475,10 +578,16 @@ impl Session {
                     .matches(e)
                 })
             }),
-            Some(i) => self
-                .index
-                .task(&d.path, i)
-                .is_some_and(|t| f.tasks.matches(&t.in_zone(now.time_zone()), "")),
+            Some(i) => {
+                let note = match tasks.get(&d.path) {
+                    Some(n) => *n,
+                    None => *tasks
+                        .entry(d.path.clone())
+                        .or_insert_with(|| self.index.note_tasks(&d.path)),
+                };
+                note.and_then(|n| n.task(i))
+                    .is_some_and(|t| f.tasks.matches(&t.in_zone(now.time_zone()), ""))
+            }
         }
     }
 
@@ -490,6 +599,24 @@ impl Session {
         stemmer: &mut Stemmer,
         now: &jiff::ZonedDateTime,
     ) -> Option<RankedHit> {
+        if let Some(page) = d.page {
+            let text = self.pdf_page_text(&d.path, page)?;
+            let others = [d.path.as_str()];
+            let (snippet, spans) = cut(&text, &highlights(&text, &others, plan, stemmer));
+            return Some(RankedHit {
+                kind: HitKind::File,
+                vault: self.id.clone(),
+                path: d.path.clone(),
+                line: 0,
+                title: d.path.file_name().to_owned(),
+                snippet,
+                highlights: spans,
+                score,
+                task: None,
+                page: Some(page),
+                more_pages: Vec::new(),
+            });
+        }
         let note = self.notes.get(&d.path)?;
         let text = self.note_text(note);
         let (kind, title, line, snippet, highlights, task) = match d.task {
@@ -541,6 +668,90 @@ impl Session {
             highlights,
             score,
             task,
+            page: None,
+            more_pages: Vec::new(),
         })
+    }
+
+    /// Whether a PDF matches the notes' filter (R-3.2.48): `in:` by its folder, `project:` by
+    /// its folder's project (R-3.2.21); every other term is one a PDF has nothing for (it has
+    /// no title, tags, links or tasks), so it never matches.
+    fn file_matches(&self, path: &crate::paths::VaultPath, e: &Expr<ResolvedDate>) -> bool {
+        match e {
+            Expr::Term(Term::In(prefix)) => path_has_prefix(path.as_str(), prefix),
+            Expr::Term(Term::Project(ProjectSpec::None)) => {
+                self.index.note_projects(path).is_empty()
+            }
+            Expr::Term(Term::Project(ProjectSpec::Named(n))) => self
+                .index
+                .note_projects(path)
+                .iter()
+                .any(|(key, title)| eq_ci(key, n) || eq_ci(title, n)),
+            Expr::Term(Term::Vault(v)) => eq_ci(&self.vault.config().name, v),
+            Expr::Term(_) => false,
+            Expr::Not(x) => !self.file_matches(path, x),
+            Expr::And(xs) => xs.iter().all(|x| self.file_matches(path, x)),
+            Expr::Or(xs) => xs.iter().any(|x| self.file_matches(path, x)),
+        }
+    }
+}
+
+/// One hit per PDF for the web build's candidates ([`crate::search::by_file`], the rule the
+/// index's search uses too); notes and tasks pass as they are.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn one_per_file(found: Vec<(f32, Doc)>) -> Vec<(f32, Doc, Vec<u32>)> {
+    let mut out: Vec<(f32, Doc, Vec<u32>)> = Vec::with_capacity(found.len());
+    let mut pages = Vec::new();
+    for (score, d) in found {
+        match d.page {
+            Some(page) => pages.push((score, d.path, page)),
+            None => out.push((score, d, Vec::new())),
+        }
+    }
+    for (score, path, best, more) in crate::search::by_file(pages) {
+        out.push((
+            score,
+            Doc {
+                path,
+                task: None,
+                page: Some(best),
+            },
+            more,
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod one_per_file_tests {
+    use super::{Doc, one_per_file};
+    use crate::paths::VaultPath;
+
+    fn d(path: &str, page: Option<u32>) -> Doc {
+        Doc {
+            path: VaultPath::new(path).unwrap_or_else(|e| panic!("{e}")),
+            task: None,
+            page,
+        }
+    }
+
+    #[test]
+    fn r_3_2_48_the_web_build_groups_a_file_s_pages_under_its_best() {
+        let grouped = one_per_file(vec![
+            (0.0, d("a.md", None)),
+            (0.0, d("m.pdf", Some(3))),
+            (0.0, d("m.pdf", Some(1))),
+            (0.0, d("n.pdf", Some(2))),
+            (0.0, d("m.pdf", Some(2))),
+        ]);
+        let shape: Vec<(String, Option<u32>, Vec<u32>)> = grouped
+            .into_iter()
+            .map(|(_, d, more)| (d.path.to_string(), d.page, more))
+            .collect();
+        assert_eq!(shape.len(), 3);
+        assert!(shape.contains(&("a.md".into(), None, vec![])));
+        // Equal scores: the first page stands for the file.
+        assert!(shape.contains(&("m.pdf".into(), Some(1), vec![2, 3])));
+        assert!(shape.contains(&("n.pdf".into(), Some(2), vec![])));
     }
 }

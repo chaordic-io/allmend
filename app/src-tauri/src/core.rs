@@ -19,17 +19,21 @@ use vault_core::history::Actor;
 use vault_core::index::{LinkRef, LinkTarget, Subgraph};
 use vault_core::model::Span;
 use vault_core::paths::{VaultPath, is_attachment};
+use vault_core::pdf::Limits;
+use vault_core::pdf::runner::Helper;
 use vault_core::query::Assignee;
 use vault_core::session::api::{
     AgentActivity, AgentReads, AgentSummary, ApplyResult, Backlink, Bookmarks, BulkUndo,
     CapturePreview, CaptureRequest, CaptureResult, ChangeEntry, DeletedNote, Embed, FolderEntry,
     GraphRequest, HealthPage, HealthRequest, HistoryFilter, LinkPreview, LinkQuery, LinkState,
     LinkTo, NoteDocument, NoteSummary, NoteVersions, Op, PeopleFile, Person, ProcedureSummary,
-    ProjectSummary, ReadsFilter, SearchHit, SearchKind, SearchRequest, SearchResult, Stats,
-    StatsRequest, StatusChoice, TaskAddress, TaskDetail, TaskQuery, TaskQueryResult, UndoSince,
-    VaultLocation, VaultSummary, VersionText,
+    ProjectSummary, ReadsFilter, SearchHit, SearchIndexStatus, SearchKind, SearchRequest,
+    SearchResult, Stats, StatsRequest, StatusChoice, TaskAddress, TaskDetail, TaskQuery,
+    TaskQueryResult, UndoSince, VaultLocation, VaultSummary, VersionText,
 };
-use vault_core::session::{ApiError, ContextOptions, ContextPack, Session, merge};
+use vault_core::session::{
+    ApiError, ContextOptions, ContextPack, PdfScanner, Session, WithSession, merge,
+};
 use vault_core::vault::{
     AgentChange, ContentHash, NativeFs, OsIdGen, SystemClock, VAULT_DIR, VaultConfig, VaultEnv,
     WatchEvent, WatchOptions, Watcher,
@@ -88,6 +92,8 @@ pub struct OpenVault {
     watcher: Mutex<Option<JoinHandle<()>>>,
     /// The codes of the sandbox checks whose event the watcher saw (R-3.3.93).
     probes: Mutex<HashSet<String>>,
+    /// The background reading of the vault's PDFs (R-3.2.48), stopped with the vault.
+    pdfs: Mutex<Option<PdfScanner>>,
 }
 
 impl std::fmt::Debug for OpenVault {
@@ -125,6 +131,31 @@ impl OpenVault {
             stop: Arc::new(AtomicBool::new(false)),
             watcher: Mutex::new(None),
             probes: Mutex::new(HashSet::new()),
+            pdfs: Mutex::new(None),
+        }
+    }
+
+    /// Starts reading the vault's PDFs in the background with `helper` (the app's is
+    /// [`bundled_pdf_helper`]), unless already started (R-3.2.48). A helper that can't be started
+    /// (a missing sidecar) is logged once by the scan when it has a PDF to read.
+    pub fn start_pdfs(self: &Arc<Self>, helper: Helper) {
+        let mut slot = lock(&self.pdfs);
+        if slot.is_some() {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let with: Arc<WithSession> = Arc::new(move |f: &mut dyn FnMut(&Session)| {
+            if let Some(open) = weak.upgrade() {
+                f(&open.session());
+            }
+        });
+        *slot = Some(PdfScanner::start(with, helper, Limits::default()));
+    }
+
+    /// Asks the PDF scan for a pass soon (files changed, "Read PDFs again").
+    pub fn wake_pdfs(&self) {
+        if let Some(scanner) = lock(&self.pdfs).as_ref() {
+            scanner.wake();
         }
     }
 
@@ -152,6 +183,9 @@ impl OpenVault {
 
     fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        // Its helper is killed within a poll; dropped outside the lock.
+        let pdfs = lock(&self.pdfs).take();
+        drop(pdfs);
         if let Some(thread) = self
             .watcher
             .lock()
@@ -162,6 +196,17 @@ impl OpenVault {
             let _ = thread.join();
         }
     }
+}
+
+/// The PDF helper the app runs (R-3.2.48): the `allmend` beside the app's program (the bundle's
+/// sidecar, R-3.6.74); the one on the `PATH` only when the program's own path is unknown.
+#[must_use]
+pub fn bundled_pdf_helper() -> Helper {
+    let program = std::env::current_exe()
+        .ok()
+        .and_then(|e| crate::cli_copy::bundled(&e))
+        .unwrap_or_else(|| PathBuf::from(crate::cli_copy::CLI_NAME));
+    Helper::allmend(program)
 }
 
 /// The open vaults, in the order they were opened (the first is where new things go).
@@ -189,6 +234,9 @@ pub struct Vaults {
     started: std::sync::Condvar,
     /// "Check for changes by other programs" (R-3.6.87): every open vault's interval.
     change_check: Arc<ChangeCheck>,
+    /// The PDF helper the vaults opened from now on read with; `None` is the app's own,
+    /// [`bundled_pdf_helper`].
+    pdf_helper: Mutex<Option<Helper>>,
 }
 
 /// Marks the startup opens done when dropped, also when they panicked
@@ -274,6 +322,20 @@ impl Vaults {
     #[must_use]
     pub fn change_check(&self) -> &ChangeCheck {
         &self.change_check
+    }
+
+    /// Reads the PDFs of the vaults opened from now on with `helper` instead of the bundled
+    /// sidecar: for a shell whose program has no `allmend` beside it (the tests' binaries).
+    pub fn set_pdf_helper(&self, helper: Helper) {
+        *lock(&self.pdf_helper) = Some(helper);
+    }
+
+    /// The PDF helper a vault opened now reads with.
+    #[must_use]
+    pub fn pdf_helper(&self) -> Helper {
+        lock(&self.pdf_helper)
+            .clone()
+            .unwrap_or_else(bundled_pdf_helper)
     }
 
     /// Marks the startup opens begun. They index whole vaults and so run off the main thread,
@@ -459,7 +521,9 @@ impl Vaults {
             stop: Arc::clone(&stop),
             watcher: Mutex::new(None),
             probes: Mutex::new(HashSet::new()),
+            pdfs: Mutex::new(None),
         });
+        open.start_pdfs(self.pdf_helper());
         let thread = std::thread::spawn({
             let open = Arc::clone(&open);
             let check = Arc::clone(&self.change_check);
@@ -863,6 +927,11 @@ pub fn take_in(open: &OpenVault, events: Vec<WatchEvent>) -> Option<Vec<VaultPat
     }
     if paths.is_empty() {
         return None;
+    }
+    // A PDF added, changed or removed: the scan takes it in soon (R-3.2.48). The wake takes
+    // only the scanner's own locks, never the session's.
+    if paths.iter().any(is_attachment) {
+        open.wake_pdfs();
     }
     // A note that cannot be re-read keeps its last version and is re-read on the next change
     // (R-3.10.1).
@@ -1657,6 +1726,39 @@ pub fn core_search(
     Ok(merge::search_results(results, request.limit))
 }
 
+/// The search index of each vault in the scope (R-3.3.76): notes, tasks and how far its PDFs
+/// were read (R-3.2.48), for Settings → Search and the search page's line.
+///
+/// # Errors
+/// An unknown vault; the search index failing.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_search_status(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+    locale: Option<String>,
+) -> Result<Vec<SearchIndexStatus>, ApiError> {
+    vaults
+        .scoped(&scope)?
+        .iter()
+        .map(|v| v.session().search_index_status(locale.as_deref()))
+        .collect()
+}
+
+/// "Read PDFs again" (R-3.2.48): forgets the text read of the vault's PDFs, so the scan reads
+/// them anew; answers how many PDFs there are.
+///
+/// # Errors
+/// An unknown vault; the index failing.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_read_pdfs_again(vaults: State<'_, Vaults>, vault: String) -> Result<usize, ApiError> {
+    let open = vaults.get(&vault)?;
+    let n = open.session().read_pdfs_again()?;
+    open.wake_pdfs();
+    Ok(n)
+}
+
 /// Applies ops as the app.
 ///
 /// # Errors
@@ -1919,6 +2021,25 @@ mod tests {
     use vault_core::history::Actor;
     use vault_core::paths::VaultPath;
     use vault_core::vault::{NewContent, WatchEvent};
+
+    // R-3.2.48, R-3.6.74: the app reads PDFs with the `allmend` sidecar beside its program
+    // unless a helper was set (as the bridge tests set one); the set one applies to the vaults
+    // opened after it.
+    #[test]
+    fn r_3_2_48_vaults_read_pdfs_with_the_sidecar_unless_a_helper_is_set() {
+        use vault_core::pdf::runner::Helper;
+        let exe = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+        let sidecar = exe
+            .parent()
+            .unwrap_or_else(|| panic!("a folder"))
+            .join(crate::cli_copy::CLI_NAME);
+        let vaults = Vaults::default();
+        assert_eq!(vaults.pdf_helper(), Helper::allmend(sidecar.clone()));
+        assert_eq!(super::bundled_pdf_helper(), Helper::allmend(sidecar));
+        let other = Helper::allmend("/elsewhere/allmend".into());
+        vaults.set_pdf_helper(other.clone());
+        assert_eq!(vaults.pdf_helper(), other);
+    }
 
     // R-3.3.12, E9: a history compaction that fails while the app opens a vault never stops
     // the open, and is one warning in the shell's log, no error. A compaction marker that is a

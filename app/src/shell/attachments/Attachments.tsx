@@ -248,8 +248,8 @@ function usePdf(vault: VaultId, path: NotePath): { pdf: Loaded<PdfDocument>; sta
   };
 }
 
-/** A page's shape before it is drawn: A4 portrait, width over height. */
-const DEFAULT_ASPECT = 210 / 297;
+/** A page's shape before it is drawn or read: A4 portrait, width over height. */
+const DEFAULT_PAGE_ASPECT = 210 / 297;
 
 /**
  * One page of an open PDF, drawn when it scrolls into view. With `offscreen` "release", a page
@@ -263,6 +263,7 @@ function PdfPage({
   label,
   offscreen = "keep",
   onDrawn,
+  shape = DEFAULT_PAGE_ASPECT,
 }: {
   readonly doc: PdfDocument;
   readonly page: number;
@@ -270,12 +271,14 @@ function PdfPage({
   readonly label: string;
   readonly offscreen?: "keep" | "release";
   readonly onDrawn?: () => void;
+  /** The page's shape before it is drawn, when read ahead (opening at a page). */
+  readonly shape?: number;
 }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const [failed, setFailed] = useState(false);
   // Until the first drawing settles the page is loading: a print waits for it (R-3.6.52).
   const [settled, setSettled] = useState(false);
-  const [aspect, setAspect] = useState(DEFAULT_ASPECT);
+  const [aspect, setAspect] = useState(shape);
   // What the canvas holds, whether a drawing runs, and whether the page is in view now.
   const drawn = useRef(false);
   const drawing = useRef(false);
@@ -328,6 +331,7 @@ function PdfPage({
       }}
       className={`pdf-page${failed ? " pdf-page--failed" : settled ? "" : " pdf-page--loading"}`}
       style={{ width, aspectRatio: String(aspect) }}
+      data-page={page}
       role="img"
       aria-label={label}
     />
@@ -376,25 +380,75 @@ export function PdfCard({ vault, path, onOpen }: { readonly vault: VaultId; read
  * near the view and let go when it is far (R-3.6.37): what the viewer dialog and a PDF's page in
  * the main area (R-3.6.63) show.
  */
-export function PdfPages({ vault, path, className = "pdf-viewer" }: { readonly vault: VaultId; readonly path: NotePath; readonly className?: string }) {
+export function PdfPages({
+  vault,
+  path,
+  className = "pdf-viewer",
+  page,
+}: {
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  readonly className?: string;
+  /** Scrolled to this 1-based page once open (a search hit's page, R-3.2.48). */
+  readonly page?: number;
+}) {
   const t = useT();
   const { pdf, start } = usePdf(vault, path);
   const [width, setWidth] = useState(0);
   useEffect(start, [start]);
+  const box = useRef<HTMLDivElement | null>(null);
+  // Opening at a page: the shapes of the pages before it are read first (pdf.js gives them
+  // without drawing), so the page lands where it is, whatever the sizes of the pages above.
+  const doc = pdf.status === "ready" ? pdf.value : null;
+  const target = page === undefined || doc === null ? null : Math.min(page, doc.pages);
+  const [shapes, setShapes] = useState<{ readonly doc: PdfDocument; readonly of: readonly number[] } | null>(null);
+  useEffect(() => {
+    if (doc === null || target === null || target <= 1) return;
+    let alive = true;
+    const ahead = doc.aspect === undefined ? Promise.resolve([]) : Promise.all(Array.from({ length: target - 1 }, (_, i) => doc.aspect?.(i + 1) ?? Promise.resolve(DEFAULT_PAGE_ASPECT)));
+    void ahead.then(
+      (of) => {
+        if (alive) setShapes({ doc, of });
+      },
+      () => {
+        if (alive) setShapes({ doc, of: [] });
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [doc, target]);
+  const ready = target === null || target <= 1 || shapes?.doc === doc;
+  useEffect(() => {
+    if (!ready || target === null || width === 0) return;
+    box.current?.querySelector(`[data-page="${String(target)}"]`)?.scrollIntoView({ block: "start" });
+  }, [ready, target, width]);
+  const shapeOf = (n: number) => (shapes?.doc === doc ? shapes.of[n - 1] : undefined);
   return (
     <div
       className={className}
       ref={(element) => {
+        box.current = element;
         // jsdom and a hidden dialog report no width: the pages are drawn at a readable default.
         if (element !== null && width === 0) setWidth(element.clientWidth > 0 ? element.clientWidth : 800);
       }}
     >
-      {pdf.status === "loading" && <p className="section__status">{t("list.loading")}</p>}
+      {/* Opening at a page, the shapes of the pages before it are still being read: still loading. */}
+      {(pdf.status === "loading" || (pdf.status === "ready" && !ready)) && <p className="section__status">{t("list.loading")}</p>}
       {pdf.status === "error" && <p className="section__status section__status--error">{t("attach.unreadable")}</p>}
       {pdf.status === "ready" &&
         width > 0 &&
+        ready &&
         Array.from({ length: pdf.value.pages }, (_, i) => (
-          <PdfPage key={i} doc={pdf.value} page={i + 1} width={width} offscreen="release" label={t("attach.page", { page: i + 1, count: pdf.value.pages })} />
+          <PdfPage
+            key={i}
+            doc={pdf.value}
+            page={i + 1}
+            width={width}
+            offscreen="release"
+            label={t("attach.page", { page: i + 1, count: pdf.value.pages })}
+            shape={shapeOf(i + 1) ?? DEFAULT_PAGE_ASPECT}
+          />
         ))}
     </div>
   );

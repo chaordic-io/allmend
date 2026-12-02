@@ -1,9 +1,9 @@
 ---
 title: PDF contents in search — the text of every PDF in the vault, found by page, read in the background
-status: proposal             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-01
 area: [queries, ux]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions: [docs/decisions/2026-12-02-pdf-text-is-read-with-lopdf-and-our-own-content-walk.md]
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -418,7 +418,7 @@ Each line says what was checked.
     its first skipped page.
   - "Read PDFs again" empties the cache for this vault's PDFs, after a confirmation that says how
     many there are.
-  - The switch "Search inside PDFs" (§Q8).
+  - The switch "Search inside PDFs" (§Q8; removed: the owner answered (b), no switch).
 - **The web build:** the same section. Progress comes from the worker.
 
 ### 3.7 The web build (§Q1)
@@ -632,8 +632,70 @@ the spec marked `(assumed 2026-12-01, not confirmed)` and listed in the work fil
 
 ## Q-a. Answers
 
-<!-- Filled in when the user answers, with their words and the date. -->
+Accepted for the pre-sync-server scope by the product owner on 2026-12-01 ("Let's write it up, and
+add it to the scope of pre-sync server."). The owner was away while it was built; their standing
+rule (USER.md, "Autonomous mode") is that every open question takes the recommended answer, built
+as an assumption. **Of §Q1–9 the owner has answered §Q8** (2026-12-02); the others are written
+into the spec marked `(assumed 2026-12-02, not confirmed)` (R-3.2.48, R-3.3.76, R-3.6.54, R-3.6.55,
+R-3.6.135):
+
+1. **Assumed (a):** the same Rust extractor compiled to WASM, in a worker. The spike measured the
+   download: 709 KB gzipped as its own module (`crates/pdf-wasm`), loaded only into the PDF
+   worker, under the ~1 MB stop point (decision 2026-12-02-pdf-text-is-read-with-lopdf-and-our-own-content-walk).
+2. **Assumed (a):** 30 s per file per pass, 10 s per page with no progress, 512 MB, 60 s to open;
+   fixed, not in Settings.
+3. **Assumed (a):** a "Files" group on the search page after Notes and Tasks; up to 3 file hits in
+   the one field after the tasks.
+4. **Assumed (a):** one row per file at its best page, with "and N more pages" listing the others.
+5. **Assumed (a):** the kind filter's "Files" and `kind: files`; no query-language term.
+6. **Assumed (a):** Settings → Search per vault (progress, "Not fully read"), the search page's one
+   line while PDFs are read, and `allmend index status`.
+7. **Assumed (a):** PDFs only in this round.
+8. **Answered (b) by the product owner, 2026-12-02:** "PDF search should be on, just like notes and
+   tasks. Why would it be off?" PDFs are always read, with no switch; the switch built on the
+   assumed (a) was removed, and a `settings.json` an earlier build kept is ignored (decision
+   2026-12-02-pdf-search-is-always-on-with-no-switch).
+9. **Assumed (a):** agents read PDF text through Allmend only by search; no `allmend text` or
+   `read_file_text` now.
 
 ## Built
 
-<!-- Conventions taken during the build, so they can be revisited. -->
+Built on 2026-12-02 (steps 0–6, the e2e journeys written and left for the main session to run).
+The spike chose **lopdf 0.47 with our own content walk** over the candidate pdf-extract, which loses
+text shown with the `'` and `"` operators and aborts its process on two hostile inputs; the
+measurements are in the decision. Conventions taken during the build, so they can be revisited:
+
+- **Where things are.** `vault_core::pdf` (`extract`, `protocol`, `helper`, `runner`, `cache`,
+  `scan`), the session's side in `session/pdfs.rs` (`pdf_plan`, `pdf_record`, `pdf_take_in`,
+  `run_pdf_pass`, `PdfScanner`); `allmend __extract-pdf`; `crates/pdf-wasm` and
+  `app/src/core/pdfScan.ts` and `pdfWorker.ts` for the web; the IndexedDB cache beside the
+  write-ahead copy in `crates/vault-wasm/js/src/pdfCache.ts`.
+- **The memory limit** is the helper's own watchdog (exit code 86), not the parent polling it:
+  one mechanism on every OS, no `unsafe` (§3.4's candidates; decision).
+- **The file's time** counts from the moment its document opened, so a slow open doesn't eat a
+  file's turn; a reopen after a skipped page counts towards it.
+- **Hits.** `RankedHit.page` and `RankedHit.more_pages` (the other matching pages, best first);
+  the file's name is its title and its line is 0. The index groups a file's pages before the hits
+  are sorted and filtered, so 50,000 pages cost about 1,000 entries (R-3.2.29's 50 ms held at
+  41 ms worst with 1,000 PDFs and 50,000 pages beside 10,000 notes and 50,000 tasks).
+- **Filters on a PDF:** `in:` and the folder filter by its folder, `project:` by its folder's
+  project, `vault:`; every other term never matches a PDF (no tags or title of its own).
+- **The status** is `pdfs { enabled, total, done, partial, pending, skipped_pages, pages,
+  not_read }` and `scanning` on `SearchIndexStatus`; `not_read` lists partly read, skipped,
+  encrypted, unreadable and too-large PDFs, each with `read_to` and its skipped pages.
+- **Change detection.** No stamp is kept on the session's file table: each pass compares each PDF's
+  stamp with `paths.json` and hashes only those that changed; the desktop watcher and the web
+  refresh wake the scan when a PDF changed, and an idle scan looks again every 30 s.
+- **A one-shot command** right after a pass (a stamp not yet settled) hashes a PDF to report its
+  state, as a pass would.
+- **The switch** (per vault on each device, in `.allmend/local/extract/settings.json`) was built
+  on the assumed §Q8 (a), then removed when the owner answered (b): PDFs are always read.
+- **A page without text** is read (counted, cached) but not indexed.
+- **Dutch** writes "pdf" in running text, as its catalogue already did; the mark on a hit says
+  "PDF" in every locale.
+- **Metrics.** Neither the CLI nor the app exports OpenTelemetry metrics yet; the pass and each
+  file are `debug` spans with the file's short hash, and the counts the proposal names (PDFs and
+  pages read, pages skipped by reason) are in the index status rather than in counters.
+- **Not built:** helper start cost on macOS and Windows (measured by CI's matrix when it runs the
+  process tests); whether a 200-PDF scan slows typing (§3.3 "Priority"; the helper runs at normal
+  priority).

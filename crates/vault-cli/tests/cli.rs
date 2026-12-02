@@ -362,7 +362,9 @@ fn r_3_3_57_task_commands() {
     );
     assert!(ok(dir, &["search", "--kind", "notes", "inbox"]).contains("note Inbox  (Inbox.md:1)"));
     assert_eq!(json(dir, &["search", "zzzz"])["total"], 0);
-    assert_eq!(vault(dir, &["search", "--kind", "files", "x"]).code, 1);
+    // `files` is a kind since R-3.2.48 (R-3.3.76); another word is refused.
+    assert_eq!(vault(dir, &["search", "--kind", "files", "x"]).code, 0);
+    assert_eq!(vault(dir, &["search", "--kind", "pages", "x"]).code, 1);
 }
 
 #[test]

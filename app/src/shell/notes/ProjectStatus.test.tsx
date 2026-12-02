@@ -378,9 +378,16 @@ describe("R-3.6.60: a closed project stays reachable", () => {
     at("#/search?q=cake");
     const core = createDemoCore({ conflicts: false });
     withClosed(core);
-    const hit = (extra: Partial<RankedHit>): RankedHit => ({ kind: "note", vault: VAULT.id, path: "projects/Birthday/Guests.md" as NotePath, line: 1, title: "Guests", snippet: "cake", highlights: [], score: 1, task: null, ...extra });
+    const hit = (extra: Partial<RankedHit>): RankedHit => ({ kind: "note", vault: VAULT.id, path: "projects/Birthday/Guests.md" as NotePath, line: 1, title: "Guests", snippet: "cake", highlights: [], score: 1, task: null, page: null, more_pages: [], ...extra });
     const row = task("Order the cake", { project: { key: "trip", title: "Trip" }, path: "projects/Trip/index.md" as NotePath });
-    core.data.ranked["cake"] = [hit({}), hit({ kind: "task", path: row.path, title: row.title, task: row }), hit({ path: "Landing page.md" as NotePath, title: "Landing page" })];
+    core.data.ranked["cake"] = [
+      hit({}),
+      hit({ kind: "task", path: row.path, title: row.title, task: row }),
+      hit({ path: "Landing page.md" as NotePath, title: "Landing page" }),
+      // A PDF in the archived project's folder, and one outside any closed project.
+      hit({ kind: "file", path: "projects/Birthday/Quote.pdf" as NotePath, title: "Quote.pdf", page: 2 }),
+      hit({ kind: "file", path: "Menu.pdf" as NotePath, title: "Menu.pdf", page: 1 }),
+    ];
     renderApp({ core });
     const notes = await screen.findByRole("region", { name: en["nav.notes"] });
     await waitFor(() => {
@@ -389,6 +396,10 @@ describe("R-3.6.60: a closed project stays reachable", () => {
     expect(within(notes).getAllByRole("listitem")[1]?.textContent).not.toMatch(/Archived|Done/);
     const tasks = screen.getByRole("tree", { name: en["sidebar.tasks"] });
     expect(present(tasks.querySelector(".search-hit__project")).textContent).toBe("Done");
+    const files = screen.getByRole("region", { name: en["search.kind.files"] });
+    const [quote, menu] = within(files).getAllByRole("listitem");
+    expect(quote?.textContent).toContain("Archived");
+    expect(menu?.textContent).not.toMatch(/Archived|Done/);
   });
 
   it("R-3.6.60: a closed project's page opens from its link, named Archived", async () => {

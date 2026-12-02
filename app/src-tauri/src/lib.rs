@@ -117,6 +117,8 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         core::core_template_text,
         core::core_suggest,
         core::core_search,
+        core::core_search_status,
+        core::core_read_pdfs_again,
         core::core_apply_ops,
         core::core_undo,
         core::core_restore,

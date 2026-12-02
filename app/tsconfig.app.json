@@ -5,7 +5,7 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "paths": { "@vault-wasm/*": ["../crates/vault-wasm/*"] },
+    "paths": { "@vault-wasm/*": ["../crates/vault-wasm/*"], "@pdf-wasm/*": ["../crates/pdf-wasm/*"] },
     "jsx": "react-jsx",
     "types": ["vite/client"],
     "resolveJsonModule": true,

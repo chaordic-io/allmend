@@ -232,6 +232,15 @@ fn run(out: &mut String, r: &Value) {
 pub fn hits(v: &Value) -> String {
     let mut out = String::new();
     for h in v["hits"].as_array().into_iter().flatten() {
+        // A PDF's page (R-3.2.48): `path p.12  snippet`.
+        if let Some(page) = h["page"].as_u64() {
+            let _ = writeln!(out, "file {} p.{page}  {}", s(&h["path"]), s(&h["snippet"]));
+            let more = h["more_pages"].as_array().map_or(0, Vec::len);
+            if more > 0 {
+                let _ = writeln!(out, "     and {more} more pages");
+            }
+            continue;
+        }
         let _ = writeln!(
             out,
             "{:<4} {}  ({}:{})",
@@ -255,9 +264,9 @@ pub fn hits(v: &Value) -> String {
     out
 }
 
-/// `index status`, `index rebuild` (R-3.3.76).
+/// `index status`, `index rebuild`, `index update` (R-3.3.76, R-3.2.48).
 pub fn index_status(v: &Value) -> String {
-    format!(
+    let mut out = format!(
         "{} notes, {} tasks, {} bytes, {} ({}), updated {}\n",
         v["notes"],
         v["tasks"],
@@ -265,7 +274,54 @@ pub fn index_status(v: &Value) -> String {
         s(&v["storage"]),
         s(&v["language"]),
         v["updated"].as_str().unwrap_or("never")
-    )
+    );
+    let p = &v["pdfs"];
+    let n = |k: &str| p[k].as_u64().unwrap_or(0);
+    let not_read: Vec<&Value> = p["not_read"]
+        .as_array()
+        .map_or_else(Vec::new, |a| a.iter().collect());
+    let count = |state: &str| not_read.iter().filter(|e| e["state"] == state).count() as u64;
+    // The core's count of PDFs read or found not readable (one count with the app's).
+    let read = n("read");
+    let mut parts = Vec::new();
+    for (k, label) in [
+        (n("partial"), "partly"),
+        (count("encrypted"), "encrypted"),
+        (count("unreadable"), "unreadable"),
+        (count("too-large"), "too large to open"),
+    ] {
+        if k > 0 {
+            parts.push(format!("{k} {label}"));
+        }
+    }
+    let mut detail = parts.join(", ");
+    if n("skipped_pages") > 0 {
+        if !detail.is_empty() {
+            detail.push_str("; ");
+        }
+        let _ = write!(detail, "{} pages skipped", n("skipped_pages"));
+        // Pages cut short or left out by the text caps (R-3.2.48; assumed 2026-12-02).
+        let capped = not_read
+            .iter()
+            .flat_map(|e| e["skipped"].as_array().into_iter().flatten())
+            .filter(|s| s["reason"] == "too-much-text")
+            .count();
+        if capped > 0 {
+            let _ = write!(detail, ", {capped} for too much text");
+        }
+    }
+    let scanning = if v["scanning"] == Value::Bool(true) {
+        ", reading"
+    } else {
+        ""
+    };
+    let _ = write!(out, "PDFs: {read} of {} read{scanning}", n("total"));
+    if detail.is_empty() {
+        out.push('\n');
+    } else {
+        let _ = writeln!(out, " ({detail})");
+    }
+    out
 }
 
 /// `lint`.
@@ -495,6 +551,76 @@ mod tests {
         assert_eq!(
             people(&json!({ "people": [] })),
             "Nobody yet: assign a task, or `allmend people add <name>`\n"
+        );
+    }
+
+    fn status(pdfs: &Value, scanning: bool) -> Value {
+        json!({ "notes": 3, "tasks": 4, "bytes": 5, "storage": "disk", "language": "English",
+                "updated": null, "scanning": scanning, "pdfs": pdfs })
+    }
+
+    fn not_read(state: &str) -> Value {
+        json!({ "path": "a.pdf", "state": state, "pages": 0, "read_to": 0, "skipped": [] })
+    }
+
+    const HEAD: &str = "3 notes, 4 tasks, 5 bytes, disk (English), updated never\n";
+
+    // R-3.3.76's status line, every branch (review finding vault-cli#2).
+    #[test]
+    fn r_3_3_76_index_status_says_how_far_the_pdfs_were_read() {
+        // The spec's example: 140 of 212 read (3 partly, 2 encrypted, 1 too large to open; 5
+        // pages skipped), with one unreadable besides.
+        let mut listed = vec![not_read("encrypted"), not_read("encrypted")];
+        listed.push(not_read("too-large"));
+        listed.push(not_read("unreadable"));
+        listed.extend((0..3).map(|_| not_read("partial")));
+        let all = json!({ "total": 212, "done": 136, "partial": 3, "read": 140,
+                          "skipped_pages": 5, "not_read": listed });
+        assert_eq!(
+            index_status(&status(&all, false)),
+            format!(
+                "{HEAD}PDFs: 140 of 212 read (3 partly, 2 encrypted, 1 unreadable, \
+                 1 too large to open; 5 pages skipped)\n"
+            )
+        );
+        let skipped = json!({ "total": 2, "done": 2, "read": 2,
+                              "skipped_pages": 4, "not_read": [] });
+        assert_eq!(
+            index_status(&status(&skipped, false)),
+            format!("{HEAD}PDFs: 2 of 2 read (4 pages skipped)\n")
+        );
+        // Pages capped for their text are named (delta1#3, assumed 2026-12-02, not confirmed).
+        let capped = json!({ "path": "a.pdf", "state": "done", "pages": 9, "read_to": 9,
+                             "skipped": [{ "page": 2, "reason": "too-much-text" },
+                                         { "page": 3, "reason": "time" },
+                                         { "page": 7, "reason": "too-much-text" }] });
+        let capped = json!({ "total": 2, "done": 2, "read": 2, "skipped_pages": 3,
+                             "not_read": [capped] });
+        assert_eq!(
+            index_status(&status(&capped, false)),
+            format!("{HEAD}PDFs: 2 of 2 read (3 pages skipped, 2 for too much text)\n")
+        );
+        let reading = json!({ "total": 3, "done": 1, "read": 1, "not_read": [] });
+        assert_eq!(
+            index_status(&status(&reading, true)),
+            format!("{HEAD}PDFs: 1 of 3 read, reading\n")
+        );
+    }
+
+    // R-3.3.76: a PDF hit is `file <path> p.<page>  <snippet>`, with "and N more pages".
+    #[test]
+    fn r_3_3_76_a_pdf_hit_names_its_page_and_the_others() {
+        let hit = |more: &[u64]| {
+            json!({ "kind": "file", "path": "docs/m.pdf", "page": 12, "snippet": "the zebra",
+                    "more_pages": more })
+        };
+        assert_eq!(
+            hits(&json!({ "hits": [hit(&[3, 40])], "total": 1 })),
+            "file docs/m.pdf p.12  the zebra\n     and 2 more pages\n"
+        );
+        assert_eq!(
+            hits(&json!({ "hits": [hit(&[])], "total": 1 })),
+            "file docs/m.pdf p.12  the zebra\n"
         );
     }
 }

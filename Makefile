@@ -23,7 +23,7 @@ COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: name-check image smoke bundles portability check lint fmt-check clippy test coverage scale deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+.PHONY: name-check image smoke bundles portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
 
 check: name-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
 
@@ -42,7 +42,7 @@ fmt-check:
 clippy:
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	# The web build's bindings compile only for wasm32; lint them there too (its tests need native deps).
-	cargo clippy -p vault-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+	cargo clippy -p vault-wasm -p pdf-wasm --target wasm32-unknown-unknown --locked -- -D warnings
 
 test:
 	cargo test --workspace --locked
@@ -67,14 +67,43 @@ scale:
 	[ $$status -eq 0 ] || exit $$status; \
 	printf '%s\n' "$$out" | grep -q 'test result: ok\. [1-9]' || { echo "make scale: no scale benchmark ran" >&2; exit 1; }
 
+# Fuzzing (cargo-fuzz, libFuzzer; R-3.2.48's PDF helper): each target for FUZZ_SECONDS, seeded
+# with the PDF corpus. Pinned like the other ad-hoc tools: a dated nightly (`rustup toolchain
+# install $(FUZZ_NIGHTLY)` once) and cargo-fuzz installed locked under target/tools; the fuzz
+# workspace builds from its own Cargo.lock (fetched `--locked`), which `make deny` checks. Not in `check`
+# (the same properties run bounded there as proptests, crates/vault-core/src/pdf/tests.rs).
+FUZZ_SECONDS ?= 300
+FUZZ_NIGHTLY := nightly-2026-11-01
+CARGO_FUZZ_VERSION := 0.13.2
+CARGO_FUZZ := $(CURDIR)/target/tools/bin/cargo-fuzz
+
+$(CARGO_FUZZ):
+	cargo install --locked cargo-fuzz@$(CARGO_FUZZ_VERSION) --root $(CURDIR)/target/tools
+
+fuzz: $(CARGO_FUZZ)
+	mkdir -p crates/vault-core/fuzz/corpus/pdf_page_loop
+	cp crates/vault-core/tests/pdf/*.pdf crates/vault-core/fuzz/corpus/pdf_page_loop/
+	# cargo-fuzz has no --locked: fails here instead when the lockfile would change.
+	cargo fetch --locked --manifest-path crates/vault-core/fuzz/Cargo.toml
+	cd crates/vault-core && RUSTUP_TOOLCHAIN=$(FUZZ_NIGHTLY) $(CARGO_FUZZ) fuzz run pdf_protocol_line --fuzz-dir fuzz -- -max_total_time=$(FUZZ_SECONDS)
+	cd crates/vault-core && RUSTUP_TOOLCHAIN=$(FUZZ_NIGHTLY) $(CARGO_FUZZ) fuzz run pdf_page_loop --fuzz-dir fuzz -- -max_total_time=$(FUZZ_SECONDS) -timeout=10 -rss_limit_mb=2048
+
 # The core must compile for every client platform: web (WASM), Android, iOS, macOS and Windows
 # (docs/decisions/2026-11-25-web-desktop-and-mobile-are-equal-clients-web-client-in-phase.md).
 # Type-checks only; linking and running on devices is the desktop and mobile CI's job.
 portability:
 	for t in $(PORTABLE_TARGETS); do cargo check -p vault-core --locked --target $$t || exit 1; done
 
+# The fuzz targets are their own workspace (nightly, libFuzzer), outside the root's lockfile:
+# their Cargo.lock is checked against the same deny.toml for licences, advisories, bans and
+# sources. libfuzzer-sys is "(MIT OR Apache-2.0) AND NCSA": deny.toml allows NCSA for that crate
+# alone (assumed 2026-12-02, not confirmed; decision 2026-12-02-ncsa-is-allowed-for-libfuzzer-sys-only).
+# The product's workspace never links libfuzzer-sys, so its run is told the exception is not
+# encountered there by design; the fuzz run, which does, fails if the exception goes stale (a new
+# libfuzzer-sys is then NCSA without an exception).
 deny:
-	cargo deny --locked check
+	cargo deny --locked check -A license-exception-not-encountered
+	cargo deny --manifest-path crates/vault-core/fuzz/Cargo.toml --config deny.toml --locked check licenses advisories bans sources
 
 dup: $(APP_DEPS)
 	$(JSCPD) --min-tokens 60 --threshold 0 --reporters console --exit-code 1 --ignore "**/locales/*.json,**/snapshots/**,**/golden/**,**/proptest-regressions/**,**/coverage/**" crates app/src app/src-tauri/src
@@ -125,7 +154,8 @@ $(TAURI_DRIVER):
 
 app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER)
 	cd app && npx tauri build --debug --no-bundle
-	# The CLI the Agents page journey runs as an agent would (agentsPage.e2e.ts).
+	# The CLI the Agents page journey runs as an agent would (agentsPage.e2e.ts), and the PDF helper
+	# the app runs from beside its program (R-3.2.48, pdfSearch.e2e.ts): both in target/debug.
 	cargo build -p vault-cli --locked
 	TAURI_DRIVER=$(TAURI_DRIVER) $(XVFB) sh -c '$(E2E) --project=desktop'
 

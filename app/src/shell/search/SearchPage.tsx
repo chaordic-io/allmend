@@ -1,5 +1,5 @@
 // The search page (R-3.6.55): a field that searches as you type through ranked search (R-3.2.29),
-// hits grouped Notes, Tasks with their snippets and matched words, filters for kind, vault (when
+// hits grouped Notes, Tasks and Files (PDF pages, R-3.2.48) with their snippets and matched words, filters for kind, vault (when
 // several are open), folder or project and To do · Done · All, and "Save as view". Query terms
 // typed in the field filter the hits in the core; the UI parses neither the query nor markdown.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -28,6 +28,55 @@ import { isClosed, shownStatus } from "../notes/projectFilter";
 import { ProjectStatusLabel } from "../notes/ProjectStatus";
 import { isWithin } from "../notes/tree";
 import { SEARCH_DELAY_MS, useSettled } from "./SearchOrCommand";
+import { pdfsRead, useSearchStatus } from "../views/SearchSetting";
+
+/** A PDF hit (R-3.2.48): a PDF mark, the file's name opening its best page, the page, the snippet, and its other matching pages behind "and N more pages". */
+export function FileHit({ hit, place }: { readonly hit: RankedHit; readonly place: React.ReactNode }) {
+  const t = useT();
+  const intl = useIntl();
+  const inVault = useInVault();
+  const [open, setOpen] = useState(false);
+  const pageOf = (page: number) => formatHash({ section: "notes", path: hit.path, page, ...inVault(hit.vault) });
+  const best = hit.page ?? 1;
+  return (
+    <li className="search-hit search-hit--file">
+      <a className="search-hit__title" href={pageOf(best)}>
+        <span className="search-hit__kind" aria-hidden="true">
+          {t("search.pdf")}
+        </span>
+        {hit.title}
+      </a>
+      <p className="search-hit__page">{t("search.page", { page: intl.formatNumber(best) })}</p>
+      <p className="search-hit__snippet">
+        <Highlighted snippet={hit.snippet} highlights={hit.highlights} />
+      </p>
+      <p className="search-hit__path">{place}</p>
+      {hit.more_pages.length > 0 && (
+        <>
+          <button
+            type="button"
+            className="button search-hit__more"
+            aria-expanded={open}
+            onClick={() => {
+              setOpen(!open);
+            }}
+          >
+            {t("search.morePages", { count: hit.more_pages.length })}
+          </button>
+          {open && (
+            <ul className="search-hit__pages" aria-label={t("search.otherPages", { name: hit.title })}>
+              {hit.more_pages.map((page) => (
+                <li key={page}>
+                  <a href={pageOf(page)}>{t("search.page", { page: intl.formatNumber(page) })}</a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </li>
+  );
+}
 
 /** How many hits the page asks for. */
 export const SEARCH_LIMIT = 50;
@@ -40,6 +89,7 @@ const KINDS: readonly (readonly [SearchScope, MessageKey])[] = [
   ["all", "search.kind.all"],
   ["notes", "search.kind.notes"],
   ["tasks", "search.kind.tasks"],
+  ["files", "search.kind.files"],
 ];
 
 /** The folder or project filter: none, a project's key or a folder's path. */
@@ -68,7 +118,7 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
   const { vaults, revision, bump } = app;
   const inVault = useInVault();
   const several = (vaults?.length ?? 0) > 1;
-  const ids = { kind: useId(), vault: useId(), place: useId(), notes: useId(), tasks: useId() };
+  const ids = { kind: useId(), vault: useId(), place: useId(), notes: useId(), tasks: useId(), files: useId() };
 
   const [text, setText] = useState(q ?? "");
   const words = useSettled(text.trim(), SEARCH_DELAY_MS);
@@ -113,6 +163,24 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
     [core, inScope, revision],
   );
 
+  // PDFs read since the search ran make it run again (R-3.2.48: searchable as each one is read;
+  // R-3.6.55): the status the "Still reading PDFs" line polls counts the pages taken in, so the
+  // hits follow it, not only changes to the notes. The first status is no change, and neither is
+  // the status of another scope: after the Vault field changes, the old scope's status stays until
+  // the new one arrives, and the scope's change has already run the search.
+  const { statuses } = useSearchStatus(inScope.map((v) => v.id));
+  const scopeVaults = inScope.map((v) => v.id).join("\n");
+  const progress =
+    statuses === null || [...new Set(statuses.map((s) => s.vault))].join("\n") !== scopeVaults
+      ? null
+      : statuses.map((s) => `${s.vault}:${String(s.pdfs.pages)}:${String(pdfsRead(s.pdfs))}`).join("\n");
+  const [pdfSeen, setPdfSeen] = useState(progress);
+  const [pdfRound, setPdfRound] = useState(0);
+  if (progress !== pdfSeen) {
+    setPdfSeen(progress);
+    if (pdfSeen !== null && progress !== null) setPdfRound((n) => n + 1);
+  }
+
   const result = useLoad(
     () =>
       words === ""
@@ -120,20 +188,23 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
         : core.search(scope, {
             text: words,
             kind,
-            status: kind === "notes" ? null : status,
+            status: kind === "notes" || kind === "files" ? null : status,
             folder: place.kind === "folder" ? place.path : null,
             project: place.kind === "project" ? place.key : null,
             limit: SEARCH_LIMIT,
             locale: intl.locale,
           }),
-    [core, scopeKey, words, kind, status, placeValue(place), intl.locale, revision],
+    [core, scopeKey, words, kind, status, placeValue(place), intl.locale, revision, pdfRound],
   );
 
-  const { hits, noteHits, taskHits, taskRows } = useMemo(() => {
+  const { hits, noteHits, taskHits, taskRows, fileHits } = useMemo(() => {
     const all = result.status === "ready" && result.value !== null ? result.value.hits : [];
     const tasks = all.filter((h): h is RankedHit & { task: TaskRow } => h.kind === "task" && h.task !== null);
-    return { hits: all, noteHits: all.filter((h) => h.kind === "note"), taskHits: tasks, taskRows: tasks.map((h) => h.task) };
+    return { hits: all, noteHits: all.filter((h) => h.kind === "note"), taskHits: tasks, taskRows: tasks.map((h) => h.task), fileHits: all.filter((h) => h.kind === "file") };
   }, [result]);
+  // While PDFs are still being read, hits may be missing: one quiet line says so (R-3.6.55, R-3.2.48).
+  const reading = (statuses ?? []).filter((s) => s.scanning || pdfsRead(s.pdfs) < s.pdfs.total);
+  const readingCount = reading.reduce((n, s) => ({ read: n.read + pdfsRead(s.pdfs), total: n.total + s.pdfs.total }), { read: 0, total: 0 });
   const vaultName = (id: string) => vaults?.find((v) => v.id === id)?.name ?? id;
   // R-3.6.60: a hit in a done or archived project is labelled so; search finds them all.
   const closedOf = useMemo(() => {
@@ -145,6 +216,27 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
       task: (row: TaskRow): ProjectStatus | null => (row.project === null ? null : (closed.find((c) => c.p.vault === row.vault && c.p.key === row.project?.key)?.status ?? null)),
     };
   }, [projects]);
+  /** Where a note's or a file's hit is: its vault (when several), its path, and "Done" or "Archived" in a closed project (R-3.6.60). */
+  const whereOf = (hit: { readonly vault: string; readonly path: string }) => {
+    const closed = closedOf.note(hit.vault, hit.path);
+    return (
+      <>
+        {several && (
+          <>
+            {vaultName(hit.vault)}
+            {GLYPHS.separator}
+          </>
+        )}
+        {hit.path}
+        {closed !== null && (
+          <>
+            {" "}
+            <ProjectStatusLabel status={closed} />
+          </>
+        )}
+      </>
+    );
+  };
   const settling = words !== text.trim();
 
   const saveView = (name: string) => {
@@ -273,7 +365,7 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
             )}
           </select>
         </label>
-        {kind !== "notes" && (
+        {kind !== "notes" && kind !== "files" && (
           <StatusToggle
             value={status}
             onChange={(next) => {
@@ -307,6 +399,11 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
           {t("bookmarks.thisSearch")}
         </button>
       </div>
+      {reading.length > 0 && words !== "" && (
+        <p className="search__reading">
+          <a href={formatHash({ section: "settings" })}>{t("search.reading", { read: intl.formatNumber(readingCount.read), total: intl.formatNumber(readingCount.total) })}</a>
+        </p>
+      )}
       <div className="search__results" aria-busy={settling || result.status === "loading"}>
         {words === "" ? (
           <EmptyState title={t("search.emptyTitle")} body={t("search.emptyBody")} />
@@ -335,22 +432,7 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
                         <Highlighted snippet={hit.snippet} highlights={hit.highlights} />
                       </p>
                       <p className="search-hit__path">
-                        {several && (
-                          <>
-                            {vaultName(hit.vault)}
-                            {GLYPHS.separator}
-                          </>
-                        )}
-                        {hit.path}
-                        {(() => {
-                          const closed = closedOf.note(hit.vault, hit.path);
-                          return closed === null ? null : (
-                            <>
-                              {" "}
-                              <ProjectStatusLabel status={closed} />
-                            </>
-                          );
-                        })()}
+                        {whereOf(hit)}
                       </p>
                     </li>
                   ))}
@@ -386,6 +468,22 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
                     );
                   }}
                 />
+              </section>
+            )}
+            {fileHits.length > 0 && (
+              <section className="search__group" aria-labelledby={ids.files}>
+                <h2 id={ids.files} className="search__group-title">
+                  {t("search.kind.files")}
+                </h2>
+                <ul className="search__hits">
+                  {fileHits.map((hit) => (
+                    <FileHit
+                      key={`${hit.vault}:${hit.path}`}
+                      hit={hit}
+                      place={whereOf(hit)}
+                    />
+                  ))}
+                </ul>
               </section>
             )}
             {result.status === "ready" && result.value !== null && result.value.total > hits.length && (

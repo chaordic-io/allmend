@@ -950,7 +950,7 @@ pub enum PreviewPart {
     },
 }
 
-/// What a ranked search returns (R-3.2.29): notes, tasks or both.
+/// What a ranked search returns (R-3.2.29, R-3.2.48): notes, tasks, PDF pages, or all.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchScope {
@@ -961,6 +961,8 @@ pub enum SearchScope {
     Notes,
     /// Tasks only.
     Tasks,
+    /// PDF pages only (R-3.2.48).
+    Files,
 }
 
 /// A ranked search (R-3.2.29): the app's search page and quick open (R-3.6.54, R-3.6.55),
@@ -1003,6 +1005,8 @@ pub enum HitKind {
     Note,
     /// A task.
     Task,
+    /// A page of a PDF (R-3.2.48).
+    File,
 }
 
 /// One ranked hit, best first (R-3.2.29).
@@ -1012,12 +1016,12 @@ pub struct RankedHit {
     pub kind: HitKind,
     /// The vault id.
     pub vault: String,
-    /// The note (the task's note for a task).
+    /// The note (the task's note for a task), or the PDF.
     pub path: VaultPath,
     /// The line to open, 1-based: the task's line, or a note's first line with a matched word
-    /// (1 when only its title or path matched).
+    /// (1 when only its title or path matched); 0 for a PDF.
     pub line: u32,
-    /// The note's or the task's title.
+    /// The note's or the task's title; a PDF's file name.
     pub title: String,
     /// The text around the matched words, whitespace collapsed to single spaces.
     pub snippet: String,
@@ -1027,6 +1031,12 @@ pub struct RankedHit {
     pub score: f32,
     /// A task hit's row (checkbox and chips); `null` for a note.
     pub task: Option<TaskRow>,
+    /// A PDF hit's page, 1-based: its best-matching page (R-3.2.48); `null` for a note or task.
+    #[serde(default)]
+    pub page: Option<u32>,
+    /// A PDF hit's other matching pages, best first (one hit per file); `[]` otherwise.
+    #[serde(default)]
+    pub more_pages: Vec<u32>,
 }
 
 /// A ranked search's answer.
@@ -1060,6 +1070,50 @@ pub struct SearchIndexStatus {
     pub bytes: u64,
     /// When it last took in a change (RFC 3339), `null` before the first.
     pub updated: Option<String>,
+    /// The PDFs' reading (R-3.2.48).
+    #[serde(default)]
+    pub pdfs: PdfStatus,
+    /// Whether PDFs are being read now.
+    #[serde(default)]
+    pub scanning: bool,
+}
+
+/// How far the vault's PDFs have been read on this device (R-3.2.48).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PdfStatus {
+    /// Every PDF in the vault (outside `.allmend/`).
+    pub total: usize,
+    /// Read to the end (pages skipped included).
+    pub done: usize,
+    /// Partly read: more pages to come.
+    pub partial: usize,
+    /// Not read at all yet.
+    pub pending: usize,
+    /// Read to the end or found not readable (encrypted, unreadable, too large to open): what
+    /// "N of M read" counts (R-3.3.76), one count for the CLI and the app.
+    pub read: usize,
+    /// Pages skipped across every PDF.
+    pub skipped_pages: usize,
+    /// Pages of PDFs in the index.
+    pub pages: usize,
+    /// The PDFs not fully read, in path order: partly read, with pages skipped, encrypted,
+    /// unreadable or too large to open.
+    pub not_read: Vec<PdfNotRead>,
+}
+
+/// A PDF that was not fully read (R-3.2.48).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PdfNotRead {
+    /// The file.
+    pub path: VaultPath,
+    /// Where its reading stands.
+    pub state: crate::pdf::PdfState,
+    /// Its pages (0 until it was opened).
+    pub pages: u32,
+    /// The last page read, 0 for none: pages 1 to it were read or skipped.
+    pub read_to: u32,
+    /// The pages skipped, and why.
+    pub skipped: Vec<crate::pdf::cache::SkippedPage>,
 }
 
 /// A change the app asks for.

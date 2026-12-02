@@ -29,6 +29,20 @@ export function plainPdf(pages: number): Uint8Array {
   return pdf(objects);
 }
 
+/** Pages with text in Helvetica, one line each (R-3.2.48: PDF text in search). */
+export function textPdf(lines: readonly string[]): Uint8Array {
+  const n = lines.length;
+  const font = 3 + 2 * n;
+  const kids = Array.from({ length: n }, (_, i) => `${String(3 + i * 2)} 0 R`).join(" ");
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${kids}] /Count ${String(n)} >>`];
+  lines.forEach((line, i) => {
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${String(font)} 0 R >> >> /Contents ${String(4 + i * 2)} 0 R >>`);
+    objects.push(box(`BT /F1 12 Tf 72 760 Td (${line}) Tj ET`));
+  });
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  return pdf(objects);
+}
+
 /** The marker a script in the hostile fixture would set if anything ran it. */
 export const PWNED = "__pdfPwned";
 

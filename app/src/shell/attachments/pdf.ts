@@ -33,6 +33,8 @@ export interface PdfDocument {
   readonly pages: number;
   /** Draws page `page` (1-based) into `canvas`, `width` CSS pixels wide. */
   render(page: number, canvas: HTMLCanvasElement, width: number): Promise<void>;
+  /** Page `page`'s shape, width over height, read without drawing it (R-3.2.48: opening a PDF at a page). */
+  aspect?(page: number): Promise<number>;
   destroy(): void;
 }
 
@@ -79,6 +81,10 @@ export const openPdf: PdfOpener = async (bytes) => {
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
       await page.render({ canvas, viewport, annotationMode: pdfjs.AnnotationMode.DISABLE }).promise;
+    },
+    async aspect(number) {
+      const natural = (await doc.getPage(number)).getViewport({ scale: 1 });
+      return natural.width / Math.max(natural.height, 1);
     },
     destroy() {
       void task.destroy();

@@ -1,0 +1,38 @@
+{
+  "about": "The golden corpus of PDF text (R-3.2.48; docs/proposals/pdf-search.md section 5). Each file was made for these tests on 2026-12-02: the hand-written ones object by object (fonts not embedded, as many generators write them), gs-embedded.pdf and the two encrypted ones with Ghostscript 10.00.0's pdfwrite (an embedded subset font with a ToUnicode map; encryption with and without a user password). Each entry: the state, and the text of every page in order (lines joined by a line break). Generated fixtures (1,000 pages, a flate bomb, deep nesting) are built by the tests themselves (test-support pdf).",
+  "files": {
+    "simple.pdf": {
+      "state": "done",
+      "pages": [
+        "Page one: the quarterly invoice 4711.",
+        "Page two: payment terms are thirty days.",
+        "Page three: the zebra crossing contract."
+      ]
+    },
+    "columns.pdf": {
+      "state": "done",
+      "pages": [
+        "alpha bravo charlie\ndelta echo foxtrot\ngolf hotel india\njuliet kilo lima\nmike november oscar\npapa quebec romeo"
+      ]
+    },
+    "winansi.pdf": { "state": "done", "pages": ["café naïve Zürich"] },
+    "ligatures.pdf": { "state": "done", "pages": ["find the flower in the field"] },
+    "cid-tounicode.pdf": { "state": "done", "pages": ["Grüße aus Zürich – Καλημέρα κόσμε"] },
+    "cid-no-tounicode.pdf": { "state": "done", "pages": [""] },
+    "scanned.pdf": { "state": "done", "pages": [""] },
+    "kerning.pdf": { "state": "done", "pages": ["Spacing made by kerning"] },
+    "quote-ops.pdf": { "state": "done", "pages": ["first line\nsecond line\nthird line"] },
+    "positioned.pdf": { "state": "done", "pages": ["Words placed apart\nnext line\nmatrix moves"] },
+    "form-xobject.pdf": { "state": "done", "pages": ["Text inside a form"] },
+    "form-inherits-font.pdf": { "state": "done", "pages": ["Invoice 4711"] },
+    "q-restores-font.pdf": { "state": "done", "pages": ["alpha\nbetz\ngamma"] },
+    "recursive-xobject.pdf": { "state": "done", "pages": ["before the loop\ninside", "after the loop page"] },
+    "gs-embedded.pdf": {
+      "state": "done",
+      "pages": ["Ghostscript embedded subset font: invoice reference ABC-123."]
+    },
+    "encrypted-user.pdf": { "state": "encrypted", "pages": [] },
+    "encrypted-owner.pdf": { "state": "encrypted", "pages": [] },
+    "truncated.pdf": { "state": "done", "pages": ["", "", ""] }
+  }
+}

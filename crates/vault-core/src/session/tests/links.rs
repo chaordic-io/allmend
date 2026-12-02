@@ -744,6 +744,9 @@ proptest! {
                 (path, format!("# {title}\n"))
             })
             .collect();
+        // A name that is no vault path (a Windows reserved name such as `lpt1.md`, R-3.1.1) can't
+        // be a note to link to: the generator makes one now and then.
+        prop_assume!(files.iter().all(|(p, _)| VaultPath::new(p).is_ok()));
         let (s, _) = session(&borrowed(&files));
         for (path, _) in &files {
             if let Ok(link) = s.link_for(&vp("Inbox.md"), &note_to(path), None, false) {

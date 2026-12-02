@@ -51,6 +51,7 @@ import type {
   ReadsFilter,
   SearchHit,
   SearchKind,
+  SearchIndexStatus,
   SearchRequest,
   SearchResult,
   Span,
@@ -192,6 +193,10 @@ export interface CoreApi {
    * several vaults the hits are merged by score and cut to the limit.
    */
   search(scope: VaultScope, request: SearchRequest): Promise<SearchResult>;
+  /** The search index of each vault in the scope (R-3.3.76): notes, tasks and how far its PDFs were read (R-3.2.48). */
+  searchStatus(scope: VaultScope, locale: string | null): Promise<readonly SearchIndexStatus[]>;
+  /** "Read PDFs again" (R-3.2.48): forgets the text read of the vault's PDFs; answers how many there are. */
+  readPdfsAgain(vault: VaultId): Promise<number>;
 
   /**
    * Copies a file into the vault's attachments folder (`attachments` in config.toml), under its

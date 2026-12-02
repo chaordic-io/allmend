@@ -106,7 +106,7 @@ function VaultGone() {
   return <CoreErrorMessage error="notFound" />;
 }
 
-function Editor({ path, line, vaultId }: { readonly path: string; readonly line?: number | undefined; readonly vaultId?: string | undefined }) {
+function Editor({ path, line, page, vaultId }: { readonly path: string; readonly line?: number | undefined; readonly page?: number | undefined; readonly vaultId?: string | undefined }) {
   const t = useT();
   const vault = useRouteVault(vaultId);
   if (vault === null) return vaultId === undefined ? null : <VaultGone />;
@@ -116,7 +116,7 @@ function Editor({ path, line, vaultId }: { readonly path: string; readonly line?
       {isNotePath(path) ? (
         <NoteEditor key={`${vault.id}:${path}`} vault={vault} path={path as NotePath} {...(line === undefined ? {} : { line })} />
       ) : (
-        <FilePage key={`${vault.id}:${path}`} vault={vault} path={path as NotePath} />
+        <FilePage key={`${vault.id}:${path}`} vault={vault} path={path as NotePath} page={page} />
       )}
     </Suspense>
   );
@@ -312,7 +312,7 @@ export function Main({ route }: { readonly route: Route }) {
       if (route.path !== undefined)
         return (
           <section className="section section--wide" aria-label={route.path}>
-            <Editor path={route.path} line={route.line} vaultId={route.vault} />
+            <Editor path={route.path} line={route.line} page={route.page} vaultId={route.vault} />
           </section>
         );
       // The notes are the tree in the sidebar (06 "Notes tree"); this place says so, and on a

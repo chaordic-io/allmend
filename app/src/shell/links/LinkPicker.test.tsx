@@ -21,7 +21,7 @@ const DRAFT = "projects/Website relaunch/Draft.md" as NotePath;
 const fill = (key: keyof typeof en, name: string, value: string) => en[key].replace(`{${name}}`, value);
 
 /** A note hit as the one field's ranked search gives it. */
-const noteHit = (path: string, title: string): RankedHit => ({ kind: "note", vault: VAULT.id, path: path as NotePath, line: 1, title, snippet: title, highlights: [], score: 1, task: null });
+const noteHit = (path: string, title: string): RankedHit => ({ kind: "note", vault: VAULT.id, path: path as NotePath, line: 1, title, snippet: title, highlights: [], score: 1, task: null, page: null, more_pages: [] });
 
 async function openDraft(text: string, prepare: (core: FakeCore) => void = () => undefined) {
   const core = createDemoCore({ conflicts: false });

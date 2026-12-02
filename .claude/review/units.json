@@ -458,6 +458,31 @@
       ]
     },
     {
+      "id": "vault-core-pdf",
+      "include": [
+        "crates/vault-core/src/pdf/**",
+        "crates/vault-core/tests/pdf/**",
+        "crates/vault-core/fuzz/**",
+        "crates/vault-core/proptest-regressions/pdf/**",
+        "crates/pdf-wasm/src/**",
+        "crates/pdf-wasm/build.rs"
+      ],
+      "exclude": [
+        "crates/vault-core/fuzz/Cargo.toml",
+        "crates/vault-core/fuzz/Cargo.lock"
+      ],
+      "lenses": [
+        "security",
+        "behaviour",
+        "tests",
+        "architecture",
+        "duplication",
+        "simplicity",
+        "performance",
+        "contracts"
+      ]
+    },
+    {
       "id": "vault-mcp",
       "include": [
         "crates/vault-mcp/**"
@@ -517,6 +542,8 @@
         "crates/vault-wasm/js/package.json",
         "crates/vault-wasm/js/package-lock.json",
         "crates/vault-wasm/js/.npmrc",
+        "crates/vault-core/fuzz/Cargo.toml",
+        "crates/vault-core/fuzz/Cargo.lock",
         "mise.lock"
       ],
       "lenses": [

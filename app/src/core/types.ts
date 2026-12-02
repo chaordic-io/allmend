@@ -981,8 +981,8 @@ export type Embed =
   /** A file that is not a note. */
   | { readonly kind: "file"; readonly path: NotePath };
 
-/** session::api `SearchScope`: what a ranked search returns (R-3.2.29). */
-export type SearchScope = "all" | "notes" | "tasks";
+/** session::api `SearchScope`: what a ranked search returns (R-3.2.29, R-3.2.48: `files` is PDF pages). */
+export type SearchScope = "all" | "notes" | "tasks" | "files";
 
 /** session::api `SearchRequest`: a ranked search (R-3.2.29; R-3.6.54 quick open, R-3.6.55 search). */
 export interface SearchRequest {
@@ -1003,8 +1003,8 @@ export interface SearchRequest {
   readonly locale?: string | null;
 }
 
-/** session::api `HitKind`. */
-export type HitKind = "note" | "task";
+/** session::api `HitKind`: `file` is a PDF's page (R-3.2.48). */
+export type HitKind = "note" | "task" | "file";
 
 /** session::api `RankedHit`: one hit, best first. */
 export interface RankedHit {
@@ -1021,6 +1021,63 @@ export interface RankedHit {
   readonly score: number;
   /** A task hit's row; null for a note. */
   readonly task: TaskRow | null;
+  /** A PDF hit's best page, 1-based (R-3.2.48); null for a note or task. */
+  readonly page: number | null;
+  /** A PDF hit's other matching pages, best first; [] otherwise. */
+  readonly more_pages: readonly number[];
+}
+
+/** pdf `PdfState`: where a PDF's reading stands (R-3.2.48). */
+export type PdfState = "partial" | "done" | "encrypted" | "unreadable" | "too-large";
+
+/** pdf `SkipReason`: why a PDF's page was skipped. */
+export type PdfSkipReason = "time" | "memory" | "crash" | "too-much-text";
+
+/** pdf::cache `SkippedPage`. */
+export interface SkippedPage {
+  readonly page: number;
+  readonly reason: PdfSkipReason;
+}
+
+/** session::api `PdfNotRead`: a PDF not fully read (R-3.2.48). */
+export interface PdfNotRead {
+  readonly path: NotePath;
+  readonly state: PdfState;
+  /** Its pages; 0 until it was opened. */
+  readonly pages: number;
+  /** Pages 1 to this one were read or skipped; 0 for none. */
+  readonly read_to: number;
+  readonly skipped: readonly SkippedPage[];
+}
+
+/** session::api `PdfStatus`: how far a vault's PDFs were read on this device (R-3.2.48). */
+export interface PdfStatus {
+  readonly total: number;
+  readonly done: number;
+  readonly partial: number;
+  readonly pending: number;
+  /** Read to the end or found not readable: what "N of M read" counts (R-3.3.76). */
+  readonly read: number;
+  readonly skipped_pages: number;
+  /** Pages of PDFs in the index. */
+  readonly pages: number;
+  /** The PDFs not fully read, in path order. */
+  readonly not_read: readonly PdfNotRead[];
+}
+
+/** session::api `SearchIndexStatus`: a vault's search index on this device (R-3.3.76, R-3.2.48). */
+export interface SearchIndexStatus {
+  readonly vault: VaultId;
+  /** `disk` or `memory`. */
+  readonly storage: string;
+  readonly language: string;
+  readonly notes: number;
+  readonly tasks: number;
+  readonly bytes: number;
+  readonly updated: string | null;
+  readonly pdfs: PdfStatus;
+  /** Whether PDFs are being read now. */
+  readonly scanning: boolean;
 }
 
 /** session::api `SearchResult`. */

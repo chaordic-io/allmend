@@ -142,7 +142,7 @@ pub const TOOLS: [ToolSpec; 32] = [
     },
     ToolSpec {
         name: "search",
-        description: "Ranked full-text search over notes and tasks, best first, with snippets and highlighted words: words, \"phrases\", and query terms (#tag, due:, is:, project:) that filter. Returns {hits, total, words, filter}.",
+        description: "Ranked full-text search over notes, tasks and the text of PDFs, best first, with snippets and highlighted words: words, \"phrases\", and query terms (#tag, due:, is:, project:) that filter. A PDF hit has kind `file`, its best page in `page` and its other matching pages in `more_pages`; PDFs still being read in the background are missing from the results until read. PDF text is searched only through the local `allmend mcp`, which reads the vault's PDFs; a sync server (allmend-server) doesn't read PDFs yet, so search through it finds no PDF. Returns {hits, total, words, filter}.",
         read_only: true,
         destructive: false,
     },
@@ -1382,10 +1382,11 @@ fn search(s: &Session, a: &args::Search) -> Result<Value, ToolError> {
     let kind = match a.kind.as_deref().unwrap_or("all") {
         "notes" => SearchScope::Notes,
         "tasks" => SearchScope::Tasks,
+        "files" => SearchScope::Files,
         "all" => SearchScope::All,
         other => {
             return Err(invalid(format!(
-                "kind must be notes, tasks or all, not `{other}`"
+                "kind must be notes, tasks, files or all, not `{other}`"
             )));
         }
     };

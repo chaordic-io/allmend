@@ -169,7 +169,7 @@ fn locale_from(var: impl Fn(&str) -> Option<String>) -> String {
         .unwrap_or_else(|| vault_core::session::SEARCH_DEFAULT_LOCALE.to_owned())
 }
 
-/// `allmend index status|rebuild` (R-3.3.76).
+/// `allmend index status|rebuild|update` (R-3.3.76, R-3.2.48).
 fn index(
     given: Option<&Path>,
     command: &crate::cli::IndexCommand,
@@ -178,13 +178,114 @@ fn index(
 ) -> Result<u8, Failure> {
     let session = session(given)?;
     let status = match command {
-        crate::cli::IndexCommand::Status => session.search_index_status(None),
-        crate::cli::IndexCommand::Rebuild => session.rebuild_search_index(None),
+        crate::cli::IndexCommand::Status => {
+            // A one-shot command: the PDFs written too recently for a settled stamp are hashed
+            // here, so the counts are exact (the app's polled status never reads a file).
+            session.pdf_hash_unknown().map_err(|e| fail(1, e.message))?;
+            session.search_index_status(None)
+        }
+        crate::cli::IndexCommand::Rebuild { pdfs } => {
+            if *pdfs {
+                session.read_pdfs_again().map_err(|e| fail(1, e.message))?;
+            }
+            session.rebuild_search_index(None)
+        }
+        crate::cli::IndexCommand::Update { retry } => {
+            return index_update(&session, *retry, json, out);
+        }
     }
     .map_err(|e| fail(1, e.message))?;
     let value = serde_json::to_value(&status).unwrap_or_default();
     print(out, json, &value, output::index_status)?;
     Ok(0)
+}
+
+/// `allmend index update [--retry]` (R-3.2.48): passes over the vault's PDFs in the foreground
+/// until nothing is left to read, the progress on standard error; then the status. Exit code 1
+/// when the helper (this binary) can't be started.
+fn index_update(
+    session: &Session,
+    retry: bool,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let helper = vault_core::pdf::runner::Helper::allmend(std::env::current_exe()?);
+    update_with(session, &helper, retry, json, out)
+}
+
+/// [`index_update`] with `helper` as the PDF helper.
+fn update_with(
+    session: &Session,
+    helper: &vault_core::pdf::runner::Helper,
+    retry: bool,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    use std::sync::atomic::AtomicBool;
+    use vault_core::pdf::Limits;
+    use vault_core::session::{PassEnd, Reported, run_pdf_pass};
+
+    let with = |f: &mut dyn FnMut(&Session)| f(session);
+    let stop = AtomicBool::new(false);
+    let mut reported = Reported::default();
+    let mut retry = retry;
+    let progress = |s: &Session| {
+        if let Ok(st) = s.search_index_status(None) {
+            let _ = writeln!(
+                std::io::stderr(),
+                "Reading PDFs: {} of {}",
+                st.pdfs.read,
+                st.pdfs.total
+            );
+        }
+    };
+    // At most as many passes as it takes; a file that keeps running out of time resumes each
+    // pass until read, so the loop ends.
+    loop {
+        let end = run_pdf_pass(
+            &with,
+            helper,
+            &Limits::default(),
+            &stop,
+            retry,
+            &mut reported,
+        )
+        .map_err(|e| fail(1, e.message))?;
+        retry = false;
+        progress(session);
+        match end {
+            PassEnd::Worked => {}
+            PassEnd::Idle | PassEnd::Stopped => break,
+            PassEnd::NoHelper(e) => {
+                return Err(fail(1, format!("the PDF helper could not be started: {e}")));
+            }
+        }
+    }
+    let status = session
+        .search_index_status(None)
+        .map_err(|e| fail(1, e.message))?;
+    let value = serde_json::to_value(&status).unwrap_or_default();
+    print(out, json, &value, output::index_status)?;
+    Ok(0)
+}
+
+/// `allmend __extract-pdf` (R-3.2.48): the helper. Reads the PDF from standard input and writes
+/// its pages from `start` to standard output, one JSON line each; ends itself over `memory`
+/// bytes (during a page by its watchdog, after a page with that page skipped for `memory`). It
+/// needs no vault, writes no file and opens no connection.
+fn extract_pdf(start: u32, memory: Option<u64>, out: &mut dyn Write) -> Result<u8, Failure> {
+    use vault_core::pdf::helper::{Served, over_memory, serve, watch_memory};
+    use vault_core::pdf::protocol::EXIT_MEMORY;
+    if let Some(limit) = memory {
+        watch_memory(limit);
+    }
+    let mut input = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::stdin(), &mut input)?;
+    let over = || memory.is_some_and(over_memory);
+    Ok(match serve(&input, start, out, &over)? {
+        Served::Ended => 0,
+        Served::OverMemory => u8::try_from(EXIT_MEMORY).unwrap_or(u8::MAX),
+    })
 }
 
 /// Reports a history compaction or a case-rename recovery that failed while the vault opened,
@@ -319,6 +420,7 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             output::hits,
         ),
         Command::Index { command } => index(given, &command, json, out),
+        Command::ExtractPdf { start, memory } => extract_pdf(start, memory, out),
         Command::Daily { date } => daily(given, date.as_deref(), json, out),
         Command::Templates => crate::notes::templates(given, json, out),
         Command::Stats {
@@ -486,6 +588,21 @@ fn mcp(
     let s = VaultService::from_session(session)
         .with_instance(instance)
         .with_confirm(confirm);
+    // The vault's PDFs are read in the background while the server runs (R-3.2.48).
+    let _scanner = std::env::current_exe().ok().map(|exe| {
+        let handle = s.handle();
+        let with: std::sync::Arc<vault_core::session::WithSession> =
+            std::sync::Arc::new(move |f: &mut dyn FnMut(&Session)| {
+                f(&handle
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner));
+            });
+        vault_core::session::PdfScanner::start(
+            with,
+            vault_core::pdf::runner::Helper::allmend(exe),
+            vault_core::pdf::Limits::default(),
+        )
+    });
     let runtime = tokio::runtime::Runtime::new()?;
     runtime
         .block_on(vault_mcp::serve_stdio(
@@ -1144,6 +1261,52 @@ mod tests {
     #![allow(clippy::unwrap_used)] // tests: a panic is the failure report
 
     use super::*;
+
+    // R-3.3.76: `allmend index update` exits 1 when the helper can't be started, with the one
+    // error the core logs for it (E9; review finding vault-cli#3).
+    #[test]
+    fn r_3_3_76_index_update_fails_when_the_helper_cannot_be_started() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("v");
+        init(
+            None,
+            Some(root.clone()),
+            Some("T".into()),
+            "UTC",
+            false,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        std::fs::write(root.join("a.pdf"), test_support::pdf::corpus("simple.pdf")).unwrap();
+        let session = session(Some(&root)).unwrap();
+        let missing = vault_core::pdf::runner::Helper::allmend("/nonexistent/allmend".into());
+        let logs = test_support::LogBuffer::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish();
+        let mut out = Vec::new();
+        let result = tracing::subscriber::with_default(subscriber, || {
+            update_with(&session, &missing, false, false, &mut out)
+        });
+        let failure = result.err().unwrap();
+        assert_eq!(failure.exit, 1);
+        assert!(
+            failure
+                .message
+                .starts_with("the PDF helper could not be started"),
+            "{}",
+            failure.message
+        );
+        let logs = logs.text();
+        let errors = test_support::error_log_lines(&logs);
+        assert_eq!(errors.len(), 1, "{logs}");
+        assert!(
+            errors[0].contains("the PDF helper could not be started"),
+            "{logs}"
+        );
+    }
 
     /// `locale_from` over a fixed environment.
     fn locale_in(env: &[(&str, &str)]) -> String {

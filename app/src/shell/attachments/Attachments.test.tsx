@@ -11,20 +11,32 @@ import { createFakeCore, type FakeCore } from "../../test/fakeCore";
 import { createFakePlatform, present } from "../../test/render";
 import { blobUrls } from "../../test/setup";
 import { ToastProvider } from "../Toast";
-import { AttachmentEmbed, AttachmentList, DOWNLOAD_URL_MS, FileCard, InPrint, PdfCard, PdfViewer, type RemoteLoads } from "./Attachments";
+import { AttachmentEmbed, AttachmentList, DOWNLOAD_URL_MS, FileCard, InPrint, PdfCard, PdfPages, PdfViewer, type RemoteLoads } from "./Attachments";
 import type { PdfDocument } from "./pdf";
 
 /** pdf.js needs a worker and a canvas, which jsdom lacks: a stand-in records what is drawn. */
-const pdf = vi.hoisted(() => ({ opened: [] as Uint8Array[], rendered: [] as { page: number; width: number }[], destroyed: 0, fail: false, pages: 3 }));
+const pdf = vi.hoisted(() => ({ opened: [] as Uint8Array[], rendered: [] as { page: number; width: number }[], destroyed: 0, fail: false, pages: 3, shapes: [] as number[], hold: null as Promise<void> | null, blank: false }));
 vi.mock("./pdf", () => ({
   openPdf: (bytes: Uint8Array): Promise<PdfDocument> => {
     pdf.opened.push(bytes);
     if (pdf.fail) return Promise.reject(new Error("broken PDF"));
     return Promise.resolve({
       pages: pdf.pages,
-      render: (page: number, _canvas: HTMLCanvasElement, width: number) => {
+      render: (page: number, canvas: HTMLCanvasElement, width: number) => {
         pdf.rendered.push({ page, width });
+        // A drawing that gives the canvas no size leaves the page at the shape it was given.
+        if (pdf.blank) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
         return Promise.resolve();
+      },
+      // A landscape page 1, the others portrait: read without drawing.
+      aspect: async (page: number) => {
+        pdf.shapes.push(page);
+        // While `hold` is pending, the shapes are still being read.
+        if (pdf.hold !== null) await pdf.hold;
+        return page === 1 ? 2 : 0.5;
       },
       destroy: () => {
         pdf.destroyed += 1;
@@ -47,6 +59,9 @@ beforeEach(() => {
   pdf.destroyed = 0;
   pdf.fail = false;
   pdf.pages = 3;
+  pdf.shapes.length = 0;
+  pdf.hold = null;
+  pdf.blank = false;
 });
 
 function setup(kind: "desktop" | "web" = "desktop", files: Record<string, Uint8Array> = {}, links: Record<string, { file: NotePath }> = {}) {
@@ -545,5 +560,58 @@ describe("R-3.6.36: remote images, loaded only when asked", () => {
     render(wrap(<AttachmentEmbed vault={vault} from={note} link={remote("http://example.com/r.png")} alt="r" onOpenPdf={() => undefined} />));
     expect(screen.getByRole("link", { name: "Image from example.com (not loaded)" })).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("R-3.2.48, R-3.6.63: a PDF opened at a page", () => {
+  it("reads the shapes of the pages before it, then scrolls to the page", async () => {
+    pdf.pages = 5;
+    pdf.blank = true;
+    const { wrap } = setup("desktop", { "attachments/r.pdf": new Uint8Array([1]) });
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this.getAttribute("data-page") ?? "");
+    });
+    render(wrap(<PdfPages vault={vault} path={"attachments/r.pdf" as NotePath} page={3} />));
+    await waitFor(() => {
+      expect(scrolled).toEqual(["3"]);
+    });
+    expect(pdf.shapes).toEqual([1, 2]);
+    // The shapes read are the pages' shapes before they are drawn: the landscape page 1, the portrait page 2.
+    const canvas = (n: number) => present(document.querySelector<HTMLCanvasElement>(`canvas[data-page="${String(n)}"]`));
+    expect(canvas(1).style.aspectRatio).toBe("2 / 1");
+    expect(canvas(2).style.aspectRatio).toBe("0.5 / 1");
+  });
+
+  it("says it is loading while the shapes of the pages before it are read", async () => {
+    pdf.pages = 5;
+    let release: () => void = () => undefined;
+    pdf.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { wrap } = setup("desktop", { "attachments/r.pdf": new Uint8Array([1]) });
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const view = render(wrap(<PdfPages vault={vault} path={"attachments/r.pdf" as NotePath} page={3} />));
+    await waitFor(() => {
+      expect(pdf.shapes).toEqual([1, 2]);
+    });
+    expect(screen.getByText(en["list.loading"])).toBeInTheDocument();
+    expect(view.container.querySelectorAll("canvas")).toHaveLength(0);
+    release();
+    await waitFor(() => {
+      expect(view.container.querySelectorAll("canvas")).toHaveLength(5);
+    });
+    expect(screen.queryByText(en["list.loading"])).toBeNull();
+  });
+
+  it("opens at the top without a page, reading no shapes", async () => {
+    const { wrap } = setup("desktop", { "attachments/r.pdf": new Uint8Array([1]) });
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const view = render(wrap(<PdfPages vault={vault} path={"attachments/r.pdf" as NotePath} />));
+    await waitFor(() => {
+      expect(view.container.querySelectorAll("canvas")).toHaveLength(3);
+    });
+    expect(pdf.shapes).toEqual([]);
+    expect(scroll).not.toHaveBeenCalled();
   });
 });

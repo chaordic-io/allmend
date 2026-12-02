@@ -949,3 +949,68 @@ describe("the bytes a flush writes", () => {
     expect(wasm.contextText("two\nlines")).toEqual({ kind: "line_break" });
   });
 });
+
+describe("PDF text in the web build (R-3.2.48)", () => {
+  const corpus = (name: string) => new Uint8Array(readFileSync(fileURLToPath(new URL(`../../../vault-core/tests/pdf/${name}`, import.meta.url))));
+  const pdfPkg = fileURLToPath(new URL("../../../pdf-wasm/pkg/", import.meta.url));
+
+  it("reads a PDF with the extractor's own module and makes its pages searchable through the core's entry rules", async () => {
+    // The worker's module: the core's extractor alone, answering in the helper's lines.
+    if (!existsSync(`${pdfPkg}pdf_wasm_bg.wasm`)) throw new Error(`build the package first: ${pdfPkg} is missing`);
+    const pdf = (await import("../../../pdf-wasm/pkg/pdf_wasm.js")) as typeof import("../../../pdf-wasm/pkg/pdf_wasm.js");
+    pdf.initSync({ module: readFileSync(`${pdfPkg}pdf_wasm_bg.wasm`) });
+    const bytes = corpus("simple.pdf");
+    const doc = pdf.openPdf(bytes);
+    const lines = [doc.openLine(), ...[1, 2, 3].map((p) => doc.page(p)), doc.doneLine()];
+    expect(thrown(() => pdf.openPdf(corpus("encrypted-user.pdf")))).toBe('{"state":"encrypted"}');
+
+    const { vault, storage, client } = await fresh();
+    await vault.flush();
+    storage.files.set("docs/contract.pdf", { data: bytes, modified: 1 });
+    await client.refresh();
+    const plan = vault.pdfPlan() as { items: { path: string; len: number }[] };
+    expect(plan).toEqual({ items: [{ path: "docs/contract.pdf", len: bytes.length, hash: null }] });
+    const hash = wasm.contentHash(bytes);
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    const jobs = vault.pdfRecord([{ path: "docs/contract.pdf", hash, len: bytes.length }], false) as { path: string; hash: string }[];
+    expect(jobs).toEqual([{ path: "docs/contract.pdf", len: bytes.length, hash }]);
+    let entry = wasm.pdfEntryNew() as { state: string; next: number };
+    for (const line of lines) entry = wasm.pdfEntryApply(entry, line) as typeof entry;
+    expect(entry).toMatchObject({ state: "done", next: 4, pages: 3 });
+    vault.pdfTakeIn(hash, entry);
+    // The web build matches each word as a prefix (R-3.2.29): the page is found with its page.
+    const found = vault.search({ text: "zeb", kind: "files" }) as { hits: { kind: string; path: string; page: number; snippet: string }[] };
+    expect(found.hits).toMatchObject([{ kind: "file", path: "docs/contract.pdf", page: 3, snippet: "Page three: the zebra crossing contract." }]);
+    const status = vault.searchIndexStatus(null) as { pdfs: { total: number; done: number; pages: number } };
+    expect(status.pdfs).toMatchObject({ total: 1, done: 1, pages: 3 });
+    // A page skipped while open, a document too large before it opened.
+    const skipped = wasm.pdfEntrySkip(wasm.pdfEntryApply(wasm.pdfEntryNew(), '{"open":true,"pages":2}'), "memory", true) as { skipped: unknown[]; next: number };
+    expect(skipped).toMatchObject({ next: 2, skipped: [{ page: 1, reason: "memory" }] });
+    expect(wasm.pdfEntrySkip(wasm.pdfEntryNew(), "time", false)).toMatchObject({ state: "too-large" });
+    expect(wasm.pdfEntrySkip(wasm.pdfEntryNew(), "memory", false)).toMatchObject({ state: "too-large" });
+    // A crash before the document opened: unreadable, by the core's rule as on the desktop.
+    expect(wasm.pdfEntrySkip(wasm.pdfEntryNew(), "crash", false)).toMatchObject({ state: "unreadable" });
+    expect(thrown(() => wasm.pdfEntrySkip(wasm.pdfEntryNew(), "boredom", true))).toMatchObject({ code: "invalid" });
+    // A line that is not one changes nothing; what is not an entry is refused as invalid.
+    expect(wasm.pdfEntryApply(entry, "not json")).toEqual(entry);
+    expect(thrown(() => wasm.pdfEntryApply({}, '{"open":true,"pages":2}'))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => vault.pdfTakeIn(hash, {}))).toMatchObject({ code: "invalid" });
+    // An entry of another extractor or cache version, or no entry at all, is not current: read again.
+    expect(wasm.pdfEntryCurrent(entry)).toBe(true);
+    expect(wasm.pdfEntryCurrent({ ...entry, extractor: "lopdf 0.1.0 + allmend walk 0" })).toBe(false);
+    expect(wasm.pdfEntryCurrent({ ...entry, version: 0 })).toBe(false);
+    expect(wasm.pdfEntryCurrent({ state: "done" })).toBe(false);
+    // A page cut short at the page's text cap is read and listed as skipped (R-3.2.48;
+    // review question delta1#3, assumed 2026-12-02, not confirmed).
+    const opened = wasm.pdfEntryApply(wasm.pdfEntryNew(), '{"open":true,"pages":1}');
+    expect(wasm.pdfEntryApply(opened, '{"page":1,"text":"zebra","cut":true}')).toMatchObject({
+      state: "done",
+      read: [{ page: 1, text: "zebra" }],
+      skipped: [{ page: 1, reason: "too-much-text" }],
+    });
+    // "Read PDFs again" (PDF reading is always on: no switch, §Q8 (b)).
+    vault.setPdfScanning(true);
+    expect(vault.searchIndexStatus(null)).toMatchObject({ scanning: true });
+    expect(vault.readPdfsAgain()).toBe(1);
+  });
+});

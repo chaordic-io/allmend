@@ -93,6 +93,39 @@ async fn r_3_3_40_every_tool_over_stdio() {
     within(every_tool()).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_76_allmend_mcp_reads_the_vault_s_pdfs_in_the_background() {
+    // R-3.3.76: while `allmend mcp` runs, the vault's PDFs are read, so a PDF's page becomes a
+    // search hit without any other command (review finding vault-cli#3).
+    within(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        init(dir);
+        std::fs::write(
+            dir.join("contract.pdf"),
+            test_support::pdf::corpus("simple.pdf"),
+        )
+        .unwrap();
+        let c = connect(dir, &[], "pdf-agent").await;
+        let start = std::time::Instant::now();
+        loop {
+            let v = call(&c, "search", json!({"query": "zebra", "kind": "files"})).await;
+            if v["total"] == 1 {
+                assert_eq!(v["hits"][0]["path"], "contract.pdf");
+                assert_eq!(v["hits"][0]["page"], 3);
+                break;
+            }
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(60),
+                "the PDF was never read: {v}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        c.cancel().await.unwrap();
+    })
+    .await;
+}
+
 /// A folder project (R-3.1.36) whose `index.md` has a tasks heading.
 fn write_plan(dir: &std::path::Path) {
     std::fs::create_dir(dir.join("Plan")).unwrap();

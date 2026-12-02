@@ -22,14 +22,7 @@ fn replaced(c: char) -> bool {
 
 /// The longest prefix of `s` of at most `max` bytes, on a character boundary.
 fn cut(s: &str, max: usize) -> &str {
-    if s.len() <= max {
-        return s;
-    }
-    let mut end = max;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+    &s[..s.floor_char_boundary(max)]
 }
 
 /// Splits a name at its last `.` into stem and extension (with the dot); a leading dot is part

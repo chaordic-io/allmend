@@ -17,6 +17,8 @@ const ranked = (path: string, title: string, row: TaskRow | null = null): Ranked
   highlights: [],
   score: 1,
   task: row,
+  page: null,
+  more_pages: [],
 });
 const FROM = "projects/Website relaunch/Design notes.md" as NotePath;
 const kinds = (rows: readonly PickerRow[]) => rows.map((r) => r.kind);

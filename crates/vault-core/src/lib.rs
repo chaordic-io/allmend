@@ -44,6 +44,7 @@ pub mod merge;
 pub mod model;
 pub mod ops;
 pub mod paths;
+pub mod pdf;
 pub mod project;
 pub mod query;
 pub mod recurrence;

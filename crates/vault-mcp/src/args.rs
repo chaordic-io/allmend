@@ -223,7 +223,7 @@ pub struct Search {
     /// Words and `"phrases"` to look for, ranked (R-3.2.29); query terms (`#tag`, `due:`,
     /// `is:`, `project:`) filter.
     pub query: String,
-    /// `notes`, `tasks` or `all` (default).
+    /// `notes`, `tasks`, `files` (PDF pages) or `all` (default).
     pub kind: Option<String>,
     /// The most hits to return (default 20).
     pub limit: Option<usize>,

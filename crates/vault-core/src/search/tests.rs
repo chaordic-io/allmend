@@ -82,6 +82,7 @@ fn hits(s: &Session, text: &str, locale: &str) -> Vec<String> {
         .map(|h| match h.kind {
             HitKind::Note => h.path.to_string(),
             HitKind::Task => format!("{}#{}", h.path, h.title),
+            HitKind::File => format!("{} p.{}", h.path, h.page.unwrap_or(0)),
         })
         .collect()
 }
@@ -864,13 +865,14 @@ fn r_3_2_29_vaults_merge_by_score() {
 }
 
 /// R-3.2.29 with R-3.2.28's sizes: a search answers in under 50 ms in a release build, and a
-/// rebuild takes under 30 s.
+/// rebuild takes under 30 s. Too slow for a debug build, it runs in the gate's release run
+/// (`make scale`). The bound is the code's: each search is timed warm, its first run reported
+/// (SPEC R-3.2.29; `test_support::bench`).
 #[test]
-fn r_3_2_29_search_is_fast_at_ten_thousand_notes() {
+#[ignore = "release-build benchmark: `make scale`"]
+fn scale_r_3_2_29_search_is_fast_at_ten_thousand_notes() {
     use std::fmt::Write as _;
     use std::time::{Duration, Instant};
-    // Debug builds are far slower; the bound holds in release (`cargo test --release`).
-    let slack = if cfg!(debug_assertions) { 20 } else { 1 };
     let fs = Arc::new(MemoryFs::new());
     let mut s = Session::init(
         "v1",
@@ -908,33 +910,33 @@ fn r_3_2_29_search_is_fast_at_ten_thousand_notes() {
         "{status:?}"
     );
     assert!(
-        rebuild < Duration::from_secs(30 * slack),
+        rebuild < Duration::from_secs(30),
         "rebuild took {rebuild:?}"
     );
-    let mut worst = Duration::ZERO;
-    for text in [
-        "topic42",
-        "planning budget",
-        "invoice3 #tag3",
-        "meetin",
-        "\"review invoice1\"",
-        // The first keystrokes of search as you type, the broadest prefixes, and a filter only.
-        "p",
-        "pl",
-        "#tag1",
-    ] {
-        let start = Instant::now();
-        let r = find(&s, text, "en-US");
-        let took = start.elapsed();
-        assert!(r.total > 0, "{text}");
-        worst = worst.max(took);
-        eprintln!("perf: search `{text}` {took:?} ({} hits)", r.total);
-    }
-    assert!(
-        worst < Duration::from_millis(50 * slack),
-        "search took {worst:?}"
+    // The bound is on the warm run (`test_support::bench`): a first run can wait on the machine,
+    // not the code (the binary's pages read back from disk), and answers the same.
+    let t = test_support::bench::first_and_warm(
+        "search",
+        &[
+            "topic42",
+            "planning budget",
+            "invoice3 #tag3",
+            "meetin",
+            "\"review invoice1\"",
+            // The first keystrokes of search as you type, the broadest prefixes, and a filter only.
+            "p",
+            "pl",
+            "#tag1",
+        ],
+        |text| {
+            let r = find(&s, text, "en-US");
+            assert!(r.total > 0, "{text}");
+            let first = r.hits.first().map(|h| (h.path.to_string(), h.line));
+            (r.total, r.hits.len(), first)
+        },
     );
-    eprintln!("perf: search index rebuild {rebuild:?}, worst search {worst:?}");
+    assert!(t.warm < Duration::from_millis(50), "search took {t:?}");
+    eprintln!("perf: search index rebuild {rebuild:?}, worst search {t:?}");
 }
 
 /// One edit of the property below: write a note (from a small pool of texts) or remove it.
@@ -1043,8 +1045,7 @@ proptest! {
                 (format!("n{i}.md"), format!("# N\n\n{}\n\n- [ ] {}\n", text.join(" "), text.join(" ")))
             })
             .collect();
-        let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-        let s = session(&refs);
+        let s = session_of(&files);
         let words: Vec<&str> = query.iter().map(|&w| OR_WORDS[w]).collect();
         let set = |text: &str| -> std::collections::BTreeSet<String> {
             hits(&s, text, "en-US").into_iter().collect()
@@ -1065,6 +1066,75 @@ proptest! {
         prop_assert_eq!(simple(&joined), union);
     }
 }
+
+/// A session over `files` (path, text).
+fn session_of(files: &[(String, String)]) -> Session {
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    session(&refs)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    /// R-3.2.29: a `#tag` beside a word finds what the word finds alone, in the same order with
+    /// the same scores, less the notes and tasks without the tag (the filter runs before the
+    /// ranking's sort and looks each note's tasks up once; both must keep this).
+    #[test]
+    fn a_tag_filter_keeps_the_words_hits_that_have_the_tag_in_rank_order(
+        notes in prop::collection::vec(
+            prop::collection::vec((0..OR_WORDS.len(), 0..FILTER_TAGS.len(), any::<bool>()), 1..5),
+            1..6,
+        ),
+        word in 0..OR_WORDS.len(),
+        tag in 0..FILTER_TAGS.len(),
+    ) {
+        use std::fmt::Write as _;
+        let files: Vec<(String, String)> = notes
+            .iter()
+            .enumerate()
+            .map(|(i, tasks)| {
+                let mut text = format!("# N{i}\n\n{}\n\n", OR_WORDS[(i + 1) % OR_WORDS.len()]);
+                for &(w, t, done) in tasks {
+                    let mark = if done { 'x' } else { ' ' };
+                    let _ = writeln!(text, "- [{mark}] {} {}", OR_WORDS[w], FILTER_TAGS[t]);
+                }
+                (format!("d{}/n{i}.md", i % 2), text)
+            })
+            .collect();
+        let s = session_of(&files);
+        let wanted = FILTER_TAGS[tag].trim_start_matches('#');
+        let shape = |r: SearchResult| -> Vec<(String, HitKind, u32, u32)> {
+            r.hits
+                .into_iter()
+                .map(|h| (h.path.to_string(), h.kind, h.line, h.score.to_bits()))
+                .collect()
+        };
+        let has = |tags: &[String]| {
+            tags.iter().any(|t| crate::query::eval::tag_matches(t.trim_start_matches('#'), wanted))
+        };
+        let words = find(&s, OR_WORDS[word], "en-US");
+        let expected: Vec<_> = shape(SearchResult {
+            hits: words
+                .hits
+                .into_iter()
+                .filter(|h| match &h.task {
+                    Some(row) => has(&row.tags),
+                    None => s.index().note(&h.path).is_some_and(|n| has(&n.tags)),
+                })
+                .collect(),
+            ..SearchResult::default()
+        });
+        let filtered = find(&s, &format!("{} {}", OR_WORDS[word], FILTER_TAGS[tag]), "en-US");
+        prop_assert_eq!(filtered.total, expected.len());
+        prop_assert_eq!(shape(filtered), expected);
+    }
+}
+
+/// Tags for the filter property: nested and not, in two letter cases.
+const FILTER_TAGS: [&str; 4] = ["#fruit", "#fruit/red", "#Fruit", "#veg"];
 
 /// Words none of which starts another or is one edit from it, so each matches alone as it
 /// matches under `or` (where only the last word is a prefix).

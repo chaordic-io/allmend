@@ -57,7 +57,8 @@ export function intentsOf(value: unknown): NoteIntent[] {
   throw new Error(`the write-ahead copy has an unknown format (version ${String(record.version)})`);
 }
 
-function request<T>(r: IDBRequest<T>): Promise<T> {
+/** An IndexedDB request as a promise (the write-ahead copy's, the PDF cache's). */
+export function request<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error ?? new Error("IndexedDB request failed"));

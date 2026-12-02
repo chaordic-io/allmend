@@ -1,5 +1,5 @@
-//! The search index on Tantivy (R-3.2.29): one document per note and per task, BM25 over boosted
-//! fields, kept on disk in `.allmend/local/search/` where the vault is a folder, in memory
+//! The search index on Tantivy (R-3.2.29): one document per note, per task and per page of a PDF
+//! (R-3.2.48), BM25 over boosted fields, kept on disk in `.allmend/local/search/` where the vault is a folder, in memory
 //! otherwise. Derived and per device: rebuilt when missing, unreadable or of another schema
 //! version or language, and brought up to date note by note by content hash.
 
@@ -32,8 +32,9 @@ use super::{Doc, NoteText, Storage};
 
 /// The schema's version: a change of the fields, their analysis or the documents' content
 /// raises it, so every device rebuilds its index (R-3.2.29). 2: `fold` normalises again after
-/// lower case (`crate::model::fold`).
-pub(crate) const SCHEMA_VERSION: u32 = 2;
+/// lower case (`crate::model::fold`). 3: a document per PDF page (`page`, `file_text`,
+/// `page_text`; R-3.2.48).
+pub(crate) const SCHEMA_VERSION: u32 = 3;
 
 /// What each indexing thread of a disk index may buffer before it flushes a segment (Tantivy's
 /// minimum is 15 MB), and how many threads index and merge it.
@@ -98,11 +99,20 @@ struct Fields {
     body: TextField,
     task_desc: TextField,
     path_words: TextField,
+    /// A PDF page's number (0 for a note or task) and its text, stored for the snippet.
+    page: Field,
+    page_text: Field,
+    file_text: TextField,
 }
 
 const STEMMED: &str = "allmend_stemmed";
 const WRITTEN: &str = "allmend_written";
 const NO_TASK: u64 = u64::MAX;
+const NO_PAGE: u64 = 0;
+/// The page of a PDF's marker: the one document kept of a PDF none of whose pages has text (a
+/// scan), so a disk index read back still knows which version of it was taken in. It holds no
+/// words and is never a hit.
+const FILE_MARKER: u64 = u64::MAX;
 
 fn schema() -> (Schema, Fields) {
     let mut b = Schema::builder();
@@ -128,6 +138,9 @@ fn schema() -> (Schema, Fields) {
     let body = text("body", 2.0);
     let task_desc = text("task_desc", 1.5);
     let path_words = text("path", 1.0);
+    // A PDF page ranks below a note's body, beside a task's description (R-3.2.48), so a note
+    // about "invoice 4711" comes before the invoice that has the same words.
+    let file_text = text("file_text", 1.5);
     let fields = Fields {
         uid: b.add_u64_field("uid", FAST | STORED | INDEXED),
         path: b.add_text_field("path", STRING | STORED),
@@ -140,6 +153,9 @@ fn schema() -> (Schema, Fields) {
         body,
         task_desc,
         path_words,
+        page: b.add_u64_field("page", STORED),
+        page_text: b.add_text_field("page_text", STORED),
+        file_text,
     };
     (b.build(), fields)
 }
@@ -232,6 +248,8 @@ pub(crate) struct Engine {
     lang: Option<Lang>,
     storage: Storage,
     notes: HashMap<VaultPath, Indexed>,
+    /// The PDFs, each with the content hash its pages were taken from.
+    files: HashMap<VaultPath, Indexed>,
     docs: HashMap<u64, Doc>,
     next_uid: u64,
     dirty: bool,
@@ -318,6 +336,7 @@ impl Engine {
         self.writer.commit()?;
         self.reader.reload()?;
         self.notes.clear();
+        self.files.clear();
         self.docs.clear();
         self.dirty = false;
         self.updated = None;
@@ -350,6 +369,7 @@ impl Engine {
             lang,
             storage,
             notes: HashMap::new(),
+            files: HashMap::new(),
             docs: HashMap::new(),
             next_uid: 0,
             dirty: false,
@@ -379,7 +399,28 @@ impl Engine {
                     .get_first(f.task)
                     .and_then(|v| v.as_u64())
                     .ok_or_else(missing)?;
-                let entry = self.notes.entry(path.clone()).or_insert_with(|| Indexed {
+                let page = d.get_first(f.page).and_then(|v| v.as_u64());
+                self.next_uid = self.next_uid.max(uid + 1);
+                if page == Some(FILE_MARKER) {
+                    let hash = d.get_first(f.hash).and_then(|v| v.as_str()).unwrap_or("");
+                    self.files.insert(
+                        path,
+                        Indexed {
+                            hash: hash.to_owned(),
+                            uids: Vec::new(),
+                        },
+                    );
+                    continue;
+                }
+                let page = page
+                    .filter(|p| *p != NO_PAGE)
+                    .map(|p| u32::try_from(p).unwrap_or(u32::MAX));
+                let map = if page.is_some() {
+                    &mut self.files
+                } else {
+                    &mut self.notes
+                };
+                let entry = map.entry(path.clone()).or_insert_with(|| Indexed {
                     hash: String::new(),
                     uids: Vec::new(),
                 });
@@ -388,8 +429,7 @@ impl Engine {
                     h.clone_into(&mut entry.hash);
                 }
                 let task = (task != NO_TASK).then(|| usize::try_from(task).unwrap_or(usize::MAX));
-                self.docs.insert(uid, Doc { path, task });
-                self.next_uid = self.next_uid.max(uid + 1);
+                self.docs.insert(uid, Doc { path, task, page });
             }
         }
         Ok(())
@@ -416,11 +456,12 @@ impl Engine {
         let f = self.fields.clone();
         let mut uids = Vec::with_capacity(note.tasks.len() + 1);
         let mut doc = TantivyDocument::default();
-        let uid = self.uid(note.path, None);
+        let uid = self.uid(note.path, None, None);
         uids.push(uid);
         doc.add_u64(f.uid, uid);
         doc.add_text(f.path, note.path.as_str());
         doc.add_u64(f.task, NO_TASK);
+        doc.add_u64(f.page, NO_PAGE);
         doc.add_text(f.hash, &note.hash);
         add(&mut doc, f.title, note.title);
         for h in &note.headings {
@@ -434,11 +475,12 @@ impl Engine {
         self.writer.add_document(doc)?;
         for task in &note.tasks {
             let mut doc = TantivyDocument::default();
-            let uid = self.uid(note.path, Some(task.index));
+            let uid = self.uid(note.path, Some(task.index), None);
             uids.push(uid);
             doc.add_u64(f.uid, uid);
             doc.add_text(f.path, note.path.as_str());
             doc.add_u64(f.task, task.index as u64);
+            doc.add_u64(f.page, NO_PAGE);
             add(&mut doc, f.task_title, task.title);
             for t in &task.tags {
                 add(&mut doc, f.tags, t);
@@ -457,7 +499,7 @@ impl Engine {
         Ok(())
     }
 
-    fn uid(&mut self, path: &VaultPath, task: Option<usize>) -> u64 {
+    fn uid(&mut self, path: &VaultPath, task: Option<usize>, page: Option<u32>) -> u64 {
         let uid = self.next_uid;
         self.next_uid += 1;
         self.docs.insert(
@@ -465,9 +507,127 @@ impl Engine {
             Doc {
                 path: path.clone(),
                 task,
+                page,
             },
         );
         uid
+    }
+
+    /// Takes in a PDF's pages as read from the file with content hash `hash` (R-3.2.48), unless
+    /// the index already holds these pages of this version: one document per page with text,
+    /// its words in `file_text`, the file's path in the path words; a PDF with no page of text
+    /// gets its marker instead ([`FILE_MARKER`]).
+    pub(crate) fn upsert_file(
+        &mut self,
+        path: &VaultPath,
+        hash: &str,
+        pages: &[crate::pdf::cache::PageText],
+    ) -> tantivy::Result<()> {
+        // A file read further has more pages: the version is the hash and the pages' count.
+        let version = format!("{hash}:{}", pages.len());
+        if self.files.get(path).is_some_and(|i| i.hash == version) {
+            return Ok(());
+        }
+        self.remove_file(path);
+        let f = self.fields.clone();
+        let mut uids = Vec::with_capacity(pages.len());
+        for p in pages.iter().filter(|p| !p.text.is_empty()) {
+            let uid = self.uid(path, None, Some(p.page));
+            uids.push(uid);
+            let mut doc = TantivyDocument::default();
+            doc.add_u64(f.uid, uid);
+            doc.add_text(f.path, path.as_str());
+            doc.add_u64(f.task, NO_TASK);
+            doc.add_u64(f.page, u64::from(p.page));
+            doc.add_text(f.hash, &version);
+            doc.add_text(f.page_text, &p.text);
+            add(&mut doc, f.file_text, &p.text);
+            add(&mut doc, f.path_words, path.as_str());
+            self.writer.add_document(doc)?;
+        }
+        if uids.is_empty() {
+            // Not in `docs`: no search or snippet sees it, and it counts as no page.
+            let uid = self.next_uid;
+            self.next_uid += 1;
+            let mut doc = TantivyDocument::default();
+            doc.add_u64(f.uid, uid);
+            doc.add_text(f.path, path.as_str());
+            doc.add_u64(f.task, NO_TASK);
+            doc.add_u64(f.page, FILE_MARKER);
+            doc.add_text(f.hash, &version);
+            self.writer.add_document(doc)?;
+        }
+        self.files.insert(
+            path.clone(),
+            Indexed {
+                hash: version,
+                uids,
+            },
+        );
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Drops a PDF's pages.
+    pub(crate) fn remove_file(&mut self, path: &VaultPath) {
+        if let Some(old) = self.files.remove(path) {
+            for uid in old.uids {
+                self.docs.remove(&uid);
+            }
+            self.writer
+                .delete_term(Term::from_field_text(self.fields.path, path.as_str()));
+            self.dirty = true;
+        }
+    }
+
+    /// The PDFs it holds pages of.
+    pub(crate) fn file_paths(&self) -> impl Iterator<Item = &VaultPath> {
+        self.files.keys()
+    }
+
+    /// The version (content hash and pages read, `hash:pages`) the index holds of a PDF.
+    pub(crate) fn file_version(&self, path: &VaultPath) -> Option<&str> {
+        self.files.get(path).map(|i| i.hash.as_str())
+    }
+
+    /// The content hash of the version of a PDF whose pages it holds.
+    pub(crate) fn file_hash(&self, path: &VaultPath) -> Option<&str> {
+        self.files.get(path).and_then(|i| i.hash.split(':').next())
+    }
+
+    /// (PDFs, pages) indexed.
+    pub(crate) fn file_counts(&self) -> (usize, usize) {
+        (
+            self.files.len(),
+            self.files.values().map(|i| i.uids.len()).sum(),
+        )
+    }
+
+    /// The stored text of a PDF's page, for its snippet.
+    pub(crate) fn page_text(&self, path: &VaultPath, page: u32) -> Option<String> {
+        let uid = self
+            .files
+            .get(path)?
+            .uids
+            .iter()
+            .copied()
+            .find(|u| self.docs.get(u).is_some_and(|d| d.page == Some(page)))?;
+        let searcher = self.reader.searcher();
+        let query = TermQuery::new(
+            Term::from_field_u64(self.fields.uid, uid),
+            IndexRecordOption::Basic,
+        );
+        let top = searcher
+            .search(
+                &query,
+                &tantivy::collector::TopDocs::with_limit(1).order_by_score(),
+            )
+            .ok()?;
+        let (_, address) = top.first()?;
+        let doc: TantivyDocument = searcher.doc(*address).ok()?;
+        doc.get_first(self.fields.page_text)
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
     }
 
     /// Drops a note and its tasks.
@@ -511,7 +671,8 @@ impl Engine {
     /// (notes, tasks) indexed.
     pub(crate) fn counts(&self) -> (usize, usize) {
         let tasks = self.docs.values().filter(|d| d.task.is_some()).count();
-        (self.docs.len() - tasks, tasks)
+        let pages = self.docs.values().filter(|d| d.page.is_some()).count();
+        (self.docs.len() - tasks - pages, tasks)
     }
 
     /// The bytes the index takes (committed segments).
@@ -523,8 +684,14 @@ impl Engine {
     }
 
     /// Every document matching the plan with its score; with `titles`, notes by title and path
-    /// only (quick open, R-3.6.54). An empty plan matches every document, scored 0.
-    pub(crate) fn search(&self, plan: &Plan, titles: bool) -> tantivy::Result<Vec<(Score, Doc)>> {
+    /// only (quick open, R-3.6.54). An empty plan matches every document, scored 0. A PDF's
+    /// matching pages come as one entry (R-3.2.48): its best page (ties by page), with the others
+    /// best first.
+    pub(crate) fn search(
+        &self,
+        plan: &Plan,
+        titles: bool,
+    ) -> tantivy::Result<Vec<(Score, Doc, Vec<u32>)>> {
         let f = &self.fields;
         let fields: Vec<TextField> = if titles {
             vec![f.title, f.path_words]
@@ -537,6 +704,7 @@ impl Engine {
                 f.body,
                 f.task_desc,
                 f.path_words,
+                f.file_text,
             ]
         };
         let query: Box<dyn Query> = if plan.is_empty() {
@@ -546,11 +714,32 @@ impl Engine {
         };
         let searcher = self.reader.searcher();
         let found = searcher.search(query.as_ref(), &AllScored)?;
-        Ok(found
-            .into_iter()
-            .filter_map(|(score, uid)| Some((score, self.docs.get(&uid)?.clone())))
-            .filter(|(_, d)| !titles || d.task.is_none())
-            .collect())
+        let mut out = Vec::with_capacity(found.len());
+        // Grouped by reference, so a file's thousands of pages cost no copies.
+        let mut pages: Vec<(Score, &VaultPath, u32)> = Vec::new();
+        for (score, uid) in found {
+            let Some(d) = self.docs.get(&uid) else {
+                continue;
+            };
+            match d.page {
+                Some(_) if titles => {}
+                Some(page) => pages.push((score, &d.path, page)),
+                None if titles && d.task.is_some() => {}
+                None => out.push((score, d.clone(), Vec::new())),
+            }
+        }
+        for (score, path, best, more) in super::by_file(pages) {
+            out.push((
+                score,
+                Doc {
+                    path: path.clone(),
+                    task: None,
+                    page: Some(best),
+                },
+                more,
+            ));
+        }
+        Ok(out)
     }
 }
 

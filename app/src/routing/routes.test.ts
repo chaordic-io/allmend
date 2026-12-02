@@ -10,6 +10,8 @@ const route: fc.Arbitrary<Route> = fc.oneof(
   fc.constantFrom("views", "notes").map((section) => ({ section })),
   fc.record({ section: fc.constantFrom("views", "notes"), path }),
   fc.record({ section: fc.constant("notes" as const), path, line: fc.integer({ min: 1, max: 999_999_999 }) }),
+  // A PDF at a page (R-3.6.63, R-3.2.48).
+  fc.record({ section: fc.constant("notes" as const), path, page: fc.integer({ min: 1, max: 999_999_999 }) }),
   fc.constant({ section: "projects" } as const),
   fc.constant({ section: "search" } as const),
   fc.constant({ section: "help", topic: "agents" } as const),
@@ -94,6 +96,8 @@ describe("routes", () => {
     expect(formatHash({ section: "notes", path: "Projects/Web site #1.md" })).toBe("#/notes/Projects/Web%20site%20%231.md");
     expect(parseHash("#/notes/Projects/Web%20site%20%231.md")).toEqual({ section: "notes", path: "Projects/Web site #1.md" });
     expect(formatHash({ section: "notes", path: "What?.md", line: 12 })).toBe("#/notes/What%3F.md?line=12");
+    expect(formatHash({ section: "notes", path: "docs/Contract.pdf", page: 12 })).toBe("#/notes/docs/Contract.pdf?page=12");
+    expect(parseHash("#/notes/docs/Contract.pdf?page=12")).toEqual({ section: "notes", path: "docs/Contract.pdf", page: 12 });
     expect(parseHash("#/projects/website?tab=notes")).toEqual({ section: "projects", key: "website", tab: "notes" });
     // A project page's second tab is its folder's notes, no longer its one note
     // (docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
@@ -113,6 +117,10 @@ describe("routes", () => {
       "#/notes/a.md?line=0",
       "#/notes/a.md?line=x",
       "#/notes/a.md?line=2&x=1",
+      "#/notes/a.pdf?page=0",
+      "#/notes/a.pdf?page=x",
+      "#/notes/a.pdf?page=2&line=3",
+      "#/notes?page=2",
       "#/notes/a.md?x=1",
       "#/views?x=1",
       "#/projects?x=1",
@@ -130,6 +138,7 @@ describe("routes", () => {
     const inVault: fc.Arbitrary<Route> = fc.oneof(
       fc.record({ section: fc.constantFrom("views", "notes"), path, vault }),
       fc.record({ section: fc.constant("notes" as const), path, line: fc.integer({ min: 1, max: 999 }), vault }),
+      fc.record({ section: fc.constant("notes" as const), path, page: fc.integer({ min: 1, max: 999 }), vault }),
       fc.record({ section: fc.constant("projects" as const), key: segment, vault }),
       fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom(...PROJECT_TABS), vault }),
     );

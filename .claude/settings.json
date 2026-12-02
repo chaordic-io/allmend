@@ -9,5 +9,25 @@
   },
   "enabledPlugins": {
     "discipline@chaordic": true
+  },
+  "permissions": {
+    "allow": [
+      "Bash(discipline review diff *)",
+      "Bash(discipline review show *)",
+      "Bash(discipline decisions search *)",
+      "Bash(discipline review status)",
+      "Bash(discipline review questions)",
+      "Bash(discipline check)",
+      "Bash(discipline handover)",
+      "Bash(discipline review open)",
+      "Bash(discipline review checklist *)",
+      "Bash(cargo tree *)",
+      "Bash(npm view *)",
+      "Bash(cargo fmt --check *)",
+      "Bash(npm ls *)",
+      "Bash(discipline decisions list *)",
+      "Bash(discipline assumptions)",
+      "Bash(discipline work --list)"
+    ]
   }
 }

@@ -1078,18 +1078,18 @@ does no IO; queries are evaluated over it.
   disagree with their own text hash; a rejected cache is never partly used, and the caller rebuilds
   from the files.
 - **R-3.2.28** With 10,000 notes and 50,000 tasks, building the index takes under 10 s and a query
-  or search under 50 ms in a release build.
+  or search under 50 ms in a release build (a search timed warm, its first run reported: docs/decisions/2026-12-02-search-benchmarks-check-their-bound-on-the-warm-run-and-repo.md).
 
 - **R-3.2.29** Ranked search (the app's search and quick open, MCP `search`, `allmend search`;
   docs/proposals/search-and-rag.md step 1) is full text over a per-device index in `.allmend/local/search/`: derived, never
   synced, rebuilt from the files at any time and updated from the changes the session sees (the
   watcher, the core's own writes). Fields, boosted in this order: note title, headings, task title,
-  tags, body, task description, path. Words are stemmed in the device's UI language (the index is
+  tags, body, task description and a PDF page's text (R-3.2.48), path. Words are stemmed in the device's UI language (the index is
   per device; a language without a stemmer is matched unstemmed) *(convention)*; the last
   word of a query also matches as a prefix (search as you type); a word of 5 or more letters also
   matches at one edit; `"…"` matches a phrase. Ranking is BM25 with those boosts; ties in path order.
-  A hit gives `kind` (note or task), `path`, `line`, `title`, a `snippet` with highlight spans, and
-  `score`. A query's terms that the query language reads (`#tag`, `due:`, `p:`, `project:`,
+  A hit gives `kind` (note, task or file), `path`, `line`, `title`, a `snippet` with highlight spans,
+  `score`, and for a file its `page` and `more_pages` (R-3.2.48). A query's terms that the query language reads (`#tag`, `due:`, `p:`, `project:`,
   `is:`, the query language of docs/spec/02-queries.md) filter the hits through the query engine; the other words are the full-text
   query. Words joined by `or` (or grouped in parentheses with it) are a ranked OR of full text: a hit
   matches any of them, ranked as above, with stemming, prefix, fuzzy matching and highlights; terms
@@ -1116,7 +1116,8 @@ does no IO; queries are evaluated over it.
   its incremental writer (it needs threads), so every edit would rebuild the whole index, and it
   adds about 1.2 MB gzipped to the web build's WASM; the web app's search and quick open use the
   same API with the suggestion search's matching (R-3.2.24: every word a prefix, no stems, phrases
-  or one-edit matches), every hit scored 0 in path order, with snippets and highlights.
+  or one-edit matches), every hit scored 0 in path order, with snippets and highlights. PDF pages
+  join that matching (R-3.2.48): every word a prefix of a word on the page or in the file's path.
 #### 3.2.2 Insights
 The link graph, note health and stats (docs/proposals/insights.md, accepted with every
 recommendation by the product owner on 2026-11-28; decision
@@ -1290,6 +1291,89 @@ from the files and history and can be rebuilt; nothing new is written into the v
   `models` (the models stated in its changes and takings, in order) and `model_unstated` (some of
   them stated none). Per agent, the rows add up to the agent's numbers without models; the
   same-work comparison (R-3.2.45) compares rows. The buckets are rebuilt once (`BUCKETS_VERSION` 3).
+
+#### 3.2.3 PDF text in search
+docs/proposals/pdf-search.md (accepted for the pre-sync-server scope, product owner, 2026-12-01;
+every open question but §Q8 built on its recommended answer (assumed 2026-12-02, not confirmed), §Q8 answered (b) by
+the product owner on 2026-12-02, proposal §Q-a);
+docs/decisions/2026-12-02-pdf-text-is-read-with-lopdf-and-our-own-content-walk.md.
+
+- **R-3.2.48** The text of every PDF in the vault (by its extension, outside `.allmend/`, the set
+  the notes tree lists, R-3.1.59) is searched (§Q7 (a): PDFs only in this round (assumed 2026-12-02, not confirmed)). The
+  core extracts it page by page (one implementation for the desktop app, the CLI, MCP and the web
+  build): lopdf reads the document and the core's own walk of each page's content stream makes the
+  text (positions to spaces and line breaks, form XObjects followed at most 8 deep, ligatures to
+  their letters). Encrypted PDFs (with or without a password to open them) are not read and are
+  listed as encrypted; a page with no text (a scan; OCR is later and optional, search-and-rag §Q5)
+  is counted as read; one the extractor can't open is listed as unreadable. **The cache:** what was
+  read of each distinct PDF is kept in `.allmend/local/extract/v1/<sha256 of its bytes>.json`
+  (`version`, `extractor`, `pages`, `read` (each `{page, text}`), `skipped` (each `{page, reason}`,
+  reason `time`, `memory`, `crash` or `too-much-text`), `next`, `state`: `partial`, `done`, `encrypted`,
+  `unreadable` or `too-large`) *(convention)*, written atomically; a copy in two folders is read
+  once, a moved PDF needs no work, a changed PDF is a new key read from page 1; an entry no PDF of
+  the vault refers to is removed by the next pass *(convention)*; a new extractor version reads
+  every PDF again. The cache is never synced and can be deleted at any time. Each path's size,
+  times and identity and its hash are kept beside it (`paths.json`), so an unchanged PDF is not read
+  to be hashed again *(convention)*. **The scan:** notes first, as R-3.2.29 catches them up before a
+  search answers; then a background pass takes in every PDF the cache holds, then reads the rest
+  smallest first, ties by path (product owner, 2026-12-01); each pass gives every PDF with pages
+  still to read one turn; one that runs out of its time keeps its pages and resumes at `next` on
+  the next pass, after the others; passes run until every PDF is done, encrypted, unreadable or
+  too large, and start again when a PDF is added, changed or removed (the desktop watcher, the web
+  build's refresh; else a look every 30 s *(convention)*). Search never waits for the scan: it
+  answers from the index as it is, and the scan commits what it took in at most once a second
+  *(convention)*. **The limits** (§Q2 (a), fixed, not in Settings (assumed 2026-12-02, not confirmed)): 30 s per file per pass,
+  counted from the moment its document is open; 10 s for one page with no text arriving (the page is
+  skipped as `time`, the next read by a new helper); 512 MB of memory for the extractor (a page over
+  it is skipped as `memory`); 60 s to open a document (else `too-large`, as is one that can't be
+  opened within the memory limit; retried when the file changes or with `allmend index update
+  --retry`). A page the extractor panics on, or that ends the helper, is skipped as `crash`; a
+  skipped page is never retried until the file changes, and never stops the pages after it. A page
+  gives at most 1 MiB of text and a file at most 64 MiB, the pages past that recorded as read
+  without text, so a small PDF that draws the same text again and again can't fill memory, the
+  cache or the index (assumed 2026-12-02, not confirmed). A page cut short at its cap (its first
+  1 MiB kept and searched) or left without text past the file's is also listed as skipped
+  `too-much-text`, so no text is dropped unreported: the PDF is not fully read, counted in the
+  skipped pages and listed in "Not fully read", opening at its first skipped page (review question
+  delta1#3; assumed 2026-12-02, not confirmed). On
+  desktop, the CLI and MCP the extraction runs in a helper process, `allmend __extract-pdf` (hidden
+  from `--help` and the agent guide; the app runs its bundled `allmend`, R-3.6.74), which reads the
+  PDF on standard input and writes one JSON line per page (`{"open":true,"pages":N}`,
+  `{"page":N,"text":…}` (with `"cut":true` for a page cut short at its cap),
+  `{"page":N,"skipped":"crash"|"memory"}`, `{"done":true,"pages":N}`,
+  `{"state":"encrypted"|"unreadable"}`), writes no file and opens no connection; the parent kills it
+  at a limit, and the helper ends itself over the memory limit (exit code 86): after a page that
+  went over, sent as skipped `memory`, and during a page by a watchdog on its own resident memory
+  *(convention)*. **The web build** (§Q1 (a) (assumed 2026-12-02, not confirmed)) runs the same
+  extractor, compiled to its own WASM module (`crates/pdf-wasm`, loaded only into the worker that
+  reads PDFs, its memory capped at 512 MiB), in a worker it terminates at the limits; its cache is
+  kept in IndexedDB by the vault's storage id and the content hash *(convention)*. **The index:** one
+  document per page with text, its words in a field ranked below a note's body (beside a task's
+  description) and the file's path in the path words; `SCHEMA_VERSION` 3, so every device rebuilds
+  once, taking PDF pages from the cache, never reading a PDF again. A hit (`kind: file`) gives the
+  file's name as its title, `line` 0, its best page as `page`, the page's snippet with highlights,
+  and its other matching pages best first as `more_pages`: one hit per PDF (§Q4 (a) (assumed 2026-12-02, not confirmed)).
+  `kind: files` searches PDF pages only; there is no query-language term for files (§Q5 (a)
+  (assumed 2026-12-02, not confirmed)). A term only tasks have leaves no file hit, as it leaves no note; `in:` and the
+  folder filter match the PDF's folder and `project:` its folder's project (R-3.2.21); any other
+  term (text, tags, `note:`, `links:`) never matches a PDF *(convention)*. Quick open is notes
+  only. **Always on:** PDFs are read and searched as notes and tasks are, with no switch (§Q8 (b),
+  product owner, 2026-12-02: "PDF search should be on, just like notes and tasks. Why would it be
+  off?"); a `.allmend/local/extract/settings.json` (or a browser's `pdf-search:` local storage
+  entry) an earlier build kept for a switch is ignored and left in place. "Read PDFs again" empties
+  the cache of the vault's PDFs, so the scan reads them anew, the one being read from its first
+  page (its reading so far is not kept). The index status
+  (R-3.3.76) gives `pdfs` (`total`, `done`, `partial`, `pending`, `read` (read to the
+  end or found not readable: what "N of M read" counts), `skipped_pages`,
+  `pages` and `not_read`: each PDF not fully read with its `state`, `pages`, `read_to` and
+  `skipped`, in path order) and `scanning`. Expected ends (a page skipped, an encrypted or
+  unreadable PDF, a file out of time, a helper killed at a limit) are logged at `debug` with the
+  first 12 hex digits of the content hash, never a file name; `error`, once, only for a helper that
+  can't be started (a missing sidecar), a cache that can't be written, or an index update that
+  fails (E9). Agents read a PDF's text through Allmend in no other way than search (§Q9 (a): a hit
+  gives the path and the page, and agents read PDFs themselves (assumed 2026-12-02, not confirmed)). With 1,000 PDFs and
+  50,000 pages in the index beside 10,000 notes and 50,000 tasks, a search answers in under 50 ms
+  in a release build (`make scale`; timed warm, the first run reported: docs/decisions/2026-12-02-search-benchmarks-check-their-bound-on-the-warm-run-and-repo.md).
 ### 3.3 Agents: MCP and CLI
 [docs/spec/03-agents-mcp-cli.md](spec/03-agents-mcp-cli.md): MCP tools and transports, CLI commands,
 attribution, agent tokens.
@@ -1736,10 +1820,23 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   file to import `@AGENTS.md`, or Claude Code's "Project instructions" setting
   `claude-md-and-agents-md`.
 
-- **R-3.3.76** `allmend search <query> [--kind notes|tasks|all] [--limit N] [--json]` and MCP
-  `search { query, kind?, limit? }` use ranked search (R-3.2.29) and return its hits, best first
-  (default limit 20); `allmend index status` reports the search index (documents, size, last
-  update) and `allmend index rebuild` rebuilds it. Read-only tokens may search.
+- **R-3.3.76** `allmend search <query> [--kind notes|tasks|files|all] [--limit N] [--json]` and MCP
+  `search { query, kind?, limit? }` (`kind`: `notes`, `tasks`, `files` (PDF pages, R-3.2.48) or
+  `all`) use ranked search (R-3.2.29) and return its hits, best first (default limit 20); a PDF hit
+  carries `page` and `more_pages`, and the CLI prints it as `file <path> p.<page>  <snippet>`
+  (with "and N more pages"); MCP's description says PDF hits come with a page and PDFs still being
+  read are missing, and that PDF text is searched only through the local `allmend mcp`, not through
+  allmend-server, which doesn't read PDFs yet (review question vault-mcp#1; assumed 2026-12-02, not
+  confirmed). `allmend index status` reports the search index (documents, size, last update)
+  and its PDFs ("PDFs: 140 of 212 read (3 partly, 2 encrypted, 1 too large to open; 5 pages
+  skipped)", with ", 2 for too much text" after the skipped pages when pages were capped (assumed
+  2026-12-02, not confirmed), the lists with `--json`); `allmend index rebuild` rebuilds it from the notes and the
+  PDF text already read, `--pdfs` forgetting that text too; `allmend index update [--retry]` reads
+  the vault's PDFs in the foreground to the end ("Reading PDFs: N of M" on standard error after each
+  pass), `--retry` trying the PDFs too large to open again, then prints the status (exit 1 when the
+  helper can't be started). A one-shot `allmend search` reads no PDF: it answers from what the
+  index and the cache hold. `allmend mcp` reads the vault's PDFs in the background while it runs
+  (R-3.2.48). Read-only tokens may search.
 - **R-3.3.77** People and agents through MCP and the CLI (docs/proposals/agent-collaboration.md
   step 1): `query_tasks` hits name each task's `parent` and direct `subtasks` (line, `@id`, title,
   status), its `depth` and `progress` (R-3.2.32) and its `assignees` (R-3.2.33), so an agent sees
@@ -2760,7 +2857,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   cards: both versions with who and when, and Keep mine, Keep theirs and Keep both, which the core
   resolves.
 - **R-3.6.25** Settings lists the mounted vaults (close one; open a folder where the platform can),
-  then the agents (R-3.6.78), the language (R-3.6.5), the date format ("Follow language", the default, or one of
+  then the agents (R-3.6.78), Search (R-3.6.135), the language (R-3.6.5), the date format ("Follow language", the default, or one of
   `27.11.2026`, `27/11/2026`, `11/27/2026`, `2026-11-27`, each option showing today's date in it;
   remembered on the device and applied at once, R-3.6.7; quick capture reads numeric dates in its
   order, sent to the core as `date_order`, R-3.7.12; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md), the theme (R-3.6.8), and says that connecting to a sync server comes
@@ -3140,7 +3237,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   field at the sidebar's top (R-3.6.1) and, below 768 px, the top bar's magnifying glass (R-3.6.11). Its rows,
   in labelled groups and in this order: the notes by title and path through ranked search (R-3.2.29,
   quick open's ranking, at most 10), then the open tasks the same text finds (at most 5, as the search page
-  starts at To do, R-3.6.55), then the commands whose name has every word (R-3.6.3), Go to before
+  starts at To do, R-3.6.55), then the PDF hits the same text finds, in a "Files" group (at most 3,
+  each its file's name and page; Enter opens the PDF at the page; R-3.2.48, §Q3 (a) (assumed 2026-12-02, not confirmed)),
+  then the commands whose name has every word (R-3.6.3), Go to before
   Actions; the last row is always "Search everywhere for “<text>”" ("Search everywhere" while the
   field is empty), which opens the search page with the text. While the field is empty the notes are
   the recent ones first (R-3.6.1 "Recent"), then the vault's first others, then every command. A leading `>`
@@ -3153,8 +3252,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   pane, made where the window has room for two, else in a new tab (R-3.6.107). On a phone the open tabs come
   first while the field is empty (R-3.6.111). Nothing matching says so, above the search row.
 - **R-3.6.55** Search (`Mod+Shift+F`, the one field's last row "Search everywhere" with the field's text (R-3.6.54), the Search command) is a page
-  whose field searches as you type (R-3.2.29): hits grouped Notes, Tasks, each with its snippet and
-  the matched words highlighted, a task with its checkbox and chips; filters for kind, vault (when
+  whose field searches as you type (R-3.2.29): hits grouped Notes, Tasks, Files, each with its snippet and
+  the matched words highlighted, a task with its checkbox and chips, a PDF (R-3.2.48) with a "PDF"
+  mark, its file's name opening its best page, "Page 12", and "and 4 more pages", which lists the
+  other matching pages, each opening its page (§Q3 (a), §Q4 (a) (assumed 2026-12-02, not confirmed)); while PDFs are being
+  read one quiet line above the hits says "Still reading PDFs (140 of 212): some may be missing.",
+  linking to Settings (§Q6 (a) (assumed 2026-12-02, not confirmed)), and an open search runs again whenever that status
+  (read again every 2 seconds, R-3.6.135) counts more PDF pages or PDFs read, so a PDF read after the
+  search opened shows up in it (R-3.2.48) *(convention)*; filters for kind (All, Notes, Tasks, Files; Files
+  has no To do · Done · All), vault (when
   several are open), folder or project, and To do · Done · All for tasks; query terms typed in the
   field (`invoice #work due:thisweek`) filter as in a view. A note hit opens the note at its line, a
   task hit its details. "Save as view" saves the field's text as a view (R-3.2.17) under a name
@@ -3268,7 +3374,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   as for notes; when a rename or move would make a link that points nowhere point at the file (R-3.10.25), the reason is "“<note>” links to “<link>”, which isn’t in this vault, so this change would make that link point to this file. Change the link first, or pick a different name or folder." (assumed 2026-11-28, not confirmed). When the file open as a page is renamed or moved the page follows it, and when it is
   deleted the main area goes back to the Notes place.
 - **R-3.6.63** A PDF or an image opens as a page in the main area like a note
-  (`#/notes/<path>`, docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md): a header with the file's name, its
+  (`#/notes/<path>`, a PDF at a page with `?page=N`, R-3.2.48: the shapes of the pages before it are
+  read first, without drawing, then the view scrolls to the page; the matched words are not marked
+  on the page, which has no text layer, R-3.6.37 *(convention)*;
+  docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md): a header with the file's name, its
   folder and its size (R-3.6.36's format); a PDF as every page, scrolled, each drawn when it scrolls
   into view, as the viewer of R-3.6.37 draws them (pdf.js, canvas only, nothing in the PDF runs; a
   PDF pdf.js can't read says "This PDF can’t be shown."); an image at most the page's width, through
@@ -4248,6 +4357,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   tasks finished per week as bars (R-3.6.131's charts). "Days are counted in UTC." closes it.
   (assumed 2026-12-01, not confirmed: placement on the People and agents tab rather than its own
   tab, the "Sort by" choice, the column set.)
+- **R-3.6.135** Settings → Search (R-3.2.48; §Q6 (a) (assumed 2026-12-02, not confirmed); §Q8 (b), product owner 2026-12-02: no switch), after the agents: per
+  mounted vault, "Notes and tasks: 1,204 notes, 3,410 tasks."; "PDFs: 140 of 212 read" with a
+  progress bar while PDFs are still to read, else "All 212 PDFs read." (or that the vault has none);
+  "Not fully read": each PDF with its state ("Pages 1–400 of 1,000 read, continuing", "Pages 17 and
+  18 skipped: took too long" (or "needed too much memory", "couldn’t be read", "had too much text"
+  (assumed 2026-12-02, not confirmed)), "Encrypted", "Can’t be read", "Too large to open") and Open,
+  which opens it at its first skipped page; and "Read PDFs again", after a confirmation that says
+  how many PDFs there are. There is no switch: PDFs are always read (R-3.2.48). It reads the status again every 2 seconds while PDFs are still to read
+  *(convention)*. Numbers are formatted for the locale. The web build shows the same.
 - **R-3.6.134** Models in the track record (docs/proposals/agent-models.md §3.4; R-3.2.47): the
   Agents card's track record ends, before "Cost: not reported.", with the models of the agent's
   work "as stated by the agent": "Model, as stated by the agent: claude-opus-4-5.", "Models, as

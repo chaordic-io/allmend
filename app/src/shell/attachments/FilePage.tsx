@@ -28,7 +28,7 @@ function ImageView({ vault, path, name }: { readonly vault: VaultSummary; readon
   return <img className="file-page__image" src={url.value} alt={name} />;
 }
 
-export function FilePage({ vault, path }: { readonly vault: VaultSummary; readonly path: NotePath }) {
+export function FilePage({ vault, path, page }: { readonly vault: VaultSummary; readonly path: NotePath; readonly page?: number | undefined }) {
   const t = useT();
   const headingId = usePane().headingId;
   const intl = useIntl();
@@ -67,7 +67,15 @@ export function FilePage({ vault, path }: { readonly vault: VaultSummary; readon
           {t(platform.openFile === undefined ? "attach.download" : "attach.openSystem")}
         </button>
       </header>
-      {kind === "pdf" && <PdfPages key={`${path}|${String(info.size)}`} vault={vault.id} path={path} className="pdf-viewer file-page__pages" />}
+      {kind === "pdf" && (
+        <PdfPages
+          key={`${path}|${String(info.size)}|${String(page)}`}
+          vault={vault.id}
+          path={path}
+          className="pdf-viewer file-page__pages"
+          {...(page === undefined ? {} : { page })}
+        />
+      )}
       {kind === "image" && <ImageView vault={vault} path={path} name={name} />}
       <section className="file-page__links" aria-labelledby="file-page-links">
         <h2 id="file-page-links" className="section-head__title">

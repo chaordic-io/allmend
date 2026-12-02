@@ -1,0 +1,32 @@
+# Fuzz targets of vault-core (cargo-fuzz; R-3.2.48's PDF helper). Not a workspace member: it
+# builds with nightly and libFuzzer (`make fuzz`). The same inputs run bounded in the gate as
+# proptests (src/pdf/tests.rs).
+[package]
+name = "vault-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace: built apart from the product's (nightly, libFuzzer).
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4.12"
+vault-core = { path = "..", default-features = false }
+
+[[bin]]
+name = "pdf_page_loop"
+path = "fuzz_targets/pdf_page_loop.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pdf_protocol_line"
+path = "fuzz_targets/pdf_protocol_line.rs"
+test = false
+doc = false
+bench = false

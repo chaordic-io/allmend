@@ -622,6 +622,7 @@ fn generated(notes: usize) -> Vec<(VaultPath, String)> {
 #[ignore = "release-build benchmark: `make scale`"]
 fn scale_r_3_2_40_insights_at_one_hundred_thousand_notes() {
     let files = generated(100_000);
+    let hub_text = files[0].1.clone();
     let start = Instant::now();
     let mut ix = Index::build(config(), files);
     let build = start.elapsed();
@@ -631,82 +632,106 @@ fn scale_r_3_2_40_insights_at_one_hundred_thousand_notes() {
     eprintln!("perf: {counts:?}");
     assert!(counts.links > 800_000, "{counts:?}");
     assert_eq!(counts.broken, 10_000);
-    let budget = |what: &str, took: Duration, ms: u64| {
-        eprintln!("perf: {what} {took:?}");
-        assert!(took < Duration::from_millis(ms), "{what} took {took:?}");
+    // Each bound is on the warm run (`test_support::bench`): a first run can wait on the
+    // machine, not the code (the binary's pages read back from disk), and answers the same.
+    let budget = |what: &str, t: test_support::bench::Timings, ms: u64| {
+        assert!(t.warm < Duration::from_millis(ms), "{what} took {t:?}");
     };
     let zone = TimeZone::get("Europe/Paris").unwrap();
     let today = date(2026, 11, 25);
 
-    let start = Instant::now();
-    let totals = ix.task_totals(today, &zone);
-    let days = ix.done_per_day(date(2026, 10, 29), today, &zone);
-    let hubs: Vec<_> = ix.hubs_after(None).take(50).collect();
-    let orphans = ix.orphans_after(None).take(50).count();
-    let broken = ix.broken_after(None).take(50).count();
-    budget("stats", start.elapsed(), 100);
-    assert_eq!(totals.open + totals.done, 500_000);
-    assert_eq!(days.len(), 28);
-    assert_eq!(hubs.len(), 50);
-    assert_eq!((orphans, broken), (0, 50));
+    let mut seen = None;
+    let t = test_support::bench::first_and_warm_of("stats", &[()], |()| {
+        let totals = ix.task_totals(today, &zone);
+        let days = ix.done_per_day(date(2026, 10, 29), today, &zone);
+        let hubs: Vec<_> = ix.hubs_after(None).take(50).collect();
+        let orphans = ix.orphans_after(None).take(50).count();
+        let broken = ix.broken_after(None).take(50).count();
+        let answer = (
+            totals.open + totals.done,
+            days.len(),
+            hubs.len(),
+            orphans,
+            broken,
+        );
+        seen = Some(answer);
+        answer
+    });
+    budget("stats", t, 100);
+    assert_eq!(seen, Some((500_000, 28, 50, 0, 50)));
 
     let hub = vp("area0/folder0/note0.md");
-    let start = Instant::now();
-    let local = ix.neighbourhood(&hub, 1, GRAPH_MAX_NODES, true).unwrap();
-    budget("neighbourhood of a hub", start.elapsed(), 200);
-    assert!(local.truncated && local.nodes.len() == GRAPH_MAX_NODES);
-    let start = Instant::now();
-    let local = ix
-        .neighbourhood(&vp("area7/folder57/note12357.md"), 2, GRAPH_MAX_NODES, true)
-        .unwrap();
-    budget("neighbourhood at depth 2", start.elapsed(), 200);
-    assert!(local.nodes.len() > 10);
-
+    let far = vp("area7/folder57/note12357.md");
     // The deepest neighbourhood of a hub counts its whole reach, shown or not.
-    let start = Instant::now();
-    let deepest = ix
-        .neighbourhood(&hub, GRAPH_MAX_DEPTH, GRAPH_MAX_NODES, true)
-        .unwrap();
-    budget(
-        "neighbourhood of a hub at the deepest",
-        start.elapsed(),
-        200,
-    );
-    assert!(deepest.truncated && deepest.matched > GRAPH_MAX_NODES);
+    let centres = [(&hub, 1), (&far, 2), (&hub, GRAPH_MAX_DEPTH)];
+    let mut local = Vec::new();
+    let t = test_support::bench::first_and_warm_of("neighbourhood", &centres, |(c, depth)| {
+        let sub = ix.neighbourhood(c, *depth, GRAPH_MAX_NODES, true).unwrap();
+        let answer = (sub.truncated, sub.nodes.len(), sub.matched);
+        local.push(sub);
+        answer
+    });
+    budget("neighbourhood", t, 200);
+    assert!(local[0].truncated && local[0].nodes.len() == GRAPH_MAX_NODES);
+    assert!(local[1].nodes.len() > 10);
+    assert!(local[2].truncated && local[2].matched > GRAPH_MAX_NODES);
+    drop(local);
 
-    let start = Instant::now();
-    let overview = ix.graph_overview(&GraphFilter::default(), GRAPH_MAX_NODES);
-    budget("overview", start.elapsed(), 1_000);
-    assert!(overview.clustered);
-    assert_eq!(overview.nodes.len(), 10);
-    let start = Instant::now();
-    let area = ix.graph_overview(
-        &GraphFilter {
+    let filters = [
+        GraphFilter::default(),
+        GraphFilter {
             folder: Some("AREA3".into()),
             tag: None,
         },
-        GRAPH_MAX_NODES,
+    ];
+    let t = test_support::bench::first_and_warm_of("overview", &filters, |f| {
+        let o = ix.graph_overview(f, GRAPH_MAX_NODES);
+        (o.clustered, o.nodes.len())
+    });
+    budget("overview", t, 1_000);
+    let overview = ix.graph_overview(&filters[0], GRAPH_MAX_NODES);
+    assert!(overview.clustered);
+    assert_eq!(overview.nodes.len(), 10);
+    assert_eq!(
+        ix.graph_overview(&filters[1], GRAPH_MAX_NODES).nodes.len(),
+        10
     );
-    budget("overview of a folder", start.elapsed(), 1_000);
-    assert_eq!(area.nodes.len(), 10);
 
-    // An edit to a hub's title re-resolves the links filed under its names.
-    let start = Instant::now();
-    ix.upsert(hub.clone(), "# Renamed hub\n\n[[Note 1]]\n".to_owned());
-    budget("an edit to a hub", start.elapsed(), 50);
-    let start = Instant::now();
-    ix.upsert(
-        vp("area1/folder1/new.md"),
-        "# New\n\n[[Note 5]]\n".to_owned(),
-    );
-    budget("a new note", start.elapsed(), 50);
+    // An edit to a hub's title re-resolves the links filed under its names. The hub's title
+    // alternates, so both runs re-resolve its 2,000 inbound `[[Note 0]]` links: the first
+    // renames it away (they break), the warm run gives it its first text back (they resolve
+    // again). Regression (delta1#1): the warm run renamed it to a title nothing links to, so the
+    // bound measured an edit that re-resolved no links. Each run also adds a note of its own.
+    assert!(hub_text.starts_with("# Note 0\n"), "{hub_text}");
+    let broken_before = ix.graph_counts().broken;
+    let mut n = 0;
+    let t = test_support::bench::first_and_warm_of("edits", &["hub", "new"], |what| {
+        n += 1;
+        if *what == "hub" {
+            let text = if n == 1 {
+                hub_text.replacen("# Note 0\n", "# Renamed hub\n", 1)
+            } else {
+                hub_text.clone()
+            };
+            ix.upsert(hub.clone(), text)
+        } else {
+            ix.upsert(
+                vp(&format!("area1/folder1/new{n}.md")),
+                "# New\n\n[[Note 5]]\n".to_owned(),
+            )
+        }
+    });
+    budget("an edit", t, 50);
+    // The warm run gave the hub its first text back, so every link it broke resolves again.
+    assert_eq!(ix.graph_counts().broken, broken_before);
 
     // Resolving every link again (a cache load's or a bulk build's share of the opening). It
     // comes last: freeing the old graph's million entries leaves the allocator work that the
     // next edit pays once (about 60 ms on 2026-12-01).
-    let start = Instant::now();
-    ix.rebuild_graph();
-    budget("resolving every link", start.elapsed(), 3_000);
+    let t = test_support::bench::first_and_warm_of("resolving every link", &[()], |()| {
+        ix.rebuild_graph();
+    });
+    budget("resolving every link", t, 3_000);
 }
 
 #[test]

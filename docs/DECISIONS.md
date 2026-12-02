@@ -8,8 +8,14 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-02 | [Search benchmarks check their bound on the warm run and report the first](decisions/2026-12-02-search-benchmarks-check-their-bound-on-the-warm-run-and-repo.md) | technical | agent | search, tests |  |
+| 2026-12-02 | [PDF text is read with lopdf and our own content walk](decisions/2026-12-02-pdf-text-is-read-with-lopdf-and-our-own-content-walk.md) | technical | agent | queries, ux |  |
+| 2026-12-02 | [PDF text is capped per page and per file](decisions/2026-12-02-pdf-text-is-capped-per-page-and-per-file.md) | technical | agent | search |  |
+| 2026-12-02 | [PDF search is always on, with no switch](decisions/2026-12-02-pdf-search-is-always-on-with-no-switch.md) | product | people (product owner) | search |  |
+| 2026-12-02 | [NCSA is allowed for libfuzzer-sys only](decisions/2026-12-02-ncsa-is-allowed-for-libfuzzer-sys-only.md) | technical | agent | search |  |
 | 2026-12-02 | [An agent's identity is who, client and version, and the model it states](decisions/2026-12-02-an-agent-s-identity-is-who-client-and-version-and-the-model-.md) | product | together (product owner) | agents, history |  |
 | 2026-12-02 | [Agent models: client rows named by client version, and a stated model kept per token without a session](decisions/2026-12-02-agent-models-client-rows-named-by-client-version-and-a-state.md) | product | agent | agents, mcp |  |
+| 2026-12-02 | [A PDF page cut short by a text cap is listed as skipped for too much text](decisions/2026-12-02-a-pdf-page-cut-short-by-a-text-cap-is-listed-as-skipped-for-.md) | product | agent | search |  |
 | 2026-12-01 | [Who a task can be assigned to: one people list from members.json, agents and handles in use](decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md) | product | people (product owner) | ux, agents, format |  |
 | 2026-12-01 | [The outline is in the formatting toolbar, at its end, apart from the styles](decisions/2026-12-01-the-outline-is-in-the-formatting-toolbar-at-its-end-apart-fr.md) | product | people (product owner) | ux, notes |  |
 | 2026-12-01 | [Scorecards keep a lifecycle table and agent day counts in history's buckets, with exact medians](decisions/2026-12-01-scorecards-keep-a-lifecycle-table-and-agent-day-counts-in-hi.md) | technical | agent | queries, agents |  |

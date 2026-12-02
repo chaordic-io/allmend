@@ -15,7 +15,7 @@ pub const GUIDE_END: &str = "<!-- allmend:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 21;
+pub const GUIDE_VERSION: u32 = 22;
 
 /// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
@@ -90,7 +90,8 @@ folder path: a file for `Work/Clients/Acme.md` goes into `attachments/Work/Clien
 that stands on its own can sit in any folder beside its notes. Link files with their full path:
 `![[attachments/Work/Clients/receipt.pdf]]` shows the file in the note,
 `[[attachments/Work/Clients/receipt.pdf]]` links to it. Keep file names portable, as above, and
-when you move or rename a file, rewrite the links to it.
+when you move or rename a file, rewrite the links to it. Search also finds text in PDFs: a hit
+gives the file and the page.
 
 ## Working with people
 
@@ -271,7 +272,7 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- allmend:start -->\n",
-    "<!-- allmend:guide-version 21 -->\n",
+    "<!-- allmend:guide-version 22 -->\n",
     guide_body!(),
     "<!-- allmend:end -->\n"
 );
@@ -480,7 +481,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 21] = [
+    const BODY_HASHES: [(u32, &str); 22] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -602,6 +603,11 @@ mod tests {
         (
             21,
             "8598709c4ae92634b652462fd7e2c5e3dc4e98b33a190f8059f2e924f3f21d1c",
+        ),
+        // Search finds text in PDFs (docs/proposals/pdf-search.md; R-3.2.48).
+        (
+            22,
+            "c0f1b323e4960a24a5c4233e2823e12d9fa7ddd47e061707b8d7efa0be61c2d3",
         ),
     ];
 

@@ -1,7 +1,7 @@
 // The one field, "Search or type a command" (R-3.6.3, R-3.6.54; docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md):
 // a dialog with one combobox, opened by Mod+K, Mod+O, the field atop the sidebar and the narrow
-// layout's magnifying glass. Typing lists notes by title and path and open tasks through ranked
-// search (R-3.2.29), then the matching commands; a leading `>` lists commands only; the last row is
+// layout's magnifying glass. Typing lists notes by title and path, open tasks and PDF pages
+// (R-3.2.48) through ranked search (R-3.2.29), then the matching commands; a leading `>` lists commands only; the last row is
 // always "Search everywhere", which opens the search page (R-3.6.55) with the text. While the
 // field is empty, the notes opened lately on this device (../notes/recent.ts) come first.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -25,6 +25,8 @@ import { useTabTitle } from "../layout/tabTitle";
 export const NOTE_LIMIT = 10;
 /** How many tasks it lists. */
 export const TASK_LIMIT = 5;
+/** How many PDF hits it lists, after the tasks (R-3.6.54; §Q3 of docs/proposals/pdf-search.md). */
+export const FILE_LIMIT = 3;
 /** How long typing pauses before the field is searched. */
 export const SEARCH_DELAY_MS = 120;
 /** What makes the rest of the text a command filter only. */
@@ -36,6 +38,7 @@ type Choice =
   | { readonly kind: "tab"; readonly id: string; readonly route: Route; readonly current: boolean }
   | { readonly kind: "note"; readonly vault: VaultId; readonly path: NotePath; readonly title: string; readonly recent: boolean }
   | { readonly kind: "task"; readonly vault: VaultId; readonly path: NotePath; readonly line: number; readonly title: string }
+  | { readonly kind: "file"; readonly vault: VaultId; readonly path: NotePath; readonly page: number; readonly title: string }
   | { readonly kind: "command"; readonly command: Command }
   | { readonly kind: "search"; readonly text: string };
 
@@ -92,10 +95,10 @@ export function SearchOrCommand({
 }: {
   readonly commands: readonly Command[];
   readonly onClose: () => void;
-  /** Opens a note, at a task's line for a task. */
-  readonly onOpen: (vault: VaultId, path: NotePath, line?: number) => void;
+  /** Opens a note, at a task's line for a task; a PDF at its page. */
+  readonly onOpen: (vault: VaultId, path: NotePath, line?: number, page?: number) => void;
   /** Mod+Enter: opens a note in the other pane (R-3.6.107); without it, as Enter does. */
-  readonly onOpenBeside?: (vault: VaultId, path: NotePath, line?: number) => void;
+  readonly onOpenBeside?: (vault: VaultId, path: NotePath, line?: number, page?: number) => void;
   /** Opens the search page with the text ("Search everywhere"). */
   readonly onSearch: (text: string) => void;
   /** The open tabs, listed first while the field is empty (a phone, R-3.6.111). */
@@ -164,6 +167,7 @@ export function SearchOrCommand({
           : Promise.all([
               core.search(scope, { text: settled, kind: "notes", titles: true, limit: NOTE_LIMIT, locale: intl.locale }),
               core.search(scope, { text: settled, kind: "tasks", status: "open", limit: TASK_LIMIT, locale: intl.locale }),
+              core.search(scope, { text: settled, kind: "files", limit: FILE_LIMIT, locale: intl.locale }),
             ]),
       ),
     [core, scope, revision, wanted, settled, intl.locale],
@@ -184,9 +188,10 @@ export function SearchOrCommand({
       );
     }
     if (wanted && !empty && found.status === "ready" && found.value.ok && found.value.value !== null) {
-      const [noteHits, taskHits] = found.value.value;
+      const [noteHits, taskHits, fileHits] = found.value.value;
       items.push(...noteHits.hits.filter((h) => h.kind === "note").map((h) => ({ kind: "note" as const, vault: h.vault, path: h.path, title: h.title, recent: false })));
       items.push(...taskHits.hits.filter((h) => h.kind === "task").map((h) => ({ kind: "task" as const, vault: h.vault, path: h.path, line: h.line, title: h.title })));
+      items.push(...fileHits.hits.filter((h) => h.kind === "file").map((h) => ({ kind: "file" as const, vault: h.vault, path: h.path, page: h.page ?? 1, title: h.title })));
     }
     const matching = filterCommands(commands, query, intl.locale);
     for (const group of ["navigate", "actions"] as const) items.push(...matching.filter((c) => c.group === group).map((command) => ({ kind: "command" as const, command })));
@@ -210,6 +215,7 @@ export function SearchOrCommand({
       if (choice.kind === "tab") onTab?.(choice.id);
       else if (choice.kind === "note") open(choice.vault, choice.path);
       else if (choice.kind === "task") open(choice.vault, choice.path, choice.line);
+      else if (choice.kind === "file") open(choice.vault, choice.path, undefined, choice.page);
       else if (choice.kind === "command") choice.command.run();
       else onSearch(choice.text);
     },
@@ -247,6 +253,7 @@ export function SearchOrCommand({
     { key: "recent", label: t("notes.recent"), test: (c) => c.kind === "note" && c.recent },
     { key: "notes", label: t("nav.notes"), test: (c) => c.kind === "note" && !c.recent },
     { key: "tasks", label: t("sidebar.tasks"), test: (c) => c.kind === "task" },
+    { key: "files", label: t("search.kind.files"), test: (c) => c.kind === "file" },
     { key: "navigate", label: t("palette.group.navigate"), test: (c) => c.kind === "command" && c.command.group === "navigate" },
     { key: "actions", label: t("palette.group.actions"), test: (c) => c.kind === "command" && c.command.group === "actions" },
   ]);
@@ -256,10 +263,10 @@ export function SearchOrCommand({
 
   const option = ({ c, i }: Indexed<Choice>) => (
     <ListOption
-      key={c.kind === "command" ? `command:${c.command.id}` : c.kind === "search" ? "search" : c.kind === "tab" ? `tab:${c.id}` : `${c.kind}:${c.vault}:${c.path}:${c.kind === "task" ? String(c.line) : ""}`}
+      key={c.kind === "command" ? `command:${c.command.id}` : c.kind === "search" ? "search" : c.kind === "tab" ? `tab:${c.id}` : `${c.kind}:${c.vault}:${c.path}:${c.kind === "task" ? String(c.line) : c.kind === "file" ? String(c.page) : ""}`}
       id={optionId(i)}
       selected={i === selected}
-      className={`palette__option${c.kind === "note" || c.kind === "task" ? " palette__option--hit" : ""}${c.kind === "search" ? " palette__option--search" : ""}`}
+      className={`palette__option${c.kind === "note" || c.kind === "task" || c.kind === "file" ? " palette__option--hit" : ""}${c.kind === "search" ? " palette__option--search" : ""}`}
       onPick={() => {
         run(c);
       }}
@@ -287,7 +294,15 @@ export function SearchOrCommand({
         </>
       ) : (
         <>
-          <span className="palette__hit-title">{c.title}</span>
+          <span className="palette__hit-title">
+            {c.title}
+            {c.kind === "file" && (
+              <>
+                {GLYPHS.separator}
+                {t("search.page", { page: intl.formatNumber(c.page) })}
+              </>
+            )}
+          </span>
           <span className="palette__hit-path">
             {several && (
               <>

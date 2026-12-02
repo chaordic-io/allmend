@@ -1056,23 +1056,30 @@ fn scale_r_3_2_46_scorecards_of_a_million_records() {
         closed_with_parent: &never,
     };
     let window = |d: i64| now.checked_sub(SignedDuration::from_hours(24 * d)).unwrap();
-    // Warm: the table is read once before timing.
-    let _ = s.takings(window(30), now, STALE, &look);
-    let started = Instant::now();
-    let one: Vec<Taking> = s.takings_of(Some("a3"), window(30), now, STALE, &look);
-    let card = started.elapsed();
-    let started = Instant::now();
-    let all = s.takings(window(90), now, STALE, &look);
-    let table = started.elapsed();
+    // The bounds are on the warm runs (`test_support::bench`): a first run can wait on the
+    // machine, not the code (the binary's pages read back from disk), and answers the same.
+    let mut one: Vec<Taking> = Vec::new();
+    let card = test_support::bench::first_and_warm_of("one agent 30 d", &["a3"], |agent| {
+        one = s.takings_of(Some(*agent), window(30), now, STALE, &look);
+        one.len()
+    });
+    let mut all = 0;
+    let table = test_support::bench::first_and_warm_of("all 90 d", &[90], |days| {
+        all = s.takings(window(*days), now, STALE, &look).len();
+        all
+    });
     eprintln!("absorb {absorbed:?}, one agent 30 d {card:?}, all 90 d {table:?}");
-    assert!(!one.is_empty() && all.len() > one.len());
+    assert!(!one.is_empty() && all > one.len());
     assert!(
         absorbed < Duration::from_secs(60),
         "absorb took {absorbed:?}"
     );
-    assert!(card < Duration::from_millis(50), "a card took {card:?}");
     assert!(
-        table < Duration::from_millis(300),
+        card.warm < Duration::from_millis(50),
+        "a card took {card:?}"
+    );
+    assert!(
+        table.warm < Duration::from_millis(300),
         "the table took {table:?}"
     );
 }

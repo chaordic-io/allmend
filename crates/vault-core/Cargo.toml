@@ -35,6 +35,9 @@ diffy.workspace = true
 toml = { workspace = true, features = ["parse", "display", "serde", "std"] }
 # `config.toml` edited in place (R-3.3.88): only the agent keys change, comments and layout stay.
 toml_edit.workspace = true
+# PDF text for search (R-3.2.48): lopdf reads the document, our walk of each page's content
+# stream makes the text (docs/decisions/2026-12-02-pdf-text-is-read-with-lopdf-and-our-own-content-walk.md).
+lopdf.workspace = true
 
 # Vault IO (`vault`, `history`): native-only parts stay off wasm32 so the core still builds for the web.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -45,12 +48,15 @@ notify = { workspace = true, optional = true }
 tantivy = { workspace = true, features = ["mmap"] }
 getrandom = "0.4.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "json"], optional = true }
+# The PDF helper's own memory (R-3.2.48): its watchdog ends it over the limit (Linux, macOS, Windows).
+memory-stats = "1.2.0"
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
+lopdf = { workspace = true, features = ["wasm_js"] }
 
 [dev-dependencies]
 # The HTTP transport for the end-to-end sync tests against a real allmend-server (tests/syncclient).

@@ -425,8 +425,10 @@ async fn r_3_3_40_every_tool_through_mcp() {
         assert_eq!(hit["kind"], "task");
         assert_eq!(hit["title"], "Draft copy #writing", "{hit}");
     }
+    // `files` is a kind since R-3.2.48 (R-3.3.76: notes, tasks, files or all); another word is
+    // refused.
     assert_eq!(
-        err(&client, "search", json!({"query": "x", "kind": "files"})).await["code"],
+        err(&client, "search", json!({"query": "x", "kind": "pages"})).await["code"],
         "invalid_input"
     );
 
@@ -2867,4 +2869,76 @@ async fn r_3_3_106_list_people_names_whom_a_task_can_be_assigned_to() {
         );
         client.cancel().await.unwrap();
     }
+}
+
+#[test]
+fn r_3_2_48_search_takes_kind_files_and_a_pdf_hit_carries_its_page() {
+    // R-3.2.48, R-3.3.76: a PDF's pages, as a scan hands them to the session, are found through
+    // the tool with `kind: files`; a hit has kind `file`, its page and its other pages.
+    use vault_core::pdf::PdfState;
+    use vault_core::pdf::cache::{CacheEntry, PageText};
+    use vault_core::session::Hashed;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(dir.join("manual.pdf"), b"%PDF stand-in").unwrap();
+    let service = service_in(dir);
+    let hash = "c".repeat(64);
+    {
+        let s = service.session();
+        s.pdf_record(
+            &[Hashed {
+                path: vault_core::paths::VaultPath::new("manual.pdf").unwrap(),
+                hash: hash.clone(),
+                stamp: None,
+                len: 13,
+            }],
+            false,
+        )
+        .unwrap();
+        let mut e = CacheEntry::new();
+        e.pages = 3;
+        e.next = 4;
+        e.state = PdfState::Done;
+        e.read = (1..=3)
+            .map(|page| PageText {
+                page,
+                text: format!("The gearbox manual, page {page}."),
+            })
+            .collect();
+        s.pdf_take_in(&hash, &e).unwrap();
+    }
+    let call = |name: &str, args: Value| service.call(name, args, &Actor::Cli, false);
+    let v = call("search", json!({"query": "gearbox", "kind": "files"})).unwrap();
+    assert_eq!(v["total"], 1);
+    let hit = &v["hits"][0];
+    assert_eq!(hit["kind"], "file");
+    assert_eq!(hit["path"], "manual.pdf");
+    assert_eq!(hit["page"], 1);
+    assert_eq!(hit["more_pages"], json!([2, 3]));
+    assert_eq!(hit["snippet"], "The gearbox manual, page 1.");
+    let notes = call("search", json!({"query": "gearbox", "kind": "notes"})).unwrap();
+    assert_eq!(notes["total"], 0);
+    assert!(call("search", json!({"query": "gearbox", "kind": "pages"})).is_err());
+}
+
+#[test]
+fn r_3_3_76_the_search_description_says_pdfs_are_searched_only_through_local_mcp() {
+    // Review question vault-mcp#1 (assumed 2026-12-02, not confirmed): allmend-server serves
+    // this tool table but reads no PDF, so the description must not promise PDF hits there.
+    let search = TOOLS.iter().find(|t| t.name == "search").unwrap();
+    assert!(
+        search
+            .description
+            .contains("PDF text is searched only through the local `allmend mcp`"),
+        "{}",
+        search.description
+    );
+    assert!(
+        search
+            .description
+            .contains("a sync server (allmend-server) doesn't read PDFs yet"),
+        "{}",
+        search.description
+    );
 }

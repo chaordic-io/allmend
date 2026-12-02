@@ -19,13 +19,45 @@ mod tests;
 use crate::format::ParsedNote;
 use crate::paths::VaultPath;
 
-/// One document of the index: a note, or one of its tasks.
+/// One hit per PDF (R-3.2.48, §Q4 of the proposal): each file's matching pages, `(score, file,
+/// page)`, become one entry `(score, file, best page, the others)`. The best page (ties by the
+/// lower page) stands for the file with its score; the others follow best first. One rule for
+/// the index's search and the web build's candidates.
+pub(crate) fn by_file<K: Eq + std::hash::Hash>(
+    pages: impl IntoIterator<Item = (f32, K, u32)>,
+) -> Vec<(f32, K, u32, Vec<u32>)> {
+    let mut files: std::collections::HashMap<K, Vec<(f32, u32)>> = std::collections::HashMap::new();
+    for (score, file, page) in pages {
+        files.entry(file).or_default().push((score, page));
+    }
+    files
+        .into_iter()
+        .map(|(file, mut pages)| {
+            pages.sort_by(|a, b| {
+                b.0.partial_cmp(&a.0)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(a.1.cmp(&b.1))
+            });
+            let (score, best) = pages[0];
+            (
+                score,
+                file,
+                best,
+                pages[1..].iter().map(|(_, p)| *p).collect(),
+            )
+        })
+        .collect()
+}
+
+/// One document of the index: a note, one of its tasks, or a page of a PDF (R-3.2.48).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Doc {
-    /// The note.
+    /// The note, or the PDF.
     pub path: VaultPath,
     /// The task's position in the note, `None` for the note itself.
     pub task: Option<usize>,
+    /// The PDF's page, 1-based; `None` for a note or task.
+    pub page: Option<u32>,
 }
 
 /// Where an index is kept.

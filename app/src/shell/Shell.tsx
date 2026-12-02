@@ -317,7 +317,13 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
     [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel, shiftLabel, hasVault, openSearchPage, openDaily, canPrint, print, newFromTemplate, startProcedure, newProcedure, noteBookmark, narrow, layoutActions, route, tabCount, desktop, closeTab, paneTabs, nextTab, previousTab, split, room, toggleSplit, moveActive],
   );
 
-  const noteRoute = (noteVault: string, path: string, line: number | undefined): Route => ({ section: "notes", path, ...(line === undefined ? {} : { line }), ...((vaults?.length ?? 0) > 1 ? { vault: noteVault } : {}) });
+  const noteRoute = (noteVault: string, path: string, line: number | undefined, page?: number): Route => ({
+    section: "notes",
+    path,
+    ...(line === undefined ? {} : { line }),
+    ...(page === undefined ? {} : { page }),
+    ...((vaults?.length ?? 0) > 1 ? { vault: noteVault } : {}),
+  });
   const shortcut = (chord: Chord) => ({ label: formatChord(chord, keyboardPlatform, modLabel, shiftLabel), aria: ariaChord(chord, keyboardPlatform) });
   const title = t(TITLES[route.section]);
 
@@ -429,12 +435,12 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
             <SearchOrCommand
               commands={commands}
               onClose={close}
-              onOpen={(noteVault, path, line) => {
-                navigate(noteRoute(noteVault, path, line));
+              onOpen={(noteVault, path, line, page) => {
+                navigate(noteRoute(noteVault, path, line, page));
               }}
               // Mod+Enter opens it in the other pane (R-3.6.54, R-3.6.107).
-              onOpenBeside={(noteVault, path, line) => {
-                layoutActions.openBeside(noteRoute(noteVault, path, line));
+              onOpenBeside={(noteVault, path, line, page) => {
+                layoutActions.openBeside(noteRoute(noteVault, path, line, page));
               }}
               // On a phone the open tabs are listed while the field is empty (R-3.6.111).
               {...(narrow && tabCount > 1 ? { openTabs, onTab: activateTab } : {})}

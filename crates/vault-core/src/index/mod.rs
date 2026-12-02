@@ -47,6 +47,8 @@ pub use view::{
     ViewInfo, ViewQuery,
 };
 
+pub(crate) use view::NoteTasks;
+
 use derived::Derived;
 use record::FileEntry;
 

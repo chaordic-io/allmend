@@ -195,7 +195,7 @@ describe("R-3.6.98: links while a title is edited", () => {
 
   it("Mod+K opens the picker at the selection; the link goes in as the core writes it, and the edit goes on", async () => {
     const { field, core } = await editing("Water the plants", (core) => {
-      core.data.ranked["plants"] = [{ kind: "note", vault: VAULT.id, path: "Garden.md" as NotePath, line: 1, title: "Garden", snippet: "", highlights: [], score: 1, task: null }];
+      core.data.ranked["plants"] = [{ kind: "note", vault: VAULT.id, path: "Garden.md" as NotePath, line: 1, title: "Garden", snippet: "", highlights: [], score: 1, task: null, page: null, more_pages: [] }];
     });
     act(() => {
       (field as HTMLInputElement).setSelectionRange(10, 16);

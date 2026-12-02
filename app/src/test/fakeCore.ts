@@ -49,6 +49,7 @@ import type {
   RankedHit,
   RuleRepeat,
   SearchHit,
+  SearchIndexStatus,
   SearchRequest,
   SearchResult,
   SortKey,
@@ -161,6 +162,8 @@ export interface FakeData {
    * filters them; it ranks nothing and parses no query.
    */
   ranked: Record<string, RankedHit[]>;
+  /** What `searchStatus` answers per vault (R-3.2.48); a vault without one has an empty index and no PDFs. */
+  searchStatus: Record<string, SearchIndexStatus>;
   /** The words a ranked search reports as searched, by the request's text (default: the text split at spaces). */
   rankedWords: Record<string, string[]>;
   history: ChangeEntry[];
@@ -291,6 +294,8 @@ export interface FakeCore extends CoreApi {
   readonly previews: { text: string; ignored: readonly Span[]; locale: string; vault?: VaultId; dateOrder?: DateOrder | null }[];
   /** Every ranked search, in order (R-3.6.54, R-3.6.55). */
   readonly searched: { scope: VaultScope; request: SearchRequest }[];
+  /** Every readPdfsAgain call, in order (R-3.2.48). */
+  readonly pdfCalls: { vault: VaultId; again: true }[];
   /** Every queryTasks call's query and status choice, in order. */
   readonly queried: { query: TaskQuery; status: StatusChoice | undefined; assign?: AssignChoice | undefined }[];
   /** Unavailable folders a retry still can't reach (R-3.6.33). */
@@ -524,6 +529,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     templateTexts: {},
     search: [],
     ranked: {},
+    searchStatus: {},
     rankedWords: {},
     history: [],
     versions: {},
@@ -655,6 +661,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     previews: [],
     queried: [],
     searched: [],
+    pdfCalls: [],
     attached: [],
     added: [],
     contextAsked: [],
@@ -972,7 +979,10 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         core.searched.push({ scope, request });
         const hits = (data.ranked[request.text] ?? [])
           .filter((hit) => scope.kind === "all" || hit.vault === scope.vault)
-          .filter((hit) => (request.kind ?? "all") === "all" || (request.kind === "notes") === (hit.kind === "note"))
+          .filter((hit) => {
+            const kind = request.kind ?? "all";
+            return kind === "all" || ({ notes: "note", tasks: "task", files: "file" } as const)[kind] === hit.kind;
+          })
           .filter((hit) => {
             const status = request.status ?? "all";
             if (hit.task === null || status === "all") return true;
@@ -980,6 +990,17 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           });
         const words = data.rankedWords[request.text] ?? request.text.split(/\s+/).filter((w) => w !== "");
         return { hits: hits.slice(0, request.limit ?? 20), total: hits.length, words, filter: null };
+      }),
+    searchStatus: (scope) =>
+      answer("searchStatus", () =>
+        data.vaults
+          .filter((v) => scope.kind === "all" || v.id === scope.vault)
+          .map((v): SearchIndexStatus => data.searchStatus[v.id] ?? emptySearchStatus(v.id)),
+      ),
+    readPdfsAgain: (vault) =>
+      answer("readPdfsAgain", () => {
+        core.pdfCalls.push({ vault, again: true });
+        return data.searchStatus[vault]?.pdfs.total ?? 0;
       }),
     applyOps: (vault, ops) =>
       answer("applyOps", () => {
@@ -1268,4 +1289,19 @@ function zeroStats(kind: Stats["kind"]): Stats {
     case "agents":
       return { kind, from: "2026-10-29", to: "2026-11-25", project: null, tag: null, same_work: null, agents: [] };
   }
+}
+
+/** A vault's search index with nothing in it and no PDFs (R-3.3.76, R-3.2.48). */
+export function emptySearchStatus(vault: VaultId): SearchIndexStatus {
+  return {
+    vault,
+    storage: "disk",
+    language: "english",
+    notes: 0,
+    tasks: 0,
+    bytes: 0,
+    updated: null,
+    pdfs: { total: 0, done: 0, partial: 0, pending: 0, read: 0, skipped_pages: 0, pages: 0, not_read: [] },
+    scanning: false,
+  };
 }

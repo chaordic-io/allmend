@@ -2636,6 +2636,7 @@ mod line_endings;
 mod links;
 mod lists;
 mod overwrites;
+mod pdfs;
 mod people;
 mod people_list;
 mod procedures;

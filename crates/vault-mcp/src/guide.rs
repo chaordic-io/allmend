@@ -37,9 +37,10 @@ a `[[link]]` names it.
 | `allmend claim <id> [--as <who>] [--instance <name>] [--force]` | claim a task: set the vault's claim status and assign it, only if nobody else holds it (exit 7 with who holds it); with a sync server, only once the server has committed it (offline: exit 6) |
 | `allmend release <id> [--as <who>] [--instance <name>]` | release a claim: remove the claim status and the assignee the claim added; an agent releases only its own |
 | `allmend next --for <who> [--claim] [--instance <name>]` | the next task for an assignee (the first claimable open one by priority, then due date); `--claim` claims it |
-| `allmend search <words…> [--kind notes\|tasks\|all] [--limit N]` | ranked full-text search over notes and tasks, best first, with snippets; `"phrases"`, and query terms (`#tag`, `due:`, `is:`) filter |
-| `allmend index status` | the device's search index: notes, tasks, size, language, last update |
-| `allmend index rebuild` | rebuild the search index from the notes |
+| `allmend search <words…> [--kind notes\|tasks\|files\|all] [--limit N]` | ranked full-text search over notes, tasks and the text of PDFs, best first, with snippets; a PDF hit gives its page (`file <path> p.<page>`); `"phrases"`, and query terms (`#tag`, `due:`, `is:`) filter |
+| `allmend index status` | the device's search index: notes, tasks, PDFs read, size, language, last update |
+| `allmend index rebuild [--pdfs]` | rebuild the search index from the notes and the PDF text already read; `--pdfs` reads every PDF again |
+| `allmend index update [--retry]` | read the vault's PDFs now, to the end; `--retry` tries those too large to open again |
 | `allmend daily [--date YYYY-MM-DD]` | print the path of today's daily note (`daily_note` in the config), creating the note when it is missing |
 | `allmend lint [--fix]` | check the vault; `--fix` writes the canonical forms |
 | `allmend attach <file> --note <note>` | copy a file into the attachments folder and link it from the note |

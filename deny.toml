@@ -20,6 +20,13 @@ allow = [
     # dtoa-short, option-ext). Pending the product owner's licence call: .agents/work/main.md "Assumptions to confirm".
     "MPL-2.0",
 ]
+# NCSA (permissive, BSD-like; LLVM's libFuzzer) for libfuzzer-sys only, which only the fuzz targets'
+# own workspace links (crates/vault-core/fuzz, `make fuzz`; never shipped). Pinned to its version so a
+# new one is looked at again. Review question dependencies#1 (assumed 2026-12-02, not confirmed:
+# the licence call is the product owner's); decision 2026-12-02-ncsa-is-allowed-for-libfuzzer-sys-only.
+exceptions = [
+    { crate = "libfuzzer-sys@0.4.13", allow = ["NCSA"] },
+]
 private = { ignore = true }
 # The allow list is a policy, not an inventory: licences not used yet are fine.
 unused-allowed-license = "allow"

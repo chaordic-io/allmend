@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CoreEvent, NotePath, VaultId } from "./types";
 import { createWasmCore, REFRESH_MS, type ClientLike } from "./wasm";
+import type { PdfEntry } from "./pdfScan";
 import { fakeModule } from "../test/fakeWasm";
 import { BROWSER_VAULT, registerFolder } from "./webStorage";
 
@@ -532,5 +533,171 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     const events = await browserVaultWithOutsideChange();
     await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
     expect(events).toContainEqual({ kind: "vaultChanged", vault: "browser", paths: ["Inbox.md"] });
+  });
+});
+
+/**
+ * A module with PDF support over the fake vault: a worker that opens a one-page PDF and ends it
+ * after `pageMs` (0: at once), the cache in `cached`, every worker's start page in `workers` and
+ * every terminate counted.
+ */
+function pdfModule(fake: ReturnType<typeof fakeModule>, pageMs = 0) {
+  const cached = new Map<string, unknown>();
+  const workers: number[] = [];
+  const terminated: number[] = [];
+  const module = {
+    ...fake.module,
+    pdf: {
+      contentHash: (bytes: Uint8Array) => `h${String(bytes.length)}`,
+      entryNew: (): PdfEntry => ({ state: "partial", next: 1, pages: 0 }),
+      entryApply: (entry: PdfEntry, line: string): PdfEntry => (line.startsWith('{"done"') ? { ...entry, state: "done" } : entry),
+      entrySkip: (entry: PdfEntry): PdfEntry => ({ ...entry, state: "too-large" }),
+      entryCurrent: () => true,
+      worker: () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        return {
+          start: (_bytes: Uint8Array, start: number, on: (m: { line: string }) => void) => {
+            workers.push(start);
+            on({ line: '{"open":true,"pages":1}' });
+            timer = setTimeout(() => {
+              on({ line: '{"done":true,"pages":1}' });
+            }, pageMs);
+          },
+          terminate: () => {
+            clearTimeout(timer);
+            terminated.push(workers.length);
+          },
+        };
+      },
+      cache: (walId: string) => ({
+        get: (h: string) => Promise.resolve(cached.get(`${walId}|${h}`) as never),
+        put: (h: string, e: unknown) => {
+          cached.set(`${walId}|${h}`, e);
+          return Promise.resolve();
+        },
+        retain: () => Promise.resolve(),
+        clear: () => {
+          cached.clear();
+          return Promise.resolve();
+        },
+      }),
+      limits: { fileMs: 60_000, pageMs: 60_000, openMs: 500 },
+      idleMs: 10,
+    },
+  };
+  return { module, cached, workers, terminated };
+}
+
+/** The browser vault opened on `pdf`'s module, its one PDF `a.pdf` (five bytes) still to read. */
+async function openWithPdf(fake: ReturnType<typeof fakeModule>, pdf: ReturnType<typeof pdfModule>, report?: (error: unknown, operation: string) => void) {
+  const core = createWasmCore(() => Promise.resolve(pdf.module), report === undefined ? {} : { report });
+  const v = (await core.openVault(BROWSER_VAULT)).id;
+  const vault = fake.vaults[0];
+  if (vault === undefined) throw new Error("no vault");
+  vault.pdfPlan = () => ({ items: [{ path: "a.pdf", len: 5 }] });
+  vault.pdfRecord = (hashed) => hashed;
+  return { core, v, vault };
+}
+
+describe("R-3.2.48: PDFs in the web core", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("reads the vault's PDFs in a worker after opening, takes their text in, and keeps it in the vault's cache", async () => {
+    const fake = fakeModule({});
+    const { module, cached, workers } = pdfModule(fake);
+    let plan = { items: [{ path: "a.pdf", len: 3 }] };
+    const core = createWasmCore(() => Promise.resolve(module));
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    const vault = fake.vaults[0];
+    if (vault === undefined) throw new Error("no vault");
+    // The fake vault lists one PDF and says it is still to read.
+    let plans = 0;
+    vault.pdfPlan = () => {
+      plans += 1;
+      return plan;
+    };
+    vault.pdfRecord = (hashed) => hashed;
+    await vi.waitFor(() => {
+      expect(vault.calls).toContain("pdfTakeIn h5");
+    });
+    expect(workers).toEqual([1]);
+    // The fake reads a file as its path's bytes: "a.pdf", five of them.
+    expect(cached.get("browser|h5")).toMatchObject({ state: "done" });
+    expect(vault.calls).toContain("setPdfScanning true");
+    // The status and "Read PDFs again" go to the vault's module; reading again empties the cache.
+    expect(await core.searchStatus({ kind: "vault", vault: v }, "de-CH")).toEqual([{ vault: "v", pdfs: { total: 0 } }]);
+    expect(vault.calls).toContain("searchIndexStatus de-CH");
+    expect(await core.readPdfsAgain(v)).toBe(2);
+    expect(cached.size).toBe(0);
+    // Closed: the scan stops; no pass looks at the vault again.
+    plan = { items: [] };
+    await core.closeVault(v);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const after = plans;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(plans).toBe(after);
+  });
+
+  it("reads PDFs whatever an earlier build kept for its switch (always on, §Q8 (b))", async () => {
+    // An earlier build kept "Search inside PDFs" off in local storage; it is ignored, not removed.
+    window.localStorage.setItem(`pdf-search:${BROWSER_VAULT}`, "off");
+    const fake = fakeModule({});
+    const pdf = pdfModule(fake);
+    const { core, v, vault } = await openWithPdf(fake, pdf);
+    await vi.waitFor(() => {
+      expect(vault.calls).toContain("pdfTakeIn h5");
+    });
+    expect(pdf.workers).toEqual([1]);
+    expect(vault.calls.some((c) => c.startsWith("setPdfSearch"))).toBe(false);
+    expect(window.localStorage.getItem(`pdf-search:${BROWSER_VAULT}`)).toBe("off");
+    await core.closeVault(v);
+  });
+
+  it("read again during a pass: the PDF being read keeps nothing of that read and is read anew", async () => {
+    const fake = fakeModule({});
+    const pdf = pdfModule(fake, 200);
+    const { core, v } = await openWithPdf(fake, pdf);
+    await vi.waitFor(() => {
+      expect(pdf.workers).toEqual([1]);
+    });
+    await core.readPdfsAgain(v);
+    await vi.waitFor(() => {
+      expect(pdf.terminated.length).toBeGreaterThan(0);
+    });
+    // A new pass reads it from its first page, and keeps that read.
+    await vi.waitFor(() => {
+      expect(pdf.workers).toEqual([1, 1]);
+      expect(pdf.cached.get("browser|h5")).toMatchObject({ state: "done" });
+    });
+    await core.closeVault(v);
+  });
+
+  it("a PDF the refresh reports changed is hashed again, and a failed pass goes to the report", async () => {
+    const fake = fakeModule({ changed: ["a.pdf"] });
+    const pdf = pdfModule(fake);
+    const report = vi.fn();
+    const { core, v, vault } = await openWithPdf(fake, pdf, report);
+    await vi.waitFor(() => {
+      expect(pdf.cached.get("browser|h5")).toMatchObject({ state: "done" });
+    });
+    const reads = () => vault.calls.filter((c) => c === "readFile").length;
+    const before = reads();
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+    vault.pdfPlan = () => {
+      throw new Error("plan failed");
+    };
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => {
+      expect(report).toHaveBeenCalledWith(new Error("plan failed"), "pdfScan");
+    });
+    // Reported once, not on every pass while it fails.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(report.mock.calls.filter(([, op]) => op === "pdfScan")).toHaveLength(1);
+    await core.closeVault(v);
   });
 });

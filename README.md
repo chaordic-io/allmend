@@ -62,7 +62,9 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   hotkey in the app or `allmend add` in a terminal. Date phrases are read in English for now. On
   Linux the global hotkey works under X11 only; under Wayland, bind a desktop shortcut to
   `allmend add --gui`, which opens the app's quick capture (starting the app if it isn't running).
-- **Ranked full-text search** across your vaults.
+- **Ranked full-text search** across your vaults, the text of your PDFs included: read in the
+  background, page by page, and found with the page it is on (scanned PDFs without text, and
+  encrypted ones, are not read).
 - **Insights:** a note's local graph beside it (the notes it links to and that link to it, and its
   tasks; navigable with the keyboard and listed as text), and an Insights page with the
   vault's link graph (grouped by folder above 2,000 notes, a folder opening on a click), note

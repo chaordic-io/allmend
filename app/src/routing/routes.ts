@@ -35,8 +35,8 @@ export type Route =
   /** The Insights page on one of its tabs (R-3.6.127); without one, the graph. */
   | { readonly section: "insights"; readonly tab?: InsightsTab }
   | { readonly section: "views"; readonly path?: string; readonly vault?: string }
-  /** A note, optionally scrolled to a 1-based line (task `o`, 06). */
-  | { readonly section: "notes"; readonly path?: string; readonly line?: number; readonly vault?: string }
+  /** A note, optionally scrolled to a 1-based line (task `o`, 06); a PDF, optionally at a 1-based page (R-3.6.63, R-3.2.48). */
+  | { readonly section: "notes"; readonly path?: string; readonly line?: number; readonly page?: number; readonly vault?: string }
   | { readonly section: "projects"; readonly key?: string; readonly tab?: ProjectTab; readonly vault?: string };
 
 /** Where the app opens. */
@@ -141,9 +141,12 @@ export function parseHash(hash: string): Route | null {
       if (rest.length === 0) return params.size === 0 ? { section: head } : null;
       if (tail === "") return null;
       const line = params.get("line");
-      if (line === undefined) return others === 0 ? { section: head, path: tail, ...inVault } : null;
-      if (others !== 1 || !/^[1-9][0-9]{0,8}$/.test(line)) return null;
-      return { section: head, path: tail, line: Number(line), ...inVault };
+      const page = params.get("page");
+      if (line === undefined && page === undefined) return others === 0 ? { section: head, path: tail, ...inVault } : null;
+      // One of the two, never both: a line is a note's, a page a PDF's.
+      const [key, value] = line === undefined ? (["page", page] as const) : (["line", line] as const);
+      if (others !== 1 || value === undefined || !/^[1-9][0-9]{0,8}$/.test(value)) return null;
+      return { section: head, path: tail, [key]: Number(value), ...inVault };
     }
     case "projects": {
       if (rest.length === 0) return params.size === 0 ? { section: head } : null;
@@ -171,6 +174,7 @@ export function formatHash(route: Route): string {
       if (route.path === undefined) return base;
       return `${base}/${encodePath(route.path)}${queryOf([
         ["line", route.line === undefined ? undefined : String(route.line)],
+        ["page", route.page === undefined || route.line !== undefined ? undefined : String(route.page)],
         ["vault", route.vault],
       ])}`;
     case "search":

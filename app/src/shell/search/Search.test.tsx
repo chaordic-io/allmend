@@ -21,7 +21,7 @@ function hit(kind: "note" | "task", path: string, title: string, snippet: string
     const at = snippet.indexOf(word);
     return { start: map.toByte(at), end: map.toByte(at + word.length) };
   });
-  return { kind, vault: VAULT.id, path: path as NotePath, line: 1, title, snippet, highlights, score: 1, task: null, ...extra };
+  return { kind, vault: VAULT.id, path: path as NotePath, line: 1, title, snippet, highlights, score: 1, task: null, page: null, more_pages: [], ...extra };
 }
 
 function taskHit(row: TaskRow, snippet: string, marked: readonly string[]): RankedHit {

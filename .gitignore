@@ -10,6 +10,11 @@ node_modules/
 app/dist/
 app/src-tauri/gen/
 crates/vault-wasm/pkg/
+crates/pdf-wasm/pkg/
+crates/vault-core/fuzz/target/
+crates/vault-core/fuzz/corpus/
+crates/vault-core/fuzz/artifacts/
+crates/vault-core/fuzz/coverage/
 crates/vault-wasm/js/node_modules/
 crates/vault-wasm/js/coverage/
 app/coverage/

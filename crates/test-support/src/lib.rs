@@ -1,12 +1,15 @@
 //! Test harnesses shared by the crates' integration tests (dev-dependency only, never in a shipped
 //! binary): containers under Docker or Podman ([`Container`]), `SeaweedFS` ([`Seaweed`]) and
 //! Postgres ([`Postgres`]) in them, an `allmend-server` process ([`Server`]), a JSON request helper
-//! ([`api`]), and a fault-injecting proxy in front of a store ([`Proxy`]). Everything but the
-//! proxy is blocking; async tests call it through `spawn_blocking`.
+//! ([`api`]), a fault-injecting proxy in front of a store ([`Proxy`]), and PDFs ([`pdf`]). Everything but the
+//! proxy is blocking; async tests call it through `spawn_blocking`. [`bench`] times the
+//! release-build benchmarks.
 //!
 //! These tests never skip: without a working container engine they fail (E5).
 
+pub mod bench;
 mod engine;
+pub mod pdf;
 mod postgres;
 mod proxy;
 mod seaweed;

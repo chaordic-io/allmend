@@ -255,6 +255,62 @@ struct VaultTaskResult {
     result: TaskQueryResult,
 }
 
+/// `contentHash`: the SHA-256 of `bytes` as the core names content (64 lowercase hex digits),
+/// the PDF cache's key (R-3.2.48).
+#[wasm_bindgen(js_name = contentHash)]
+#[must_use]
+pub fn content_hash(bytes: &[u8]) -> String {
+    vault_core::vault::ContentHash::of(bytes).to_hex()
+}
+
+/// `pdfEntryNew`: a cache entry with nothing read (R-3.2.48).
+///
+/// # Errors
+/// Never in practice.
+#[wasm_bindgen(js_name = pdfEntryNew)]
+pub fn pdf_entry_new() -> Result<JsValue, JsValue> {
+    to_js(&vault_core::pdf::cache::CacheEntry::new())
+}
+
+/// `pdfEntryApply`: a cache entry after one line of the extractor's output (R-3.2.48); a line
+/// that is not one changes nothing.
+///
+/// # Errors
+/// When `entry` is not a cache entry.
+#[wasm_bindgen(js_name = pdfEntryApply)]
+pub fn pdf_entry_apply(entry: JsValue, line: &str) -> Result<JsValue, JsValue> {
+    let mut e: vault_core::pdf::cache::CacheEntry = from_js(entry)?;
+    if let Some(l) = vault_core::pdf::protocol::parse(line.as_bytes()) {
+        e.apply(l);
+    }
+    to_js(&e)
+}
+
+/// `pdfEntrySkip`: a cache entry after the extractor ended without its last line for `reason`
+/// (`time`, `memory`, `crash`; `too-much-text` is only ever a page's, set by its line): its next
+/// page skipped once the document was `opened`; before,
+/// the document too large to open (time, memory) or unreadable (a crash). The core's rule
+/// (`CacheEntry::ended`), as the native runner applies it (R-3.2.48).
+///
+/// # Errors
+/// When `entry` is not a cache entry or `reason` no reason.
+#[wasm_bindgen(js_name = pdfEntrySkip)]
+pub fn pdf_entry_skip(entry: JsValue, reason: &str, opened: bool) -> Result<JsValue, JsValue> {
+    let mut e: vault_core::pdf::cache::CacheEntry = from_js(entry)?;
+    let reason = vault_core::pdf::SkipReason::from_name(reason)
+        .ok_or_else(|| err(&ApiError::invalid(format!("no skip reason `{reason}`"))))?;
+    e.ended(reason, opened);
+    to_js(&e)
+}
+
+/// `pdfEntryCurrent`: whether `entry` is a cache entry of this extractor and cache version; one
+/// that is not (an older extractor, another shape) is read again, as on disk (R-3.2.48).
+#[wasm_bindgen(js_name = pdfEntryCurrent)]
+#[must_use]
+pub fn pdf_entry_current(entry: JsValue) -> bool {
+    from_js::<vault_core::pdf::cache::CacheEntry>(entry).is_ok_and(|e| e.is_current())
+}
+
 /// `mergeTaskResults`: every open vault's `{ vault, result }` for one query, in the order the
 /// vaults were opened, as one (`vault_core::session::merge`, the rule the desktop shell uses
 /// too).
@@ -753,6 +809,61 @@ impl WebVault {
     pub fn search(&self, request: JsValue) -> Result<JsValue, JsValue> {
         let r: SearchRequest = from_js(request)?;
         read_session!(self, |s| to_js(&s.search(&r).map_err(|e| err(&e))?))
+    }
+
+    /// `searchIndexStatus` (R-3.3.76, R-3.2.48): the vault's search state on this device, with
+    /// how far its PDFs were read.
+    #[wasm_bindgen(js_name = searchIndexStatus)]
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an owned string
+    pub fn search_index_status(&self, locale: Option<String>) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(
+            &s.search_index_status(locale.as_deref())
+                .map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `readPdfsAgain` (R-3.2.48): forgets the PDF text taken in; answers how many PDFs there
+    /// are. The worker's cache in `IndexedDB` is emptied by the caller.
+    #[wasm_bindgen(js_name = readPdfsAgain)]
+    pub fn read_pdfs_again(&self) -> Result<usize, JsValue> {
+        read_session!(self, |s| s.read_pdfs_again().map_err(|e| err(&e)))
+    }
+
+    /// `pdfPlan` (R-3.2.48): every PDF of the vault as `{ path, len, hash }` (`hash` null: the
+    /// web build keeps no stamps, the caller hashes), as `{ items }`.
+    #[wasm_bindgen(js_name = pdfPlan)]
+    pub fn pdf_plan(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| {
+            let plan = s.pdf_plan().map_err(|e| err(&e))?;
+            to_js(&serde_json::json!({ "items": plan.items }))
+        })
+    }
+
+    /// `pdfRecord` (R-3.2.48): every PDF's `{ path, hash, len }`; answers the PDFs still to read,
+    /// smallest first, one per content.
+    #[wasm_bindgen(js_name = pdfRecord)]
+    pub fn pdf_record(&self, hashed: JsValue, retry: bool) -> Result<JsValue, JsValue> {
+        let h: Vec<vault_core::session::Hashed> = from_js(hashed)?;
+        read_session!(self, |s| to_js(
+            &s.pdf_record(&h, retry).map_err(|e| err(&e))?
+        ))
+    }
+
+    /// `setPdfScanning` (R-3.2.48): whether the worker is reading PDFs now, for the status.
+    #[wasm_bindgen(js_name = setPdfScanning)]
+    pub fn set_pdf_scanning(&self, scanning: bool) -> Result<(), JsValue> {
+        read_session!(self, |s| {
+            s.set_pdf_scanning(scanning);
+            Ok(())
+        })
+    }
+
+    /// `pdfTakeIn` (R-3.2.48): what was read of the PDF with content hash `hash` (a cache entry),
+    /// searchable at once.
+    #[wasm_bindgen(js_name = pdfTakeIn)]
+    pub fn pdf_take_in(&self, hash: &str, entry: JsValue) -> Result<(), JsValue> {
+        let e: vault_core::pdf::cache::CacheEntry = from_js(entry)?;
+        read_session!(self, |s| s.pdf_take_in(hash, &e).map_err(|e| err(&e)))
     }
 
     /// `graph` (R-3.10.47): a `GraphRequest` to a `Subgraph`, a note's neighbourhood or an

@@ -84,6 +84,8 @@ describe("the Tauri core adapter", () => {
     await core.fileInfo(vault, "Work/a.pdf" as NotePath);
     await core.suggest(all, "Land", ["notes"]);
     await core.search(all, { text: "land", limit: 5, locale: "de-CH" });
+    await core.searchStatus(all, "de-CH");
+    await core.readPdfsAgain(vault);
     await core.applyOps(vault, ops);
     await core.undo(vault, "c-1");
     await core.restore(vault, "c-1");
@@ -142,6 +144,8 @@ describe("the Tauri core adapter", () => {
     expect(args["core_capture"]).toEqual({ request: { vault, text: "Call Bob", ignored: [], locale: "en-US" } });
     expect(args["core_suggest"]).toEqual({ scope: all, text: "Land", kinds: ["notes"] });
     expect(args["core_search"]).toEqual({ scope: all, request: { text: "land", limit: 5, locale: "de-CH" } });
+    expect(args["core_search_status"]).toEqual({ scope: all, locale: "de-CH" });
+    expect(args["core_read_pdfs_again"]).toEqual({ vault });
     // R-3.6.54: quick open asks for its first rows only.
     expect(args["core_list_notes"]).toEqual({ scope: all, limit: null });
     await core.listNotes(all, 20);

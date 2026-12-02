@@ -23,7 +23,7 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
    pass and the first release; agent scorecards after insights. The queue with estimates: .agents/work/main.md (the release comes once everything before app sync is built). Before app sync: insights (link graph, note health, stats; proposals/insights.md).
    After app sync: notifications (desktop, web, mobile; no email; proposals/notifications.md).
    Last, after app sync and the sync server work: approvals (human-in-the-loop gates for agents,
-   server-enforced, verifiable by other systems; proposals/approvals.md). Backlog proposals: calendar.md, web-clipper.md, business-model.md; agent-task-protocol.md (far
+   server-enforced, verifiable by other systems; proposals/approvals.md). Backlog proposals: calendar.md, web-clipper.md, business-model.md; email-in.md (email in after app sync, email references earlier; owner 2026-12-02); agent-task-protocol.md (far
    down: only after real users have battle-tested the conventions and someone outside asks).
 
 ## Branches in flight

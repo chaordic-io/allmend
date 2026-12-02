@@ -8,8 +8,10 @@ import { conflictsOf, VaultClient, type WebVaultLike as ClientVault } from "@vau
 import { folderIdOf, openOpfs, type VaultStorage } from "@vault-wasm/js/src/storage";
 import { IdbWal } from "@vault-wasm/js/src/wal";
 import type { CoreApi } from "./api";
+import { idbPdfCache } from "@vault-wasm/js/src/pdfCache";
+import { browserPdfWorker, PDF_LIMITS, pdfPass, type HashMemo, type PdfCache, type PdfEntry, type PdfLimits, type PdfWorker } from "./pdfScan";
 import { CoreError, toCoreError } from "./errors";
-import type { CoreEvent, NewVault, NotePath, VaultId, VaultScope, VaultSummary } from "./types";
+import type { CoreEvent, NewVault, NotePath, PdfSkipReason, VaultId, VaultScope, VaultSummary } from "./types";
 import { BROWSER_VAULT, rememberVault, rememberedVault, takeFolder } from "./webStorage";
 
 /** How often the web client takes in changes made outside this tab (R-3.12.2). */
@@ -31,6 +33,24 @@ export interface WasmModule {
   captureDateOrder(locale: string): unknown;
   /** vault-wasm's `contextText` (R-3.6.85): needs no vault. */
   contextText(text: string): unknown;
+  /** Reading PDFs (R-3.2.48); absent, PDFs are not read in this build. */
+  readonly pdf?: PdfSupport;
+}
+
+/** What the web build reads PDFs with (R-3.2.48): the core's entry rules, a worker, a cache. */
+export interface PdfSupport {
+  contentHash(bytes: Uint8Array): string;
+  entryNew(): PdfEntry;
+  entryApply(entry: PdfEntry, line: string): PdfEntry;
+  entrySkip(entry: PdfEntry, reason: PdfSkipReason, opened: boolean): PdfEntry;
+  /** Whether a cached entry is of this extractor and cache version. */
+  entryCurrent(entry: unknown): boolean;
+  worker(): PdfWorker;
+  /** The cache of a vault, by what identifies its storage across visits. */
+  cache(walId: string): PdfCache;
+  readonly limits?: PdfLimits;
+  /** How long an idle scan waits before it looks again unwoken (ms). */
+  readonly idleMs?: number;
 }
 
 /** vault-wasm's `mergeTaskResults`, `mergeAssignees`, `mergeHistory` and `mergeSearchResults`. */
@@ -89,6 +109,12 @@ export interface WebVaultLike {
   fileInfo(path: string): unknown;
   suggest(text: string, kinds: unknown): unknown;
   search(request: unknown): unknown;
+  searchIndexStatus(locale: string | null): unknown;
+  readPdfsAgain(): unknown;
+  pdfPlan(): unknown;
+  pdfRecord(hashed: unknown, retry: boolean): unknown;
+  pdfTakeIn(hash: string, entry: unknown): unknown;
+  setPdfScanning(scanning: boolean): unknown;
   history(filter: unknown): unknown;
   noteVersions(note: string, limit: number | null): unknown;
   readVersion(note: string, change: string): unknown;
@@ -137,6 +163,15 @@ async function loadModule(): Promise<WasmModule> {
     parseNote: (path, text) => glue.parseNote(path, text) as unknown,
     captureDateOrder: (locale) => glue.captureDateOrder(locale) as unknown,
     contextText: (text) => glue.contextText(text) as unknown,
+    pdf: {
+      contentHash: (bytes) => glue.contentHash(bytes),
+      entryNew: () => glue.pdfEntryNew() as PdfEntry,
+      entryApply: (entry, line) => glue.pdfEntryApply(entry, line) as PdfEntry,
+      entrySkip: (entry, reason, opened) => glue.pdfEntrySkip(entry, reason, opened) as PdfEntry,
+      entryCurrent: (entry) => glue.pdfEntryCurrent(entry),
+      worker: browserPdfWorker,
+      cache: (walId) => idbPdfCache(walId),
+    },
   };
 }
 
@@ -145,6 +180,8 @@ interface Open {
   readonly client: ClientLike;
   /** The write-ahead copy's key: what identifies the storage across picks and visits. */
   readonly walId: string;
+  /** The PDF scan (R-3.2.48): stopped when the vault closes, woken when files change. */
+  readonly pdfs?: { stopped: boolean; wake: () => void; cancel: () => void; cache: PdfCache; memo: HashMemo };
 }
 
 /** A new vault's timezone: UTC, as `allmend init` writes it; what the app shows follows the device's zone (R-3.6.32). */
@@ -187,6 +224,12 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
   const read = <T>(vault: Open, f: (v: WebVaultLike) => unknown) => vault.client.read((v) => f(v) as T);
   const changed = (vault: Open, paths: readonly string[]) => {
     if (paths.length > 0) emit({ kind: "vaultChanged", vault: vault.summary.id, paths: paths as NotePath[] });
+    // A PDF added, changed or removed: the scan hashes it again and looks again (R-3.2.48).
+    const pdfs = paths.filter((p) => p.toLowerCase().endsWith(".pdf"));
+    if (pdfs.length > 0 && vault.pdfs !== undefined) {
+      for (const p of pdfs) vault.pdfs.memo.delete(p);
+      vault.pdfs.wake();
+    }
   };
   const write = async <T>(vault: Open, f: (v: WebVaultLike) => unknown): Promise<T> => {
     try {
@@ -256,6 +299,81 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     window.addEventListener("focus", tick);
   };
 
+  // The vault's PDFs, read in a worker after the notes (R-3.2.48): passes until nothing is left
+  // to read, then a look again on a timer or when files changed. Failures go to the report.
+  const startPdfScan = (pdf: PdfSupport, client: ClientLike, walId: string): NonNullable<Open["pdfs"]> => {
+    const vault = (f: (v: WebVaultLike) => unknown) => client.read((v) => f(v));
+    const cache = pdf.cache(walId);
+    let wakeUp: (() => void) | null = null;
+    // Raised when what a running pass reads is no longer wanted: that pass ends and keeps nothing.
+    let generation = 0;
+    const state = {
+      stopped: false,
+      cache,
+      memo: new Map() as HashMemo,
+      wake: () => {
+        wakeUp?.();
+      },
+      cancel: () => {
+        generation += 1;
+        wakeUp?.();
+      },
+    };
+    const scanVault = {
+      plan: () => vault((v) => v.pdfPlan()) as Promise<{ items: { path: string; len: number }[] }>,
+      readFile: (path: string) => vault((v) => v.readFile(path)) as Promise<Uint8Array>,
+      hash: (bytes: Uint8Array) => Promise.resolve(pdf.contentHash(bytes)),
+      record: (hashed: readonly { path: string; hash: string; len: number }[]) => vault((v) => v.pdfRecord(hashed, false)) as Promise<{ path: string; hash: string }[]>,
+      takeIn: async (hash: string, entry: PdfEntry) => {
+        await vault((v) => v.pdfTakeIn(hash, entry));
+      },
+      setScanning: async (scanning: boolean) => {
+        await vault((v) => v.setPdfScanning(scanning));
+      },
+      entryNew: () => Promise.resolve(pdf.entryNew()),
+      apply: (entry: PdfEntry, line: string) => Promise.resolve(pdf.entryApply(entry, line)),
+      skip: (entry: PdfEntry, reason: PdfSkipReason, opened: boolean) => Promise.resolve(pdf.entrySkip(entry, reason, opened)),
+      current: (entry: unknown) => Promise.resolve(pdf.entryCurrent(entry)),
+    };
+    const loop = async () => {
+      // A failure is reported once, not on every pass while it lasts (E9); a pass that works
+      // again lets the next one be reported.
+      let failing = false;
+      while (!state.stopped) {
+        let outcome: "idle" | "worked" | "stopped" = "idle";
+        try {
+          const pass = generation;
+          outcome = await pdfPass(
+            scanVault,
+            cache,
+            () => pdf.worker(),
+            pdf.limits ?? PDF_LIMITS,
+            () => state.stopped,
+            state.memo,
+            () => generation !== pass,
+          );
+          failing = false;
+        } catch (error) {
+          if (!failing) report(error, "pdfScan");
+          failing = true;
+        }
+        if (outcome === "stopped") return;
+        if (outcome === "idle") {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, pdf.idleMs ?? 30_000);
+            wakeUp = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          wakeUp = null;
+        }
+      }
+    };
+    void loop();
+    return state;
+  };
+
   const openStorage = async (key: string, created?: NewVault): Promise<VaultSummary> => {
     const m = await wasm();
     const folder = key === BROWSER_VAULT ? { name: "Vault", storage: await m.openOpfs(BROWSER_VAULT) } : takeFolder(key);
@@ -273,7 +391,8 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     const client = m.createClient(vault, walId);
     // A write the last visit didn't finish is replayed first; its notes count as changed.
     const replayed = (await client.recover()) as readonly { path: string; conflicts: readonly unknown[] }[];
-    open.set(summary.id, { summary, client, walId });
+    const pdfs = m.pdf === undefined ? undefined : startPdfScan(m.pdf, client, walId);
+    open.set(summary.id, { summary, client, walId, ...(pdfs === undefined ? {} : { pdfs }) });
     if (replayed.length > 0) emit({ kind: "vaultChanged", vault: summary.id, paths: replayed.map((r) => r.path as NotePath) });
     rememberVault(key);
     startRefresh();
@@ -292,7 +411,11 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     openVault: (folder, created) => call(() => openStorage(folder, created)),
     closeVault: (vault) =>
       call(() => {
-        get(vault);
+        const closing = get(vault);
+        if (closing.pdfs !== undefined) {
+          closing.pdfs.stopped = true;
+          closing.pdfs.wake();
+        }
         open.delete(vault);
         // Only closing the browser vault forgets it; closing a folder leaves it to reopen on the
         // next visit (R-3.6.29).
@@ -369,6 +492,17 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     // Each vault's ranked hits, merged by score and cut to the limit by the core (merge::search_results).
     search: (scope, request) =>
       call(async () => (await wasm()).merge.searchResults(await each<unknown>(scope, (v) => v.search(request)), request.limit ?? null) as never),
+    searchStatus: (scope, locale) => call(() => each(scope, (v) => v.searchIndexStatus(locale)) as never),
+    readPdfsAgain: (vault) =>
+      call(async () => {
+        const o = get(vault);
+        // The PDF being read now is read anew too: its pass ends and keeps nothing.
+        o.pdfs?.cancel();
+        const n = await read<number>(o, (v) => v.readPdfsAgain());
+        await o.pdfs?.cache.clear();
+        o.pdfs?.wake();
+        return n;
+      }),
     applyOps: (vault, ops) => call(() => write(get(vault), (v) => v.applyOps(ops))),
     undo: (vault, change) => call(() => write(get(vault), (v) => v.undo(change))),
     restore: (vault, change) => call(() => write(get(vault), (v) => v.restore(change))),

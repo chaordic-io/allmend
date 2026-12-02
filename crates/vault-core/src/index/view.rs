@@ -42,18 +42,26 @@ pub struct TaskRef<'a> {
     tree: Option<&'a FileTree>,
 }
 
-impl<'a> TaskRef<'a> {
-    fn new(index: &'a Index, entry: &'a FileEntry, position: usize, task: &'a TaskRecord) -> Self {
-        Self::in_tree(
-            index,
-            entry,
-            index.derived.trees.get(&entry.path),
-            position,
-            task,
-        )
-    }
+/// A note's tasks with its index entry and task tree at hand ([`Index::note_tasks`]).
+#[derive(Clone, Copy)]
+pub(crate) struct NoteTasks<'a> {
+    index: &'a Index,
+    entry: &'a FileEntry,
+    tree: Option<&'a FileTree>,
+}
 
-    /// [`TaskRef::new`] with its note's tree already looked up.
+impl<'a> NoteTasks<'a> {
+    /// The task at `position`, as [`Index::task`] reads it.
+    pub(crate) fn task(&self, position: usize) -> Option<TaskRef<'a>> {
+        self.entry
+            .tasks
+            .get(position)
+            .map(|t| TaskRef::in_tree(self.index, self.entry, self.tree, position, t))
+    }
+}
+
+impl<'a> TaskRef<'a> {
+    /// The task at `position` of `entry`, its note's tree already looked up.
     fn in_tree(
         index: &'a Index,
         entry: &'a FileEntry,
@@ -732,10 +740,18 @@ impl Index {
     /// One task by note and position.
     #[must_use]
     pub fn task(&self, path: &VaultPath, position: usize) -> Option<TaskRef<'_>> {
-        let e = self.files.get(path)?;
-        e.tasks
-            .get(position)
-            .map(|t| TaskRef::new(self, e, position, t))
+        self.note_tasks(path)?.task(position)
+    }
+
+    /// A note's tasks, its entry and task tree looked up once for many reads by position
+    /// (ranked search's filter reads tens of thousands of tasks, R-3.2.29).
+    pub(crate) fn note_tasks(&self, path: &VaultPath) -> Option<NoteTasks<'_>> {
+        let entry = self.files.get(path)?;
+        Some(NoteTasks {
+            index: self,
+            entry,
+            tree: self.derived.trees.get(path),
+        })
     }
 
     /// The task with this `@id` (the first in path order if two share it).
@@ -899,11 +915,10 @@ impl Index {
         if self.tasks_hidden(path) {
             return Vec::new();
         }
-        self.files.get(path).map_or_else(Vec::new, |e| {
-            e.tasks
-                .iter()
-                .enumerate()
-                .map(|(i, t)| TaskRef::new(self, e, i, t).hit(None))
+        self.note_tasks(path).map_or_else(Vec::new, |n| {
+            (0..n.entry.tasks.len())
+                .filter_map(|i| n.task(i))
+                .map(|t| t.hit(None))
                 .collect()
         })
     }
@@ -1003,10 +1018,10 @@ impl Index {
     }
 
     /// A note's frontmatter and body tags, each once (as [`Index::note`] lists them).
-    pub(crate) fn note_tags(&self, path: &VaultPath) -> Option<Vec<&str>> {
+    pub(crate) fn note_tags(&self, path: &VaultPath) -> Option<impl Iterator<Item = &str>> {
         self.files
             .get(path)
-            .map(|e| e.tags.iter().map(String::as_str).collect())
+            .map(|e| e.tags.iter().map(String::as_str))
     }
 
     /// Every note's summary, in path order.

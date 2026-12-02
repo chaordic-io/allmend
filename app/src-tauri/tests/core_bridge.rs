@@ -30,6 +30,54 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The argument that makes this binary the PDF helper ([`pdf_helper_process`]).
+const PDF_HELPER: &str = "as-pdf-helper";
+
+/// This test binary as `allmend __extract-pdf`: the runner's own arguments (`--start`,
+/// `--memory`) follow as free arguments, which match no test.
+fn pdf_helper() -> vault_core::pdf::runner::Helper {
+    vault_core::pdf::runner::Helper {
+        program: std::env::current_exe().unwrap_or_else(|e| panic!("{e}")),
+        args: [
+            "--exact",
+            "pdf_helper_process",
+            "--nocapture",
+            "--test-threads=1",
+            "--",
+            PDF_HELPER,
+        ]
+        .iter()
+        .map(Into::into)
+        .collect(),
+    }
+}
+
+/// The PDF helper the vaults' scans run (R-3.2.48): the real extractor, as `allmend
+/// __extract-pdf` runs it, on the PDF read from standard input from the page after `--start`.
+/// Run only as a child of a scan (its arguments carry [`PDF_HELPER`]); a normal test run passes
+/// through it at once.
+#[test]
+fn pdf_helper_process() {
+    let args: Vec<String> = std::env::args().collect();
+    if !args.iter().any(|a| a == PDF_HELPER) {
+        return;
+    }
+    let start = args
+        .iter()
+        .position(|a| a == "--start")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1);
+    let mut input = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::stdin(), &mut input).unwrap_or_else(|e| panic!("{e}"));
+    let mut out = std::io::stdout();
+    // The test harness has written "test … ... " without a line break: end that line first.
+    std::io::Write::write_all(&mut out, b"\n").unwrap_or_else(|e| panic!("{e}"));
+    vault_core::pdf::helper::serve(&input, start, &mut out, &|| false)
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::process::exit(0);
+}
+
 /// Fields drop in order: the app (and its watchers) before the folder it watches.
 struct Fixture {
     webview: WebviewWindow<MockRuntime>,
@@ -67,6 +115,13 @@ impl Drop for Fixture {
     // Tests fail on error logs they did not expect (E9): none of these tests expects one in
     // the shared log.
     fn drop(&mut self) {
+        // The vaults still open are closed first, their watchers and PDF scans stopped: the app
+        // isn't dropped with the fixture (each watcher thread holds a handle to it), so they
+        // would otherwise go on working on a folder that is deleted next.
+        let vaults = self.app.state::<Vaults>();
+        for open in vaults.listed() {
+            let _ = vaults.close(&open.id);
+        }
         if std::thread::panicking() {
             return;
         }
@@ -92,6 +147,10 @@ impl Fixture {
         let app = vault_app::with_commands(mock_builder())
             .build(tauri::generate_context!(test = true))?;
         app.manage(Registration { registered: false });
+        // No `allmend` sidecar is beside a test binary: the vaults' PDF scans read with this
+        // binary as the real extractor instead (R-3.2.48), so a PDF a test adds is read, never
+        // a missing helper's error log at whatever moment the scan wakes.
+        app.state::<Vaults>().set_pdf_helper(pdf_helper());
         let webview = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build()?;
         Ok(Self {
             _dir: dir,
@@ -3786,5 +3845,162 @@ fn r_3_10_44_offered_procedures_take_the_project_across_the_bridge() -> TestResu
         .err()
         .ok_or("an unknown vault is refused")?;
     assert_eq!(unknown["code"], "notFound");
+    Ok(())
+}
+
+#[test]
+fn r_3_2_48_the_pdf_commands_and_the_vault_s_scan_cross_the_bridge() -> TestResult {
+    use vault_core::pdf::PdfState;
+    use vault_core::pdf::cache::{CacheEntry, PageText};
+
+    let f = Fixture::new()?;
+    // A PDF whose text the cache holds already: the scan the vault starts on opening takes it
+    // in from the cache, without reading it.
+    let bytes = test_support::pdf::text_pdf(&["the zebra crossing"]);
+    std::fs::create_dir_all(f.root.join("docs"))?;
+    std::fs::write(f.root.join("docs/contract.pdf"), &bytes)?;
+    let hash = vault_core::vault::ContentHash::of(&bytes).to_hex();
+    let mut entry = CacheEntry::new();
+    entry.pages = 1;
+    entry.read = vec![PageText {
+        page: 1,
+        text: "the zebra crossing".into(),
+    }];
+    entry.next = 2;
+    entry.state = PdfState::Done;
+    let cache = f.root.join(".allmend/local/extract/v1");
+    std::fs::create_dir_all(&cache)?;
+    std::fs::write(cache.join(format!("{hash}.json")), entry.to_json()?)?;
+    let id = f.open()?;
+    let scope = json!({ "kind": "vault", "vault": id });
+    let files = |text: &str| {
+        f.invoke(
+            "core_search",
+            json!({ "scope": scope, "request": { "text": text, "kind": "files", "locale": "en-GB" } }),
+        )
+    };
+    let start = std::time::Instant::now();
+    while files("zebra")?["hits"].as_array().is_none_or(Vec::is_empty) {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "the scan never took the PDF in"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(files("zebra")?["hits"][0]["path"], "docs/contract.pdf");
+    let status = f.invoke(
+        "core_search_status",
+        json!({ "scope": scope, "locale": "en-GB" }),
+    )?;
+    assert_eq!(status[0]["vault"], id.as_str());
+    assert_eq!(status[0]["pdfs"]["total"], 1);
+    assert_eq!(status[0]["pdfs"]["done"], 1);
+    // Always on (§Q8 (b)): there is no switch, and no command for one.
+    assert!(status[0]["pdfs"].get("enabled").is_none());
+    assert!(
+        f.invoke(
+            "core_set_pdf_search",
+            json!({ "vault": id, "enabled": false })
+        )
+        .is_err()
+    );
+    assert!(!f.root.join(".allmend/local/extract/settings.json").exists());
+    // "Read PDFs again" crosses the bridge, answers how many PDFs there are and wakes the scan,
+    // which reads the PDF anew with the helper. That reading again forgets the text read is
+    // pinned in vault-core (r_3_2_48_read_pdfs_again_empties_the_cache_and_reads_them_anew).
+    assert_eq!(
+        f.invoke("core_read_pdfs_again", json!({ "vault": id }))?,
+        json!(1)
+    );
+    wait_until_read(&f, &id, 1)?;
+    assert_eq!(files("zebra")?["hits"][0]["path"], "docs/contract.pdf");
+    f.invoke("core_close_vault", json!({ "vault": id }))?;
+    Ok(())
+}
+
+/// Waits until the scan has read `n` of the vault's PDFs to the end or found them not readable
+/// (R-3.3.76's "N of M read") and is idle; the status then.
+fn wait_until_read(f: &Fixture, id: &str, n: usize) -> Result<Value, String> {
+    let start = std::time::Instant::now();
+    loop {
+        let status = f.invoke(
+            "core_search_status",
+            json!({ "scope": { "kind": "vault", "vault": id }, "locale": "en-GB" }),
+        )?;
+        let pdfs = &status[0]["pdfs"];
+        if pdfs["read"] == n && pdfs["total"] == n && status[0]["scanning"] != true {
+            return Ok(status);
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "the scan never read the PDFs: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+// R-3.2.48, E9 (regression: the bridge tests' PDFs were read with the sidecar beside the test
+// binary, which isn't there, so a scan that woke while a test's PDF existed logged "the PDF
+// helper could not be started" and failed every test after it): PDFs added through the bridge
+// while the vault is open are read by its scan, a real one to its text and one that is no PDF
+// as unreadable, with no error log.
+#[test]
+fn r_3_2_48_pdfs_added_to_an_open_vault_are_read_by_its_scan() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    f.add_file(
+        &id,
+        "Work/Clients",
+        "Offer.pdf",
+        test_support::pdf::text_pdf(&["the walrus clause"]),
+    )
+    .map_err(|e| e.to_string())?;
+    let not_a_pdf: Vec<u8> = (0..=255u8).cycle().take(5_000).collect();
+    f.add_attachment(&id, "Inbox.md", "Scan.pdf", not_a_pdf)
+        .map_err(|e| e.to_string())?;
+    let status = wait_until_read(&f, &id, 2)?;
+    let pdfs = &status[0]["pdfs"];
+    assert_eq!(pdfs["done"], 1, "{status}");
+    assert_eq!(
+        pdfs["not_read"][0]["path"], "attachments/Scan.pdf",
+        "{status}"
+    );
+    assert_eq!(pdfs["not_read"][0]["state"], "unreadable", "{status}");
+    let hits = f.invoke(
+        "core_search",
+        json!({ "scope": { "kind": "vault", "vault": id },
+                "request": { "text": "walrus", "kind": "files", "locale": "en-GB" } }),
+    )?;
+    assert_eq!(hits["hits"][0]["path"], "Work/Clients/Offer.pdf", "{hits}");
+    assert_eq!(hits["hits"][0]["page"], 1, "{hits}");
+    f.invoke("core_close_vault", json!({ "vault": id }))?;
+    Ok(())
+}
+
+// E9 (regression: the vaults a test opened were never closed, so a PDF scan woken after the
+// fixture's folder was deleted failed to update the search index and logged an error that failed
+// every test after it): dropping the fixture stops its vaults' scans before the folder goes.
+#[test]
+fn the_fixture_stops_its_vaults_scans_before_its_folder_is_deleted() -> TestResult {
+    let open = {
+        let f = Fixture::new()?;
+        let id = f.open()?;
+        let not_a_pdf: Vec<u8> = (0..=255u8).cycle().take(5_000).collect();
+        f.add_file(&id, "Work", "Scan.pdf", not_a_pdf)
+            .map_err(|e| e.to_string())?;
+        wait_until_read(&f, &id, 1)?;
+        f.app
+            .state::<Vaults>()
+            .listed()
+            .into_iter()
+            .find(|v| v.id == id)
+            .ok_or("the vault is open")?
+    };
+    // A scan still running would now drop the PDF's entry from the index in the deleted folder.
+    open.wake_pdfs();
+    std::thread::sleep(Duration::from_secs(3));
+    let log = shared_log().text();
+    let errors = test_support::error_log_lines(&log);
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
     Ok(())
 }

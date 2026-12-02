@@ -13,6 +13,7 @@ import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { AgentsSection } from "./AgentsSection";
 import { HistorySetting } from "./HistorySetting";
+import { SearchSetting } from "./SearchSetting";
 import { PeopleSection } from "../people/PeopleSection";
 
 /** The last part of a folder's path, `\\` or `/` separated: the name an unavailable vault is shown by. */
@@ -87,6 +88,7 @@ export function SettingsView() {
         {!platform.canPickFolder && !platform.browserStorage && <p className="detail__empty">{t("vault.none.unsupported")}</p>}
       </section>
       <AgentsSection />
+      <SearchSetting />
       <PeopleSection />
       <HistorySetting />
       <section className="settings__section" aria-labelledby={languageId}>

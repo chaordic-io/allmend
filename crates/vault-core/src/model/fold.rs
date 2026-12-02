@@ -18,6 +18,11 @@ pub(crate) fn fold(s: &str) -> String {
 
 /// Whether `a` and `b` are the same name once folded.
 pub(crate) fn eq_folded(a: &str, b: &str) -> bool {
+    // ASCII folds to its ASCII lower case ([`fold`]), with no normaliser and no copy: the query
+    // filter compares every candidate of a search this way (R-3.2.29).
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
     a.nfc()
         .flat_map(char::to_lowercase)
         .nfc()
@@ -48,12 +53,45 @@ pub(crate) fn nested_within(tag: &str, ancestor: &str) -> bool {
 
 /// [`nested_within`] on folded names: how a query's `#tag` and the index match (R-3.2.8).
 pub(crate) fn tag_within_folded(tag: &str, ancestor: &str) -> bool {
+    // ASCII without a copy, as [`eq_folded`]: a search's `#tag` filter runs this on every tag of
+    // every candidate (R-3.2.29).
+    if tag.is_ascii() && ancestor.is_ascii() {
+        let n = ancestor.len();
+        return tag
+            .get(..n)
+            .is_some_and(|head| head.eq_ignore_ascii_case(ancestor))
+            && (tag.len() == n || tag.as_bytes()[n] == b'/');
+    }
     nested_within(&fold(tag), &fold(ancestor))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    /// Names in ASCII and out of it, with the characters folding cares about: letters in both
+    /// cases, `/`, combining marks, `İ`, `ß`.
+    fn name() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop::sample::select(vec![
+                "a", "A", "b", "B", "z", "/", "-", "1", "é", "É", "e\u{301}", "İ", "ß", "\u{307}",
+            ]),
+            0..6,
+        )
+        .prop_map(|parts| parts.concat())
+    }
+
+    proptest! {
+        /// The copy-free ASCII paths answer as the folding they stand for (R-3.2.29's filter).
+        #[test]
+        fn the_ascii_shortcuts_agree_with_folding(a in name(), b in name()) {
+            prop_assert_eq!(eq_folded(&a, &b), fold(&a) == fold(&b));
+            prop_assert_eq!(tag_within_folded(&a, &b), nested_within(&fold(&a), &fold(&b)));
+            let nested = format!("{b}/{a}");
+            prop_assert!(tag_within_folded(&nested, &b.to_uppercase()) || !b.is_ascii());
+        }
+    }
 
     #[test]
     fn a_folded_word_folds_to_itself() {

@@ -122,13 +122,14 @@ pub enum Command {
         #[arg(long)]
         instance: Option<String>,
     },
-    /// Ranked full-text search over notes and tasks, best first: words, `"phrases"`, and query
-    /// terms (`#tag`, `due:`, `is:`, `project:`) that filter.
+    /// Ranked full-text search over notes, tasks and the text of PDFs, best first: words,
+    /// `"phrases"`, and query terms (`#tag`, `due:`, `is:`, `project:`) that filter. A PDF hit
+    /// gives its page.
     Search {
         /// The words to look for.
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
-        /// `notes`, `tasks` or `all`.
+        /// `notes`, `tasks`, `files` (PDFs) or `all`.
         #[arg(long, default_value = "all")]
         kind: String,
         /// The most hits to print.
@@ -140,6 +141,18 @@ pub enum Command {
         /// What to do with the index.
         #[command(subcommand)]
         command: IndexCommand,
+    },
+    // R-3.2.48: the PDF helper the app, `allmend mcp` and `allmend index update` start. Hidden:
+    // not in `--help`, not in the agent guide.
+    /// Reads a PDF from standard input and writes its pages' text as JSON lines.
+    #[command(name = "__extract-pdf", hide = true)]
+    ExtractPdf {
+        /// The first page to read, 1-based.
+        #[arg(long, default_value_t = 1)]
+        start: u32,
+        /// The most memory the helper may use, in bytes; over it the helper ends.
+        #[arg(long)]
+        memory: Option<u64>,
     },
     // R-3.10.39.
     /// List the templates: the notes in the templates folder (`templates` in the config).
@@ -699,10 +712,21 @@ pub enum FolderCommand {
 /// `allmend index …`.
 #[derive(Debug, Subcommand)]
 pub enum IndexCommand {
-    /// What the index holds: notes, tasks, size, language, last update.
+    /// What the index holds: notes, tasks, PDFs read, size, language, last update.
     Status,
-    /// Throw the index away and build it again from the notes.
-    Rebuild,
+    /// Throw the index away and build it again from the notes and the PDF text already read.
+    Rebuild {
+        /// Also forget the PDF text read, so every PDF is read again.
+        #[arg(long)]
+        pdfs: bool,
+    },
+    // R-3.2.48.
+    /// Read the vault's PDFs now, to the end, showing the progress.
+    Update {
+        /// Also try again the PDFs too large to open.
+        #[arg(long)]
+        retry: bool,
+    },
 }
 
 /// Project commands.
@@ -889,7 +913,8 @@ mod tests {
     fn command_paths() -> BTreeSet<String> {
         let args = Args::command();
         let mut out = BTreeSet::new();
-        for c in args.get_subcommands() {
+        // A hidden command (the PDF helper, R-3.2.48) is in no guide.
+        for c in args.get_subcommands().filter(|c| !c.is_hide_set()) {
             if c.is_subcommand_required_set() {
                 for s in c.get_subcommands() {
                     out.insert(format!("{} {}", c.get_name(), s.get_name()));

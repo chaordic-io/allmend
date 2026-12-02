@@ -7,9 +7,12 @@ members = [
     "crates/vault-cli",
     "crates/allmend-server",
     "crates/vault-wasm",
+    "crates/pdf-wasm",
     "crates/test-support",
     "app/src-tauri",
 ]
+# cargo-fuzz targets build on their own, with nightly (`make fuzz`).
+exclude = ["crates/vault-core/fuzz"]
 
 [workspace.package]
 edition = "2024"
@@ -26,7 +29,7 @@ test-support = { path = "crates/test-support" }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 jiff = "1.0.3"
 yaml-rust2 = "0.13.2"
-sha2 = "0.11.2"
+sha2 = "0.11.3"
 hex = "0.4.3"
 rand = "0.10.4"
 unicode-normalization = "0.1.26"
@@ -75,6 +78,10 @@ rpassword = "7.5.5"
 # Ranked full-text search (R-3.2.29): BM25, Snowball stemmers, phrases, prefix and fuzzy terms.
 # No zstd (C, and it does not cross-compile for every portability target); mmap only on native.
 tantivy = { version = "0.27.0", default-features = false, features = ["lz4-compression", "stemmer"] }
+# PDF parsing for PDF text in search (vault-core `pdf`, R-3.2.48); no default features (no
+# chrono, rayon or image decoding). Pinned exactly: its version is part of the extractor's name
+# (vault-core `pdf::EXTRACTOR`), and a new one reads every PDF again, so a bump must touch both.
+lopdf = { version = "=0.47.0", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "json"] }
 
 [workspace.lints.rust]

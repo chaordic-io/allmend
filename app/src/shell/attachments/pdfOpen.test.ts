@@ -50,6 +50,8 @@ describe("R-3.6.37: opening a PDF", () => {
     await doc.render(1, canvas, 100);
     expect([canvas.width, canvas.height]).toEqual([100 * window.devicePixelRatio, 50 * window.devicePixelRatio]);
     expect(pdfjs.state.renders[0]?.annotationMode).toBe(0);
+    // A page's shape without drawing it: width over height (the mock page is 200 by 100).
+    expect(await doc.aspect?.(2)).toBe(2);
     doc.destroy();
     expect(pdfjs.state.destroyed).toBe(1);
   });

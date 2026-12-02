@@ -5190,6 +5190,76 @@ svg {
   font-weight: 600;
 }
 
+/* A PDF's hit (R-3.2.48): a small "PDF" mark before the file's name, the page, and the file's
+   other matching pages behind a button. */
+.search-hit__kind {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  vertical-align: 1px;
+}
+
+.search-hit__page {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.search-hit__more {
+  margin-top: 4px;
+  font-size: 0.8125rem;
+}
+
+.search-hit__pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: 0.875rem;
+}
+
+/* While PDFs are being read: one quiet line above the hits (R-3.6.55). */
+.search__reading {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.search__reading a {
+  color: inherit;
+}
+
+/* Settings, Search (R-3.6.135): one block per vault. */
+.search-setting {
+  margin-bottom: 20px;
+}
+
+.search-setting__progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.search-setting__progress progress {
+  flex: 1 1 12rem;
+  max-width: 20rem;
+}
+
+.search-setting__subtitle {
+  margin: 12px 0 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
 @media (max-width: 767px) {
   .search__save {
     margin-left: 0;

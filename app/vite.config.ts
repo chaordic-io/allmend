@@ -75,12 +75,14 @@ export default defineConfig({
   resolve: {
     alias: {
       "@vault-wasm": fileURLToPath(new URL("../crates/vault-wasm", import.meta.url)),
+      // The PDF extractor's own module, loaded only into the PDF worker (R-3.2.48).
+      "@pdf-wasm": fileURLToPath(new URL("../crates/pdf-wasm", import.meta.url)),
       "elkjs/lib/elk.bundled.js": fileURLToPath(new URL("./src/shell/editor/elkStub.ts", import.meta.url)),
     },
   },
   // Tauri: a fixed port the shell's devUrl points at, and keep Rust errors visible.
   clearScreen: false,
-  server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] }, fs: { allow: [".", "../crates/vault-wasm"] } },
+  server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] }, fs: { allow: [".", "../crates/vault-wasm", "../crates/pdf-wasm"] } },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: { sourcemap: true },
   test: {

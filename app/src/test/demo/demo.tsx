@@ -40,7 +40,7 @@ if (params.has("give")) {
 // `?closed`: a paused, a done and an archived project beside the demo's two (R-3.6.60).
 if (params.has("closed")) withClosed(core, { kitchen: "Kitchen", trip: "Trip to Rome", birthday: "Plan a birthday" });
 // The one field's mixed rows for "lan" (R-3.6.54): notes, then open tasks, then the commands.
-const hit = (kind: "note" | "task", path: string, line: number, title: string) => ({ kind, vault: VAULT.id, path: path as NotePath, line, title, snippet: title, highlights: [], score: 1, task: null });
+const hit = (kind: "note" | "task", path: string, line: number, title: string) => ({ kind, vault: VAULT.id, path: path as NotePath, line, title, snippet: title, highlights: [], score: 1, task: null, page: null, more_pages: [] });
 core.data.ranked["lan"] = [
   hit("note", "Landing page.md", 1, "Landing page"),
   hit("note", "projects/Website relaunch/Research/Competitors.md", 1, "Competitors"),

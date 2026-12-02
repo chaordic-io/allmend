@@ -700,7 +700,7 @@ fn r_3_10_48_weeks_add_up_to_the_finished_tasks_from_the_window_s_first_day() {
 #[test]
 #[ignore = "release-build benchmark: `make scale`"]
 fn scale_r_3_2_46_one_agent_s_card_through_the_session() {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use crate::history::buckets::{Buckets, Mark};
     use crate::history::scorecard::tests::ScaleHistory;
@@ -741,17 +741,27 @@ fn scale_r_3_2_46_one_agent_s_card_through_the_session() {
         )
         .unwrap();
     };
-    // The first call reads the buckets' file; the timed one follows one new record.
+    // The first call reads the buckets' file; each timed one follows one new record. The bound
+    // is on the warm run (`test_support::bench`): a first run can wait on the machine, not the
+    // code (the binary's pages read back from disk), and answers the same.
     change(1);
     let (cards, _) = agents(&s, Some("a3"), None, None);
     assert_eq!(cards.len(), 1);
-    change(2);
-    let start = Instant::now();
-    let (cards, _) = agents(&s, Some("a3"), None, None);
-    let took = start.elapsed();
-    eprintln!("perf: one agent's card {took:?}");
+    let mut record = 1;
+    // The timed calls' own answer: each must count the agent's work (a card read right after a
+    // new record), not only the warm-up's.
+    let mut timed_taken = Vec::new();
+    let t = test_support::bench::first_and_warm_of("one agent's card", &["a3"], |agent| {
+        record += 1;
+        change(record);
+        let (cards, _) = agents(&s, Some(*agent), None, None);
+        timed_taken.push(cards[0].work.taken);
+        (cards.len(), cards[0].work.taken)
+    });
     assert!(cards[0].work.taken > 0);
-    assert!(took < Duration::from_millis(50), "a card took {took:?}");
+    assert_eq!(timed_taken.len(), 2, "{timed_taken:?}");
+    assert!(timed_taken.iter().all(|&n| n > 0), "{timed_taken:?}");
+    assert!(t.warm < Duration::from_millis(50), "a card took {t:?}");
 }
 
 /// What one step of [`r_3_2_47_model_and_client_rows_add_up_to_the_agent_s_row`] does, with
