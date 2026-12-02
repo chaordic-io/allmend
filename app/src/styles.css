@@ -2185,6 +2185,29 @@ svg {
   box-shadow: 0 4px 16px rgb(0 0 0 / 15%);
 }
 
+/* The "Make into tasks" tip (R-3.6.136), on the anchored popover: one button, its shortcut beside it. */
+.tasks-tip {
+  padding: 4px;
+}
+
+.tasks-tip__button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+/* The touch rule (touch.ts TOUCH_MEDIA): a 44 px hit area, and no shortcut to show. */
+@media (hover: none), (pointer: coarse) {
+  .tasks-tip__button {
+    min-height: 44px;
+  }
+
+  .tasks-tip__button .kbd {
+    display: none;
+  }
+}
+
 .menu__separator {
   height: 1px;
   margin: 4px 2px;
@@ -5331,6 +5354,12 @@ svg {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* A command listed but unavailable now, with why (R-3.6.136). */
+.palette__option[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
 }
 
 .palette__hit-path,

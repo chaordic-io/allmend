@@ -18,6 +18,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-12-02 | [PDF text is capped per page and per file](decisions/2026-12-02-pdf-text-is-capped-per-page-and-per-file.md) | technical | agent | search |  |
 | 2026-12-02 | [PDF search is always on, with no switch](decisions/2026-12-02-pdf-search-is-always-on-with-no-switch.md) | product | people (product owner) | search |  |
 | 2026-12-02 | [NCSA is allowed for libfuzzer-sys only](decisions/2026-12-02-ncsa-is-allowed-for-libfuzzer-sys-only.md) | technical | agent | search |  |
+| 2026-12-02 | [Lists become tasks through a command and a tip beside the selection](decisions/2026-12-02-lists-become-tasks-through-a-command-and-a-tip-beside-the-se.md) | product | together (product owner) | ux, format |  |
 | 2026-12-02 | [An agent's identity is who, client and version, and the model it states](decisions/2026-12-02-an-agent-s-identity-is-who-client-and-version-and-the-model-.md) | product | together (product owner) | agents, history |  |
 | 2026-12-02 | [Agent models: client rows named by client version, and a stated model kept per token without a session](decisions/2026-12-02-agent-models-client-rows-named-by-client-version-and-a-state.md) | product | agent | agents, mcp |  |
 | 2026-12-02 | [A PDF page cut short by a text cap is listed as skipped for too much text](decisions/2026-12-02-a-pdf-page-cut-short-by-a-text-cap-is-listed-as-skipped-for-.md) | product | agent | search |  |

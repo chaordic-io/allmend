@@ -7,6 +7,11 @@ export interface Command {
   readonly run: () => void;
   /** The command's own shortcut, shown beside it (`Ctrl+1`). */
   readonly shortcut?: string;
+  /**
+   * Why it can't run now ("Select a list first"), shown beside it: it is listed, marked
+   * unavailable, and choosing it does nothing (R-3.6.136).
+   */
+  readonly disabled?: string;
 }
 
 /**

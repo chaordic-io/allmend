@@ -26,12 +26,15 @@ export function ListOption({
   id,
   selected,
   className,
+  disabled = false,
   onPick,
   children,
 }: {
   readonly id: string;
   readonly selected: boolean;
   readonly className: string;
+  /** Listed but unavailable (`aria-disabled`); picking it is the caller's to refuse. */
+  readonly disabled?: boolean;
   readonly onPick: () => void;
   readonly children: ReactNode;
 }) {
@@ -40,6 +43,7 @@ export function ListOption({
       id={id}
       role="option"
       aria-selected={selected}
+      aria-disabled={disabled ? true : undefined}
       className={className}
       onMouseDown={(event) => {
         event.preventDefault();

@@ -15,7 +15,7 @@ Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (
 Committed through agent scorecards = TEST BUILD 5 (verified 2026-12-01; §Q1–6 and review Qs assumed).
 Then model in agent identity (verified 2026-12-02; Q1–5 + 2 review Qs assumed), then PDF search (verified
 2026-12-02; always on per owner), then visual table editing (verified 2026-12-02; §Q1–9 + 2 paste Qs assumed).
-Next: lists → tasks (row 11d, §Q answered by owner). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
+Then lists → tasks (verified 2026-12-02; owner's answers; macOS Option+Return assumed). Next: publishing pass (row 12). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
 diagrams instead; decision). Cmd+W built (macOS unverified: menu, labels); embeds ≤ 50 notes; §Q of
 notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source" wraps.
 Owner's private notes (business, candidate products): gitignored allmend-private/, never committed.
@@ -57,7 +57,7 @@ Owner's private notes (business, candidate products): gitignored allmend-private
   lazy description vs Outcome; handoff follow-ups; app sync's 13; launch plan's 3 (private/launch.md).
 - New, assumed (2026-12-01): Cmd+W keeps the window open when notes can't be saved (R-3.6.107); the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
   outline 1–4 and split-pane Cmd+W (decision 2026-12-01-the-outline-is-in-the-formatting-toolbar-…).
-- New, assumed (2026-12-02): visual tables §Q1–9, paste (layout-table HTML pastes as text; text-shown table
+- New, assumed (2026-12-02): lists → tasks 10 build conventions (proposal Built) + macOS Option+Return; visual tables §Q1–9, paste (layout-table HTML pastes as text; text-shown table
   takes plain text), 7 build conventions (proposal Built). PDF search §Q1–7,9 + agent's 2–8 (owner agreed 2–8), capped pages `too-much-text`,
   server MCP description local-only, NCSA for libfuzzer-sys, search bound timed warm; scale benchmarks fail
   under CPU load (1.4x headroom idle: owner's call). Agent models Q1–5 (proposals/agent-models.md), per-token model in server memory,
@@ -71,5 +71,5 @@ nothing
 
 ## State
 
-- Last commits: visual table editing (2026-12-02), 397af21 PDF contents in search, model in agent identity (2026-12-02), 3114c0f TEST BUILD 5 (agent scorecards), b0a6afe (UX batch), 6ed0071 (insights), f1c0cc4 (people-and-agents list), 685297e (procedures).
+- Last commits: lists → tasks (2026-12-02), e9ce7e1 visual table editing, 397af21 PDF contents in search, model in agent identity (2026-12-02), 3114c0f TEST BUILD 5 (agent scorecards), b0a6afe (UX batch), 6ed0071 (insights), f1c0cc4 (people-and-agents list), 685297e (procedures).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

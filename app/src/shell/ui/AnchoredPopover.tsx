@@ -53,7 +53,8 @@ export const windowViewport = (): Viewport => ({ width: window.innerWidth, heigh
 /**
  * A popover (a dialog that is not modal) at `anchor`: `width` and `height` are the most it takes,
  * for its placement. It takes the focus as it opens (its `[data-autofocus]` element, else its first
- * focusable one), and closes on Escape (`onClose(true)`: put the focus back) or a press outside it
+ * focusable one) unless `autoFocus` is false (a tip next to the text, which keeps the focus where
+ * the typing is: the "Lists → tasks" tip), and closes on Escape (`onClose(true)`: put the focus back) or a press outside it
  * and outside `inside` (`onClose(false)`).
  */
 export function AnchoredPopover({
@@ -64,6 +65,7 @@ export function AnchoredPopover({
   height,
   onClose,
   inside,
+  autoFocus = true,
   children,
 }: {
   readonly anchor: Anchor;
@@ -74,6 +76,8 @@ export function AnchoredPopover({
   readonly onClose: (refocus: boolean) => void;
   /** An element a press in does not close it (the button that opened it). */
   readonly inside?: Element | null;
+  /** Whether it takes the focus as it opens (default true). */
+  readonly autoFocus?: boolean;
   readonly children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -83,8 +87,10 @@ export function AnchoredPopover({
   });
   useEffect(() => {
     const root = box.current;
-    const first = root?.querySelector<HTMLElement>("[data-autofocus]") ?? root?.querySelector<HTMLElement>("button, input, [tabindex]");
-    first?.focus();
+    if (autoFocus) {
+      const first = root?.querySelector<HTMLElement>("[data-autofocus]") ?? root?.querySelector<HTMLElement>("button, input, [tabindex]");
+      first?.focus();
+    }
     const away = (event: Event) => {
       const path = event.composedPath();
       if ([box.current, inside].some((el) => el !== null && el !== undefined && path.includes(el))) return;
@@ -94,7 +100,7 @@ export function AnchoredPopover({
     return () => {
       document.removeEventListener("pointerdown", away, true);
     };
-  }, [inside]);
+  }, [inside, autoFocus]);
   return createPortal(
     <div
       ref={box}

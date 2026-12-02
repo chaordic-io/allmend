@@ -3224,6 +3224,41 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `-`, `*` and `+` show as a dot. Enter at the end of a code block's opening fence (a language after
   it or not) that has no closing fence and nothing written after it puts the closing fence in too,
   the cursor on the empty line between (docs/decisions/2026-11-27-the-live-view-renders-quotes-rules-and-code-blocks.md).
+- **R-3.6.136** "Make into tasks" (docs/proposals/list-to-tasks.md, accepted 2026-12-02; §Q-a: all four
+  (a), nested lists at every depth) turns list items into open tasks in place, as a plain text edit
+  saved as typing is: `[ ] ` goes in where each item's text starts, after its marker and the spaces
+  after it (more than four spaces: after the first, when the item is that one line and the next
+  line is blank, missing or another item's start; otherwise the item, whose first line is then a
+  code block, is left as it is, as below), and nothing else changes, so `- milk` becomes
+  `- [ ] milk` and `1. call Anna` becomes `1. [ ] call Anna`, keeping its number (R-3.1.11). It takes
+  in every item one of whose own non-blank lines the selection touches (its lines outside the items
+  nested in it; a selection partly in an item counts it, one ending at a line's start doesn't take
+  that line in), or the cursor's item, and every item nested under those at every depth, mixed
+  bullets and numbers included, so a nested item becomes a subtask of the one above it (R-3.2.41).
+  Left as they are: tasks (their state kept; their plain children are converted), quoted items and
+  items that start on another item's line (neither can be a task, R-3.1.11), empty items, items
+  whose first line is a heading, a code block, a quote, a rule or a table (*(convention)*), an item's
+  continuation lines, blank lines and lines that are no list item. It is one undo step of its own;
+  the selection stays on the same text (R-3.6.50); the new tasks get their `@id` as any typed task
+  does. The toolbar's Task button and Mod+Shift+9 stay as they are (R-3.6.50). Two ways in:
+  (1) "Make into tasks" in the one field's Actions (R-3.6.54), on the open note's selection (the
+  active pane's, R-3.6.107), listed while a note is open, and while the selection takes in no item
+  that would become a task listed as unavailable with the reason "Select a list first" (choosing it
+  then does nothing); in the note's text Mod+K stays "Link to…" (R-3.6.98), so the field is opened
+  another way (Mod+O, the sidebar's field, Mod+K elsewhere) (§Q1 (a)). (2) A tip: once a selection
+  (not a bare cursor *(convention)*) that takes in at least one item that would become a task has been
+  still for 400 ms with the text focused (no typing, no pointer held down in the text, a touch
+  screen's selection handle let go) *(convention for the delay)*, a non-modal popover (visual tables'
+  anchored popover) shows one button, "Make into tasks (3)", counting nested items, below the
+  selection's last line or, where only there it fits, above its first, never over it; it does not take
+  the focus (Tab in the text still indents), is announced politely ("Make into tasks available,
+  Alt+Enter"; on macOS "Option+Return", in Apple's own name for each key in each language
+  (assumed 2026-12-02, not confirmed)), and runs on a click, a tap (the touch rule's 44 px hit area) or
+  Alt+Enter while it shows (§Q3 (a)); afterwards "Made 3 tasks" is announced. Escape dismisses it for
+  that selection, and it comes back only for another; typing, moving the selection, a press in the
+  text or the text losing the focus hides it, and it follows the page as it scrolls. It never shows in
+  a read-only editor, nor with either end of the selection in a code block or a table. The words
+  come from the catalogues in every locale.
 - **R-3.6.52** Print and Save as PDF: "Print…" and "Save as PDF…" are in an open note's "…" menu
   (in its bar, beside the formatting toolbar), in the "…" menu of every task list a place shows
   (Inbox, Today, Upcoming, a project's tasks, a saved view), and in the command palette while one of

@@ -1,9 +1,10 @@
 ---
 title: Lists → tasks — "Make into tasks" for selected list lines, as a command and a tip
-status: accepted             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-02
 area: [ux, format]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions:                   # the docs/decisions/ files this proposal led to
+  - 2026-12-02-lists-become-tasks-through-a-command-and-a-tip-beside-the-se.md
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the
@@ -175,8 +176,58 @@ disabled reason).
 - §Q1–4: (a) each: "Agree to all. Would only add for 2) we need to deal with nested lists as well and
   generate nested (sub) task lists." (product owner, 2026-12-02). So nested items are converted too
   and become subtasks at every depth (§3.1).
+- On macOS the tip's announcement names the key Option+Return, Apple's name, matching the `⌥↩` the
+  tip shows, not Option+Enter; elsewhere Alt+Enter (review question app-ui-core#1, decided on its
+  recommendation; assumed 2026-12-02, not confirmed; see "Built").
 
 
 ## Built
 
 <!-- Conventions taken during the build, so they can be revisited. -->
+
+Steps 1–3 built on 2026-12-02 (SPEC R-3.6.136; docs/spec/06-ux.md "Lists → tasks"; decision
+2026-12-02-lists-become-tasks-through-a-command-and-a-tip-beside-the-se). The journeys
+(app/src/test/e2e/listToTasks.e2e.ts) pass on web-chromium; their runs on WebKit and the desktop,
+and the screen-reader, touch and axe passes, are the main session's.
+
+**Reused from visual tables, not forked** *(convention)*:
+
+- The tip is `AnchoredPopover` (app/src/shell/ui/AnchoredPopover.tsx), which gained
+  `autoFocus={false}`: a tip beside the text leaves the focus in the text (Tab still indents there,
+  §3.2). Tables' popovers and menus keep taking the focus (the default).
+- The command is published through app/src/shell/contextCommands.ts, under an owner of its own per
+  editor (`<editor>-tasks`), so it never replaces the editor's table commands.
+- The one field's commands gained an unavailable state with a reason (`Command.disabled`,
+  `aria-disabled` on the option; choosing it does nothing and keeps the field open), for "Select a
+  list first".
+- The announcements go through the note editor's polite live region, as the table ops' do.
+- The touch rule's media query (touch.ts `TOUCH_MEDIA`) gives the tip's button a 44 px hit area
+  and hides its shortcut there; a tap is a click.
+
+**Conventions taken where the proposal was silent:**
+
+- The tip shows for a selection, not a bare cursor (it would come up whenever the cursor rests in a
+  list); the command also acts on the cursor's item, as the toolbar acts on the cursor's line.
+- An item is taken in when one of its own non-blank lines (its lines outside the items nested in
+  it) is selected: a parent's continuation paragraph after its nested list takes it in, a blank
+  line between nested lists does not.
+- Empty items, and items whose first line is a heading, a code block, a quote, a rule or a table,
+  are left as they are: a checkbox there would change what that block is. Items that start on
+  another item's line (`- - x`) are skipped too: they can't be tasks (R-3.1.11).
+- The checkbox goes where the item's text starts, so the spaces after the marker stay; after more
+  than four spaces (CommonMark reads the text as code) it goes after the first space.
+- "Make into tasks" is its own undo step even right after typing (`isolateHistory`).
+- The tip sits below the selection's last line, or above its first where only there it fits; it
+  hides when the text loses the focus or a pointer is pressed in the text, waits while a pointer is
+  held down (a drag, a touch screen's selection handle), and follows the page as it scrolls.
+- "Never in code blocks or tables": neither end of the selection may be in one.
+- The command is in the one field's Actions group (there is no "Note" group); "Made 3 tasks" is
+  announced after it runs. The announcement names the key as Option+Return on macOS, as Apple
+  does and matching the tip's `⌥↩` (review question app-ui-core#1, decided on its recommendation;
+  assumed 2026-12-02, not confirmed), and Alt+Enter elsewhere (its words in each language: catalogue
+  keys `shortcut.enter`, `shortcut.option`, `shortcut.return`; the macOS names are those of Apple's
+  "Mac keyboard shortcuts" page (support.apple.com/<locale>/102650) in each language).
+- The core's hierarchy is checked through its parse of the note (`ParsedNote.tasks`' parent and
+  subtasks, the model the index is built from) in the unit tests, and through the Inbox's tree in
+  the journey.
+

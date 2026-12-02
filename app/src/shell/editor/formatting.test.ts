@@ -1,28 +1,9 @@
 // The toolbar's and the list keys' edits (R-3.6.50, R-3.6.51), on the real core's parse of
-// each text (../../test/coreParse.ts). `‸` marks the cursor, `«…»` a selection.
-import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
+// each text (../../test/marked.ts). `‸` marks the cursor, `«…»` a selection.
+import type { EditorState, TransactionSpec } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import { coreParse } from "../../test/coreParse";
-import { closeFence, continueList, formatState, indentItem, ParseModel, PLAIN, setHeading, toggleCodeBlock, toggleInline, toggleLink, toggleList, toggleQuote } from "./formatting";
-
-function at(marked: string): EditorState {
-  const cursor = marked.indexOf("‸");
-  if (cursor !== -1) return EditorState.create({ doc: marked.replace("‸", ""), selection: EditorSelection.cursor(cursor) });
-  const from = marked.indexOf("«");
-  const to = marked.indexOf("»") - 1;
-  return EditorState.create({ doc: marked.replace("«", "").replace("»", ""), selection: EditorSelection.range(from, to) });
-}
-
-const model = (state: EditorState) => new ParseModel(coreParse("a.md", state.doc.toString()), state);
-
-/** The text after the edit, with the cursor (or selection) marked. */
-function after(state: EditorState, spec: TransactionSpec | null): string {
-  if (spec === null) return "(default)";
-  const next = state.update(spec).state;
-  const { from, to } = next.selection.main;
-  const text = next.doc.toString();
-  return from === to ? `${text.slice(0, from)}‸${text.slice(from)}` : `${text.slice(0, from)}«${text.slice(from, to)}»${text.slice(to)}`;
-}
+import { after, at, model } from "../../test/marked";
+import { closeFence, continueList, formatState, indentItem, type ParseModel, PLAIN, setHeading, toggleCodeBlock, toggleInline, toggleLink, toggleList, toggleQuote } from "./formatting";
 
 const run = (marked: string, f: (s: EditorState, m: ParseModel) => TransactionSpec | null) => {
   const state = at(marked);

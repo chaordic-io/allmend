@@ -208,7 +208,13 @@ export function SearchOrCommand({
   const beside = useRef(false);
   const run = useCallback(
     (choice: Choice | undefined) => {
+      // An unavailable command stays listed and does nothing; the field stays open (R-3.6.136).
       if (choice === undefined) return;
+      if (choice.kind === "command" && choice.command.disabled !== undefined) {
+        // A refused Mod+Enter leaves the next pick (a click, say) opening in the shown tab.
+        beside.current = false;
+        return;
+      }
       const open = beside.current && onOpenBeside !== undefined ? onOpenBeside : onOpen;
       beside.current = false;
       onClose();
@@ -266,6 +272,7 @@ export function SearchOrCommand({
       key={c.kind === "command" ? `command:${c.command.id}` : c.kind === "search" ? "search" : c.kind === "tab" ? `tab:${c.id}` : `${c.kind}:${c.vault}:${c.path}:${c.kind === "task" ? String(c.line) : c.kind === "file" ? String(c.page) : ""}`}
       id={optionId(i)}
       selected={i === selected}
+      disabled={c.kind === "command" && c.command.disabled !== undefined}
       className={`palette__option${c.kind === "note" || c.kind === "task" || c.kind === "file" ? " palette__option--hit" : ""}${c.kind === "search" ? " palette__option--search" : ""}`}
       onPick={() => {
         run(c);
@@ -279,6 +286,7 @@ export function SearchOrCommand({
       ) : c.kind === "command" ? (
         <>
           {c.command.label}
+          {c.command.disabled !== undefined && <span className="palette__hit-path">{c.command.disabled}</span>}
           {c.command.shortcut !== undefined && (
             <kbd className="kbd kbd--quiet palette__shortcut" aria-hidden="true">
               {c.command.shortcut}

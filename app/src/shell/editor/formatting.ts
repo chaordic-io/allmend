@@ -3,6 +3,7 @@
 // and styles are comes only from the core's parse of the editor's current text (E12); this file
 // reads no markdown. It only reads the characters at the spans the core gave (a marker's first
 // character, the digits of an ordered marker) and whitespace.
+import { isolateHistory } from "@codemirror/commands";
 import { type ChangeSpec, EditorSelection, type EditorState, type Line, type TransactionSpec } from "@codemirror/state";
 import { OffsetMap } from "../../core/spans";
 import type { InlineKind, ParsedNote } from "../../core/types";
@@ -71,6 +72,13 @@ export class ParseModel {
   readonly styles: readonly StyleInfo[];
   readonly links: readonly LinkInfo[];
   readonly fences: readonly FenceInfo[];
+  /**
+   * The lines a code block, block quote, thematic break or table starts on (R-3.1.64), with where
+   * its content starts and whether it is an indented (unfenced) code block.
+   */
+  private readonly blockStarts = new Map<number, { from: number; indentedCode: boolean }[]>();
+  /** How many list items start on each line (`- - x` has two). */
+  private readonly itemsOnLine = new Map<number, number>();
 
   constructor(parsed: ParsedNote, state: EditorState) {
     const text = state.doc.toString();
@@ -93,7 +101,17 @@ export class ParseModel {
         contentFrom: text[end] === " " ? end + 1 : end,
       };
     });
-    for (const item of this.items) this.itemByLine.set(item.line, item);
+    for (const item of this.items) {
+      this.itemByLine.set(item.line, item);
+      this.itemsOnLine.set(item.line, (this.itemsOnLine.get(item.line) ?? 0) + 1);
+    }
+    const addBlock = (line: number, from: number, indentedCode: boolean) => {
+      const list = this.blockStarts.get(line) ?? [];
+      list.push({ from, indentedCode });
+      this.blockStarts.set(line, list);
+    };
+    for (const block of parsed.code_blocks) addBlock(block.line, map.toUnit(block.content_span.start), !block.fenced);
+    for (const block of parsed.blocks ?? []) addBlock(block.line, -1, false);
     for (const heading of parsed.headings) {
       const marker = map.range(heading.marker_span);
       const atx = text[marker.from] === "#";
@@ -118,6 +136,20 @@ export class ParseModel {
       const opening = map.range(open);
       return [{ line: block.line, lastLine: block.last_line, openFrom: opening.from, openTo: opening.to, close: close === undefined ? null : map.range(close), code: block.code }];
     });
+  }
+
+  /**
+   * Whether a code block, block quote, thematic break or table starts on `line`. Given `after`, an
+   * indented code block starting at or after that offset is not counted: it is the text of a list
+   * item whose marker ends there, more than four spaces past it (R-3.6.136).
+   */
+  blockStartsOn(line: number, after?: number): boolean {
+    return (this.blockStarts.get(line) ?? []).some((block) => !(after !== undefined && block.indentedCode && block.from >= after));
+  }
+
+  /** How many list items start on `line`. */
+  itemsStartingOn(line: number): number {
+    return this.itemsOnLine.get(line) ?? 0;
   }
 
   /** The fenced code block `line` is in. */
@@ -171,13 +203,19 @@ export interface FormatState {
 
 export const PLAIN: FormatState = { heading: 0, strong: false, emphasis: false, strikethrough: false, code: false, link: false, bullet: false, ordered: false, task: false, quote: false, codeBlock: false };
 
-/** The lines the main selection touches: the non-blank ones, or the cursor's line. */
-function selectedLines(state: EditorState): Line[] {
+/** The first and last line numbers the main selection touches (the cursor's line for a cursor). */
+function selectedRange(state: EditorState): { readonly first: number; readonly last: number } {
   const { from, to } = state.selection.main;
   const first = state.doc.lineAt(from).number;
   // A selection ending at the start of a line doesn't take that line in.
   let last = state.doc.lineAt(to).number;
   if (last > first && state.doc.line(last).from === to) last -= 1;
+  return { first, last };
+}
+
+/** The lines the main selection touches: the non-blank ones, or the cursor's line. */
+function selectedLines(state: EditorState): Line[] {
+  const { first, last } = selectedRange(state);
   const lines: Line[] = [];
   for (let n = first; n <= last; n += 1) lines.push(state.doc.line(n));
   const filled = lines.filter((l) => l.text.trim() !== "");
@@ -366,6 +404,98 @@ export function toggleList(state: EditorState, model: ParseModel, kind: ListKind
     else changes.push({ from: textStart(model, line), insert });
   });
   return keepingText(state, changes);
+}
+
+/**
+ * The items "Make into tasks" takes in (R-3.6.136): each item one of whose own non-blank lines
+ * (its lines outside the items nested in it) the main selection touches, or the cursor is on, with every
+ * item nested under it, at every depth (lists-to-tasks §3.1, owner's answer to §Q2). A selection
+ * ending at the start of a line doesn't take that line in.
+ */
+function itemsTaken(state: EditorState, model: ParseModel): ItemInfo[] {
+  const { first, last } = selectedRange(state);
+  const children = new Map<number, ItemInfo[]>();
+  for (const item of model.items) {
+    if (item.parent === null) continue;
+    const list = children.get(item.parent) ?? [];
+    list.push(item);
+    children.set(item.parent, list);
+  }
+  const filled = (n: number) => state.doc.line(n).text.trim() !== "";
+  /** Whether a non-blank line in `first..last` is one of `item`'s own lines. */
+  const ownLineSelected = (item: ItemInfo): boolean => {
+    const end = Math.min(last, item.lastLine);
+    let at = Math.max(first, item.line);
+    const gapHasText = (upTo: number) => {
+      for (let n = at; n <= Math.min(upTo, end); n += 1) if (filled(n)) return true;
+      return false;
+    };
+    for (const child of children.get(item.index) ?? []) {
+      if (at > end) return false;
+      if (child.lastLine < at) continue;
+      if (gapHasText(child.line - 1)) return true;
+      at = Math.max(at, child.lastLine + 1);
+    }
+    return gapHasText(end);
+  };
+  const taken = new Set<number>();
+  // An item's parent comes before it in the core's list, so one pass takes every depth.
+  for (const item of model.items) {
+    if ((item.parent !== null && taken.has(item.parent)) || (item.lastLine >= first && item.line <= last && ownLineSelected(item))) taken.add(item.index);
+  }
+  return model.items.filter((item) => taken.has(item.index));
+}
+
+/**
+ * Where `[ ] ` goes to make `item` a task (R-3.1.11), or null when it is not made one: a task
+ * already; a quoted item or one that starts on another item's line (neither can be a task); an
+ * empty item; one whose first line is a heading, a code block, a quote, a rule or a table (it
+ * would change what that is). The checkbox goes where the item's text starts, so the spaces after
+ * the marker stay; after more than four spaces (the text is then code), after the first one, but
+ * only when the item is that one line and the next line is blank, missing or starts another item:
+ * the code becomes a paragraph, and a line below it could otherwise become part of that paragraph
+ * (a nested `2)` item, say) and lose its task.
+ */
+function taskInsertion(state: EditorState, model: ParseModel, item: ItemInfo): number | null {
+  if (item.kind === "task" || model.quoted(item.line) || model.itemsStartingOn(item.line) !== 1) return null;
+  if (model.heading(item.line) !== undefined || model.blockStartsOn(item.line, codeMayBecomeText(state, model, item) ? item.markerTo : undefined)) return null;
+  const line = state.doc.line(item.line);
+  if (!/^[ \t]*$/u.test(line.text.slice(0, item.markerFrom - line.from))) return null;
+  const after = line.text.slice(item.markerTo - line.from);
+  const space = /^[ \t]*/u.exec(after)?.[0] ?? "";
+  if (space === "" || space.length === after.length) return null;
+  return space === "\t" || /^ {1,4}$/u.test(space) ? item.markerTo + space.length : item.markerTo + 1;
+}
+
+/**
+ * Whether an item whose text is indented code may have that code turned into its first paragraph
+ * by a checkbox without changing the lines below: it has no other line, and the next line ends a
+ * paragraph (blank, the end of the text, or another item's start).
+ */
+function codeMayBecomeText(state: EditorState, model: ParseModel, item: ItemInfo): boolean {
+  if (item.lastLine !== item.line) return false;
+  const next = item.line + 1;
+  return next > state.doc.lines || state.doc.line(next).text.trim() === "" || model.itemsStartingOn(next) > 0;
+}
+
+/** Where "Make into tasks" puts a checkbox (R-3.6.136): one offset per item it makes a task, in order. */
+export function tasksToMake(state: EditorState, model: ParseModel): number[] {
+  return itemsTaken(state, model).flatMap((item) => {
+    const at = taskInsertion(state, model, item);
+    return at === null ? [] : [at];
+  });
+}
+
+/**
+ * "Make into tasks" (R-3.6.136): the selected bullets and numbered items, and every item nested
+ * under them, become open tasks by `[ ] ` put in where each one's text starts; nothing else
+ * changes, and the selection stays on the same text. Null when no item is made a task.
+ */
+export function makeIntoTasks(state: EditorState, model: ParseModel): TransactionSpec | null {
+  const at = tasksToMake(state, model);
+  if (at.length === 0) return null;
+  // One undo step of its own, never joined to the typing just before it.
+  return { ...keepingText(state, at.map((from) => ({ from, insert: "[ ] " }))), annotations: isolateHistory.of("full") };
 }
 
 /** Quotes the selected lines; when they all are quoted, takes their first `>` away. */

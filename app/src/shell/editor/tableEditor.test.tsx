@@ -7,9 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { NotePath } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { coreParse } from "../../test/coreParse";
-import { createDemoCore } from "../../test/demoData";
-import { openedEditor } from "../../test/editor";
-import { present, renderApp } from "../../test/render";
+import { openNoteWithText } from "../../test/editor";
+import { present } from "../../test/render";
 import { contextCommands } from "../contextCommands";
 import { LONG_PRESS_MS } from "../ui/touch";
 
@@ -17,17 +16,12 @@ const PATH = "notes/Prices.md" as NotePath;
 const TEXT = "# Prices\n\n| Item | Cost |\n| ---- | ---- |\n| Tea  | 3    |\n\nEnd.\n";
 
 async function openTable(text = TEXT) {
-  const core = createDemoCore({ conflicts: false });
-  core.data.notes[PATH] = { text, parsed: coreParse(PATH, text), hash: "h-prices" };
-  window.location.hash = `#/notes/${encodeURIComponent(PATH).replace("%2F", "/")}`;
-  renderApp({ core });
-  const { root, editor } = await openedEditor();
+  const { core, root, editor, live } = await openNoteWithText(PATH, text);
   const cell = (row: number, col: number) => present(root.querySelector<HTMLElement>(`.cm-table [data-row="${String(row)}"][data-cell="${String(col)}"]`));
   const cellEditor = () => {
     const dom = root.querySelector<HTMLElement>(".cm-table__cell-editor");
     return dom === null ? null : EditorView.findFromDOM(dom);
   };
-  const live = () => present([...document.querySelectorAll<HTMLElement>(".note [role='status']")].at(-1));
   return { core, root, editor, cell, cellEditor, live };
 }
 
@@ -60,7 +54,8 @@ describe("R-3.6.65: tables in the note editor", () => {
 
   it("offers the table's commands to the palette while a cell is edited, and Bold acts on the cell", async () => {
     const { editor, cell, cellEditor } = await openTable();
-    expect(contextCommands()).toEqual([]);
+    // The note's own "Make into tasks" is listed while it is open (R-3.6.136); the table's are not yet.
+    expect(contextCommands().filter((c) => c.id.startsWith("table-"))).toEqual([]);
     act(() => {
       fireEvent.mouseDown(cell(1, 0));
     });

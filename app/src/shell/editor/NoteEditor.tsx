@@ -33,7 +33,7 @@ import { ToastBridge, useToast, type ToastMessage } from "../Toast";
 import { useLoad } from "../useLoad";
 import { TaskQueryView } from "../views/TaskSection";
 import { chipLabel } from "./chips";
-import { formatKeymap, freshModel, freshParse, requestParse, runFormat, setParse, whenParsed, type FormatAction, type Parser } from "./editorFormat";
+import { formatKeymap, freshModel, freshParse, requestParse, runFormat, runMakeIntoTasks, setParse, whenParsed, type FormatAction, type Parser } from "./editorFormat";
 import { insertDiagram, insertMath, insertTemplate, slashBlocked, slashMatches, slashStarts, type SlashId } from "./slashMenu";
 import { TemplatePicker } from "../notes/templates";
 import { DueDialog } from "../tasks/TaskDialogs";
@@ -42,7 +42,9 @@ import { LinkPicker } from "../links/LinkPicker";
 import { useHoverCard } from "../links/useHoverCard";
 import { FormatToolbar } from "./FormatToolbar";
 import { findInNote, findLabels, openFindFromPage } from "./findPanel";
-import { formatState, PLAIN, type FormatState } from "./formatting";
+import { formatState, PLAIN, tasksToMake, type FormatState } from "./formatting";
+import { tasksTip } from "./tasksTip";
+import { MakeTasksTip, tipShortcutWords } from "./MakeTasksTip";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { mountDiagram } from "./diagram";
 import { mountMath } from "./math";
@@ -269,6 +271,11 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   /** The toolbar's pressed buttons, from the core's parse of the text (R-3.6.50). */
   const [format, setFormat] = useState<FormatState>(PLAIN);
   const keyboard = useKeyboardPlatform();
+  /** The keyboard as it is now, for the tip's announcement, made with the editor. */
+  const keyboardRef = useRef(keyboard);
+  useEffect(() => {
+    keyboardRef.current = keyboard;
+  }, [keyboard]);
   /** How the editor gets the core's parse of its text on every edit (R-3.6.49). */
   const parser = useRef<Parser | null>(null);
   const [saveError, setSaveError] = useState<CoreError | null>(null);
@@ -349,6 +356,54 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const [tableMenu, setTableMenu] = useState<{ readonly anchor: Anchor; readonly label: string; readonly items: readonly MenuItem[]; readonly onClose: (refocus: boolean) => void } | null>(null);
   /** What the note's polite live region says (a table op's result, R-3.6.65); `id` repeats a same text. */
   const [announcement, setAnnouncement] = useState<{ readonly text: string; readonly id: number }>({ text: "", id: 0 });
+  /** The "Make into tasks" tip (R-3.6.136): where it is and for how many items, while it shows. */
+  const [tasksTipAt, setTasksTipAt] = useState<{ readonly anchor: Anchor; readonly count: number } | null>(null);
+  /** Whether the tip shows, read by the editor's keys as they are pressed. */
+  const tasksTipShown = useRef(false);
+  /** How many items "Make into tasks" would make tasks of the selection now (the palette's command, R-3.6.136). */
+  const [tasksToMakeCount, setTasksToMakeCount] = useState(0);
+  /** Runs "Make into tasks" on the editor's selection and says what it did (R-3.6.136). */
+  const makeTasksRef = useRef<(editor: EditorView) => void>(() => undefined);
+  /** The palette's "Make into tasks" is this editor's own, apart from its table commands. */
+  const tasksCommandOwner = `${useId()}-tasks`;
+  useEffect(() => {
+    makeTasksRef.current = (editor) => {
+      const current = parser.current;
+      if (current === null) return;
+      tasksTipShown.current = false;
+      setTasksTipAt(null);
+      runMakeIntoTasks(editor, current, (count) => {
+        if (count > 0) setAnnouncement((was) => ({ text: t("listTasks.done", { count }), id: was.id + 1 }));
+      });
+      focusEditor(editor);
+    };
+  });
+  // "Make into tasks" in the one field (R-3.6.54, R-3.6.136), for the active pane's note: listed
+  // while it is open, unavailable, with why, while its selection takes in no list item.
+  const canMakeTasks = tasksToMakeCount > 0;
+  useEffect(() => {
+    if (state !== "ready" || !pane.active) {
+      publishContextCommands(tasksCommandOwner, null);
+      return;
+    }
+    publishContextCommands(tasksCommandOwner, [
+      {
+        id: "make-into-tasks",
+        group: "actions",
+        label: t("listTasks.command"),
+        ...(canMakeTasks ? {} : { disabled: t("listTasks.noList") }),
+        run: () => {
+          if (view.current !== null) makeTasksRef.current(view.current);
+        },
+      },
+    ]);
+  }, [state, pane.active, canMakeTasks, t, tasksCommandOwner]);
+  useEffect(
+    () => () => {
+      publishContextCommands(tasksCommandOwner, null);
+    },
+    [tasksCommandOwner],
+  );
   /** The title as it is now, for a table grid's name. */
   const titleRef = useRef("");
   /** The palette's table commands are this editor's own (R-3.6.54). */
@@ -820,6 +875,23 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               ),
               // The chips' states, asked for when a parse's links change (R-3.6.96).
               linkStatesSync((links) => core.linkStates(vault.id, path, links), note.text.includes("\r") || !parsedText ? null : note.parsed),
+              // The "Make into tasks" tip's triggers, Escape and Alt+Enter (R-3.6.136).
+              tasksTip({
+                show: (anchor, count) => {
+                  // Said once as it comes, not again as it follows a scroll.
+                  if (!tasksTipShown.current) setAnnouncement((was) => ({ text: tRef.current("listTasks.available", { shortcut: tipShortcutWords(tRef.current, keyboardRef.current) }), id: was.id + 1 }));
+                  tasksTipShown.current = true;
+                  setTasksTipAt({ anchor, count });
+                },
+                hide: () => {
+                  tasksTipShown.current = false;
+                  setTasksTipAt(null);
+                },
+                shown: () => tasksTipShown.current,
+                run: (editorView) => {
+                  makeTasksRef.current(editorView);
+                },
+              }),
               // The preview card's triggers, Escape and Mod+Enter (R-3.6.97).
               linkCard({
                 show: (link, anchor, source) => {
@@ -927,6 +999,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   if (model !== null) {
                     const next = formatState(update.state, model);
                     setFormat((prev) => (sameFormat(prev, next) ? prev : next));
+                    setTasksToMakeCount(tasksToMake(update.state, model).length);
                   }
                 }
               }),
@@ -1402,7 +1475,21 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             }}
           />
         )}
-        {/* What a table op did (R-3.6.65), said once by screen readers. */}
+        {tasksTipAt !== null && (
+          <MakeTasksTip
+            anchor={tasksTipAt.anchor}
+            count={tasksTipAt.count}
+            platform={keyboard}
+            onRun={() => {
+              if (view.current !== null) makeTasksRef.current(view.current);
+            }}
+            onClose={() => {
+              tasksTipShown.current = false;
+              setTasksTipAt(null);
+            }}
+          />
+        )}
+        {/* What a table op did (R-3.6.65) or "Make into tasks" (R-3.6.136), said once by screen readers. */}
         <p className="visually-hidden" role="status" aria-live="polite">
           {announcement.text}
           {announcement.id % 2 === 0 ? "" : REPEAT}

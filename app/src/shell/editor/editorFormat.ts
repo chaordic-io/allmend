@@ -7,7 +7,7 @@ import { ChangeSet, type EditorState, Prec, StateEffect, StateField, type Text, 
 import { type EditorView, keymap } from "@codemirror/view";
 import type { InlineKind, ParsedNote } from "../../core/types";
 import { minimalChange } from "./merge";
-import { closeFence, continueList, indentItem, ParseModel, setHeading, toggleCodeBlock, toggleInline, toggleLink, toggleList, toggleQuote, type ListKind } from "./formatting";
+import { closeFence, continueList, indentItem, makeIntoTasks, ParseModel, setHeading, tasksToMake, toggleCodeBlock, toggleInline, toggleLink, toggleList, toggleQuote, type ListKind } from "./formatting";
 
 /** What Enter makes of the line (R-3.6.51, R-3.6.53): a code fence closed, a list continued; null when it does what it always does. */
 function enterEdit(state: EditorState, model: ParseModel): TransactionSpec | null {
@@ -242,6 +242,19 @@ export function runFormat(view: EditorView, parser: Parser, action: FormatAction
       case "codeBlock":
         return toggleCodeBlock(state, model);
     }
+  });
+}
+
+/**
+ * "Make into tasks" (R-3.6.136) on the editor's selection, on a current parse: now, or once the
+ * core has parsed the latest edit. `done` hears how many items it made tasks (0: none).
+ */
+export function runMakeIntoTasks(view: EditorView, parser: Parser, done: (count: number) => void): void {
+  whenParsed(view, parser, (state, model) => {
+    const count = tasksToMake(state, model).length;
+    const spec = makeIntoTasks(state, model);
+    if (spec !== null) view.dispatch({ ...spec, userEvent: "input.format", scrollIntoView: true });
+    done(spec === null ? 0 : count);
   });
 }
 

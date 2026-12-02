@@ -3,8 +3,11 @@
 import { waitFor } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { expect } from "vitest";
+import type { NotePath } from "../core/types";
 import { freshModel } from "../shell/editor/editorFormat";
-import { present } from "./render";
+import { coreParse } from "./coreParse";
+import { createDemoCore } from "./demoData";
+import { present, renderApp } from "./render";
 
 export async function openedEditor(): Promise<{ readonly root: ShadowRoot; readonly editor: EditorView }> {
   const root = await waitFor(
@@ -21,4 +24,18 @@ export async function openedEditor(): Promise<{ readonly root: ShadowRoot; reado
     expect(freshModel(editor.state)).not.toBeNull();
   });
   return { root, editor };
+}
+
+/**
+ * The app on the demo vault with the note at `path` holding `text` (as the real core parses it),
+ * opened in the editor; and the note's polite live region, where its announcements go.
+ */
+export async function openNoteWithText(path: NotePath, text: string) {
+  const core = createDemoCore({ conflicts: false });
+  core.data.notes[path] = { text, parsed: coreParse(path, text), hash: `h-${path}` };
+  window.location.hash = `#/notes/${encodeURIComponent(path).replace("%2F", "/")}`;
+  renderApp({ core });
+  const opened = await openedEditor();
+  const live = () => present([...document.querySelectorAll<HTMLElement>(".note [role='status']")].at(-1));
+  return { core, ...opened, live };
 }

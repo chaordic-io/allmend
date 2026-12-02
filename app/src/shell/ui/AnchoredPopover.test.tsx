@@ -41,6 +41,20 @@ describe("an anchored popover", () => {
     opener.remove();
   });
 
+  it("leaves the focus where it is when it isn't to take it (a tip beside the text)", () => {
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    field.focus();
+    render(
+      <AnchoredPopover anchor={anchorOf(field)} label="Make into tasks" className="x" width={100} height={40} onClose={() => undefined} autoFocus={false}>
+        <button type="button">Make into tasks (2)</button>
+      </AnchoredPopover>,
+    );
+    expect(screen.getByRole("dialog", { name: "Make into tasks" })).toBeInTheDocument();
+    expect(field).toHaveFocus();
+    field.remove();
+  });
+
   it("places the app's menu at an anchor", () => {
     const onSelect = vi.fn();
     render(<AnchoredMenu anchor={{ left: 5, top: 5, bottom: 20 }} label="Row actions" items={[{ key: "a", label: "Insert row above", onSelect }]} onClose={() => undefined} />);

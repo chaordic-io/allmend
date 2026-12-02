@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import { OffsetMap } from "../../core/spans";
 import type { NotePath, PlainDate, RankedHit, TaskRow, VaultId, VaultSummary } from "../../core/types";
@@ -9,6 +9,7 @@ import { createFakeCore, detailOf, keyOf, refOf, task, VAULT, type FakeInit } fr
 import { folder } from "../../test/fakeFolders";
 import { present, ready, renderApp } from "../../test/render";
 import { RECENT_LIMIT, rememberNote } from "../notes/recent";
+import { publishContextCommands } from "../contextCommands";
 import { NOTE_LIMIT, TASK_LIMIT } from "./SearchOrCommand";
 import { SEARCH_FIELD_ID } from "./SearchPage";
 
@@ -316,6 +317,36 @@ describe("R-3.6.54: the one field, “Search or type a command” (docs/decision
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     expect(window.location.hash).toBe("#/notes/C.md");
+  });
+
+  it("R-3.6.136: a Mod+Enter refused on an unavailable command leaves a later click opening in the shown tab", async () => {
+    setup({ noteList: [note("A.md", "A")] });
+    await ready();
+    const tabs = () => screen.queryAllByRole("tab").length;
+    const before = tabs();
+    const run = vi.fn();
+    act(() => {
+      publishContextCommands("test", [{ id: "make-into-tasks", group: "actions", label: en["listTasks.command"], disabled: en["listTasks.noList"], run }]);
+    });
+    onTestFinished(() => {
+      act(() => {
+        publishContextCommands("test", null);
+      });
+    });
+    press("k");
+    const field = await screen.findByRole("combobox", { name: en["palette.title"] });
+    await userEvent.type(field, "into tasks");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(run).not.toHaveBeenCalled();
+    await userEvent.clear(field);
+    await waitFor(() => {
+      expect(hitTitles()).toEqual(["A"]);
+    });
+    await userEvent.click(present(options().find((o) => o.querySelector(".palette__hit-title")?.textContent === "A")));
+    expect(window.location.hash).toBe("#/notes/A.md");
+    // Opened in the shown tab, not in a new one beside it.
+    expect(tabs()).toBe(before);
   });
 
   it("says when nothing matches, and closes on Escape", async () => {
