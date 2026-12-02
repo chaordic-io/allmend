@@ -449,24 +449,47 @@ export function toggleCodeBlock(state: EditorState, model: ParseModel): Transact
   };
 }
 
-/** The table "Insert table" writes (R-3.6.66): two columns, a header row and one body row, empty. */
-export const TABLE_SKELETON = "|  |  |\n| --- | --- |\n|  |  |";
-
 /**
- * Insert table (R-3.6.66): the skeleton on lines of its own, on the cursor's line when it is empty,
- * else after it, a blank line kept on either side where text would touch it (so the line before
- * stays out of it and the line after is no row of it); the cursor in its first header cell.
+ * Where a new table goes (R-3.6.66): the core's `table` text (R-3.1.69) on lines of its own, on the
+ * cursor's line when it is empty, else after it, a blank line kept on either side where text would
+ * touch it (so the line before stays out of it and the line after is no row of it). With
+ * `replaceSelection`, the selected text is replaced (the cells "Insert table" makes of the
+ * tab-separated text selected, or pasted cells), the text before and after it on its first and last
+ * lines kept on lines of their own. `inTable`: the table the selection is in, if any (an edited
+ * cell's, an "Edit as text" table's): the new table goes after its last line, so it is not split,
+ * and nothing in it is replaced.
+ * `tableFrom`: where the table starts in the new text.
  */
-export function insertTable(state: EditorState): TransactionSpec {
-  const line = state.doc.lineAt(state.selection.main.head);
-  const blank = (n: number) => n < 1 || n > state.doc.lines || state.doc.line(n).text.trim() === "";
-  const empty = line.text.trim() === "";
-  const before = empty ? (blank(line.number - 1) ? "" : "\n") : "\n\n";
-  const after = blank(line.number + 1) ? "" : "\n";
-  const from = empty ? line.from : line.to;
+export function placeTable(state: EditorState, table: string, replaceSelection: boolean, inTable: { readonly to: number } | null = null): TransactionSpec & { readonly tableFrom: number } {
+  const { doc } = state;
+  const main = state.selection.main;
+  const blank = (n: number) => n < 1 || n > doc.lines || doc.line(n).text.trim() === "";
+  // The text the table takes the place of: the selection, an empty cursor line, or nothing (after
+  // the selection's last line, or the table's, which stays as it is).
+  let from: number;
+  let to: number;
+  if (inTable === null && replaceSelection && !main.empty) {
+    from = main.from;
+    to = main.to;
+  } else {
+    const line = doc.lineAt(inTable === null ? main.to : inTable.to);
+    from = inTable === null && line.text.trim() === "" ? line.from : line.to;
+    to = line.to;
+  }
+  const first = doc.lineAt(from);
+  const last = doc.lineAt(to);
+  // Text kept before it on its first line ends there, a blank line after it; else the line goes.
+  const keepsBefore = doc.sliceString(first.from, from).trim() !== "";
+  if (!keepsBefore) from = first.from;
+  const keepsAfter = doc.sliceString(to, last.to).trim() !== "";
+  if (!keepsAfter) to = last.to;
+  const before = keepsBefore ? "\n\n" : blank(first.number - 1) ? "" : "\n";
+  const after = keepsAfter ? "\n\n" : blank(last.number + 1) ? "" : "\n";
+  const tableFrom = from + before.length;
   return {
-    changes: { from, to: line.to, insert: `${before}${TABLE_SKELETON}${after}` },
-    selection: EditorSelection.cursor(from + before.length + 2),
+    changes: { from, to, insert: `${before}${table}${after}` },
+    selection: EditorSelection.cursor(tableFrom),
+    tableFrom,
   };
 }
 

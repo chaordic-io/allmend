@@ -111,7 +111,8 @@ export function FormatToolbar({
 }: {
   readonly state: FormatState;
   readonly platform: Platform;
-  readonly onAction: (action: FormatAction) => void;
+  /** Runs an action; `button` is the button pressed (Insert table's size picker opens at it). */
+  readonly onAction: (action: FormatAction, button?: HTMLElement) => void;
   readonly outline: ToolbarOutline;
 }) {
   const t = useT();
@@ -284,8 +285,8 @@ export function FormatToolbar({
           onFocus={() => {
             setActive(index + 1);
           }}
-          onClick={() => {
-            onAction(button.action);
+          onClick={(event) => {
+            onAction(button.action, event.currentTarget);
           }}
         >
           <Icon name={button.id} />

@@ -8,7 +8,7 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use crate::format::ParsedNote;
+use crate::format::{BlockKind, ParsedNote};
 use crate::model::Task;
 use crate::paths::VaultPath;
 
@@ -33,6 +33,8 @@ pub(super) struct Atom<'a> {
     pub in_fm: bool,
     /// The frontmatter's closing line.
     pub fm_close: bool,
+    /// A line of a pipe table (R-3.1.69), for placing callouts (R-3.4.13).
+    pub in_table: bool,
 }
 
 /// One version of the note.
@@ -98,6 +100,7 @@ impl<'a> Doc<'a> {
                 kind,
                 in_fm,
                 fm_close: in_fm && lines[end].end == fm_end,
+                in_table: false,
             });
             i = end + 1;
         }
@@ -112,6 +115,21 @@ impl<'a> Doc<'a> {
                     .unwrap_or(0)
             })
             .collect();
+        for b in &self.note.blocks {
+            if b.kind != BlockKind::Table {
+                continue;
+            }
+            let atom = |l: u32| {
+                usize::try_from(l)
+                    .ok()
+                    .and_then(|l| line_atom.get(l.wrapping_sub(1)).copied())
+            };
+            for l in b.line..=b.last_line {
+                if let Some(a) = atom(l) {
+                    atoms[a].in_table = true;
+                }
+            }
+        }
         self.atoms = atoms;
         self.line_atom = line_atom;
     }

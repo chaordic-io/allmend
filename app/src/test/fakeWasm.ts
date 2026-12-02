@@ -110,6 +110,8 @@ export function fakeModule(
   const wals: string[] = [];
   const module: WasmModule = {
     parseNote: (path, text) => ({ path, text }),
+    editTable: (text, tableLine, op) => ({ text, tableLine, op }),
+    newTable: (columns, rows) => `${String(columns)}x${String(rows)}`,
     captureDateOrder: (locale) => (locale === "en-US" ? "mdy" : "dmy"),
     contextText: (text) => ({ kind: "text", text: text.replace(/^- /u, "") }),
     openOpfs: (id) => Promise.resolve({ opfs: id }),

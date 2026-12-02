@@ -113,6 +113,31 @@ pub fn parse_note(path: &str, text: String) -> Result<ParsedNote, ApiError> {
     Ok(ParsedNote::parse(path, text))
 }
 
+/// One table op on text the editor holds (R-3.1.69, R-3.6.65): the replacement it makes over
+/// the table's lines (`format::edit_table`). The app applies it as an editor change, saved as
+/// typing is. Pure: no vault is read and nothing is written.
+///
+/// # Errors
+/// `invalid` when no table starts on `table_line`, the op names a row or column the table cannot
+/// take, or the edited table would not read back as intended.
+pub fn edit_table(
+    text: &str,
+    table_line: u32,
+    op: &crate::format::TableOp,
+) -> Result<crate::format::TableEdit, ApiError> {
+    crate::format::edit_table(text, table_line, op).map_err(|e| ApiError::invalid(e.to_string()))
+}
+
+/// A new pipe table of `columns` × `rows` (the header row counted; R-3.1.69, R-3.6.66), every
+/// cell empty, with no line break after its last row (`format::new_table`). Pure: needs no
+/// vault.
+///
+/// # Errors
+/// `invalid` for no columns or rows, or more than `format::MAX_TABLE_SIZE`.
+pub fn new_table(columns: usize, rows: usize) -> Result<String, ApiError> {
+    crate::format::new_table(columns, rows).map_err(|e| ApiError::invalid(e.to_string()))
+}
+
 /// The order a locale's capture grammar reads numeric dates in (R-3.7.12): what quick capture
 /// reads `3/4` as when no `date_order` is sent. The app's date field reads typed dates in the
 /// same order while the date format follows the language (R-3.6.7), so the order has one source.

@@ -1,5 +1,7 @@
 import type {
   AddedAttachment,
+  TableEdit,
+  TableOp,
   GraphRequest,
   HealthPage,
   HealthRequest,
@@ -155,6 +157,23 @@ export interface CoreApi {
    * for the same text. Pure: needs no open vault, reads and writes nothing.
    */
   parseNote(path: NotePath, text: string): Promise<ParsedNote>;
+  /**
+   * One table op on the table whose first line is `tableLine` (1-based, the parse's `Block.line`)
+   * in text the editor holds (R-3.1.69, R-3.6.65): one replacement over the table's lines that
+   * change, and the cell to focus. The app applies it as an editor change, saved as typing is; it
+   * writes no pipes or padding itself. Pure: needs no open vault. `invalid` for no table on that
+   * line, a row or column the table can't take (the header row for a row op on body rows, the
+   * last column), an op that would grow the table past 1000 columns (the core's MAX_TABLE_SIZE),
+   * or an edit that would not read back.
+   */
+  editTable(text: string, tableLine: number, op: TableOp): Promise<TableEdit>;
+  /**
+   * A new pipe table of `columns` × `rows`, the header row counted, every cell empty and padded,
+   * with no line break after its last row (R-3.1.69, R-3.6.65): the app places it on its own
+   * lines. Pure: needs no open vault. `invalid` for no columns or rows, or more than 1000 of either
+   * (the core's MAX_TABLE_SIZE).
+   */
+  newTable(columns: number, rows: number): Promise<string>;
   /** Notes and tasks that link to a note. */
   backlinks(vault: VaultId, path: NotePath): Promise<readonly Backlink[]>;
   /** The link graph (R-3.10.47, R-3.2.37): a note's neighbourhood, or an overview clustered by folder above its bound. */

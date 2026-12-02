@@ -921,6 +921,27 @@ describe("the bytes a flush writes", () => {
     expect(table.blocks[0]?.table.escapes).toEqual([{ start: 24, end: 25 }]);
     expect(thrown(() => wasm.parseNote("../a.md", ""))).toMatchObject({ code: "invalid" });
   });
+  it("edits a table and writes a new one through the core's table ops (R-3.1.69)", () => {
+    const text = "| a | b |\n|---|---|\n| c | d |\n";
+    expect(wasm.editTable(text, 1, { kind: "set_cell", row: 1, col: 0, text: "x|y" })).toEqual({
+      span: { start: 20, end: 30 },
+      insert: "| x\\|y | d |\n",
+      caret: { row: 1, col: 0 },
+    });
+    // The span counts UTF-8 bytes (the editor maps it with OffsetMap), not UTF-16 units: a
+    // multibyte prefix makes the two differ.
+    const pre = "Für ✓\n\n";
+    const after = wasm.editTable(pre + text, 3, { kind: "set_cell", row: 1, col: 0, text: "x" }) as { span: { start: number } };
+    expect(new TextEncoder().encode(pre).length).not.toBe(pre.length);
+    expect(after.span.start).toBe(new TextEncoder().encode(pre).length + 20);
+    expect(wasm.editTable(text, 1, { kind: "align", col: 1, alignment: "right" })).toMatchObject({ insert: "|---|--:|\n" });
+    expect(wasm.editTable(text, 1, { kind: "tidy" })).toMatchObject({ span: { start: 0, end: 30 }, caret: { row: 0, col: 0 } });
+    expect(thrown(() => wasm.editTable(text, 2, { kind: "tidy" }))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => wasm.editTable(text, 1, { kind: "delete_row", row: 0 }))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => wasm.editTable(text, 1, { kind: "nope" }))).toMatchObject({ code: "invalid" });
+    expect(wasm.newTable(2, 2)).toBe("|     |     |\n| --- | --- |\n|     |     |");
+    expect(thrown(() => wasm.newTable(0, 1))).toMatchObject({ code: "invalid" });
+  });
   it("keeps the adapters' vault folder in step with the core's, and a new vault has only that one", async () => {
     expect(wasm.vaultDir()).toBe(VAULT_DIR);
     const { vault, storage } = await fresh();

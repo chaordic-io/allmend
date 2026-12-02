@@ -10,7 +10,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { TestInfo } from "@playwright/test";
-import { MOD, openNote, showNotes, showTasks, type AppDriver } from "./app";
+import { MOD, openNote, runCommand, showNotes, showTasks, type AppDriver } from "./app";
 import { expect, test, type VaultFiles } from "./fixtures";
 import { LOCATE_SOURCE, targetArgs } from "./locate";
 
@@ -40,13 +40,6 @@ async function writeAndOpen(app: AppDriver, vault: VaultFiles, title: string, te
 const focusRow = (app: AppDriver, title: string) =>
   app.evaluate<boolean>(`const row = (${LOCATE_SOURCE}).apply(null, ${JSON.stringify(targetArgs({ role: "treeitem", name: title }))}); row.focus(); return true;`);
 
-/** Runs one of the one field's commands by its label (R-3.6.54). */
-async function runCommand(app: AppDriver, words: string, label: string): Promise<void> {
-  // From its button: in a note's text Mod+K is "Link to…" (R-3.6.98).
-  await app.click({ role: "button", name: "Search or type a command" });
-  await app.type({ role: "combobox", name: "Search or type a command" }, `>${words}`);
-  await app.click({ role: "option", name: label });
-}
 
 /** The heading the outline marks as where the view's top is (R-3.6.101). */
 const CURRENT_HEADING = "return document.querySelector('.outline [aria-current=\"location\"]')?.textContent ?? null;";

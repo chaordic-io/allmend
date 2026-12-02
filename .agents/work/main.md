@@ -14,7 +14,8 @@ Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
 Committed through agent scorecards = TEST BUILD 5 (verified 2026-12-01; §Q1–6 and review Qs assumed).
 Then model in agent identity (verified 2026-12-02; Q1–5 + 2 review Qs assumed), then PDF search (verified
-2026-12-02; always on per owner). Next: visual table editing (row 11c). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
+2026-12-02; always on per owner), then visual table editing (verified 2026-12-02; §Q1–9 + 2 paste Qs assumed).
+Next: lists → tasks (row 11d, §Q answered by owner). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
 diagrams instead; decision). Cmd+W built (macOS unverified: menu, labels); embeds ≤ 50 notes; §Q of
 notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source" wraps.
 Owner's private notes (business, candidate products): gitignored allmend-private/, never committed.
@@ -40,7 +41,7 @@ Owner's private notes (business, candidate products): gitignored allmend-private
 | 11 | Agent scorecards, then TEST BUILD 5 | 13.5 h | proposals/agent-scorecards.md |
 | 11b | PDF contents in search (owner 2026-12-01: pre-sync scope) | ~3 days dev | proposals/pdf-search.md |
 | 11c | Visual table editing (owner: "the right shape. Pre-release."; proposal written, accepted) | ~4 days dev | proposals/visual-tables.md |
-| 11d | Lists → tasks (owner 2026-12-02: no right-click; "Make into tasks" in the Mod+K commands + a clickable tip when a list is selected — tip behaviour as proposed: after selection settles, keyboard-reachable, Escape/dismiss per selection, touch; owner "yes."; reuse visual tables' anchored popover, menu, touch rule and Mod+K wiring (convention); "⋯" on lists offered as later option; after visual tables; proposal first) | ~0.5 day | proposals/list-to-tasks.md (to write) |
+| 11d | Lists → tasks (owner 2026-12-02: command + tip, no right-click; reuse visual tables pieces; §Q1–4 (a) owner 2026-12-02 + nested lists → subtasks at every depth; after 11c) | ~0.5 day | proposals/list-to-tasks.md |
 | 12 | Publishing pass: history scan, LICENSE AGPL-3.0-or-later + headers + crate metadata, licence checks, trademark notice, CONTRIBUTING, README final pitch (decision 2026-11-30-the-pitch-…), release notes, CLI token out of the vault, crate rename decision → prepare 0.1.0 locally, final test build | 7 h | |
 | | **STOP** before app sync | ~120 h | |
 
@@ -56,7 +57,8 @@ Owner's private notes (business, candidate products): gitignored allmend-private
   lazy description vs Outcome; handoff follow-ups; app sync's 13; launch plan's 3 (private/launch.md).
 - New, assumed (2026-12-01): Cmd+W keeps the window open when notes can't be saved (R-3.6.107); the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
   outline 1–4 and split-pane Cmd+W (decision 2026-12-01-the-outline-is-in-the-formatting-toolbar-…).
-- New, assumed (2026-12-02): PDF search §Q1–7,9 + agent's 2–8 (owner agreed 2–8), capped pages `too-much-text`,
+- New, assumed (2026-12-02): visual tables §Q1–9, paste (layout-table HTML pastes as text; text-shown table
+  takes plain text), 7 build conventions (proposal Built). PDF search §Q1–7,9 + agent's 2–8 (owner agreed 2–8), capped pages `too-much-text`,
   server MCP description local-only, NCSA for libfuzzer-sys, search bound timed warm; scale benchmarks fail
   under CPU load (1.4x headroom idle: owner's call). Agent models Q1–5 (proposals/agent-models.md), per-token model in server memory,
   client-row names; an undo no longer counts as rework (owner: rec.).
@@ -69,5 +71,5 @@ nothing
 
 ## State
 
-- Last commits: PDF contents in search (2026-12-02), model in agent identity (2026-12-02), 3114c0f TEST BUILD 5 (agent scorecards), b0a6afe (UX batch), 6ed0071 (insights), f1c0cc4 (people-and-agents list), 685297e (procedures).
+- Last commits: visual table editing (2026-12-02), 397af21 PDF contents in search, model in agent identity (2026-12-02), 3114c0f TEST BUILD 5 (agent scorecards), b0a6afe (UX batch), 6ed0071 (insights), f1c0cc4 (people-and-agents list), 685297e (procedures).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).

@@ -625,6 +625,34 @@ impl<'a> Engine<'a, '_> {
         format!("Remote version — {actor}, {at}")
     }
 
+    /// Moves each callout planned between a table's rows to after the table's last line
+    /// (R-3.4.13; docs/proposals/visual-tables.md §Q7 (a), assumed 2026-12-02, not confirmed): a
+    /// quote line between rows would end the table, and the rows below it would be text. Decided
+    /// on the merged sequence, not on each line's own version (rows either side added after the
+    /// table's end in its version are still the table's): a callout waits while table lines are
+    /// written, and goes before the first line that is no table line, or at the end.
+    fn callouts_after_tables(&self, plan: Vec<Item>) -> Vec<Item> {
+        let mut out = Vec::with_capacity(plan.len());
+        let mut held = Vec::new();
+        // The last atom written is a table line.
+        let mut open = false;
+        for item in plan {
+            match item {
+                Item::Callout(_) if open => held.push(item),
+                Item::Callout(_) => out.push(item),
+                Item::Atom(s) => {
+                    open = self.docs[s.doc].atoms[s.atom].in_table;
+                    if !open {
+                        out.append(&mut held);
+                    }
+                    out.push(item);
+                }
+            }
+        }
+        out.append(&mut held);
+        out
+    }
+
     /// Writes the planned result.
     fn write(mut self) -> MergeResult {
         let emitted: HashSet<u32> = self
@@ -642,6 +670,7 @@ impl<'a> Engine<'a, '_> {
             ..Writer::default()
         };
         let plan = std::mem::take(&mut self.plan);
+        let plan = self.callouts_after_tables(plan);
         for item in &plan {
             match item {
                 Item::Atom(s) => w.atom(&self, *s),

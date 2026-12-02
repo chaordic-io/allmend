@@ -29,6 +29,10 @@ export interface WasmModule {
   merge: CoreMerge;
   /** vault-wasm's `parseNote` (R-3.6.49): needs no vault. */
   parseNote(path: string, text: string): unknown;
+  /** vault-wasm's `editTable` (R-3.1.69): needs no vault. */
+  editTable(text: string, tableLine: number, op: unknown): unknown;
+  /** vault-wasm's `newTable` (R-3.1.69): needs no vault. */
+  newTable(columns: number, rows: number): string;
   /** vault-wasm's `captureDateOrder` (R-3.7.12): needs no vault. */
   captureDateOrder(locale: string): unknown;
   /** vault-wasm's `contextText` (R-3.6.85): needs no vault. */
@@ -161,6 +165,8 @@ async function loadModule(): Promise<WasmModule> {
       searchResults: (results, limit) => glue.mergeSearchResults(results, limit) as unknown,
     },
     parseNote: (path, text) => glue.parseNote(path, text) as unknown,
+    editTable: (text, tableLine, op) => glue.editTable(text, tableLine, op) as unknown,
+    newTable: (columns, rows) => glue.newTable(columns, rows),
     captureDateOrder: (locale) => glue.captureDateOrder(locale) as unknown,
     contextText: (text) => glue.contextText(text) as unknown,
     pdf: {
@@ -469,6 +475,8 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     forgetReads: () => Promise.resolve(0),
     readNote: (vault, path) => call(() => read(get(vault), (v) => v.readNote(path))),
     parseNote: (path, text) => call(async () => (await wasm()).parseNote(path, text) as never),
+    editTable: (text, tableLine, op) => call(async () => (await wasm()).editTable(text, tableLine, op) as never),
+    newTable: (columns, rows) => call(async () => (await wasm()).newTable(columns, rows)),
     backlinks: (vault, path) => call(() => read(get(vault), (v) => v.backlinks(path))),
     graph: (vault, request) => call(() => read(get(vault), (v) => v.graph(request))),
     noteHealth: (vault, request) => call(() => read(get(vault), (v) => v.noteHealth(request))),

@@ -703,6 +703,8 @@ async function realCore(files: Record<string, string>): Promise<{ core: CoreApi;
       searchResults: (results, limit) => glue.mergeSearchResults(results, limit) as unknown,
     },
     parseNote: (path, text) => glue.parseNote(path, text) as unknown,
+    editTable: (text, tableLine, op) => glue.editTable(text, tableLine, op) as unknown,
+    newTable: (columns, rows) => glue.newTable(columns, rows),
     captureDateOrder: (locale) => glue.captureDateOrder(locale) as unknown,
     contextText: (text) => glue.contextText(text) as unknown,
   };

@@ -5,3 +5,4 @@
 
 mod golden;
 mod props;
+mod table_props;

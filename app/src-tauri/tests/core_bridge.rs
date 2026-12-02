@@ -934,6 +934,54 @@ fn r_3_6_85_a_note_for_the_agent_is_checked_without_a_vault() -> TestResult {
 }
 
 #[test]
+fn r_3_1_69_table_ops_need_no_vault() -> TestResult {
+    // R-3.1.69: a table op's edit and a new table, as JSON; refusals are `invalid`.
+    let f = Fixture::new()?;
+    let text = "| a | b |\n|---|---|\n| c | d |\n";
+    assert_eq!(
+        f.invoke(
+            "core_edit_table",
+            json!({ "text": text, "tableLine": 1, "op": { "kind": "insert_row", "at": 1 } })
+        )?,
+        json!({ "span": { "start": 20, "end": 20 }, "insert": "|  |  |\n", "caret": { "row": 1, "col": 0 } })
+    );
+    let tidy = f.invoke(
+        "core_edit_table",
+        json!({ "text": text, "tableLine": 1, "op": { "kind": "tidy" } }),
+    )?;
+    assert_eq!(
+        tidy["insert"],
+        "| a   | b   |\n| --- | --- |\n| c   | d   |\n"
+    );
+    for (line, op) in [
+        (2, json!({ "kind": "tidy" })),
+        (1, json!({ "kind": "delete_row", "row": 0 })),
+        (
+            1,
+            json!({ "kind": "set_cell", "row": 9, "col": 0, "text": "x" }),
+        ),
+    ] {
+        assert_eq!(
+            f.error_code(
+                "core_edit_table",
+                json!({ "text": text, "tableLine": line, "op": op })
+            ),
+            Some(json!("invalid")),
+            "{op}"
+        );
+    }
+    assert_eq!(
+        f.invoke("core_new_table", json!({ "columns": 1, "rows": 2 }))?,
+        json!("|     |\n| --- |\n|     |")
+    );
+    assert_eq!(
+        f.error_code("core_new_table", json!({ "columns": 0, "rows": 2 })),
+        Some(json!("invalid"))
+    );
+    Ok(())
+}
+
+#[test]
 fn r_3_7_12_the_grammars_date_order_needs_no_vault() -> TestResult {
     let f = Fixture::new()?;
     // R-3.7.12: the grammar's own numeric date order, which the date field follows.

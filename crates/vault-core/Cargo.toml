@@ -23,6 +23,8 @@ pulldown-cmark.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 yaml-rust2.workspace = true
 unicode-normalization.workspace = true
+# Pipe-table columns padded by display width, CJK and emoji two wide (R-3.1.69).
+unicode-width.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -62,6 +64,8 @@ lopdf = { workspace = true, features = ["wasm_js"] }
 # The HTTP transport for the end-to-end sync tests against a real allmend-server (tests/syncclient).
 vault-core = { path = ".", features = ["http"] }
 proptest.workspace = true
+# The table op properties compute display widths as the core does (tests/format/table_props.rs).
+unicode-width.workspace = true
 insta.workspace = true
 tempfile.workspace = true
 test-support.workspace = true

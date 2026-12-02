@@ -635,7 +635,34 @@ them)
   one, a task or not, as after any other block). A table on a list item's marker line (`- [ ] a | b`
   above a delimiter row) is no block: the line stays the item it was, a task or not (assumed 2026-11-29, not confirmed).
   `[[Note\|text]]` in a cell is not read as a wiki link, as `\|` is read nowhere else either (assumed 2026-11-29, not confirmed).
-  The core never rewrites a table: a table is written only as text, as typed (R-3.1.25).
+  The core writes a table only through its table ops (`format::edit_table`, `format::new_table`;
+  docs/proposals/visual-tables.md §3.1; docs/decisions/2026-12-02-the-core-writes-pipe-tables-through-table-ops-padding-only-w.md),
+  which the app's grid calls; otherwise a table is written as text, as typed (R-3.1.25), and MCP
+  and the CLI have no table ops (§Q8, assumed 2026-12-02, not confirmed). An op (set a cell,
+  insert, delete or move a body row, insert, delete or move a column, align a column, tidy, fill
+  cells from a paste) returns one replacement over the smallest run of the table's lines that
+  changes, every other byte as it was: a cell op rewrites its row's line (in a table whose pipes
+  don't line up only the cell's text, so `|a|b|` stays as written), a row op inserts, removes or
+  reorders whole lines (each moved line's bytes kept, the terminators staying in place), `Align`
+  only the delimiter row's cell (its dash run kept when three or more long), and a column op,
+  Tidy or a fill that adds columns every line. Each line keeps its line ending, indentation and
+  `>` markers; a new line ends as the header row does and takes its neighbour's indentation;
+  extra cells past the last column are kept as they are (a column op writes before them); a row
+  written whole has outer pipes and exactly the table's columns. Padding (§Q2 (a), assumed
+  2026-12-02, not confirmed): an op that rewrites every line pads each column to its widest
+  cell's display width (UAX #11 East Asian Width, CJK and emoji two columns wide; at least three)
+  and writes the delimiter row as dashes of that width with colons per alignment; a cell or row op
+  pads only the row it writes, to the columns' width when the table is aligned (outer pipes and
+  complete rows, a space each side of every cell, the pipes at the same display columns on every
+  line) and with one space each side otherwise; a cell wider than its column is written with one
+  space each side and the other rows are left alone. Cell text is written on one line (line
+  breaks become spaces), white space at both ends dropped, a bare `|` written `\|` and an escaped
+  one kept. Refused, never guessed (`invalid`): a line no table starts on, a row or column out of
+  range, the header row for a delete or move (a table always keeps its header row, §Q3, assumed
+  2026-12-02, not confirmed), a table's last column for a delete, more than 1,000 columns, and an
+  edit that would not parse back as the table on the same line with the cells and alignments
+  intended. A new table is its header row, the delimiter row and `rows - 1` body rows, every cell
+  empty and padded to three, with no line break after its last row (1 to 1,000 columns and rows).
 - **R-3.1.70** Blockers (docs/proposals/agent-collaboration.md "Summary" 4, step 2): `@blocked-by(<task id>)`
   says the task waits on the task with that `@id`. A task may have several; they are a set
   (R-3.4.7), their order and repeats carrying no meaning. It is a token of its own, not part of
@@ -2464,7 +2491,11 @@ in docs/decisions/2026-11-25-merge-uses-its-own-diff-over-atoms-instead-of-diffy
   a following callout. Tasks and frontmatter entries that are in the result anyway are left out of
   the quote; a task the remote side moved into the stretch, and that is nowhere else, is written as a
   task, with its subtree, before the callout. A callout that would quote only blank lines is not
-  written. Each callout is reported with its kind and 1-based line.
+  written. Each callout is reported with its kind and 1-based line. A callout whose stretch ends
+  inside a pipe table (R-3.1.69), where a quote line would end the table, goes after the table's
+  last line instead (before the first following line that is no table row), several in their
+  order, so the table still reads whole (docs/proposals/visual-tables.md §Q7 (a), assumed
+  2026-12-02, not confirmed; docs/decisions/2026-12-02-a-merge-conflict-inside-a-pipe-table-puts-its-callout-after-.md).
 - **R-3.4.14** The merge never panics and never drops text (E13): every line either side added is
   in the result, quoted in a callout, or, for a field value lost to R-3.4.5 or R-3.4.6 or a task
   dropped by R-3.4.12, reported in the result.
@@ -2670,7 +2701,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.2** The app opens on Today (or, when two or more tabs were open, on the layout this
   device last showed, R-3.6.108), and an unknown address shows Today in the shown tab (R-3.6.110).
 - **R-3.6.3** Shortcuts: `Mod-K` opens the one field, "Search or type a command" (R-3.6.54; in a note's text it makes a link, R-3.6.50; confirmed by the product owner, 2026-11-27, docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md), whose commands (the command palette) are every place and action
-  (the places and Settings, the sidebar's two tabs with their shortcuts, Search with its shortcut (R-3.6.55); quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), "Go to heading…" while a note is shown (R-3.6.101), open folder, the tab and pane commands (R-3.6.107), the three themes), filtered by words, ignoring case and accents;
+  (the places and Settings, the sidebar's two tabs with their shortcuts, Search with its shortcut (R-3.6.55); quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), "Go to heading…" while a note is shown (R-3.6.101), the table's commands while a table cell is edited or focused (R-3.6.65), open folder, the tab and pane commands (R-3.6.107), the three themes), filtered by words, ignoring case and accents;
   `q` opens quick capture; `Mod-Shift-D` opens today's note (R-3.6.103); `Mod-W`, `Ctrl-Tab`,
   `Ctrl-Shift-Tab` (desktop) and `Mod-\` work the tabs and panes (R-3.6.107; on macOS `Cmd-W` is the
   app menu's "Close Tab" and `Shift-Cmd-W` its "Close Window"); `Mod-1` and `Mod-2` show the sidebar's Tasks and Notes tabs, also from a
@@ -3399,26 +3430,98 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the same toast, since a toast replaces the one before it. On desktop the window
   hands dropped files to the page's own drop events (Tauri's `dragDropEnabled` off), so a drop onto
   the tree or into the editor (R-3.6.38) works as on the web.
-- **R-3.6.65** Tables in the live view (docs/proposals/tables.md; docs/decisions/2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts.md):
-  a table (R-3.1.69) draws off the cursor's lines as a grid in place of its lines: a real table (a
+- **R-3.6.65** Tables in the live view (docs/proposals/tables.md; docs/proposals/visual-tables.md, accepted 2026-12-01;
+  docs/decisions/2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts.md;
+  docs/decisions/2026-12-02-table-cells-are-edited-in-a-nested-editor-inside-the-drawn-g.md):
+  a table (R-3.1.69) draws as a grid in place of its lines wherever the cursor is: a real table (a
   header row of column headers, then the body rows), each column aligned as its delimiter row says
   (left, centre, right; none reads as the start), the header row on the code background, every cell
   ruled with the border colour, from theme tokens in the light and dark themes; each cell's text as
   the live view shows it elsewhere (strong, emphasis, strikethrough and inline code styled, their
-  delimiters hidden, a link as a link, a tag as a tag, an embed drawn, a cell's `\|` as `|`); a
-  row's missing cells are empty. On any of its lines the table shows its source, as typed, its marks
-  styled. A click in a cell puts the cursor in that cell's text, at the character clicked where the
-  browser tells which (`caretPositionFromPoint`), else at the end of the cell's text; the table then
-  shows its source. A table wider than the note scrolls sideways inside its own box; the note's page
-  never scrolls sideways. Editing is in the text; there is no grid editor (docs/proposals/tables.md §4).
-  In print (R-3.6.52) a table is the same grid, its cells wrapping to the page, a row never split
-  across pages, and its header row repeated atop each page it runs onto.
+  delimiters hidden, a link as its chip, a tag as a tag, an embed drawn, a cell's `\|` as `|`); a
+  row's missing cells are empty. Its source shows only in Source mode, or for the one table switched
+  to "Edit as text" (its menu) until the cursor leaves its lines. A table wider than the note scrolls
+  sideways inside its own box; the note's page never scrolls sideways. The main cursor moves over a
+  drawn grid, never into its hidden source.
+  **Editing in place.** The grid is a WAI-ARIA grid (`role="grid"` named "Table <n> in <note>",
+  `row`, `columnheader`, `gridcell`, `aria-rowcount`/`aria-colcount` as written, each cell labelled
+  "Row <r> of <rows>, <column>", the column its header's text or "Column <n>"), one cell in the tab
+  order. A cell is focused (navigating: a ring; the arrows move between cells, Home and End to the
+  row's ends, Ctrl+Home and Ctrl+End to the grid's; Shift with an arrow or a click selects cells,
+  whose copy is their text as tab-separated text; Delete empties the focused or selected cells; Enter
+  or F2 edits; a typed character edits, added at the end of the cell's text (nothing is replaced);
+  Escape leaves the table for the line after it; Tab leaves the grid) or edited: a click on a cell,
+  at the character clicked through its text parts, edits it. An edited cell holds an editor of its
+  own whose text is the cell's text, its markup showing as on the cursor's line; each change in it
+  is the same plain text change in the note, saved as typing is (R-3.6.20), and the note's text is
+  the cell's caret too, so the toolbar, Mod+B, Mod+I and Mod+K act on the cell. A typed or pasted `|`
+  is written `\|` (unless after a `\`), and a line break as a space, so the row keeps its cells. A
+  new parse or an outside change (another pane, an agent) redraws the other cells and keeps the
+  edited one's editor, its caret mapped or clamped. Keys while editing: Tab and Shift+Tab the next and
+  previous cell row by row, Tab in the last cell adds a row and edits its first cell; Enter the cell
+  below, adding a row on the last row, Shift+Enter the cell above (§Q4 (a), assumed 2026-12-02, not
+  confirmed); an arrow left or right at the text's start or end the cell before or after; up or down
+  the cell above or below, past the first or last row the line above or below the table (a table
+  that starts or ends the note gets an empty line there); Mod+Enter a row below, edited; Escape stops
+  editing, the cell focused; Mod+Z and Mod+Shift+Z the note's undo and redo; Alt+M the row's menu,
+  Alt+Shift+M the column's. Arrow down on the line above a table, or up on the line below it,
+  edits the nearest cell of its first or last row. A selection set in the note's text inside a cell
+  (find's match, R-3.6.56) opens that cell with the selection. Source mode ends the editing.
+  **Handles and menus** (hover or a focused cell shows them; on a touch screen, no hover or a coarse
+  pointer, they show always with 44 px hit areas, and a long press on a cell opens its row's menu
+  (§Q9 (a), assumed 2026-12-02, not confirmed)): "Add column" on the right edge and "Add row" on the
+  bottom edge (buttons in the tab order after the grid) add one at the end and edit its first cell;
+  "Insert column here" on a header cell's right border and "Insert row here" at a row's bottom-left
+  insert one there; each column header's "Column actions" (Insert column left, Insert column right,
+  Move left, Move right, Align left, Align centre, Align right, No alignment as a choice, Delete
+  column, not offered for the last column), each row's "Row actions" (Insert row above, Insert row
+  below, Move up, Move down, Delete row; the header row's has Insert row below only, §Q3 (a),
+  assumed 2026-12-02, not confirmed) and the table's "Table actions" on its top-left corner (Tidy
+  columns, Edit as text, Copy as Markdown, Delete table). Every structural action is one core table
+  op (R-3.1.69), one edit and one undo step of its own (§Q6 (a), assumed 2026-12-02, not
+  confirmed), typing undoing in bursts as elsewhere; no confirmation; a moved row or column keeps the
+  focus, and the focus goes to the cell the action names once the core has parsed the result; text
+  changed while the core answered has the op asked again, once, of the table where it is then; an
+  op the core refuses, or whose table is gone, writes nothing and says so ("Couldn't change the
+  table"), and any other failure is reported as well (E9). Delete table removes its
+  lines (one undo step). While a cell is edited or focused, the one field (R-3.6.54) offers the
+  table's commands in Actions: Insert table row above/below, Move table row up/down, Delete table
+  row, Insert table column left/right, Move table column left/right, Align table column
+  left/centre/right, Remove table column alignment, Delete table column, Tidy table columns, Edit
+  table as text, each acting on the cell's row and column. What an action did is said in the
+  note's polite live region ("Row added", "Column deleted", "Moved down", "Aligned right", "Pasted 2
+  rows and 3 columns").
+  **Paste** (§Q5 (a), assumed 2026-12-02, not confirmed): into an edited cell, a clipboard with
+  cells (a `text/html` `<table>`, each cell's text; else `text/plain` with a tab, read as a
+  spreadsheet writes it, quoted cells included) fills from that cell rightward and downward in one
+  op, adding rows and columns; other text goes in as the cell's text on one line. Outside a table,
+  cells of at least two rows and two columns paste as a new table (the first row its header) on
+  lines of its own, its first cell edited, in place of the selected text only (the text before and
+  after it on its lines kept); in a code, diagram or math block, where no table can be, the paste is
+  the text as it is; in a table shown as text the paste is the clipboard's plain text, as in Source
+  mode, no table made and no cell filled (assumed 2026-12-02, not confirmed; review question
+  app-ui-editor@1186e738/tableGrid.ts:906); Mod+Shift+V pastes the text as it is. A `text/html` `<table>` is cells only when it is essentially all that was
+  copied (its text, white space aside, all the text the HTML shows, and no second table); HTML with
+  other text beside a table (paragraphs from an email or a page laid out in tables) pastes as
+  ordinary text, its `text/plain` (assumed 2026-12-02, not confirmed; review question
+  app-ui-editor@1186e738/tableClipboard.ts:134). Text only: no formatting or links carry over, a line break in a cell becomes a space.
+  In print (R-3.6.52) a table is the same grid without handles, its cells wrapping to the page, a
+  row never split across pages, and its header row repeated atop each page it runs onto.
 - **R-3.6.66** "Insert table" in the formatting toolbar (R-3.6.50; keyboard reachable as its other
-  buttons, no shortcut) writes a table skeleton, two columns with a header row and one body row, all
-  cells empty (`|  |  |`, `| --- | --- |`, `|  |  |`) (assumed 2026-11-29, not confirmed), on lines of its own:
-  on the cursor's line when that is empty, else after it; a blank line goes before it where the line
-  above has text, and after it where the line below has text, so neither is read into it. The
-  cursor goes into the first header cell, and the insert is a plain text edit saved as typing is.
+  buttons, no shortcut) and Table in the "/" menu (R-3.6.99) open a size picker (docs/proposals/visual-tables.md §3.4),
+  a popover at the button or the "/": an 8 × 8 grid swept from its top-left, its size shown as
+  "columns × rows" (rows counting the header row; numbers as the language writes them), 3 × 3 when it
+  opens; a click inserts that size; below it, Columns and Rows fields (1 to 20 columns, 1 to 100
+  rows; §Q1 (a), assumed 2026-12-02, not confirmed) and Insert; Enter inserts from the grid or the
+  fields, Escape closes it and gives the focus back. The grid is one focus stop: the arrows grow or
+  shrink the size, said in a polite live region. On a touch screen the fields come first. It writes
+  the core's empty table of that size (R-3.1.69 `new_table`: every cell empty and padded to three,
+  a delimiter row of `---`) on lines of its own: on the cursor's line when that is empty, else after
+  it (in a table, an edited cell's or one shown as text, after that table's last line, so it stays
+  whole); a blank line goes before it where the line above has text, and after it where the line below
+  has text, so neither is read into it. Its first header cell is then edited. The insert is one undo
+  step, saved as typing is. With tab-separated text selected, Insert makes a table of that text
+  instead, in its place, as a paste does (R-3.6.65).
 - **R-3.6.67** Every task list shows a subtask under its parent (docs/proposals/agent-collaboration.md
   "Summary" 6, step 1): when the parent (R-3.2.32) is in the list too, in the same group (R-3.6.30),
   the subtask's row follows the parent's, indented one step per level with a guide line down the
@@ -3895,7 +3998,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   Backspace past the "/" or a filter matching nothing closes the menu and leaves the text as typed.
   Items, each an existing action: Link…, Link to a task…, Task, Heading 1–3, Bulleted list, Numbered
   list, Quote, Code block, Diagram (a Mermaid fence), Math (a display formula's `$$` lines,
-  R-3.6.102), Table (R-3.6.66), Date (on a task line the
+  R-3.6.102), Table (the size picker at the "/", R-3.6.66), Date (on a task line the
   date picker sets its due date; elsewhere the picked date is written as `YYYY-MM-DD`). Filtered by
   words, ignoring case and accents, against each item's name and its per-locale keywords from the
   catalogues.

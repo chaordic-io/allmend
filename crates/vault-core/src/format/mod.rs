@@ -18,6 +18,7 @@ mod lines;
 mod outcome;
 pub mod procedure;
 mod stats_block;
+mod table_edit;
 mod task_line;
 pub mod template;
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub use outcome::{OUTCOME_MARKER, Outcome, OutcomeError};
 pub use stats_block::{
     StatsBlock, StatsBlockError, StatsBlockErrorCode, StatsBlockKind, StatsSpec,
 };
+pub use table_edit::{MAX_TABLE_SIZE, TableCell, TableEdit, TableOp, edit_table, new_table};
 pub use task_line::{
     TaskLine, add_token_in_line, is_valid_key, parse_task_line, remove_token_in_line,
     remove_token_value_in_line, render_task_line, set_status_in_line, set_token_in_line,
@@ -46,7 +48,7 @@ pub use task_line::{
 };
 
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag as MdTag, TagEnd};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::model::{
     DescriptionLine, Frontmatter, Link, LinkKind, LinkSyntax, Location, Note, Span, TagOccurrence,
@@ -80,6 +82,10 @@ pub enum FormatError {
     /// The edits could not be applied.
     #[error(transparent)]
     Edit(#[from] EditError),
+    /// A table op names no table, or a row or column it cannot take (R-3.1.69): the field and
+    /// why.
+    #[error("invalid table op: {0}")]
+    InvalidTable(String),
 }
 
 /// A heading (ATX `#` or setext).
@@ -166,7 +172,7 @@ pub struct Block {
 }
 
 /// How a table's column is aligned, as its delimiter row says (`:--`, `--:`, `:-:`, R-3.1.69).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Alignment {
     /// `---`: no alignment given.

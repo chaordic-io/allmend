@@ -1,13 +1,14 @@
 // R-3.6.65, R-3.6.66: a pipe table in the live view, drawn from the core's parse (R-3.1.69) as a
-// grid off the cursor's lines, its source on them; a click in a cell puts the cursor in that
-// cell's text; "Insert table" writes the skeleton.
+// grid wherever the cursor is (docs/proposals/visual-tables.md §3.2: it was drawn only off the
+// cursor's lines, its source on them; editing in place is ./tableGrid.test.ts); a click in a
+// read-only grid puts the cursor in that cell's text; "Insert table" places the core's table.
 import { EditorSelection, EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
 import { coreParse } from "../../test/coreParse";
 import { liveEditor } from "../../test/liveEditor";
 import { NO_HOOKS } from "../../test/previewHooks";
-import { insertTable, TABLE_SKELETON } from "./formatting";
+import { placeTable } from "./formatting";
 import { cellOffset, decorate, type LivePreviewHooks } from "./livePreview";
 import { buildSpecs, type DecoSpec } from "./specs";
 
@@ -72,10 +73,10 @@ describe("R-3.6.65: tables in the live view", () => {
     expect(view.contentDOM.textContent).not.toContain("|:--|");
   });
 
-  it("shows the source on the cursor's lines", () => {
+  it("stays a grid with the cursor on its lines (§3.2; its source shows only in Source mode or \"Edit as text\")", () => {
     const view = editor(TEXT, TEXT.indexOf("Cost"));
-    expect(view.dom.querySelector(".cm-table")).toBeNull();
-    expect(view.contentDOM.textContent).toContain("|:--|:-:|--:|");
+    expect(view.dom.querySelector(".cm-table")).not.toBeNull();
+    expect(view.contentDOM.textContent).not.toContain("|:--|:-:|--:|");
   });
 
   it("puts the cursor in the clicked cell's text: at the character where the browser tells, else at its end", () => {
@@ -84,7 +85,8 @@ describe("R-3.6.65: tables in the live view", () => {
     const cost = cells()[2];
     cost?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
     expect(view.state.selection.main.head).toBe(TEXT.indexOf("3 \\| 4") + "3 \\| 4".length);
-    expect(view.dom.querySelector(".cm-table")).toBeNull();
+    // The grid stays drawn (§3.2).
+    expect(view.dom.querySelector(".cm-table")).not.toBeNull();
     // With the caret's position known: the character in the text part clicked.
     view.dispatch({ selection: { anchor: view.state.doc.length } });
     const cafe = cells()[0]?.querySelector("[data-part]");
@@ -121,7 +123,7 @@ describe("R-3.6.65: tables in the live view", () => {
   it("draws a table at the end of the text without a line break", () => {
     const view = editor("| a | b |\n|---|---|\n| c | d |", 0);
     view.dispatch({ selection: { anchor: 0 } });
-    expect(view.dom.querySelector(".cm-table")).toBeNull();
+    expect([...view.dom.querySelectorAll(".cm-table td")].map((td) => td.textContent)).toEqual(["c", "d"]);
     view.dispatch({ changes: { from: 0, insert: "x\n\n" }, selection: { anchor: 0 } });
     expect([...view.dom.querySelectorAll(".cm-table td")].map((td) => td.textContent)).toEqual(["c", "d"]);
   });
@@ -145,12 +147,18 @@ describe("R-3.6.65: an embed in a drawn table cell", () => {
     return { log, hooks };
   };
 
-  it("draws the embed once while the grid is drawn, and cleans it up when the cursor moves onto the table", () => {
+  it("draws the embed once while the grid is drawn, keeps it as the cursor moves onto the table, and cleans it up when the table goes", () => {
     const { log, hooks } = recording();
     const view = liveEditor(views, EMBED, EMBED.length, hooks);
     expect(view.dom.querySelector(".cm-table td .cm-embed button")).not.toBeNull();
     expect(log).toEqual(["mount a.png"]);
     view.dispatch({ selection: { anchor: EMBED.indexOf("x") } });
+    expect(view.dom.querySelector(".cm-table")).not.toBeNull();
+    expect(log).toEqual(["mount a.png"]);
+    // Typing in another cell draws that cell again, not the embed's.
+    view.dispatch({ changes: { from: EMBED.indexOf("x") + 1, insert: "y" } });
+    expect(log).toEqual(["mount a.png"]);
+    view.dispatch({ changes: { from: 0, to: EMBED.indexOf("after") } });
     expect(view.dom.querySelector(".cm-table")).toBeNull();
     expect(log).toEqual(["mount a.png", "cleanup a.png"]);
   });
@@ -187,30 +195,51 @@ describe("R-3.6.65: an embed in a drawn table cell", () => {
   });
 });
 
-describe("R-3.6.66: Insert table", () => {
-  const run = (doc: string, at: number) => {
-    const state = EditorState.create({ doc, selection: EditorSelection.cursor(at) });
-    const next = state.update(insertTable(state)).state;
-    return { text: next.doc.toString(), head: next.selection.main.head };
+describe("R-3.6.66: where Insert table puts the core's table", () => {
+  const TABLE = "|     |     |\n| --- | --- |\n|     |     |";
+  const run = (doc: string, from: number, to = from, replace = false) => {
+    const state = EditorState.create({ doc, selection: EditorSelection.single(from, to) });
+    const spec = placeTable(state, TABLE, replace);
+    const next = state.update(spec).state;
+    return { text: next.doc.toString(), at: spec.tableFrom };
   };
 
-  it("writes the skeleton on lines of its own, the cursor in its first header cell", () => {
-    expect(run("", 0)).toEqual({ text: TABLE_SKELETON, head: 2 });
+  it("puts the table on lines of its own, blank lines keeping the text around out of it", () => {
+    expect(run("", 0)).toEqual({ text: TABLE, at: 0 });
     // On an empty line between paragraphs: blank lines keep both out of it.
-    expect(run("one\n\ntwo", 4)).toEqual({ text: `one\n\n${TABLE_SKELETON}\n\ntwo`, head: 7 });
-    expect(run("one\n\n\ntwo", 5).text).toBe(`one\n\n${TABLE_SKELETON}\n\ntwo`);
+    expect(run("one\n\ntwo", 4)).toEqual({ text: `one\n\n${TABLE}\n\ntwo`, at: 5 });
+    expect(run("one\n\n\ntwo", 5).text).toBe(`one\n\n${TABLE}\n\ntwo`);
     // After a line of text, wherever the cursor is on it.
-    expect(run("one\ntwo", 1)).toEqual({ text: `one\n\n${TABLE_SKELETON}\n\ntwo`, head: 7 });
-    expect(run("one\n\ntwo", 8)).toEqual({ text: `one\n\ntwo\n\n${TABLE_SKELETON}`, head: 12 });
+    expect(run("one\ntwo", 1)).toEqual({ text: `one\n\n${TABLE}\n\ntwo`, at: 5 });
+    expect(run("one\n\ntwo", 8)).toEqual({ text: `one\n\ntwo\n\n${TABLE}`, at: 10 });
   });
 
-  it("is a table the core reads, with two columns, a header row and one body row", () => {
-    const text = run("Notes\n", 0).text;
-    const table = coreParse("a.md", text).blocks?.find((b) => b.kind === "table")?.table;
-    expect(table?.alignments).toEqual(["none", "none"]);
-    expect(table?.rows.map((r) => r.cells.length)).toEqual([2, 2]);
-    // The text before it stays a paragraph; the cursor is in the header's first cell.
-    const { head } = run("Notes\n", 0);
-    expect(table?.rows[0]?.cells[0]).toEqual({ start: head, end: head });
+  it("keeps selected text, going after its last line, unless the table is made of it", () => {
+    expect(run("one\ntwo", 0, 3).text).toBe(`one\n\n${TABLE}\n\ntwo`);
+    expect(run("a\tb\nc\td\n\nx", 0, 7, true)).toEqual({ text: `${TABLE}\n\nx`, at: 0 });
+  });
+
+  it("replaces only the selection: text before and after it on its lines stays, on lines of its own", () => {
+    expect(run("Budget: TBD", 8, 11, true)).toEqual({ text: `Budget: \n\n${TABLE}`, at: 10 });
+    expect(run("Intro: a\tb\nc\td tail\nmore", 7, 14, true).text).toBe(`Intro: \n\n${TABLE}\n\n tail\nmore`);
+    // A selection ending at the next line's start keeps that line.
+    expect(run("a\tb\nc\td\nnext", 0, 8, true).text).toBe(`${TABLE}\n\nnext`);
+    // With nothing selected, the cursor's line stays whole: the table goes after it.
+    expect(run("one two", 3, 3, true).text).toBe(`one two\n\n${TABLE}`);
+  });
+
+  it("in a table, goes after its last line, the table whole and nothing in it replaced", () => {
+    const doc = "| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |\nafter";
+    const inTable = { to: doc.indexOf("\nafter") };
+    const state = EditorState.create({ doc, selection: EditorSelection.single(12, 14) });
+    const spec = placeTable(state, TABLE, true, inTable);
+    expect(state.update(spec).state.doc.toString()).toBe(`| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |\n\n${TABLE}\n\nafter`);
+  });
+
+  it("is a table the core reads where it says, the text before it a paragraph", () => {
+    const { text, at } = run("Notes\n", 0);
+    const block = coreParse("a.md", text).blocks?.find((b) => b.kind === "table");
+    expect(block?.span.start).toBe(at);
+    expect(block?.table?.rows.map((r) => r.cells.length)).toEqual([2, 2]);
   });
 });

@@ -63,6 +63,8 @@ describe("the Tauri core adapter", () => {
     await core.forgetReads(all);
     await core.readNote(vault, "Inbox.md" as NotePath);
     await core.parseNote("Inbox.md" as NotePath, "# Inbox\n");
+    await core.editTable("| a |\n|---|\n", 1, { kind: "insert_row", at: 1 });
+    await core.newTable(3, 2);
     await core.backlinks(vault, "Inbox.md" as NotePath);
     await core.graph(vault, { centre: "Inbox.md" as NotePath, depth: 2, tasks: true });
     await core.noteHealth(vault, { kind: "orphans", limit: 10, cursor: "a.md" });
@@ -135,6 +137,9 @@ describe("the Tauri core adapter", () => {
     expect(args["core_query_tasks"]).toEqual({ scope: all, query: { kind: "builtin", view: "today" } });
     expect(args["core_apply_ops"]).toEqual({ vault, ops });
     expect(args["core_parse_note"]).toEqual({ path: "Inbox.md", text: "# Inbox\n" });
+    // R-3.1.69: a table op and a new table, as `core_edit_table(text, table_line, op)` and `core_new_table(columns, rows)`.
+    expect(args["core_edit_table"]).toEqual({ text: "| a |\n|---|\n", tableLine: 1, op: { kind: "insert_row", at: 1 } });
+    expect(args["core_new_table"]).toEqual({ columns: 3, rows: 2 });
     expect(args["core_resolve_link"]).toEqual({ vault, from: "Inbox.md", link: { kind: "note", syntax: "wiki", target: "Plan" } });
     // The date format's order joins the preview (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
     expect(args["core_capture_preview"]).toEqual({ text: "Call Bob", ignored: [{ start: 0, end: 4 }], locale: "en-US", vault: null, dateOrder: null });

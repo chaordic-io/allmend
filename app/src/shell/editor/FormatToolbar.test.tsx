@@ -7,7 +7,7 @@ import type { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import type { NotePath } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
-import { coreParse } from "../../test/coreParse";
+import { coreNewTable, coreParse } from "../../test/coreParse";
 import { createDemoCore } from "../../test/demoData";
 import { present, renderApp } from "../../test/render";
 import { freshModel } from "./editorFormat";
@@ -150,8 +150,8 @@ describe("R-3.6.50: the formatting toolbar", () => {
     expect(text()).toBe("# T\n\ntitle\n");
   });
 
-  it("inserts a table from the keyboard and the mouse, as text the normal save writes (R-3.6.66)", async () => {
-    const { toolbar, button, select, text, editor, core } = await openText("Notes\n");
+  it("inserts a table of the size picked, from the keyboard and the mouse, as text the normal save writes (R-3.6.66)", async () => {
+    const { toolbar, button, select, text, core } = await openText("Notes\n");
     // The last styling button, before the toolbar's Outline (R-3.6.50 and R-3.6.101 as changed on
     // 2026-12-01, docs/decisions/2026-12-01-the-outline-is-in-the-formatting-toolbar-at-its-end-apart-fr.md); it
     // inserts, so it is never shown pressed.
@@ -162,18 +162,56 @@ describe("R-3.6.50: the formatting toolbar", () => {
     act(() => {
       present(within(toolbar()).getAllByRole("button")[0]).focus();
     });
+    // The button opens the size picker (docs/proposals/visual-tables.md §3.4; it wrote a 2 × 2
+    // skeleton before): its grid has the focus at 3 × 3, and Enter inserts the core's table.
     await userEvent.keyboard("{End}{ArrowLeft}{Enter}");
-    expect(text()).toBe("Notes\n\n|  |  |\n| --- | --- |\n|  |  |\n");
-    expect(editor.state.selection.main.head).toBe(9);
+    const size = await screen.findByRole("group", { name: en["table.picker.grid"] });
+    await waitFor(() => {
+      expect(size).toHaveFocus();
+    });
+    expect(screen.getByText("3 × 3")).toBeInTheDocument();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getByText("3 × 4")).toBeInTheDocument();
+    await userEvent.keyboard("{ArrowUp}{Enter}");
+    const three = coreNewTable(3, 3);
+    await waitFor(() => {
+      expect(text()).toBe(`Notes\n\n${three}\n`);
+    });
+    expect(screen.queryByRole("dialog", { name: en["format.table"] })).toBeNull();
     await waitFor(
       () => {
-        expect(core.applied.at(-1)?.ops[0]).toMatchObject({ kind: "write_note", path: PATH, text: "Notes\n\n|  |  |\n| --- | --- |\n|  |  |\n" });
+        expect(core.applied.at(-1)?.ops[0]).toMatchObject({ kind: "write_note", path: PATH, text: `Notes\n\n${three}\n` });
       },
       { timeout: SAVE_DELAY_MS + 2000 },
     );
+    // By mouse: a click on the grid's second column of the second row inserts 2 × 2, after the note's text.
     select(0);
     await userEvent.click(button("format.table"));
-    expect(text()).toBe("Notes\n\n|  |  |\n| --- | --- |\n|  |  |\n\n|  |  |\n| --- | --- |\n|  |  |\n");
+    const cells = (await screen.findByRole("group", { name: en["table.picker.grid"] })).querySelectorAll("[data-columns]");
+    await userEvent.click(present(cells[9] as HTMLElement | undefined));
+    await waitFor(() => {
+      expect(text()).toBe(`Notes\n\n${coreNewTable(2, 2)}\n\n${three}\n`);
+    });
+  });
+
+  it("inserts a table of any size from the picker's fields, and closes it with Escape", async () => {
+    const { button, text } = await openText("Notes\n");
+    await userEvent.click(button("format.table"));
+    const columns = await screen.findByRole("spinbutton", { name: en["table.picker.columns"] });
+    const rows = screen.getByRole("spinbutton", { name: en["table.picker.rows"] });
+    fireEvent.change(columns, { target: { value: "12" } });
+    fireEvent.change(rows, { target: { value: "250" } });
+    // The rows are held to 100 (§Q1 (a)).
+    expect(rows).toHaveValue(100);
+    fireEvent.change(rows, { target: { value: "5" } });
+    await userEvent.click(screen.getByRole("button", { name: en["table.picker.insert"] }));
+    await waitFor(() => {
+      expect(text()).toContain(coreNewTable(12, 5));
+    });
+    await userEvent.click(button("format.table"));
+    await screen.findByRole("group", { name: en["table.picker.grid"] });
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: en["table.picker.grid"] })).toBeNull();
   });
 
   it("is one tab stop, moved through with the arrow keys, Home and End", async () => {

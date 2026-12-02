@@ -1,18 +1,21 @@
 // CodeMirror 6 live preview built only from the core's spans (./specs.ts). Markdown is never
 // parsed here (E12). The line(s) the cursor is on show their raw syntax; elsewhere checkboxes are
 // clickable, tokens are chips, `@id` is hidden and `query` blocks render as live task lists.
-import { type EditorState, type Extension, MapMode, RangeSetBuilder, StateEffect, StateField, type Transaction } from "@codemirror/state";
+import { type EditorState, type Extension, RangeSetBuilder, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
-import type { Alignment, LinkKind, LinkRef, LinkState, LinkSyntax, StatsBlock, Token } from "../../core/types";
+import type { LinkRef, LinkState, StatsBlock, Token } from "../../core/types";
 import { LinkChipWidget, linkKey, linkStatesField, setLinkStates, type ChipView, type LinkSpecData } from "./linkChips";
 import { CODE_LANGUAGES, highlightRuns, pickerChoice } from "./codeHighlight";
-import type { InlinePart } from "./inlineParts";
-import type { DecoSpec, TableCellSpec } from "./specs";
+import type { DecoSpec } from "./specs";
+import { asTextField, setAsText, tableGrid, TableWidget, type TableHooks } from "./tableGrid";
+import { markAttributes, widgetCleanups } from "./widgetDom";
 
-/** Replaces the specs (after the core parsed the current text). */
-export const setSpecs = StateEffect.define<readonly DecoSpec[]>();
-/** Turns the raw-source view on or off (06 "A raw source toggle is always available"). */
-export const setRaw = StateEffect.define<boolean>();
+export { cellOffset, linkOf } from "./widgetDom";
+
+import { mapSpecs, setRaw, setSpecs, specsField } from "./previewState";
+
+export { setRaw, setSpecs } from "./previewState";
+
 
 export interface LivePreviewHooks {
   /** A checkbox was clicked: the task's index in the parse, and its current line. */
@@ -45,6 +48,12 @@ export interface LivePreviewHooks {
   readonly onOpenLink: (link: LinkRef) => void;
   /** What a link's chip shows and says, from its state (R-3.6.96). */
   readonly chipView: (spec: LinkSpecData, state: LinkState | undefined) => ChipView;
+  /**
+   * Editing tables in place (R-3.6.65): the core's table ops, menus, words and announcements. A
+   * view without them (a table cell's own editor, a test of what the preview draws) draws tables
+   * read-only.
+   */
+  readonly table?: TableHooks;
 }
 
 class CheckboxWidget extends WidgetType {
@@ -110,12 +119,8 @@ class BulletWidget extends WidgetType {
 
 const BULLET = new BulletWidget();
 
-/**
- * Each query (and embed) widget's cleanup, by its DOM node. CodeMirror reuses an equal widget's DOM for a new
- * instance and then destroys only the instance it holds (findWidget, Reused.DOM), so a cleanup
- * kept on the instance that drew the node would never run; the node outlives both.
- */
-const queryCleanups = new WeakMap<HTMLElement, () => void>();
+/** Each widget's cleanup, by its DOM node (./widgetDom.ts). */
+const queryCleanups = widgetCleanups;
 
 /**
  * A block drawn by the app into its own container (a query's results, a `stats` block's numbers):
@@ -407,223 +412,6 @@ class CodeBlockWidget extends WidgetType {
   }
 }
 
-/** Where a click in a table's cell puts the cursor, from the table's start (R-3.6.65). */
-export function cellOffset(cell: TableCellSpec, part: number | null, offset: number): number {
-  const at = part === null ? undefined : cell.parts[part];
-  if (at?.kind === "text" && at.from !== undefined) return Math.min(at.from + Math.max(0, Math.min(offset, at.text.length)), cell.to);
-  // A link's chip: the cursor goes to the link's start, which unfolds it (R-3.6.96).
-  if (at?.kind === "link" && at.from !== undefined) return at.from;
-  return cell.to;
-}
-
-/** The caret's text node and offset at a point, where the browser can tell (inside the editor's shadow root too). */
-function caretAt(root: Node, x: number, y: number): { readonly node: Node; readonly offset: number } | null {
-  const doc = document as Document & { caretPositionFromPoint?: (x: number, y: number, options?: { shadowRoots?: ShadowRoot[] }) => { offsetNode: Node; offset: number } | null };
-  if (typeof doc.caretPositionFromPoint !== "function") return null;
-  const position = doc.caretPositionFromPoint(x, y, root instanceof ShadowRoot ? { shadowRoots: [root] } : undefined);
-  return position === null ? null : { node: position.offsetNode, offset: position.offset };
-}
-
-const ALIGN: Readonly<Record<Alignment, string>> = { none: "", left: "left", center: "center", right: "right" };
-
-/** The interactive elements an embed may draw, whose clicks a table cell leaves to them. */
-const EMBED_CONTROLS = "button, a, select, input, textarea, [role=button]";
-
-/**
- * A pipe table drawn as a grid (R-3.6.65): a real table for screen readers, its columns aligned
- * as the delimiter row says, its cells' inline markup drawn; a wide one scrolls sideways inside
- * the note. A click in a cell puts the cursor in that cell's text, at the character clicked where
- * the browser can tell, else at the end of the cell's text; the table's lines then show as typed.
- */
-class TableWidget extends WidgetType {
-  readonly alignments: readonly Alignment[];
-  readonly rows: readonly (readonly TableCellSpec[])[];
-  readonly hooks: LivePreviewHooks;
-  readonly states: ReadonlyMap<string, LinkState>;
-  private readonly key: string;
-  constructor(alignments: readonly Alignment[], rows: readonly (readonly TableCellSpec[])[], hooks: LivePreviewHooks, states: ReadonlyMap<string, LinkState>) {
-    super();
-    this.alignments = alignments;
-    this.rows = rows;
-    this.hooks = hooks;
-    this.states = states;
-    // The states of its links are part of what it shows: a new state redraws the grid.
-    const keys = rows.flatMap((row) => row.flatMap((cell) => cell.parts.flatMap((p) => (p.kind === "link" ? [linkKey({ ...p.link, heading: p.heading })] : []))));
-    this.key = JSON.stringify([alignments, rows, keys.map((k) => states.get(k) ?? null)]);
-  }
-  override eq(other: TableWidget): boolean {
-    return other.key === this.key;
-  }
-  toDOM(view: EditorView): HTMLElement {
-    const container = document.createElement("div");
-    container.className = "cm-table";
-    const table = document.createElement("table");
-    table.className = "cm-table__grid";
-    const cleanups: (() => void)[] = [];
-    const rowOf = (cells: readonly TableCellSpec[], header: boolean, r: number) => {
-      const tr = document.createElement("tr");
-      cells.forEach((cell, c) => {
-        const td = document.createElement(header ? "th" : "td");
-        if (header) td.setAttribute("scope", "col");
-        const align = ALIGN[this.alignments[c] ?? "none"];
-        if (align !== "") td.style.textAlign = align;
-        td.dataset["row"] = String(r);
-        td.dataset["cell"] = String(c);
-        // Text parts a hidden escape split (`` `a\|b` ``) draw as one styled run, each part its own
-        // span in it, so a click still maps through its part.
-        let run: { readonly el: HTMLElement; readonly key: string } | null = null;
-        cell.parts.forEach((part, p) => {
-          const node = this.partNode(part, cleanups);
-          if (node === null) return;
-          node.dataset["part"] = String(p);
-          if (part.kind !== "text") {
-            run = null;
-            td.append(node);
-            return;
-          }
-          const key = JSON.stringify([part.classes, part.link ?? null]);
-          let current = run;
-          if (current?.key !== key) {
-            const el = document.createElement("span");
-            if (part.classes.length > 0) el.className = part.classes.join(" ");
-            if (part.link !== undefined) for (const [name, value] of Object.entries(markAttributes(part.link.target, part.link))) el.setAttribute(name, value);
-            current = { el, key };
-            run = current;
-            td.append(el);
-          }
-          current.el.append(node);
-        });
-        tr.append(td);
-      });
-      return tr;
-    };
-    const [head, ...body] = this.rows;
-    if (head !== undefined) {
-      const thead = document.createElement("thead");
-      thead.append(rowOf(head, true, 0));
-      table.append(thead);
-    }
-    if (body.length > 0) {
-      const tbody = document.createElement("tbody");
-      body.forEach((cells, i) => {
-        tbody.append(rowOf(cells, false, i + 1));
-      });
-      table.append(tbody);
-    }
-    container.append(table);
-    container.addEventListener("mousedown", (event) => {
-      if (!(event.target instanceof Element)) return;
-      // An embed's own controls (a remote image's "Load", a card's open action or link) keep the
-      // click: moving the cursor would turn the grid into source and destroy them before it lands
-      // (R-3.6.65, R-3.6.36). A click elsewhere on an embed goes to the end of the cell's text.
-      if (event.target.closest(".cm-embed") !== null && event.target.closest(EMBED_CONTROLS) !== null) return;
-      // Ctrl/Cmd-click on a cell's link opens it, as it does anywhere in the live view (R-3.6.19).
-      const linkEl = event.ctrlKey || event.metaKey ? event.target.closest<HTMLElement>(".cm-link") : null;
-      if (linkEl !== null) {
-        event.preventDefault();
-        const link = linkOf(linkEl);
-        if (link !== null) this.hooks.onOpenLink(link);
-        return;
-      }
-      const td = event.target.closest<HTMLElement>("td, th");
-      event.preventDefault();
-      const start = view.posAtDOM(container);
-      const cell = td === null ? undefined : this.rows[Number(td.dataset["row"])]?.[Number(td.dataset["cell"])];
-      let anchor = start;
-      if (td !== null && cell !== undefined) {
-        const caret = caretAt(container.getRootNode(), event.clientX, event.clientY);
-        const partEl = caret !== null && td.contains(caret.node) ? (caret.node instanceof Element ? caret.node : caret.node.parentElement)?.closest<HTMLElement>("[data-part]") : null;
-        const part = partEl === null || partEl === undefined ? null : Number(partEl.dataset["part"]);
-        anchor = start + cellOffset(cell, part, caret?.node.nodeType === Node.TEXT_NODE ? caret.offset : Number.MAX_SAFE_INTEGER);
-      }
-      view.dispatch({ selection: { anchor: Math.min(anchor, view.state.doc.length) } });
-      view.focus();
-    });
-    queryCleanups.set(container, () => {
-      for (const cleanup of cleanups) cleanup();
-    });
-    return container;
-  }
-  private partNode(part: InlinePart, cleanups: (() => void)[]): HTMLElement | null {
-    switch (part.kind) {
-      case "text": {
-        const span = document.createElement("span");
-        span.textContent = part.text;
-        return span;
-      }
-      case "embed": {
-        const container = document.createElement("span");
-        container.className = "cm-embed";
-        cleanups.push(this.hooks.renderEmbed(container, part.link, part.alt));
-        return container;
-      }
-      case "math": {
-        // A formula in a cell, drawn as in the text (R-3.6.102).
-        const container = document.createElement("span");
-        container.className = "cm-math";
-        cleanups.push(this.hooks.renderMath(container, part.tex, part.source, part.display));
-        return container;
-      }
-      case "chip": {
-        const chip = document.createElement("span");
-        chip.className = "cm-chip";
-        chip.textContent = this.hooks.chipLabel(part.token);
-        return chip;
-      }
-      case "link": {
-        // The same chip as in the text (R-3.6.96).
-        const view = this.hooks.chipView(part, this.states.get(linkKey({ ...part.link, heading: part.heading })));
-        return new LinkChipWidget(view, markAttributes(part.link.target, part.link)).toDOM();
-      }
-      case "bullet":
-      case "checkbox":
-      case "target":
-        // A table holds no list item or task (R-3.1.69); a link's target shows only in print.
-        return null;
-    }
-  }
-  override destroy(dom: HTMLElement): void {
-    queryCleanups.get(dom)?.();
-    queryCleanups.delete(dom);
-  }
-  override ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-/** The specs, kept in step with edits until the core parses the new text. */
-const LINK_KINDS: readonly string[] = ["note", "heading", "task", "embed", "external"] satisfies readonly LinkKind[];
-const LINK_SYNTAXES: readonly string[] = ["wiki", "markdown"] satisfies readonly LinkSyntax[];
-
-/** A mark's data attributes: its target and, for a link, what kind it is and how it was written. */
-function markAttributes(target: string, link: LinkRef | undefined): Record<string, string> {
-  return link === undefined ? { "data-target": target } : { "data-target": target, "data-kind": link.kind, "data-syntax": link.syntax };
-}
-
-/** The link a `.cm-link` element marks, as the core parsed it, or null when it carries none. */
-export function linkOf(element: HTMLElement): LinkRef | null {
-  const { target, kind, syntax } = element.dataset;
-  if (target === undefined || kind === undefined || syntax === undefined) return null;
-  if (!LINK_KINDS.includes(kind) || !LINK_SYNTAXES.includes(syntax)) return null;
-  return { target, kind: kind as LinkKind, syntax: syntax as LinkSyntax };
-}
-
-function mapSpecs(specs: readonly DecoSpec[], tr: Transaction): readonly DecoSpec[] {
-  if (!tr.docChanged) return specs;
-  const out: DecoSpec[] = [];
-  for (const spec of specs) {
-    if (spec.type === "line") {
-      const from = tr.changes.mapPos(spec.from, -1, MapMode.TrackDel);
-      if (from !== null) out.push({ ...spec, from });
-      continue;
-    }
-    const from = tr.changes.mapPos(spec.from, 1);
-    const to = tr.changes.mapPos(spec.to, -1);
-    if (to > from) out.push({ ...spec, from, to });
-  }
-  return out;
-}
-
 /** The lines the selection touches: their syntax shows as typed. */
 function activeLines(state: EditorState): Set<number> {
   const lines = new Set<number>();
@@ -654,6 +442,8 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
   const active = activeLines(state);
   const states = state.field(linkStatesField, false) ?? new Map<string, LinkState>();
   const ranges: { from: number; to: number; deco: Decoration; replace?: boolean; block?: boolean }[] = [];
+  /** The tables drawn so far, counted for each grid's name ("Table 2 in …"). */
+  let tableIndex = 0;
   for (const spec of specs) {
     if (spec.from > length || (spec.type !== "line" && spec.to > length)) continue;
     if (spec.type === "line") {
@@ -724,10 +514,15 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
         if (live)
           ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new CodeBlockWidget(spec.code, spec.language, spec.infoFrom, hooks), block: true }), replace: true });
         break;
-      case "table":
-        // On the cursor's lines the table shows as typed, its cells' markup styled by their marks.
-        if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new TableWidget(spec.alignments, spec.rows, hooks, states), block: true }), replace: true, block: true });
+      case "table": {
+        // Drawn as a grid wherever the cursor is (R-3.6.65), its cells edited in place; only the
+        // table switched to "Edit as text" shows as typed, while the cursor is on its lines.
+        const asText = state.field(asTextField, false) ?? null;
+        if (asText !== null && asText >= spec.from && asText <= spec.to) break;
+        tableIndex += 1;
+        ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new TableWidget(spec, hooks, states, tableIndex), block: true }), replace: true, block: true });
         break;
+      }
       case "query":
         if (live) ranges.push({ from: spec.from, to: spec.to, deco: Decoration.replace({ widget: new QueryWidget(spec.query, hooks), block: true }), replace: true });
         else ranges.push({ from: spec.from, to: spec.to, deco: Decoration.mark({ class: "cm-code" }) });
@@ -796,12 +591,19 @@ export function livePreview(hooks: LivePreviewHooks, initial: readonly DecoSpec[
       for (const effect of tr.effects) {
         if (effect.is(setSpecs)) specs = effect.value;
         if (effect.is(setRaw)) raw = effect.value;
-        if (effect.is(setLinkStates)) states = true;
+        // New link states, or a table switched to or from "Edit as text" (R-3.6.65), draw again.
+        if (effect.is(setLinkStates) || effect.is(setAsText)) states = true;
       }
       if (specs === value.specs && raw === value.raw && !tr.selection && !states) return value;
       return { specs, raw, decorations: decorate(tr.state, specs, raw, hooks) };
     },
     provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
   });
-  return [field, linkSpecsField.init(() => linksOf(initial))];
+  return [field, linkSpecsField.init(() => linksOf(initial)), specsField.init(() => initial), hooks.table === undefined ? [] : tableGrid(hooks.table, (specs) => livePreview(withoutTables(hooks), specs))];
+}
+
+/** The hooks a table cell's own editor draws with: no tables in a cell (R-3.1.69). */
+function withoutTables(hooks: LivePreviewHooks): LivePreviewHooks {
+  const { table, ...rest } = hooks;
+  return table === undefined ? hooks : rest;
 }

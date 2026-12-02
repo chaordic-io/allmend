@@ -56,6 +56,14 @@ export async function shot(app: AppDriver, testInfo: TestInfo, name: string): Pr
 /** The modifier the app uses for its shortcuts on this machine (R-3.6.3). */
 export const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
+/** Runs one of the one field's commands by its label (R-3.6.54). */
+export async function runCommand(app: AppDriver, words: string, label: string): Promise<void> {
+  // From its button: in a note's text Mod+K is "Link to…" (R-3.6.98).
+  await app.click({ role: "button", name: "Search or type a command" });
+  await app.type({ role: "combobox", name: "Search or type a command" }, `>${words}`);
+  await app.click({ role: "option", name: label });
+}
+
 /** Shows the sidebar's Notes tab, with the notes tree (R-3.6.1, R-3.6.41). */
 export async function showNotes(app: AppDriver): Promise<void> {
   await app.click({ role: "tab", name: "Notes" });

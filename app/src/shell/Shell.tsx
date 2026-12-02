@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCore } from "../core/CoreProvider";
 import { useT } from "../i18n/useT";
 import { applyChangeCheck, readChangeCheck } from "../platform/changeCheck";
@@ -44,10 +44,22 @@ import { PrintRoot } from "./print/PrintRoot";
 import { usePrint } from "./print/usePrint";
 import { KeyboardPlatform } from "../shortcuts/KeyboardPlatform";
 import { menuOwningCloseKey, useAppMenu } from "./menu";
+import { useContextCommands } from "./contextCommands";
 
 const THEME_COMMANDS = { system: "command.themeSystem", light: "command.themeLight", dark: "command.themeDark" } as const;
 
 type Overlay = "none" | "palette" | "capture";
+
+/**
+ * The one field (R-3.6.54) with the app's commands and, after them in Actions, what the focused or
+ * selected thing offers (a table's actions while a cell is, R-3.6.65). Only the open field follows
+ * those: a table publishes them on every parse, which must not re-render the shell.
+ */
+function Palette({ commands, ...props }: ComponentProps<typeof SearchOrCommand>) {
+  const contextual = useContextCommands();
+  const all = useMemo(() => [...commands, ...contextual], [commands, contextual]);
+  return <SearchOrCommand commands={all} {...props} />;
+}
 
 export function Shell({ platform: keyboardPlatform }: { readonly platform: Platform }) {
   return (
@@ -432,7 +444,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
             </svg>
           </button>
           {overlay === "palette" && (
-            <SearchOrCommand
+            <Palette
               commands={commands}
               onClose={close}
               onOpen={(noteVault, path, line, page) => {

@@ -640,8 +640,8 @@ describe("R-3.6.36: Ctrl/Cmd-click on a plain link to a file", () => {
 
 describe("R-3.6.65: embeds and links in a drawn table cell", () => {
   // An embed's own controls keep their click (R-3.6.36), and Ctrl/Cmd-click on a cell's link
-  // opens it (R-3.6.19), as they do elsewhere in the live view; a plain click still puts the
-  // cursor in the cell's text (docs/decisions/2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts.md).
+  // opens it (R-3.6.19), as they do elsewhere in the live view; a plain click edits the cell, its
+  // caret where clicked (docs/decisions/2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts.md).
   const TABLE_NOTE = "Table.md" as NotePath;
   async function openTable() {
     const core = createDemoCore({ conflicts: false });
@@ -692,7 +692,7 @@ describe("R-3.6.65: embeds and links in a drawn table cell", () => {
     expect(editor.state.selection.main.head).toBe(before);
   });
 
-  it("opens a cell's link on Ctrl/Cmd-click, and a plain click puts the cursor in the cell", async () => {
+  it("opens a cell's link on Ctrl/Cmd-click, and a plain click edits the cell", async () => {
     const { root, editor, text } = await openTable();
     const before = editor.state.selection.main.head;
     // The cell's link is a chip (R-3.6.96), found by its target.
@@ -705,13 +705,18 @@ describe("R-3.6.65: embeds and links in a drawn table cell", () => {
     fireEvent.mouseDown(link(), { metaKey: true });
     expect(await screen.findByRole("dialog", { name: "r.pdf" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: en["attach.close"] }));
-    // The grid goes, and its embeds' roots unmount after CodeMirror's update.
+    // A plain click edits the cell in place, its caret where clicked (here, where the browser can't
+    // tell, at the end of the cell's text); the grid stays drawn (R-3.6.65 as changed by docs/proposals/visual-tables.md §3.2: the grid went
+    // and the cursor went to the cell's text).
     await act(async () => {
       fireEvent.mouseDown(link());
       await Promise.resolve();
     });
     const cell = "[[attachments/r.pdf]]";
+    await waitFor(() => {
+      expect(root.querySelector(".cm-table .cm-table__cell-editor")).not.toBeNull();
+    });
     expect(editor.state.selection.main.head).toBe(text.indexOf(cell) + cell.length);
-    expect(root.querySelector(".cm-table")).toBeNull();
+    expect(root.querySelector(".cm-table")).not.toBeNull();
   });
 });

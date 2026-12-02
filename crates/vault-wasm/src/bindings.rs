@@ -354,6 +354,24 @@ pub fn parse_note(note: &str, text: String) -> Result<JsValue, JsValue> {
     to_js(&vault_core::session::parse_note(note, text).map_err(|e| err(&e))?)
 }
 
+/// `editTable`: one table op (`{ kind: "set_cell", row, col, text }`, …) on the table whose first
+/// line is `tableLine` in text the editor holds, as `{ span, insert, caret }` (R-3.1.69, R-3.6.65;
+/// `vault_core::session::edit_table`). Needs no vault.
+#[wasm_bindgen(js_name = editTable)]
+pub fn edit_table(text: &str, table_line: u32, op: JsValue) -> Result<JsValue, JsValue> {
+    let op: vault_core::format::TableOp = from_js(op)?;
+    to_js(&vault_core::session::edit_table(text, table_line, &op).map_err(|e| err(&e))?)
+}
+
+/// `newTable`: a new pipe table of `columns` × `rows`, the header row counted, without a line
+/// break after its last row (R-3.1.69, R-3.6.66; `vault_core::session::new_table`). Needs no
+/// vault.
+#[wasm_bindgen(js_name = newTable)]
+pub fn new_table(columns: u32, rows: u32) -> Result<String, JsValue> {
+    let size = |n: u32| usize::try_from(n).unwrap_or(usize::MAX);
+    vault_core::session::new_table(size(columns), size(rows)).map_err(|e| err(&e))
+}
+
 /// `captureDateOrder`: the order the capture grammar for `locale` reads numeric dates in
 /// (`"dmy"`, `"mdy"`, `"ymd"`; R-3.7.12), which the date field follows with "Follow language"
 /// (R-3.6.7). Needs no vault.

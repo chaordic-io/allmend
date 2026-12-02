@@ -99,7 +99,10 @@ tags: [work]
 - **Tables** are GitHub Flavored Markdown pipe tables, nothing of our own (SPEC R-3.1.69): a
   header row, a delimiter row (`---`, `:---` left, `---:` right, `:---:` centre) and body rows;
   outer pipes optional; `\|` puts a pipe in a cell (in a code span too); inline markup, links and
-  tags work in cells. The app draws them as grids and never rewrites them.
+  tags work in cells. The app draws them as grids and changes them only through the core's table
+  ops, which rewrite only the lines they change; columns are padded to line up only by an op that
+  rewrites every line anyway (a column op, "Tidy columns", a new table), and a cell's `|` is
+  written `\|` (SPEC R-3.1.69).
 
 ```markdown
 | Option | Cost | Notes            |

@@ -19,7 +19,8 @@ import { groupChoices, GroupedList, ListOption, type Indexed } from "../GroupedL
 import { MenuList } from "../Menu";
 import { SEARCH_DELAY_MS, useSettled } from "../search/SearchOrCommand";
 import { useLoad } from "../useLoad";
-import { cardPosition, windowViewport, type CardPlace, type Viewport } from "./LinkCard";
+import { cardPosition, type CardPlace } from "./LinkCard";
+import { type Viewport, windowViewport } from "../ui/AnchoredPopover";
 import { linkText, loadPickerRows, textRefused, writeLink, type PickerRow } from "./pickerRows";
 
 export interface LinkPickerProps {

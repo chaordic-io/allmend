@@ -16,6 +16,13 @@ export interface MenuItem {
   readonly danger?: boolean;
   /** A line that says why nothing can be done here (R-3.6.61): it can be read and reached, not chosen. */
   readonly disabled?: boolean;
+  /**
+   * The set of choices it is one of (`menuitemradio`, `checked` saying which is chosen), in a menu
+   * that also has plain actions: a table column's alignment among its other actions.
+   */
+  readonly group?: string;
+  /** A line drawn before it, setting it apart from the items above. */
+  readonly separator?: boolean;
 }
 
 const ITEMS = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]';
@@ -74,15 +81,19 @@ export function MenuList({
     const at = options.findIndex((o) => o.matches(":focus"));
     options[(at + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length]?.focus();
   };
-  const hasChecks = items.some((item) => item.toggle !== true && item.checked !== undefined);
+  // A menu of choices only (a priority picker) is all radio items; one with groups has them for its groups only.
+  const grouped = items.some((item) => item.group !== undefined);
+  const hasChecks = !grouped && items.some((item) => item.toggle !== true && item.checked !== undefined);
+  const roleOf = (item: MenuItem) => (item.toggle === true ? "menuitemcheckbox" : item.group !== undefined || hasChecks ? "menuitemradio" : "menuitem");
   return (
     <ul ref={list} id={id} role="menu" aria-label={label} className={className} style={style} onKeyDown={onKeyDown}>
-      {items.map((item) => (
+      {items.flatMap((item) => [
+        ...(item.separator === true ? [<li key={`${item.key}-separator`} role="separator" className="menu__separator" />] : []),
         <li key={item.key} role="none">
           <button
             type="button"
-            role={item.toggle === true ? "menuitemcheckbox" : hasChecks ? "menuitemradio" : "menuitem"}
-            {...(hasChecks || item.toggle === true ? { "aria-checked": item.checked === true } : {})}
+            role={roleOf(item)}
+            {...(roleOf(item) !== "menuitem" ? { "aria-checked": item.checked === true } : {})}
             {...(item.disabled === true ? { "aria-disabled": true } : {})}
             className={`${itemClassName}${item.danger === true ? ` ${itemClassName}--danger` : ""}`}
             onClick={(event) => {
@@ -100,8 +111,8 @@ export function MenuList({
             )}
             {item.label}
           </button>
-        </li>
-      ))}
+        </li>,
+      ])}
     </ul>
   );
 }

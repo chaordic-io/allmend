@@ -651,6 +651,93 @@ fn r_3_4_13_callouts_are_separated_from_what_follows() {
     assert!(r.text.contains("— Sam phone, "));
 }
 
+/// The first and last line of each table the core reads in `text`.
+fn tables_in(text: &str) -> Vec<(u32, u32)> {
+    let note =
+        crate::format::ParsedNote::parse(VaultPath::new("notes/Plan.md").unwrap(), text.to_owned());
+    note.blocks
+        .iter()
+        .filter(|b| b.kind == crate::format::BlockKind::Table)
+        .map(|b| (b.line, b.last_line))
+        .collect()
+}
+
+#[test]
+fn r_3_4_13_a_conflict_inside_a_table_goes_after_the_table() {
+    // R-3.4.13 (docs/proposals/visual-tables.md §Q7 (a), assumed 2026-12-02, not confirmed): two
+    // devices edit the same row; a callout between the rows would end the table, so it goes
+    // after the table's last line. Both versions are kept and the table still parses whole.
+    let base = "# T\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |\n\nafter\n";
+    let local = "# T\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | x |\n| 5 | 6 |\n\nafter\n";
+    let remote = "# T\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| y | 4 |\n| 5 | 6 |\n\nafter\n";
+    let r = m(base, local, remote);
+    assert_eq!(
+        r.text,
+        format!(
+            "# T\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | x |\n| 5 | 6 |\n{LABEL}\n> | y | 4 |\n\nafter\n"
+        )
+    );
+    assert_eq!(r.conflicts.len(), 1);
+    assert_eq!(
+        (r.conflicts[0].line, r.conflicts[0].remote.as_str()),
+        (8, "| y | 4 |\n")
+    );
+    assert_eq!(tables_in(&r.text), [(3, 7)]);
+    // Clashes in two rows: both callouts after the table, in order.
+    let local2 = local.replace("| 5 | 6 |", "| 5 | p |");
+    let remote2 = remote.replace("| 5 | 6 |", "| q | 6 |");
+    let r = m(base, &local2, &remote2);
+    assert_eq!(
+        r.text,
+        format!(
+            "# T\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | x |\n| 5 | p |\n{LABEL}\n> | y | 4 |\n> | q | 6 |\n\nafter\n"
+        )
+    );
+    // On the table's last line, and at the end of a file: right after it, as before.
+    let r = m(
+        "| a |\n|---|\n| 1 |",
+        "| a |\n|---|\n| 2 |",
+        "| a |\n|---|\n| 3 |",
+    );
+    assert_eq!(r.text, format!("| a |\n|---|\n| 2 |\n{LABEL}\n> | 3 |\n"));
+    // A table followed directly by text: the callout goes before that text.
+    let base = "| a |\n|---|\n| 1 |\n| 2 |\n> quote\n";
+    let r = m(
+        base,
+        &base.replace("| 1 |", "| L |"),
+        &base.replace("| 1 |", "| R |"),
+    );
+    assert_eq!(
+        r.text,
+        format!("| a |\n|---|\n| L |\n| 2 |\n{LABEL}\n> | R |\n\n> quote\n")
+    );
+}
+
+#[test]
+fn r_3_4_13_a_conflict_goes_after_rows_either_side_added_past_the_table_end() {
+    // R-3.4.13 (docs/proposals/visual-tables.md §Q7 (a), assumed 2026-12-02, not confirmed):
+    // both sides edit row 2 and one of them appends a row 4. The unchanged row 3 is the table's
+    // last line in the other version, yet the merged table goes on to row 4, so the callout goes
+    // after row 4, and the table holds every row.
+    let base = "| a |\n| --- |\n| 1 |\n| 2 |\n| 3 |\n\nafter\n";
+    let edited = |row2: &str, append: bool| {
+        let rows = if append { "| 3 |\n| 4 |\n" } else { "| 3 |\n" };
+        format!("| a |\n| --- |\n| 1 |\n| {row2} |\n{rows}\nafter\n")
+    };
+    for (local, remote, kept) in [
+        (edited("x", true), edited("y", false), "x"),
+        (edited("x", false), edited("y", true), "x"),
+    ] {
+        let r = m(base, &local, &remote);
+        assert_eq!(
+            r.text,
+            format!("| a |\n| --- |\n| 1 |\n| {kept} |\n| 3 |\n| 4 |\n{LABEL}\n> | y |\n\nafter\n"),
+            "local {local:?}, remote {remote:?}"
+        );
+        assert_eq!(tables_in(&r.text), [(1, 6)]);
+    }
+}
+
 #[test]
 fn r_3_4_11_frontmatter_merges_by_key() {
     // R-3.4.11

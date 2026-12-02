@@ -81,6 +81,9 @@ head, apply the edit, push with CAS, and retry on conflict.
 > Original paragraph as Sam wrote it…
 ```
 
+A conflict inside a pipe table puts its callout after the table's last line, so the table still
+reads as one (SPEC R-3.4.13, assumed 2026-12-02, not confirmed).
+
 The UI shows conflict callouts with "keep mine", "keep theirs" and "keep both". `vault
 lint` lists them.
 

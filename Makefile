@@ -67,15 +67,19 @@ scale:
 	[ $$status -eq 0 ] || exit $$status; \
 	printf '%s\n' "$$out" | grep -q 'test result: ok\. [1-9]' || { echo "make scale: no scale benchmark ran" >&2; exit 1; }
 
-# Fuzzing (cargo-fuzz, libFuzzer; R-3.2.48's PDF helper): each target for FUZZ_SECONDS, seeded
-# with the PDF corpus. Pinned like the other ad-hoc tools: a dated nightly (`rustup toolchain
-# install $(FUZZ_NIGHTLY)` once) and cargo-fuzz installed locked under target/tools; the fuzz
-# workspace builds from its own Cargo.lock (fetched `--locked`), which `make deny` checks. Not in `check`
-# (the same properties run bounded there as proptests, crates/vault-core/src/pdf/tests.rs).
+# Fuzzing (cargo-fuzz, libFuzzer; R-3.2.48's PDF helper, R-3.1.69's table ops): each target for
+# FUZZ_SECONDS, the PDF ones seeded with the PDF corpus, every target with its committed seeds in
+# crates/vault-core/fuzz/seeds/<target> (the corpus itself is gitignored). Pinned like the other
+# ad-hoc tools: a dated nightly (`rustup toolchain install $(FUZZ_NIGHTLY)` once) and cargo-fuzz installed locked
+# under target/tools; the fuzz workspace builds from its own Cargo.lock (fetched `--locked`), which
+# `make deny` checks. Not in `check` (the same properties run bounded there as proptests,
+# crates/vault-core/src/pdf/tests.rs and tests/format/table_props.rs).
 FUZZ_SECONDS ?= 300
 FUZZ_NIGHTLY := nightly-2026-11-01
 CARGO_FUZZ_VERSION := 0.13.2
 CARGO_FUZZ := $(CURDIR)/target/tools/bin/cargo-fuzz
+# libFuzzer flags a target needs beyond the time limit: the PDF page loop runs a whole page.
+FUZZ_FLAGS_pdf_page_loop := -timeout=10 -rss_limit_mb=2048
 
 $(CARGO_FUZZ):
 	cargo install --locked cargo-fuzz@$(CARGO_FUZZ_VERSION) --root $(CURDIR)/target/tools
@@ -83,10 +87,18 @@ $(CARGO_FUZZ):
 fuzz: $(CARGO_FUZZ)
 	mkdir -p crates/vault-core/fuzz/corpus/pdf_page_loop
 	cp crates/vault-core/tests/pdf/*.pdf crates/vault-core/fuzz/corpus/pdf_page_loop/
+	for d in crates/vault-core/fuzz/seeds/*/; do \
+	  t=$$(basename $$d); mkdir -p crates/vault-core/fuzz/corpus/$$t && cp $$d* crates/vault-core/fuzz/corpus/$$t/ || exit 1; \
+	done
 	# cargo-fuzz has no --locked: fails here instead when the lockfile would change.
 	cargo fetch --locked --manifest-path crates/vault-core/fuzz/Cargo.toml
-	cd crates/vault-core && RUSTUP_TOOLCHAIN=$(FUZZ_NIGHTLY) $(CARGO_FUZZ) fuzz run pdf_protocol_line --fuzz-dir fuzz -- -max_total_time=$(FUZZ_SECONDS)
-	cd crates/vault-core && RUSTUP_TOOLCHAIN=$(FUZZ_NIGHTLY) $(CARGO_FUZZ) fuzz run pdf_page_loop --fuzz-dir fuzz -- -max_total_time=$(FUZZ_SECONDS) -timeout=10 -rss_limit_mb=2048
+	# Every target fuzz/Cargo.toml lists, so a new one is never left out; none listed fails.
+	cd crates/vault-core && targets=$$(RUSTUP_TOOLCHAIN=$(FUZZ_NIGHTLY) $(CARGO_FUZZ) fuzz list --fuzz-dir fuzz) || exit 1; \
+	  test -n "$$targets" || { echo "make fuzz: no fuzz targets listed"; exit 1; }; \
+	  for t in $$targets; do \
+	    case $$t in pdf_page_loop) flags="$(FUZZ_FLAGS_pdf_page_loop)";; *) flags="";; esac; \
+	    RUSTUP_TOOLCHAIN=$(FUZZ_NIGHTLY) $(CARGO_FUZZ) fuzz run $$t --fuzz-dir fuzz -- -max_total_time=$(FUZZ_SECONDS) $$flags || exit 1; \
+	  done
 
 # The core must compile for every client platform: web (WASM), Android, iOS, macOS and Windows
 # (docs/decisions/2026-11-25-web-desktop-and-mobile-are-equal-clients-web-client-in-phase.md).

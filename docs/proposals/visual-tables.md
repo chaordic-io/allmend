@@ -1,9 +1,14 @@
 ---
 title: Visual tables — pipe tables edited as a grid in place, with a size picker, handles, menus and spreadsheet paste
-status: accepted             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-01
 area: [ux, format]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions:                   # the docs/decisions/ files this proposal led to
+  - 2026-12-02-tables-are-edited-as-a-grid-in-place-with-a-size-picker-hand.md
+  - 2026-12-02-table-cells-are-edited-in-a-nested-editor-inside-the-drawn-g.md
+  - 2026-12-02-the-core-writes-pipe-tables-through-table-ops-padding-only-w.md
+  - 2026-12-02-table-padding-counts-display-width-with-unicode-width.md
+  - 2026-12-02-a-merge-conflict-inside-a-pipe-table-puts-its-callout-after-.md
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -408,12 +413,15 @@ Keys while editing a cell:
     it.
   - Which clipboard holds cells:
     - `text/html` with a `<table>`, read by the browser's `DOMParser` (HTML, not markdown, so the
-      format rule holds), each cell's `textContent`.
+      format rule holds), each cell's `textContent`; only when that one table is essentially all
+      the HTML holds (Q-a 10). HTML with other text beside a table pastes as text.
     - Otherwise `text/plain` with a tab in it: lines are rows and tabs are cells, and quoted fields
       follow the spreadsheet convention.
   - Plain text without tabs pastes into the cell as text, with line breaks made spaces.
 - **Outside a table.** A clipboard with cells (as above, at least 2 × 2) pastes as a new table, with
-  its first row as the header. Mod+Shift+V (paste as plain text) keeps the text as it is.
+  its first row as the header. Mod+Shift+V (paste as plain text) keeps the text as it is. In a
+  table shown as text ("Edit as text") the clipboard pastes as plain text, as in Source mode
+  (Q-a 11).
 - **What carries over (§Q5).** Text only: no bold, links or colours from the source. A line break
   inside a pasted cell becomes a space.
 - **"Edit as text".** In the table's menu. That table shows its source, as R-3.6.65 does today,
@@ -663,6 +671,82 @@ Each will be built on its recommended answer unless the owner answers otherwise.
 The design's shape and the queue place: "This is the right shape. Pre-release." (product owner,
 2026-12-01). The §Q items are pending, and are built on their recommended answers unless answered.
 
+Built on 2026-12-02 on the recommended answers, each **assumed, not an owner's answer**, and marked
+in the spec "(assumed 2026-12-02, not confirmed)" (main session, 2026-12-02: "build each on its
+recommended answer (a)"):
+
+1. §Q1 (a) assumed: an 8 × 8 sweep grid, fields to 20 columns × 100 rows (R-3.6.66).
+2. §Q2 (a) assumed: padding only where an op rewrites every line (R-3.1.69).
+3. §Q3 (a) assumed: the header row always there, never deleted (R-3.1.69, R-3.6.65).
+4. §Q4 (a) assumed: Enter moves down a cell, adding a row on the last (R-3.6.65).
+5. §Q5 (a) assumed: tab-separated text and HTML tables paste as cells, text only (R-3.6.65).
+6. §Q6 (a) assumed: typing undoes in bursts, each structural action is one step (R-3.6.65).
+7. §Q7 (a) assumed: a merge conflict inside a table puts its callout after the table (R-3.4.13).
+8. §Q8 (a) assumed: no MCP or CLI table tools (R-3.1.69).
+9. §Q9 (a) assumed: handles always shown on touch screens, long press for the row menu (R-3.6.65).
+
+Two review questions, decided by the main session on 2026-12-02 on their recommended answers, each
+**assumed, not an owner's answer**, and marked in the spec "(assumed 2026-12-02, not confirmed)":
+
+10. Review question app-ui-editor@1186e738/tableClipboard.ts:134 assumed: `text/html` makes cells only
+    when its one table is essentially all that was copied (the HTML's shown text, white space aside, is the table's);
+    paragraphs from an email or a page laid out in tables paste as ordinary text. Turned down:
+    any `<table>` making cells (a layout table turned an email's paragraphs into a grid).
+    Spreadsheets' tab-separated `text/plain` still makes cells (R-3.6.65).
+11. Review question app-ui-editor@1186e738/tableGrid.ts:906 assumed: in a table shown as text ("Edit
+    as text"), a paste is the clipboard's plain text, as in Source mode: no second table after it, no fill. Turned down: a
+    new table after the one shown as text (R-3.6.65).
+
 ## Built
 
 <!-- Conventions taken during the build, so they can be revisited. -->
+
+Steps 1–8 built on 2026-12-02; step 9's journeys are written (app/src/test/e2e/tables.e2e.ts), their
+runs on the three OSes, the screen-reader and touch passes and the review loop are the main
+session's.
+
+- **Step 1, the spike:** a nested `EditorView` in the active cell works in Chromium and WebKit inside
+  the shadow root (focus kept, IME composition, outside changes, undo through the main view);
+  decision 2026-12-02-table-cells-are-edited-in-a-nested-editor-inside-the-drawn-g. The overlay
+  fallback was not needed.
+
+**Reusable pieces** *(convention; the "Lists → tasks" feature reuses them)*:
+
+- **Anchored popover and menu**: app/src/shell/ui/AnchoredPopover.tsx. `AnchoredPopover` (a
+  non-modal dialog at an `Anchor`, portalled to the body, placed below or above, Escape gives the
+  focus back, a press outside closes it, read by the event's path so presses in the editor's shadow
+  root count) and `AnchoredMenu` (the app's one menu, app/src/shell/Menu.tsx `MenuList`, at an
+  anchor). Neither knows about tables.
+- **Menu component**: `MenuList` gained radio groups among plain actions (`MenuItem.group`) and
+  separators (`MenuItem.separator`); existing menus are unchanged.
+- **Touch rule**: app/src/shell/ui/touch.ts. `TOUCH_MEDIA` = `(hover: none), (pointer: coarse)`
+  (the task rows' rule widened by the proposal's coarse pointer), `useTouch()`, `isTouch()` and
+  `onLongPress(element, handler)` (500 ms held still within 10 px; the click after it is
+  swallowed). CSS repeats the media query ("The touch rule" in styles.css): controls shown on hover
+  show always, with 44 px hit areas.
+- **Palette (Mod+K's one field) commands for what is focused or selected**:
+  app/src/shell/contextCommands.ts. An owner publishes its commands while they apply
+  (`publishContextCommands(owner, commands | null)`); the one field lists them after the app's own,
+  in Actions (Shell.tsx `useContextCommands`). Each note editor is one owner (its table commands).
+- **Polite announcements**: the note editor's live region (NoteEditor.tsx), fed through
+  `TableHooks.announce`; a repeated text is said again.
+
+**Conventions taken where the proposal was silent:**
+
+- A typed character on a focused (navigating) cell starts editing and is added at the end of the
+  cell's text; nothing is replaced (spreadsheets replace; this never loses text).
+- Leaving a table that starts or ends the note (Escape, or an arrow past its edge) adds an empty
+  line there, so the cursor never types into the table's first or last row.
+- The palette's table commands are full sentences naming the table ("Insert table row below")
+  rather than "Table: Add row below", as the palette's other commands read.
+- "Tidy columns" is "Spalten angleichen", "Égaliser les colonnes" and so on: it evens the columns'
+  widths in the file, which "align" would confuse with a column's alignment.
+- The cell's own editor shows its markup as the cursor's line does (delimiters visible, styled),
+  from the main view's specs clipped to the cell; a link chip unfolds at the caret.
+- Copying a single focused cell (navigating) copies its text; several selected cells copy as
+  tab-separated text; their text is what the grid shows (`\|` as `|`, a link as its text).
+- The "+" between rows is at a row's bottom-left, the "+" between columns at a header cell's right
+  border; both are pointer handles (`tabindex=-1`), their keyboard equivalents the menus' Insert items.
+- A refused op (the table changed meanwhile, asked again once) is announced and writes nothing.
+- The table's own menu is on its top-left corner, labelled "Table actions"; row and column menus
+  "Row actions" and "Column actions".

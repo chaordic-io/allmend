@@ -542,6 +542,23 @@ fn r_3_6_49_parse_note_parses_unsaved_text_as_read_note_does() {
 }
 
 #[test]
+fn r_3_1_69_table_ops_answer_with_an_edit_or_invalid() {
+    // R-3.1.69: the table ops for the app; refusals are `invalid`.
+    use crate::format::{TableCell, TableOp};
+    let text = "| a | b |\n|---|---|\n";
+    let e = super::edit_table(text, 1, &TableOp::InsertRow { at: 1 }).unwrap();
+    assert_eq!((e.span.start, e.insert.as_str()), (text.len(), "|  |  |\n"));
+    assert_eq!(e.caret, TableCell { row: 1, col: 0 });
+    let err = super::edit_table(text, 2, &TableOp::Tidy).unwrap_err();
+    assert_eq!(err.code, "invalid");
+    assert!(err.message.contains("table_line"), "{}", err.message);
+    let err = super::edit_table(text, 1, &TableOp::DeleteRow { row: 0 }).unwrap_err();
+    assert_eq!(err.code, "invalid");
+    assert_eq!(super::new_table(1, 2).unwrap(), "|     |\n| --- |\n|     |");
+    assert_eq!(super::new_table(0, 2).unwrap_err().code, "invalid");
+}
+
+#[test]
 fn notes_backlinks_and_search() {
     // R-3.10.5
     let (s, _) = session(&[("projects/Web/index.md", WEB), ("notes/n.md", NOTE)]);

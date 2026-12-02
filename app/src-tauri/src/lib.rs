@@ -60,6 +60,7 @@ fn with_state<R: Runtime>(base: Builder<R>) -> Builder<R> {
 /// Adds the app's plugins, state and commands to a builder, on any runtime (the tests pass
 /// Tauri's mock builder).
 #[must_use]
+#[allow(clippy::too_many_lines)] // one line per command: Tauri takes them as one `generate_handler!` list
 pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
     with_state(base).invoke_handler(tauri::generate_handler![
         commands::app_info,
@@ -101,6 +102,8 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         core::core_forget_reads,
         core::core_read_note,
         core::core_parse_note,
+        core::core_edit_table,
+        core::core_new_table,
         core::core_backlinks,
         core::core_graph,
         core::core_note_health,

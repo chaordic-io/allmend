@@ -1,0 +1,118 @@
+// R-3.6.65 through the note editor (docs/proposals/visual-tables.md): the grid's menus as the app's
+// menu, its announcements in the note's live region, the palette's table commands, Bold in a cell,
+// paste of cells outside a table (Mod+Shift+V keeping the text) and the touch rule's long press.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { describe, expect, it, vi } from "vitest";
+import type { NotePath } from "../../core/types";
+import en from "../../i18n/locales/en-US.json";
+import { coreParse } from "../../test/coreParse";
+import { createDemoCore } from "../../test/demoData";
+import { openedEditor } from "../../test/editor";
+import { present, renderApp } from "../../test/render";
+import { contextCommands } from "../contextCommands";
+import { LONG_PRESS_MS } from "../ui/touch";
+
+const PATH = "notes/Prices.md" as NotePath;
+const TEXT = "# Prices\n\n| Item | Cost |\n| ---- | ---- |\n| Tea  | 3    |\n\nEnd.\n";
+
+async function openTable(text = TEXT) {
+  const core = createDemoCore({ conflicts: false });
+  core.data.notes[PATH] = { text, parsed: coreParse(PATH, text), hash: "h-prices" };
+  window.location.hash = `#/notes/${encodeURIComponent(PATH).replace("%2F", "/")}`;
+  renderApp({ core });
+  const { root, editor } = await openedEditor();
+  const cell = (row: number, col: number) => present(root.querySelector<HTMLElement>(`.cm-table [data-row="${String(row)}"][data-cell="${String(col)}"]`));
+  const cellEditor = () => {
+    const dom = root.querySelector<HTMLElement>(".cm-table__cell-editor");
+    return dom === null ? null : EditorView.findFromDOM(dom);
+  };
+  const live = () => present([...document.querySelectorAll<HTMLElement>(".note [role='status']")].at(-1));
+  return { core, root, editor, cell, cellEditor, live };
+}
+
+const paste = (target: Element, types: Record<string, string>) => {
+  const event = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+  Object.defineProperty(event, "clipboardData", { value: { getData: (type: string) => types[type] ?? "", files: [] } });
+  target.dispatchEvent(event);
+};
+
+describe("R-3.6.65: tables in the note editor", () => {
+  it("opens a row's menu as the app's menu, runs its action and says what it did", async () => {
+    const { root, editor, cell, live } = await openTable();
+    await act(async () => {
+      present(cell(1, 0).querySelector<HTMLElement>(".cm-table__row-menu")).click();
+      await Promise.resolve();
+    });
+    const menu = screen.getByRole("menu", { name: en["table.rowMenu"] });
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([en["table.insertRowAbove"], en["table.insertRowBelow"], en["table.deleteRow"]]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: en["table.insertRowBelow"] }));
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toContain("| Tea  | 3    |\n|      |      |\n");
+    });
+    // (Every other announcement ends in a no-break space, so the same words twice are said twice.)
+    expect(live().textContent.trim()).toBe(en["table.announce.rowAdded"]);
+    // The focus follows to the new row's cell, as a menu's action leaves it: focused, not edited.
+    await waitFor(() => {
+      expect(root.querySelector('.cm-table [data-row="2"][data-cell="0"]')?.classList.contains("cm-table__cell--current")).toBe(true);
+    });
+  });
+
+  it("offers the table's commands to the palette while a cell is edited, and Bold acts on the cell", async () => {
+    const { editor, cell, cellEditor } = await openTable();
+    expect(contextCommands()).toEqual([]);
+    act(() => {
+      fireEvent.mouseDown(cell(1, 0));
+    });
+    await waitFor(() => {
+      expect(contextCommands().map((c) => c.label)).toContain(en["table.command.rowBelow"]);
+    });
+    // Mod+B in the cell: the toolbar's Bold on the cell's text, which the cell's editor follows.
+    act(() => {
+      present(cellEditor()).dispatch({ selection: { anchor: 0, head: 3 } });
+    });
+    act(() => {
+      present(cellEditor()).contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await waitFor(() => {
+      expect(editor.state.doc.toString()).toContain("| **Tea**  | 3    |");
+    });
+    expect(cellEditor()?.state.doc.toString()).toBe("**Tea**");
+  });
+
+  it("pastes cells outside a table as a new table, and as text after Mod+Shift+V", async () => {
+    const { editor } = await openTable("Notes\n");
+    act(() => {
+      editor.dispatch({ selection: { anchor: editor.state.doc.length } });
+    });
+    act(() => {
+      editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "V", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+      paste(editor.contentDOM, { "text/plain": "a\tb\nc\td" });
+    });
+    // Plain paste: the text as it is, no table.
+    expect(editor.state.doc.toString()).toBe("Notes\na\tb\nc\td");
+    expect((coreParse(PATH, editor.state.doc.toString()).blocks ?? []).some((b) => b.kind === "table")).toBe(false);
+    act(() => {
+      paste(editor.contentDOM, { "text/plain": "a\tb\nc\td" });
+    });
+    await waitFor(() => {
+      expect((coreParse(PATH, editor.state.doc.toString()).blocks ?? []).some((b) => b.kind === "table")).toBe(true);
+    });
+  });
+
+  it("opens a cell's row menu on a long press (the touch rule)", async () => {
+    const { cell } = await openTable();
+    vi.useFakeTimers();
+    try {
+      const down = new MouseEvent("pointerdown", { bubbles: true }) as MouseEvent & { pointerType: string };
+      Object.defineProperty(down, "pointerType", { value: "touch" });
+      cell(1, 1).dispatchEvent(down);
+      act(() => {
+        vi.advanceTimersByTime(LONG_PRESS_MS);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await screen.findByRole("menu", { name: en["table.rowMenu"] })).toBeInTheDocument();
+  });
+});

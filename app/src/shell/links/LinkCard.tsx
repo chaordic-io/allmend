@@ -17,35 +17,20 @@ import { Avatar } from "../tasks/TaskRowView";
 import { useLoad } from "../useLoad";
 import { refOf } from "../tasks/useTaskActions";
 import { useCopyLink } from "./copyLink";
+import { anchoredPlace, type Place, type Viewport, windowViewport } from "../ui/AnchoredPopover";
 
 /** The card's width (CSS `.link-card`), so it stays inside the window. */
 const CARD_WIDTH = 320;
-const GAP = 4;
 /** The most a preview card takes: its title, folder and five lines. */
 const CARD_HEIGHT = 220;
 
-/** The window's size, in CSS pixels. */
-export interface Viewport {
-  readonly width: number;
-  readonly height: number;
-}
-
-export const windowViewport = (): Viewport => ({ width: window.innerWidth, height: window.innerHeight });
 
 /** Where a box goes, as CSS for a fixed box: its left edge, and its top or (above the anchor) its bottom edge. */
-export type CardPlace = { readonly left: number; readonly top: number } | { readonly left: number; readonly bottom: number };
+export type CardPlace = Place;
 
-/**
- * Where the card (or the picker, `height` its most) goes: below the anchor, moved left to stay
- * inside the window; above it when it wouldn't fit below and there is more room above, as the
- * editor's own suggestions do (the cursor is often on the last lines in view).
- */
+/** Where the card (or the picker, `height` its most) goes: as any anchored popover (../ui/AnchoredPopover.tsx). */
 export function cardPosition(anchor: CardAnchor, viewport: Viewport, height: number = CARD_HEIGHT): CardPlace {
-  const left = Math.max(GAP, Math.min(anchor.left, viewport.width - CARD_WIDTH - GAP));
-  const below = viewport.height - anchor.bottom - GAP;
-  const above = anchor.top - GAP;
-  if (below < height && above > below) return { left, bottom: viewport.height - anchor.top + GAP };
-  return { left, top: anchor.bottom + GAP };
+  return anchoredPlace(anchor, viewport, CARD_WIDTH, height);
 }
 
 function Line({ parts }: { readonly parts: readonly PreviewPart[] }) {

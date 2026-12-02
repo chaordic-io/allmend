@@ -1442,6 +1442,32 @@ pub fn core_parse_note(path: String, text: String) -> Result<ParsedNote, ApiErro
     vault_core::session::parse_note(&path, text)
 }
 
+/// One table op on the table whose first line is `table_line` in text the editor holds: the
+/// replacement it makes and the cell to focus (R-3.1.69, R-3.6.65). Needs no vault.
+///
+/// # Errors
+/// No table on that line, a row or column the table cannot take, or an edit that would not read
+/// back (`invalid`).
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_edit_table(
+    text: String,
+    table_line: u32,
+    op: vault_core::format::TableOp,
+) -> Result<vault_core::format::TableEdit, ApiError> {
+    vault_core::session::edit_table(&text, table_line, &op)
+}
+
+/// A new pipe table of `columns` × `rows`, the header row counted, without a line break after
+/// its last row (R-3.1.69, R-3.6.66). Needs no vault.
+///
+/// # Errors
+/// No columns or rows, or more than the core's bound (`invalid`).
+#[tauri::command(async)]
+pub fn core_new_table(columns: usize, rows: usize) -> Result<String, ApiError> {
+    vault_core::session::new_table(columns, rows)
+}
+
 /// The order the capture grammar for `locale` reads numeric dates in (R-3.7.12), which the date
 /// field follows with "Follow language" (R-3.6.7). Needs no vault.
 ///

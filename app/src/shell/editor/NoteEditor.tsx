@@ -73,6 +73,14 @@ import { Outline } from "./Outline";
 import { useBookmarkItem } from "../notes/bookmarks";
 import { useProcedureItems } from "../notes/procedures";
 import { currentHeading, onGoToHeadingRequest, sameOutline } from "./outline";
+import { publishContextCommands } from "../contextCommands";
+import type { MenuItem } from "../Menu";
+import { AnchoredMenu, anchorOf, type Anchor } from "../ui/AnchoredPopover";
+import { focusEditor, insertTable, pasteAsTable, type TableHooks } from "./tableGrid";
+import { TableSizePicker } from "./TableSizePicker";
+
+/** Added to every other announcement, so the same words twice in a row are said twice. */
+const REPEAT = "\u00a0";
 
 /** What a change to a line's task does: its op, and what follows the result (see `taskOpRef`). */
 type TaskChange = (ref: TaskRef, task: Task) => Promise<{ readonly op: Op; readonly after?: (result: ApplyResult) => void } | null>;
@@ -335,6 +343,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     | { readonly task: true; readonly due: PlainDate | null; readonly answer: (date: PlainDate | null | undefined) => void }
     | null
   >(null);
+  /** "Insert table"'s size picker (R-3.6.66), at the toolbar's button or the "/". */
+  const [sizePicker, setSizePicker] = useState<Anchor | null>(null);
+  /** A table's row, column or table menu (R-3.6.65), where its "⋯" or its keys opened it. */
+  const [tableMenu, setTableMenu] = useState<{ readonly anchor: Anchor; readonly label: string; readonly items: readonly MenuItem[]; readonly onClose: (refocus: boolean) => void } | null>(null);
+  /** What the note's polite live region says (a table op's result, R-3.6.65); `id` repeats a same text. */
+  const [announcement, setAnnouncement] = useState<{ readonly text: string; readonly id: number }>({ text: "", id: 0 });
+  /** The title as it is now, for a table grid's name. */
+  const titleRef = useRef("");
+  /** The palette's table commands are this editor's own (R-3.6.54). */
+  const commandsOwner = useId();
+  /** Mod+Shift+V was pressed: the paste that follows keeps its text as it is (R-3.6.65 paste). */
+  const plainPaste = useRef(false);
   /** "/" Template (R-3.6.104): where the picked template's text goes, while its picker is open. */
   const [templateAt, setTemplateAt] = useState<Tracked | null>(null);
   /**
@@ -381,9 +401,13 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         case "code":
           format({ kind: "codeBlock" });
           return;
-        case "table":
-          format({ kind: "table" });
+        case "table": {
+          // The size picker, at the "/" (R-3.6.66, R-3.6.99).
+          const coords = editor.coordsAtPos(at);
+          const box = editor.contentDOM.getBoundingClientRect();
+          setSizePicker(coords === null ? { left: box.left, top: box.top, bottom: box.top } : { left: coords.left, top: coords.top, bottom: coords.bottom });
           return;
+        }
         case "diagram":
           editor.dispatch({ ...insertDiagram(editor.state), userEvent: "input.format", scrollIntoView: true });
           return;
@@ -453,6 +477,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
    * shared document calls it for each of its editors. */
   const applyDocument = useCallback((next: NoteDocument) => {
     setTitle(next.parsed.title);
+    titleRef.current = next.parsed.title;
     const editor = view.current;
     if (editor === null) return;
     // The editor holds the text with LF line breaks (CodeMirror reads CRLF and CR as breaks): a
@@ -651,6 +676,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         const parsedText = held === null || held === asEditorText(loaded.text);
         const note = parsedText ? loaded : { ...loaded, text: held };
         setTitle(note.parsed.title);
+        titleRef.current = note.parsed.title;
         let widgetId = 0;
         const shadow = editorShadow(host.current);
         // Ctrl/Cmd-click on a link, in the text or in a drawn table cell, opens it; so does a
@@ -696,6 +722,42 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           },
         };
         parser.current = reparse;
+        // Editing tables in place (R-3.6.65): the core's table ops, the app's menus and words.
+        const tableHooks: TableHooks = {
+          say: (key, values) => tRef.current(key, values),
+          edit: (text, tableLine, op) => core.editTable(text, tableLine, op),
+          newTable: (columns, rows) => core.newTable(columns, rows),
+          openMenu: (anchor, label, items, onClose) => {
+            setTableMenu({ anchor, label, items, onClose });
+          },
+          announce: (text) => {
+            setAnnouncement((was) => ({ text, id: was.id + 1 }));
+          },
+          format: (editorView, key) => {
+            // The cell's caret is the main text's selection, so the formats act on the cell's text.
+            if (key === "Mod-k") openPickerRef.current(editorView);
+            else runFormat(editorView, reparse, { kind: "inline", style: key === "Mod-b" ? "strong" : "emphasis" });
+          },
+          copy: (text) => {
+            // The DOM types promise a clipboard, but a page outside a secure context has none.
+            const clipboard = navigator.clipboard as Clipboard | undefined;
+            (clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"))).then(
+              () => {
+                toastRef.current({ text: tRef.current("table.copied") });
+              },
+              () => {
+                toastRef.current({ text: tRef.current("table.copyFailed") });
+              },
+            );
+          },
+          noteTitle: () => titleRef.current,
+          onCommands: (_view, commands) => {
+            publishContextCommands(commandsOwner, commands);
+          },
+          report: (raw) => {
+            reportErrorRef.current(raw);
+          },
+        };
         const editor = new EditorView({
           parent: shadow.mount,
           root: shadow.root,
@@ -750,6 +812,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                     mountWidget(widgets.current, (widgetId += 1), container, (root) => ({ root, query }), (widget) => {
                       renderQueryWidget(widget, widgetContext.current, { label: tRef.current("editor.queryLabel") }, embedNote.current);
                     }),
+                  table: tableHooks,
                 },
                 // A CRLF note's parse has the CRLF text's offsets: its decorations come with the
                 // parse of the editor's LF text, asked for once the editor is made.
@@ -873,7 +936,20 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 // and a picture of it) pastes the text; only files and no text are attached (R-3.6.38).
                 // Text that is only the files' names or paths (a file copied in Finder or a file
                 // manager) is not text of its own.
-                paste: (event) => {
+                keydown: (event) => {
+                  // Mod+Shift+V pastes as plain text: cells stay text, no table is made (R-3.6.65).
+                  plainPaste.current = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "v";
+                  return false;
+                },
+                paste: (event, editorView) => {
+                  const plain = plainPaste.current;
+                  plainPaste.current = false;
+                  // Cells from a spreadsheet or a web page's table (two rows and two columns at
+                  // least) paste as a new table (R-3.6.65).
+                  if (!plain && event.clipboardData !== null && pasteAsTable(editorView, event.clipboardData)) {
+                    event.preventDefault();
+                    return true;
+                  }
                   const files = [...(event.clipboardData?.files ?? [])];
                   const text = event.clipboardData?.getData("text/plain") ?? "";
                   if (files.length === 0 || !namesOnlyText(text, files.map((f) => f.name))) return false;
@@ -956,6 +1032,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     );
     return () => {
       alive = false;
+      publishContextCommands(commandsOwner, null);
       const left = view.current;
       // The tab remembers where the cursor was, for when it is shown again (R-3.6.107).
       if (left !== null) pane.leave(left.state.doc.lineAt(left.state.selection.main.head).number);
@@ -1235,7 +1312,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   }
                 : {}),
             }}
-            onAction={(action) => {
+            onAction={(action, button) => {
               const editor = view.current;
               if (editor === null || parser.current === null) return;
               // The Link button opens the "Link to…" picker as Mod+K does (R-3.6.98).
@@ -1243,8 +1320,14 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 openPickerRef.current(editor);
                 return;
               }
+              // Insert table opens its size picker at the button (R-3.6.66).
+              if (action.kind === "table") {
+                if (button !== undefined) setSizePicker(anchorOf(button));
+                return;
+              }
               runFormat(editor, parser.current, action);
-              editor.focus();
+              // Back where the typing was: a table cell being edited, else the text.
+              focusEditor(editor);
             }}
           />
         )}
@@ -1275,7 +1358,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               setPicker(null);
               if (editor === null) return;
               editor.dispatch(linkInsertSpec(editor.state, picker.request, link));
-              editor.focus();
+              focusEditor(editor);
             }}
             onRemove={() => {
               const editor = view.current;
@@ -1287,10 +1370,43 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             }}
             onClose={(refocus) => {
               setPicker(null);
-              if (refocus) view.current?.focus();
+              if (refocus && view.current !== null) focusEditor(view.current);
             }}
           />
         )}
+        {sizePicker !== null && (
+          <TableSizePicker
+            anchor={sizePicker}
+            onInsert={(columns, rows) => {
+              setSizePicker(null);
+              const editor = view.current;
+              if (editor === null) return;
+              insertTable(editor, columns, rows).catch((raw: unknown) => {
+                reportErrorRef.current(raw);
+              });
+            }}
+            onClose={(refocus) => {
+              setSizePicker(null);
+              if (refocus && view.current !== null) focusEditor(view.current);
+            }}
+          />
+        )}
+        {tableMenu !== null && (
+          <AnchoredMenu
+            anchor={tableMenu.anchor}
+            label={tableMenu.label}
+            items={tableMenu.items}
+            onClose={(refocus) => {
+              setTableMenu(null);
+              tableMenu.onClose(refocus);
+            }}
+          />
+        )}
+        {/* What a table op did (R-3.6.65), said once by screen readers. */}
+        <p className="visually-hidden" role="status" aria-live="polite">
+          {announcement.text}
+          {announcement.id % 2 === 0 ? "" : REPEAT}
+        </p>
         {templateAt !== null && (
           <TemplatePicker
             vault={vault.id}

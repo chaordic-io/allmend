@@ -239,6 +239,46 @@ export interface TableRow {
   readonly cells: readonly Span[];
 }
 
+/**
+ * format `TableOp`: one change to a pipe table (R-3.1.69). Rows count the header row as 0 and the
+ * body rows from 1 (the delimiter row is none); columns count from 0. Cell text is as the user
+ * means it: the core escapes `|` and writes line breaks as spaces.
+ */
+export type TableOp =
+  | { readonly kind: "set_cell"; readonly row: number; readonly col: number; readonly text: string }
+  /** A new empty body row at `at` (1 to the row count; the row count appends). */
+  | { readonly kind: "insert_row"; readonly at: number }
+  /** A body row; the header row can't be deleted. */
+  | { readonly kind: "delete_row"; readonly row: number }
+  /** Body rows only; `to` is the row's index afterwards. */
+  | { readonly kind: "move_row"; readonly from: number; readonly to: number }
+  /** A new empty column at `at` (0 to the column count). */
+  | { readonly kind: "insert_column"; readonly at: number }
+  /** Refused for a table's last column. */
+  | { readonly kind: "delete_column"; readonly col: number }
+  | { readonly kind: "move_column"; readonly from: number; readonly to: number }
+  | { readonly kind: "align"; readonly col: number; readonly alignment: Alignment }
+  /** Pads every column to its widest cell. */
+  | { readonly kind: "tidy" }
+  /** A paste: overwrites from (`row`, `col`) rightward and downward, adding rows and columns as needed. */
+  | { readonly kind: "fill"; readonly row: number; readonly col: number; readonly cells: readonly (readonly string[])[] };
+
+/** format `TableCell`: a cell of a table, row 0 the header row (R-3.1.69). */
+export interface TableCell {
+  readonly row: number;
+  readonly col: number;
+}
+
+/**
+ * format `TableEdit`: what a table op writes (R-3.1.69): one replacement of `span` (offsets into
+ * the text it was given, whole lines of the table) by `insert`, and the cell to focus afterwards.
+ */
+export interface TableEdit {
+  readonly span: Span;
+  readonly insert: string;
+  readonly caret: TableCell;
+}
+
 /** session::api `NoteDocument`: what `readNote` returns: the text, its hash and the core's parse of it. */
 export interface NoteDocument {
   readonly vault: VaultId;

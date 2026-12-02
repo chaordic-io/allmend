@@ -168,6 +168,13 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.readNote(v, "a.md" as NotePath)).toEqual({ text: "a.md" });
     // R-3.6.49: the module's parse, which needs no vault.
     expect(await core.parseNote("a.md" as NotePath, "# A\n")).toEqual({ path: "a.md", text: "# A\n" });
+    // R-3.1.69: the module's table ops, which need no vault either; the op goes as it is.
+    expect(await core.editTable("| a |\n|---|\n", 1, { kind: "align", col: 0, alignment: "right" })).toEqual({
+      text: "| a |\n|---|\n",
+      tableLine: 1,
+      op: { kind: "align", col: 0, alignment: "right" },
+    });
+    expect(await core.newTable(3, 2)).toBe("3x2");
     // R-3.7.12: the module's grammar order, which needs no vault either.
     expect(await core.captureDateOrder("en-US")).toBe("mdy");
     // R-3.6.85: the module's verdict on a note for the agent, which needs no vault either.

@@ -33,6 +33,9 @@ sha2 = "0.11.3"
 hex = "0.4.3"
 rand = "0.10.4"
 unicode-normalization = "0.1.26"
+# Display width (UAX #11 East Asian Width) for padding pipe-table columns (vault-core
+# `format::table_edit`, R-3.1.69); without the CJK-ambiguous tables.
+unicode-width = { version = "0.2.3", default-features = false }
 notify = "9.0.0"
 thiserror = "2.0.21"
 serde = { version = "1.0.229", features = ["derive"] }
