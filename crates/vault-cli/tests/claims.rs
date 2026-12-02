@@ -26,6 +26,8 @@ fn command(home: &Path, dir: &Path, args: &[&str]) -> Command {
         .env("XDG_CONFIG_HOME", home)
         .env("ALLMEND_PASSWORD", PASSWORD)
         .env("ALLMEND_LOG", "error")
+        // The host's model never reaches the agent's writes (R-3.3.113).
+        .env_remove("ALLMEND_MODEL")
         .env("TZ", "UTC");
     c
 }
@@ -301,6 +303,7 @@ fn bare(home: &Path, args: &[&str]) -> String {
         .env("XDG_CONFIG_HOME", home)
         .env("ALLMEND_PASSWORD", PASSWORD)
         .env("ALLMEND_LOG", "error")
+        .env_remove("ALLMEND_MODEL")
         .output()
         .unwrap();
     assert!(o.status.success(), "{args:?}: {}{}", out(&o), err(&o));

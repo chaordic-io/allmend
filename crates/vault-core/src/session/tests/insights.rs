@@ -25,6 +25,8 @@ fn stats(s: &Session, kind: StatsKind) -> Stats {
         actor: None,
         tag: None,
         same_work: None,
+        by: None,
+        model: None,
     })
     .unwrap()
 }
@@ -368,6 +370,8 @@ fn r_3_2_39_actor_stats_count_each_actors_task_events_and_undos_by_others() {
             actor: Some("app".into()),
             tag: None,
             same_work: None,
+            by: None,
+            model: None,
         })
         .unwrap();
     let Stats::Actors { actors, .. } = only else {
@@ -393,6 +397,8 @@ fn r_3_2_39_compaction_leaves_a_procedures_task_events_out() {
                 actor: Some("agent:claude".into()),
                 tag: None,
                 same_work: None,
+                by: None,
+                model: None,
             })
             .unwrap()
         else {
@@ -437,6 +443,8 @@ fn r_3_2_39_compaction_never_changes_a_bucketed_number() {
             actor: None,
             tag: None,
             same_work: None,
+            by: None,
+            model: None,
         })
         .unwrap()
     };
@@ -506,6 +514,8 @@ fn r_3_2_38_project_task_stats_follow_project_membership() {
             actor: None,
             tag: None,
             same_work: None,
+            by: None,
+            model: None,
         })
         .unwrap()
     else {
@@ -534,6 +544,8 @@ fn r_3_2_38_project_task_stats_follow_project_membership() {
             actor: None,
             tag: None,
             same_work: None,
+            by: None,
+            model: None,
         })
         .unwrap_err();
     assert_eq!(e.code, "notFound");
@@ -546,6 +558,8 @@ fn r_3_2_38_project_task_stats_follow_project_membership() {
                 actor: None,
                 tag: None,
                 same_work: None,
+                by: None,
+                model: None,
             })
             .unwrap_err();
         assert_eq!(e.field, Some("days"));

@@ -44,6 +44,7 @@ fn rec(
         merged: 0,
         merge: None,
         claim: None,
+        agent: None,
         extra: std::collections::BTreeMap::new(),
     }
 }
@@ -118,6 +119,50 @@ fn r_3_3_9_record_line_format() {
 }
 
 #[test]
+fn r_3_3_111_an_agent_s_record_keeps_its_client_and_model_and_old_lines_read() {
+    // R-3.3.111: the details are one optional `agent` object, each part left out when unknown.
+    let mut r = rec(
+        1,
+        "2026-12-02T10:00:00Z",
+        agent("claude"),
+        "Inbox.md",
+        None,
+        Some("a"),
+    );
+    r.agent = Some(Box::new(AgentDetails {
+        client: Some("claude-code".into()),
+        client_version: Some("2.1.3".into()),
+        model: Some("claude-opus-4-5".into()),
+    }));
+    let line = r.to_line();
+    let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        v["agent"],
+        serde_json::json!({"client": "claude-code", "client_version": "2.1.3", "model": "claude-opus-4-5"})
+    );
+    assert_eq!(serde_json::from_str::<ChangeRecord>(&line).unwrap(), r);
+    r.agent = Some(Box::new(AgentDetails {
+        model: Some("m".into()),
+        ..AgentDetails::default()
+    }));
+    let v: serde_json::Value = serde_json::from_str(&r.to_line()).unwrap();
+    assert_eq!(v["agent"], serde_json::json!({"model": "m"}));
+    // A line written before the field existed reads, with no details ("model not stated").
+    let old = r#"{"id":"c-019ad3f0a0000000000001","time":"2026-11-25T10:00:00Z","actor":"agent:claude","op":"create","path":"Inbox.md","before":null,"after":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"}"#;
+    let back: ChangeRecord = serde_json::from_str(old).unwrap();
+    assert_eq!(back.agent, None);
+    assert!(back.extra.is_empty());
+    assert!(!back.to_line().contains("\"agent\""));
+    // Older versions keep the object as an unknown field (R-3.3.9); this one reads it.
+    let newer = old.replace(r#""before""#, r#""agent":{"model":"m"},"before""#);
+    let back: ChangeRecord = serde_json::from_str(&newer).unwrap();
+    assert_eq!(
+        back.agent.as_ref().and_then(|a| a.model.as_deref()),
+        Some("m")
+    );
+}
+
+#[test]
 fn r_3_3_9_parse_log_skips_bad_lines_and_waits_for_partial_ones() {
     // R-3.3.9
     let a = rec(
@@ -167,14 +212,16 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
         proptest::option::of(arb_note()),
         arb_extra(),
         proptest::option::of(arb_claim()),
+        proptest::option::of(arb_details()),
     )
         .prop_filter_map(
             "portable path",
-            |(n, secs, actor, path, before, after, from, merged, merge, extra, claim)| {
+            |(n, secs, actor, path, before, after, from, merged, merge, extra, claim, details)| {
                 let path = VaultPath::new(&path).ok()?;
                 let time = Timestamp::from_second(secs).ok()?;
                 let before = before.map(|b| h(&b));
                 let after = after.map(|a| h(&a));
+                let is_agent = matches!(actor, Actor::Agent(_));
                 Some(ChangeRecord {
                     id: ChangeId::new(time, n),
                     time,
@@ -190,10 +237,29 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
                     merged,
                     merge: merge.map(Box::new),
                     claim: claim.map(Box::new),
+                    // R-3.3.111: only an agent's write carries its client and model.
+                    agent: details
+                        .filter(|_| is_agent)
+                        .and_then(AgentDetails::non_empty)
+                        .map(Box::new),
                     extra,
                 })
             },
         )
+}
+
+/// An agent's client, client version and stated model (R-3.3.111), any of them.
+fn arb_details() -> impl Strategy<Value = AgentDetails> {
+    (
+        proptest::option::of("[a-z][a-z0-9-]{0,11}"),
+        proptest::option::of("[0-9]{1,2}\\.[0-9]{1,2}(\\.[0-9]{1,3})?"),
+        proptest::option::of("[a-zA-Z][a-zA-Z0-9 ._-]{0,20}[a-z0-9]"),
+    )
+        .prop_map(|(client, client_version, model)| AgentDetails {
+            client,
+            client_version,
+            model,
+        })
 }
 
 /// A claim note (R-3.3.79): a claim or a release, with or without whom and the instance.

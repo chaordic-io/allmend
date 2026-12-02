@@ -220,6 +220,38 @@ fn claim_text(mode: &str) -> &'static str {
     }
 }
 
+/// A row's model line (R-3.3.114): its model, or the models stated in its work, "as stated by
+/// the agent", or "Model not stated"; with its client and version when it is a client's row.
+fn model_text(a: &Value) -> String {
+    let models: Vec<&str> = a["models"]
+        .as_array()
+        .map_or_else(Vec::new, |m| m.iter().map(s).collect());
+    let mut text = match (a["model"].as_str(), models.as_slice()) {
+        (Some(m), _) => format!("Model: {m}, as stated by the agent"),
+        (None, []) => "Model not stated".to_owned(),
+        (None, [one]) if a["model_unstated"] != true => {
+            format!("Model: {one}, as stated by the agent")
+        }
+        (None, several) => format!("Models, as stated by the agent: {}", several.join(", ")),
+    };
+    if a["model"].is_null() && !models.is_empty() && a["model_unstated"] == true {
+        text.push_str("; not stated for some work");
+    }
+    if let Some(c) = a["client"].as_str() {
+        let _ = write!(text, "; client {c}");
+        if let Some(v) = a["client_version"].as_str() {
+            let _ = write!(text, " {v}");
+        }
+    }
+    text
+}
+
+/// A row's first lines: the agent with its claim mode, then its model (R-3.3.110, R-3.3.114).
+fn head_text(a: &Value, out: &mut String) {
+    let _ = writeln!(out, "{} ({})", s(&a["agent"]), claim_text(s(&a["claim"])));
+    let _ = writeln!(out, "  {}", model_text(a));
+}
+
 /// `agents` as text (R-3.3.110): per agent, what it took and how it went, every rate with its
 /// counts; no overall score.
 fn agents_text(v: &Value, out: &mut String) {
@@ -247,7 +279,7 @@ fn agents_text(v: &Value, out: &mut String) {
     }
     for a in &agents {
         let w = &a["work"];
-        let _ = writeln!(out, "{} ({})", s(&a["agent"]), claim_text(s(&a["claim"])));
+        head_text(a, out);
         let _ = writeln!(
             out,
             "  Took {}: finished {}, handed back {} ({} released by someone else, {} closed by someone else), still open {}, closed with their parent {}; {} without a claim; {} went stale",
@@ -435,21 +467,52 @@ mod tests {
         assert_eq!(lines[0], "Agents from 2026-11-01 to 2026-11-28 (UTC)");
         assert_eq!(lines[1], "Compared on the same work: #ops, project:web");
         assert_eq!(lines[2], "agent:claude (claims tasks assigned to it)");
+        // R-3.3.114: the model line follows the agent's line.
+        assert_eq!(lines[3], "  Model not stated");
         assert_eq!(
-            lines[4],
+            lines[5],
             "  Finished: 19 of 22 finished or handed back (86%, likely 67–95%)"
         );
         assert_eq!(
-            lines[5],
+            lines[6],
             "  Claim to done: median 42 min, 80% within 3 h 5 min; waited 1 d 1 h on people"
         );
         assert_eq!(
-            lines[6],
+            lines[7],
             "  Questions: 4 asked, 3 answered, median answer time 1 h 1 min"
         );
         assert!(lines.contains(&"  The comparison covers 15 of its 22 tasks"));
         assert!(lines.contains(&"agent:claude (claims tasks assigned to it or to nobody)"));
         let none = json!({"kind": "agents", "from": "a", "to": "b", "same_work": [], "agents": []});
+        // R-3.3.114: a row's model, its work's models, or "not stated"; a client row's client.
+        for (row, line) in [
+            (
+                json!({"model": "opus", "models": ["opus"]}),
+                "Model: opus, as stated by the agent",
+            ),
+            (
+                json!({"model": null, "models": ["opus"], "model_unstated": false}),
+                "Model: opus, as stated by the agent",
+            ),
+            (
+                json!({"model": null, "models": ["opus"], "model_unstated": true}),
+                "Models, as stated by the agent: opus; not stated for some work",
+            ),
+            (
+                json!({"model": null, "models": ["a", "b"], "model_unstated": false}),
+                "Models, as stated by the agent: a, b",
+            ),
+            (
+                json!({"model": null, "models": [], "model_unstated": true}),
+                "Model not stated",
+            ),
+            (
+                json!({"model": "opus", "models": ["opus"], "client": "claude-code", "client_version": "2.1.3"}),
+                "Model: opus, as stated by the agent; client claude-code 2.1.3",
+            ),
+        ] {
+            assert_eq!(model_text(&row), line, "{row}");
+        }
         assert_eq!(
             stats_text(&none),
             "Agents from a to b (UTC)\nCompared on the same work: no project or tag where each agent took 5 or more tasks\nNo agent changed anything or took a task\n"

@@ -44,6 +44,17 @@ fn device(server: &MemoryServer, name: &str, init: bool) -> Device {
 
 /// [`device`] for a vault whose `statuses` are `statuses`.
 fn device_with(server: &MemoryServer, name: &str, init: bool, statuses: Vec<String>) -> Device {
+    device_as(server, name, init, statuses, &format!("user:{name}"))
+}
+
+/// [`device_with`] whose connection pushes as `actor` (`user:…` or `agent:…`).
+fn device_as(
+    server: &MemoryServer,
+    name: &str,
+    init: bool,
+    statuses: Vec<String>,
+    actor: &str,
+) -> Device {
     let fs = Arc::new(MemoryFs::new());
     let seed = name.bytes().map(u64::from).sum();
     let mut config = VaultConfig::new("Shared", "UTC");
@@ -59,10 +70,7 @@ fn device_with(server: &MemoryServer, name: &str, init: bool, statuses: Vec<Stri
             .unwrap();
         Vault::open(fs.clone(), env(seed)).unwrap()
     };
-    let transport = server.connect(
-        format!("user:{name}").parse().unwrap(),
-        Some(name.parse().unwrap()),
-    );
+    let transport = server.connect(actor.parse().unwrap(), Some(name.parse().unwrap()));
     let client = Arc::new(SyncClient::new(
         vault.clone(),
         Arc::new(transport.clone()),
@@ -1824,4 +1832,65 @@ fn r_3_3_72_a_round_keeps_the_role_the_server_last_reported() {
     );
     let state = String::from_utf8(a.fs.read(&p(STATE_PATH)).unwrap().unwrap()).unwrap();
     assert!(state.contains("\"role\": \"editor\""), "{state}");
+}
+
+#[test]
+fn r_3_3_111_a_pulled_agent_change_carries_none_of_the_local_caller_s_details() {
+    // R-3.3.111: details describe this vault's own caller's writes only. A change another
+    // device's agent made arrives by its actor, never with the client and model of whoever is
+    // calling here while the pull runs (an MCP `claim_task` pulls first).
+    let server = MemoryServer::new();
+    let a = device(&server, "laptop", true);
+    a.sync();
+    let b = device_as(
+        &server,
+        "phone",
+        false,
+        crate::vault::default_statuses(),
+        "agent:codex",
+    );
+    b.sync();
+    let codex = Actor::Agent("codex".into());
+    let mine = crate::history::AgentDetails {
+        client: Some("claude-code".into()),
+        client_version: Some("2.1.3".into()),
+        model: Some("opus".into()),
+    };
+    let _scope = a.vault.agent_details_scope(Some(mine.clone()));
+    b.vault
+        .write(&p("x.md"), None, &NewContent::Text("x\n".into()), &codex)
+        .unwrap();
+    b.vault
+        .write(&p("y.md"), None, &NewContent::Text("y\n".into()), &codex)
+        .unwrap();
+    b.sync();
+    a.sync();
+    b.vault
+        .rename(&p("y.md"), &p("z.md"), &ContentHash::of(b"y\n"), &codex)
+        .unwrap();
+    b.sync();
+    a.sync();
+    let pulled: Vec<_> = a
+        .vault
+        .history()
+        .list(&ChangeFilter::default())
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.actor == codex)
+        .collect();
+    assert_eq!(pulled.len(), 3, "{pulled:?}");
+    assert!(pulled.iter().all(|r| r.agent.is_none()), "{pulled:?}");
+    // The local caller's own agent writes still carry its details.
+    a.vault
+        .write(
+            &p("own.md"),
+            None,
+            &NewContent::Text("own\n".into()),
+            &Actor::Agent("claude".into()),
+        )
+        .map(|o| match o {
+            WriteOutcome::Written(r) => assert_eq!(r.agent.as_deref(), Some(&mine)),
+            other => panic!("{other:?}"),
+        })
+        .unwrap();
 }

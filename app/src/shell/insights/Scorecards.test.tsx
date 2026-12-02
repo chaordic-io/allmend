@@ -13,8 +13,8 @@ import { createDemoCore, withAgents } from "../../test/demoData";
 import { agentOf, VAULT, type FakeCore } from "../../test/fakeCore";
 import { renderApp } from "../../test/render";
 import { AgentsView } from "../agents/AgentsView";
-import { durationText, rateText, TrackRecordSentences } from "./Scorecards";
-import { AgentComparisonResult } from "./Scorecards";
+import { durationText, modelText, rateText, TrackRecordSentences } from "./Scorecards";
+import { AgentComparison, AgentComparisonResult } from "./Scorecards";
 
 const catalogues = import.meta.glob<{ default: Record<string, string> }>("../../i18n/locales/*.json", { eager: true });
 const messagesOf = (locale: string) => catalogues[`../../i18n/locales/${locale}.json`]?.default ?? {};
@@ -29,6 +29,11 @@ const WORK = { taken: 22, unclaimed: 1, finished: 19, handed_back: 2, released_b
 function scorecard(agent: string, extra: Partial<AgentScorecard> = {}): AgentScorecard {
   return {
     agent,
+    model: null,
+    client: null,
+    client_version: null,
+    models: ["claude-opus-4-5"],
+    model_unstated: false,
     claim: "assigned",
     work: WORK,
     finish_rate: rate(19, 21),
@@ -78,7 +83,7 @@ describe("R-3.6.132: the track record's sentences", () => {
     // as part of the median (R-3.6.132, assumed 2026-12-01, not confirmed; review questions
     // app-ui-core#1, app-ui#1).
     expect(sentences(scorecard("agent:claude"))).toBe(
-      "Took 22 tasks and finished 19 (90%, likely between 67% and 95%). Median 42 min from claim to done; 3 hr waiting on people in all. Afterwards, by someone else: 2 changes undone, 1 task reopened, and 3 lines reworked. Asked 4 questions. Gave an Outcome for 3 of the 3 tasks others were waiting on. Cost: not reported.",
+      "Took 22 tasks and finished 19 (90%, likely between 67% and 95%). Median 42 min from claim to done; 3 hr waiting on people in all. Afterwards, by someone else: 2 changes undone, 1 task reopened, and 3 lines reworked. Asked 4 questions. Gave an Outcome for 3 of the 3 tasks others were waiting on. Model, as stated by the agent: claude-opus-4-5. Cost: not reported.",
     );
   });
 
@@ -96,14 +101,37 @@ describe("R-3.6.132: the track record's sentences", () => {
       lint: rate(2, 9),
       questions: 0,
       outcomes: rate(0, 0),
+      models: [],
+      model_unstated: true,
     });
-    expect(sentences(card)).toBe("Took 3 tasks and finished 2 (too few to say). Nothing undone, reopened or reworked by someone else. 2 changes left new format problems in a note. Asked no questions. Cost: not reported.");
+    expect(sentences(card)).toBe("Took 3 tasks and finished 2 (too few to say). Nothing undone, reopened or reworked by someone else. 2 changes left new format problems in a note. Asked no questions. Model not stated. Cost: not reported.");
   });
 
   it("says when another app changed tasks the agent held (§3.2)", () => {
     expect(sentences(scorecard("agent:claude", { work: { ...WORK, external: 2 } }))).toContain(
-      "Another app changed 2 tasks while this agent held them; some of those changes may be the agent’s own, made outside Allmend. Cost: not reported.",
+      "Another app changed 2 tasks while this agent held them; some of those changes may be the agent’s own, made outside Allmend. Model, as stated by the agent: claude-opus-4-5. Cost: not reported.",
     );
+  });
+
+  it("names the model as the agent stated it, the models of its work, or that none was stated (R-3.6.134)", () => {
+    const intl = createIntl({ locale: "en-US", messages: en });
+    const t = (key: string, values?: Record<string, unknown>) => intl.formatMessage({ id: key }, values as never);
+    const text = (extra: Partial<AgentScorecard>) => modelText(t, intl, scorecard("agent:claude", extra));
+    expect(text({})).toBe("Model, as stated by the agent: claude-opus-4-5.");
+    expect(text({ models: ["opus", "sonnet"] })).toBe("Models, as stated by the agent: opus and sonnet.");
+    expect(text({ models: ["opus"], model_unstated: true })).toBe("Model, as stated by the agent: opus; not stated for some of its work.");
+    expect(text({ models: [], model_unstated: true })).toBe("Model not stated.");
+    // A model's row names its own model, even when the agent's other work stated none.
+    expect(text({ model: "opus", models: ["opus"], model_unstated: false })).toBe("Model, as stated by the agent: opus.");
+    for (const locale of LOCALES) {
+      const li = createIntl({ locale, messages: messagesOf(locale) });
+      const lt = (key: string, values?: Record<string, unknown>) => li.formatMessage({ id: key }, values as never);
+      for (const extra of [{ models: ["a", "b"], model_unstated: true }, { models: [], model_unstated: true }]) {
+        const words = modelText(lt, li, scorecard("agent:claude", extra));
+        expect(words, locale).not.toMatch(/[{}]/u);
+        if (!locale.startsWith("en")) expect(words, locale).not.toBe(text(extra));
+      }
+    }
   });
 
   it("is written in every locale, plurals and lists included, never with a placeholder left", () => {
@@ -188,7 +216,7 @@ describe("R-3.6.133: the comparison asks for what the person chose", () => {
       });
     };
     const same = await screen.findByRole("checkbox", { name: en["scorecard.sameWork"] });
-    const base = { kind: "agents", days: 28, project: null, tag: null, same_work: true } as const;
+    const base = { kind: "agents", days: 28, project: null, tag: null, same_work: true, by: "agent" } as const;
     await expectAsked(base);
     const section = same.closest("section") ?? document.body;
     await userEvent.selectOptions(await within(section).findByRole("combobox", { name: en["stats.project"] }), "Website relaunch");
@@ -200,11 +228,16 @@ describe("R-3.6.133: the comparison asks for what the person chose", () => {
     await expectAsked({ ...base, project: "website", tag: "ops", same_work: false });
     await userEvent.selectOptions(screen.getByRole("combobox", { name: en["stats.window"] }), "Last 90 days");
     await expectAsked({ ...base, days: 90, project: "website", tag: "ops", same_work: false });
+    // R-3.6.134: rows per agent and model, or per agent, model and client version.
+    await userEvent.selectOptions(within(section).getByRole("combobox", { name: en["scorecard.by"] }), en["scorecard.by.model"]);
+    await expectAsked({ ...base, days: 90, project: "website", tag: "ops", same_work: false, by: "model" });
+    await userEvent.selectOptions(within(section).getByRole("combobox", { name: en["scorecard.by"] }), en["scorecard.by.client"]);
+    await expectAsked({ ...base, days: 90, project: "website", tag: "ops", same_work: false, by: "client" });
   });
 });
 
 /** Renders the comparison and waits for the people list its names come from. */
-async function comparison(stats: Extract<Stats, { kind: "agents" }>, setup: (core: FakeCore) => void = () => undefined) {
+async function comparison(stats: Extract<Stats, { kind: "agents" }>, setup: (core: FakeCore) => void = () => undefined, by: "agent" | "model" | "client" = "agent") {
   const core = createDemoCore();
   setup(core);
   let asked = 0;
@@ -213,7 +246,7 @@ async function comparison(stats: Extract<Stats, { kind: "agents" }>, setup: (cor
     asked += 1;
     return people(scope);
   };
-  render(agentsPage(core, <AgentComparisonResult vault={VAULT.id} stats={stats} revision={0} />));
+  render(agentsPage(core, <AgentComparisonResult vault={VAULT.id} stats={stats} revision={0} by={by} />));
   await waitFor(() => {
     expect(asked).toBeGreaterThan(0);
   });
@@ -232,7 +265,8 @@ describe("R-3.6.133: the agents' comparison", () => {
     expect(screen.getByText("Compared on the same work: Project web and #ops.")).toBeInTheDocument();
     const [table = document.body] = screen.getAllByRole("table");
     const rows = within(table).getAllByRole("row");
-    expect(rows.map((r) => within(r).queryByRole("rowheader")?.textContent ?? "")).toEqual(["", `claude (agent)${en["agentsPage.claim.assigned"]}`, `codex (agent)${en["agentsPage.claim.assigned"]}`]);
+    const model = "Model, as stated by the agent: claude-opus-4-5.";
+    expect(rows.map((r) => within(r).queryByRole("rowheader")?.textContent ?? "")).toEqual(["", `claude (agent)${model}${en["agentsPage.claim.assigned"]}`, `codex (agent)${model}${en["agentsPage.claim.assigned"]}`]);
     const claude = rows[1] ?? table;
     expect(within(claude).getByText("19 of 21")).toBeInTheDocument();
     expect(within(claude).getAllByText("20 pending").length).toBe(1);
@@ -254,7 +288,8 @@ describe("R-3.6.133: the agents' comparison", () => {
     // few to say) does not rank above 45 of 50 (90%).
     const agents = [scorecard("agent:alpha", { finish_rate: rate(1, 1) }), scorecard("agent:beta", { finish_rate: rate(0, 0) }), scorecard("agent:gamma", { finish_rate: rate(45, 50) })];
     await comparison({ ...BASE, same_work: null, agents });
-    const names = () => within(screen.getAllByRole("table")[0] ?? document.body).getAllByRole("rowheader").map((h) => h.textContent.replace(en["agentsPage.claim.assigned"], ""));
+    // The name alone: the row header's first text, before its model and claim lines.
+    const names = () => within(screen.getAllByRole("table")[0] ?? document.body).getAllByRole("rowheader").map((h) => h.childNodes[0]?.textContent);
     await userEvent.selectOptions(screen.getByLabelText(en["scorecard.sortBy"]), en["scorecard.col.finished"]);
     expect(names()).toEqual(["gamma (agent)", "alpha (agent)", "beta (agent)"]);
   });
@@ -265,7 +300,8 @@ describe("R-3.6.133: the agents' comparison", () => {
     await comparison({ ...BASE, same_work: null, agents }, (core) => {
       core.data.agents = [agentOf("aaa", { label: "Writer" })];
     });
-    const names = () => within(screen.getAllByRole("table")[0] ?? document.body).getAllByRole("rowheader").map((h) => h.textContent.replace(en["agentsPage.claim.assigned"], ""));
+    // The name alone: the row header's first text, before its model and claim lines.
+    const names = () => within(screen.getAllByRole("table")[0] ?? document.body).getAllByRole("rowheader").map((h) => h.childNodes[0]?.textContent);
     await waitFor(() => {
       expect(names()).toEqual(["alpha (agent)", "Writer", "Zed (agent)"]);
     });
@@ -279,6 +315,82 @@ describe("R-3.6.133: the agents' comparison", () => {
     await userEvent.click(screen.getByText("Breakdown: claude (agent)"));
     expect(screen.getAllByText("Project web").length).toBeGreaterThan(0);
     expect(screen.getAllByRole("img", { name: /^Tasks finished per week: 19 in total/u }).length).toBe(2);
+  });
+
+  it("shows a row per agent and model, each naming its model and client, and 'Model not stated' (R-3.6.134)", async () => {
+    const opus = scorecard("agent:claude", { model: "opus", models: ["opus"], client: "claude-code", client_version: "2.0.1" });
+    const sonnet = scorecard("agent:claude", { model: "sonnet", models: ["sonnet"], client: "claude-code", client_version: "2.1.3" });
+    const none = scorecard("agent:claude", { models: [], model_unstated: true });
+    await comparison({ ...BASE, same_work: null, agents: [sonnet, none, opus] }, undefined, "client");
+    const [table = document.body] = screen.getAllByRole("table");
+    const headers = within(table)
+      .getAllByRole("rowheader")
+      .map((h) => h.textContent.replace(en["agentsPage.claim.assigned"], ""));
+    // In the order of the rows' names ("claude (agent), model not stated", "…, opus", "…, sonnet").
+    expect(headers).toEqual([
+      "claude (agent)Model not stated.",
+      "claude (agent)Model, as stated by the agent: opus.Client: claude-code 2.0.1.",
+      "claude (agent)Model, as stated by the agent: sonnet.Client: claude-code 2.1.3.",
+    ]);
+    // By client the names also carry the client (R-3.6.134 as amended for review question app-ui#2, assumed 2026-12-02).
+    expect(screen.getByText("Breakdown: claude (agent), opus, claude-code 2.0.1")).toBeInTheDocument();
+    expect(screen.getByText("Breakdown: claude (agent), model not stated, client not recorded")).toBeInTheDocument();
+  });
+
+  it("by client, names and sorts rows that differ only in client version by their client and version (R-3.6.134)", async () => {
+    const newer = scorecard("agent:claude", { model: "opus", models: ["opus"], client: "claude-code", client_version: "2.1.3" });
+    const older = scorecard("agent:claude", { model: "opus", models: ["opus"], client: "claude-code", client_version: "2.0.1" });
+    await comparison({ ...BASE, same_work: null, agents: [newer, older] }, undefined, "client");
+    const [table = document.body] = screen.getAllByRole("table");
+    const clients = within(table)
+      .getAllByRole("rowheader")
+      .map((h) => h.querySelectorAll(".scorecard__model")[1]?.textContent);
+    expect(clients).toEqual(["Client: claude-code 2.0.1.", "Client: claude-code 2.1.3."]);
+    const breakdowns = screen.getAllByText(/^Breakdown: /u).map((s) => s.textContent);
+    expect(breakdowns).toEqual(["Breakdown: claude (agent), opus, claude-code 2.0.1", "Breakdown: claude (agent), opus, claude-code 2.1.3"]);
+  });
+
+  it("by client, sorts the numbers in names by value: 2.9.0 before 2.10.0 (R-3.6.134)", async () => {
+    const versions = ["2.10.0", "2.9.0"].map((v) => scorecard("agent:claude", { model: "opus", models: ["opus"], client: "claude-code", client_version: v }));
+    await comparison({ ...BASE, same_work: null, agents: versions }, undefined, "client");
+    expect(screen.getAllByText(/^Breakdown: /u).map((s) => s.textContent.split(", ").at(-1))).toEqual(["claude-code 2.9.0", "claude-code 2.10.0"]);
+  });
+
+  it("by model, names rows by agent and model only (R-3.6.134)", async () => {
+    const opus = scorecard("agent:claude", { model: "opus", models: ["opus"], client: "claude-code", client_version: "2.0.1" });
+    await comparison({ ...BASE, same_work: null, agents: [opus] }, undefined, "model");
+    expect(screen.getByText("Breakdown: claude (agent), opus")).toBeInTheDocument();
+  });
+
+  it("names the rows shown by the choice they were asked with until the new answer arrives (R-3.6.134)", async () => {
+    const core = createDemoCore();
+    const byAgent: Stats = { ...BASE, same_work: null, agents: [scorecard("agent:claude", { models: ["opus", "sonnet"] })] };
+    const byModel: Stats = {
+      ...BASE,
+      same_work: null,
+      agents: [scorecard("agent:claude", { model: "opus", models: ["opus"] }), scorecard("agent:claude", { model: "sonnet", models: ["sonnet"] })],
+    };
+    let answer: (stats: Stats) => void = () => undefined;
+    const asked = vi.spyOn(core, "stats").mockImplementation((_vault, request) =>
+      request.by === "model"
+        ? new Promise<Stats>((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve(byAgent),
+    );
+    render(agentsPage(core, <AgentComparison vault={VAULT.id} days={30} />));
+    expect(await screen.findByText("Breakdown: claude (agent)")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: en["scorecard.by"] }), en["scorecard.by.model"]);
+    await waitFor(() => {
+      expect(asked).toHaveBeenCalledWith(VAULT.id, expect.objectContaining({ by: "model" }));
+    });
+    // The answer by model is held back: the per-agent row still shows, named as a per-agent row.
+    expect(screen.getByText("Breakdown: claude (agent)")).toBeInTheDocument();
+    expect(screen.queryByText("Breakdown: claude (agent), model not stated")).not.toBeInTheDocument();
+    answer(byModel);
+    expect(await screen.findByText("Breakdown: claude (agent), opus")).toBeInTheDocument();
+    expect(screen.getByText("Breakdown: claude (agent), sonnet")).toBeInTheDocument();
+    expect(screen.queryByText("Breakdown: claude (agent)")).not.toBeInTheDocument();
   });
 
   it("says when no agent did anything", async () => {

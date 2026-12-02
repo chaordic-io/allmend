@@ -9,7 +9,7 @@
 use crate::history::{Actor, ChangeId, ChangeOp, ChangeRecord};
 use crate::paths::VaultPath;
 
-use super::{ContentHash, Vault, VaultError, WriteOutcome, hash_of, lossy};
+use super::{ContentHash, Notes, Vault, VaultError, WriteOutcome, hash_of, lossy};
 
 /// The texts a merge-based undo works with (all empty for a missing file).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,9 +117,16 @@ impl Vault {
         let (Some(from), Some(hash)) = (change.from.as_ref(), change.after) else {
             return Err(VaultError::UnknownChange(change.id.clone()));
         };
-        if let WriteOutcome::Written(record) =
-            self.rename_inner(&change.path, from, &hash, actor, Some(&change.id))?
-        {
+        if let WriteOutcome::Written(record) = self.rename_inner(
+            &change.path,
+            from,
+            &hash,
+            actor,
+            Notes {
+                undoes: Some(&change.id),
+                ..Notes::default()
+            },
+        )? {
             return Ok(UndoOutcome::Undone(record));
         }
         let current = self.fs().read(&change.path)?;

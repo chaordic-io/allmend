@@ -14,6 +14,12 @@ pub struct Args {
     /// Print JSON instead of text.
     #[arg(long, global = true)]
     pub json: bool,
+    // R-3.3.113.
+    /// The model you are, as your provider writes it (`claude-opus-4-5`), recorded with the
+    /// writes you make as `--as agent:<name>` (default: `ALLMEND_MODEL`); for `allmend mcp`,
+    /// until the agent states its own with `set_model`.
+    #[arg(long, global = true)]
+    pub model: Option<String>,
     /// What to do.
     #[command(subcommand)]
     pub command: Command,
@@ -171,6 +177,11 @@ pub enum Command {
         /// or more tasks.
         #[arg(long)]
         all_work: bool,
+        // R-3.3.114.
+        /// `agents`: one row per `agent` (default), per agent and stated `model`, or per agent,
+        /// model and `client` version.
+        #[arg(long, value_parser = ["agent", "model", "client"])]
+        by: Option<String>,
         /// A health list: entries per page (default 50, at most 500).
         #[arg(long)]
         limit: Option<usize>,

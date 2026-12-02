@@ -1032,7 +1032,8 @@ impl SyncClient {
             .map_or(Actor::System, |info| info.actor.clone());
         let hash = ContentHash::of(&current);
         if let WriteOutcome::Written(_) =
-            self.vault.rename(&local_from, &local_to, &hash, &actor)?
+            self.vault
+                .rename_received(&local_from, &local_to, &hash, &actor)?
         {
             // In the view, the base moves with the file.
             let _ = view.apply(&[Op::Rename {
@@ -1073,9 +1074,9 @@ impl SyncClient {
                     Some(bytes) => NewContent::Bytes(bytes.clone()),
                     None => NewContent::Delete,
                 };
-                let outcome = self
-                    .vault
-                    .write(path, expected.as_ref(), &change, &info.actor)?;
+                let outcome =
+                    self.vault
+                        .write_received(path, expected.as_ref(), &change, &info.actor)?;
                 if let WriteOutcome::Written(_) = outcome {
                     report.updated.insert(path.clone());
                 }
@@ -1156,7 +1157,7 @@ impl SyncClient {
         match decided {
             BinaryMerge::Take { side: Side::Local } => Ok(None),
             BinaryMerge::Take { side: Side::Remote } => {
-                let outcome = self.vault.write(
+                let outcome = self.vault.write_received(
                     path,
                     Some(&expected),
                     &NewContent::Bytes(remote.to_vec()),

@@ -17,7 +17,7 @@ pub mod tail;
 pub mod versions;
 
 pub use activity::{EventKind, TaskEvent};
-pub use actor::{Actor, ActorError, ActorKind};
+pub use actor::{Actor, ActorError, ActorKind, AgentDetails, ModelError};
 pub use buckets::{BUCKETS_PATH, Buckets, DayCounts};
 pub use compact::{CompactReport, Retention, compact_records};
 pub use feed::{FeedGroup, group_feed};
@@ -182,6 +182,10 @@ pub struct ChangeRecord {
     /// instance, which only history keeps, never the task line (R-3.3.79).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<Box<ClaimNote>>,
+    /// For an agent's write through the write path: its MCP client, the client's version and
+    /// the model it stated (R-3.3.111; assumed 2026-12-02, not confirmed: the shape).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Box<AgentDetails>>,
     /// Fields this version does not know (written by a newer one), kept as they are so a
     /// rewrite of the log never drops them (R-3.3.12).
     #[serde(flatten)]
@@ -285,6 +289,7 @@ impl ChangeRecord {
             merged: 0,
             merge: None,
             claim: None,
+            agent: None,
             extra: BTreeMap::new(),
         }
     }
@@ -762,7 +767,7 @@ impl History {
                     .by_id
                     .get(id)
                     .and_then(|&i| state.records.get(i))
-                    .map(|r| (r.actor.clone(), r.time))
+                    .map(|r| (r.actor.clone(), r.agent.as_deref().cloned(), r.time))
             };
             let bm = Arc::make_mut(&mut b);
             // In parts, so a rebuild of a long history holds one part's texts at a time.

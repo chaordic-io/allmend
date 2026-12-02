@@ -19,8 +19,8 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use super::activity::RULES_VERSION;
-use super::scorecard::{Absorbed, ReadText, Scorecards};
-use super::{Actor, ChangeId, ChangeRecord, EventKind, TaskEvent};
+use super::scorecard::{Absorbed, ReadText, Scorecards, Undone};
+use super::{ChangeId, ChangeRecord, EventKind, TaskEvent};
 use crate::paths::VaultPath;
 use crate::vault::FsError;
 
@@ -29,7 +29,7 @@ pub const BUCKETS_PATH: &str = concat!(vault_dir!(), "/local/insights/buckets.js
 
 /// The version of the buckets' rules: raised when they change, so a file of another version is
 /// computed again.
-pub const BUCKETS_VERSION: u32 = 2;
+pub const BUCKETS_VERSION: u32 = 3;
 
 /// What one actor did on one day (R-3.2.39).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,7 +168,7 @@ impl Buckets {
     }
 
     /// Adds `records` (each with its events, in order) to the buckets. `record_of` names the
-    /// actor and time of an undone change; `hidden` says whether a note's tasks are no tasks of
+    /// actor, details and time of an undone change; `hidden` says whether a note's tasks are no tasks of
     /// the vault (a template's or a procedure's, R-3.1.75, R-3.1.77), whose task events count
     /// for nothing; `read` gives a version's text for the scorecards' line and lint counts
     /// (R-3.2.43). Returns whether anything was added.
@@ -181,7 +181,7 @@ impl Buckets {
         &mut self,
         records: &[ChangeRecord],
         events: &[Vec<TaskEvent>],
-        record_of: &dyn Fn(&ChangeId) -> Option<(Actor, Timestamp)>,
+        record_of: &dyn Fn(&ChangeId) -> Option<Undone>,
         hidden: &dyn Fn(&VaultPath) -> bool,
         read: &mut ReadText<'_>,
     ) -> Result<bool, FsError> {
@@ -213,7 +213,7 @@ impl Buckets {
                     counts.event(e.kind);
                 }
             }
-            if let Some((undone, _)) = &undone {
+            if let Some((undone, _, _)) = &undone {
                 let undone = undone.to_string();
                 if undone != actor {
                     let c = bucket.entry(undone).or_default();
@@ -250,6 +250,7 @@ impl Buckets {
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 mod tests {
     use super::*;
+    use crate::history::Actor;
     use crate::vault::ContentHash;
     use proptest::prelude::*;
 
@@ -320,12 +321,12 @@ mod tests {
         })
     }
 
-    fn actor_in(records: &[ChangeRecord]) -> impl Fn(&ChangeId) -> Option<(Actor, Timestamp)> + '_ {
+    fn actor_in(records: &[ChangeRecord]) -> impl Fn(&ChangeId) -> Option<Undone> + '_ {
         |id| {
             records
                 .iter()
                 .find(|r| &r.id == id)
-                .map(|r| (r.actor.clone(), r.time))
+                .map(|r| (r.actor.clone(), r.agent.as_deref().cloned(), r.time))
         }
     }
 

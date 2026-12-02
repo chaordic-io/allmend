@@ -68,6 +68,7 @@ fn modify_line(time: Timestamp, n: u64, actor: Actor, path: &str) -> String {
         merged: 0,
         merge: None,
         claim: None,
+        agent: None,
         extra: std::collections::BTreeMap::new(),
     }
     .to_line()

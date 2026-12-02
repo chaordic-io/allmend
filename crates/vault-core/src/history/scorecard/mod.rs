@@ -22,7 +22,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use super::{Actor, ChangeRecord, EventKind, TaskEvent};
+use super::{Actor, AgentDetails, ChangeRecord, EventKind, TaskEvent};
 use crate::format::ParsedNote;
 use crate::ids::TaskId;
 use crate::lint::{Code, Severity};
@@ -106,6 +106,9 @@ pub struct LifeEvent {
     /// For a blocker event, the blocker's id.
     #[serde(rename = "v", default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+    /// For an agent's own event, its client and stated model (R-3.2.47).
+    #[serde(rename = "d", default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<AgentDetails>,
 }
 
 /// One task's lifecycle: its note and title as last seen, and its events in order.
@@ -122,7 +125,8 @@ pub struct Life {
     pub events: Vec<LifeEvent>,
 }
 
-/// One agent's change counts on one UTC day (R-3.2.43).
+/// One agent's change counts on one UTC day (R-3.2.43), per client and stated model
+/// ([`card_key`], R-3.2.47).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentDay {
@@ -166,7 +170,7 @@ impl AgentDay {
 /// Lines an agent's change added to a note, still waiting out [`REWORK_DAYS`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Added {
-    /// The agent, folded.
+    /// The agent, folded, with its client and model ([`card_key`]).
     pub agent: String,
     /// The change's UTC day.
     pub day: Date,
@@ -183,7 +187,7 @@ pub struct Added {
 pub struct Scorecards {
     /// Per task: its `@id`, or for a task without one its note and title.
     pub tasks: BTreeMap<String, Life>,
-    /// Per UTC day, per agent (folded name).
+    /// Per UTC day, per agent (folded name) with its client and stated model ([`card_key`]).
     pub days: BTreeMap<Date, BTreeMap<String, AgentDay>>,
     /// Each agent's name as its newest change spells it, by folded name.
     pub names: BTreeMap<String, String>,
@@ -228,6 +232,49 @@ type Pair = (Arc<Facts>, Arc<Facts>);
 #[must_use]
 pub fn agent_key(actor: &str) -> Option<String> {
     agent_of(actor).map(fold)
+}
+
+/// The separator of a day-count key's parts ([`card_key`]).
+const CARD_SEP: char = '\u{1f}';
+
+/// A day-count key (R-3.2.47): the agent's folded name, and when any of its details is known,
+/// its stated model, its client and the client's version, each after [`CARD_SEP`]. A key of an
+/// agent without details is its name alone, as before models were recorded.
+#[must_use]
+pub fn card_key(agent: &str, details: Option<&AgentDetails>) -> String {
+    let Some(d) = details.filter(|d| !d.is_empty()) else {
+        return agent.to_owned();
+    };
+    let part = |p: &Option<String>| p.as_deref().unwrap_or("").replace(CARD_SEP, " ");
+    format!(
+        "{agent}{CARD_SEP}{}{CARD_SEP}{}{CARD_SEP}{}",
+        part(&d.model),
+        part(&d.client),
+        part(&d.client_version)
+    )
+}
+
+/// A day-count key's agent and details, the inverse of [`card_key`].
+#[must_use]
+pub fn split_card_key(key: &str) -> (&str, Option<AgentDetails>) {
+    let mut parts = key.split(CARD_SEP);
+    let agent = parts.next().unwrap_or_default();
+    let mut next = || parts.next().filter(|p| !p.is_empty()).map(str::to_owned);
+    let (model, client, client_version) = (next(), next(), next());
+    (
+        agent,
+        AgentDetails {
+            client,
+            client_version,
+            model,
+        }
+        .non_empty(),
+    )
+}
+
+/// The agent a day-count key ([`card_key`]) is of.
+fn agent_of_card(key: &str) -> &str {
+    key.split(CARD_SEP).next().unwrap_or_default()
 }
 
 /// A blocker value as a task key: its id, trimmed; `None` when it is no task id.
@@ -345,6 +392,10 @@ fn life_kind(kind: EventKind) -> LifeKind {
     }
 }
 
+/// What an undo's scorecards need of the change it undid: its actor, the actor's details and
+/// its time.
+pub type Undone = (Actor, Option<AgentDetails>, Timestamp);
+
 /// One record as [`Scorecards::absorb_record`] takes it.
 pub struct Absorbed<'a> {
     /// The record.
@@ -353,8 +404,8 @@ pub struct Absorbed<'a> {
     pub events: &'a [TaskEvent],
     /// Whether its note's tasks are no tasks of the vault (a template's or a procedure's).
     pub hidden: bool,
-    /// The actor and time of the change it undid, if it is an undo and that change is known.
-    pub undone: Option<(Actor, Timestamp)>,
+    /// The change it undid, if it is an undo and that change is known.
+    pub undone: Option<Undone>,
 }
 
 impl Scorecards {
@@ -385,12 +436,13 @@ impl Scorecards {
             self.prune(r.time);
             self.pruned = Some(day);
         }
-        if let Some(agent) = &agent {
+        let card = agent.as_deref().map(|a| card_key(a, r.agent.as_deref()));
+        if let Some(card) = &card {
             let d = self
                 .days
                 .entry(day)
                 .or_default()
-                .entry(agent.clone())
+                .entry(card.clone())
                 .or_default();
             d.changes = d.changes.saturating_add(r.merged.max(1));
             if r.path.is_markdown() {
@@ -398,7 +450,7 @@ impl Scorecards {
             }
         }
         self.undo(a, agent.as_deref());
-        self.lines(r, agent.as_deref(), day, texts);
+        self.lines(r, agent.as_deref().zip(card.as_deref()), day, texts);
         if !a.hidden {
             self.task_events(r, a.events, &actor, agent.is_some());
         }
@@ -476,24 +528,33 @@ impl Scorecards {
     /// An undo by another actor within [`UNDO_DAYS`] of the agent's change, counted on that
     /// change's day.
     fn undo(&mut self, a: &Absorbed<'_>, by: Option<&str>) {
-        let Some((Actor::Agent(name), time)) = &a.undone else {
+        let Some((Actor::Agent(name), details, time)) = &a.undone else {
             return;
         };
         let undone = fold(name);
         if by == Some(undone.as_str()) || a.record.time.duration_since(*time) > days(UNDO_DAYS) {
             return;
         }
+        // Counted against the model that made the change (R-3.2.47).
         let d = self
             .days
             .entry(utc_day(*time))
             .or_default()
-            .entry(undone)
+            .entry(card_key(&undone, details.as_ref()))
             .or_default();
         d.undone = d.undone.saturating_add(1);
     }
 
     /// Lines added by an agent, lint it introduced, and lines others removed (R-3.2.43).
-    fn lines(&mut self, r: &ChangeRecord, agent: Option<&str>, day: Date, texts: Option<Pair>) {
+    /// `agent` is the record's agent, folded, with its day-count key ([`card_key`]).
+    fn lines(
+        &mut self,
+        r: &ChangeRecord,
+        agent: Option<(&str, &str)>,
+        day: Date,
+        texts: Option<Pair>,
+    ) {
+        let (agent, card) = (agent.map(|a| a.0), agent.map(|a| a.1));
         if !r.path.is_markdown() {
             return;
         }
@@ -543,7 +604,9 @@ impl Scorecards {
                         }
                     }
                     e.lines.retain(|_, n| *n > 0);
-                    if hits > 0 && agent != Some(e.agent.as_str()) {
+                    // An undo's removed lines are the undo, counted as undone, not rework
+                    // (R-3.2.43; product owner, 2026-12-02).
+                    if hits > 0 && agent != Some(agent_of_card(&e.agent)) && r.undoes.is_none() {
                         reworked.push((e.day, e.agent.clone(), hits));
                     }
                     removed.retain(|_, n| *n > 0);
@@ -558,7 +621,7 @@ impl Scorecards {
                 c.lines_reworked = c.lines_reworked.saturating_add(n);
             }
         }
-        let Some(agent) = agent else {
+        let Some(card) = card else {
             return;
         };
         let added = more_in(b, af);
@@ -575,7 +638,7 @@ impl Scorecards {
             .days
             .entry(day)
             .or_default()
-            .entry(agent.to_owned())
+            .entry(card.to_owned())
             .or_default();
         d.lines_added = d.lines_added.saturating_add(count);
         if !new.is_empty() {
@@ -587,7 +650,7 @@ impl Scorecards {
         }
         if count > 0 {
             self.pending.entry(path).or_default().push(Added {
-                agent: agent.to_owned(),
+                agent: card.to_owned(),
                 day,
                 time: r.time,
                 lines: added,
@@ -649,11 +712,18 @@ impl Scorecards {
                     l.time == r.time && l.kind == LifeKind::Touched && l.actor == who
                 });
             if !repeat {
+                // The details describe the record's own actor, not an agent a claim was for.
+                let details = r
+                    .agent
+                    .as_deref()
+                    .filter(|_| by_agent && who == actor)
+                    .cloned();
                 life.events.push(LifeEvent {
                     time: r.time,
                     kind,
                     actor: who,
                     value,
+                    details,
                 });
             }
         }
@@ -850,6 +920,9 @@ pub struct Question {
 pub struct Taking {
     /// The agent (folded).
     pub agent: String,
+    /// Its client and stated model when it took the task: those of its first claim, or of its
+    /// completion when it never claimed it (R-3.2.47; assumed 2026-12-02, not confirmed).
+    pub details: Option<AgentDetails>,
     /// The task's key in the table.
     pub key: String,
     /// When it took the task: its first claim, or its completion if it never claimed it.
@@ -1007,21 +1080,24 @@ impl Scorecards {
         let mut out = Vec::new();
         let blocking = self.blocked_by_index();
         for (key, life) in &self.tasks {
-            let mut first: BTreeMap<String, (Timestamp, bool)> = BTreeMap::new();
+            let mut first: BTreeMap<String, (Timestamp, bool, Option<&AgentDetails>)> =
+                BTreeMap::new();
             for e in &life.events {
                 let claimed = e.kind == LifeKind::Claimed;
                 if (claimed || e.kind == LifeKind::Completed)
                     && let Some(agent) = agent_key(&e.actor)
                 {
-                    first.entry(agent).or_insert((e.time, !claimed));
+                    first
+                        .entry(agent)
+                        .or_insert((e.time, !claimed, e.details.as_ref()));
                 }
             }
-            for (agent, (taken, unclaimed)) in first {
+            for (agent, (taken, unclaimed, details)) in first {
                 if taken < from || taken > now || only.is_some_and(|o| o != agent) {
                     continue;
                 }
                 let w = self.walk(key, life, &agent, taken, now, stale, look);
-                out.push(self.taking(
+                let mut taking = self.taking(
                     key,
                     life,
                     agent,
@@ -1030,7 +1106,9 @@ impl Scorecards {
                     w,
                     look,
                     &blocking,
-                ));
+                );
+                taking.details = details.cloned();
+                out.push(taking);
             }
         }
         out
@@ -1204,6 +1282,7 @@ impl Scorecards {
         });
         Taking {
             agent,
+            details: None,
             key: key.to_owned(),
             taken,
             unclaimed,

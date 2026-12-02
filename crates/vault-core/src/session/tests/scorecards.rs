@@ -40,6 +40,8 @@ fn agents(
             actor: actor.map(str::to_owned),
             tag: tag.map(str::to_owned),
             same_work: None,
+            by: None,
+            model: None,
         })
         .unwrap()
     else {
@@ -134,6 +136,149 @@ fn r_3_2_43_an_undo_by_a_person_counts_once_settled() {
         "the counts never drop"
     );
     assert_eq!(c.work.finished, 2, "finished stays finished");
+    // Regression (R-3.2.43, product owner 2026-12-02): the lines the undo changed back are the
+    // undo, not rework as well.
+    assert_eq!((c.reworked_count, c.reworked.hits), (0, 0));
+}
+
+/// `stats { kind: agents }` over 30 days, its rows `by`.
+fn request_by(by: ScoreBy) -> StatsRequest {
+    StatsRequest {
+        kind: StatsKind::Agents,
+        days: Some(30),
+        project: None,
+        actor: None,
+        tag: None,
+        same_work: None,
+        by: Some(by),
+        model: None,
+    }
+}
+
+/// `stats { kind: agents }` over 30 days, its rows `by` and only `model`'s work.
+fn agents_by(s: &Session, by: ScoreBy, model: Option<&str>) -> Vec<AgentScorecard> {
+    let Stats::Agents { agents, .. } = s
+        .stats(&StatsRequest {
+            model: model.map(str::to_owned),
+            ..request_by(by)
+        })
+        .unwrap()
+    else {
+        panic!("not agents")
+    };
+    agents
+}
+
+fn stated(model: &str) -> crate::history::AgentDetails {
+    crate::history::AgentDetails {
+        client: Some("claude-code".into()),
+        client_version: Some(if model == "opus" { "2.0" } else { "2.1" }.into()),
+        model: Some(model.into()),
+    }
+}
+
+#[test]
+fn r_3_2_47_rows_by_agent_by_model_and_by_client() {
+    // R-3.2.47, R-3.10.49
+    // Claude claims three tasks stating Opus, then finishes two stating Sonnet.
+    let (mut s, clock, _) = super::versions::clocked();
+    write_text_as(&mut s, "Plan.md", PLAN, &APP);
+    s.vault().set_agent_details(Some(stated("opus")));
+    for id in ["t-one1", "t-two2", "t-thr3"] {
+        claim(&mut s, id);
+    }
+    clock.advance(jiff::SignedDuration::from_mins(42));
+    s.vault().set_agent_details(Some(stated("sonnet")));
+    let text = s.read_note(&vp("Plan.md")).unwrap().text;
+    write_text_as(
+        &mut s,
+        "Plan.md",
+        &text.replace("- [ ] One", "- [x] One"),
+        &claude(),
+    );
+    // By agent (the default): one row, naming both models.
+    let rows = agents_by(&s, ScoreBy::Agent, None);
+    assert_eq!(rows.len(), 1);
+    let c = &rows[0];
+    assert_eq!((c.model.as_deref(), c.client.as_deref()), (None, None));
+    assert_eq!(c.models, ["opus", "sonnet"]);
+    assert!(!c.model_unstated);
+    assert_eq!((c.work.taken, c.work.finished), (3, 1));
+    // By model: the takings are Opus's, which claimed them; the finishing change is Sonnet's.
+    let rows = agents_by(&s, ScoreBy::Model, None);
+    let models: Vec<Option<&str>> = rows.iter().map(|c| c.model.as_deref()).collect();
+    assert_eq!(models, [Some("opus"), Some("sonnet")]);
+    assert!(
+        rows.iter()
+            .all(|c| c.agent == "agent:claude" && c.client.is_none())
+    );
+    assert_eq!((rows[0].work.taken, rows[0].work.finished), (3, 1));
+    assert_eq!((rows[1].work.taken, rows[1].changes), (0, 1));
+    assert_eq!(rows[0].changes, 3);
+    assert_eq!(rows[1].models, ["sonnet"]);
+    // By client: the client and its version too.
+    let rows = agents_by(&s, ScoreBy::Client, None);
+    let clients: Vec<(Option<&str>, Option<&str>)> = rows
+        .iter()
+        .map(|c| (c.client.as_deref(), c.client_version.as_deref()))
+        .collect();
+    assert_eq!(
+        clients,
+        [
+            (Some("claude-code"), Some("2.0")),
+            (Some("claude-code"), Some("2.1"))
+        ]
+    );
+    // Only one model's work.
+    let rows = agents_by(&s, ScoreBy::Agent, Some("sonnet"));
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].work.taken, rows[0].changes), (0, 1));
+    assert_eq!(rows[0].models, ["sonnet"]);
+    assert!(
+        agents_by(&s, ScoreBy::Agent, Some("Sonnet")).is_empty(),
+        "exactly as stated"
+    );
+    // A change without a stated model: "model not stated".
+    s.vault().set_agent_details(None);
+    let text = s.read_note(&vp("Plan.md")).unwrap().text;
+    write_text_as(
+        &mut s,
+        "Plan.md",
+        &text.replace("- [ ] Two", "- [x] Two"),
+        &claude(),
+    );
+    let rows = agents_by(&s, ScoreBy::Model, None);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].model, None);
+    assert!(rows[0].model_unstated && rows[0].models.is_empty());
+    let rows = agents_by(&s, ScoreBy::Agent, None);
+    assert!(rows[0].model_unstated);
+    assert_eq!(rows[0].models, ["opus", "sonnet"]);
+    // R-3.10.49: the row's shape as the app reads it, and `by` as the request writes it.
+    let row = serde_json::to_value(&agents_by(&s, ScoreBy::Client, None)[1]).unwrap();
+    assert_eq!(
+        (
+            &row["model"],
+            &row["client"],
+            &row["client_version"],
+            &row["models"],
+            &row["model_unstated"]
+        ),
+        (
+            &serde_json::json!("opus"),
+            &serde_json::json!("claude-code"),
+            &serde_json::json!("2.0"),
+            &serde_json::json!(["opus"]),
+            &serde_json::json!(false)
+        )
+    );
+    let asked: StatsRequest =
+        serde_json::from_value(serde_json::json!({"kind": "agents", "by": "client", "model": "m"}))
+            .unwrap();
+    assert_eq!(
+        (asked.by, asked.model.as_deref()),
+        (Some(ScoreBy::Client), Some("m"))
+    );
 }
 
 #[test]
@@ -154,6 +299,8 @@ fn r_3_2_42_project_and_tag_narrow_the_tasks_and_an_unknown_agent_is_empty() {
             actor: None,
             tag: None,
             same_work: None,
+            by: None,
+            model: None,
         })
         .unwrap_err();
     assert_eq!(err.field, Some("project"));
@@ -182,8 +329,8 @@ fn r_3_2_42_a_task_closed_with_its_parent_is_not_still_open() {
     assert_eq!((w.taken, w.closed_with_parent, w.still_open), (1, 1, 0));
 }
 
-#[test]
-fn r_3_2_45_same_work_compares_only_where_each_agent_took_five() {
+/// A plan of 12 tasks `t-ta00` to `t-ta11`, the first 10 tagged `#web`.
+fn twelve_tasks() -> Session {
     let (mut s, _, _) = super::versions::clocked();
     let mut text = String::from("# Plan\n");
     for i in 0..12 {
@@ -191,6 +338,12 @@ fn r_3_2_45_same_work_compares_only_where_each_agent_took_five() {
         let _ = writeln!(text, "- [ ] Task {i}{tag} @id(t-ta{i:02})");
     }
     write_text_as(&mut s, "Plan.md", &text, &APP);
+    s
+}
+
+#[test]
+fn r_3_2_45_same_work_compares_only_where_each_agent_took_five() {
+    let mut s = twelve_tasks();
     let codex = Claimant {
         by: Some("agent:codex".to_owned()),
         ..as_claude()
@@ -222,6 +375,8 @@ fn r_3_2_45_same_work_compares_only_where_each_agent_took_five() {
             actor: None,
             tag: None,
             same_work: Some(false),
+            by: None,
+            model: None,
         })
         .unwrap()
     else {
@@ -245,6 +400,8 @@ fn agents_over(s: &Session, days: u32, same_work: Option<bool>) -> Vec<AgentScor
             actor: None,
             tag: None,
             same_work,
+            by: None,
+            model: None,
         })
         .unwrap()
     else {
@@ -515,6 +672,8 @@ fn r_3_10_48_weeks_add_up_to_the_finished_tasks_from_the_window_s_first_day() {
             actor: None,
             tag: None,
             same_work: None,
+            by: None,
+            model: None,
         })
         .unwrap()
     else {
@@ -593,4 +752,203 @@ fn scale_r_3_2_46_one_agent_s_card_through_the_session() {
     eprintln!("perf: one agent's card {took:?}");
     assert!(cards[0].work.taken > 0);
     assert!(took < Duration::from_millis(50), "a card took {took:?}");
+}
+
+/// What one step of [`r_3_2_47_model_and_client_rows_add_up_to_the_agent_s_row`] does, with
+/// the model (`0` opus, `1` sonnet, `2` none stated) the agent states for it.
+#[derive(Debug, Clone)]
+enum Step {
+    Claim(usize, usize),
+    Finish(usize, usize),
+    Note(usize),
+    /// A person rewrites the agent's latest note: rework.
+    Rework,
+    /// A person undoes the agent's latest change.
+    Undo,
+    Advance(u8),
+}
+
+fn step() -> impl proptest::strategy::Strategy<Value = Step> {
+    use proptest::prelude::*;
+    prop_oneof![
+        (0..6usize, 0..3usize).prop_map(|(t, m)| Step::Claim(t, m)),
+        (0..6usize, 0..3usize).prop_map(|(t, m)| Step::Finish(t, m)),
+        (0..3usize).prop_map(Step::Note),
+        Just(Step::Rework),
+        Just(Step::Undo),
+        (0..10u8).prop_map(Step::Advance),
+    ]
+}
+
+/// Every count a row adds up from its sources (R-3.2.47).
+fn row_counts(c: &AgentScorecard) -> Vec<u32> {
+    let w = c.work;
+    vec![
+        c.changes,
+        c.undone.hits,
+        c.undone.n,
+        c.undone_pending,
+        c.undone_count,
+        c.reworked.hits,
+        c.reworked.n,
+        c.reworked_pending,
+        c.reworked_count,
+        c.lint.hits,
+        c.lint.n,
+        c.reopened.hits,
+        c.reopened.n,
+        c.reopened_pending,
+        c.reopened_count,
+        w.taken,
+        w.unclaimed,
+        w.finished,
+        w.handed_back,
+        w.released_by_others,
+        w.closed_by_others,
+        w.closed_with_parent,
+        w.still_open,
+        w.went_stale,
+        w.external,
+    ]
+}
+
+fn summed(rows: &[AgentScorecard]) -> Vec<u32> {
+    rows.iter().map(row_counts).fold(Vec::new(), |sum, r| {
+        if sum.is_empty() {
+            r
+        } else {
+            sum.iter().zip(&r).map(|(a, b)| a + b).collect()
+        }
+    })
+}
+
+fn run_steps(steps: &[Step]) -> Session {
+    let (mut s, clock, _) = super::versions::clocked();
+    let mut plan = String::from("# Plan\n");
+    for i in 0..6 {
+        let _ = writeln!(plan, "- [ ] Task {i} @id(t-pp{i:02})");
+    }
+    write_text_as(&mut s, "Plan.md", &plan, &APP);
+    let models = [Some(stated("opus")), Some(stated("sonnet")), None];
+    let mut notes = 0;
+    for step in steps {
+        let current = s.read_note(&vp("Plan.md")).unwrap().text;
+        match *step {
+            Step::Claim(t, m) => {
+                s.vault().set_agent_details(models[m].clone());
+                let at = super::claims::task(&s, &format!("t-pp{t:02}"));
+                // A task already taken or closed is refused: nothing to count.
+                let _ = s.claim(&at, &as_claude(), false, &claude());
+            }
+            Step::Finish(t, m) => {
+                s.vault().set_agent_details(models[m].clone());
+                let open = format!("- [ ] Task {t} ");
+                if current.contains(&open) {
+                    let done = current.replace(&open, &format!("- [x] Task {t} "));
+                    write_text_as(&mut s, "Plan.md", &done, &claude());
+                }
+            }
+            Step::Note(m) => {
+                s.vault().set_agent_details(models[m].clone());
+                notes += 1;
+                write_text_as(
+                    &mut s,
+                    "Plan.md",
+                    &format!("{current}- note {notes}\n"),
+                    &claude(),
+                );
+            }
+            Step::Rework => {
+                let latest = format!("- note {notes}\n");
+                if notes > 0 && current.contains(&latest) {
+                    let redone = current.replace(&latest, &format!("- note {notes} redone\n"));
+                    write_text_as(&mut s, "Plan.md", &redone, &APP);
+                }
+            }
+            Step::Undo => {
+                let last = s
+                    .vault
+                    .history()
+                    .records()
+                    .unwrap()
+                    .into_iter()
+                    .rev()
+                    .find(|r| r.actor == claude());
+                if let Some(last) = last {
+                    // An undo that no longer fits is refused: nothing to count.
+                    let _ = s.undo(last.id.as_str(), &APP);
+                }
+            }
+            Step::Advance(days) => clock.advance(DAY * i32::from(days)),
+        }
+    }
+    s
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn r_3_2_47_model_and_client_rows_add_up_to_the_agent_s_row(
+        steps in proptest::collection::vec(step(), 1..24),
+    ) {
+        // R-3.2.47: the rows by model and by client split the agent's row; every count, the
+        // settled undo and rework windows included, adds up to it.
+        // All work: the same-work comparison narrows each row's tasks to what the rows have
+        // in common (R-3.2.45), so it is off here.
+        let s = run_steps(&steps);
+        let all_work = |by| {
+            let Stats::Agents { agents, .. } = s
+                .stats(&StatsRequest {
+                    same_work: Some(false),
+                    ..request_by(by)
+                })
+                .unwrap()
+            else {
+                panic!("not agents")
+            };
+            agents
+        };
+        let by_agent = all_work(ScoreBy::Agent);
+        proptest::prop_assert!(by_agent.len() <= 1);
+        let whole = summed(&by_agent);
+        for by in [ScoreBy::Model, ScoreBy::Client] {
+            let rows = all_work(by);
+            proptest::prop_assert_eq!(&summed(&rows), &whole, "{:?}", by);
+        }
+    }
+}
+
+#[test]
+fn r_3_2_47_same_work_compares_one_agent_s_models() {
+    // R-3.2.45, R-3.2.47: rows, not agents, are compared; one agent that took five or more
+    // tasks of a project under each of two models compares them by model, never by agent.
+    let mut s = twelve_tasks();
+    for i in 0..12 {
+        let model = if i % 2 == 0 { "opus" } else { "sonnet" };
+        s.vault().set_agent_details(Some(stated(model)));
+        claim(&mut s, &format!("t-ta{i:02}"));
+    }
+    let Stats::Agents {
+        agents, same_work, ..
+    } = s.stats(&request_by(ScoreBy::Model)).unwrap()
+    else {
+        panic!("not agents")
+    };
+    assert_eq!(same_work, Some(vec!["#web".to_owned()]));
+    assert_eq!(agents.len(), 2);
+    for c in &agents {
+        assert_eq!(c.work.taken, 5);
+        let cov = c.coverage.unwrap();
+        assert_eq!((cov.hits, cov.n), (5, 6));
+    }
+    let Stats::Agents {
+        agents, same_work, ..
+    } = s.stats(&request_by(ScoreBy::Agent)).unwrap()
+    else {
+        panic!("not agents")
+    };
+    assert_eq!(same_work, None, "one row: nothing to compare");
+    assert_eq!(agents.len(), 1);
+    assert!(agents[0].coverage.is_none());
 }

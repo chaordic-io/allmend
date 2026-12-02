@@ -105,6 +105,7 @@ mod tests {
             merged: 0,
             merge: None,
             claim: None,
+            agent: None,
             extra: std::collections::BTreeMap::new(),
         }
     }

@@ -1757,3 +1757,59 @@ fn r_3_3_97_opening_a_vault_prunes_reads_older_than_30_days() {
         .collect();
     assert_eq!(days, ["2027-01-09"]);
 }
+
+#[test]
+fn r_3_3_111_an_agent_s_writes_record_its_details_others_and_the_watcher_s_do_not() {
+    // R-3.3.111: the write path records the client and model beside an agent actor only; a
+    // version the watcher finds on disk carries none (assumed 2026-12-02, not confirmed).
+    let (fs, vault) = new_vault();
+    let inbox = p("Inbox.md");
+    let details = crate::history::AgentDetails {
+        client: Some("claude-code".into()),
+        client_version: Some("2.1.3".into()),
+        model: Some("claude-opus-4-5".into()),
+    };
+    vault.set_agent_details(Some(details.clone()));
+    let mine = vault
+        .write(&inbox, Some(&h(INBOX_MD)), &text("mine\n"), &claude())
+        .unwrap();
+    let WriteOutcome::Written(record) = mine else {
+        panic!("{mine:?}")
+    };
+    assert_eq!(record.agent.as_deref(), Some(&details));
+    let back = vault.history().list(&ChangeFilter::default()).unwrap();
+    assert_eq!(back.last().unwrap().agent.as_deref(), Some(&details));
+    // A person's write in the same vault records none.
+    let theirs = vault
+        .write(
+            &inbox,
+            Some(&h("mine\n")),
+            &text("theirs\n"),
+            &Actor::User("sam".into()),
+        )
+        .unwrap();
+    let WriteOutcome::Written(record) = theirs else {
+        panic!("{theirs:?}")
+    };
+    assert_eq!(record.agent, None);
+    // An edit the watcher finds, even attributed to an agent, records none.
+    fs.write_atomic(&inbox, b"typed\n").unwrap();
+    let seen = vault.record_external(&inbox, &claude()).unwrap().unwrap();
+    assert_eq!(seen.agent, None);
+    // A scope sets details for its lifetime and puts back the previous ones; `None` keeps them.
+    let other = crate::history::AgentDetails {
+        model: Some("other".into()),
+        ..crate::history::AgentDetails::default()
+    };
+    {
+        let _scope = vault.agent_details_scope(Some(other.clone()));
+        assert_eq!(vault.agent_details(), Some(other));
+    }
+    assert_eq!(vault.agent_details(), Some(details.clone()));
+    {
+        let _scope = vault.agent_details_scope(None);
+        assert_eq!(vault.agent_details(), Some(details));
+    }
+    vault.set_agent_details(Some(crate::history::AgentDetails::default()));
+    assert_eq!(vault.agent_details(), None);
+}

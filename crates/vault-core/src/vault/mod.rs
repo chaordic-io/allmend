@@ -61,7 +61,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::format::{Edit, EditError, apply_edits};
 use crate::history::{
-    Actor, ChangeId, ChangeOp, ChangeRecord, ClaimNote, CompactReport, History, MergeNote,
+    Actor, AgentDetails, ChangeId, ChangeOp, ChangeRecord, ClaimNote, CompactReport, History,
+    MergeNote,
 };
 use crate::ids::IdGen;
 use crate::paths::{PathError, VaultPath};
@@ -260,6 +261,9 @@ struct Inner {
     /// Why refreshing the managed block of `AGENTS.md` at the open failed
     /// ([`Vault::guide_error`]).
     guide_error: std::sync::OnceLock<VaultError>,
+    /// What an agent's writes record beside its actor (R-3.3.111): set by the CLI for its run
+    /// and by the MCP server for each call ([`Vault::agent_details_scope`]).
+    agent_details: Mutex<Option<AgentDetails>>,
 }
 
 /// An open vault. Cheap to clone; clones share the storage, history and environment.
@@ -273,6 +277,19 @@ impl fmt::Debug for Vault {
         f.debug_struct("Vault")
             .field("config", &self.config())
             .finish_non_exhaustive()
+    }
+}
+
+/// Puts back the agent details that were set before [`Vault::agent_details_scope`].
+#[derive(Debug)]
+pub struct AgentDetailsScope {
+    vault: Vault,
+    previous: Option<AgentDetails>,
+}
+
+impl Drop for AgentDetailsScope {
+    fn drop(&mut self) {
+        self.vault.set_agent_details(self.previous.take());
     }
 }
 
@@ -490,7 +507,43 @@ impl Vault {
                 compaction_error: std::sync::OnceLock::new(),
                 case_rename_error: std::sync::OnceLock::new(),
                 guide_error: std::sync::OnceLock::new(),
+                agent_details: Mutex::new(None),
             }),
+        }
+    }
+
+    /// What an agent's writes record beside its actor now (R-3.3.111).
+    #[must_use]
+    pub fn agent_details(&self) -> Option<AgentDetails> {
+        self.inner
+            .agent_details
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Sets what an agent's writes record beside its actor (R-3.3.111): the CLI's stated model
+    /// for its run. `None` or empty details record nothing.
+    pub fn set_agent_details(&self, details: Option<AgentDetails>) {
+        *self
+            .inner
+            .agent_details
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = details.and_then(AgentDetails::non_empty);
+    }
+
+    /// Sets `details` until the returned guard is dropped, then puts back what was set before:
+    /// one MCP call's client and model on a session other callers share (R-3.3.112). `None`
+    /// keeps what is set.
+    #[must_use = "the details hold only while the guard lives"]
+    pub fn agent_details_scope(&self, details: Option<AgentDetails>) -> AgentDetailsScope {
+        let previous = self.agent_details();
+        if details.is_some() {
+            self.set_agent_details(details);
+        }
+        AgentDetailsScope {
+            vault: self.clone(),
+            previous,
         }
     }
 
@@ -722,6 +775,26 @@ impl Vault {
         actor: &Actor,
     ) -> Result<WriteOutcome, VaultError> {
         self.write_noted(path, expected, change, actor, Notes::default())
+    }
+
+    /// [`Vault::write`] of a change made elsewhere and received here (a sync pull):
+    /// recorded as `actor`'s, but without the agent details set on this vault, which describe
+    /// only this vault's own caller's writes (R-3.3.111).
+    ///
+    /// # Errors
+    /// As [`Vault::write`].
+    pub fn write_received(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        change: &NewContent,
+        actor: &Actor,
+    ) -> Result<WriteOutcome, VaultError> {
+        let notes = Notes {
+            received: true,
+            ..Notes::default()
+        };
+        self.write_noted(path, expected, change, actor, notes)
     }
 
     /// [`Vault::write`] whose history record carries `notes`.
@@ -972,7 +1045,26 @@ impl Vault {
         expected: &ContentHash,
         actor: &Actor,
     ) -> Result<WriteOutcome, VaultError> {
-        self.rename_inner(from, to, expected, actor, None)
+        self.rename_inner(from, to, expected, actor, Notes::default())
+    }
+
+    /// [`Vault::rename`] of a rename made elsewhere and received here (a sync pull): like
+    /// [`Vault::write_received`], it records no local agent details (R-3.3.111).
+    ///
+    /// # Errors
+    /// As [`Vault::rename`].
+    pub fn rename_received(
+        &self,
+        from: &VaultPath,
+        to: &VaultPath,
+        expected: &ContentHash,
+        actor: &Actor,
+    ) -> Result<WriteOutcome, VaultError> {
+        let notes = Notes {
+            received: true,
+            ..Notes::default()
+        };
+        self.rename_inner(from, to, expected, actor, notes)
     }
 
     fn rename_inner(
@@ -981,7 +1073,7 @@ impl Vault {
         to: &VaultPath,
         expected: &ContentHash,
         actor: &Actor,
-        undoes: Option<&ChangeId>,
+        notes: Notes<'_>,
     ) -> Result<WriteOutcome, VaultError> {
         for path in [from, to] {
             if is_local(path.as_str()) {
@@ -1026,15 +1118,19 @@ impl Vault {
                 }
                 Err(e) => return Err(e.into()),
             }
-            let record = self.new_record(
+            let mut record = self.new_record(
                 ChangeOp::Rename,
                 to,
                 Some(from.clone()),
                 Some(*expected),
                 Some(*expected),
                 actor,
-                undoes.cloned(),
+                notes.undoes.cloned(),
             );
+            if notes.received {
+                // Made elsewhere: the local caller's client and model did not make it (R-3.3.111).
+                record.agent = None;
+            }
             self.inner.history.append(&record)?;
             Ok(WriteOutcome::Written(record))
         })
@@ -1107,6 +1203,10 @@ impl Vault {
         record.restores = notes.restores.cloned();
         record.merge = notes.merge.cloned().map(Box::new);
         record.claim = notes.claim.cloned().map(Box::new);
+        if notes.received {
+            // Made elsewhere: the local caller's client and model did not make it (R-3.3.111).
+            record.agent = None;
+        }
         history.append(&record)?;
         Ok(record)
     }
@@ -1138,6 +1238,11 @@ impl Vault {
             merged: 0,
             merge: None,
             claim: None,
+            // Only an agent's writes say which client and model made them (R-3.3.111).
+            agent: match actor {
+                Actor::Agent(_) => self.agent_details().map(Box::new),
+                _ => None,
+            },
             extra: std::collections::BTreeMap::new(),
         }
     }
@@ -1160,7 +1265,10 @@ impl Vault {
         let before = known.flatten();
         let after = content.map(|c| history.store_blob(c)).transpose()?;
         let op = ChangeOp::between(before.as_ref(), after.as_ref());
-        let record = self.new_record(op, path, None, before, after, actor, None);
+        let mut record = self.new_record(op, path, None, before, after, actor, None);
+        // A version found on disk, not written through this path: nothing says which client or
+        // model typed it (R-3.3.111, assumed 2026-12-02, not confirmed).
+        record.agent = None;
         history.append(&record)?;
         Ok(Some(record))
     }
@@ -1277,6 +1385,9 @@ struct Notes<'a> {
     merge: Option<&'a MergeNote>,
     /// A claim's or a release's note (R-3.3.79).
     claim: Option<&'a ClaimNote>,
+    /// A change made elsewhere and received here: it records no local agent details
+    /// ([`Vault::write_received`]).
+    received: bool,
 }
 
 /// Whether the watcher and [`Vault::reconcile`] leave a path out of history (R-3.3.13):

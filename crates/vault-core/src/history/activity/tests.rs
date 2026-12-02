@@ -397,6 +397,7 @@ fn history_of(
                 merged: 0,
                 merge: None,
                 claim: None,
+                agent: None,
                 extra: BTreeMap::new(),
             })
             .unwrap();

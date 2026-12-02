@@ -15,7 +15,7 @@ pub const GUIDE_END: &str = "<!-- allmend:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 20;
+pub const GUIDE_VERSION: u32 = 21;
 
 /// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
@@ -116,6 +116,11 @@ People and agents share this vault as equals: assign, track and hand over work t
 - Every change is recorded with its author and shown in the app's Changes feed, where people can
   review and undo it. When you edit the files directly while `allmend watch` runs, start it as
   `allmend watch --as agent:<your name>` so your changes carry your name.
+- Say which model you are, so people can see how each model does their work: over MCP, call
+  `set_model` once at the start with the model's name as your provider writes it
+  (`claude-opus-4-5`); on the command line pass `--model <model>` or set `ALLMEND_MODEL`, with
+  `--as agent:<your name>`. Your MCP client and its version are recorded on their own. Changes
+  without it show as "model not stated".
 - State through the command line or MCP, content directly: claim, status, assign and complete
   a task with `allmend claim`, `allmend edit <id> --set status=…`, `--set assign=…` and
   `allmend done <id>` (or the MCP tools) rather than by editing its line, since they check the
@@ -266,13 +271,13 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- allmend:start -->\n",
-    "<!-- allmend:guide-version 20 -->\n",
+    "<!-- allmend:guide-version 21 -->\n",
     guide_body!(),
     "<!-- allmend:end -->\n"
 );
 
 /// The guide in a few sentences, for the MCP server's `instructions` (R-3.3.74).
-pub const GUIDE_ESSENTIALS: &str = "Tasks and notes in markdown vaults (Allmend). Read the resource allmend://guide for the full guide: the file format, every task token, the query language and the tools. Pass the rev from read_note or get_task back as expected_rev when writing, and prefer edit_note over write_note. Never remove or change @id tokens, and never copy one onto a new task. To complete a recurring task use complete_task; don't add its next instance yourself.";
+pub const GUIDE_ESSENTIALS: &str = "Tasks and notes in markdown vaults (Allmend). Read the resource allmend://guide for the full guide: the file format, every task token, the query language and the tools. Call set_model once with the model you are. Pass the rev from read_note or get_task back as expected_rev when writing, and prefer edit_note over write_note. Never remove or change @id tokens, and never copy one onto a new task. To complete a recurring task use complete_task; don't add its next instance yourself.";
 
 /// The reference the full guide adds after [`GUIDE_BODY`] (R-3.3.73): every token, dates and
 /// times, recurrence, links, projects and the query language (docs/spec/01-vault-format.md,
@@ -475,7 +480,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 20] = [
+    const BODY_HASHES: [(u32, &str); 21] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -592,6 +597,11 @@ mod tests {
         (
             20,
             "9ebca140d5b0f04c41dc30f820db19c7acb730dad45d612f3196504c80536361",
+        ),
+        // Agents state their model (docs/proposals/agent-models.md; R-3.3.112, R-3.3.113).
+        (
+            21,
+            "8598709c4ae92634b652462fd7e2c5e3dc4e98b33a190f8059f2e924f3f21d1c",
         ),
     ];
 

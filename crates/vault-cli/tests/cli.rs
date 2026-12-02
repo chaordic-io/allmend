@@ -38,6 +38,18 @@ fn run_with(cwd: &Path, args: &[&str], zone: &str, lang: &str) -> Run {
 
 /// [`run_with`] with `input` on stdin.
 fn run_fed(cwd: &Path, args: &[&str], zone: &str, lang: &str, input: &[u8]) -> Run {
+    run_fed_env(cwd, args, (zone, lang), input, &[])
+}
+
+/// [`run_fed`] with the variables `vars` set. The host's `ALLMEND_MODEL` never reaches the
+/// binary (R-3.3.113): an agent running these tests may have it set.
+fn run_fed_env(
+    cwd: &Path,
+    args: &[&str],
+    (zone, lang): (&str, &str),
+    input: &[u8],
+    vars: &[(&str, &str)],
+) -> Run {
     use std::io::Write as _;
     let mut child = Command::new(BIN)
         .current_dir(cwd)
@@ -45,7 +57,9 @@ fn run_fed(cwd: &Path, args: &[&str], zone: &str, lang: &str, input: &[u8]) -> R
         .env("TZ", zone)
         .env_remove("LC_ALL")
         .env_remove("LC_MESSAGES")
+        .env_remove("ALLMEND_MODEL")
         .env("LANG", lang)
+        .envs(vars.iter().copied())
         .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -3539,4 +3553,120 @@ fn r_3_3_110_stats_agents_compares_on_the_same_work_unless_all_work() {
     let v = json(d, &["stats", "agents", "--all-work", "--tag", "ops"]);
     assert_eq!(v["tag"], "ops");
     assert_eq!(taken(&v), [5, 5]);
+}
+
+/// Runs `args` in `dir`'s vault with `ALLMEND_MODEL` set to `var`, or unset; no error is logged.
+fn with_model_var(dir: &Path, var: Option<&str>, args: &[&str]) -> Run {
+    let mut all = vec!["--vault", dir.to_str().unwrap()];
+    all.extend_from_slice(args);
+    let vars: Vec<(&str, &str)> = var.map(|v| ("ALLMEND_MODEL", v)).into_iter().collect();
+    let r = run_fed_env(dir, &all, ("UTC", LANG), b"", &vars);
+    let errors = test_support::error_log_lines(&r.err);
+    assert!(
+        errors.is_empty(),
+        "{args:?}: unexpected error logs {errors:?}"
+    );
+    r
+}
+
+/// The `agent` object of history's newest record (null without one).
+fn newest_details(dir: &Path) -> Value {
+    let log = read(dir, ".allmend/local/history/log.jsonl");
+    let last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    last.get("agent").cloned().unwrap_or(Value::Null)
+}
+
+#[test]
+fn r_3_3_113_model_flag_and_variable_on_an_agent_s_writes() {
+    // R-3.3.113: `--model`, else `ALLMEND_MODEL`; the flag wins; only an agent's writes carry it.
+    let tmp = init();
+    let dir = tmp.path();
+    let run = |var: Option<&str>, args: &[&str]| {
+        let r = with_model_var(dir, var, args);
+        assert_eq!(r.code, 0, "{args:?}: {}{}", r.out, r.err);
+    };
+    run(
+        None,
+        &[
+            "add",
+            "One",
+            "--as",
+            "agent:claude",
+            "--model",
+            "claude-opus-4-5",
+        ],
+    );
+    assert_eq!(
+        newest_details(dir),
+        serde_json::json!({ "model": "claude-opus-4-5" })
+    );
+    run(Some("from-env"), &["add", "Two", "--as", "agent:claude"]);
+    assert_eq!(
+        newest_details(dir),
+        serde_json::json!({ "model": "from-env" })
+    );
+    run(
+        Some("from-env"),
+        &[
+            "--model",
+            "from-flag",
+            "add",
+            "Three",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    assert_eq!(
+        newest_details(dir),
+        serde_json::json!({ "model": "from-flag" })
+    );
+    // Not stated: nothing recorded ("model not stated").
+    run(None, &["add", "Four", "--as", "agent:claude"]);
+    assert_eq!(newest_details(dir), Value::Null);
+    run(Some(""), &["add", "Five", "--as", "agent:claude"]);
+    assert_eq!(
+        newest_details(dir),
+        Value::Null,
+        "an empty variable is unset"
+    );
+    // A write as `cli` has no agent to describe.
+    run(Some("from-env"), &["add", "Six"]);
+    assert_eq!(newest_details(dir), Value::Null);
+    // An empty flag is a usage error, before anything is written.
+    let r = with_model_var(
+        dir,
+        None,
+        &["add", "Seven", "--as", "agent:claude", "--model", " "],
+    );
+    assert_eq!(r.code, 2, "{}{}", r.out, r.err);
+    assert!(r.err.contains("--model"), "{}", r.err);
+    assert!(!read(dir, "Inbox.md").contains("Seven"));
+}
+
+#[test]
+fn r_3_3_114_stats_agents_by_model() {
+    let tmp = init();
+    let dir = tmp.path();
+    for (title, model) in [("One", "opus"), ("Two", "sonnet")] {
+        let r = with_model_var(dir, Some(model), &["add", title, "--as", "agent:claude"]);
+        assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    }
+    let text = ok(dir, &["stats", "agents"]);
+    assert!(
+        text.contains("  Models, as stated by the agent: opus, sonnet\n"),
+        "{text}"
+    );
+    let text = ok(dir, &["stats", "agents", "--by", "model"]);
+    assert!(
+        text.contains("  Model: opus, as stated by the agent\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  Model: sonnet, as stated by the agent\n"),
+        "{text}"
+    );
+    let v = json(dir, &["stats", "agents", "--by", "model"]);
+    assert_eq!(v["agents"].as_array().unwrap().len(), 2);
+    let r = with_model_var(dir, None, &["stats", "agents", "--by", "vendor"]);
+    assert_eq!(r.code, 2, "{}{}", r.out, r.err);
 }

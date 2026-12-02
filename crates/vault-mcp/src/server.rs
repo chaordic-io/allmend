@@ -15,8 +15,8 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
-use vault_core::history::Actor;
 use vault_core::history::actor::sanitised_name;
+use vault_core::history::{Actor, AgentDetails};
 use vault_core::paths::VaultPath;
 use vault_core::session::Session;
 use vault_core::vault::reads;
@@ -263,7 +263,23 @@ pub trait Resolver: Send + Sync + 'static {
     /// `caller` with `result` for `args`: stdio notes it in this device's read log (R-3.3.97).
     /// Nothing by default (`allmend-server` keeps no read log). Blocking.
     fn read(&self, _caller: &Caller, _tool: &str, _args: &Value, _result: &Value) {}
+
+    /// The model kept for this request beyond its MCP session (R-3.3.112): `allmend-server` keeps
+    /// the model a request without a session stated, per agent token, for that token's later
+    /// requests without a session (protocol 2026-07-28 is served statelessly). None by default:
+    /// stdio's session is the process. Blocking.
+    fn kept_model(&self, _ctx: &RequestContext<RoleServer>) -> Option<String> {
+        None
+    }
+
+    /// The caller of this request stated `model` with `set_model` (R-3.3.112): `allmend-server`
+    /// keeps it per agent token when the request has no MCP session. Nothing by default.
+    /// Blocking.
+    fn keep_model(&self, _ctx: &RequestContext<RoleServer>, _model: &str) {}
 }
+
+/// The request `_meta` key whose string value is the model for that request only (R-3.3.112).
+pub const MODEL_META_KEY: &str = "app.allmend/model";
 
 /// The tools whose successful calls the read log notes (R-3.3.97).
 const READ_TOOLS: [&str; 4] = ["get_task", "get_task_context", "read_note", "get_backlinks"];
@@ -387,9 +403,19 @@ impl Resolver for StdioResolver {
 }
 
 /// The MCP server: tools, resources and prompts over the vaults a [`Resolver`] puts in scope.
+/// One per MCP session (stdio: the process; `allmend-server`: each session of the session-ful
+/// protocol, and each request of protocol 2026-07-28, which has no session), so the model an
+/// agent states with `set_model` holds for its session (R-3.3.112). Without a session,
+/// `allmend-server`'s resolver keeps it per agent token ([`Resolver::kept_model`]); a request's
+/// `_meta` [`MODEL_META_KEY`] wins over both for that request.
 #[derive(Clone)]
 pub struct McpServer {
     resolver: Arc<dyn Resolver>,
+    /// The model the agent stated with `set_model` in this session (a stateless request's
+    /// server lives for that request only).
+    stated: Arc<Mutex<Option<String>>>,
+    /// The model `allmend mcp --model` (or `ALLMEND_MODEL`) gives until the agent states one.
+    default_model: Option<String>,
 }
 
 impl std::fmt::Debug for McpServer {
@@ -448,7 +474,20 @@ fn pick<'a>(caller: &'a Caller, args: &mut Value) -> Result<&'a CallerVault, Too
 /// # Errors
 /// As [`VaultService::call`], plus `not_found` for a vault out of scope and `read_only` for a
 /// write to a read-only vault.
-pub fn dispatch(caller: &Caller, name: &str, mut args: Value) -> Result<Value, ToolError> {
+pub fn dispatch(caller: &Caller, name: &str, args: Value) -> Result<Value, ToolError> {
+    dispatch_with(caller, name, args, None)
+}
+
+/// [`dispatch`], the caller's agent writes recording `details` (R-3.3.112).
+///
+/// # Errors
+/// As [`dispatch`].
+pub fn dispatch_with(
+    caller: &Caller,
+    name: &str,
+    mut args: Value,
+    details: Option<AgentDetails>,
+) -> Result<Value, ToolError> {
     if name == "list_vaults" {
         let args = if args.is_null() { json!({}) } else { args };
         serde_json::from_value::<args::NoArgs>(args)
@@ -468,6 +507,7 @@ pub fn dispatch(caller: &Caller, name: &str, mut args: Value) -> Result<Value, T
     VaultService::shared(vault.session()?)
         .with_confirm(confirm)
         .with_config_modes(config_modes)
+        .with_agent_details(details)
         .call_as(
             name,
             args,
@@ -501,8 +541,81 @@ impl McpServer {
     /// A server whose callers and vaults are resolved per request (`allmend-server`'s `/mcp`).
     #[must_use]
     pub fn with_resolver(resolver: Arc<dyn Resolver>) -> Self {
-        Self { resolver }
+        Self {
+            resolver,
+            stated: Arc::new(Mutex::new(None)),
+            default_model: None,
+        }
     }
+
+    /// The same server, recording `model` on agent writes until the agent states its own with
+    /// `set_model` (`allmend mcp --model`, `ALLMEND_MODEL`; R-3.3.112).
+    #[must_use]
+    pub fn with_model(mut self, model: Option<String>) -> Self {
+        self.default_model = model;
+        self
+    }
+
+    /// The model this request's agent writes record (R-3.3.112): the request's `_meta`
+    /// [`MODEL_META_KEY`], else the one stated with `set_model` in this session, else the one the
+    /// resolver kept beyond the session, else the default. Blocking.
+    fn model(&self, ctx: &RequestContext<RoleServer>) -> Option<String> {
+        request_model(ctx)
+            .or_else(|| {
+                self.stated
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+            })
+            .or_else(|| self.resolver.kept_model(ctx))
+            .or_else(|| self.default_model.clone())
+    }
+}
+
+/// The model a request names in its `_meta` [`MODEL_META_KEY`] (R-3.3.112), as a part's text
+/// (R-3.3.111); none when absent, not a string, or empty once cleaned.
+#[must_use]
+pub fn meta_model(meta: &rmcp::model::JsonObject) -> Option<String> {
+    meta.get(MODEL_META_KEY)
+        .and_then(Value::as_str)
+        .and_then(AgentDetails::part)
+}
+
+fn request_model(ctx: &RequestContext<RoleServer>) -> Option<String> {
+    meta_model(&ctx.meta.0.0)
+}
+
+/// What an agent's writes record beside its actor (R-3.3.111, R-3.3.112): the client's
+/// `clientInfo` name and version, and `model`; `None` for a caller that is no agent, or when
+/// nothing is known.
+#[must_use]
+pub fn agent_details(
+    actor: &Actor,
+    client: Option<&Implementation>,
+    model: Option<&str>,
+) -> Option<AgentDetails> {
+    if !matches!(actor, Actor::Agent(_)) {
+        return None;
+    }
+    AgentDetails {
+        client: client.and_then(|c| AgentDetails::part(&c.name)),
+        client_version: client.and_then(|c| AgentDetails::part(&c.version)),
+        model: model.and_then(AgentDetails::part),
+    }
+    .non_empty()
+}
+
+/// `set_model`'s model (R-3.3.112), checked.
+///
+/// # Errors
+/// `invalid_input`: the arguments are not `{model}`, or the model is empty.
+pub fn set_model(args: Value) -> Result<String, ToolError> {
+    let args = if args.is_null() { json!({}) } else { args };
+    let a: args::SetModel =
+        serde_json::from_value(args).map_err(|e| ToolError::new("invalid_input", e.to_string()))?;
+    AgentDetails::model_text(&a.model).map_err(|e| {
+        ToolError::new("invalid_input", e.to_string()).with_data(json!({ "field": "model" }))
+    })
 }
 
 /// The resource URI of a note (R-3.3.46): `vault://<vault id>/<path>`, percent-encoded.
@@ -532,7 +645,7 @@ fn parse_uri<'a>(caller: &'a Caller, uri: &str) -> Option<(&'a CallerVault, Vaul
 /// (R-3.3.48).
 fn schema(name: &str) -> Arc<rmcp::model::JsonObject> {
     let mut schema = (*args_schema(name)).clone();
-    if name != "list_vaults"
+    if !matches!(name, "list_vaults" | "set_model")
         && let Some(Value::Object(props)) = schema.get_mut("properties")
     {
         props.insert(
@@ -546,6 +659,7 @@ fn schema(name: &str) -> Arc<rmcp::model::JsonObject> {
 fn args_schema(name: &str) -> Arc<rmcp::model::JsonObject> {
     use rmcp::handler::server::common::schema_for_type as s;
     match name {
+        "set_model" => s::<args::SetModel>(),
         "query_tasks" => s::<args::QueryTasks>(),
         "get_task" | "release_task" => s::<args::TaskById>(),
         "get_task_context" => s::<args::GetTaskContext>(),
@@ -640,13 +754,34 @@ impl ServerHandler for McpServer {
         let name = request.name.into_owned();
         let args = request.arguments.map_or(Value::Null, Value::Object);
         let span = resolver.span(&context);
+        let server = self.clone();
         let outcome = tokio::task::spawn_blocking(move || {
             let _entered = span.enter();
             resolver.seen(client_name(&context.peer).as_deref());
             let caller = resolver.caller(&context)?;
+            // The client as this request names it (every request in revision 2026-07-28, the
+            // handshake before it).
+            let client = context.client_info();
+            if name == "set_model" {
+                let model = set_model(args)?;
+                *server.stated.lock().unwrap_or_else(PoisonError::into_inner) = Some(model.clone());
+                resolver.keep_model(&context, &model);
+                let d =
+                    agent_details(&caller.actor, client.as_ref(), Some(&model)).unwrap_or_default();
+                return Ok(json!({
+                    "model": model,
+                    "client": d.client,
+                    "client_version": d.client_version,
+                }));
+            }
+            let details = agent_details(
+                &caller.actor,
+                client.as_ref(),
+                server.model(&context).as_deref(),
+            );
             // Only a read tool's arguments are kept for the read log (R-3.3.97).
             let kept = READ_TOOLS.contains(&name.as_str()).then(|| args.clone());
-            let outcome = dispatch(&caller, &name, args);
+            let outcome = dispatch_with(&caller, &name, args, details);
             if let (Some(args), Ok(result)) = (&kept, &outcome) {
                 resolver.read(&caller, &name, args, result);
             }

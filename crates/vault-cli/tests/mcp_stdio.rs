@@ -53,8 +53,12 @@ async fn connect(dir: &Path, extra: &[&str], name: &str) -> Client {
     serve(cmd, name).await
 }
 
-/// An MCP client named `name` over `cmd`, an `allmend mcp` process.
-async fn serve(cmd: Command, name: &str) -> Client {
+/// An MCP client named `name` over `cmd`, an `allmend mcp` process. The host's
+/// `ALLMEND_MODEL` never reaches it (R-3.3.113): a test that wants one sets it on `cmd`.
+async fn serve(mut cmd: Command, name: &str) -> Client {
+    if cmd.as_std().get_envs().all(|(k, _)| k != "ALLMEND_MODEL") {
+        cmd.env_remove("ALLMEND_MODEL");
+    }
     let transport = TokioChildProcess::new(cmd).unwrap();
     ClientConfig::new(
         ClientCapabilities::default(),
@@ -364,6 +368,8 @@ async fn r_3_3_82_mcp_as_attributes_every_write_and_r_3_3_83_notes_presence() {
         cmd.arg("--vault")
             .arg(dir)
             .args(["mcp", "--as", "agent:helper", "--instance", "one"])
+            // R-3.3.112: the server's model until the agent states one.
+            .env("ALLMEND_MODEL", "configured-model")
             .env("ALLMEND_LOG", "error")
             .env("ALLMEND_KEYRING", "off")
             .env("XDG_CONFIG_HOME", home.path());
@@ -405,7 +411,15 @@ async fn r_3_3_82_mcp_as_attributes_every_write_and_r_3_3_83_notes_presence() {
         assert_eq!(changes["total"], 2, "{changes}");
         client.cancel().await.unwrap();
         let log = std::fs::read_to_string(dir.join(".allmend/local/history/log.jsonl")).unwrap();
-        assert!(!log.contains("Claude"), "the client's own name: {log}");
+        // The actor is the name `--as` gave, never the client's own name; the client is
+        // recorded beside it (R-3.3.111; decision 2026-12-02-an-agent-s-identity-is-who-client-
+        // and-version-and-the-model-, which changed this test's old "no `Claude` at all").
+        assert!(
+            !log.contains("agent:Claude"),
+            "the client's own name: {log}"
+        );
+        assert!(log.contains("\"client\":\"Claude Code\""), "{log}");
+        assert!(log.contains("\"model\":\"configured-model\""), "{log}");
         assert!(log.contains("\"instance\":\"one\""), "{log}");
         assert!(!log.contains("local/agents"), "presence in history: {log}");
         // The CLI's history shows the agent (R-3.3.8).

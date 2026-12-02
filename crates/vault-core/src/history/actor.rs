@@ -29,6 +29,68 @@ pub enum Actor {
     External,
 }
 
+/// What an agent's write records beside its actor (R-3.3.111; docs/proposals/agent-models.md):
+/// the MCP client and its version (from `clientInfo`), and the model the agent stated. Every
+/// part is optional; old records have none ("not stated").
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct AgentDetails {
+    /// The MCP client's `clientInfo.name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    /// The MCP client's `clientInfo.version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_version: Option<String>,
+    /// The model, as the agent stated it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// Why a stated model is refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a model is 1 to 128 bytes of text, for example `claude-opus-4-5`")]
+pub struct ModelError;
+
+impl AgentDetails {
+    /// Whether no part is known.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.client.is_none() && self.client_version.is_none() && self.model.is_none()
+    }
+
+    /// The details, `None` when no part is known.
+    #[must_use]
+    pub fn non_empty(self) -> Option<Self> {
+        (!self.is_empty()).then_some(self)
+    }
+
+    /// `raw` as a part's text (R-3.3.111): control characters made spaces, trimmed, cut at
+    /// [`MAX_NAME_BYTES`] on a character boundary (and trimmed again); `None` when empty.
+    #[must_use]
+    pub fn part(raw: &str) -> Option<String> {
+        let spaced: String = raw
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let mut out = String::new();
+        for c in spaced.trim().chars() {
+            if out.len() + c.len_utf8() > MAX_NAME_BYTES {
+                break;
+            }
+            out.push(c);
+        }
+        let out = out.trim_end();
+        (!out.is_empty()).then(|| out.to_owned())
+    }
+
+    /// A stated model (R-3.3.112, R-3.3.113): [`AgentDetails::part`] of it.
+    ///
+    /// # Errors
+    /// Nothing is left of it.
+    pub fn model_text(raw: &str) -> Result<String, ModelError> {
+        Self::part(raw).ok_or(ModelError)
+    }
+}
+
 /// The broad kind of an actor, for the changes feed's filters (docs/spec/06-ux.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -290,6 +352,46 @@ mod tests {
             let Ok(wire) = WireActor::new(kind, &id) else { return Ok(()); };
             let actor = Actor::from_wire(&wire);
             prop_assert_eq!(actor.to_string().parse::<Actor>().unwrap(), actor);
+        }
+    }
+
+    #[test]
+    fn r_3_3_111_details_parts_are_trimmed_spaced_and_cut() {
+        assert_eq!(
+            AgentDetails::part("  claude-opus-4-5 \n").as_deref(),
+            Some("claude-opus-4-5")
+        );
+        assert_eq!(
+            AgentDetails::part("GPT\t5 mini").as_deref(),
+            Some("GPT 5 mini")
+        );
+        assert_eq!(AgentDetails::part(" \u{7} "), None);
+        assert_eq!(AgentDetails::part(""), None);
+        let cut = AgentDetails::part(&"é".repeat(100)).unwrap();
+        assert_eq!(cut, "é".repeat(64));
+        assert!(AgentDetails::model_text("  ").is_err());
+        assert_eq!(AgentDetails::model_text(" m ").unwrap(), "m");
+        assert!(AgentDetails::default().is_empty());
+        assert_eq!(AgentDetails::default().non_empty(), None);
+        let json = serde_json::to_string(&AgentDetails {
+            model: Some("m".into()),
+            ..AgentDetails::default()
+        })
+        .unwrap();
+        assert_eq!(json, r#"{"model":"m"}"#);
+    }
+
+    proptest! {
+        // R-3.3.111: a part is never empty, never longer than 128 bytes, has no control
+        // characters, no whitespace at either end, and is its own part.
+        #[test]
+        fn details_part_is_clean_and_stable(raw in "\\PC{0,200}|[\\s\\x00-\\x1f a-z]{0,20}") {
+            if let Some(p) = AgentDetails::part(&raw) {
+                prop_assert!(!p.is_empty() && p.len() <= MAX_NAME_BYTES);
+                prop_assert!(!p.chars().any(char::is_control));
+                prop_assert_eq!(p.trim(), p.as_str());
+                prop_assert_eq!(AgentDetails::part(&p), Some(p.clone()));
+            }
         }
     }
 

@@ -90,11 +90,46 @@ fn env() -> Result<VaultEnv, Failure> {
     VaultEnv::system().map_err(|e| vault_failure(&e))
 }
 
+/// The environment variable that states the model when `--model` doesn't (R-3.3.113).
+pub(crate) const MODEL_VAR: &str = "ALLMEND_MODEL";
+
+thread_local! {
+    /// The model this run states ([`stated_model`]), recorded on its agent writes.
+    static MODEL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The model a run states (R-3.3.113): `--model`, else `ALLMEND_MODEL` (an empty variable is
+/// unset), trimmed as history records it.
+///
+/// # Errors
+/// Exit code 2: `--model` is empty.
+pub(crate) fn stated_model(
+    flag: Option<&str>,
+    var: Option<&str>,
+) -> Result<Option<String>, Failure> {
+    match flag {
+        Some(m) => vault_core::history::AgentDetails::model_text(m)
+            .map(Some)
+            .map_err(|e| fail(2, format!("--model: {e}"))),
+        None => Ok(var.and_then(vault_core::history::AgentDetails::part)),
+    }
+}
+
+/// The model this run states.
+fn run_model() -> Option<String> {
+    MODEL.with(|m| m.borrow().clone())
+}
+
 fn open_vault(given: Option<&Path>) -> Result<Vault, Failure> {
     let root = find_root(given)?;
     let vault =
         Vault::open(Arc::new(NativeFs::new(root)), env()?).map_err(|e| vault_failure(&e))?;
     warn_compaction(&vault);
+    // Recorded on the writes the run makes as an agent (R-3.3.113).
+    vault.set_agent_details(run_model().map(|model| vault_core::history::AgentDetails {
+        model: Some(model),
+        ..vault_core::history::AgentDetails::default()
+    }));
     Ok(vault)
 }
 
@@ -210,6 +245,11 @@ fn help(topic: &[String], out: &mut dyn Write) -> Result<u8, Failure> {
 /// A [`Failure`] with its message and exit code.
 #[allow(clippy::too_many_lines)] // one arm per command, each a call: split, the map is harder to read
 pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
+    let model = stated_model(
+        args.model.as_deref(),
+        std::env::var(MODEL_VAR).ok().as_deref(),
+    )?;
+    MODEL.with(|m| m.borrow_mut().clone_from(&model));
     let json = args.json;
     let given = args.vault.as_deref();
     let mut tool = |name: &str, a: Value, text: fn(&Value) -> String| -> Result<u8, Failure> {
@@ -288,13 +328,14 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             actor,
             tag,
             all_work,
+            by,
             limit,
             cursor,
             months,
         } => {
             let args = json!({
                 "kind": kind, "days": days, "project": project, "actor": actor,
-                "tag": tag, "same_work": !all_work,
+                "tag": tag, "same_work": !all_work, "by": by,
                 "limit": limit, "cursor": cursor, "months": months,
             });
             match kind {
@@ -447,9 +488,9 @@ fn mcp(
         .with_confirm(confirm);
     let runtime = tokio::runtime::Runtime::new()?;
     runtime
-        .block_on(vault_mcp::serve_stdio(McpServer::stdio(
-            s, read_only, actor,
-        )))
+        .block_on(vault_mcp::serve_stdio(
+            McpServer::stdio(s, read_only, actor).with_model(run_model()),
+        ))
         .map_err(|e| fail(1, e.to_string()))?;
     Ok(0)
 }

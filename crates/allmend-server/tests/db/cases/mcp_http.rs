@@ -717,3 +717,267 @@ pub async fn mcp_sessions_are_claim_instances(ctx: Ctx) {
     let _ = one.cancel().await;
     let _ = two.cancel().await;
 }
+
+/// R-3.3.112: the model an agent states with `set_model` holds for its own MCP session only:
+/// another session of the same token, stating another model or none, records its own on its
+/// writes. The clients start the session-ful protocol (`initialize`).
+pub async fn a_stated_model_stays_in_its_own_session(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (_vault, _editor, token) = synced(&app, "editor").await;
+    let a = connect(&app, &token).await;
+    let b = connect(&app, &token).await;
+    let none = connect(&app, &token).await;
+    ok(call(&a, "set_model", json!({ "model": "a" })).await);
+    ok(call(&b, "set_model", json!({ "model": "b" })).await);
+    ok(call(&a, "create_task", json!({ "text": "From a" })).await);
+    ok(call(&b, "create_task", json!({ "text": "From b" })).await);
+    ok(call(&b, "create_task", json!({ "text": "From b again" })).await);
+    ok(call(&none, "create_task", json!({ "text": "From none" })).await);
+    let stats = ok(call(
+        &none,
+        "vault_stats",
+        json!({ "kind": "agents", "by": "model", "same_work": false }),
+    )
+    .await);
+    let rows: Vec<(Value, Value)> = stats["agents"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{stats}"))
+        .iter()
+        .map(|r| (r["model"].clone(), r["changes"].clone()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Value::Null, json!(1)),
+            (json!("a"), json!(1)),
+            (json!("b"), json!(2))
+        ],
+        "{stats}"
+    );
+    for c in [a, b, none] {
+        let _ = c.cancel().await;
+    }
+}
+
+/// A client of protocol 2026-07-28 (`server/discover`, no `initialize`): rmcp serves each of
+/// its requests statelessly, with no MCP session.
+async fn connect_stateless(app: &App, token: &str) -> Client {
+    connect_stateless_with(app, token, reqwest::Client::new()).await
+}
+
+/// [`connect_stateless`] over `http`, a client that may add headers of its own to every request.
+async fn connect_stateless_with(app: &App, token: &str, http: reqwest::Client) -> Client {
+    use rmcp::model::ProtocolVersion;
+    use rmcp::service::{ClientLifecycleMode, ClientServiceExt as _};
+    let config = StreamableHttpClientTransportConfig::with_uri(format!("http://{}/mcp", app.addr))
+        .auth_header(token);
+    let transport = StreamableHttpClientTransport::with_client(http, config);
+    let client = ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new("test-client", "1"),
+    )
+    .serve_with_lifecycle(
+        transport,
+        ClientLifecycleMode::Discover {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+        },
+    )
+    .await
+    .expect("a stateless MCP client over HTTP");
+    assert_eq!(
+        client.peer_info().map(|i| i.protocol_version.clone()),
+        Some(ProtocolVersion::V_2026_07_28)
+    );
+    client
+}
+
+/// A tool call whose request `_meta` names `model` (R-3.3.112).
+async fn call_with_model(c: &Client, name: &str, args: Value, model: &str) -> Value {
+    use rmcp::model::{MetaObject, RequestMetaObject};
+    let Value::Object(args) = args else {
+        panic!("object args")
+    };
+    let mut meta = serde_json::Map::new();
+    meta.insert(vault_mcp::MODEL_META_KEY.to_owned(), json!(model));
+    let mut params = CallToolRequestParams::new(name.to_owned()).with_arguments(args);
+    params.meta = Some(RequestMetaObject(MetaObject(meta)));
+    let r = c.call_tool(params).await.unwrap();
+    let value = r.structured_content.unwrap_or(Value::Null);
+    assert_ne!(r.is_error, Some(true), "tool failed: {value}");
+    value
+}
+
+/// (agent, model, changes) of each row of a vault's agents by model.
+async fn rows_by_model(c: &Client, vault: &VaultId) -> Vec<(Value, Value, Value)> {
+    let stats = ok(call(
+        c,
+        "vault_stats",
+        json!({ "vault": vault.to_string(), "kind": "agents", "by": "model", "same_work": false }),
+    )
+    .await);
+    stats["agents"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{stats}"))
+        .iter()
+        .map(|r| (r["agent"].clone(), r["model"].clone(), r["changes"].clone()))
+        .collect()
+}
+
+/// A synced vault of its own (config, inbox) owned by `email`, and an agent token `name` on it.
+async fn own_vault(app: &App, email: &str, name: &str) -> (VaultId, String) {
+    let (_, owner) = app.user(email).await;
+    let vault = app.vault(&owner, "Own").await;
+    for (path, content) in [
+        (
+            ".allmend/config.toml",
+            "name = \"Own\"\ntimezone = \"UTC\"\n",
+        ),
+        ("Inbox.md", "# Inbox\n"),
+    ] {
+        app.write(&owner, &vault, path, content, None)
+            .await
+            .expect(201);
+    }
+    let token = app
+        .agent_token(&owner, name, "editor", &[&vault])
+        .await
+        .expect(201);
+    (vault, token.body["token"].as_str().unwrap().to_owned())
+}
+
+/// R-3.3.112 (review question vault-mcp#1, assumed 2026-12-02, not confirmed): a client of
+/// protocol 2026-07-28 has no MCP session, so each request gets a server of its own. The model
+/// it states with `set_model` is kept per agent token and recorded on that token's later
+/// requests without a session, until its next `set_model`. R-3.13.5: another token (on another
+/// vault, with the same agent name) never gets it, and a session of the same token keeps its own
+/// (none stated).
+pub async fn a_stated_model_holds_across_stateless_requests(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (vault, _editor, token) = synced(&app, "editor").await;
+    let (other_vault, other_token) = own_vault(&app, "other@example.com", "claude").await;
+    let a = connect_stateless(&app, &token).await;
+    let v = ok(call(&a, "set_model", json!({ "model": "opus" })).await);
+    assert_eq!(v["model"], "opus", "{v}");
+    assert_eq!(v["client"], "test-client", "{v}");
+    ok(call(&a, "create_task", json!({ "text": "From a" })).await);
+    ok(call(&a, "create_task", json!({ "text": "From a again" })).await);
+    // The same agent name on another vault, with its own token: nothing stated there.
+    let other = connect_stateless(&app, &other_token).await;
+    ok(call(&other, "create_task", json!({ "text": "Elsewhere" })).await);
+    // A session of the same token keeps its own model: none stated in it.
+    let session = connect(&app, &token).await;
+    ok(call(&session, "create_task", json!({ "text": "In a session" })).await);
+    assert_eq!(
+        rows_by_model(&a, &vault).await,
+        [
+            (json!("agent:claude"), Value::Null, json!(1)),
+            (json!("agent:claude"), json!("opus"), json!(2)),
+        ]
+    );
+    assert_eq!(
+        rows_by_model(&other, &other_vault).await,
+        [(json!("agent:claude"), Value::Null, json!(1))]
+    );
+    // The token's next set_model replaces it.
+    ok(call(&a, "set_model", json!({ "model": "haiku" })).await);
+    ok(call(&a, "create_task", json!({ "text": "Later" })).await);
+    let rows = rows_by_model(&a, &vault).await;
+    assert!(
+        rows.contains(&(json!("agent:claude"), json!("haiku"), json!(1))),
+        "{rows:?}"
+    );
+    for c in [a, other, session] {
+        let _ = c.cancel().await;
+    }
+}
+
+/// R-3.3.112 (review question vault-mcp#1, assumed 2026-12-02, not confirmed): a session keeps
+/// its own model, so a `set_model` in a session of the token never replaces the one the token
+/// stated without a session (review finding vaultd-mcp#2).
+pub async fn a_session_s_model_is_not_kept_for_stateless_requests(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (vault, _editor, token) = synced(&app, "editor").await;
+    let stateless = connect_stateless(&app, &token).await;
+    ok(call(&stateless, "set_model", json!({ "model": "opus" })).await);
+    let session = connect(&app, &token).await;
+    ok(call(&session, "set_model", json!({ "model": "sonnet" })).await);
+    ok(call(&session, "create_task", json!({ "text": "In a session" })).await);
+    ok(call(&stateless, "create_task", json!({ "text": "Stateless" })).await);
+    assert_eq!(
+        rows_by_model(&stateless, &vault).await,
+        [
+            (json!("agent:claude"), json!("opus"), json!(1)),
+            (json!("agent:claude"), json!("sonnet"), json!(1)),
+        ]
+    );
+    for c in [stateless, session] {
+        let _ = c.cancel().await;
+    }
+}
+
+/// R-3.3.112 (review question vault-mcp#1, assumed 2026-12-02, not confirmed): a request's
+/// `_meta` `app.allmend/model` is the model of that request only, over the one the token stated,
+/// with or without a session.
+pub async fn a_request_s_meta_model_wins_for_that_request(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (vault, _editor, token) = synced(&app, "editor").await;
+    let stateless = connect_stateless(&app, &token).await;
+    call_with_model(
+        &stateless,
+        "create_task",
+        json!({ "text": "One" }),
+        "sonnet",
+    )
+    .await;
+    ok(call(&stateless, "set_model", json!({ "model": "opus" })).await);
+    call_with_model(
+        &stateless,
+        "create_task",
+        json!({ "text": "Two" }),
+        "sonnet",
+    )
+    .await;
+    ok(call(&stateless, "create_task", json!({ "text": "Three" })).await);
+    let session = connect(&app, &token).await;
+    call_with_model(&session, "create_task", json!({ "text": "Four" }), "haiku").await;
+    ok(call(&session, "create_task", json!({ "text": "Five" })).await);
+    assert_eq!(
+        rows_by_model(&stateless, &vault).await,
+        [
+            (json!("agent:claude"), Value::Null, json!(1)),
+            (json!("agent:claude"), json!("haiku"), json!(1)),
+            (json!("agent:claude"), json!("opus"), json!(1)),
+            (json!("agent:claude"), json!("sonnet"), json!(2)),
+        ]
+    );
+    for c in [stateless, session] {
+        let _ = c.cancel().await;
+    }
+}
+
+/// R-3.3.112 (review question vault-mcp#1, assumed 2026-12-02, not confirmed; review finding
+/// vaultd-mcp#1): rmcp serves a 2026-07-28 request without a session whatever `Mcp-Session-Id`
+/// it carries, so a stray one (left from an earlier connection, or added by a proxy) does not
+/// make it a session's: the model the token stated still holds on its next request.
+pub async fn a_stray_session_header_keeps_a_stateless_model(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (vault, _editor, token) = synced(&app, "editor").await;
+    let mut stray = reqwest::header::HeaderMap::new();
+    stray.insert(
+        "mcp-session-id",
+        reqwest::header::HeaderValue::from_static("stray-session"),
+    );
+    let http = reqwest::Client::builder()
+        .default_headers(stray)
+        .build()
+        .unwrap();
+    let a = connect_stateless_with(&app, &token, http).await;
+    let v = ok(call(&a, "set_model", json!({ "model": "opus" })).await);
+    assert_eq!(v["model"], "opus", "{v}");
+    ok(call(&a, "create_task", json!({ "text": "Stated before" })).await);
+    assert_eq!(
+        rows_by_model(&a, &vault).await,
+        [(json!("agent:claude"), json!("opus"), json!(1))]
+    );
+    let _ = a.cancel().await;
+}

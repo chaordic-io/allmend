@@ -1242,7 +1242,9 @@ from the files and history and can be rebuilt; nothing new is written into the v
   undo is not counted), counted on the day of the change; **reworked**: of the lines it added to
   notes (non-blank, trailing whitespace ignored, as a multiset, as R-3.3.81 counts lines), those
   another actor removed or changed within 7 days, newest addition first, followed across renames
-  (lines the agent itself changed again stop waiting); **lint introduced**: its changes to notes
+  (lines the agent itself changed again stop waiting); lines an undo removes or changes stop
+  waiting but are not reworked, since the undo counts as undone (product owner, 2026-12-02: "your
+  recommendation"; until then an undo also counted as rework); **lint introduced**: its changes to notes
   whose after-version has more of a note lint code (the warnings and errors a note shows on its
   own: `invalid-frontmatter`, `malformed-token`, `invalid-date`, `invalid-token-value`,
   `invalid-recurrence`, `duplicate-id`, `conflict-callout`; R-3.1.54) than its before-version, with
@@ -1274,6 +1276,20 @@ from the files and history and can be rebuilt; nothing new is written into the v
   under 60 s, one agent's takings over 30 days under 50 ms and every agent's over 90 days under
   300 ms; a benchmark on a generated history pins each bound (`make scale`). The lifecycle table
   holds only the tasks agents worked on, so a 500,000-task vault pays for those.
+- **R-3.2.47** Scorecards by model (docs/proposals/agent-models.md §3.3): the day counts of
+  R-3.2.43 are kept per agent and its recorded client, client version and model (R-3.3.111); an
+  undone change and reworked lines count against the model that wrote them; whether a change is
+  "another actor's" stays by agent name (the same agent under another model is no other actor). A
+  taking (R-3.2.42) belongs to the model its first claim stated, or its completion's when it never
+  claimed it (assumed 2026-12-02, not confirmed) (§Q3 (a)); a person's claim for an agent states
+  no model. `stats { kind: agents, by?, model? }`: `by` `agent` (default) gives one row per agent,
+  as before; `model` one per agent and stated model (one row for the work that stated none);
+  `client` one per agent, model, client and client version. `model` keeps only the work stated with
+  exactly that model (models are grouped as stated, letter case kept (assumed 2026-12-02, not confirmed),
+  §Q5 (a)). Each row gives `model`, `client` and `client_version` (by its grouping, else `null`),
+  `models` (the models stated in its changes and takings, in order) and `model_unstated` (some of
+  them stated none). Per agent, the rows add up to the agent's numbers without models; the
+  same-work comparison (R-3.2.45) compares rows. The buckets are rebuilt once (`BUCKETS_VERSION` 3).
 ### 3.3 Agents: MCP and CLI
 [docs/spec/03-agents-mcp-cli.md](spec/03-agents-mcp-cli.md): MCP tools and transports, CLI commands,
 attribution, agent tokens.
@@ -1394,12 +1410,29 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   per change, with `id` (`c-`, 12 hex digits of Unix milliseconds, 10 random hex digits), `time`
   (RFC 3339, UTC), `actor`, `op` (`create`, `modify`, `delete`, `rename`), `path`, `from` (renames
   only), `before` and `after` (content hashes, `null` for absent), and optionally `undoes`,
-  `restores` (the version a restore brought back, R-3.10.41), `merged`, `merge` (a sync merge's decisions, R-3.4.24) and `claim` (a claim's or release's note:
-  `task`, `action` `claim` or `release`, `by`, `instance`, `assigned`, R-3.3.79); fields a reader does not know are kept
+  `restores` (the version a restore brought back, R-3.10.41), `merged`, `merge` (a sync merge's decisions, R-3.4.24), `claim` (a claim's or release's note:
+  `task`, `action` `claim` or `release`, `by`, `instance`, `assigned`, R-3.3.79) and `agent` (an
+  agent's client, client version and stated model, R-3.3.111); fields a reader does not know are kept
   with the record; `blobs/<hash>` holds each content once. A write's blobs are stored before its record is
   appended, in one write, under the write lock, so the log order is the write order. Readers read
   only what was appended, leave an unterminated last line for later, skip and count lines they
   cannot read, and start over when another process rewrote the log.
+- **R-3.3.111** An agent's identity on a write (docs/proposals/agent-models.md; decision
+  2026-12-02-an-agent-s-identity-is-who-client-and-version-and-the-model-): beside the actor (who,
+  R-3.3.8), a write whose actor is `agent:<name>` records an optional `agent` object
+  `{"client", "client_version", "model"}`: the MCP client's `clientInfo` name and version (R-3.3.112)
+  and the model the agent stated (R-3.3.112, R-3.3.113); a part that is unknown is left out, and
+  the object when all are (this shape assumed 2026-12-02, not confirmed; §Q1 (a)). Each part is
+  trimmed, its control characters made spaces, and cut at 128 bytes on a character boundary. Only
+  writes through the vault's write path carry it: a version the watcher finds on disk (the app's
+  `external`, `allmend watch --as`) has none, as nothing says who typed it (assumed 2026-12-02, not confirmed) (§Q4 (a)). The
+  details describe only this vault's own caller's writes and stay device-local (the proposal's
+  "Purpose fit"): a change a sync pull brings in, made by another device or agent, records none,
+  whoever is calling here while the pull runs. A
+  record without it (every record written before 2026-12-02) reads as "model not stated"; an older
+  Allmend keeps the field when it rewrites the log, as any unknown field. MCP has no model field
+  (`clientInfo` is name, title, version, description, icons and website; checked against rmcp 3.11,
+  protocol 2026-07-28), so the model is the agent's own statement, never checked.
 - **R-3.3.10** History can be listed by time (at or after), actor and path (a rename touches both
   paths), oldest first. The changes feed groups the changes per actor: a change joins its actor's
   latest group when it is at most the window after that group's last change, even with other
@@ -1476,8 +1509,8 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   names the agent instead (R-3.3.82).
 - **R-3.3.42** A read-only server (a viewer, `allmend mcp --read-only`) lists only `list_vaults`,
   `query_tasks`, `get_task`, `search`, `read_note`, `list_attachments`, `get_backlinks`, `agenda`,
-  `recent_changes`, `note_history`, `read_version`, `deleted_notes` (R-3.10.42) and `list_people`
-  (R-3.3.106), and refuses
+  `recent_changes`, `note_history`, `read_version`, `deleted_notes` (R-3.10.42), `list_people`
+  (R-3.3.106) and `set_model` (R-3.3.112), and refuses
   every other tool with `read_only` without writing.
 - **R-3.3.43** A write with `expected_rev` fails with `rev_mismatch` when the note's rev differs,
   returning the note's path, current rev (`null` if it does not exist) and content, and writes
@@ -1823,6 +1856,22 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   says; anything but `agent:<name>` (`user:…`, `cli`, a bare name) is refused with exit code 1
   before the server starts, since what speaks MCP to it is an agent. Every setup the app's Connect
   writes passes it, so agents are named as the user named them.
+- **R-3.3.112** An MCP agent states its model (docs/proposals/agent-models.md §3.2, §Q2 (a)
+  (assumed 2026-12-02, not confirmed)): `set_model { model }` (read-only: it writes no file; it takes no
+  `vault`) holds for the rest of the MCP session (stdio: the process; `allmend-server`: the MCP
+  session) and answers `{model, client, client_version}`; an empty model is `invalid_input` with
+  `data.field` `model`. A request without an MCP session (`allmend-server` serves protocol
+  2026-07-28 statelessly) has `allmend-server` keep the model per agent token, in memory, for that
+  token's later requests without a session, until its next `set_model` without one; another
+  token never sees it, and a session keeps its own (assumed 2026-12-02, not confirmed; review
+  question vault-mcp#1). A request's `_meta` key `app.allmend/model` (a string, cleaned as in
+  R-3.3.111; anything else counts as absent) is the model for that request only and wins over
+  `set_model` (assumed 2026-12-02, not confirmed; review question vault-mcp#1). Until either is
+  given, `allmend mcp --model <model>` (or `ALLMEND_MODEL`, R-3.3.113) is the model; both win
+  over it. Every write of an agent caller records the
+  client's `clientInfo` name and version, as this request names them (each request in revision
+  2026-07-28, the handshake before), and the model (R-3.3.111). The guide (version 21) and the
+  server's instructions ask the agent to call it once at the start.
 - **R-3.3.83** Presence (docs/proposals/agents-in-the-app.md §3.1 and §Q12 (a)): `allmend mcp`
   writes `.allmend/local/agents/<stem>.json`, `{name, last_seen, client, read_only, instance}`
   (`client` the client's `clientInfo.name` made a valid actor name, R-3.3.41), when the client
@@ -1982,6 +2031,12 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   2026-11-30). The agent guide's "Working safely" (version 15) says so: `add`, `done` and `edit`
   take `--as agent:<your name>` so the agent's changes carry its name; a test checks each command
   that sentence names takes `--as`.
+- **R-3.3.113** The CLI states the model (docs/proposals/agent-models.md §3.2): a global
+  `--model <model>`, else the `ALLMEND_MODEL` environment variable (empty: unset); the flag wins. It
+  is recorded on the writes the run makes as an agent (`--as agent:<name>`, R-3.3.84, R-3.3.92,
+  R-3.3.79); a write as `cli` records none. An empty `--model` is exit 2 before anything is
+  written. `allmend mcp` takes it as the server's model until the agent calls `set_model`
+  (R-3.3.112). The CLI has no MCP client, so its writes record no client.
 - **R-3.3.93** "Check connection" for a sandbox (docs/spikes/2026-11-30-sandbox-mounts.md,
   recommendation 1; decision 2026-11-29-sandboxed-agents-mean-bring-your-own-…): `allmend check
   --vault <folder> --code <code>`, run inside the sandbox while the app's Connect dialog shows the
@@ -2228,7 +2283,8 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   as plain text (counts, one line per list entry, a graph's nodes then its edges as `a -> b
   (n)`) or with `--json` as MCP gives them. A refusal exits 1 (R-3.3.53).
 - **R-3.3.109** Agent scorecards through MCP (agent-scorecards §3.5): `vault_stats { kind: "agents",
-  days?, actor?, project?, tag?, same_work? }` gives the session's agent stats (R-3.2.42 to
+  days?, actor?, project?, tag?, same_work?, by?, model? }` (`by` and `model` as R-3.2.47 says; any
+  other `by` is `invalid_input` with `data.field` `by`) gives the session's agent stats (R-3.2.42 to
   R-3.2.45, R-3.10.48): `actor` one agent (`agent:claude` or `claude`), `project` by key, `tag`
   with or without `#`, nested tags included. An agent may read its own record and every other
   agent's, read-only, the same numbers a person sees (§Q6 (a) (assumed 2026-12-01, not confirmed)); an unknown agent gives no
@@ -2239,6 +2295,10 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   "19 of 22 … (86%, likely 67–95%)", "(86%)" from 30 cases or "(too few to say)" under 5, claim
   to done as median and 80th percentile, questions, Outcomes, and reopened, undone and reworked
   with their pending counts; `--json` as MCP gives it.
+- **R-3.3.114** `allmend stats agents --by agent|model|client` (R-3.2.47; another value exit 2)
+  names each row's model under its line: "Model: claude-opus-4-5, as stated by the agent",
+  "Models, as stated by the agent: a, b" (with "; not stated for some work" when some was not),
+  or "Model not stated", and a client's row adds "; client claude-code 2.1.3".
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -4188,6 +4248,20 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   tasks finished per week as bars (R-3.6.131's charts). "Days are counted in UTC." closes it.
   (assumed 2026-12-01, not confirmed: placement on the People and agents tab rather than its own
   tab, the "Sort by" choice, the column set.)
+- **R-3.6.134** Models in the track record (docs/proposals/agent-models.md §3.4; R-3.2.47): the
+  Agents card's track record ends, before "Cost: not reported.", with the models of the agent's
+  work "as stated by the agent": "Model, as stated by the agent: claude-opus-4-5.", "Models, as
+  stated by the agent: A and B." (`Intl.ListFormat`), with "; not stated for some of its work."
+  when some stated none, or "Model not stated.". Insights' "Agents' track record" (R-3.6.133) has
+  a "Compare" choice: "Agents" (default), "Agents and models", "Agents, models and client
+  versions", asked as `by`; each row's header names its model the same way and, per client, "Client:
+  claude-code 2.1.3."; a row and its breakdown are named "<name>, <model>" or "<name>, model not
+  stated" when rows are per model, and, per client, "<name>, <model>, <client> <version>" (or
+  "…, client not recorded" when the writes named no client), so rows that differ only in client
+  version are told apart (assumed 2026-12-02, not confirmed; review question app-ui#2); rows are
+  sorted by those names. "How this is counted" adds that an
+  undone change counts once, as undone, and that the model is the agent's own statement, which
+  Allmend can't check. In 12 locales.
 ### 3.7 Quick capture
 `crates/vault-core/src/capture/` parses what the user types into quick capture (06 "Quick capture")
 into a title and task fields; the app, CLI and MCP then write the canonical line.
@@ -5135,6 +5209,10 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   lint_codes, finished_per_week, groups: [{group, counts}], coverage}`, each rate as R-3.2.44 gives
   it and each duration `{n, median_minutes, p80_minutes}` or `null`; every agent with a change or a
   taken task in the window, in name order. A `stats` block (R-3.1.85) has no `agents` kind.
+- **R-3.10.49** Scorecards by model in the session's shapes (R-3.2.47): `stats({kind: agents, …,
+  by?: agent|model|client, model?})`; each agent row adds `model`, `client`, `client_version`
+  (strings or `null`), `models` (strings) and `model_unstated` (boolean); rows in agent, model,
+  client and client-version order, `null` first.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

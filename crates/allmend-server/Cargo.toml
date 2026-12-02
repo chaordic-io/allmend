@@ -59,6 +59,8 @@ tracing-opentelemetry = { workspace = true, features = ["metrics"] }
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 proptest.workspace = true
+# A client that sends a stray `Mcp-Session-Id`, a header rmcp's own client refuses to add.
+reqwest.workspace = true
 tempfile.workspace = true
 test-support.workspace = true
 object_store.workspace = true

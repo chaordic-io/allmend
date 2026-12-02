@@ -90,10 +90,13 @@ impl Rec {
 fn absorb_into(s: &mut Scorecards, recs: &[Rec], from: usize) {
     for (i, r) in recs.iter().enumerate().skip(from) {
         let undone = r.record.undoes.as_ref().and_then(|id| {
-            recs[..i]
-                .iter()
-                .find(|x| &x.record.id == id)
-                .map(|x| (x.record.actor.clone(), x.record.time))
+            recs[..i].iter().find(|x| &x.record.id == id).map(|x| {
+                (
+                    x.record.actor.clone(),
+                    x.record.agent.as_deref().cloned(),
+                    x.record.time,
+                )
+            })
         });
         s.absorb_record(
             &Absorbed {
@@ -403,6 +406,143 @@ fn r_3_2_43_an_undo_by_another_within_14_days_counts_on_the_changes_day() {
     assert_eq!(s.days[&day]["claude"].changes, 1);
 }
 
+/// An agent's client, version and stated `model` (R-3.3.111).
+fn details(model: &str) -> AgentDetails {
+    AgentDetails {
+        client: Some("claude-code".into()),
+        client_version: Some("2.1.3".into()),
+        model: Some(model.into()),
+    }
+}
+
+/// `r`, stated with `model`.
+fn stated(mut r: Rec, model: &str) -> Rec {
+    r.record.agent = Some(Box::new(details(model)));
+    r
+}
+
+/// `r` writing `text` after `before`'s version, both readable.
+fn writing(mut r: Rec, before: Option<&Rec>, text: &str) -> Rec {
+    let after = ContentHash::of(text.as_bytes());
+    r.record.before = before.and_then(|b| b.record.after);
+    r.record.op = crate::history::ChangeOp::between(r.record.before.as_ref(), Some(&after));
+    r.record.after = Some(after);
+    if let Some(b) = before {
+        r.texts.extend(
+            b.texts
+                .iter()
+                .filter(|(h, _)| Some(*h) == b.record.after)
+                .cloned(),
+        );
+    }
+    r.texts.push((after, text.to_owned()));
+    r
+}
+
+#[test]
+fn r_3_2_43_an_undo_s_removed_lines_are_undone_not_reworked() {
+    // Regression (product owner, 2026-12-02: "your recommendation"): an undo by someone else
+    // counted as undone and, through the lines it took away, as reworked too.
+    let added = writing(rec(1, 0, CLAUDE, "a.md"), None, "# A\n\none\ntwo\n");
+    let mut undo = writing(rec(2, 1, SAM, "a.md"), Some(&added), "# A\n");
+    undo.record.undoes = Some(added.record.id.clone());
+    let s = absorb(&[added, undo]);
+    let d = &s.days[&utc_day(at(0))]["claude"];
+    assert_eq!(d.lines_added, 3);
+    assert_eq!(d.undone, 1);
+    assert_eq!(d.lines_reworked, 0, "an undo is no rework");
+    // The lines the undo took away no longer wait; the one it kept still does.
+    let left: u32 = s.pending["a.md"]
+        .iter()
+        .flat_map(|e| e.lines.values())
+        .sum();
+    assert_eq!(left, 1);
+    // The same edit without `undoes` is rework.
+    let added = writing(rec(1, 0, CLAUDE, "a.md"), None, "# A\n\none\ntwo\n");
+    let edit = writing(rec(2, 1, SAM, "a.md"), Some(&added), "# A\n");
+    let s = absorb(&[added, edit]);
+    assert_eq!(s.days[&utc_day(at(0))]["claude"].lines_reworked, 2);
+}
+
+#[test]
+fn r_3_2_47_counts_are_kept_per_model_and_rework_and_undo_count_against_the_model_that_wrote() {
+    let day = utc_day(at(0));
+    let opus = stated(writing(rec(1, 0, CLAUDE, "a.md"), None, "one\n"), "opus");
+    let sonnet = stated(
+        writing(rec(2, 1, CLAUDE, "a.md"), Some(&opus), "one\ntwo\n"),
+        "sonnet",
+    );
+    let plain = writing(rec(3, 2, CLAUDE, "b.md"), None, "x\n");
+    // Sam changes the line Sonnet added, and undoes Claude's change of b.md.
+    let edit = writing(rec(4, 3, SAM, "a.md"), Some(&sonnet), "one\nTWO\n");
+    let mut undo = writing(rec(5, 4, SAM, "b.md"), Some(&plain), "");
+    undo.record.undoes = Some(plain.record.id.clone());
+    let s = absorb(&[opus, sonnet, plain, edit, undo]);
+    let opus_key = card_key("claude", Some(&details("opus")));
+    let sonnet_key = card_key("claude", Some(&details("sonnet")));
+    let days = &s.days[&day];
+    assert_eq!(days[&opus_key].changes, 1);
+    assert_eq!(days[&opus_key].lines_reworked, 0);
+    assert_eq!(days[&sonnet_key].lines_added, 1);
+    assert_eq!(days[&sonnet_key].lines_reworked, 1);
+    // A change without details keeps the agent's plain key, as before models were recorded.
+    assert_eq!(days["claude"].changes, 1);
+    assert_eq!(days["claude"].undone, 1);
+    // The same agent under another model is no other actor: Sonnet's edit of Opus's line
+    // reworks nothing.
+    let opus = stated(writing(rec(1, 0, CLAUDE, "a.md"), None, "one\n"), "opus");
+    let sonnet = stated(
+        writing(rec(2, 1, CLAUDE, "a.md"), Some(&opus), "ONE\n"),
+        "sonnet",
+    );
+    let s = absorb(&[opus, sonnet]);
+    assert_eq!(s.days[&day][&opus_key].lines_reworked, 0);
+    // Keys read back.
+    assert_eq!(split_card_key(&opus_key), ("claude", Some(details("opus"))));
+    assert_eq!(split_card_key("claude"), ("claude", None));
+    let only_model = AgentDetails {
+        model: Some("m".into()),
+        ..AgentDetails::default()
+    };
+    assert_eq!(
+        split_card_key(&card_key("claude", Some(&only_model))),
+        ("claude", Some(only_model))
+    );
+    assert_eq!(card_key("claude", Some(&AgentDetails::default())), "claude");
+}
+
+#[test]
+fn r_3_2_47_a_taking_is_the_model_s_that_claimed_it() {
+    // Assumed 2026-12-02, not confirmed (agent-models §Q3 (a)).
+    let claim = stated(
+        rec(1, 0, CLAUDE, "a.md").claim("t-aaaa", ClaimAction::Claim, CLAUDE),
+        "opus",
+    );
+    let done = stated(
+        rec(2, 1, CLAUDE, "a.md").with(ev(EventKind::Completed, "t-aaaa")),
+        "sonnet",
+    );
+    // A person's claim for the agent says nothing about its model.
+    let for_codex = stated(
+        rec(3, 2, SAM, "b.md").claim("t-bbbb", ClaimAction::Claim, CODEX),
+        "ignored",
+    );
+    let s = absorb(&[claim, done, for_codex]);
+    let t = takings(&s, 3);
+    let claude = t.iter().find(|x| x.agent == "claude").unwrap();
+    assert_eq!(claude.details, Some(details("opus")));
+    assert_eq!(claude.fate, Fate::Finished);
+    let codex = t.iter().find(|x| x.agent == "codex").unwrap();
+    assert_eq!(codex.details, None);
+    // Unclaimed: the completion's model.
+    let done = stated(
+        rec(1, 0, CLAUDE, "a.md").with(ev(EventKind::Completed, "t-aaaa")),
+        "sonnet",
+    );
+    let s = absorb(&[done]);
+    assert_eq!(only(&takings(&s, 3)).details, Some(details("sonnet")));
+}
+
 /// Absorbs `steps` of (seq, hours, actor, path, text after), each the next version of its
 /// path, with the texts readable.
 fn absorb_texts(steps: &[(u64, i64, &str, &str, &str)]) -> Scorecards {
@@ -667,6 +807,12 @@ fn build(steps: &[Step]) -> Vec<Rec> {
         r.texts.extend(before);
         r.texts.push((after, text.clone()));
         now.insert(path, (after, text));
+        // R-3.2.47: an agent's record states one of two models, or none.
+        if who.starts_with("agent:") && mask % 3 != 0 {
+            r.record.agent = Some(Box::new(details(
+                ["model-a", "model-b"][usize::from(mask % 3 - 1)],
+            )));
+        }
         let r = match what {
             0 => r.claim(task, ClaimAction::Claim, who),
             1 => r.claim(task, ClaimAction::Release, who),
@@ -724,6 +870,33 @@ proptest! {
                 prop_assert!(x.waiting <= c);
             }
         }
+    }
+
+    /// R-3.2.47: the models only split an agent's numbers: added up per agent they are the
+    /// numbers of the same history with no model stated, and so are its takings.
+    #[test]
+    fn r_3_2_47_models_split_an_agent_s_numbers_and_change_none(steps in arb_history()) {
+        let recs = build(&steps);
+        let with = absorb(&recs);
+        let mut plain = build(&steps);
+        for r in &mut plain {
+            r.record.agent = None;
+        }
+        let without = absorb(&plain);
+        let per_agent = |s: &Scorecards| -> BTreeMap<(Date, String), AgentDay> {
+            let mut out: BTreeMap<(Date, String), AgentDay> = BTreeMap::new();
+            for (day, agents) in &s.days {
+                for (key, counts) in agents {
+                    out.entry((*day, split_card_key(key).0.to_owned())).or_default().add(counts);
+                }
+            }
+            out
+        };
+        prop_assert_eq!(per_agent(&with), per_agent(&without));
+        let strip = |t: Vec<Taking>| -> Vec<Taking> {
+            t.into_iter().map(|mut x| { x.details = None; x }).collect()
+        };
+        prop_assert_eq!(strip(takings(&with, 2_000)), takings(&without, 2_000));
     }
 
     /// R-3.2.43: a settled day's counts never change as later records come in (a number never

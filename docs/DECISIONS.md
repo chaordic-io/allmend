@@ -8,6 +8,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-02 | [An agent's identity is who, client and version, and the model it states](decisions/2026-12-02-an-agent-s-identity-is-who-client-and-version-and-the-model-.md) | product | together (product owner) | agents, history |  |
+| 2026-12-02 | [Agent models: client rows named by client version, and a stated model kept per token without a session](decisions/2026-12-02-agent-models-client-rows-named-by-client-version-and-a-state.md) | product | agent | agents, mcp |  |
 | 2026-12-01 | [Who a task can be assigned to: one people list from members.json, agents and handles in use](decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md) | product | people (product owner) | ux, agents, format |  |
 | 2026-12-01 | [The outline is in the formatting toolbar, at its end, apart from the styles](decisions/2026-12-01-the-outline-is-in-the-formatting-toolbar-at-its-end-apart-fr.md) | product | people (product owner) | ux, notes |  |
 | 2026-12-01 | [Scorecards keep a lifecycle table and agent day counts in history's buckets, with exact medians](decisions/2026-12-01-scorecards-keep-a-lifecycle-table-and-agent-day-counts-in-hi.md) | technical | agent | queries, agents |  |

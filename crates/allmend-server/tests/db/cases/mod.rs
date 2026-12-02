@@ -33,6 +33,14 @@ pub fn all() -> Vec<(String, CaseFn)> {
         vaults::a_failed_purge_is_finished_by_the_next_pass,
         isolation::restoring_a_deleted_vault_stays_in_its_account,
     ]);
+    // R-3.3.112: the model an agent states, with and without an MCP session.
+    all.extend(cases![
+        mcp_http::a_stated_model_stays_in_its_own_session,
+        mcp_http::a_stated_model_holds_across_stateless_requests,
+        mcp_http::a_request_s_meta_model_wins_for_that_request,
+        mcp_http::a_stray_session_header_keeps_a_stateless_model,
+        mcp_http::a_session_s_model_is_not_kept_for_stateless_requests,
+    ]);
     all
 }
 

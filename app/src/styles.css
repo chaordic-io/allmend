@@ -6399,17 +6399,20 @@ svg {
 .scorecard__count,
 .scorecard__rate,
 .scorecard__pending,
+.scorecard__model,
 .scorecard__condition {
   display: block;
 }
 
 .scorecard__rate,
 .scorecard__pending,
+.scorecard__model,
 .scorecard__condition {
   color: var(--muted);
   font-size: 0.8125rem;
 }
 
+.scorecard__model,
 .scorecard__condition {
   font-weight: normal;
   white-space: normal;

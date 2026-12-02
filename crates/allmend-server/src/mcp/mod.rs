@@ -542,6 +542,11 @@ pub struct StoreResolver {
     handle: tokio::runtime::Handle,
     /// The secret an MCP session's claim instance is derived with ([`claim_instance`]).
     instance_key: [u8; 32],
+    /// The model each agent token last stated with `set_model` in a request without an MCP
+    /// session (protocol 2026-07-28 has none), for its later requests without one (R-3.3.112).
+    /// Keyed by the token, so no other token, and no vault outside its scope, sees it; kept in
+    /// memory only: after a restart the agent states it again.
+    models: Mutex<HashMap<AgentTokenId, String>>,
 }
 
 impl std::fmt::Debug for StoreResolver {
@@ -562,6 +567,32 @@ fn tool_error(e: OpenError) -> vault_mcp::ToolError {
     }
 }
 
+/// Whether rmcp serves a request without an MCP session: the way its streamable HTTP service
+/// routes it (`is_legacy_request` in rmcp 3.11), never by the `Mcp-Session-Id` header, which a
+/// stateless request may carry and rmcp then ignores. A request whose `_meta` carries what
+/// protocol 2026-07-28 requires, or whose protocol version (its `_meta`, else the
+/// `MCP-Protocol-Version` header, else 2025-03-26) has no `initialize`, is stateless; an
+/// `initialize` never reaches a tool.
+fn is_stateless(meta: &rmcp::model::RequestMetaObject, headers: &axum::http::HeaderMap) -> bool {
+    use rmcp::model::ProtocolVersion;
+    if meta
+        .missing_required_keys(&ProtocolVersion::V_2026_07_28)
+        .is_empty()
+    {
+        return true;
+    }
+    let version = meta
+        .protocol_version()
+        .or_else(|| {
+            headers
+                .get("mcp-protocol-version")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| serde_json::from_value(serde_json::Value::String(s.to_owned())).ok())
+        })
+        .unwrap_or(ProtocolVersion::V_2025_03_26);
+    !version.has_initialize()
+}
+
 impl StoreResolver {
     /// A resolver over `sessions`. Must be created inside the runtime.
     #[must_use]
@@ -572,7 +603,23 @@ impl StoreResolver {
             sessions,
             handle: tokio::runtime::Handle::current(),
             instance_key,
+            models: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The agent token of a request without an MCP session, the key its stated model is kept
+    /// under (R-3.3.112); none for a request in a session, whose server keeps it.
+    fn sessionless_token(
+        ctx: &rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Option<AgentTokenId> {
+        let parts = ctx.extensions.get::<axum::http::request::Parts>()?;
+        if !is_stateless(&ctx.meta, &parts.headers) {
+            return None;
+        }
+        parts
+            .extensions
+            .get::<AgentPrincipal>()
+            .map(|agent| agent.id.clone())
     }
 
     /// The caller for `agent`: its actor and the initialised vaults in its scope, none of them
@@ -683,6 +730,24 @@ impl vault_mcp::Resolver for StoreResolver {
         caller.instance = instance;
         Ok(caller)
     }
+
+    fn kept_model(&self, ctx: &rmcp::service::RequestContext<rmcp::RoleServer>) -> Option<String> {
+        let token = Self::sessionless_token(ctx)?;
+        self.models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&token)
+            .cloned()
+    }
+
+    fn keep_model(&self, ctx: &rmcp::service::RequestContext<rmcp::RoleServer>, model: &str) {
+        if let Some(token) = Self::sessionless_token(ctx) {
+            self.models
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(token, model.to_owned());
+        }
+    }
 }
 
 /// The claim instance of the MCP session `session` (R-3.3.79, R-3.13.8): `mcp-` and 16 hex
@@ -729,6 +794,41 @@ mod tests {
             let mut another = key;
             another[0] ^= 1;
             proptest::prop_assert_ne!(&instance, &claim_instance(&another, session.as_bytes()));
+        }
+    }
+
+    /// R-3.3.112: a request is stateless exactly when rmcp serves it without a session, by
+    /// its protocol version, whatever `Mcp-Session-Id` it carries (review finding vaultd-mcp#1).
+    #[test]
+    fn r_3_3_112_statelessness_follows_the_protocol_version_not_the_session_header() {
+        use rmcp::model::{ClientCapabilities, ProtocolVersion, RequestMetaObject};
+        let headers = |pairs: &[(&'static str, &'static str)]| {
+            let mut h = axum::http::HeaderMap::new();
+            for (k, v) in pairs {
+                h.insert(*k, axum::http::HeaderValue::from_static(v));
+            }
+            h
+        };
+        let none = RequestMetaObject::default();
+        let mut discover = RequestMetaObject::default();
+        discover.set_protocol_version(ProtocolVersion::V_2026_07_28);
+        discover.set_client_capabilities(ClientCapabilities::default());
+        let mut legacy = RequestMetaObject::default();
+        legacy.set_protocol_version(ProtocolVersion::V_2025_11_25);
+        let stray = ("mcp-session-id", "stray");
+        for extra in [&[][..], &[stray][..]] {
+            let with = |pairs: &[(&'static str, &'static str)]| headers(&[pairs, extra].concat());
+            assert!(is_stateless(&discover, &with(&[])));
+            assert!(is_stateless(
+                &none,
+                &with(&[("mcp-protocol-version", "2026-07-28")])
+            ));
+            assert!(!is_stateless(&none, &with(&[])));
+            assert!(!is_stateless(&legacy, &with(&[])));
+            assert!(!is_stateless(
+                &none,
+                &with(&[("mcp-protocol-version", "2025-11-25")])
+            ));
         }
     }
 

@@ -25,6 +25,17 @@ Every change carries an **actor**: `user:<id>`, `device:<id>` or `agent:<token-n
   to tag a sandboxed agent's edits.
 - The desktop app's own watcher attributes external edits as `external` on that device.
 
+Beside the actor, an agent's write records **its client and model** (SPEC R-3.3.111 to R-3.3.113;
+docs/proposals/agent-models.md): the MCP client's `clientInfo` name and version, automatically, and
+the model the agent states, since MCP carries none: `set_model` once per MCP session (`allmend mcp
+--model` or `ALLMEND_MODEL` until then; on `allmend-server`, a client without a session, protocol
+2026-07-28, has it kept per agent token until that token's next `set_model`), or per request in the
+request's `_meta` key `app.allmend/model`, which wins for that request; `--model` or
+`ALLMEND_MODEL` on the CLI (the flag first).
+Edits the watcher records carry neither. Undeclared shows as "model not stated"; nothing checks a
+stated model. Scorecards group by agent, by agent and model, or by agent, model and client version
+(SPEC R-3.2.47).
+
 This feeds the agent change feed in the UX (06), per-change undo (04) and undoing an actor's
 changes since a time (SPEC R-3.10.42).
 
@@ -41,6 +52,7 @@ The same tools are available over two transports:
 | Tool | Input (summary) | Notes |
 |------|-----------------|-------|
 | `list_vaults` | — | mounted or accessible vaults |
+| `set_model` | `model` | read-only (writes no file), no `vault`: the model the agent is, for the rest of the MCP session (on `allmend-server` without a session: per agent token, until its next `set_model`), recorded with the client's name and version on its writes; a request's `_meta` `app.allmend/model` wins for that request; answers `{model, client, client_version}` (SPEC R-3.3.111, R-3.3.112; assumed 2026-12-02, not confirmed) |
 | `query_tasks` | `query`, `sort?`, `group?`, `limit?` | 02-queries.md language; returns ids, titles, fields, path, line, `status_name` (an open task's `@status`) and `priority` (`high`, `medium`, `low`); `due_value` as written, `due` and `due_local` in the vault `timezone`; `assignees` (`agent:<name>` for an agent) and the task tree: `parent`, `subtasks`, `depth` and `progress` (SPEC R-3.2.32, R-3.3.77); open tasks of done or archived projects only when the query names the project (SPEC R-3.2.31) |
 | `get_task` | `id` | includes description, subtasks, backlinks; `local`: each time in UTC in the vault `timezone`; `blocked`, `blocked_by` (each blocker's id, state `open`/`done`/`cancelled`/`missing`, title and place, and its answer: `outcome`, the `ticked` options and the linked `notes`, with a note's text when it is at most 4 KiB) and `blocks` (SPEC R-3.3.78, R-3.3.80); `outcome`, its own Outcome (SPEC R-3.1.71); `context`, its `Context:` list's entries as written, null without one (SPEC R-3.3.89); `run`, the procedure run it is in (its task, procedure, `progress`, the decision it is `waiting` on, `pending` branches, whether the procedure `changed` since it started), null outside one (SPEC R-3.3.104) |
 | `get_task_context` | `id`, `exclude?`, `include?` | read-only: the task's context pack, text and links (decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links): the task as text, its `Context:` list (text bullets word for word, link bullets as links with the words after them), then the found links in rank order, at most 10 per tier, each with `reason`, `text` (a task's Outcome, a change's line; empty for a note) and `name` (what `exclude` takes); never a note's content: the agent opens the links it needs with `read_note` or `get_task`; `include` gives only the tiers named (SPEC R-3.3.89, R-3.10.34) |
@@ -61,7 +73,7 @@ The same tools are available over two transports:
 | `list_attachments` | `note?` | files that are not notes: path, size, linking notes; never the bytes |
 | `get_backlinks` | `path` or `task id` | |
 | `get_graph` | `centre?` (path or note id), `depth?` (1–3), `max_nodes?`, `tasks?`, `folder?`, `tag?` | read-only: the link graph, bounded: a note's neighbourhood, or an overview clustered by sub-folder above `max_nodes` (default 2,000); `{nodes, edges, truncated, clustered, matched}` (SPEC R-3.2.37, R-3.3.107) |
-| `vault_stats` | `kind` (`notes`, `tasks`, `actors`, `agents`, `orphans`, `broken`, `hubs`, `untouched`), `days?`, `project?`, `actor?`, `tag?`, `same_work?`, `limit?`, `cursor?`, `months?` | read-only: counts from the index and history's daily buckets, or a page of a note-health list continued with its `next`; `agents`: each agent's track record, every rate with `n` and its interval, an agent may read its own and every other agent's (§Q6 (a), assumed 2026-12-01, not confirmed; SPEC R-3.3.109); out-of-range values are `invalid_input` with `data.field` (SPEC R-3.2.36 to R-3.2.39, R-3.2.42 to R-3.2.45, R-3.3.107, R-3.3.109) |
+| `vault_stats` | `kind` (`notes`, `tasks`, `actors`, `agents`, `orphans`, `broken`, `hubs`, `untouched`), `days?`, `project?`, `actor?`, `tag?`, `same_work?`, `by?` (`agent`, `model`, `client`), `model?`, `limit?`, `cursor?`, `months?` | read-only: counts from the index and history's daily buckets, or a page of a note-health list continued with its `next`; `agents`: each agent's track record, every rate with `n` and its interval, a row per agent, per agent and model, or per agent, model and client version with `by`, only one model's work with `model` (SPEC R-3.2.47), an agent may read its own and every other agent's (§Q6 (a), assumed 2026-12-01, not confirmed; SPEC R-3.3.109); out-of-range values are `invalid_input` with `data.field` (SPEC R-3.2.36 to R-3.2.39, R-3.2.42 to R-3.2.45, R-3.3.107, R-3.3.109) |
 | `agenda` | `from`, `to` | due, start and reminder items by day |
 | `recent_changes` | `since?`, `actor?` | lets agents see what changed |
 | `note_history` | `path`, `limit?` (50) | read-only: a note's versions, newest first, as far as history keeps them, across renames, one entry per author's sitting (SPEC R-3.10.41) |
@@ -119,7 +131,8 @@ allmend attachments [--note <note>]     # files that are not notes, with the not
 allmend note new <title> [--folder F] [--template T]   # a note titled <title> (file name made portable); from template T (SPEC R-3.3.69)
 allmend templates [--json]              # the templates: the notes in the templates folder, by title
 allmend procedures [--project P] [--json]   # the procedures (notes marked type: procedure), with project and inputs (SPEC R-3.3.102)
-allmend stats [kind] [--days N] [--project KEY] [--actor A] [--tag T] [--all-work] [--limit N] [--cursor C] [--months N] [--json]   # notes, tasks, actors, agents, or a health list: orphans, broken, hubs, untouched; no kind: notes and tasks (SPEC R-3.3.108, R-3.3.110)
+allmend stats [kind] [--days N] [--project KEY] [--actor A] [--tag T] [--all-work] [--by agent|model|client] [--limit N] [--cursor C] [--months N] [--json]   # notes, tasks, actors, agents, or a health list: orphans, broken, hubs, untouched; no kind: notes and tasks (SPEC R-3.3.108, R-3.3.110, R-3.3.114)
+allmend … --as agent:claude --model claude-opus-4-5   # the model the agent is, recorded on its writes; or ALLMEND_MODEL; the flag first (SPEC R-3.3.113)
 allmend graph [--centre PATH|ID] [--depth N] [--max-nodes N] [--tasks] [--folder F] [--tag T] [--json]       # a note's neighbourhood or a clustered overview; text: nodes, then edges `a -> b (n)`
 allmend people [--json]                 # whom tasks can be assigned to: collaborators or members, agents, handles in use (SPEC R-3.3.105)
 allmend people add <name> [--handle h] [--as agent:claude]   # a local vault's collaborator in .allmend/members.json; rename <handle> <name>, remove <handle>; exit 2 in a synced vault
@@ -141,7 +154,7 @@ allmend undo <change> [--as agent:claude]   # one change (an agent: its own only
 allmend undo --since <time> [--actor <actor|people|agents|devices|apps>] [--until T] [--dry-run] [--as agent:claude]   # many, newest first; the rest listed, exit 4
 allmend file add <file> [--folder F] | file rename <path> <name> | file move <path> <folder> | file delete <path>
 allmend folder new <path>               # an empty folder (no file is written)
-allmend mcp [--as agent:<name>] [--instance <name>] [--read-only]   # stdio MCP server (one claim instance per run unless named)
+allmend mcp [--as agent:<name>] [--instance <name>] [--read-only] [--model <model>]   # stdio MCP server (one claim instance per run unless named); --model (or ALLMEND_MODEL) until the agent calls set_model
 allmend token create --name claude-laptop --role editor # agent token (needs server)
 allmend help agents                     # the full guide for agents
 allmend check --vault /vault --code K7Q2XM   # in a sandbox: the Connect dialog's "Check connection" (SPEC R-3.3.93)

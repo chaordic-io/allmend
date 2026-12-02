@@ -12,8 +12,9 @@ mod service;
 
 pub use guide::{GUIDE_CLI, GUIDE_URI, full_guide};
 pub use server::{
-    Caller, CallerVault, McpServer, PROMPTS, Resolver, SharedSession, WORK_ON_TASK, actor_for,
-    dispatch, serve_stdio, tools_for, uri,
+    Caller, CallerVault, MODEL_META_KEY, McpServer, PROMPTS, Resolver, SharedSession, WORK_ON_TASK,
+    actor_for, agent_details, dispatch, dispatch_with, meta_model, serve_stdio, set_model,
+    tools_for, uri,
 };
 pub use service::{
     Confirm, TOOLS, ToolSpec, VaultService, claim, claim_at, claim_json, context_json, refused,

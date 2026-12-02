@@ -2264,6 +2264,19 @@ pub enum StatsKind {
     Agents,
 }
 
+/// How `stats { kind: agents }` makes its rows (R-3.2.47).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoreBy {
+    /// One row per agent.
+    #[default]
+    Agent,
+    /// One row per agent and stated model.
+    Model,
+    /// One row per agent, stated model, client and client version.
+    Client,
+}
+
 /// What `stats` answers (R-3.10.47).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatsRequest {
@@ -2285,6 +2298,13 @@ pub struct StatsRequest {
     /// For `agents`: compare on the same work (R-3.2.45; default on, §Q5 (a)).
     #[serde(default)]
     pub same_work: Option<bool>,
+    /// For `agents`: the rows, per agent (default), per agent and model, or per agent, model and
+    /// client version (R-3.2.47).
+    #[serde(default)]
+    pub by: Option<ScoreBy>,
+    /// For `agents`: only the work stated with this model, exactly as stated (R-3.2.47).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 impl From<&crate::format::StatsSpec> for StatsRequest {
@@ -2302,6 +2322,8 @@ impl From<&crate::format::StatsSpec> for StatsRequest {
             actor: spec.actor.clone(),
             tag: None,
             same_work: None,
+            by: None,
+            model: None,
         }
     }
 }
@@ -2374,6 +2396,17 @@ pub struct WorkGroup {
 pub struct AgentScorecard {
     /// The agent, as its newest change spells it (`agent:claude`).
     pub agent: String,
+    /// By model or client: the row's stated model (`None`: not stated); by agent `None`
+    /// (R-3.2.47).
+    pub model: Option<String>,
+    /// By client: the row's MCP client; else `None`.
+    pub client: Option<String>,
+    /// By client: the client's version; else `None`.
+    pub client_version: Option<String>,
+    /// The models stated in the row's work (its changes and takings), in order.
+    pub models: Vec<String>,
+    /// Whether some of the row's work stated no model.
+    pub model_unstated: bool,
     /// Its claim mode (R-3.3.79), a condition that changes what it can take.
     pub claim: crate::vault::ClaimMode,
     /// What it took and how that ended.

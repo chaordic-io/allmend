@@ -13,13 +13,14 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
 
 use super::api::{
-    AgentScorecard, DayCount, Stats, StatsRequest, StatusChoice, WorkCounts, WorkGroup,
+    AgentScorecard, DayCount, ScoreBy, Stats, StatsRequest, StatusChoice, WorkCounts, WorkGroup,
 };
 use super::{ApiError, Session, project_query};
 use crate::format::ParsedNote;
+use crate::history::AgentDetails;
 use crate::history::scorecard::{
     AgentDay, Fate, KeyOf, Life, Lookups, REWORK_DAYS, Rate, SAME_WORK_MIN, Scorecards, Spread,
-    Taking, UNDO_DAYS, agent_key, split_key, task_key_of,
+    Taking, UNDO_DAYS, agent_key, card_key, split_card_key, split_key, task_key_of,
 };
 use crate::ids::TaskId;
 use crate::index::TaskRef;
@@ -38,10 +39,45 @@ struct LastSeen<'a> {
     tags: Vec<String>,
 }
 
-/// What one agent's numbers are made from, before they are counted.
+/// What one row's numbers are made from, before they are counted.
+#[derive(Default)]
 struct Sources<'a> {
     takings: Vec<&'a Taking>,
     days: (AgentDay, AgentDay, AgentDay),
+    /// The models stated in its work.
+    models: BTreeSet<String>,
+    /// Whether some of its work stated none.
+    unstated: bool,
+}
+
+impl Sources<'_> {
+    /// Notes the model of one piece of the row's work.
+    fn saw(&mut self, details: Option<&AgentDetails>) {
+        match details.and_then(|d| d.model.clone()) {
+            Some(m) => {
+                self.models.insert(m);
+            }
+            None => self.unstated = true,
+        }
+    }
+}
+
+/// What of an agent's details a row of `by` tells apart (R-3.2.47).
+fn row_details(by: ScoreBy, details: Option<&AgentDetails>) -> Option<AgentDetails> {
+    match by {
+        ScoreBy::Agent => None,
+        ScoreBy::Model => AgentDetails {
+            model: details.and_then(|d| d.model.clone()),
+            ..AgentDetails::default()
+        }
+        .non_empty(),
+        ScoreBy::Client => details.cloned().and_then(AgentDetails::non_empty),
+    }
+}
+
+/// Whether work with `details` is of the model `model` asks for (none: any).
+fn of_model(model: Option<&str>, details: Option<&AgentDetails>) -> bool {
+    model.is_none_or(|m| details.and_then(|d| d.model.as_deref()) == Some(m))
 }
 
 impl WorkCounts {
@@ -247,44 +283,19 @@ impl Session {
                 closed_with_parent: &closed,
             },
         );
+        let model = request.model.as_deref();
         let takings: Vec<&Taking> = takings
             .iter()
             .filter(|t| self.in_scope(request, scope.as_ref(), cards, &t.key))
+            .filter(|t| of_model(model, t.details.as_ref()))
             .collect();
-        let all_days = cards.agent_days(from_day, to, now, 0);
-        let undo_days = cards.agent_days(from_day, to, now, UNDO_DAYS);
-        let rework_days = cards.agent_days(from_day, to, now, REWORK_DAYS);
-        let mut sources: BTreeMap<String, Sources<'_>> = BTreeMap::new();
-        for (agent, (all, _)) in &all_days {
-            if only.as_ref().is_some_and(|a| a != agent) {
-                continue;
-            }
-            sources.insert(
-                (*agent).to_owned(),
-                Sources {
-                    takings: Vec::new(),
-                    days: (
-                        all.clone(),
-                        undo_days
-                            .get(agent)
-                            .map_or_else(AgentDay::default, |d| d.1.clone()),
-                        rework_days
-                            .get(agent)
-                            .map_or_else(AgentDay::default, |d| d.1.clone()),
-                    ),
-                },
-            );
-        }
-        for t in &takings {
-            sources
-                .entry(t.agent.clone())
-                .or_insert_with(|| Sources {
-                    takings: Vec::new(),
-                    days: Default::default(),
-                })
-                .takings
-                .push(t);
-        }
+        let sources = rows(
+            cards,
+            (from_day, to, now),
+            only.as_deref(),
+            request,
+            &takings,
+        );
         // Each taking's groups, looked up once.
         let groups: BTreeMap<&str, Vec<String>> = takings
             .iter()
@@ -299,7 +310,14 @@ impl Session {
         for (agent, s) in &sources {
             agents.push(self.scorecard(agent, s, cards, &groups, common.as_ref(), from_day, to));
         }
-        agents.sort_by(|a, b| a.agent.cmp(&b.agent));
+        agents.sort_by(|a, b| {
+            (&a.agent, &a.model, &a.client, &a.client_version).cmp(&(
+                &b.agent,
+                &b.model,
+                &b.client,
+                &b.client_version,
+            ))
+        });
         Ok(Stats::Agents {
             from: from_day,
             to,
@@ -310,10 +328,10 @@ impl Session {
         })
     }
 
-    #[allow(clippy::too_many_arguments)] // one agent's sources and the answer's shared parts
+    #[allow(clippy::too_many_arguments)] // one row's sources and the answer's shared parts
     fn scorecard(
         &self,
-        agent: &str,
+        row: &str,
         s: &Sources<'_>,
         cards: &Scorecards,
         groups: &BTreeMap<&str, Vec<String>>,
@@ -356,11 +374,18 @@ impl Session {
         let eligible: Vec<bool> = finished.iter().filter_map(|t| t.outcome).collect();
         let settled: Vec<bool> = finished.iter().filter_map(|t| t.reopened).collect();
         let (all, undo, rework) = &s.days;
+        let (agent, details) = split_card_key(row);
+        let details = details.unwrap_or_default();
         let name = cards
             .names
             .get(agent)
             .map_or_else(|| format!("agent:{agent}"), |n| format!("agent:{n}"));
         AgentScorecard {
+            model: details.model,
+            client: details.client,
+            client_version: details.client_version,
+            models: s.models.iter().cloned().collect(),
+            model_unstated: s.unstated,
             claim: self
                 .config()
                 .claim_mode(cards.names.get(agent).map_or(agent, String::as_str)),
@@ -403,6 +428,47 @@ impl Session {
             coverage,
         }
     }
+}
+
+/// Each row's sources (R-3.2.47): the day counts from `from` to `to` (UTC days, settled by
+/// `now`) of each agent, client and model the row covers, added up, and its takings; only the
+/// agent `only` and the request's model.
+fn rows<'a>(
+    cards: &Scorecards,
+    (from, to, now): (Date, Date, Timestamp),
+    only: Option<&str>,
+    request: &StatsRequest,
+    takings: &[&'a Taking],
+) -> BTreeMap<String, Sources<'a>> {
+    let by = request.by.unwrap_or_default();
+    let model = request.model.as_deref();
+    let all_days = cards.agent_days(from, to, now, 0);
+    let undo_days = cards.agent_days(from, to, now, UNDO_DAYS);
+    let rework_days = cards.agent_days(from, to, now, REWORK_DAYS);
+    let mut sources: BTreeMap<String, Sources<'a>> = BTreeMap::new();
+    for (key, (all, _)) in &all_days {
+        let (agent, details) = split_card_key(key);
+        if only.is_some_and(|a| a != agent) || !of_model(model, details.as_ref()) {
+            continue;
+        }
+        let row = card_key(agent, row_details(by, details.as_ref()).as_ref());
+        let s = sources.entry(row).or_default();
+        s.saw(details.as_ref());
+        s.days.0.add(all);
+        if let Some(d) = undo_days.get(key) {
+            s.days.1.add(&d.1);
+        }
+        if let Some(d) = rework_days.get(key) {
+            s.days.2.add(&d.1);
+        }
+    }
+    for t in takings {
+        let row = card_key(&t.agent, row_details(by, t.details.as_ref()).as_ref());
+        let s = sources.entry(row).or_default();
+        s.saw(t.details.as_ref());
+        s.takings.push(t);
+    }
+    sources
 }
 
 /// The window of `days` UTC days ending `now`: its first day, its last, and the first day's

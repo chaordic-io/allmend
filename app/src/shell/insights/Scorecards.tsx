@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
-import type { AgentScorecard, Rate, Stats, VaultId } from "../../core/types";
+import type { AgentScorecard, Rate, ScoreBy, Stats, VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
@@ -47,6 +47,25 @@ export function durationText(intl: IntlShape, minutes: number): string {
   return unit(minutes / (24 * 60), "day");
 }
 
+/** The model a row's work was done with, as the agent stated it (R-3.6.134): its model, the models of its work, or "Model not stated". */
+export function modelText(t: T, intl: IntlShape, card: AgentScorecard): string {
+  const models = card.model === null ? card.models : [card.model];
+  if (models.length === 0) return t("scorecard.modelNone");
+  const values = { count: models.length, models: intl.formatList(models, { type: "conjunction" }) };
+  return card.model === null && card.model_unstated ? t("scorecard.modelPartly", values) : t("scorecard.model", values);
+}
+
+/** A row's client and its version as one name: "claude-code 2.1.3". */
+function clientName(client: string, version: string | null): string {
+  return version === null ? client : `${client} ${version}`;
+}
+
+/** A row's client and its version, when the row is one client's (R-3.6.134). */
+function clientText(t: T, card: AgentScorecard): string | null {
+  if (card.client === null) return null;
+  return t("scorecard.client", { client: clientName(card.client, card.client_version) });
+}
+
 /** The card's sentences for one agent (R-3.6.132). */
 export function TrackRecordSentences({ card }: { readonly card: AgentScorecard }) {
   const t = useT();
@@ -71,6 +90,8 @@ export function TrackRecordSentences({ card }: { readonly card: AgentScorecard }
   if (card.outcomes.n > 0) sentences.push(t("scorecard.outcomesSentence", { hits: card.outcomes.hits, n: card.outcomes.n }));
   // Work done outside Allmend's attribution is invisible here; say when it may be (§3.2).
   if (w.external > 0) sentences.push(t("scorecard.external", { count: w.external }));
+  // As the agent stated it: nothing checks it (R-3.6.134).
+  sentences.push(modelText(t, intl, card));
   sentences.push(t("scorecard.cost"));
   return <p className="scorecard__sentences">{sentences.join(" ")}</p>;
 }
@@ -251,6 +272,20 @@ function groupName(t: T, group: string): string {
   return group.startsWith("project:") ? t("scorecard.group.project", { key: group.slice("project:".length) }) : group;
 }
 
+/** A row's name: the agent's; by model, also its model; by client, also its client and version (R-3.6.134). */
+function rowName(t: T, by: ScoreBy, name: string, card: AgentScorecard): string {
+  if (by === "agent") return name;
+  const row = card.model === null ? t("scorecard.nameNoModel", { name }) : t("scorecard.nameModel", { name, model: card.model });
+  if (by === "model") return row;
+  // Rows that differ only in client version get distinct names (review question app-ui#2; assumed 2026-12-02, not confirmed).
+  return card.client === null ? t("scorecard.nameNoClient", { row }) : t("scorecard.nameClient", { row, client: clientName(card.client, card.client_version) });
+}
+
+/** A row's key: its agent, model, client and client version. */
+function rowKey(card: AgentScorecard): string {
+  return [card.agent, card.model ?? "", card.client ?? "", card.client_version ?? ""].join("\u001f");
+}
+
 /** An agent's work per project and tag, and its finished tasks per week (R-3.6.133). */
 function Breakdown({ card, name }: { readonly card: AgentScorecard; readonly name: string }) {
   const t = useT();
@@ -273,15 +308,16 @@ function Breakdown({ card, name }: { readonly card: AgentScorecard; readonly nam
 }
 
 /** The comparison table and what it compares (R-3.6.133). */
-export function AgentComparisonResult({ vault, stats, revision }: { readonly vault: VaultId; readonly stats: Extract<Stats, { kind: "agents" }>; readonly revision: number }) {
+export function AgentComparisonResult({ vault, stats, revision, by = "agent" }: { readonly vault: VaultId; readonly stats: Extract<Stats, { kind: "agents" }>; readonly revision: number; readonly by?: ScoreBy }) {
   const t = useT();
   const intl = useIntl();
   const nameOf = useActorName(vault, revision);
   const [sort, setSort] = useState("");
   if (stats.agents.length === 0) return <p className="section__status">{t("scorecard.noAgents")}</p>;
-  // In name order of the names shown (R-3.6.133), also between rows a chosen column ties.
-  const collator = new Intl.Collator(intl.locale);
-  const byName = (a: AgentScorecard, b: AgentScorecard) => collator.compare(nameOf(a.agent), nameOf(b.agent));
+  // In name order of the names shown (R-3.6.133), also between rows a chosen column ties; the
+  // numbers in a name by value, so claude-code 2.9.0 comes before 2.10.0 (R-3.6.134).
+  const collator = new Intl.Collator(intl.locale, { numeric: true });
+  const byName = (a: AgentScorecard, b: AgentScorecard) => collator.compare(rowName(t, by, nameOf(a.agent), a), rowName(t, by, nameOf(b.agent), b));
   const rows = [...stats.agents].sort((a, b) => (sort === "" ? 0 : sortValue(b, sort) - sortValue(a, sort)) || byName(a, b));
   const compared = stats.same_work;
   return (
@@ -308,9 +344,11 @@ export function AgentComparisonResult({ vault, stats, revision }: { readonly vau
           </thead>
           <tbody>
             {rows.map((card) => (
-              <tr key={card.agent}>
+              <tr key={rowKey(card)}>
                 <th scope="row">
                   {nameOf(card.agent)}
+                  <span className="scorecard__model">{modelText(t, intl, card)}</span>
+                  {card.client !== null && <span className="scorecard__model">{clientText(t, card)}</span>}
                   <span className="scorecard__condition">{t(card.claim === "assigned" ? "agentsPage.claim.assigned" : "agentsPage.claim.unassigned")}</span>
                 </th>
                 {COLUMNS.map(([key]) => (
@@ -323,7 +361,7 @@ export function AgentComparisonResult({ vault, stats, revision }: { readonly vau
         </table>
       </div>
       {rows.map((card) => (
-        <Breakdown key={card.agent} card={card} name={nameOf(card.agent)} />
+        <Breakdown key={rowKey(card)} card={card} name={rowName(t, by, nameOf(card.agent), card)} />
       ))}
       <HowCounted />
       <p className="section__status">{t("stats.utcDays")}</p>
@@ -340,16 +378,35 @@ export function AgentComparison({ vault, days }: { readonly vault: VaultId; read
   const [project, projectField] = useProjectChoice(vault);
   const [tag, setTag] = useState("");
   const [sameWork, setSameWork] = useState(true);
+  const [by, setBy] = useState<ScoreBy>("agent");
+  // The rows are named by the `by` they were asked with, not the choice made since: a reload
+  // keeps showing the previous answer until the new one arrives.
   const stats = useLoad(
-    () => core.stats(vault, { kind: "agents", days, project: project === "" ? null : project, tag: tag === "" ? null : tag, same_work: sameWork }),
-    [core, vault, days, project, tag, sameWork, revision],
+    async () => ({
+      by,
+      value: await core.stats(vault, { kind: "agents", days, project: project === "" ? null : project, tag: tag === "" ? null : tag, same_work: sameWork, by }),
+    }),
+    [core, vault, days, project, tag, sameWork, by, revision],
   );
+  const byOptions: readonly { readonly value: ScoreBy; readonly label: string }[] = [
+    { value: "agent", label: t("scorecard.by.agent") },
+    { value: "model", label: t("scorecard.by.model") },
+    { value: "client", label: t("scorecard.by.client") },
+  ];
   return (
     <section className="scorecard-comparison" aria-labelledby={headingId}>
       <h2 id={headingId} className="insights__heading">
         {t("scorecard.heading")}
       </h2>
       <div className="insights__filters">
+        <Choice
+          label={t("scorecard.by")}
+          value={by}
+          options={byOptions}
+          onChange={(value) => {
+            setBy(byOptions.find((o) => o.value === value)?.value ?? "agent");
+          }}
+        />
         {projectField}
         <TagField onTag={setTag} />
         <label className="insights__check">
@@ -365,7 +422,9 @@ export function AgentComparison({ vault, days }: { readonly vault: VaultId; read
       </div>
       {stats.status === "loading" && <p className="section__status">{t("list.loading")}</p>}
       {stats.status === "error" && <CoreErrorMessage error={stats.error} />}
-      {stats.status === "ready" && stats.value.kind === "agents" && <AgentComparisonResult vault={vault} stats={stats.value} revision={revision} />}
+      {stats.status === "ready" && stats.value.value.kind === "agents" && (
+        <AgentComparisonResult vault={vault} stats={stats.value.value} revision={revision} by={stats.value.by} />
+      )}
     </section>
   );
 }

@@ -1735,7 +1735,14 @@ export interface StatsRequest {
   readonly tag?: string | null;
   /** For `agents`: compare on the same work (default true, R-3.2.45). */
   readonly same_work?: boolean | null;
+  /** For `agents`: a row per agent (default), per agent and model, or per agent, model and client version (R-3.2.47). */
+  readonly by?: ScoreBy | null;
+  /** For `agents`: only the work stated with this model, exactly as stated (R-3.2.47). */
+  readonly model?: string | null;
 }
+
+/** session::api::ScoreBy (R-3.2.47): what one row of the agents' stats is. */
+export type ScoreBy = "agent" | "model" | "client";
 
 /** history::scorecard::Rate (R-3.2.44): a proportion with its count and 95% Wilson interval. */
 export interface Rate {
@@ -1774,6 +1781,15 @@ export interface WorkCounts {
 export interface AgentScorecard {
   /** As its newest change spells it: `agent:claude`. */
   readonly agent: string;
+  /** By model or client: the row's model as the agent stated it (null: not stated); by agent null (R-3.2.47). */
+  readonly model: string | null;
+  /** By client: the row's MCP client and its version; else null. */
+  readonly client: string | null;
+  readonly client_version: string | null;
+  /** The models stated in the row's work, in order. */
+  readonly models: readonly string[];
+  /** Whether some of the row's work stated no model. */
+  readonly model_unstated: boolean;
   readonly claim: ClaimMode;
   readonly work: WorkCounts;
   readonly finish_rate: Rate;

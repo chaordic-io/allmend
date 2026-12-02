@@ -16,7 +16,7 @@ use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use vault_core::format::{Edit, FindReplaceError, find_replace_edits, parse_task_line};
-use vault_core::history::{Actor, ChangeFilter, ChangeId, ChangeRecord};
+use vault_core::history::{Actor, AgentDetails, ChangeFilter, ChangeId, ChangeRecord};
 use vault_core::ids::{NoteId, TaskId};
 use vault_core::index::BacklinkTarget;
 use vault_core::model::{DateValue, Frontmatter, KnownKey};
@@ -26,7 +26,8 @@ use vault_core::ops::{
 use vault_core::paths::VaultPath;
 use vault_core::query;
 use vault_core::session::api::{
-    GraphRequest, HealthKind, HealthRequest, SearchRequest, SearchScope, StatsKind, StatsRequest,
+    GraphRequest, HealthKind, HealthRequest, ScoreBy, SearchRequest, SearchScope, StatsKind,
+    StatsRequest,
 };
 use vault_core::session::{
     ApiError, Applied, ClaimResult, ContextOptions, ContextPack, NoteWrite, OpFn, ReleaseResult,
@@ -54,10 +55,16 @@ pub struct ToolSpec {
 }
 
 /// Every tool, in the order of 03's table, plus `capture`.
-pub const TOOLS: [ToolSpec; 31] = [
+pub const TOOLS: [ToolSpec; 32] = [
     ToolSpec {
         name: "list_vaults",
         description: "The vaults this server serves.",
+        read_only: true,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "set_model",
+        description: "Says which model you are, for the rest of this session: call it once at the start with the model's name as your provider writes it (`claude-opus-4-5`). Every change you make then records it, with your MCP client and its version, so people can see how each model does their work; changes without it show as \"model not stated\". Writes no file. Answers the model, client and client version recorded.",
         read_only: true,
         destructive: false,
     },
@@ -260,6 +267,9 @@ pub struct VaultService {
     /// Whether the last re-read in [`VaultService::refreshed`] failed, so a failure that
     /// persists across requests is logged as an error once, when it starts (E9).
     reread_failing: Arc<AtomicBool>,
+    /// What the calls' agent writes record beside the actor: an MCP caller's client and model
+    /// (R-3.3.112); `None` keeps what the vault has set.
+    details: Option<AgentDetails>,
 }
 
 fn invalid(message: impl Into<String>) -> ToolError {
@@ -423,7 +433,15 @@ impl VaultService {
             confirm: Confirm::None,
             config_modes: false,
             reread_failing: Arc::new(AtomicBool::new(false)),
+            details: None,
         }
+    }
+
+    /// The same service, its agent writes recording `details` (R-3.3.112).
+    #[must_use]
+    pub fn with_agent_details(mut self, details: Option<AgentDetails>) -> Self {
+        self.details = details;
+        self
     }
 
     /// The same service, claiming as `instance` (R-3.3.79).
@@ -582,6 +600,8 @@ impl VaultService {
             ));
         }
         let mut guard = self.session();
+        // For this call only: the session may be shared with other callers (R-3.3.112).
+        let _details = guard.vault().agent_details_scope(self.details.clone());
         let s = &mut *guard;
         match name {
             "list_vaults" => {
@@ -635,6 +655,11 @@ impl VaultService {
             "list_people" => list_people(s, &parse_args(args)?),
             "restore_version" => restore_version(s, &parse_args(args)?, actor),
             "undo" => undo_tool(s, parse_args(args)?, actor),
+            // A session's state, answered by the MCP server (`dispatch`), not a vault's tool.
+            "set_model" => Err(ToolError::new(
+                "unknown_tool",
+                "`set_model` is answered by the MCP server",
+            )),
             _ => recent_changes(s, &parse_args(args)?),
         }
     }
@@ -1580,6 +1605,18 @@ fn get_graph(s: &Session, a: args::GetGraph) -> Result<Value, ToolError> {
 
 /// `vault_stats` (R-3.3.107, R-3.3.109): the session's `stats` or a page of `note_health`.
 fn vault_stats(s: &Session, a: &args::VaultStats) -> Result<Value, ToolError> {
+    let by = match a.by.as_deref() {
+        None => None,
+        Some("agent") => Some(ScoreBy::Agent),
+        Some("model") => Some(ScoreBy::Model),
+        Some("client") => Some(ScoreBy::Client),
+        Some(other) => {
+            return Err(
+                invalid(format!("by must be agent, model or client, not `{other}`"))
+                    .with_data(json!({ "field": "by" })),
+            );
+        }
+    };
     let stats = |kind| {
         s.stats(&StatsRequest {
             kind,
@@ -1588,6 +1625,8 @@ fn vault_stats(s: &Session, a: &args::VaultStats) -> Result<Value, ToolError> {
             actor: a.actor.clone(),
             tag: a.tag.clone(),
             same_work: a.same_work,
+            by,
+            model: a.model.clone(),
         })
         .map(|v| json!(v))
         .map_err(with_field)

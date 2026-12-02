@@ -1,7 +1,9 @@
 // Agent scorecards through the real core (docs/proposals/agent-scorecards.md §5): an agent claims
 // and finishes two tasks with the real CLI, a person undoes one completion in the Changes feed,
 // and the agent's card says so in its track record (R-3.6.132); the Insights page's People and
-// agents tab lists the agent in its comparison (R-3.6.133).
+// agents tab lists the agent in its comparison (R-3.6.133). The agent states its model, once with
+// `--model` and once with `ALLMEND_MODEL` (R-3.3.113): the card names both models and Insights
+// compares them row by row (R-3.6.134).
 import { execFileSync } from "node:child_process";
 import { shot } from "./app";
 import { cliBinary, expect, test } from "./fixtures";
@@ -20,12 +22,13 @@ test("R-3.6.132, R-3.6.133: an agent finishes two tasks, a person undoes one, an
     `${await vault.read("Inbox.md")}- [ ] Draft the changelog @assign(agent:scout) @id(t-chlg)\n- [ ] Tidy the README @assign(agent:scout) @id(t-rdme)\n`,
   );
   await app.waitForText("Tidy the README", 15_000);
-  // The agent takes and finishes both, as an agent does without MCP (R-3.3.92).
-  const cli = (...args: string[]) => execFileSync(cliBinary, [...args, "--as", "agent:scout", "--vault", root], { encoding: "utf8" });
-  for (const id of ["t-chlg", "t-rdme"]) {
-    cli("claim", id);
-    cli("done", id);
-  }
+  // The agent takes and finishes both, as an agent does without MCP (R-3.3.92), the first as
+  // Opus (`--model`), the second as Sonnet (`ALLMEND_MODEL`).
+  const cli = (env: NodeJS.ProcessEnv, ...args: string[]) => execFileSync(cliBinary, [...args, "--as", "agent:scout", "--vault", root], { encoding: "utf8", env: { ...process.env, ...env } });
+  cli({ ALLMEND_MODEL: "" }, "claim", "t-chlg", "--model", "claude-opus-4-5");
+  cli({ ALLMEND_MODEL: "" }, "done", "t-chlg", "--model", "claude-opus-4-5");
+  cli({ ALLMEND_MODEL: "claude-sonnet-4-5" }, "claim", "t-rdme");
+  cli({ ALLMEND_MODEL: "claude-sonnet-4-5" }, "done", "t-rdme");
   await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[x\] Tidy the README/m);
 
   // A person undoes the newest completion in the Changes feed.
@@ -37,14 +40,17 @@ test("R-3.6.132, R-3.6.133: an agent finishes two tasks, a person undoes one, an
   await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[ \] Tidy the README/m);
 
   // The card's track record: two taken and finished, too few to say, one change undone and one
-  // task reopened by someone else, and its line reworked (counts so far; the rates wait for their days).
+  // task reopened by someone else (counts so far; the rates wait for their days).
   await app.click({ role: "link", name: /^Agents/ });
   const card = { role: "article", name: "scout (agent)" } as const;
   await app.waitFor(card, 15_000);
   await app.waitFor({ role: "region", name: "Track record (last 30 days)", within: card }, 15_000);
   await app.waitForText("Took 2 tasks and finished 2 (too few to say).", 15_000);
-  // R-3.2.43: the undo also changed a line the agent added, so that line counts as reworked too.
-  await app.waitForText("Afterwards, by someone else: 1 change undone, 1 task reopened, and 1 line reworked.", 15_000);
+  // R-3.2.43: the line the undo changed back is the undo, not rework as well (product owner,
+  // 2026-12-02; this journey's old "and 1 line reworked" was the rule it replaced).
+  await app.waitForText("Afterwards, by someone else: 1 change undone and 1 task reopened.", 15_000);
+  // R-3.6.134: the models, as the agent stated them.
+  await app.waitForText("Models, as stated by the agent: claude-opus-4-5 and claude-sonnet-4-5.", 15_000);
   await app.waitForText("Cost: not reported.", 15_000);
   await shot(app, testInfo, "track record");
 
@@ -58,4 +64,10 @@ test("R-3.6.132, R-3.6.133: an agent finishes two tasks, a person undoes one, an
   await app.evaluate<boolean>(openDetails(".scorecard__breakdown"));
   await app.waitFor({ role: "img", name: /^Tasks finished per week: 2 in total/ }, 15_000);
   await shot(app, testInfo, "agents comparison");
+  // Per agent and model (R-3.6.134): a row for each model, each with its own task.
+  await app.select({ role: "combobox", name: "Compare", within: comparison }, "Agents and models");
+  await app.waitForText("Breakdown: scout (agent), claude-opus-4-5", 15_000);
+  await app.waitForText("Breakdown: scout (agent), claude-sonnet-4-5", 15_000);
+  await app.waitForText("Model, as stated by the agent: claude-sonnet-4-5.", 15_000);
+  await shot(app, testInfo, "agents comparison by model");
 });

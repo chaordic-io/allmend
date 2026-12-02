@@ -11,6 +11,15 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct NoArgs {}
 
+/// `set_model` (R-3.3.112).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetModel {
+    /// The model you are, as your provider writes it, e.g. `claude-opus-4-5`. Recorded with
+    /// every change you make in this session.
+    pub model: String,
+}
+
 /// `query_tasks`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -428,6 +437,11 @@ pub struct VaultStats {
     /// `agents`: compare on the same work (default true): only projects and tags where each
     /// agent took 5 or more tasks.
     pub same_work: Option<bool>,
+    /// `agents`: one row per `agent` (default), per agent and stated `model`, or per agent,
+    /// model and `client` version.
+    pub by: Option<String>,
+    /// `agents`: only the work stated with this model, exactly as stated.
+    pub model: Option<String>,
     /// A health list: entries per page (default 50, at most 500).
     pub limit: Option<usize>,
     /// A health list: the previous page's `next`.

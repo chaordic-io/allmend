@@ -13,9 +13,10 @@ owns: []
 Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (ENVIRONMENT.md
 "Setting up on another computer", incl. the RUSTUP_TOOLCHAIN trap) and Rust moved to 1.100.1 (owner).
 Committed through agent scorecards = TEST BUILD 5 (verified 2026-12-01; §Q1–6 and review Qs assumed).
-Next: private docs out of git, then model in agent identity. LikeC4 dropped (owner 2026-12-01: Mermaid's C4
+Then model in agent identity (verified 2026-12-02; Q1–5 + 2 review Qs assumed). Next: PDF search. LikeC4 dropped (owner 2026-12-01: Mermaid's C4
 diagrams instead; decision). Cmd+W built (macOS unverified: menu, labels); embeds ≤ 50 notes; §Q of
 notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source" wraps.
+Owner's private notes (business, candidate products): gitignored allmend-private/, never committed.
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
@@ -53,18 +54,16 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
   lazy description vs Outcome; handoff follow-ups; app sync's 13; launch plan's 3 (private/launch.md).
 - New, assumed (2026-12-01): Cmd+W keeps the window open when notes can't be saved (R-3.6.107); the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
   outline 1–4 and split-pane Cmd+W (decision 2026-12-01-the-outline-is-in-the-formatting-toolbar-…).
+- New, assumed (2026-12-02): agent models Q1–5 (proposals/agent-models.md), per-token model in server memory,
+  client-row names; an undo no longer counts as rework (owner: rec.).
 - New, assumed (2026-12-01): a closed editor's kept text is saved before the notes tree renames, moves or deletes its note (refused if it can't be), and before its vault closes (the vault stays open while it can't be) (R-3.6.109).
 - Unverified on real machines: Docker Desktop lock/change (docs/spikes/2026-11-30-…); Windows Give line.
 
 ## In progress
 
-THEN (owner 2026-12-01, before PDF search): model in agent identity ("Scorecards are useless without
-a model"): who + client/version (clientInfo) + declared model on every history write; scorecards by
-model, in Insights. Later, after sync: share scorecards in a team, optionally publicly ("real world
-evals" by task type/complexity). Decision + proposal first.
-Q for owner: an undo counts as undone + reopened + reworked; exclude undo from rework? (rec. yes).
+PDF contents in search (row 11b; proposals/pdf-search.md, §Q on recommended, assumed). Starting.
 
 ## State
 
-- Last commits: TEST BUILD 5 (agent scorecards), 24ebe7e (UX batch), a15d739 (insights), f1c0cc4 (people-and-agents list), 685297e (procedures).
+- Last commits: model in agent identity (2026-12-02), 3114c0f TEST BUILD 5 (agent scorecards), b0a6afe (UX batch), 6ed0071 (insights), f1c0cc4 (people-and-agents list), 685297e (procedures).
 - Review: 173/173 unit-lens pairs current, 0 open findings (after step 6).
