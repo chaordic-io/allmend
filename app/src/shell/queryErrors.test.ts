@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.26: every query parse error the core can report has words in the catalogues. This reads
 // the Rust enum (crates/vault-core/src/query/error.rs), so a new kind there fails here first.
 import { readFileSync } from "node:fs";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // End-to-end journeys (a slow suite, run by the main session: `make app-e2e-desktop`,
 // `make app-e2e-web`). Not part of `make check`.
 import { defineConfig } from "@playwright/test";

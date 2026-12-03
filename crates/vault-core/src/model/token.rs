@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Task metadata tokens `@key(value)` and `@key` (R-3.1.13 to R-3.1.18).
 
 use std::fmt;

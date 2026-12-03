@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The note editors on the page, for tests of what happens to them as panes and tabs change.
 import { waitFor } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";

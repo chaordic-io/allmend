@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.13, R-3.6.14 (docs/decisions/2026-11-28-links-in-a-task-title-open-on-a-click-the-rest-of-the-title-.md):
 // a link in a task row's title opens on a click (Ctrl/Cmd+click too) and Mod+Enter opens the
 // first one; a click anywhere else on the title, the space after the text included, edits it.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The file watcher (native only; R-3.3.13): notices changes to the vault folder, records the
 //! ones made outside any vault in history, and reports every file that changed on disk.
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Statuses, named priorities and done or archived projects through the session (R-3.1.65 to
 //! R-3.1.67, R-3.2.30, R-3.2.31, R-3.10.24;
 //! docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md,

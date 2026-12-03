@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The status toggle's choice per list, per device (R-3.6.45): a UI setting, not vault content,
 // so it lives in the browser's storage. Storage can be missing or refuse (a private window, a
 // preview): the list then shows "To do".

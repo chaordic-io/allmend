@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Members, invites, handles, roles and the last-owner rule.
 
 use std::sync::Arc;

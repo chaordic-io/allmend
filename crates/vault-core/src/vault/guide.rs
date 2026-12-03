@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The agent guide (R-3.3.3, R-3.3.71 to R-3.3.74): the block Allmend keeps in a vault's
 //! `AGENTS.md`, its refresh when a newer version opens the vault, and the reference sections
 //! the full guide (`allmend help agents`, the MCP resource `allmend://guide`) adds to it.

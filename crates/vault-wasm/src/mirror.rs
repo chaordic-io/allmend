@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The browser vault's storage bridge (R-3.12.1 to R-3.12.4; decision
 //! `docs/decisions/2026-11-25-web-client-storage-bridge-in-memory-mirror-flushed-through-j.md`).
 //!

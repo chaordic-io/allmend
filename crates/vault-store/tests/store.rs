@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The vault store against `SeaweedFS` (E5): vaults, blobs, commits and their ordering, the log,
 //! manifests and snapshots (`docs/SPEC.md` 3.5).
 

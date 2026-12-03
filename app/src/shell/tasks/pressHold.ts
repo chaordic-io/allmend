@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.47's narrow rows (below 768 px): the selected or focused row shows its actions on a line
 // of their own, so a row that gains or loses selection or focus grows or shrinks by that line.
 // Both change on mousedown (the row is selected then, and the browser moves focus then), so a row

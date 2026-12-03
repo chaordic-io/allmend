@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The live view's blocks and the toolbar's line formats through the real core (R-3.6.50,
 // R-3.6.51, R-3.6.53): the cursor lands after a marker the toolbar puts in, numbered items keep
 // their numbers, quotes and code blocks show as such off the cursor's line, and the code block

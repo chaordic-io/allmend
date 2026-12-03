@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Ranked search (R-3.2.29, R-3.10.5): the full text through the device's search index, the
 //! query-language terms through the query engine, and the hits with their snippets. The index
 //! follows every change the session takes in (`Session::search_changed`).

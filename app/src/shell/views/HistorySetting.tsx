@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings, "Version history" (R-3.6.113; R-3.3.100): how long each mounted vault's history keeps
 // every change, written into its config.toml by the core as one change by this app.
 import { useId, useState } from "react";

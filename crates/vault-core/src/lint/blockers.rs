@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `unknown-blocker` and `blocker-cycle` (R-3.1.70): a `@blocked-by` id no task has, and the
 //! tasks whose blockers lead back to them. Cycles are found with an iterative Tarjan over the
 //! resolved edges, linear in tasks plus edges and without recursion, so no chain of blockers,

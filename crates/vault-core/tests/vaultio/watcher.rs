@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The watcher on a real folder (R-3.3.13).
 
 use std::fs;

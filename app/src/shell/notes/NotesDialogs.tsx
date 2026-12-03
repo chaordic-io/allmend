@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { useId, useState, type ReactNode } from "react";
 import { useT } from "../../i18n/useT";
 import { Dialog } from "../Dialog";

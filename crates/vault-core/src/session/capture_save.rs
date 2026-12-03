@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Saving quick capture (R-3.7.15, R-3.10.8): the `#Name` project, the list's defaults, and new
 //! projects made on the way (R-3.3.58).
 

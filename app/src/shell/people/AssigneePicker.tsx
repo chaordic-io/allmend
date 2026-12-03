@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.122: the assignee combobox. One field that autocompletes over the vault's people list
 // (collaborators or members, agents, handles in use), adds a typed name as a collaborator in a
 // local vault, and assigns a handle on no list. The WAI-ARIA combobox pattern: DOM focus stays in

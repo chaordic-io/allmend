@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `allmend claim`, `release` and `next` (R-3.3.79, R-3.4.30): the binary on a folder, many
 //! processes racing for one task, and devices racing through a real `allmend-server` on a real S3
 //! store (`SeaweedFS`, through `test-support`; Docker or Podman is required, E5).
@@ -478,12 +479,10 @@ fn r_3_4_30_devices_claiming_through_allmend_server() {
     let url = remote["server"].as_str().unwrap().to_owned();
     remote["server"] = json!("http://127.0.0.1:9");
     fs::write(&remote_file, remote.to_string()).unwrap();
-    let creds_file = dead.join(".allmend/local/credentials");
-    let creds_path = if creds_file.is_file() {
-        creds_file
-    } else {
-        h.join("allmend/credentials")
-    };
+    // The login is in the user's file, never in the vault (decision
+    // 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va).
+    assert!(!dead.join(".allmend/local/credentials").exists());
+    let creds_path = h.join("allmend/credentials");
     let mut creds: Value = serde_json::from_str(&fs::read_to_string(&creds_path).unwrap()).unwrap();
     creds["http://127.0.0.1:9"] = creds[&url].clone();
     fs::write(&creds_path, creds.to_string()).unwrap();
@@ -496,7 +495,7 @@ fn r_3_4_30_devices_claiming_through_allmend_server() {
 }
 
 /// A local vault holding [`TASKS`] whose remote is set but has no login (no credentials in
-/// the vault or under `home`, the keyring off).
+/// `home`, the keyring off).
 fn vault_without_login() -> (tempfile::TempDir, tempfile::TempDir) {
     let (home, dir) = local_vault();
     fs::write(

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The PDF helper's page loop (R-3.2.48) on any bytes: it ends with a document state, or with
 //! pages, skips and done, every line it writes one the parent reads. The time limit is the
 //! parent's; libFuzzer's `-timeout` stands in for it here.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The conditional-write probe against `SeaweedFS` and against a store that ignores
 //! `If-None-Match` (R-3.5.8), and the configuration on a real store (R-3.5.12).
 

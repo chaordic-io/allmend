@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Stands in for `elkjs` (EPL-2.0 or GPL-3.0), which Mermaid loads only for its optional ELK layout:
 // that licence is not on the allow list (deny.toml), so the app ships without it (R-3.6.48). A
 // diagram that asks for the ELK layout gets this error, which the editor shows in the UI's

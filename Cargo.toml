@@ -17,7 +17,12 @@ exclude = ["crates/vault-core/fuzz"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
-license = "LicenseRef-Proprietary"
+# AGPL-3.0-or-later (decision 2026-11-28-client-and-sync-server-are-agpl-3-0-…); the holder and
+# the repository: docs/proposals/publishing-pass.md Q1 and Q6 (assumed 2026-12-02, not confirmed).
+# Nothing is published to crates.io (Q4).
+license = "AGPL-3.0-or-later"
+authors = ["Wille Faler"]
+repository = "https://github.com/chaordic-io/allmend"
 publish = false
 
 # Shared dependency versions. Crates opt in with `name.workspace = true` (and add features locally).

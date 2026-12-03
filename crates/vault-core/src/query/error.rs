@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Parse errors: a byte span and a message key the UI localises (R-3.2.18).
 
 use serde::{Deserialize, Serialize};

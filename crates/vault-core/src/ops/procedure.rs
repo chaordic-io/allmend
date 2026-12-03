@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Procedures as operations (R-3.1.77 to R-3.1.79; docs/proposals/procedures.md): marking a
 //! note a procedure, starting a run (the procedure's main path copied into a note as real
 //! tasks), and continuing a run when a decision is decided (the chosen option's section added

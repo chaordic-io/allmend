@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The core's spans are UTF-8 byte offsets (crates/vault-core/src/model/mod.rs `Span`); the DOM
 // and CodeMirror count UTF-16 code units. This converts between them for one text. It reads no
 // markdown: it only counts bytes per character.

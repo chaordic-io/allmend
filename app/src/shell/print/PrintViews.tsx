@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What a note and a task list print as (R-3.6.52): a note as it reads in the normal view (the
 // read-only renderer embeds share, ./ReadOnlyNote.tsx), a task list as shown
 // (./TaskListPrint.tsx), each under a header with its name, vault and the print date. Static: no

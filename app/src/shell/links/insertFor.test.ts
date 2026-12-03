@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 import type { NotePath, SearchHit } from "../../core/types";
 import { createDemoCore } from "../../test/demoData";

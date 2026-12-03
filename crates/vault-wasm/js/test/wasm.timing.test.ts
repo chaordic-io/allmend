@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The frame budgets of the built WASM package in Node (R-3.6.49, R-3.6.102). Timing tests skip
 // themselves under coverage, and `make wasm-js-test` runs every `*.timing.test.ts` again without
 // it (decision 2026-11-30-timing-claims-are-measured-without-coverage-instrumentation;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The canonical printer (R-3.2.18): `Query::to_string()` gives text that parses back to the same
 //! query. The filter comes first on one line, then `sort:` and `group:` lines.
 

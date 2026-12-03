@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The core commands (`core_*`): the UI's `CoreApi` (`app/src/core/api.ts`) mapped onto one
 //! `vault_core::session::Session` per open vault (SPEC 3.10). The shell holds no format logic: it
 //! opens folders, keeps the sessions, runs each vault's file watcher, and forwards events.

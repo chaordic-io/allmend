@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Who made a change (docs/spec/03-agents-mcp-cli.md "Attribution"; R-3.3.8).
 
 use std::fmt;

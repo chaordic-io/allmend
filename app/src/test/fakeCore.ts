@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // An in-memory CoreApi for component tests and the screenshot demo only. It holds
 // already-structured data (what the real core would return); it never parses markdown (E12).
 // Production code never imports it (app/src/architecture.test.ts).

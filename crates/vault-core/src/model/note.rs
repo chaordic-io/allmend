@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Notes and their frontmatter (R-3.1.5 to R-3.1.7).
 
 use std::collections::BTreeMap;

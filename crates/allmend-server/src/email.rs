@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Email addresses as account identifiers (R-3.8.1).
 //!
 //! An address is normalised once, when it enters the server: surrounding whitespace removed,

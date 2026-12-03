@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Golden tests: every note in `golden/` is parsed and its JSON compared with the reviewed
 //! snapshot in `snapshots/`. The snapshots pin the published format and the JSON shape other
 //! clients read (R-3.1.4 to R-3.1.24).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The two AppDriver implementations: the desktop app through tauri-driver (WebDriver) and a
 // browser page through Playwright.
 import { spawn, type ChildProcess } from "node:child_process";

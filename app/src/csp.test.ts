@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.40: the content security policies, pinned. Attachments widen them by one source only:
 // `blob:` images (an embed is an <img> of the file's bytes). pdf.js runs under them unchanged: its
 // worker and files come from the app ('self'), and it needs no `unsafe-eval` (attachments/pdf.ts).

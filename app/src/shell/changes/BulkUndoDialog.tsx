@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Undo all from <actor> since <time>" (R-3.6.114; docs/proposals/version-history.md step 4,
 // §Q-a 4 (a)): a dry run first says how many changes and files it covers and which can't be
 // undone; Confirm undoes what is clean, newest first, and reports the rest; "Undo" then takes

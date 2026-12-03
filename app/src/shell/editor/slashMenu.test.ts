@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.99: where a typed "/" opens the menu, which items match what follows it, and the diagram
 // fence it writes. The menu only offers: prose with a "/" types as before.
 import { EditorSelection, EditorState } from "@codemirror/state";

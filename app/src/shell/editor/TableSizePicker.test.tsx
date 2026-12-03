@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.66: the size picker on a touch screen shows its fields first, the columns field focused
 // (docs/proposals/visual-tables.md §3.10, §Q9 (a), assumed 2026-12-02, not confirmed); a sweep over
 // the grid shows the size, and the grid's arrows stop at its edge.

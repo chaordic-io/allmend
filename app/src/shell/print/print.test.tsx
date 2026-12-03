@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.52: Print and Save as PDF. The menu items, Mod+P and the palette open the system's print
 // dialog (window.print, stubbed here) with the print view shown: a note as it reads in the
 // normal view, a task list as shown, under a header with its name, vault and the print date.

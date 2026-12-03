@@ -103,8 +103,9 @@ the claim decisions, both cited below.
   - `login` (:375): keychain service `allmend`, account the server URL (:90), with an owner-only
     file as fallback (:94-:147; decisions 2026-11-25-the-cli-keeps-device-tokens-in-the-os-keychain-through-the-k
     and 2026-11-27-the-cli-credentials-file-is-owner-only-on-windows-through-ic);
-  - `clone` (:606), which also copies the user-file credentials into the vault's
-    `.allmend/local/credentials` (:637-:645, R-3.3.63);
+  - `clone`, which used to copy the user-file credentials into the vault's
+    `.allmend/local/credentials`; since the publishing pass (2026-12-02, §Q12 (a), built) no login
+    is ever written into a vault, and an old vault file is moved out on first use (R-3.3.61, R-3.3.63);
   - `watch` (:724) and `claim_confirm` (:681).
 - `remote.json` per vault, never synced (R-3.3.62).
 
@@ -863,6 +864,7 @@ client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4
 12. **The CLI's extra credentials copy:** `allmend clone` copies the token into the vault's
     `.allmend/local/credentials` (R-3.3.63), where an agent working in the folder can read it.
     - (a) *(recommended)* Stop writing it there, and keep only the keychain or the user config file.
+      **Built** in the publishing pass (2026-12-02; decision 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va).
     - (b) Keep it.
 13. **Order:**
     - (a) *(recommended)* Desktop first (steps 1–7), then the web (8–10), and mobile in phase 3.

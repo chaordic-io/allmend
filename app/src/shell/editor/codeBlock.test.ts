@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.53: a code block in the live preview, drawn from the core's parse, highlighted for its
 // language, with the language picker that rewrites only the opening fence's info string.
 import type { EditorView } from "@codemirror/view";

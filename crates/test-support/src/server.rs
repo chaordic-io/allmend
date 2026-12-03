@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! An `allmend-server` process built from this workspace.
 
 use std::fs;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Span edits: the only way the format layer writes (R-3.1.25).
 
 use serde::{Deserialize, Serialize};

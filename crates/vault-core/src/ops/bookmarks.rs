@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The bookmarks note's edits (R-3.3.99; docs/proposals/notes-round.md §3.5): a bookmark is a
 //! list item of the note with a link, the item's first link; every other line is kept and
 //! ignored. Each edit changes one line (two for a move) and nothing else.

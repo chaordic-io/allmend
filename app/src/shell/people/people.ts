@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The people list in the app (R-3.10.45, R-3.6.122): how a person or agent is named, which of
 // them a typed text matches, and what the assignee combobox offers. The core builds the list;
 // this only orders, matches and names what it gave.

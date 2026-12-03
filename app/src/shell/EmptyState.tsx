@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import type { ReactNode } from "react";
 
 /** `alert` announces the body to screen readers when it is a warning rather than a hint. */

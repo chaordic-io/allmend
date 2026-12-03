@@ -1763,16 +1763,28 @@ routes write the same way. Text output is English.
   keychain (or with `ALLMEND_KEYRING=off`) they go to a credentials file only its owner can read
   (mode 0600 on Unix; on Windows an access list with only the current user, set with `icacls
   /inheritance:r /grant:r` before the token is written, and nothing is written if that fails), with
-  a warning on stderr: the vault's `.allmend/local/credentials` when a vault is in
-  scope, else `$XDG_CONFIG_HOME/allmend/credentials`. Lookup tries the
-  keychain, the vault's file, then the user's file.
+  a warning on stderr: the user's file `$XDG_CONFIG_HOME/allmend/credentials`, else
+  `%APPDATA%\allmend\credentials` on Windows, else `~/.config/allmend/credentials` (an empty variable
+  counts as unset). Never in a vault folder, where agents work, inside a vault or not. Lookup tries
+  the keychain, then the user's file. A `.allmend/local/credentials` an earlier version wrote into a
+  vault is never imported or used (assumed 2026-12-02, not confirmed): agents working in the
+  vault can write it, so it may hold a token an agent planted for an account it controls. The
+  first command that looks up a login in that vault (or logs in there) deletes it unread and says so on stderr in one `note:` line (a
+  file that cannot be deleted is a warning, and the command still runs; a file another `allmend`
+  process deleted meanwhile is passed over silently). With no login for the server stored
+  outside the vault, that command then fails with exit code 1 and "not logged in to <server>: the
+  old sync login in the vault folder was removed for safety and is not used; run `allmend login
+  <server>` once", or, when the file could not be deleted, "not logged in to <server>: the old sync
+  login in the vault folder is not used for safety; delete it and run `allmend login <server>`
+  once". Decisions 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va,
+  2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-.
 - **R-3.3.62** A vault's remote is `.allmend/local/remote.json` (`server`, `vault_id`), per device and
   never synced. `allmend remote add <server>/<vault-id>` sets it (the URL must be `http(s)://`, the id
   1 to 64 of `A-Z a-z 0-9 _ -`); a vault that already has one is exit code 1.
 - **R-3.3.63** `allmend clone <server>/<vault-id> [path]` needs an empty or missing folder (default
   the vault id) and the server's credentials; it writes the server's `.allmend/config.toml` byte for
-  byte (a default config named after the id when the server has none), the remote, and a copy of
-  the user-file credentials into the vault, then runs one sync. If that sync fails, the vault is
+  byte (a default config named after the id when the server has none) and the remote, then runs one
+  sync; it writes no credentials into the vault (R-3.3.61). If that sync fails, the vault is
   left as set up (nothing is deleted) and the error ends with "the vault is set up; run `vault
   sync` in <path> to finish".
 - **R-3.3.64** `allmend sync` runs one round of the sync client (R-3.4.26) with the remote and the
@@ -5646,6 +5658,17 @@ the storage adapters and a client wrapper
   - Quick-capture date parsing ("tomorrow 3pm") works in English at launch, and other locales are added as per-locale grammar data on the same parser. The UI is fully translated in all twelve.
 - **Error shapes:** problem+json from `allmend-server`; MCP tool errors carry a code and, for revision
   conflicts, the current revision and content.
+- **Licence:** everything in this repository is AGPL-3.0-or-later
+  (docs/decisions/2026-11-28-client-and-sync-server-are-agpl-3-0-…): `LICENSE` is the GNU text,
+  `NOTICE` names the copyright holder, Wille Faler *(assumed 2026-12-02, not confirmed;
+  docs/proposals/publishing-pass.md Q1)*, and every source file carries the line
+  `SPDX-License-Identifier: AGPL-3.0-or-later` instead of a full header *(assumed 2026-12-02, not
+  confirmed; Q2)*. The name and logo are not licensed: `TRADEMARKS.md` *(assumed 2026-12-02, not
+  confirmed; Q3)*. No crate is published to crates.io and the crate names stay *(assumed 2026-12-02,
+  not confirmed; Q4)*. Contributions need a CLA, linked from `CONTRIBUTING.md` before any is
+  accepted *(assumed 2026-12-02, not confirmed; Q5)*. Linked dependencies carry only
+  AGPL-compatible licences (`deny.toml`). `make licence-check` keeps the headers, the licence
+  metadata, the holder and the version consistent.
 
 ## 6. Quality workflow
 

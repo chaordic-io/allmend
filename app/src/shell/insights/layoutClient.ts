@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Runs a graph's layout off the UI thread (R-3.6.125; decision 2026-12-01-graphs-are-drawn-with-d3-force-…):
 // in the layout worker, one for the page, and frames come back as they are made. Where no worker
 // can run (the test DOM), or the worker failed (its file didn't load, or the layout threw in it),

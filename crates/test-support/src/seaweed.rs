@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `SeaweedFS` with its S3 API and one bucket
 //! (docs/decisions/2026-11-25-local-s3-compatible-test-store-seaweedfs-in-docker-not-minio.md).
 

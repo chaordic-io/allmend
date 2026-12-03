@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Agent scorecards through the session (R-3.2.42 to R-3.2.45, R-3.10.48): an agent's claims,
 //! completions and a person's undo, counted as `stats { kind: agents }` answers them.
 

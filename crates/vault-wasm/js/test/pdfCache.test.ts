@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.2.48: the web build's PDF text cache in IndexedDB.
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";

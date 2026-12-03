@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The read log (R-3.3.97, R-3.10.36): which notes and tasks agents read through `allmend mcp` on
 //! this device, one JSON line per read in `.allmend/local/reads/<YYYY-MM-DD>.jsonl`.
 //!

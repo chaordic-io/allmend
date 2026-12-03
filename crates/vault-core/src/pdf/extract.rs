@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The text of a PDF's pages (R-3.2.48): lopdf parses the document and decodes each font's
 //! codes to Unicode; our own walk of a page's content stream turns the text-showing operators
 //! into words, a jump of the text position into a space or a line break, and descends into form

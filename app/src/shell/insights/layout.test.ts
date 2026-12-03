@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { layoutFrames, MAX_TICKS, seeded, seedOf, settledLayout, streamFrames, TICKS_PER_FRAME, type LayoutInput } from "./layout";

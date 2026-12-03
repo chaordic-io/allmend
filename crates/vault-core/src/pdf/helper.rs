@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The helper process's side (R-3.2.48): `allmend __extract-pdf` runs [`serve`] on the bytes it
 //! read from standard input, with [`watch_memory`] ending it over the memory limit while a page
 //! is read, and [`over_memory`] checked after each page, so a page that went over is the one

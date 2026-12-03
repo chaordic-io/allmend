@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.122, R-3.10.45: how the app names, orders and matches the core's people list, and what the
 // assignee combobox offers for a typed text.
 import fc from "fast-check";

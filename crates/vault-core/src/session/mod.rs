@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! One open vault as every client uses it (R-3.10.1 to R-3.10.8): the vault on any storage
 //! ([`Fs`]), its parsed notes and index kept up to date file by file, and the requests clients
 //! make: lists and queries, notes, search and backlinks, operations written through

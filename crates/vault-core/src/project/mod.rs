@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Which project a task belongs to (R-3.1.36 to R-3.1.40).
 //!
 //! [`Projects::resolve`] finds the projects among a vault's notes: every folder whose `index.md`

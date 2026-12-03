@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.57: the status menu's choices and the ops they send
 // (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md;
 // docs/decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md, which

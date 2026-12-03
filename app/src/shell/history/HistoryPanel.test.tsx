@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.112: a note's History panel (docs/proposals/version-history.md step 2): its entries, the
 // read-only version, Compare with current, Restore's confirmation and its undo, and its keyboard
 // and screen-reader behaviour.

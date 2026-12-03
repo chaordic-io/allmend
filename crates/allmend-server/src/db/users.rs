@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Users and sign-up (R-3.8.1, R-3.8.2).
 
 use super::{Db, DbError, StoreError, is_unique_violation};

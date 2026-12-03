@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! People and agents in task lists (docs/proposals/agent-collaboration.md step 1): the task
 //! tree on each row (R-3.2.32), the "Assigned to" choice (R-3.10.28), assignees as identities
 //! (R-3.2.33) and "Complete all subtasks" (R-3.10.28).

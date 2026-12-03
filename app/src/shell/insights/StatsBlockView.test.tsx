@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.131: a `stats` block drawn read-only: its title, the core's numbers for its request
 // (asked again on a new revision), its chart with the table beside it, and why a block the core
 // couldn't read isn't shown, in the language.

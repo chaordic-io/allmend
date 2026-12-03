@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lint tests. Each test names the `docs/SPEC.md` 3.1 rules it pins.
 
 use jiff::civil::date;

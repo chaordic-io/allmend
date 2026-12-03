@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A locale's message lookup and "and" list outside React, as the app's useT and useList give them.
 import { createIntl } from "react-intl";
 import type { MessageKey } from "../i18n/messages";

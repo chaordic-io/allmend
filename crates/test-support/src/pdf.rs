@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! PDFs for tests (R-3.2.48): the golden corpus's folder, and PDFs built object by object for
 //! what is too large or too hostile to keep as files (a thousand pages, a page that inflates to
 //! hundreds of megabytes, a page whose content takes long to read).

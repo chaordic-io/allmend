@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Procedures through the real core (docs/proposals/procedures.md §5, step 6): a note marked as a
 // procedure from its "…" (R-3.6.117), started with an input (R-3.6.118), its decision completed
 // with an option in the decision dialog, and the chosen branch's steps in the file, the other

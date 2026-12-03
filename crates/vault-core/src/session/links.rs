@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Links the app writes and shows (R-3.10.38; docs/proposals/friendlier-linking.md §3.1): the
 //! core alone writes link syntax, and every link it writes is checked to resolve back to what was
 //! picked, by parsing it and resolving it with the vault's one resolver (R-3.1.49).

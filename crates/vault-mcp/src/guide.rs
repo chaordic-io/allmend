@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The full agent guide (R-3.3.73): what `allmend help agents` prints and the MCP resource
 //! [`GUIDE_URI`] returns. It starts with the managed block of `AGENTS.md`
 //! ([`vault_core::vault::GUIDE_BODY`]), so the two never drift, then adds the reference, the

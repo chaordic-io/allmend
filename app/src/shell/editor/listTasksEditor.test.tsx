@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.136 through the note editor (docs/proposals/list-to-tasks.md §3.2, §3.3, §5): the tip on
 // the anchored popover beside a selected list, which keeps the text's focus, is announced, and
 // makes the items tasks on a click, saying so; and "Make into tasks" in the one field, unavailable

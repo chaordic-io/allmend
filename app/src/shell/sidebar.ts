@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The sidebar (06-ux "Information architecture"): two tabs, Tasks and Notes, with Changes and
 // Settings below both (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md). "Assigned to
 // me" joins the Tasks tab with shared vaults (phase 4).

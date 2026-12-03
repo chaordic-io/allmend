@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.13, R-3.10.13: only an absolute http or https address with a host opens as a web link.
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Link resolution (01 "Links") and backlinks (R-3.2.22, R-3.2.23).
 
 use serde::{Deserialize, Serialize};

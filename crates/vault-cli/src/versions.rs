@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A note's versions and bulk undo from the command line (R-3.3.101, R-3.10.41, R-3.10.42;
 //! docs/proposals/version-history.md step 3): `allmend note history`, `note show --at`, `note
 //! restore`, `note deleted` and `allmend undo --since`. Each runs the MCP tool an agent calls

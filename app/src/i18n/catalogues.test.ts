@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.6: the catalogues are complete and valid in all twelve locales.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";

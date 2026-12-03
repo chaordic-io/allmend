@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What the editor decorates, derived only from the core's parse (format `ParsedNote` spans,
 // E12): headings, tasks' checkboxes, tokens as chips (`@id` hidden), links, tags, code and
 // `query` blocks. Positions are converted from the core's UTF-8 bytes to the editor's UTF-16.

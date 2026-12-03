@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The note editor (06 "Notes"): CodeMirror 6 with live preview from the core's spans, clickable
 // checkboxes, `[[` autocomplete, a raw-source toggle, the backlinks panel, conflict cards, and
 // external edits merged in without losing the cursor. Loaded lazily (review-context: performance).

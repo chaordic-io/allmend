@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.60, R-3.6.61, R-3.1.67: which projects the Projects page's filter shows, which the
 // sidebar and the pickers offer, which folders the notes tree leaves out, and what a project's menu
 // offers (docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md,

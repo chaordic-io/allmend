@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Context section of "Give this to an agent" and of "Edit context" (R-3.6.85; decision
 // 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links): the core's pack for
 // the task (R-3.10.34), the person's notes and links and the links found, each with its reason;

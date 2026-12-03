@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A note's version history (R-3.10.41; docs/proposals/version-history.md step 1): its versions
 //! as far as history keeps them, one version's text, restoring a version as a new change that
 //! can itself be undone, and the notes deleted within the retention period. The retention

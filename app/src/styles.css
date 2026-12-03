@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Theme tokens. Light is the default; dark applies through data-theme (set by ThemeProvider from
    the user's choice or the system). System fonts only: nothing is fetched from elsewhere (E7). */
 :root {

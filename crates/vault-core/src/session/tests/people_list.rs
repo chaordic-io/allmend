@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The people list (R-3.10.45, R-3.10.46; docs/proposals/people-and-agents-list.md): whom a
 //! task can be assigned to, from the collaborators file, the member cache, the agents and the
 //! handles in use; and the writes of `.allmend/members.json` and of a connected agent's table.

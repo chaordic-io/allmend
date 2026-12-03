@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings, "Search" (R-3.6.135; R-3.2.48): per mounted vault, what the search index holds and
 // how far its PDFs were read on this device, the PDFs not fully read (each opens at its first
 // skipped page) and "Read PDFs again" with a confirmation. PDFs are always read, as notes and

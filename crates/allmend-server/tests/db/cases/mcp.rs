@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Server-side vault sessions for remote MCP (docs/SPEC.md 3.13), on the real store.
 
 use std::sync::Arc;

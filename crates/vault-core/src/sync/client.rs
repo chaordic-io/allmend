@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The sync client (`docs/spec/04-sync.md` "Protocol"; R-3.4.21 to R-3.4.26, R-3.4.29).
 //!
 //! State-based: the files that differ from their bases are the local changes, so edits made

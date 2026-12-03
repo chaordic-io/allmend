@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! An in-memory [`Fs`]: for tests, and the base of the web adapter (browser folder or OPFS).
 
 use std::collections::{BTreeMap, BTreeSet};

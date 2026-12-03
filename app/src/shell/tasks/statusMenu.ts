@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The status menu's choices (R-3.6.57,
 // docs/decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md):
 // the task's vault's statuses in its config's order, then Cancelled. To do and Done are not

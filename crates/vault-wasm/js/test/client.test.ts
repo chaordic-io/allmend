@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.12.4: the client runs one call at a time and flushes after every write.
 // R-3.12.6: it stores the write-ahead copy before flushing and replays it after a reopen.
 import { describe, expect, it } from "vitest";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.120, R-3.6.121: a procedure's run in the app (docs/proposals/procedures.md steps 4 and
 // 5): its tasks' panel says how far along it is, what it waits on, when the procedure changed
 // since it started and when a decision ticked in a plain editor left its branch pending

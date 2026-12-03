@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The connect engine's replies are checked at the boundary (R-3.6.75 to R-3.6.81): the fixture
 // replies decode as they are, and anything else is a TypeError, never a cast.
 import fc from "fast-check";

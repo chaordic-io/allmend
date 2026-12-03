@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Writing a task's `Context:` list (R-3.1.72, R-3.10.34; docs/proposals/context-packs.md §3.3)
 //! and "Give this to an agent" (R-3.6.85): the list, an assignee and the task's `@id` in one
 //! change of the note.

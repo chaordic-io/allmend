@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // An agent's display name and colour (R-3.6.82, R-3.3.88): written to `config.toml`'s
 // `[agents.<name>]` in each vault the card covers, as the app, so every device shows the same.
 import { useId, useState } from "react";

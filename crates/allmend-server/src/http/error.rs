@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! API errors as problem+json (RFC 9457) with a stable `code` and the request's `trace_id`
 //! (docs/SPEC.md section 5 "Error shapes", R-3.8.11).
 //!

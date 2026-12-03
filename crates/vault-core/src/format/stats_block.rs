@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `stats` blocks (R-3.1.85): a fenced code block whose info string's first word is `stats`,
 //! holding `key: value` lines that name the stats a note shows (docs/proposals/insights.md
 //! §3.6). The block is read here, the one parser of the format; the session answers it.

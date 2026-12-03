@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Changes feed groups entries by actor and time window (06: "Claude (laptop) — 6 edits in 3
 // files, 10:42"). Entries arrive newest first.
 import type { Actor, ChangeEntry } from "../../core/types";

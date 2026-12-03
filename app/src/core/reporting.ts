@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Internal errors (bugs) are reported, not only shown (R-3.6.35, E9): every CoreApi call that
 // rejects with `internal` is passed to the platform's report, then rejects as before. Expected
 // codes (notFound, conflict, invalid, io, unavailable) are never reported.

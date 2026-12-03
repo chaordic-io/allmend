@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Combining the answers of several open vaults into one (the app's "All vaults" scope), the
 //! same in every client: the desktop shell calls these over its sessions, the web client
 //! through vault-wasm, so desktop and web list the same things in the same order.

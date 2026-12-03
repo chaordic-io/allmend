@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Syntax highlighting for a Mermaid block's code while it is edited (R-3.6.48). This reads Mermaid,
 // not markdown: the block itself, and where its code starts and ends, come from the core's parse
 // (specs.ts). A small scanner, line by line, in the spirit of a CodeMirror StreamParser: comments,

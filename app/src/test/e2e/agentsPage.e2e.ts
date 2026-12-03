@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Agents page through the real core (R-3.6.82, R-3.6.83; docs/proposals/agents-in-the-app.md
 // §3.3, step 4): an agent claims a task with the real `allmend claim --as agent:<name>`, which
 // writes the claim and notes its presence (R-3.3.87); its card shows the task under Working on and

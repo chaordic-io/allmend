@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Overwrite detection in the Changes feed (R-3.3.81) and Restore (R-3.10.32):
 //! docs/proposals/agent-collaboration.md "Direct edits to the markdown files", step 5.
 

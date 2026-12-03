@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! What each command does (R-3.3.53 to R-3.3.60).
 
 use std::io::Write;

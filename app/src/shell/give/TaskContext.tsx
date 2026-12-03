@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The detail panel's "Context" (R-3.6.85): the task's `Context:` list (R-3.1.72) as the core reads
 // it into the pack's attached tier (R-3.10.34), "Edit context", and "Give this to an agent".
 import { useId, useState } from "react";

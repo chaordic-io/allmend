@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The `allmend` CLI the desktop app ships (R-3.6.74): the bundle carries it as a sidecar beside
 //! the app's own executable, and on each start the app copies it to a stable folder per user,
 //! where agent setups point. That path survives app updates and the `AppImage`'s mount, whose

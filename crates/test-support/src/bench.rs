@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Timing for the release-build benchmarks (`make scale`): an operation's bound is checked on
 //! its warm run, its first run is reported beside it.
 //!

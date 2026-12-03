@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `allmend claim`, `release` and `next` (R-3.3.79): the conditional claim through the same
 //! code as MCP's `claim_task` and `release_task`, confirmed by the vault's sync server when it
 //! has one (R-3.4.30).

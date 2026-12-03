@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Editor states written as marked text for the editing commands' tests: `‸` marks the cursor,
 // `«…»` a selection; the parse model is the real core's parse of the text (./coreParse.ts).
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";

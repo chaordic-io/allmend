@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.114: "Undo all from <actor> since <time>" in the Changes feed (docs/proposals/version-history.md
 // step 4, §Q-a 4 (a)): the dry run shown first, Confirm, the report with links, the whole undo
 // undone, cancelling writes nothing, and the dialog's keyboard and screen-reader behaviour.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The local graph's drawing (R-3.6.125; decision 2026-12-01-graphs-are-drawn-with-d3-force-…):
 // SVG, one link element per node, so each node takes the focus, has an accessible name and opens
 // with Enter or a click. The layout runs in the worker; its frames move the nodes through their

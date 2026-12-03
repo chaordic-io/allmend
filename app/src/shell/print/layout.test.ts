@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.52: properties of a note's print layout over generated notes, through the real core's
 // parse and the live preview's specs: no visible character lost or duplicated, every replacement
 // shown once, and one item per line outside blocks (one per block).

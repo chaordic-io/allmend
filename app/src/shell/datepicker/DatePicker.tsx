@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The app's own date picker (R-3.6.14, R-3.6.17; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md),
 // in place of the browser's date input, which some webviews show in US order whatever the
 // language: a text field with the date in the chosen format (Settings → Date format) and a

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Postgres for tests: one server, a fresh database per test.
 
 use std::time::{Duration, Instant};

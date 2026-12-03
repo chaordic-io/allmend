@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import type { CoreApi } from "./core/api";
 import { CoreProvider } from "./core/CoreProvider";
 import { I18nProvider } from "./i18n/I18nProvider";

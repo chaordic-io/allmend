@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The sync wire types: revisions, blob hashes, store paths, actors, changes and manifests
 //! (`docs/spec/04-sync.md` "Model", `docs/SPEC.md` 3.4.1 and 3.5). One definition (E2) used by
 //! the sync client here, by `vault-store` (which re-exports them under the same names) and by

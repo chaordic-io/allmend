@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A note's print layout (R-3.6.52): what the live preview shows off the cursor's lines, laid out
 // line by line from the same specs (../editor/specs.ts, from the core's parse; E12), so a note
 // prints as it reads in the normal view. Nothing here reads markdown: the specs say where each

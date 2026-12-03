@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.127 to R-3.6.130: the Insights page: its place in the sidebar, its tabs, the global graph
 // (clusters expanded, its text alternative, the keyboard), note health paged, task stats and the
 // people-and-agents table with names from the people list.

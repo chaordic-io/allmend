@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Ranked full-text search (R-3.2.29; docs/proposals/search-and-rag.md step 1): the app's search
 //! and quick open, MCP `search`, `allmend search`. Notes and tasks in a Tantivy index per device
 //! (`engine`, not in the web build), with words split, stemmed, matched and highlighted here so

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Connect against the agent apps' real CLIs in a temporary home (R-3.6.75 to R-3.6.77;
 //! docs/proposals/agents-in-the-app.md §5 "Real services, not mocks"): Connect runs the row's own
 //! command, the CLI writes its own config file, the test reads that file back with a JSON parser

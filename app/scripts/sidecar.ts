@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The `allmend` CLI the desktop bundles carry (R-3.6.74; docs/proposals/agents-in-the-app.md §3.1):
 // builds it and puts it where Tauri's `bundle.externalBin` takes it from,
 // `src-tauri/binaries/allmend-<target triple>[.exe]`. Tauri runs this before building a bundle

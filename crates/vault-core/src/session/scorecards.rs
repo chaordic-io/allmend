@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Agent scorecards (R-3.2.42 to R-3.2.45, R-3.10.48; docs/proposals/agent-scorecards.md): each
 //! agent's track record over a window, from the lifecycle table and agent day counts history's
 //! buckets keep (`history::scorecard`), with the vault as it is now for what only the index

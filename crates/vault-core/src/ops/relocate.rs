@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Moving tasks: move with subtree, triage, promote to note (R-3.1.44, R-3.1.48, R-3.1.53).
 
 use serde::{Deserialize, Serialize};

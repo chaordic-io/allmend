@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared by the stdio tests that look at this device's state under `.allmend/local/` (presence,
 //! the read log): the warnings log of the test binary, a vault in a temporary folder on a clock
 //! the test moves, and a client of a stdio server run as an agent.

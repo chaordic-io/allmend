@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import type { FlushReport, RefreshReport } from "../../pkg/vault_wasm";
 import { MemoryWal, type NoteIntent, type WriteAheadLog } from "./wal";
 

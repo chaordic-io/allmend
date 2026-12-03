@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The app's stylesheet, for the tests that pin a rule's declarations where jsdom lays nothing out.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The main area's panes and tabs (R-3.6.107): one pane, or two side by side with a divider; each
 // pane's tab strip (the WAI-ARIA tabs pattern, manual activation) shows once two tabs are open,
 // and scrolls sideways when the tabs don't fit (no limit, §Q25); only the shown tab of each pane is drawn, so an inactive tab keeps no editor (R-3.6.109).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Files beside notes (R-3.1.68): the notes tree's listing of them (R-3.10.14), renaming,
 //! moving and deleting them (R-3.10.25), adding them to a folder (R-3.10.26), and where an
 //! attachment goes (R-3.1.59, folder-scoped).

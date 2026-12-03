@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Sign-up, login, logout, the current user and their devices (R-3.8.1 to R-3.8.6).
 
 use axum::extract::{ConnectInfo, State};

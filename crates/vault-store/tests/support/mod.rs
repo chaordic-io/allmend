@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Test support: `SeaweedFS` in Docker or Podman (E5, through `test-support`), a proxy that
 //! strips `If-None-Match` (`test_support::Proxy`), a guard that fails tests on error logs, and
 //! change builders.

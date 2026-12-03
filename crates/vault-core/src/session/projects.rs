@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projects as marked folders (R-3.1.36): the folder a new project goes in (R-3.3.58,
 //! R-3.6.43) and marking or unmarking a folder (R-3.10.22), each one change through history
 //! as the given actor, so it can be undone

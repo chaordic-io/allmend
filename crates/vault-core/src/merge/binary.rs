@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Attachments and other non-markdown files: whole-file, last writer wins, and the losing
 //! version kept beside it as `name (conflict YYYY-MM-DD).ext` (R-3.4.15).
 

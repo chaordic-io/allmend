@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What the UI needs from the platform it runs on, apart from vault content (that is CoreApi):
 // the shell's version, the folder picker, the global quick-capture hotkey, and where internal
 // errors are reported.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Test helpers shared by the description-line writers' properties (R-3.1.71, R-3.1.72).
 
 #![allow(clippy::unwrap_used)] // tests: a panic is the failure report

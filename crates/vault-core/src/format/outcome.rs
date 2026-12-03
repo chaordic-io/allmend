@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A task's Outcome (docs/proposals/agent-collaboration.md "Summary" 5, step 4; R-3.1.71): the
 //! answer a person wrote when they completed a task that blocked others, kept in the task's
 //! description as one line `Outcome: <text>`.

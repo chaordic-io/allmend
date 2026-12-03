@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! What a vault takes from its environment: the time and randomness (R-3.3.14). Injected, so
 //! tests are deterministic and the web adapter can supply its own.
 

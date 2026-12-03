@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A task list as it prints (R-3.6.52): its status choice is in the header; here its groups and each
 // task's checkbox, title, due date, priority and project. Static: no buttons, menus or hover
 // actions. A `query` block in a printed or embedded note prints as one (./ReadOnlyNote.tsx).

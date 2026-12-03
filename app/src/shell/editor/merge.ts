@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // When the note changes under the editor (an agent or another editor wrote the file), the new text
 // is applied as one minimal change, so CodeMirror keeps the cursor and scroll position where the
 // text around them didn't change.

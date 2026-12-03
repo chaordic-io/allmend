@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! History retention (docs/decisions/2026-11-25-merge-winner-rules-and-history-retention.md;
 //! R-3.3.12): every change for 30 days, then daily snapshots.
 

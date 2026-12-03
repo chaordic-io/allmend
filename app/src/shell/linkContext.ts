@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * The `[[` being typed before the cursor (R-3.6.21): what to search, whether it is a task
  * (`[[@`), and where the target starts. The note editor's autocomplete and the Outcome field

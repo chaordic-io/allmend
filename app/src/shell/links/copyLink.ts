@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Copy link" and drag to link (R-3.6.100; docs/proposals/friendlier-linking.md §3.6): a note's or
 // task's link as plain text, `[[<link_target>]]` or `[[@id]]`, written by the core (R-3.10.38), so
 // pasting it anywhere is an ordinary text paste the core parses as a link. A task without an id is

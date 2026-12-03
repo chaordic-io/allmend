@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Property tests of the table ops (R-3.1.69): any sequence of ops keeps a valid table with the
 //! cells a model of rows × columns says, writes only the lines it must, and `Tidy` round-trips.
 

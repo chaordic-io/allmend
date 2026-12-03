@@ -1,6 +1,7 @@
 {
   "name": "vault-wasm-js",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "description": "The browser storage adapters and client wrapper for vault-wasm (docs/SPEC.md 3.12)",
   "scripts": {

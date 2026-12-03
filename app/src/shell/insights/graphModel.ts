@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What the graphs draw from the core's answer (R-3.10.47): each node's size, its label, its
 // neighbours, and how a neighbour relates to the local graph's centre (its text alternative).
 import { useState } from "react";

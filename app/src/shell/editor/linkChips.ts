@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Link chips in the live view (R-3.6.96; docs/proposals/friendlier-linking.md §3.2): each link off
 // the cursor shows as a chip with what it points at now (the core's `linkStates`, one batched call
 // per parse when the targets or the vault's revision changed), never its syntax.

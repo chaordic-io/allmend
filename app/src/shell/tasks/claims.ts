@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.70: claims in the app. Who holds a task is the core's (`TaskRow.hold`, R-3.10.30); the app
 // names the holders, offers "Take this" and "Release claim", and tells a person whose write went
 // over someone's claim (`ApplyResult.held_before`).

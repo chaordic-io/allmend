@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Procedures (R-3.1.77 to R-3.1.79; docs/proposals/procedures.md): a procedure is a note marked
 //! `type: procedure` whose task list is the main path, whose `##` sections are branches, and
 //! whose decision points are steps with options pointing at a section (`→ [[#Section]]`). This

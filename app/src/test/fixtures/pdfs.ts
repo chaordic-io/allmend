@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Test fixtures: small PDFs written object by object, with a correct cross-reference table, so a
 // test states exactly what is in the file. Test-only.
 

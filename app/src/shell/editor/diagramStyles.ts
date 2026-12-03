@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Mermaid's inline styles, kept off the page's content security policy (R-3.6.48). While it draws,
 // Mermaid sets `style` attributes (d3's `attr("style", …)`) and adds a <style> element to the SVG,
 // both "inline style" that `style-src 'self'` refuses, each refusal a console error. And on WebKit

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The toolbar's and the list keys' edits (R-3.6.50, R-3.6.51), on the real core's parse of
 // each text (../../test/marked.ts). `‸` marks the cursor, `«…»` a selection.
 import type { EditorState, TransactionSpec } from "@codemirror/state";

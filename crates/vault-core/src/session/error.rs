@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Errors a session returns: a language-neutral code from the app's set
 //! (`app/src/core/errors.ts`), a message for logs and, for a refusal the app says in its own
 //! words, what it is about (R-3.10.3).

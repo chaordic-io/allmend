@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Link to…" in a note's text (R-3.6.98; docs/proposals/friendlier-linking.md §3.4): Mod+K and the
 // toolbar's Link button open the picker at the selection; what is picked goes in as the core
 // writes it. The fake core answers `parseNote` with the real core's parse.

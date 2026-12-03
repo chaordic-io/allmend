@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The worker that reads one PDF for the web build (R-3.2.48): the core's extractor as its own
 // WASM module (crates/pdf-wasm, its memory capped), loaded here only, so the page's thread never
 // waits for a PDF and the scan can terminate a page that takes too long. It posts the helper

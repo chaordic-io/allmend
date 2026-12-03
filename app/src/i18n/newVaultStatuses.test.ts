@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "@vault-wasm/js/src/storage";
 import { NEW_VAULT_STATUSES } from "../shell/useVaultState";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Agent scorecards' history side (R-3.2.42 to R-3.2.45; docs/proposals/agent-scorecards.md
 //! §3.1, §3.4): the per-task lifecycle table and each agent's per-day change counts, absorbed
 //! with history's daily buckets (R-3.2.39) in one pass over the records and their activity

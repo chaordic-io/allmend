@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Templates in the app (R-3.6.104; docs/proposals/notes-round.md §3.1): the template picker, and the
 // flows that use it — "New note from template…" (the notes tree's "+" and a folder's menu, the one
 // field's command), "Add tasks from template…" (a task list's "…") and "Use as daily template" (a

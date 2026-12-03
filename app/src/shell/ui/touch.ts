@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The touch rule, for every feature that shows controls on hover (docs/proposals/visual-tables.md
 // §3.10; the "Lists → tasks" tip follows it too): where there is no hover (a touch screen), the
 // controls are shown all the time, with 44 × 44 px hit areas; a tap does what a click does, and a

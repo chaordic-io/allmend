@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The shell's own commands (not vault content: that is the core's, through `core_*` commands
 //! added with the core API). Their TypeScript side is `app/src/platform/tauri.ts`. They fail
 //! with the core's [`ApiError`], the one error shape the UI decodes (`app/src/core/errors.ts`).

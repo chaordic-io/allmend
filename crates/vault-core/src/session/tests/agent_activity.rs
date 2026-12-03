@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! An agent's activity by local day (R-3.10.37): counted per agent (its name's case folded) and
 //! day in the viewer's zone, the week from the vault's `week_start`, within the page's budget.
 

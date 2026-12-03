@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The `wasm-bindgen` exports (R-3.12.1 to R-3.12.5). Every request is a synchronous call on the
 //! in-memory session; `flush` and `refresh` are the only asynchronous calls, and the only ones
 //! that touch the browser storage. Values cross as JSON-compatible JavaScript values in the

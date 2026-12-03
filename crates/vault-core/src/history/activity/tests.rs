@@ -1,4 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

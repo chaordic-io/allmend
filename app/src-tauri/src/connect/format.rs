@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The three config formats Connect edits (R-3.6.76): JSON (`json_edit`), TOML (`toml_edit`,
 //! which keeps the rest of the document as written) and YAML (`yaml_edit`). One entry under one
 //! table is set, read or removed; everything else in the file is kept.

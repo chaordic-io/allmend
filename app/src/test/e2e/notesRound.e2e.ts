@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The notes round through the real core (docs/proposals/notes-round.md §5, step 8): the outline
 // jumps to a heading (R-3.6.101); a formula draws as MathML and a price stays text (R-3.1.73,
 // R-3.6.102); Today's note is made once (R-3.3.98, R-3.6.103); a note bookmarked from its "…"

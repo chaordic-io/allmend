@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // People and agents in task lists through the real core (docs/proposals/agent-collaboration.md
 // steps 1 to 5): nested subtasks (R-3.6.67), the "Assigned to" choice (R-3.6.68), blockers
 // (R-3.6.69), claims (R-3.6.70), the decision handoff's Outcome (R-3.6.71) and overwrites in the

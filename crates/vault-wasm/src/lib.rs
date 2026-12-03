@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `vault-core` for the web client: WASM with JavaScript bindings (`docs/proposals/sync-server.md`
 //! step 6, `docs/SPEC.md` 3.12). The vault itself is `vault_core::session`, the same as on every
 //! other client; this crate adds what only the browser needs:

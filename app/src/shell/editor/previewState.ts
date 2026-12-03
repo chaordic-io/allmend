@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The live view's state that its widgets share (./livePreview.ts, ./tableGrid.ts): the specs from
 // the core's latest parse, kept in step with edits until the next one, and the raw-source switch.
 import { MapMode, StateEffect, StateField, type Transaction } from "@codemirror/state";

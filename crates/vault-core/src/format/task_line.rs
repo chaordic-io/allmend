@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The hand-written task-line parser, the canonical renderer and single-line token edits
 //! (R-3.1.11 to R-3.1.16, R-3.1.26, R-3.1.27).
 

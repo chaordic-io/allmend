@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `allmend stats` and `allmend graph` (R-3.3.108): MCP `vault_stats` and `get_graph`'s
 //! answers (R-3.3.107), as plain text or, with `--json`, as they are.
 

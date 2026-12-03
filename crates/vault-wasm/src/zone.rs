@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The browser's time zone (R-3.6.32, R-3.1.62) from what the browser reports, kept apart from
 //! the `js_sys` calls so it is tested natively.
 

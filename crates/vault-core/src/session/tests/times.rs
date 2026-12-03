@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Task times stored in UTC and read in the viewer's zone (R-3.1.62, R-3.2.5, R-3.6.14,
 //! docs/decisions/2026-11-27-task-times-are-stored-in-utc-and-shown-in-the-viewer-s-zone.md).
 

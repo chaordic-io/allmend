@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Connect an agent (docs/proposals/agents-in-the-app.md §3.2, step 2; SPEC R-3.6.75 to
 //! R-3.6.81): the targets table as data ([`targets`]), the minimal edits of other apps' config
 //! files ([`format`]), plans, connecting, Undo, Disconnect and the record of what Connect changed

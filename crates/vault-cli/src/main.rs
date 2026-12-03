@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The `allmend` command-line tool (`docs/spec/03-agents-mcp-cli.md` "CLI", `docs/SPEC.md` 3.3.3).
 //!
 //! Every command works on one vault: `--vault <path>`, or the nearest folder at or above the

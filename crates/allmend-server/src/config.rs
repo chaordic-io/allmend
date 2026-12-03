@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The `allmend-server` config file (TOML, docs/spec/05-server.md "Storage").
 //!
 //! ```toml

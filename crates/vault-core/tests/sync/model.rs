@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A small structured model of a note, rendered to markdown, with random edits on it. The
 //! generators build realistic notes (frontmatter, headings, paragraphs, nested task lists with
 //! ids, tokens and descriptions, code blocks, CRLF) and the edits a user or agent makes.

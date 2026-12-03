@@ -6,3 +6,5 @@
 docs/DECISIONS.md merge=union
 # Golden corpus: keep exact bytes (one file is CRLF on purpose)
 crates/vault-core/tests/format/golden/*.md -text
+# The licence text is checked by its hash (scripts/licence-check.sh): keep its exact bytes
+LICENSE -text

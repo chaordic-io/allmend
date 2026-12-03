@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The PDF extractor (`vault_core::pdf::extract`, R-3.2.48) for the web build: a module of its
 //! own, loaded only into the worker that reads PDFs and only when a vault has PDFs, with its
 //! memory capped (`build.rs`). It answers in the helper's line protocol

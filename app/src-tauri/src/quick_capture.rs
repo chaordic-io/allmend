@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The global quick-capture hotkey (docs/spec/06-ux.md "Quick capture", "Desktop specifics").
 //!
 //! It is registered through the OS's global-shortcut API (tauri-plugin-global-shortcut). On Linux

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The global graph's drawing (R-3.6.127; decision 2026-12-01-graphs-are-drawn-with-d3-force-…):
 // a Canvas2D, the layout in the worker, frames drawn as they come. Point at a node to light its
 // neighbours, click to open a note or expand a folder's cluster, drag to pan, wheel or the

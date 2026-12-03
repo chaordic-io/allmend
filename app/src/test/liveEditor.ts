@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A live-preview editor for tests of what the preview draws: the cursor where asked (the end by
 // default), the core's parse of the text (./coreParse.ts) given to it again after every change,
 // as the note editor does. Each one goes into `views`, which the test destroys after it.

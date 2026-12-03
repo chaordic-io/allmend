@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Templates and bookmarks in the session's shapes (R-3.10.39, R-3.3.99;
 //! docs/proposals/notes-round.md §3.1, §3.5): the template notes, a template's text for "Insert
 //! template", a note or tasks made from one, the daily template, and the bookmarks note's list

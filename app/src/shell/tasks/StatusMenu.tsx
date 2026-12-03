@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The status menu (R-3.6.57): one menu for `s` on a selected task, a row's status action, the
 // detail panel's status and the status button beside quick capture's and the "Add task" rows'
 // field. Its choices come from ./statusMenu.ts; the menu is the app's one popup menu (./RowMenu).

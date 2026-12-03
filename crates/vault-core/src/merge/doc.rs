@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The three versions taken apart into atoms, and tasks matched across them (R-3.4.2, R-3.4.3).
 //!
 //! An atom is a line of the note, with its terminator, except that a top-level frontmatter

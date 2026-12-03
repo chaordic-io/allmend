@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Bookmarks (R-3.6.105; docs/proposals/notes-round.md §3.5): the links of the vault's bookmarks
 // note (R-3.3.99), shown as a section at the top of the Notes tab, and "Bookmark" / "Remove
 // bookmark" in the menus where a note, a view or a file is. The core reads and writes the note;

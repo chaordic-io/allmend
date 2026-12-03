@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Garbage collection of unreachable blobs, under a lease (`docs/SPEC.md` 3.5, R-3.5.9 and
 //! R-3.5.10).
 //!

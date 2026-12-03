@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Insights (R-3.10.47; docs/proposals/insights.md): the link graph, note health and stats, as
 //! every client asks for them. The numbers come from the index's incremental counters
 //! (R-3.2.36 to R-3.2.38) and history's daily buckets (R-3.2.39), never from re-reading files;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The built WASM package in Node, over the memory adapter (R-3.12.1 to R-3.12.5). Needs
 // `crates/vault-wasm/pkg/` (see crates/vault-wasm/README section in docs/SPEC.md 3.12: build with
 // cargo and wasm-bindgen --target web). Real browsers (picked folder, OPFS) are a gap: no

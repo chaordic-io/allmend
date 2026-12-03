@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.96: link chips: what each shows and says from its state, which links get one, and when
 // their states are asked for (once per set of targets, never while typing prose, again on a new
 // revision).

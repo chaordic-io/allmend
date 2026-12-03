@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The agents of the scope, loaded once per change for the whole app (R-3.6.82 to R-3.6.84): the
 // sidebar's badge, the Agents page, the Changes feed's names and colours and a note's "edited by"
 // all read this one list, so a change in the vault costs one `listAgents`, not one per reader.

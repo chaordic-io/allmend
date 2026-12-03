@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! In-process rate limiting (R-3.8.10): one token bucket per key.
 //!
 //! Each `allmend-server` process keeps its own buckets, so with several replicas the effective limit is

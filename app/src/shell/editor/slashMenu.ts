@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The "/" menu (R-3.6.99; docs/proposals/friendlier-linking.md §3.5): where a typed "/" opens it,
 // which items match what follows it, and the one edit of its own (a diagram's fence). Every other
 // item is an existing action (the toolbar's formats, the "Link to…" picker, `[[@`, the date

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Wiki links and tags inside text (R-3.1.21, R-3.1.23).
 
 use crate::model::{Link, LinkKind, LinkSyntax, Span, Tag, TagOccurrence, tag};

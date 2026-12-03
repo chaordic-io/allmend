@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The native folder: what listing reports, atomic writes, a vault on disk (R-3.3.1 to R-3.3.4).
 
 use std::fs;

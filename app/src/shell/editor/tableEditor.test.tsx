@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.65 through the note editor (docs/proposals/visual-tables.md): the grid's menus as the app's
 // menu, its announcements in the note's live region, the palette's table commands, Bold in a cell,
 // paste of cells outside a table (Mod+Shift+V keeping the text) and the touch rule's long press.

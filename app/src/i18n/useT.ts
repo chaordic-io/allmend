@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import type { MessageKey } from "./messages";

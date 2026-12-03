@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What to write inside `[[…]]` for a suggestion (R-3.6.21, R-3.10.38): its `insert`, or, for a
 // task without an `@id`, the id the core gives it now (`ensure_id`: one line-local write, in
 // history), so a picked task is always linked by its id.

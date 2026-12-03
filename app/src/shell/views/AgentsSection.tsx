@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings → Agents (SPEC R-3.6.78, R-3.6.81, R-3.6.87, R-3.6.90): the agents connected from this device,
 // "Connect an agent", "Use `allmend` in my terminal", "Check for changes by other programs" and what agents read.
 // The web build has no connect engine and says to connect from the desktop app.

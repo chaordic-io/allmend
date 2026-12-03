@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The vault as operations see it: parsed notes, the inbox, projects, ids and link resolution.
 
 use std::collections::{HashMap, HashSet};

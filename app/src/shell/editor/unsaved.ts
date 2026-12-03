@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Text a note's editor could not save when it was left (E13, R-3.6.20). The editor is gone by
 // then, so the text is kept here, for the life of the page, and put back into the editor when the
 // note is opened again; saving it then merges it with whatever changed meanwhile (R-3.10.6).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Mermaid blocks the editor draws (R-3.6.48): fenced code blocks whose info string, as the core
 // parsed it, starts with the word `mermaid`. The block and its code's span are the core's; only
 // the code inside is tokenised for highlighting (mermaidTokens.ts reads Mermaid, never markdown).

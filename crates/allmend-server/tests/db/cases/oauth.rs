@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! OAuth 2.1 for remote MCP (docs/SPEC.md 3.11), against the real database and store.
 
 use allmend_server::ids::VaultId;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The formatting toolbar, its shortcuts, the list keys and styling on every edit, in the real
 // editor (R-3.6.49 to R-3.6.51). The fake core answers `parseNote` with the real core's parse.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";

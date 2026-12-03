@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native tests of the storage bridge. Each names the `docs/SPEC.md` rule it pins. A plain map
 //! stands in for the browser storage and drives [`Flush`](crate::mirror::Flush) the way the
 //! JavaScript bindings do.

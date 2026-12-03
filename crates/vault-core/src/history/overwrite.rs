@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Overwrite detection (R-3.3.81; docs/proposals/agent-collaboration.md "Direct edits to the
 //! markdown files"): an outside write (the watcher's `external`, an agent's attributed write)
 //! that removes text another author's recent change added is flagged in the Changes feed, so

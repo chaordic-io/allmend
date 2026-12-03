@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Vaults (R-2.5, R-3.8.12).
 
 use super::{Db, DbError, StoreError, lock_and_recheck, require};

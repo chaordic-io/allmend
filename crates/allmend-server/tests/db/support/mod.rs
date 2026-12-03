@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! What every case uses: a backend (SQLite file or the shared Postgres), a running server on a
 //! fresh database, an HTTP client, and fixtures.
 

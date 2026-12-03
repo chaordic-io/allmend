@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Following the history log from outside a session (R-3.10.1, R-3.6.87): the files another
 //! Allmend process (the CLI, `allmend mcp`, an `allmend watch` in a sandbox) changed since the
 //! last look, for an app on a mount that reports no change events.

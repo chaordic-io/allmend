@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Group headings for a grouped task list (R-3.6.30): the core sorts the rows and says how they are
 // grouped; the list heads each run of rows that share a group. All overdue days share one
 // "Overdue" group, so Upcoming starts with everything that is late. A list grouped by status

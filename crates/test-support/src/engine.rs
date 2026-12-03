@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Containers through the `docker` or `podman` command line.
 //!
 //! The engine may be the host's daemon reached through a socket from inside another container

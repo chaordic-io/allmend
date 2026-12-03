@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Check for changes by other programs" (SPEC R-3.6.87): a setting of this device, kept with the
 // other device settings (never in a vault), and handed to the desktop shell at start and on change.
 import { CHANGE_CHECK_CHOICES, DEFAULT_CHANGE_CHECK, type AgentsApi, type ChangeCheckSeconds } from "./agents";

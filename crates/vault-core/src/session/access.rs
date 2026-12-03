@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The session's write path (R-3.10.4): operations written through compare-and-swap with
 //! retries, note writes and edits against an expected rev, merging, history and undo. The
 //! typed layer under [`super::api`]'s requests; MCP and the CLI call it directly.

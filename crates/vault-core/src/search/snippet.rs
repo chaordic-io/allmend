@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Snippets and their highlights (R-3.2.29): the words of a text the search matched, by the same
 //! rules the index matched them with, and a short window of the text around the first of them.
 

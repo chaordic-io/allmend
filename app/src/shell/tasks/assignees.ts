@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Assignees are identities (R-3.2.33): a person by a free name (`sam`), an agent as
 // `agent:<name>`; a list marks agents as agents, and says the same of both otherwise.
 import type { AssignChoice } from "../../core/types";

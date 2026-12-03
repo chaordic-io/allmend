@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Attachments in the UI (06 "Attachments", R-3.6.36, R-3.6.37): an embedded image as an <img> of
 // the file's bytes, a PDF as a card with its first page, any other file as a card with its name
 // and size; opening a file (the system app on desktop, a download on the web) and the in-app PDF

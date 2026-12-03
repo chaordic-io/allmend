@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Print and Save as PDF (R-3.6.52). The view on screen that can be printed (the open note, the
 // task list of a place) registers what it prints, per pane (R-3.6.107); "Print…", "Save as PDF…",
 // the command palette and Mod+P print the active pane's. Printing mounts the print view (./PrintRoot.tsx, hidden on screen, the

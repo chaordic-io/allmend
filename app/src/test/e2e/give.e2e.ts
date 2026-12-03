@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Give this to an agent" through the real core (R-3.6.85; docs/proposals/agents-in-the-app.md
 // §3.3, context-packs.md §3.6): a task is given to an agent from its "…" menu with a note pinned
 // to its context; the file then has the assignment, an `@id` and the `Context:` list in one

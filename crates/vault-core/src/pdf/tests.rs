@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! PDF text (R-3.2.48): the golden corpus, hostile PDFs, the helper's protocol and page loop,
 //! the cache, the order, and the parent's limits against real helper processes.
 //!

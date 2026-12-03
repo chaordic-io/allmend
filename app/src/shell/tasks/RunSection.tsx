@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A run on its tasks' panel (R-3.6.120; docs/proposals/procedures.md steps 4 and 5): the run's
 // task and procedure, how far along it is, the decision it waits on, a notice when the
 // procedure changed since it started (§Q1 (a), R-3.1.81), and "Continue the run" when a

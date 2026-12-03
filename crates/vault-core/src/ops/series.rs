@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Recurring series: the next instance, the indexer's missing-instance generation and duplicate
 //! removal (R-3.1.47, R-3.1.51, R-3.1.52).
 

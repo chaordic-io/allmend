@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // CodeMirror 6 live preview built only from the core's spans (./specs.ts). Markdown is never
 // parsed here (E12). The line(s) the cursor is on show their raw syntax; elsewhere checkboxes are
 // clickable, tokens are chips, `@id` is hidden and `query` blocks render as live task lists.

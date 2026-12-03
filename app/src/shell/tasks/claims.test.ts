@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.70: the claim helpers: holders named as the app names assignees, whom a write went over
 // (the "moved underneath" notice), and when "Take this" and "Release claim" apply.
 import fc from "fast-check";

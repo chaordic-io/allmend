@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.97: the preview card's triggers in the editor: 400 ms of hover on a chip or of the cursor
 // resting in or beside a link asks for it, leaving says so, Escape closes it, Mod+Enter opens the
 // link at the cursor and does what it did elsewhere.

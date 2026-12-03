@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Invites to a vault (R-3.8.8).
 
 use super::members::{Member, pick_handle};

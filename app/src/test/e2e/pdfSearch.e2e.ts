@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // PDF text in search through the real core (R-3.2.48, R-3.6.55, R-3.6.63, R-3.6.135;
 // docs/proposals/pdf-search.md §5): a PDF written beside the notes is read in the background (the
 // desktop app's helper process, the web build's worker), its page is found by search, the hit

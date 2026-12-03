@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.37, R-3.6.40: pdf.js as the app configures it, run for real (its Node build, in this
 // process) against fixture PDFs: page counts, and a hostile PDF whose scripts must never run.
 import { readdirSync, readFileSync } from "node:fs";

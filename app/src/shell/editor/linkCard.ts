@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The preview card's triggers in the editor (R-3.6.97; docs/proposals/friendlier-linking.md §3.3):
 // 400 ms of hover on a chip, or of the cursor resting inside or beside a link, asks for the card;
 // Escape closes it; Mod+Enter opens the link at the cursor. The card itself is React's (it lives

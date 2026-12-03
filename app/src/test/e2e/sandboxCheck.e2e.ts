@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Check connection" for a sandbox (R-3.3.93; docs/spikes/2026-11-30-sandbox-mounts.md): the
 // Connect dialog's sandbox steps start a check and show its code; `allmend check` run on the
 // vault's folder (as a sandbox mounting it does) answers, and both the CLI and the dialog show

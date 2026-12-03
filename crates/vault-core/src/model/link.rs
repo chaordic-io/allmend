@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Links between notes, headings, tasks and files (R-3.1.23, R-3.1.24).
 
 use serde::{Deserialize, Serialize};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The minimal YAML edit Connect makes in Hermes Agent's and Goose's `config.yaml` (R-3.6.76):
 //! one entry in one top-level block mapping (`mcp_servers`, `extensions`) is inserted, replaced
 //! or removed by lines, and every other line stays as written, comments included. The result is

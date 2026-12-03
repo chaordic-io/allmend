@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The reusable anchored popover and menu (docs/proposals/visual-tables.md "Built": conventions the
 // "Lists → tasks" feature reuses), the menu's radio groups and separators, the touch rule and the
 // palette's commands for what is focused.

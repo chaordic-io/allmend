@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The order of a task list (R-3.2.25, R-3.6.30): by its group, then its sort keys. One
 //! definition for [`super::Index::query`] and for the lists of several vaults merged into one
 //! (`session::merge`), so a list orders alike in either.

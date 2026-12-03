@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The parent's side of reading a PDF (R-3.2.48): starts the helper process at the entry's next
 //! page, takes in its lines, and enforces the limits by killing it. A page that takes too long,
 //! runs over the memory limit or ends the helper is skipped on its own, and a new helper starts

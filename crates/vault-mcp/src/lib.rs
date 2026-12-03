@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! MCP tools over `vault-core` (`docs/spec/03-agents-mcp-cli.md`, `docs/SPEC.md` 3.3.2).
 //!
 //! [`VaultService`] holds the tools over one open vault and knows nothing of MCP; [`McpServer`]

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The sidebar's sections (06 "Information architecture"): Projects in the Tasks tab, with its "+"
 // and the project folders, and the Notes tab: the recent notes and the notes tree of each open
 // vault, narrowed by typing in a tree (the "Filtering: …" chip above them, ./TreeFilter.tsx) (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).

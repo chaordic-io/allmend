@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Highlighting a fenced code block's own language in the live preview (R-3.6.53). The block, its
 // fences and its info string are the core's parse (E12); only the code inside is read here, by
 // CodeMirror's parser for the language the info string names. Each language's parser is loaded

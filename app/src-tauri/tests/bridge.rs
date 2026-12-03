@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Rust↔TypeScript bridge, end to end through Tauri's IPC layer: a command invoked as the
 //! webview invokes it answers with exactly the JSON the TypeScript decoder is tested against
 //! (`app/src/platform/fixtures/app-info.json`, `app/src/platform/api.test.ts`). It runs with the

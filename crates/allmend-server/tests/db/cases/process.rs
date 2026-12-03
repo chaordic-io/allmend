@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The `allmend-server` binary: config, migrate, serve, JSON logs with trace ids, graceful shutdown.
 
 use std::io::Read as _;

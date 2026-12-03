@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Concurrent writers on one file (E13; R-3.3.6, R-3.3.7, R-3.3.9): threads of this process, a
 //! second process (this test binary run again) and an outside editor that saves through a
 //! temporary file and a rename, all at once. Nothing may be lost silently: every vault operation

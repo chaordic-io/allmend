@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Tabs and split view (R-3.6.107): the main area's panes, each with its tabs, as pure state. A
 // tab holds any place the address can name (a route); at most two panes stand side by side. The
 // address is the active pane's active tab's route (./useLayout.ts keeps the two in step). The

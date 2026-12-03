@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useRef, type ReactNode } from "react";
 
 /** What takes focus with Tab in a dialog: every enabled field and button (a folder `<select>`

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CoreEvent, NotePath, VaultId } from "./types";
 import { createWasmCore, REFRESH_MS, type ClientLike } from "./wasm";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The note's outline (R-3.6.101; docs/proposals/notes-round.md §3.4): its headings as the core
 // parsed them (`ParsedNote.headings`, the parse the editor already runs on every edit), nested
 // by level, and which one the view's top is in. Nothing here reads markdown (E12).

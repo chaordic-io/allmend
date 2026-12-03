@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Links in task titles as chips (R-3.6.96, R-3.6.97, R-3.6.98; docs/proposals/friendlier-linking.md
 // §3.7): the same chips as the editor from one `linkStates` per list, the preview card on hover and,
 // in the detail panel, on focus; `[[` and Mod+K while a title is edited.

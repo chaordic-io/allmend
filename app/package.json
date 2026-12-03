@@ -3,7 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "description": "The React UI shared by the desktop, mobile and web clients.",
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-or-later",
+  "author": "Wille Faler",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chaordic-io/allmend.git",
+    "directory": "app"
+  },
   "type": "module",
   "engines": {
     "node": ">=26.13.1"

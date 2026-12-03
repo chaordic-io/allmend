@@ -2,7 +2,8 @@ name: release
 
 # Release builds: the desktop bundles on Linux, macOS and Windows (each with the `allmend` CLI), the
 # CLI as static Linux programs, and the allmend-server container image.
-# Everything is unsigned (phase 1: proprietary, unsigned builds) and kept as workflow artifacts;
+# Everything is unsigned (docs/decisions/2026-11-25-proprietary-for-now-unsigned-builds-in-phase-1.md,
+# its unsigned-builds part) and kept as workflow artifacts;
 # nothing is published. The image is built and smoke-tested but not pushed: no registry has been
 # decided yet.
 

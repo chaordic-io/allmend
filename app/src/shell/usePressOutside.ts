@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A popup's "press elsewhere closes it" (R-3.6.101, the WAI-ARIA menu button pattern), shared by
 // the heading menu, the toolbar's and the note bar's outline popovers, so a fix reaches them all.
 import { useEffect, useRef, type RefObject } from "react";

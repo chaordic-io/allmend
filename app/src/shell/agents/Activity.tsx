@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What an agent did, on the Agents page (R-3.6.91 to R-3.6.94; docs/proposals/agents-in-the-app.md
 // §3.5, step 8): the day and week sentences, the band of today's work, the last 7 days as bars, the
 // timeline of its changes and reads, and polite live notices when today's counts grow.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.82, §Q3 (a): each of the twelve agent colours keeps the agent mark legible in light and
 // dark: the mark (--agent-on) on it at 4.5:1 or more, and the colour against the page, the
 // surface and the sidebar at 3:1 or more (WCAG 1.4.3, 1.4.11).

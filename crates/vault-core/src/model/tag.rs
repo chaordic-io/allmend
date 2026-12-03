@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tags, including nested tags (R-3.1.21).
 
 use std::fmt;

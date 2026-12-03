@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Attachments (R-3.10.10 to R-3.10.12, R-3.1.59): files that are not notes, added into the
 //! vault's attachments folder, read back as bytes, and listed with the notes linking to them.
 //! Links resolve to them by the one resolver ([`FileTable`]), after the notes.

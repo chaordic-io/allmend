@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Recently deleted" (R-3.6.115; docs/proposals/version-history.md step 4, §Q-a 5 (a)): the notes
 // each mounted vault's history saw deleted within its retention period, newest first, with
 // Restore, which brings the note back as a new change (R-3.10.41) and opens it: at its path, or

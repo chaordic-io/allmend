@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Context packs (R-3.10.34, R-3.3.89; decision
 //! 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links): what an agent is
 //! handed with a task, put together by fixed rules over what the vault already has. A pack is

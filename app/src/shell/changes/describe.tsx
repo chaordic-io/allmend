@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import type { ActivityEvent, Actor, ChangeEntry, ChangeOp } from "../../core/types";
 import { useT } from "../../i18n/useT";
 

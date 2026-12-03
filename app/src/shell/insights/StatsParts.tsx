@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // How stats are shown (R-3.6.128 to R-3.6.130; insights §Q5 (a): our own SVG, no charting
 // library): numbers as tiles, a day-by-day bar chart with its table as the text alternative
 // (WCAG 1.1.1), and a table per actor. One set of parts for the Insights page and `stats` blocks.

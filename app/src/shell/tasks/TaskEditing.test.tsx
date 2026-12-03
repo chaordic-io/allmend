@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // docs/proposals/projects-tasks-notes-ux.md (accepted 2026-11-27): "Add task" rows with each
 // list's defaults, the `#` picker, the status toggle, drag to reschedule in Upcoming, row actions
 // and the editable detail panel.

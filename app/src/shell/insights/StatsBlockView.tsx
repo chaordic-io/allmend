@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A ```` ```stats ```` block in a note (R-3.6.131; R-3.1.85): drawn read-only, as a query block is,
 // with the core's reading of the block (its request, or the line it couldn't read) and the
 // core's numbers; the same parts as the Insights page.

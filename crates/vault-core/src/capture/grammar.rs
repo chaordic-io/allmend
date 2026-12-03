@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Per-locale quick-capture grammars: the words a locale uses for dates, times and the other
 //! capture phrases, as data (`docs/SPEC.md` 3.7, CLAUDE.md "National or customer-specific rules
 //! are never hard-coded"). The parser in the parent module is the same for every locale; a new

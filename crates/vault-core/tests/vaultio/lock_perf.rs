@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the write lock costs (R-3.3.7): a single write and 1,000 sequential captures through
 //! the session API on a real folder, the numbers printed. Not a pass/fail check (timings vary
 //! by machine), so it is ignored by default; run it with

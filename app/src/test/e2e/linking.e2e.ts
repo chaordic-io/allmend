@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Friendlier linking through the real core (docs/proposals/friendlier-linking.md; R-3.6.96 to
 // R-3.6.99): Mod+K links the selected text to a note the core names, the link reads as a chip with
 // a preview card on hover, and "/" offers the editor's actions without changing prose. "Copy link"

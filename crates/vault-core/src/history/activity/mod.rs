@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The activity of a change (R-3.3.95, R-3.3.96; decision
 //! 2026-11-30-activity-is-computed-per-change-from-its-two-versions-cached): what a history record
 //! did to the tasks of its note, as events, from its before- and after-version, and the per-day

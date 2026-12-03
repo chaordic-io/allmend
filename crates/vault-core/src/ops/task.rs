@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Editing one task in place: ids, fields, status, completion (R-3.1.42, R-3.1.45, R-3.1.46).
 
 use jiff::civil::Date;

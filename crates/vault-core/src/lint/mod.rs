@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Vault validation and canonical fixes, `allmend lint` (R-3.1.54 to R-3.1.56).
 //!
 //! [`lint`] reports problems as [`Diagnostic`]s with stable [`Code`]s and spans; [`fix`]

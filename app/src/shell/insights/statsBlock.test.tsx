@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.1.85, R-3.6.131: a `stats` block through the real core's parse (../../test/coreParse.ts):
 // the editor draws it off the cursor's lines with the request the core read, shows its code on
 // the cursor's lines, and says why a block it couldn't read isn't shown.

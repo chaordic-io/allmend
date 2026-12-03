@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Date and time values of tokens (R-3.1.17), and their reading in a viewer's zone (R-3.1.62).
 
 use std::fmt;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Loading a remote image a note embeds (`![alt](https://…)`), only when the user asks for it
 //! with "Load image from <host>" (R-3.6.36). The shell fetches the bytes and hands them to the
 //! webview, which shows them from a `blob:` URL, so the desktop content security policy keeps

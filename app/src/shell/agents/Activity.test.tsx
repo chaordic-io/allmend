@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.91 to R-3.6.94: the Agents page's day and week, bars, timeline and live notices, from the
 // demo's activity and reads (test/demoData.ts `withAgents`).
 import { act, render, screen, waitFor, within } from "@testing-library/react";

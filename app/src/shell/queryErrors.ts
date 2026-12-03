@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The core's query parse errors carry a message key, `query.<kind>`
 // (crates/vault-core/src/query/error.rs `ErrorKind::key`); the catalogues word them.
 import type { QueryParseError } from "../core/types";

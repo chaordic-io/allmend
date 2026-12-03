@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Probes and migrations.
 
 use crate::support::{Ctx, logs};

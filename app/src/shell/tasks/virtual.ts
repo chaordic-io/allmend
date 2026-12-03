@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Windowed rendering for long task lists (R-3.6.14): only the items in and near view are in the
 // DOM, with spacers standing in for the rest, so a list of 50,000 tasks stays responsive. The
 // arithmetic is here, pure; ./useVirtualList.ts measures and scrolls.

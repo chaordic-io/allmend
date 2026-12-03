@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 import { LOCALES, type Locale } from "./locales";
 import { loadMessages, SOURCE_MESSAGES } from "./messages";

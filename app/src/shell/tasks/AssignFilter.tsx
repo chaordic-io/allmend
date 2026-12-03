@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { useId } from "react";
 import type { AssignChoice, Person } from "../../core/types";
 import { useT } from "../../i18n/useT";

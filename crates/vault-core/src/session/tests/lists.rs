@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The status choice (R-3.10.18), list defaults (R-3.10.19), a project page's order (R-3.10.20),
 //! recurrence data (R-3.10.21), project summaries (R-3.1.36) and moving single-note projects
 //! (R-3.1.56).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Attachments through the real core (R-3.6.36 to R-3.6.38): a pasted image shows inline and is
 // still there after a reload; a dropped PDF shows its first page and opens in the viewer.
 import { MOD, openNoteAtEnd, pickOnNextDialog, showNotes } from "./app";

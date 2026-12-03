@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Templates (R-3.1.75, R-3.1.76, R-3.10.39, R-3.3.98's daily template) and bookmarks
 //! (R-3.3.99): docs/proposals/notes-round.md §3.1, §3.5, steps 4 and 5.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A note's History (R-3.6.112; docs/proposals/version-history.md step 2): its versions newest
 // first, as far as history keeps them, one entry per author's sitting that opens to its changes
 // (§Q-a 2 (a)); each version opens read-only, compares with the current text, and restores

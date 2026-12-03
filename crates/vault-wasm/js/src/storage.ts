@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The browser storage a vault lives in (docs/SPEC.md 3.12, R-3.12.1): one interface, implemented
 // over a directory handle. In Chromium-based browsers the handle is a folder the user picked
 // (File System Access API); everywhere else it is the origin's private file system (OPFS). Both

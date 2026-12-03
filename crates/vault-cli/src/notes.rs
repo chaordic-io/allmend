@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `allmend note show|write|append|edit|rename|move|delete` and `allmend file
 //! add|rename|move|delete` (R-3.3.84 to R-3.3.86): a CLI-only or sandboxed agent reads and writes
 //! notes through the same code as MCP's `read_note`, `write_note`, `append_to_note` and

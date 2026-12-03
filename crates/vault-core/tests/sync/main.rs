@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Property tests of the task-aware 3-way merge (`docs/SPEC.md` R-3.4.1 to R-3.4.16, E13):
 //! no text is ever lost, one-sided changes come through byte for byte, disjoint edits merge
 //! exactly, symmetrically and idempotently, the winner rules hold per field, recurrence

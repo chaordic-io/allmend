@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The sync API on a real `SeaweedFS` (docs/SPEC.md 3.9).
 
 use std::sync::Arc;

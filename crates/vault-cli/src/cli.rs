@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The command line (R-3.3.53 to R-3.3.60).
 
 use std::path::PathBuf;

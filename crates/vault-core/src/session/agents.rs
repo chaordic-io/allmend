@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Agents page's data (R-3.3.88, R-3.10.33): every agent known in a vault with its identity,
 //! claim mode, presence and the tasks it holds, waits on a person for, holds stale and is given.
 //! Everything is worked out from the files, history and presence; nothing is stored.

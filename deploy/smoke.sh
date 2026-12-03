@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Smoke test of the self-hosting setup (deploy/compose.yml) through allmend-server's HTTP API:
 # sign up → device login → create vault → push a change with a blob → pull it → a second device
 # sees it → an agent token scoped to another vault is refused → `allmend-server verify` → tear down.

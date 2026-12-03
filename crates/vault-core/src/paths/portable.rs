@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Making a file name from outside the vault portable (R-3.1.1, R-3.1.59): the name an added
 //! attachment gets, and its numbered variants when that name is taken.
 

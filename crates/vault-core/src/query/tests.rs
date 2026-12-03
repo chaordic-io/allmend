@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tests for the query language. Each test names the `docs/SPEC.md` rule it pins.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests fail loudly by design

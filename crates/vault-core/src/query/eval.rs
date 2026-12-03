@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Matching a resolved query against one task. The index implements [`TaskView`] for its task
 //! records; this module only reads through it, so matching stays pure.
 

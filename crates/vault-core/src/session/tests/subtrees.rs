@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A task closes with its tree (R-3.2.41): the status choice by tree (R-3.10.18), rows' status
 //! and completion (R-3.10.28), and ticking and reopening a parent writing only its own line.
 

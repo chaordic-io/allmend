@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Where the web build keeps a vault: a folder the user picked (held for this page's life; the
 // browser asks again after a reload) or the browser's own storage (OPFS), which is remembered.
 

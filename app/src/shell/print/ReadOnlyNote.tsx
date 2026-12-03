@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A note as it reads in the normal view, read-only (R-3.6.52, R-3.6.106): the one renderer print
 // and note embeds share (docs/proposals/notes-round.md §3.3). Built from the core's parse through
 // the live preview's specs (../editor/specs.ts), laid out line by line (./layout.ts): headings,

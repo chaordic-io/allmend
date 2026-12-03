@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Agents page (R-3.6.82; docs/proposals/agents-in-the-app.md §3.3, step 4): every agent known
 // in the vaults shown, each a card with what it is working on, what waits on you, its stale
 // claims and what it has been given, its claim mode and when it was last used on this device.

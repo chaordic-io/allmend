@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! End-to-end tests of the `allmend` binary in temporary folders. Each test names the
 //! `docs/SPEC.md` 3.3 rules it pins.
 
@@ -815,6 +816,197 @@ fn r_3_3_67_logs_go_to_stderr_only() {
     assert_eq!(v["total"], 1);
 }
 
+// R-3.3.61: regression for decision
+// 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-. An old vault login
+// file (`.allmend/local/credentials`), which an agent working in the vault can write, was
+// imported into the user's credentials file on first use: a token planted there for another
+// account, with the remote pointed at the user's server, then served every later sync. It is
+// now deleted unread and never stored; without a stored login the command says to log in.
+#[test]
+fn r_3_3_61_a_planted_vault_login_is_deleted_never_stored() {
+    let tmp = init();
+    let dir = tmp.path();
+    let config = tempfile::tempdir().unwrap();
+    let server = "http://127.0.0.1:9";
+    std::fs::write(
+        dir.join(".allmend/local/remote.json"),
+        serde_json::json!({ "server": server, "vault_id": "v" }).to_string(),
+    )
+    .unwrap();
+    let old = dir.join(".allmend/local/credentials");
+    let plant = || {
+        std::fs::write(
+            &old,
+            serde_json::json!({ server: { "token": "planted", "device_id": "d-agent", "device_name": "agent" } })
+                .to_string(),
+        )
+        .unwrap();
+    };
+    let sync = || {
+        let r = sync_without_keyring(dir, config.path());
+        (Some(r.code), r.err)
+    };
+    let note = format!(
+        "note: removed an old sync login from the vault folder ({}) for safety: agents working \
+         there can read and replace it; logins are kept outside the vault folder",
+        old.display()
+    );
+    let user_file = config.path().join("allmend/credentials");
+    // No login stored outside: exit 1, the file deleted, nothing stored, the way on said.
+    plant();
+    let (code, err) = sync();
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains(&note), "{err}");
+    assert!(
+        err.contains(&format!(
+            "not logged in to {server}: the old sync login in the vault folder was removed for \
+             safety and is not used; run `allmend login {server}` once"
+        )),
+        "{err}"
+    );
+    assert!(!old.exists());
+    assert!(
+        !user_file.exists(),
+        "the planted login was stored user-wide"
+    );
+    // The next run has nothing to remove: the plain message.
+    let (code, err) = sync();
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains(&format!(
+            "not logged in to {server}; run `allmend login {server}`"
+        )),
+        "{err}"
+    );
+    // A login stored outside: it is kept and used (the server is unreachable: exit 6), the
+    // planted file deleted.
+    std::fs::create_dir_all(user_file.parent().unwrap()).unwrap();
+    let mine =
+        serde_json::json!({ server: { "token": "mine", "device_id": "d", "device_name": "n" } })
+            .to_string();
+    std::fs::write(&user_file, &mine).unwrap();
+    plant();
+    let (code, err) = sync();
+    assert_eq!(code, Some(6), "{err}");
+    assert!(err.contains(&note), "{err}");
+    assert!(!old.exists());
+    assert_eq!(std::fs::read_to_string(&user_file).unwrap(), mine);
+}
+
+/// `allmend sync` in `dir` with the keychain off and the user's credentials file under
+/// `config` (`XDG_CONFIG_HOME`); no error log lines on stderr.
+fn sync_without_keyring(dir: &Path, config: &Path) -> Run {
+    let r = run_fed_env(
+        dir,
+        &["sync"],
+        ("UTC", LANG),
+        b"",
+        &[
+            ("ALLMEND_KEYRING", "off"),
+            ("XDG_CONFIG_HOME", config.to_str().unwrap()),
+        ],
+    );
+    assert!(
+        test_support::error_log_lines(&r.err).is_empty(),
+        "{}",
+        r.err
+    );
+    r
+}
+
+/// A vault whose remote is the unreachable `http://127.0.0.1:9`, with a temporary folder for
+/// `XDG_CONFIG_HOME`.
+fn vault_with_unreachable_remote() -> (tempfile::TempDir, tempfile::TempDir) {
+    let tmp = init();
+    std::fs::write(
+        tmp.path().join(".allmend/local/remote.json"),
+        serde_json::json!({ "server": "http://127.0.0.1:9", "vault_id": "v" }).to_string(),
+    )
+    .unwrap();
+    (tmp, tempfile::tempdir().unwrap())
+}
+
+// R-3.3.61: an old vault login that cannot be deleted (its folder is read-only) with no login
+// stored outside: the failure does not claim it was removed (the warning before it says it was
+// not), and the file is never used.
+#[cfg(unix)]
+#[test]
+fn r_3_3_61_an_old_vault_login_that_cannot_be_deleted_is_not_called_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let (tmp, config) = vault_with_unreachable_remote();
+    let local = tmp.path().join(".allmend/local");
+    let old = local.join("credentials");
+    std::fs::write(
+        &old,
+        serde_json::json!({ "http://127.0.0.1:9": { "token": "planted", "device_id": "d", "device_name": "n" } })
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let r = sync_without_keyring(tmp.path(), config.path());
+    // Restored before any assertion, so the temporary folder can be removed on a failure.
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(r.code, 1, "{}", r.err);
+    assert!(
+        r.err.contains(&format!(
+            "warning: cannot remove an old sync login from the vault folder ({}): ",
+            old.display()
+        )),
+        "{}",
+        r.err
+    );
+    assert!(
+        r.err.contains(
+            "not logged in to http://127.0.0.1:9: the old sync login in the vault folder is not \
+             used for safety; delete it and run `allmend login http://127.0.0.1:9` once"
+        ),
+        "{}",
+        r.err
+    );
+    assert!(!r.err.contains("was removed"), "{}", r.err);
+    assert!(old.exists());
+    assert!(!config.path().join("allmend/credentials").exists());
+}
+
+// R-3.3.61, decision 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-:
+// a symbolic link at the old login's place is removed itself, never followed; here it points
+// at the user's own credentials file, which stays as it was and is used. A directory at that
+// place is left alone, with no note.
+#[cfg(unix)]
+#[test]
+fn r_3_3_61_a_link_at_the_old_vault_login_is_removed_never_followed() {
+    let (tmp, config) = vault_with_unreachable_remote();
+    let old = tmp.path().join(".allmend/local/credentials");
+    let user_file = config.path().join("allmend/credentials");
+    std::fs::create_dir_all(user_file.parent().unwrap()).unwrap();
+    let mine = serde_json::json!({ "http://127.0.0.1:9": { "token": "mine", "device_id": "d", "device_name": "n" } })
+        .to_string();
+    std::fs::write(&user_file, &mine).unwrap();
+    std::os::unix::fs::symlink(&user_file, &old).unwrap();
+    let r = sync_without_keyring(tmp.path(), config.path());
+    // The stored login is used: the server is unreachable (exit 6).
+    assert_eq!(r.code, 6, "{}", r.err);
+    assert!(
+        r.err.contains(&format!(
+            "note: removed an old sync login from the vault folder ({}) for safety",
+            old.display()
+        )),
+        "{}",
+        r.err
+    );
+    assert!(
+        std::fs::symlink_metadata(&old).is_err(),
+        "the link is still there"
+    );
+    assert_eq!(std::fs::read_to_string(&user_file).unwrap(), mine);
+    // A directory at that place: left alone, no note.
+    std::fs::create_dir(&old).unwrap();
+    let r = sync_without_keyring(tmp.path(), config.path());
+    assert_eq!(r.code, 6, "{}", r.err);
+    assert!(!r.err.contains("old sync login"), "{}", r.err);
+    assert!(old.is_dir());
+}
+
 // R-3.3.12, E9: a history compaction that fails while a command opens the vault never stops
 // the command, and is one warning on stderr, no error: for a local command and for one that
 // opens the vault to sync (`allmend sync`, which then fails on the unreachable server). A
@@ -832,8 +1024,11 @@ fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
         serde_json::json!({ "server": server, "vault_id": "v" }).to_string(),
     )
     .unwrap();
+    // The login in the user's file (XDG_CONFIG_HOME is the folder here): never in the vault's
+    // `.allmend/local/` since decision 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va.
+    std::fs::create_dir_all(dir.join("allmend")).unwrap();
     std::fs::write(
-        dir.join(".allmend/local/credentials"),
+        dir.join("allmend/credentials"),
         serde_json::json!({ server: { "token": "t", "device_id": "d", "device_name": "n" } })
             .to_string(),
     )

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Connect's engine (R-3.6.75 to R-3.6.77): detection, plans, connecting, Undo, Disconnect and
 //! the record of what Connect changed, over an [`Env`] (the home folder, the OS, the variables)
 //! so tests run it in a temporary home with real files and real CLIs.

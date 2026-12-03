@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Removing a task and replacing its description (R-3.1.60, R-3.1.61): the detail panel's
 //! "Delete" and its description field.
 

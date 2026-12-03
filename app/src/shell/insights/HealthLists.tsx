@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Note health on the Insights page (R-3.6.128; insights §3.3, R-3.2.36): orphans, broken links,
 // hubs and untouched notes, each a list paged by the core (`next`), "Show more" for the next page.
 import { useId, useState } from "react";

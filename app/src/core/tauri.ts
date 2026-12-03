@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The CoreApi over Tauri commands (desktop and mobile shells, app/src-tauri). Each method is one
 // command; the shell's commands call vault-core and hold no format logic themselves. Arguments
 // are snake_case like the core's JSON. The shell registers every name in CORE_COMMANDS

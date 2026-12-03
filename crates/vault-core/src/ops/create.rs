@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Creating tasks, and where new lines go (R-3.1.43, R-3.1.44).
 
 use serde::{Deserialize, Serialize};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tool inputs. Each struct is one tool's arguments; its JSON schema (from schemars) is what
 //! `tools/list` advertises, so the doc comments here are the documentation agents see.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.106: note embeds in the live preview. `![[Note]]` alone on its line is a block drawn by
 // the embed hook off the cursor's line, as typed on it; one inside a sentence (or a list item, a
 // quote, a table) is a link chip (notes-round §Q11); a file's embed keeps its drawing (R-3.6.36).

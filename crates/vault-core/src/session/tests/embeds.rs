@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Note embeds (R-3.10.40, R-3.6.106): what `embed` draws, its section cut, its limits, and
 //! that over any link graph it ends, stays within its depth, cuts every cycle and is
 //! deterministic.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The tools, over one open vault, independent of the MCP transport (R-3.3.40 to R-3.3.47).
 //!
 //! [`VaultService::call`] runs one tool with JSON arguments as an actor and returns its JSON

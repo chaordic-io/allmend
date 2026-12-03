@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Adding files to a note (R-3.6.38): pasted, dropped or picked with "Attach file…". Each file is
 // checked against the size limit before the core sees it, named (a pasted screenshot gets a dated
 // name), copied into the vault by the core, and its link comes back to be inserted at the cursor.

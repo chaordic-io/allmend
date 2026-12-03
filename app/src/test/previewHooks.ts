@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import type { LinkSpecData } from "../shell/editor/linkChips";
 // Live preview hooks that draw nothing, for tests of what the preview decorates.
 import type { LivePreviewHooks } from "../shell/editor/livePreview";

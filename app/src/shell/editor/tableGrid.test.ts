@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.65 (docs/proposals/visual-tables.md §3.2–§3.9): a pipe table edited in place as a grid,
 // through the real core's parse and table ops (R-3.1.69): the cell's own editor, its keys, the
 // grid's keys while navigating, the handles and menus, paste, undo, "Edit as text", the palette's

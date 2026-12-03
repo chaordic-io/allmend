@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.125: the local graph beside a note: its nodes as links with names, the arrows and Enter,
 // two links away on request, its text alternative, and its colours in both themes.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";

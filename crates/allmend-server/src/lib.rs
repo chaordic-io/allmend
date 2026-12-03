@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `allmend-server`, the sync server (`docs/spec/05-server.md`).
 //!
 //! This crate holds the account database (users, vaults, memberships, device and agent tokens,

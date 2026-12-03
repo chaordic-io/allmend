@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `@every` rules and next-instance dates (R-3.1.32 to R-3.1.35).
 //!
 //! [`Rule`] parses every form in `docs/spec/01-vault-format.md` "Recurrence"; [`next_due`]

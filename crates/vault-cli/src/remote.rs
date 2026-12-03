@@ -1,12 +1,16 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The server side of the CLI: login, remotes, clone, sync, watch and agent tokens
 //! (R-3.3.61 to R-3.3.66).
 //!
 //! The device token from `allmend login` goes to the OS keychain (service `allmend`, account the
 //! server URL). Where there is none (a headless Linux box, a container, or `ALLMEND_KEYRING=off`),
-//! it goes to a credentials file readable only by the user, with a warning: the vault's
-//! `.allmend/local/credentials` when a vault is in scope, else `$XDG_CONFIG_HOME/allmend/credentials`
-//! (`~/.config/allmend/credentials`). A vault's remote is `.allmend/local/remote.json`: per device,
-//! never synced.
+//! it goes to the user's credentials file, readable only by the user, with a warning:
+//! `$XDG_CONFIG_HOME/allmend/credentials`, else `%APPDATA%\allmend\credentials` on Windows, else
+//! `~/.config/allmend/credentials`. Never into a vault folder, where agents work (decision
+//! 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va): a
+//! `.allmend/local/credentials` an earlier version wrote there is deleted unread on first use, as
+//! agents can plant one (decision 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-). A
+//! vault's remote is `.allmend/local/remote.json`: per device, never synced.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -92,19 +96,28 @@ fn keyring_enabled() -> bool {
     std::env::var("ALLMEND_KEYRING").map_or(true, |v| v != "off")
 }
 
-fn user_credentials_file() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("allmend/credentials"))
+/// The user's credentials file (R-3.3.61), from the environment variables `var` gives:
+/// `$XDG_CONFIG_HOME/allmend/credentials`, else (on `windows`) `%APPDATA%\allmend\credentials`,
+/// else `$HOME/.config/allmend/credentials`; `None` without any of them. An empty variable counts
+/// as unset.
+fn user_credentials_file_in(
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    windows: bool,
+) -> Option<PathBuf> {
+    let set = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let base = set("XDG_CONFIG_HOME")
+        .or_else(|| if windows { set("APPDATA") } else { None })
+        .or_else(|| set("HOME").map(|h| h.join(".config")))?;
+    Some(base.join("allmend").join("credentials"))
 }
 
-fn credential_files(vault_root: Option<&Path>) -> Vec<PathBuf> {
-    vault_root
-        .map(|r| r.join(LOCAL_DIR).join("credentials"))
-        .into_iter()
-        .chain(user_credentials_file())
-        .collect()
+fn user_credentials_file() -> Option<PathBuf> {
+    user_credentials_file_in(|name| std::env::var_os(name), cfg!(windows))
+}
+
+/// Where an earlier version kept the token inside a vault (deleted by [`remove_old_vault_login`]).
+fn old_vault_credentials_file(root: &Path) -> PathBuf {
+    root.join(LOCAL_DIR).join("credentials")
 }
 
 fn read_file(path: &Path) -> BTreeMap<String, Credentials> {
@@ -184,58 +197,141 @@ fn owner_only(path: &Path) -> Result<(), Failure> {
     }
 }
 
-/// Stores credentials for `server` (R-3.3.61): the keychain, else the credentials file (with a
-/// warning on stderr). Returns where they went.
-fn save_credentials(
-    server: &str,
-    creds: &Credentials,
-    vault_root: Option<&Path>,
-) -> Result<String, Failure> {
+/// Where [`store_credentials`] put a login.
+enum Stored {
+    /// The OS keychain.
+    Keychain,
+    /// The user's credentials file (no keychain).
+    File(PathBuf),
+}
+
+impl std::fmt::Display for Stored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Keychain => f.write_str("the OS keychain"),
+            Self::File(path) => write!(f, "{}", path.display()),
+        }
+    }
+}
+
+/// Stores credentials for `server` (R-3.3.61): the keychain, else the user's credentials file,
+/// never a vault folder.
+fn store_credentials(server: &str, creds: &Credentials) -> Result<Stored, Failure> {
     let text = serde_json::to_string(creds).unwrap_or_default();
     if keyring_enabled()
         && let Ok(entry) = keyring::Entry::new(SERVICE, server)
         && entry.set_password(&text).is_ok()
     {
-        return Ok("the OS keychain".to_owned());
+        return Ok(Stored::Keychain);
     }
-    let path = credential_files(vault_root)
-        .into_iter()
-        .next()
-        .ok_or_else(|| {
-            fail(
-                1,
-                "no place to keep the token: no keychain and no home folder",
-            )
-        })?;
+    let path = user_credentials_file().ok_or_else(|| {
+        fail(
+            1,
+            "no place to keep the token: no keychain and no home folder",
+        )
+    })?;
     let mut all = read_file(&path);
     all.insert(server.to_owned(), creds.clone());
     write_file(&path, &all)?;
-    let _ = writeln!(
-        std::io::stderr(),
-        "warning: no OS keychain is available; the token is in {} (readable only by you)",
-        path.display()
-    );
-    Ok(path.display().to_string())
+    Ok(Stored::File(path))
 }
 
-/// The credentials for `server`: the keychain, then the vault's file, then the user's file.
-fn load_credentials(server: &str, vault_root: Option<&Path>) -> Result<Credentials, Failure> {
+/// Stores credentials for `server` (R-3.3.61), with a warning on stderr when there is no
+/// keychain. Returns where they went.
+fn save_credentials(server: &str, creds: &Credentials) -> Result<String, Failure> {
+    let stored = store_credentials(server, creds)?;
+    if let Stored::File(path) = &stored {
+        let _ = writeln!(
+            std::io::stderr(),
+            "warning: no OS keychain is available; the token is in {} (readable only by you)",
+            path.display()
+        );
+    }
+    Ok(stored.to_string())
+}
+
+/// The stored credentials for `server`: the keychain, then the user's file.
+fn stored_credentials(server: &str) -> Option<Credentials> {
     if keyring_enabled()
         && let Ok(entry) = keyring::Entry::new(SERVICE, server)
         && let Ok(text) = entry.get_password()
         && let Ok(creds) = serde_json::from_str(&text)
     {
-        return Ok(creds);
+        return Some(creds);
     }
-    credential_files(vault_root)
-        .iter()
-        .find_map(|p| read_file(p).remove(server))
-        .ok_or_else(|| {
-            fail(
-                1,
-                format!("not logged in to {server}; run `allmend login {server}`"),
-            )
-        })
+    user_credentials_file().and_then(|p| read_file(&p).remove(server))
+}
+
+/// Deletes a login an earlier version kept inside the vault at `root` (`.allmend/local/credentials`)
+/// without reading it (R-3.3.61, decision
+/// 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-): agents working in
+/// the vault can write that file as well as read it, so a token in it may be one an agent planted
+/// for an account it controls, and importing it would send every later sync of the user's vaults
+/// there. Says so on stderr in one `note:` line; a file that cannot be deleted is a warning, and
+/// the command still runs. Returns what happened; nothing happens when it is not there, or is gone
+/// by the time it is deleted (another `allmend` process deleted it).
+fn remove_old_vault_login(root: &Path) -> OldVaultLogin {
+    let old = old_vault_credentials_file(root);
+    // Not followed: a link planted there is removed itself, never its target.
+    if std::fs::symlink_metadata(&old).map_or(true, |m| m.is_dir()) {
+        return OldVaultLogin::Absent;
+    }
+    let mut err = std::io::stderr();
+    match std::fs::remove_file(&old) {
+        Ok(()) => {
+            let _ = writeln!(
+                err,
+                "note: removed an old sync login from the vault folder ({}) for safety: agents \
+                 working there can read and replace it; logins are kept outside the vault folder",
+                old.display()
+            );
+            OldVaultLogin::Removed
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => OldVaultLogin::Absent,
+        Err(e) => {
+            let _ = writeln!(
+                err,
+                "warning: cannot remove an old sync login from the vault folder ({}): {e}; it is \
+                 not used; delete the file",
+                old.display()
+            );
+            OldVaultLogin::NotRemoved
+        }
+    }
+}
+
+/// What [`remove_old_vault_login`] found and did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OldVaultLogin {
+    /// None there (or a directory, or gone meanwhile).
+    Absent,
+    /// One was there and is deleted.
+    Removed,
+    /// One is there and could not be deleted (it is still not used).
+    NotRemoved,
+}
+
+/// The credentials for `server` (R-3.3.61): the keychain, then the user's file. With a vault in
+/// scope, a login an earlier version kept inside it is deleted first, never used
+/// ([`remove_old_vault_login`]); without a stored login the failure then says why.
+fn load_credentials(server: &str, vault_root: Option<&Path>) -> Result<Credentials, Failure> {
+    let old = vault_root.map_or(OldVaultLogin::Absent, remove_old_vault_login);
+    stored_credentials(server).ok_or_else(|| {
+        let message = match old {
+            OldVaultLogin::Removed => format!(
+                "not logged in to {server}: the old sync login in the vault folder was removed \
+                 for safety and is not used; run `allmend login {server}` once"
+            ),
+            OldVaultLogin::NotRemoved => format!(
+                "not logged in to {server}: the old sync login in the vault folder is not used \
+                 for safety; delete it and run `allmend login {server}` once"
+            ),
+            OldVaultLogin::Absent => {
+                format!("not logged in to {server}; run `allmend login {server}`")
+            }
+        };
+        fail(1, message)
+    })
 }
 
 fn http() -> Result<reqwest::blocking::Client, Failure> {
@@ -408,7 +504,11 @@ pub fn login(
         device_id: v["device"]["id"].as_str().unwrap_or_default().to_owned(),
         device_name,
     };
-    let place = save_credentials(&server, &creds, vault_root)?;
+    // A login an earlier version kept inside the vault is deleted unread; this one never goes in.
+    if let Some(root) = vault_root {
+        remove_old_vault_login(root);
+    }
+    let place = save_credentials(&server, &creds)?;
     let v = json!({ "server": server, "device_id": creds.device_id, "stored_in": place });
     crate::commands::print(out, json, &v, |v| {
         format!(
@@ -633,15 +733,6 @@ pub fn clone(
     fs.write_atomic(&config_path, &config)
         .map_err(|e| fail(3, e.to_string()))?;
     write_remote(&root, &remote)?;
-    if let Ok(text) = std::fs::read_to_string(user_credentials_file().unwrap_or_default())
-        && let Ok(mut all) = serde_json::from_str::<BTreeMap<String, Credentials>>(&text)
-        && let Some(c) = all.remove(&remote.server)
-    {
-        // Keep a fallback copy with the vault, so it syncs from here without the user's file.
-        let mut local = BTreeMap::new();
-        local.insert(remote.server.clone(), c);
-        write_file(&root.join(LOCAL_DIR).join("credentials"), &local)?;
-    }
     // The vault is set up from here on: a failure leaves it, and says how to finish (R-3.3.63).
     let report = Vault::open(fs, env()?)
         .map_err(|e| fail(3, e.to_string()))
@@ -946,6 +1037,48 @@ mod tests {
                 "{acl}"
             );
         }
+    }
+
+    /// R-3.3.61: the user's credentials file, from `XDG_CONFIG_HOME`, then `APPDATA` on Windows,
+    /// then `HOME`; an empty variable counts as unset. Before the token left the vault, a Windows
+    /// machine without `HOME` had no user file and the vault's file stood in for it.
+    #[test]
+    fn r_3_3_61_the_user_credentials_file_comes_from_the_environment() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| std::ffi::OsString::from(v))
+            }
+        };
+        let file = |base: &str| Some(Path::new(base).join("allmend").join("credentials"));
+        let all: &[(&str, &str)] = &[
+            ("XDG_CONFIG_HOME", "/x"),
+            ("APPDATA", "/app"),
+            ("HOME", "/h"),
+        ];
+        assert_eq!(user_credentials_file_in(env(all), true), file("/x"));
+        assert_eq!(user_credentials_file_in(env(all), false), file("/x"));
+        let no_xdg: &[(&str, &str)] =
+            &[("XDG_CONFIG_HOME", ""), ("APPDATA", "/app"), ("HOME", "/h")];
+        assert_eq!(user_credentials_file_in(env(no_xdg), true), file("/app"));
+        assert_eq!(
+            user_credentials_file_in(env(no_xdg), false),
+            Some(
+                Path::new("/h")
+                    .join(".config")
+                    .join("allmend")
+                    .join("credentials")
+            )
+        );
+        let only_appdata: &[(&str, &str)] = &[("APPDATA", "/app")];
+        assert_eq!(
+            user_credentials_file_in(env(only_appdata), true),
+            file("/app")
+        );
+        assert_eq!(user_credentials_file_in(env(only_appdata), false), None);
+        assert_eq!(user_credentials_file_in(env(&[]), true), None);
     }
 
     #[test]

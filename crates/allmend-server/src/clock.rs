@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Wall-clock time as unix seconds, the unit the account database stores.
 
 use std::sync::Arc;

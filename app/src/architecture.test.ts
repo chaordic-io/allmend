@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.12: the UI reaches vault content only through CoreApi and never parses markdown (E12).
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

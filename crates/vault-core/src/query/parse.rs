@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The query parser: a `query` block's text (or a search-bar line) to a [`Query`].
 //!
 //! Lines starting with `sort:` or `group:` are view parameters (R-3.2.17); every other line is

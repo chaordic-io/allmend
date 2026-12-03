@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Mermaid diagrams through the real core and the production build's content security policy
 // (R-3.6.48): a typed block shows as the diagram once the cursor leaves it, a click shows its code
 // for editing, and a diagram written to try script runs none.

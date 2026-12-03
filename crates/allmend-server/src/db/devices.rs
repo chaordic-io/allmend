@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Device tokens: one per signed-in client (R-3.8.4, R-3.8.6).
 
 use super::users::{User, user_from_row};

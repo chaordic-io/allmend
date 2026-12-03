@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Resolving relative dates (R-3.2.5, R-3.2.6): `today`, `nextNd`, `this-week` and the rest
 //! become concrete, inclusive day ranges. Pure: "today" and the week start are arguments.
 

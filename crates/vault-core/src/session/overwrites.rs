@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Overwrites in the Changes feed (R-3.3.81, R-3.10.32): an outside write that removed text
 //! another author's recent change added is flagged on its feed entry, and Restore merges that
 //! text back with the 3-way merge, keeping both (E13).

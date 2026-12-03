@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Ranked search through a session (R-3.2.29, R-3.3.76): ranking golden cases per language,
 //! filters, the index on disk, and the properties. Each test names the rule it pins.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.65, R-3.6.66: a pipe table in the live view, drawn from the core's parse (R-3.1.69) as a
 // grid wherever the cursor is (docs/proposals/visual-tables.md §3.2: it was drawn only off the
 // cursor's lines, its source on them; editing in place is ./tableGrid.test.ts); a click in a

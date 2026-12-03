@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The search page (R-3.6.55): a field that searches as you type through ranked search (R-3.2.29),
 // hits grouped Notes, Tasks and Files (PDF pages, R-3.2.48) with their snippets and matched words, filters for kind, vault (when
 // several are open), folder or project and To do · Done · All, and "Save as view". Query terms

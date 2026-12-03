@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The task list's keys (06 "Task views": keyboard first). They act on the selected row while the
 // list has focus, so they never fire while typing in a field.
 import type { Priority } from "../../core/types";

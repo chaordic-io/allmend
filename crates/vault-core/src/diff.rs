@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Sequence diff (Myers, linear space) and the diff3 chunking on top of it (R-3.4.10).
 //!
 //! Both work on sequences of interned atom ids (`u32`), so the same code merges lines, task

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The link graph (R-3.2.36, R-3.2.37; docs/proposals/insights.md §3.1, §3.2): every note's links
 //! resolved once and kept up to date as files change, with the counters note health reads
 //! (links in and out per note, broken links, orphans, hubs), and the bounded answers the graph

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A recurring task's rule in the user's words (R-3.6.13: "↻ every Monday"). The core gives the
 // rule as data (TaskRow.recurrence); the words are the catalogue's and the day and month names
 // Intl's, so no rule text is parsed here and no locale is special-cased (E4).

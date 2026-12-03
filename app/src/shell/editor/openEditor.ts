@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The open note editor's "save what isn't saved yet", for a change to its note made elsewhere:
 // the notes tree saves it before it renames, moves or deletes the note, so the editor's pending
 // save never writes the old path again (E13).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The command palette's commands and its filter (06-ux: Cmd/Ctrl-K for every action).
 
 export interface Command {

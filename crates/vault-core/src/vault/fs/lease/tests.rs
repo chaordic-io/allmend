@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The lock folder (R-3.3.7; docs/decisions/2026-11-30-writers-also-take-a-lock-directory-with-a-lease-so-the-write.md):
 //! its pure parts as properties, then the lock on real folders with the kernel lock switched
 //! off, as on a mount whose kernel locks stay on one side: threads and processes exclude each

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Formulas in the live preview and print (R-3.6.102): the core finds them (`ParsedNote.math`,
 // R-3.1.73); KaTeX draws each as MathML, which the platform's own engine lays out, so no KaTeX
 // stylesheet or font is shipped and the content security policy stays `style-src 'self';

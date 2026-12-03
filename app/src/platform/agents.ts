@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Connect: what the desktop shell's connect engine (app/src-tauri/src/connect/) answers, and the
 // checks that read its replies at the boundary (SPEC R-3.6.75 to R-3.6.81). Product names,
 // commands, paths and file contents come from the engine as they are, never translated.

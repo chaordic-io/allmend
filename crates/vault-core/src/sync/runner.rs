@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Keeps a [`SyncClient`] going (native; R-3.4.26): pulls on every server announcement, pushes
 //! local edits after a short debounce, and retries with backoff after a round failed in a way a
 //! retry can mend ([`SyncError::is_retried`]). Plain threads, no async runtime.

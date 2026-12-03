@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The sync client (`docs/spec/04-sync.md` "Protocol", `docs/SPEC.md` 3.4.1) and the sync wire
 //! types it shares with the vault store and `allmend-server` ([`wire`]).
 //!

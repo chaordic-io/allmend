@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A note's line endings: the one lines the core adds take, and keeping them when a whole new
 //! text replaces the note (R-3.1.4, R-3.3.43).
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Procedures in the session (R-3.1.77 to R-3.1.79, R-3.10.43): docs/proposals/procedures.md
 //! steps 1 to 3.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Journeys through the real core: they read and write the fixture vault's files.
 import { MOD, openNoteAtEnd, showNotes, showTasks, type AppDriver } from "./app";
 import { expect, needsCoreApi, test } from "./fixtures";

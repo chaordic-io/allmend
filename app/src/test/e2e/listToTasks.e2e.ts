@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Lists → tasks through the real core (docs/proposals/list-to-tasks.md §5 "e2e"; R-3.6.136,
 // R-3.2.41, R-3.6.67): a three-item list with a nested item is selected, the tip shows beside it
 // and a click makes every item a task, keeping the rest of each line; the Inbox then lists them

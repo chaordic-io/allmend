@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # The name check's own test (`make name-check` runs it first): in a scratch repository, a clean
 # tree passes; the earlier name in a living file's text (any case), in a new untracked file, or in
 # a path fails; the same text in an allow-listed file passes.

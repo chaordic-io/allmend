@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Agent tokens: creation, listing, revocation, scope and role.
 
 use allmend_server::authz::{self, Action, Decision, Denied};

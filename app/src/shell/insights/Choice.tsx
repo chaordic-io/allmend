@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A labelled choice of one value on the Insights page (a period, a project, who, how long untouched).
 import { useId, useState, type ReactNode, type SyntheticEvent } from "react";
 import { useCore } from "../../core/CoreProvider";

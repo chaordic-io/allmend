@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What the live view's widgets share (./livePreview.ts, ./tableGrid.ts): their cleanups kept by
 // DOM node, a link mark's data attributes and how they read back, and where a click in a drawn
 // table cell lands in its text. Reads no markdown (E12): everything comes from the core's spans.

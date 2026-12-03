@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # The name check (`make name-check`, part of `make check`): fails when the product's earlier name
 # appears, in any letter case, in a file's text or path outside the allow-list below, so the rename
 # to Allmend stays complete (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md,

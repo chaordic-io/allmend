@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A `vault::Fs` over the vault store, for server-side sessions (remote MCP, docs/SPEC.md 3.13).
 //!
 //! [`Mirror`] keeps one vault's files at its head in memory and catches up with the log on

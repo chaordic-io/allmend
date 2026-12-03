@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Opening a vault: config, `AGENTS.md`, compare-and-swap writes, history, undo and the file
 //! watcher (`docs/SPEC.md` 3.3.1, R-3.3.1 to R-3.3.14).
 //!

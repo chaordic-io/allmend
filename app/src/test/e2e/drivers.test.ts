@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The desktop journeys' driver against a stand-in WebDriver endpoint (a real HTTP server, so the
 // real client runs). Regression (2026-11-29, the archive-a-project journey): an element the app
 // re-rendered between the driver's find and its use came back as "stale element reference" and

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The helper's line protocol (R-3.2.48): `allmend __extract-pdf` reads a PDF's bytes from
 //! standard input and writes one JSON object per line to standard output:
 //!

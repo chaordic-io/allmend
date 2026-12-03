@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import type { IntlShape } from "react-intl";
 import type { Token } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Agent presence over stdio (R-3.3.83), through an rmcp client in process, against a vault in a
 //! temporary folder on the real filesystem with a clock the tests move: noted on `initialized`
 //! and on each request, at most once a minute, and a folder it can't be written to costs one

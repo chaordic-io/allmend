@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FOLDS_KEPT, rememberedAssign, rememberAssign, rememberedFolds, rememberFolds, rememberedStatus, rememberStatus } from "./statusMemory";
 

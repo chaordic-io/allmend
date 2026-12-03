@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The date format setting (R-3.6.7, R-3.6.25; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md):
 // how a date written in digits is shown and typed. "Follow language" is the UI locale's own
 // numeric form from `Intl` when shown, and the capture grammar's order (from the core) when typed;

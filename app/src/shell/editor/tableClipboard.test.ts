@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.65 (paste): cells on the clipboard, from a spreadsheet's tab-separated text or a web
 // page's HTML table, read as text only (§Q5 (a), assumed 2026-12-02, not confirmed).
 import fc from "fast-check";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The app's write requests ([`Op`], undo, capture) over the session's write path
 //! (R-3.10.4 to R-3.10.8).
 

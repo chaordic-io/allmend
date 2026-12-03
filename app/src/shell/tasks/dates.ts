@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Calendar arithmetic on floating dates (`YYYY-MM-DD`, docs/spec/01-vault-format.md "Dates and
 // times"). Today is the device's local date.
 import type { PlainDate } from "../../core/types";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Pipe tables edited in place as a grid (R-3.6.65; docs/proposals/visual-tables.md §3.2–§3.10;
 // docs/decisions/2026-12-02-table-cells-are-edited-in-a-nested-editor-inside-the-drawn-g.md).
 //

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.59: priority's three levels (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md).
 import { describe, expect, it } from "vitest";
 import { cssRule, STYLES } from "../../test/css";

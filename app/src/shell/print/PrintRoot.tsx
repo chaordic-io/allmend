@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The print view (R-3.6.52): the print being made, in a portal at the end of the page, hidden on
 // screen; in print it is all there is (styles.css, `@media print`). The page footer's "Page"
 // label is a custom property on the root the `@page` margin boxes read.

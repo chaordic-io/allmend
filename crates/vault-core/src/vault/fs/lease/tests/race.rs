@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The data-loss regression of spike 7, experiment F: two writer processes on one vault whose
 //! kernel locks do not reach each other and whose file system refuses the atomic exchange (a
 //! Docker Desktop or VM mount: 9P, virtiofs), each with several sessions adding tasks and

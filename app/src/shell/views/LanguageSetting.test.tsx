@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.5, R-3.6.25: the language setting in Settings
 // (docs/decisions/2026-11-27-an-in-app-language-setting-per-device.md).
 import { act, render, screen, waitFor, within } from "@testing-library/react";

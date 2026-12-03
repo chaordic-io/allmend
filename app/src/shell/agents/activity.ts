@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What agents did, by day (R-3.10.37): the core's counts per vault merged per card, and what
 // grew between two reads for the live notices (R-3.6.94).
 import type { ActivityCounts, AgentActivity } from "../../core/types";

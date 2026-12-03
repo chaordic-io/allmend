@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The local graph panel beside a note (R-3.6.125; insights §3.2): the note, the notes it links to
 // and that link to it (two links away on request), and its tasks as small nodes; drawn as SVG
 // with the layout in a worker, and listed as text (its text alternative, WCAG 1.1.1).

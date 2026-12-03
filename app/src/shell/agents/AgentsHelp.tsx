@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Recommended setup help page (R-3.6.95; docs/proposals/agents-in-the-app.md §3.4.5): why an
 // agent is best run in a sandbox of your own, what that protects and what it doesn't, and how. It
 // claims only what is built: bring your own sandbox (decision

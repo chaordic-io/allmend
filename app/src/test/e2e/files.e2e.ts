@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Files in the notes tree through the real core (R-3.6.62 to R-3.6.64, R-3.10.25, R-3.10.26;
 // docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md): a PDF
 // beside its notes opens as a page, a file renamed from the tree takes its link along, and a file

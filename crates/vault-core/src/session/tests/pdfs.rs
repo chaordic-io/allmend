@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! PDF text in search through a session (R-3.2.48): a pass reads the vault's PDFs with a real
 //! helper process (this test binary's scripted helper, running the true page loop), their pages
 //! are found by search with the page and a highlighted snippet, one hit per file, filtered as

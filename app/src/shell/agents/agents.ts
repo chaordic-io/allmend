@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Agents page's cards (R-3.6.82, R-3.10.33): the core lists each agent once per vault it is
 // known in; the page shows one card per name, its sections from every vault in the scope.
 import type { AgentColor, AgentPresence, AgentSummary, TaskRow, WaitingDecision } from "../../core/types";

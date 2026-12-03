@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The one field, "Search or type a command" (R-3.6.3, R-3.6.54; docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md):
 // a dialog with one combobox, opened by Mod+K, Mod+O, the field atop the sidebar and the narrow
 // layout's magnifying glass. Typing lists notes by title and path, open tasks and PDF pages

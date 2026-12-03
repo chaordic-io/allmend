@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A note's version history (R-3.10.41) and the retention setting (R-3.3.100):
 //! docs/proposals/version-history.md steps 1 and 2.
 

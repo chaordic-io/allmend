@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What a place shown in a pane knows of it (R-3.6.107): the pane's id (print registers per pane,
 // R-3.6.52), the id its page heading takes (two panes show two headings, each named by its own),
 // and how its tab remembers the cursor's line when its note closes. Outside the panes (a

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The last sandbox check of each agent on this device (SPEC R-3.3.93, R-3.6.82): kept with the other
 // device settings, never in a vault, so an agent's card can say whether its sandbox was checked.
 import type { SandboxCheckResult } from "../../platform/agents";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Opening the links in a task's title (R-3.6.13, R-3.6.14; docs/decisions/2026-11-28-links-in-a-
 // task-title-open-on-a-click-the-rest-of-the-title-.md): a note in the editor, a task link the
 // task's details, a PDF in the in-app viewer and any other file as its card would, a web address

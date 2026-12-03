@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The formatting toolbar's and the list keys' edits (R-3.6.50, R-3.6.51), as plain text edits
 // to the editor. What a line is (a heading, a list item, a task, a quote) and where its markers
 // and styles are comes only from the core's parse of the editor's current text (E12); this file

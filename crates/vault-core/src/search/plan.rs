@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! What a search's text asks for (R-3.2.29): its words and `"phrases"` for the full text, and
 //! the query-language terms (`#tag`, `due:`, `is:`, 02-queries) that filter the hits.
 

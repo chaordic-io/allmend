@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Strict lint: zero warnings (`eslint --max-warnings 0`). Never weaken these rules to make code pass.
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";

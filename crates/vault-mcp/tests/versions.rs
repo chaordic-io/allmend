@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A note's versions and undo over MCP (R-3.10.41, R-3.10.42; docs/proposals/version-history.md
 //! step 5, §Q-a 6 (a)): agents read history and versions, and undo or restore only their own
 //! changes.

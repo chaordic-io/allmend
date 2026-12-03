@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Print and Save as PDF (R-3.6.52) in the production build and the desktop app: the system's
 // print dialog is stubbed in the page (window.print), which records what the print view held
 // when it was called. The real dialog is the platform's own and is not driven here.

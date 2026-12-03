@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The core shared by every client (desktop, mobile, web, CLI) and the server: the vault format,
 //! the index, queries, merging and sync. It is the only code that reads or writes vault markdown
 //! (E12; see `docs/SPEC.md` section 4). Each module is owned by one build step

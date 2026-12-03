@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Agents page's providers for its tests (AgentsView, Activity): the core, a desktop platform,
 // toasts, the app's state over "All vaults" and the shared agents.
 import type { ReactNode } from "react";

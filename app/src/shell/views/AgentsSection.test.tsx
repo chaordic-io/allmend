@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.78, R-3.6.81, R-3.6.87: Settings → Agents from the fake connect engine's fixtures
 // (app/src/platform/fixtures/agents.json).
 import { screen, waitFor, within } from "@testing-library/react";

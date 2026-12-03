@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! "Check for changes by other programs" (R-3.6.87) and the owner's requirement that editing a
 //! note in any other editor never loses an edit, even when no change is noticed (R-3.6.20).
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Last edited by Claude (agent) 2 minutes ago" under a note's title (R-3.6.84): the newest change
 // history has for the note, its actor worded for its place in the sentence, an agent by its
 // display name with its mark.

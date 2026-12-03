@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Light and dark themes. The preference is per device (a UI setting, not vault content): it follows
 // the system unless the user picks one.
 

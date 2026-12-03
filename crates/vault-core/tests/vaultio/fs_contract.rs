@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! One contract suite for every `Fs` (R-3.3.1, R-3.3.2, R-3.3.7): in memory, a real folder with
 //! the atomic exchange, and a real folder with only renames and hard links (as on Windows).
 

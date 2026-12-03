@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The notes tree's shape (06 "Notes tree"): the core's folder listing (`listFolders`) as rows to
 // draw, with the folders a device keeps open and the filter typed above the tree. Pure: the
 // component in ./NotesTree.tsx draws the rows and sends the writes to the core.

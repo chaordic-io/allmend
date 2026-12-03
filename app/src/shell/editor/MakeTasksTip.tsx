@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The "Make into tasks" tip (R-3.6.136; docs/proposals/list-to-tasks.md §3.2): one button on the
 // anchored popover (../ui/AnchoredPopover.tsx) beside a selection that takes in list items. It
 // never takes the focus (the typing stays in the text; Tab there indents); a press on it keeps the

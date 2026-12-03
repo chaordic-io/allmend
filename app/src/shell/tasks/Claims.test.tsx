@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.70 (docs/proposals/agent-collaboration.md step 3, R-3.10.30): claims in the app. A held
 // row's "Taken by …" chip and a stale claim's "Stale" chip beside the status chip; "Take this" and
 // "Release claim" in the row's "…" menu and the detail panel; a refused claim in words; and the

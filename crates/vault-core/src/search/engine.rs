@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The search index on Tantivy (R-3.2.29): one document per note, per task and per page of a PDF
 //! (R-3.2.48), BM25 over boosted fields, kept on disk in `.allmend/local/search/` where the vault is a folder, in memory
 //! otherwise. Derived and per device: rebuilt when missing, unreadable or of another schema

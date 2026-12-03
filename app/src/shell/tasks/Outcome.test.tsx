@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.71: the decision handoff's Outcome (docs/proposals/agent-collaboration.md "Summary" 5,
 // step 4). Completing a task an open task waits on asks for an optional Outcome, pre-filled with
 // the ticked options, with `[[` suggestions; Skip completes without one, Cancel completes nothing.

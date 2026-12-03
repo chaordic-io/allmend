@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! How names, words and tags are compared: NFC, then Unicode lower case. One definition for the
 //! query evaluator, the index and link resolution, so that `#café` typed in NFC matches a tag a
 //! macOS editor saved in NFD, wherever it is compared.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The in-page part of element lookup, sent as a string to both drivers. It finds visible
 // elements by role and a simple accessible name (aria-label, aria-labelledby, label, an image's
 // alt, or text), optionally only inside another element found the same way (`within`).

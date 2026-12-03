@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Visual tables through the real core (docs/proposals/visual-tables.md §5 "e2e"; R-3.6.65,
 // R-3.6.66, R-3.1.69): a table inserted from the size picker, typed through with Tab, rows and
 // columns added, moved, aligned and deleted by handle, menu and palette, cells pasted from a

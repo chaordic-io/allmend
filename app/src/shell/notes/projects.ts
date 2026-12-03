@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import type { CoreApi } from "../../core/api";
 import type { ProjectSummary, VaultId } from "../../core/types";
 import { parentOf } from "./tree";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Undoing many changes at once (R-3.10.42; docs/proposals/version-history.md step 3, §Q-a 4 (a)
 //! and 6 (a)): an actor's changes since a time, or a list of changes, newest first, each through
 //! the one-change undo (R-3.10.7). What is clean is undone; the rest is reported and left as it

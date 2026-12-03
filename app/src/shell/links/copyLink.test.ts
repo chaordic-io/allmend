@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.100: a note's or task's link as the core writes it, for "Copy link" and drag to link; a
 // task without an id gets one first; a drag carries what it links, and anything else links nothing.
 import { describe, expect, it, vi } from "vitest";

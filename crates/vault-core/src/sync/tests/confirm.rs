@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Server-confirmed claims (R-3.4.30) over the in-process server: of two devices claiming one
 //! task, exactly one wins; a claim the server refuses as out of date is put back and decided
 //! again on the server's version; offline, nothing is claimed. The same flow against a real

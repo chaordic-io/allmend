@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Task lists with the "To do · Done · All" choice (R-3.10.18), the fields a task added to a list
 //! takes from it (R-3.10.19), a project page's order (R-3.10.20) and the rule data of recurring
 //! rows (R-3.10.21).

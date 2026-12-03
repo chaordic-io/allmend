@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The people list (R-3.10.45, R-3.10.46; docs/proposals/people-and-agents-list.md §3.2, §3.5):
 //! whom a task in the vault can be assigned to, from the vault's collaborators (local-only) or
 //! its members (on a sync server), its agents and the handles in use; and the writes of the

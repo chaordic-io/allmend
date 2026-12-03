@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Remote MCP end to end: an rmcp client over streamable HTTP against `/mcp`, on the real
 //! database and store (docs/SPEC.md 3.13).
 

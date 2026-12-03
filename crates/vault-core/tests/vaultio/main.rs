@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Vault IO against real folders (E5): the storage contract for every `Fs`, concurrent writers
 //! (threads, a second process, an outside editor), the watcher and undo (`docs/SPEC.md` 3.3.1).
 

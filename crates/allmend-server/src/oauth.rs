@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! OAuth 2.1 for remote MCP (MCP authorization spec, revision 2026-07-28; docs/SPEC.md 3.11): the
 //! pure rules. The endpoints are in `http::oauth`, the records in `db::oauth`.
 //!

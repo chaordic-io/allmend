@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Remote MCP (docs/SPEC.md 3.13): server-side vault sessions over the store, and who may use
 //! them.
 //!

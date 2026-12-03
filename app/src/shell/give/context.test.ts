@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.85: what the Give dialog derives from a context pack, and the terminal line it shows.
 import fc from "fast-check";
 import { createIntl } from "react-intl";

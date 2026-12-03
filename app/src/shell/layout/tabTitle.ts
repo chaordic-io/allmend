@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A tab's name (R-3.6.107): what its strip, its close button and the phone's "Open tabs" say.
 import { useCore } from "../../core/CoreProvider";
 import type { NotePath, VaultId } from "../../core/types";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Make into tasks" (R-3.6.136; docs/proposals/list-to-tasks.md §3.1, §5), on the real core's
 // parse of each text (../../test/coreParse.ts): only `[ ] ` goes in, where a selected item's text
 // starts, and every item nested under it at every depth becomes a task too, a subtask of the one

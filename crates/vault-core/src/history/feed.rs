@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The changes feed: history grouped by actor and time window (docs/spec/06-ux.md "Changes
 //! feed"; R-3.3.10), e.g. "Claude (laptop): 6 edits in 3 files, 10:42".
 

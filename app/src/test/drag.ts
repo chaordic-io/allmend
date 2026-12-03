@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A drag's data as the task-list tests fake it, and the check that a row drags as a link only.
 import { fireEvent } from "@testing-library/react";
 import { expect } from "vitest";

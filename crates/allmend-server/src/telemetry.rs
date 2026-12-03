@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Logging and trace ids (CLAUDE.md "Observable, with quiet logs", E9).
 //!
 //! Every request runs in a `request` span that carries its `trace_id`, so every log line written

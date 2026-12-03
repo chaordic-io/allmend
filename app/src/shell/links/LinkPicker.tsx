@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Link to…", the one picker (R-3.6.98; docs/proposals/friendlier-linking.md §3.4): Mod+K and the
 // toolbar's Link button in a note's text, Mod+K in a task title being edited. A combobox over a
 // grouped listbox at the selection: Notes, Projects, Headings, Tasks, then "Create note “…”" or

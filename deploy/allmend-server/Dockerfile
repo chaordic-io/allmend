@@ -35,8 +35,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 LABEL org.opencontainers.image.title="allmend-server" \
       org.opencontainers.image.description="Sync server for markdown task and note vaults" \
-      org.opencontainers.image.licenses="LicenseRef-Proprietary"
+      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.source="https://github.com/chaordic-io/allmend"
 COPY --from=build /out/allmend-server /usr/local/bin/allmend-server
+# The licence travels with the program (AGPL-3.0 section 4).
+COPY LICENSE NOTICE /usr/share/doc/allmend-server/
 # The SQLite account database lives here; mount a volume. The config is read from
 # /etc/allmend-server/allmend-server.toml (or ALLMEND_SERVER_CONFIG).
 COPY --from=build --chown=65532:65532 /out/data /var/lib/allmend-server

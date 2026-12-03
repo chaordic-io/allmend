@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.69: blockers in the app. A blocked row's "Blocked by …" chip, and the detail panel's
 // "Blocked by" (with "Add blocker…") and "Blocks" lists. Blocked is the core's (R-3.2.34): the UI
 // only shows `TaskRow.blocked`, `blocked_by` and `TaskDetail.blocks`, and writes through the

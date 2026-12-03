@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Portable vault paths: validation, NFC normalisation, `/` separators.
 //!
 //! A [`VaultPath`] is a path relative to the vault root that works on Linux, macOS, Windows and

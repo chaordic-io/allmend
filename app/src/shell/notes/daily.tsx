@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Today's note (R-3.6.103; docs/proposals/notes-round.md §3.2): the command, its shortcut and
 // the row at the top of the Notes tab open the note for the device's today (R-3.6.32) in the
 // vault new things go to. The core finds the note at the `daily_note` path, or makes it when it

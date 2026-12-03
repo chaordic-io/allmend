@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The layout of the main area as the app runs it (R-3.6.107 to R-3.6.111): ./layout.ts's state,
 // kept per device in app storage and restored at the next start (R-3.6.108), the address kept as
 // the active tab's route with Back and Forward retracing the window's moves (R-3.6.110), and the

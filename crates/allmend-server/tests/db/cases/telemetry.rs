@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! OpenTelemetry (E9): every request is a server span in the caller's trace and is counted and
 //! timed by route template, method and status class.
 

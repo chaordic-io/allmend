@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Formatting and lists in the note editor through the real core (R-3.6.49 to R-3.6.51): the
 // toolbar's Bold writes `**text**` to the file, and Enter on a task starts the next task.
 import { openNoteAtEnd } from "./app";

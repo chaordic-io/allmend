@@ -66,9 +66,12 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
 - Windows and macOS builds come only from CI (release.yml: msi, app/dmg; check.yml builds all three
   OSes); no run has been seen to pass yet (`gh` not logged in here). All bundles are unsigned:
   signing certificates (Windows, Apple notarisation) are the product owner's call and a cost.
-- Before the first release (open source, AGPL-3.0): a publishing pass: scan the git history for
-  secrets and personal data, LICENSE and headers, licence checks allowing AGPL-compatible
-  dependencies only, trademark notice, CLA or DCO, and a lawyer's review of the CLA and the
+- Before the first release (open source, AGPL-3.0-or-later): the publishing pass is built
+  (docs/proposals/publishing-pass.md: history scan, LICENSE/NOTICE/SPDX lines with `make
+  licence-check`, AGPL-compatible allow list, TRADEMARKS.md, CONTRIBUTING.md, release notes, the
+  CLI token out of the vault, 0.1.0 prepared). Left for the owner: its §Q (holder, trademark, the
+  private review snapshots in `refs/review/trees/*` never pushed, third-party notices in the
+  bundles, a licence line in the app), the CLA text and a lawyer's review of it and of the
   open/proprietary line (decision 2026-11-28-client-and-sync-server-are-agpl-…).
 - With sharing: a "Recently deleted" list of vaults (endpoint + UI) for restoring within 30 days.
 - Files in the tree (step 3a): the CLI and MCP have no rename/move/delete/add-file commands or

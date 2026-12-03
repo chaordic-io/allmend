@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What the focused thing offers (a table's commands, R-3.6.65) is published on every parse while a
 // cell is active; only the open field (R-3.6.54) follows it, so the shell and its panes are not
 // re-rendered by it (regression: every keystroke in a table cell re-rendered the whole shell).

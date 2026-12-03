@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The app menu (R-3.6.107; docs/decisions/2026-12-01-on-macos-cmd-w-closes-the-active-tab-and-the-window-only-whe.md).
 //!
 //! On macOS a native menu's key takes it before the page, and Tauri's default menu has "Close

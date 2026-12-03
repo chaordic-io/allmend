@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A demo vault for component tests and the screenshot page (test-only). Everything here is the
 // structured data the core would return; the note text and its spans come from NoteBuilder.
 import type { ActivityEvent, ChangeEntry, Conflict, ContextEntry, NotePath, ProjectStatus, ProjectSummary, Span, TaskId, TaskRow, VaultId } from "../core/types";

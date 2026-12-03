@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The authoritative vault store on S3-compatible object storage (`docs/spec/05-server.md`
 //! "Storage" and "Vault store layout", `docs/SPEC.md` 3.5).
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The agent's client and model on its writes (R-3.3.111, R-3.3.112; docs/proposals/agent-models.md):
 //! the client's `clientInfo` name and version recorded on every agent write, the model the
 //! agent states with `set_model` (or the server's `--model` default), and scorecards by model

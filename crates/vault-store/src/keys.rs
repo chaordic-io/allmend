@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Object keys of the vault store layout (`docs/spec/05-server.md` "Vault store layout").
 //!
 //! ```text

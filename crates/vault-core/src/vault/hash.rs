@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Content hashes: the SHA-256 of a file's bytes, written as 64 lowercase hex digits (R-3.3.5).
 
 use std::fmt;

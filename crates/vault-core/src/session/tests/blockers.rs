@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Blockers (docs/proposals/agent-collaboration.md step 2): `@blocked-by` (R-3.1.70), blocked
 //! worked out from the index and never written (R-3.2.34), and the ops and shapes of R-3.10.29.
 

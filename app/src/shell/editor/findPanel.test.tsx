@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { undo } from "@codemirror/commands";
 import { getSearchQuery, openSearchPanel, SearchQuery, searchPanelOpen } from "@codemirror/search";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The native [`Fs`]: a real folder on local disk.
 //!
 //! Atomic writes go through a temporary file in the target's folder, flushed, then renamed over

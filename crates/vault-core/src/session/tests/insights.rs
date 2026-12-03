@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Insights through the session (R-3.10.47): the graph, note health and stats as every client
 //! asks for them, each answer scoped to its vault and bounded.
 

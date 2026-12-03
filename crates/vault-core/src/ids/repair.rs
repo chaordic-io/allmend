@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Uniqueness check and duplicate repair across a vault's notes (R-3.1.30).
 
 use std::collections::{BTreeMap, HashSet};

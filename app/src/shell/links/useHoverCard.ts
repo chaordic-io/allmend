@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // When the preview card shows and goes (R-3.6.97; WCAG 1.4.13): for the note editor's chips and
 // a task title's chips. It shows for a link after a hover's pause or at once (the cursor resting,
 // focus), stays while the pointer is over it, goes a moment after the pointer or the cursor left

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Identifiers of rows in the account database.
 //!
 //! Every identifier is 128 random bits written as 32 lowercase hex characters, so identifiers

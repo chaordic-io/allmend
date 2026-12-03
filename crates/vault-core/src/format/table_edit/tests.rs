@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Golden and unit tests of the table ops (R-3.1.69).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report

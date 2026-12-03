@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The order the date field reads a typed date in (R-3.6.7): the date format's, or with "Follow
 // language" the order the UI locale's capture grammar reads numeric dates in, asked of the core
 // (R-3.7.12) so the field and quick capture read `03/04` alike from one source, never from a table

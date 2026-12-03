@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The MCP server through an rmcp client, in process, against a vault in a temporary folder on
 //! the real filesystem. Each test names the `docs/SPEC.md` 3.3 rules it pins.
 

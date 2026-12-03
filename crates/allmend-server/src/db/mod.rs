@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The account database (docs/spec/05-server.md "Storage", docs/SPEC.md 3.8): users, vaults,
 //! memberships, device and agent tokens, invites. SQLite or Postgres, through sqlx's `Any` driver
 //! and one set of portable migrations (`migrations/`).

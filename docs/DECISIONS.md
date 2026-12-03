@@ -9,6 +9,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-12-02 | [The core writes pipe tables through table ops, padding only where every line is rewritten](decisions/2026-12-02-the-core-writes-pipe-tables-through-table-ops-padding-only-w.md) | technical | agent | format |  |
+| 2026-12-02 | [The CLI's device token never lives in a vault folder; an old one is deleted unread, never imported](decisions/2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-.md) | technical | agent | security, sync |  |
+| 2026-12-02 | [The AGPL is applied through SPDX lines, a NOTICE and a gate check; dependencies stay AGPL-compatible](decisions/2026-12-02-the-agpl-is-applied-through-spdx-lines-a-notice-and-a-gate-c.md) | technical | agent | release, dependencies |  |
 | 2026-12-02 | [Tables are edited as a grid in place, with a size picker, handles and menus](decisions/2026-12-02-tables-are-edited-as-a-grid-in-place-with-a-size-picker-hand.md) | product | people (product owner) | ux |  |
 | 2026-12-02 | [Table padding counts display width with unicode-width](decisions/2026-12-02-table-padding-counts-display-width-with-unicode-width.md) | technical | agent | format |  |
 | 2026-12-02 | [Table cells are edited in a nested editor inside the drawn grid](decisions/2026-12-02-table-cells-are-edited-in-a-nested-editor-inside-the-drawn-g.md) | technical | agent | ux |  |

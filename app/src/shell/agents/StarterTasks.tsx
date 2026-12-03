@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Starter tasks (R-3.6.86; docs/proposals/agents-in-the-app.md §3.3, §Q7): the empty Agents page
 // offers three small tasks for an agent to try, in a project of their own. Nothing is written
 // until the click: then the project and the three tasks, each assigned to the agent, titles in

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The fake core's folders (test-only): what `listFolders` answers and what the notes, folder and
 // project ops do to it, as session::api describes them. It moves paths around; it never parses
 // markdown (E12). A name is used as given (the real core makes it portable).

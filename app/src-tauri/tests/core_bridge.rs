@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The core commands through Tauri's IPC layer, on a real vault folder (a copy of the end-to-end
 //! fixture, `app/src/test/e2e/vault`): what the UI sends is what the session gets (SPEC 3.10).
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The desktop shell's app menu on macOS (R-3.6.107; docs/decisions/2026-12-01-on-macos-cmd-w-
 // closes-the-active-tab-and-the-window-only-whe.md): its "Close Tab" (Cmd+W) closes the shown tab,
 // or the window when one tab is left; the menu's labels come from the catalogues. The menu itself

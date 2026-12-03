@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The end-to-end journeys talk to the app through this interface, so the same spec runs
 // against the desktop app (tauri-driver, WebDriver) and the web build (Playwright). Elements are
 // found by role and accessible name, as a user finds them.

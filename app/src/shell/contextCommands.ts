@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Commands that exist only where something is selected or focused (06-ux: Cmd/Ctrl-K for every
 // action; R-3.6.3): the table's actions while the cursor is in a table (R-3.6.65), and later
 // features' commands for what is selected (the "Lists → tasks" proposal's "Make into tasks"). Each

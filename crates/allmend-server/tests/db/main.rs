@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tests against the account database: every case runs against SQLite (a temp file) and a real
 //! Postgres in Docker (E5). One Postgres container serves the whole run and is removed at the end,
 //! so this binary has its own runner (`harness = false`): `cargo test -p allmend-server --test db [filter]`.

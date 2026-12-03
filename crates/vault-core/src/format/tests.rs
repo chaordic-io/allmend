@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Parser unit tests. Each test names the `docs/SPEC.md` 3.1 rules it pins.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report

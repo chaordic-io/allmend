@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Each note's task tree (R-3.2.32): a task's depth, its direct subtasks and how many of them are
 //! closed, worked out once when the note is indexed, so a list of thousands of deeply nested tasks
 //! reads each task's place in constant time instead of walking its parents and subtasks. It also

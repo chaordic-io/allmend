@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projects as marked folders through the session (R-3.3.58, R-3.6.43, R-3.7.15, R-3.10.22):
 //! the folder a new project goes in, and marking or unmarking a folder, each one undoable
 //! change by the actor that made it

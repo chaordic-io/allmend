@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Text output for people (English; R-3.3.55). `--json` prints the values themselves.
 
 use std::fmt::Write as _;

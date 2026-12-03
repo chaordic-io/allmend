@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Undo of one change (docs/spec/06-ux.md "Changes feed"; R-3.3.11).
 //!
 //! If the file still has the change's after-version, undo restores the before-version as a new

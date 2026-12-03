@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.132, R-3.6.133: agent scorecards in the app: the card's sentences in every locale (plurals,
 // "too few to say", ranges), the Agents card's track record, and the Insights comparison with its
 // same-work banner, sorting on request only, and its breakdown.

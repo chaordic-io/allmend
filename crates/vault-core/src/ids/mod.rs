@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Task and note ids: format, generation, uniqueness, duplicate repair.
 //!
 //! An id is a prefix (`t-` for tasks, `n-` for notes) followed by 4 to 8 lowercase base32

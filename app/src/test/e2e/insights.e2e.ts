@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Insights through the real core (docs/proposals/insights.md steps 2 and 3): the local graph
 // beside a note, laid out in its worker under the content security policy (R-3.6.125,
 // R-3.6.126); the Insights page's global graph, note health, task stats and people and agents

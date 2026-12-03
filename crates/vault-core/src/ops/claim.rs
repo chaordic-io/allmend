@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The conditional claim and its release (R-3.3.79, R-3.10.30; docs/proposals/agent-collaboration.md
 //! "Summary" 3; docs/decisions/2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h.md).
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Agent tokens (R-2.4, R-3.8.7).
 
 use axum::{extract::State, http::StatusCode, response::IntoResponse};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The licence check of what the npm side ships (E6; `make app-licences`). cargo-deny checks the
 // Rust tree against deny.toml; this checks every production package in the npm lockfiles against
 // the same allow list, read from deny.toml so there is one list. Anything else fails, unless it
@@ -42,7 +43,7 @@ export const EXCEPTIONS: readonly Exception[] = [
     version: "3.0.3",
     licence: "Unlicense",
     reason:
-      "a public-domain dedication, as CC0-1.0, which deny.toml allows; pending the product owner's licence call (assumed 2026-11-27, not confirmed)",
+      "a public-domain dedication, as CC0-1.0, which deny.toml allows; GPLv3-compatible on the FSF licence list, so fit for AGPL-3.0-or-later (docs/proposals/publishing-pass.md §2)",
   },
 ];
 

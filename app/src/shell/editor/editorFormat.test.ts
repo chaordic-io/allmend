@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // whenParsed: a caller waiting on the core's parse always hears back, with the parse or without.
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";

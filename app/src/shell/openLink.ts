@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Opening a link, shared by the editor's Ctrl/Cmd+click (R-3.6.19) and a task title's click
 // (R-3.6.13), so the two open a link the same way: a web address (http or https) in the browser
 // through the platform's `openWebLink`, saying so when that fails; any other link once the core

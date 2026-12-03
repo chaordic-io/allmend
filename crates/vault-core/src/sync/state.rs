@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The client's sync state in `.allmend/local/sync/` (R-3.4.21): the last pulled revision, the
 //! base manifest (the server's files at that revision) and the base contents for 3-way merges.
 

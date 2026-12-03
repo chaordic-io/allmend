@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Timing claims under coverage: v8's precise coverage counts every block it runs, third-party
 // code included, so a timing taken under it measures the instrumentation (KaTeX drew 500 formulas
 // in 100–139 ms under coverage, about 40 ms without). A test of such a claim skips itself under

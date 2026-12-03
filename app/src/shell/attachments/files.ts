@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What the UI needs to know about an attachment from its vault path alone: how it is shown (an
 // image, a PDF card or a file card, R-3.6.36), the MIME type its blob: URL carries, its name, its
 // size as text, and the name a pasted image gets. Paths come from the core (resolveLink,

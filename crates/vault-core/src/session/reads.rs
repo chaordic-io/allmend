@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The read log in the session's shapes (R-3.3.97, R-3.10.36): the per-device switch, "Forget
 //! what agents read", and the reads grouped for the Agents timeline.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Changes to notes and tasks, expressed as span edits (R-3.1.41 to R-3.1.53).
 //!
 //! Every operation is pure: it reads a [`NoteSet`] (the vault's parsed notes and its inbox path)

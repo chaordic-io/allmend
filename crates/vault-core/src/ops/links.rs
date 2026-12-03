@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Relative markdown paths (R-3.1.49, R-3.1.50).
 
 use crate::paths::VaultPath;

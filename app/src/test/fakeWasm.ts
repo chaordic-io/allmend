@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A stand-in for vault-wasm's module, for tests of the web core (core/wasm.ts) and of what is
 // built on it (runtime.ts): vaults that record their calls, and clients whose writes and
 // refreshes fail as a test asks.

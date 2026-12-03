@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The table ops (R-3.1.69): any text and any op on whatever table the parse finds, and no
 //! panic; an edit it returns is whole lines of the table, and the result still has a table on
 //! the same line.

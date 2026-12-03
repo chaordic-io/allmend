@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! YAML frontmatter: detection, reading and single-field edits (R-3.1.5, R-3.1.6, R-3.1.31).
 
 use std::collections::BTreeMap;

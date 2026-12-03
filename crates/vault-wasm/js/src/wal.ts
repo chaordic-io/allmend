@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The write-ahead copy (docs/SPEC.md 3.12, R-3.12.6): the notes a write changed, stored durably
 // before the flush starts, so a flush cut short (a crash, a closed tab) is replayed at the next
 // open (E13). The entries are the core's `NoteIntent`s: a note's text before and after.

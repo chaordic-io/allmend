@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The editor's side of "Link to…" (R-3.6.98): what Mod+K or the Link button asks the picker for
 // (the selection, or the link it is on, and whether it is in a table's cell), and putting the
 // core's link text in place of it as one edit (one undo step).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Pipe tables written through table ops (R-3.1.69): set a cell, insert, delete or move a row or
 //! a column, align a column, tidy the columns, fill cells from a paste, and a new table of a
 //! given size.

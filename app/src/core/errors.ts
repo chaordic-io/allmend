@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Errors from the core carry a language-neutral code; the UI maps each code to a message from the
 // catalogues (docs/SPEC.md section 5: error codes stay language-neutral). TODO(core-api): the codes.
 

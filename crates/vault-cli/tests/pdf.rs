@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! PDF text in search through the `allmend` binary (R-3.2.48): the hidden helper
 //! `allmend __extract-pdf` as a real process under the parent's limits (a page that takes too
 //! long, a page over the memory limit, a file out of its time), and `allmend index

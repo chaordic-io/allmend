@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Insert table"'s size picker (R-3.6.66; docs/proposals/visual-tables.md §3.4): a popover at the
 // toolbar's button or the "/" with an 8 × 8 grid to sweep over, its size shown as it grows
 // ("3 × 4", columns × rows, rows counting the header), and two number fields for any size up to 20

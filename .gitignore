@@ -44,11 +44,10 @@ test-results/
 playwright-report/
 *.profraw
 
-# Private planning (launch and marketing drafts): never committed.
+# Local folders, never committed.
 /private/
+/allmend-private/
 
 # the CLI the desktop bundles carry, built by app/scripts/sidecar.ts
 app/src-tauri/binaries/
 
-# Private product and business notes; never committed (owner, 2026-12-01)
-/allmend-private/

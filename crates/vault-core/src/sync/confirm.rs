@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Writes the server must commit before they count (R-3.4.30): a claim in a vault with a sync
 //! server succeeds only once the server has committed it, so two devices can never both win a
 //! claim offline and leave the merge to keep both (docs/proposals/agent-collaboration.md

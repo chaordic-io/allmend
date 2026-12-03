@@ -1,7 +1,11 @@
 # cargo-deny: licences, advisories, bans and sources (`make deny`).
-# The product is proprietary for now (docs/decisions/2026-11-25-proprietary-for-now-unsigned-builds-in-phase-1.md),
-# so only permissive licences are allowed in linked code. Add one only with a decision. The same
-# allow list governs the npm packages that ship (`make app-licences`, app/scripts/licences.ts).
+# The product is AGPL-3.0-or-later (docs/decisions/2026-11-28-client-and-sync-server-are-agpl-3-0-…),
+# so linked code may only carry licences compatible with it: each one below is GPLv3-compatible on
+# the FSF licence list (https://www.gnu.org/licenses/license-list.html; GPLv3 §13 allows combining
+# with AGPLv3), checked one by one in docs/proposals/publishing-pass.md §2 (two marked "verify"
+# there). The list stays permissive-only: GPL-family licences are added only with a decision
+# (publishing-pass.md Q10). The same allow list governs the npm packages that ship
+# (`make app-licences`, app/scripts/licences.ts).
 
 [graph]
 all-features = true
@@ -14,10 +18,11 @@ yanked = "deny"
 version = 2
 allow = [
     "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib",
-    "CDLA-Permissive-2.0", # permissive data licence (webpki-root-certs, via rustls)
+    "CDLA-Permissive-2.0", # permissive data licence (webpki-root-certs, via rustls); FSF list silent: verify
     "CC0-1.0", "BSL-1.0", # permissive (notify, xxhash-rust)
-    # File-level copyleft, compatible with proprietary distribution; required by Tauri (cssparser, selectors,
-    # dtoa-short, option-ext). Pending the product owner's licence call: .agents/work/main.md "Assumptions to confirm".
+    # File-level copyleft, GPLv3-compatible through its section 3.3 unless a file carries Exhibit B
+    # ("Incompatible With Secondary Licenses"); none of its crates does (cssparser, cssparser-macros,
+    # selectors, dtoa-short, option-ext; checked 2026-12-02). Required by Tauri.
     "MPL-2.0",
 ]
 # NCSA (permissive, BSD-like; LLVM's libFuzzer) for libfuzzer-sys only, which only the fuzz targets'

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tests of the link graph and the task counters (R-3.2.36 to R-3.2.38): incremental counters
 //! equal a full recount after any sequence of edits, the graph's answers stay within their
 //! bounds and name only nodes they hold, and a scale benchmark at the insights decision's sizes.

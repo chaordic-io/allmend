@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.37, R-3.6.40: how the app drives pdf.js (pdf.test.ts runs pdf.js itself): its worker from
 // the app, the options every document opens with, pages drawn without annotations, and closing.
 import { describe, expect, it, vi } from "vitest";

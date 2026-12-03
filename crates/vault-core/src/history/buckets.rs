@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! History's daily buckets (R-3.2.39; docs/proposals/insights.md §3.1, §3.5): per UTC day and
 //! actor, how many changes were made and what they did to tasks (created, completed, reopened,
 //! cancelled, removed, claimed, released, an Outcome given) and how many of the actor's changes

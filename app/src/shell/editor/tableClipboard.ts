@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Cells on the clipboard (R-3.6.65; docs/proposals/visual-tables.md §3.6): what Excel, Numbers,
 // LibreOffice and Google Sheets copy (tab-separated text, a cell with a line break or a quote
 // quoted as a spreadsheet quotes it) and a web page's table (`text/html` that is one `<table>`

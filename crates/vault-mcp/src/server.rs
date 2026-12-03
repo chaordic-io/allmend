@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The MCP server: tools, resources and prompts over [`VaultService`] (R-3.3.40 to R-3.3.47).
 
 use std::fmt::Write as _;

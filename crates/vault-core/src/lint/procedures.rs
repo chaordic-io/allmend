@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The procedure checks (R-3.1.80): in a procedure, an option naming no section, a `{{…}}` that
 //! is no input, and an `inputs:` that is no list of names; in a run, a `@procedure` naming no
 //! procedure, a decided decision whose branch is not in the run yet, and a section added more

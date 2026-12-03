@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The line table of a note (R-3.1.4).
 
 use serde::Serialize;

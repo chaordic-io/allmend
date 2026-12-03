@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.69: blockers in the app (docs/proposals/agent-collaboration.md step 2): a blocked row's
 // "Blocked by …" chip beside its status chip, and the detail panel's "Blocked by" (states, links,
 // Remove, missing ones), "Add blocker…" (a combobox over a search of the open tasks) and "Blocks".

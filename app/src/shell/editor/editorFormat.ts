@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The editor's side of styling on every edit, the formatting toolbar and the list keys
 // (R-3.6.49 to R-3.6.51): the core's latest parse of the editor's text, kept in the editor state
 // with the document it is of; a re-parse after every edit (one at a time, the latest text next);

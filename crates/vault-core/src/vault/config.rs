@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `.allmend/config.toml`: the synced vault settings (docs/spec/01-vault-format.md "Layout"; R-3.3.4).
 
 use std::fmt::Write as _;

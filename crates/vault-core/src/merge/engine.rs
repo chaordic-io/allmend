@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The merge proper: plan which atoms of which version make up the result, then write it
 //! (R-3.4.9 to R-3.4.13).
 

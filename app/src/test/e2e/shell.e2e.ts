@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Journeys that need only the shell: launch, navigation, the palette, shortcuts and the UI
 // language. They run against every target.
 import { readFileSync } from "node:fs";

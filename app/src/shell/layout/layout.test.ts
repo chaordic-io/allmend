@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.107, R-3.6.108, R-3.6.110: the panes and tabs as pure state.
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";

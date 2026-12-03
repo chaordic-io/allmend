@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Undoing an actor's changes since a time (R-3.10.42): docs/proposals/version-history.md
 //! step 3, §Q-a 4 (a) and 6 (a).
 

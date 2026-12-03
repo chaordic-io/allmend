@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The OAuth 2.1 endpoints for remote MCP (MCP authorization spec 2026-07-28; docs/SPEC.md 3.11):
 //! authorization server metadata (RFC 8414), protected resource metadata (RFC 9728), dynamic
 //! client registration (RFC 7591), the authorization endpoint (sign-in, then consent) and the

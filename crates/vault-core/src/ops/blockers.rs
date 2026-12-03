@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Adding and removing a task's blockers (R-3.1.70, R-3.10.29): `@blocked-by(<id>)` on the
 //! task's line, the blocker given an `@id` when it has none. Only those lines change.
 

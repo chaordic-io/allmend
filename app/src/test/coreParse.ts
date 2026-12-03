@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The real core for tests (R-3.6.49, R-3.7.12, R-3.6.85): vault-core's WASM build (`make wasm`,
 // which the app's test targets run first), loaded once into the test process. The fake core
 // answers `parseNote`, `editTable`, `newTable`, `captureDateOrder` and `contextText` with it, so editor tests style, continue lists and press

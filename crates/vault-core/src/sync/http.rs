@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The HTTP transport to `allmend-server`'s sync API (R-3.4.28; endpoints in `docs/SPEC.md` 3.9):
 //! blocking `reqwest` with rustls, a device or agent token as `Authorization: Bearer`.
 

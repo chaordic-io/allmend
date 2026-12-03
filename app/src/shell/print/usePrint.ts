@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Print…" and "Save as PDF…" (R-3.6.52): both open the system's print dialog, where saving as
 // PDF is one of the destinations on every platform; a print that can't be made says why.
 import { useCallback } from "react";

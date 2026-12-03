@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The journeys' fixture: `launch()` starts the app the project names on a fresh copy of the
 // fixture vault (./vault) and waits until that vault is mounted; a vault that doesn't mount fails
 // the journey (E5: a regression in opening vaults is never reported as pending).

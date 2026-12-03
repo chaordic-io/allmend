@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The editor's side of "Link to…" (R-3.6.98): what the picker is asked for at the selection, and
 // the link put in place of it, checked against the core's parse of the result.
 import { EditorSelection, EditorState } from "@codemirror/state";

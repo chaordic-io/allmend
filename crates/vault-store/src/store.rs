@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The vault store on S3: connecting with the conditional-write probe, vaults, blobs, commits,
 //! reading the log, manifests and snapshots (`docs/SPEC.md` 3.5).
 

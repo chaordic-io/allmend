@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The keyboard platform the app was given (main.tsx works it out once; tests choose one): the one
 // source every shortcut reads its modifiers from, so the capture field's keys and the editor's
 // follow the same platform as the shell's.

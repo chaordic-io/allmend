@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The sync engine on top of the vault store (docs/spec/04-sync.md "Protocol", docs/SPEC.md 3.9).
 //!
 //! Every function here takes an [`authz::Grant`](crate::authz::Grant) for its action and reaches

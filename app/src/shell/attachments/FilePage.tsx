@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A file that is not a note, opened from the notes tree as a page in the main area (R-3.6.63,
 // docs/proposals/files-in-the-tree.md): a PDF's pages or an image, "Open in system viewer" on
 // desktop or "Download" on the web, and "Linked from", the notes whose links resolve to it. What

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Agent scorecards (R-3.6.132, R-3.6.133; docs/proposals/agent-scorecards.md §3.5): each agent's
 // track record as the core counts it (R-3.2.42 to R-3.2.45). Every number is the core's; this
 // file only words them: counts always, a rate with its range under 30 cases and nothing but the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The in-page text search the desktop journeys wait with (drivers.ts `waitForText`), run here in
 // the test DOM. Regression: it tested a pattern against the whole page's text at once, so an
 // anchored one (`/^1 match$/`, the note's find bar, R-3.6.56) never matched on the desktop, where

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Version history through the real core (docs/proposals/version-history.md §5, step 5): a note
 // edited three times shows its versions in History; one is viewed, compared with the current text
 // and restored, and the restore undone (R-3.6.112, R-3.10.41); a deleted note comes back from

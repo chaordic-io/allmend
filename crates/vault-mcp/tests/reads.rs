@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The read log over stdio (R-3.3.97), through an rmcp client in process, against a vault in a
 //! temporary folder: an agent's successful reads are noted with the task its instance holds, a
 //! person's and a failed or writing call's are not, the switch turns it off, and a folder that

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.122: the assignee combobox in the task detail panel, the capture `@` picker's names, and
 // the "Assigned to" filter's labels, over the core's people list (R-3.10.45).
 import { screen, waitFor, within } from "@testing-library/react";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The sync API (docs/spec/04-sync.md "Protocol", docs/SPEC.md 3.9). Device and agent tokens;
 //! viewers (and viewer agent tokens) read, editors write.
 

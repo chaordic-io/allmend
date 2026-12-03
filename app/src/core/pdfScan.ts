@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import type { CachedPdf as PdfEntry, PdfCache } from "@vault-wasm/js/src/pdfCache";
 
 import type { PdfSkipReason } from "./types";

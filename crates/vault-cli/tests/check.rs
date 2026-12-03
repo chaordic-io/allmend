@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `allmend check` (R-3.3.93) against the app's side of the check run in this process, with a
 //! real watcher; and the error a vault of another user's files gives (R-3.3.94).
 

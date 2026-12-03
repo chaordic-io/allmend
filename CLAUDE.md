@@ -41,7 +41,9 @@ designing, check what was turned down already (`discipline decisions list --area
 - `mise install` once, then `make check`: the full gate. It must pass before you declare any work done.
   It runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo llvm-cov` (line floor in the Makefile),
   `cargo deny check` (licences, RustSec advisories, sources), jscpd, `discipline check` (pinned), and `make name-check` (the earlier product name nowhere outside
-  history; allow-list in `scripts/name-check.sh`).
+  history; allow-list in `scripts/name-check.sh`) and `make licence-check` (the
+  `SPDX-License-Identifier: AGPL-3.0-or-later` line in every source file, `--fix` adds it; LICENSE,
+  licence metadata, holder and version consistent; `scripts/licence-check.sh`).
   The app's steps (tsc, eslint, vitest with coverage, npm audit, npm licences against deny.toml (`make app-licences`), i18n completeness) are added with `app/`.
 - `make test`: the Rust tests without coverage. `cargo test -p <crate>` for one crate.
 - `make lint`: the fixer's quick check. Slow suites (Playwright end-to-end against the production build

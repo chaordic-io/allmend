@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import type { ClaimRefusal, ConnectionsLock, CoreError, CoreErrorCode } from "../core/errors";
 import type { MessageKey } from "../i18n/messages";
 import { PRODUCT_NAME } from "../product";

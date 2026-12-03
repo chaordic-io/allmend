@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.78 to R-3.6.80: the Connect dialog's steps on each path, against the fake connect engine
 // (app/src/test/fakeAgents.ts).
 import { act, screen, waitFor, within } from "@testing-library/react";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Field-level merge of one task line (R-3.4.4 to R-3.4.8).
 //!
 //! A task line is taken apart into fields: the prefix (indentation, list marker and the space

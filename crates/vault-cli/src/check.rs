@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `allmend check --code <code>` (R-3.3.93): the sandbox's side of the Connect dialog's "Check
 //! connection", with its result as four lines, each ✗ with its fix.
 

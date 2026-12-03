@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! PDF text for search (R-3.2.48, docs/proposals/pdf-search.md): every PDF in the vault is read
 //! page by page in the background, its text kept in a cache keyed by the file's content hash
 //! (`.allmend/local/extract/v1/`), and its pages indexed as their own search documents.

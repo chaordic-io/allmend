@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.115: "Recently deleted" (docs/proposals/version-history.md step 4, §Q-a 5 (a)): the notes
 // deleted within retention, newest first, with Restore, which opens the note (under its
 // "(restored …)" name when the path is taken); reached from the Notes tab.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Windowed rendering for long task lists (R-3.6.14), written here rather than taken from a
 // library: it is a hundred lines over ./virtual.ts, and the list needs headings between rows and
 // a selected row that stays in the DOM, which a generic virtualiser would need adapting for.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.7, R-3.6.25: the date format setting in Settings
 // (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
 import { screen, waitFor, within } from "@testing-library/react";

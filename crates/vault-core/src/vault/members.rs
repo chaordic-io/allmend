@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The people a task can be assigned to, kept as `members.json` (R-3.1.82, R-3.1.83;
 //! docs/proposals/people-and-agents-list.md §3.1): a local-only vault's collaborators in
 //! `.allmend/members.json`, a vault file only vault-core writes; a vault on a sync server's

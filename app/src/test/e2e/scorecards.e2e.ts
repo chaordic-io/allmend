@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Agent scorecards through the real core (docs/proposals/agent-scorecards.md §5): an agent claims
 // and finishes two tasks with the real CLI, a person undoes one completion in the Changes feed,
 // and the agent's card says so in its track record (R-3.6.132); the Insights page's People and

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { createIntl } from "react-intl";
 import { describe, expect, it } from "vitest";
 import type { Recurrence, RuleRepeat } from "../../core/types";

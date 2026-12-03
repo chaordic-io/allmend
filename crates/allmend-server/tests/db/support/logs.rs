@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Captures error-level log events so tests fail on errors they did not expect (CLAUDE.md
 //! "Observable, with quiet logs").
 //!

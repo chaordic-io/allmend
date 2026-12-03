@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tasks: checkbox list items with tokens, structure and location (R-3.1.11 to R-3.1.20).
 
 use serde::{Deserialize, Serialize};

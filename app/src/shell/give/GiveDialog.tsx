@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Give this to an agent" (R-3.6.85; docs/proposals/agents-in-the-app.md §3.3, context-packs.md
 // §3.6): pick an agent, see and shape the context it gets, then Give writes the assignment, the
 // task's `@id` and its `Context:` list in one change (`set_context`), and shows the ready prompt

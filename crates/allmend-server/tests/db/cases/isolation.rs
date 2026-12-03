@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tenant isolation (CLAUDE.md "Tenant isolation in allmend-server"): every data-access path, tried
 //! across vaults (R-3.8.13, R-2.7).
 

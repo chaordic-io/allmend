@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.107 to R-3.6.111: tabs and split view in the app — the strip, its keys, the panes and
 // their divider, the shortcuts, the address, restoring the layout, print per pane and phones.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";

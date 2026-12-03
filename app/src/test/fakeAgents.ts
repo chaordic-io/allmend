@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The connect engine as the tests and the demo page see it: the fixture replies
 // (app/src/platform/fixtures/agents.json, decoded as the Tauri adapter decodes them), a plan worked
 // out per request the way the engine words it, and a record of every call.

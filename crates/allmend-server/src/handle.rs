@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Member handles: the vault-local names used by `@assign(handle)` (R-3.8.9).
 
 use std::fmt;

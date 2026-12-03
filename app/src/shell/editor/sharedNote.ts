@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // One document per note (R-3.6.109): the same note open in two panes is one document with one
 // save path and one revision, so the two editors never save over each other. Each editor (a
 // member) keeps its own CodeMirror view, cursor, undo history and widgets; what one types is

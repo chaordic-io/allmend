@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Find and replace in the open note (R-3.6.56): CodeMirror's search (`@codemirror/search`) with
 // a bar of our own above the text: the find field, the match count, previous and next, match case,
 // whole word, and replace and replace all. Its words come from the catalogues through

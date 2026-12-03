@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `allmend add --gui` (R-3.6.73): opens quick capture in the desktop app, for a desktop shortcut
 //! where the app's global hotkey can't be registered (Wayland, R-3.6.4).
 //!

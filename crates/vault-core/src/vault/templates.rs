@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The files `allmend init` creates besides the config (R-3.3.3): `AGENTS.md` (its text is in
 //! [`super::guide`]), the inbox and the default views. The text follows
 //! docs/spec/01-vault-format.md and docs/spec/02-queries.md.

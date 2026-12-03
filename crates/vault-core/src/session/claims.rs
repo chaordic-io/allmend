@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Claims through the session (R-3.3.79, R-3.10.30): the conditional claim and its release as
 //! one compare-and-swap whose condition is checked on the note's current text under the write
 //! lock, again on every retry; who holds a task (from its line and history's claim notes); stale

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A TCP proxy in front of an S3 endpoint for injecting faults: it can drop request headers
 //! (a store that ignores conditional writes) and be switched to failing, when it answers every
 //! request with `403 Forbidden` at once (an error the S3 client does not retry), so a test can

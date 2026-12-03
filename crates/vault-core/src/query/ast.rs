@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The typed syntax tree of a query (`docs/SPEC.md` 3.2).
 //!
 //! The tree is generic over the payload of date terms: [`Query`] (the default, `D = DateSpec`) is

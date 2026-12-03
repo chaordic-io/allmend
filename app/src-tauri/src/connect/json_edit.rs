@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The minimal JSON edit Connect makes in another app's config file (R-3.6.76): one member under
 //! one object (`mcpServers`) is inserted, replaced or removed, and every other byte of the file
 //! stays as it was. A file with comments, or one that isn't a JSON object, is refused.

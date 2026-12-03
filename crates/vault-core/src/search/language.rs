@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The stemmer of the device's UI language (R-3.2.29). Every UI locale has a Snowball stemmer
 //! (Tantivy's): English, German (also for `de-CH`), French, Italian, Spanish, Dutch, Swedish,
 //! Danish, Norwegian (`nb`), Finnish; another language is matched unstemmed. The web build has no

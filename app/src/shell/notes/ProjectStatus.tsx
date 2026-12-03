@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Done and archived projects in the UI (R-3.6.60, R-3.6.61;
 // docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md,
 // docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md): the

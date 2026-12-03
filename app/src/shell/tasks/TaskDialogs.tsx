@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { useId, useRef, useState } from "react";
 import { useCore } from "../../core/CoreProvider";
 import type { PlainDate, ProjectSummary } from "../../core/types";

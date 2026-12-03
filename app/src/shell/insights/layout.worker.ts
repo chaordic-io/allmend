@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The graphs' layout worker (decision 2026-12-01-graphs-are-drawn-with-d3-force-…): our own file,
 // loaded by URL (`'self'` in the content security policy; a Blob-URL worker would be refused).
 // Each graph is laid out a frame every few ticks, yielding between frames so another graph's

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The decision handoff (docs/proposals/agent-collaboration.md "Summary" 5, step 4): an
 //! Outcome written on completion (R-3.1.71), and a blocked task's detail giving each blocker's
 //! answer (R-3.10.31).

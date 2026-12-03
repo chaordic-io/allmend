@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A task title being edited (R-3.6.13, R-3.6.98; friendlier-linking §3.7, §Q13): `[[` suggests
 // notes and headings, `[[@` tasks, as in the Outcome field, and Mod+K opens the "Link to…" picker
 // at the selection, the link written in the task's note (its folder for "Create note").

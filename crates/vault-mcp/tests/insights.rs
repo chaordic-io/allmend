@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Insights through MCP (R-3.3.107): `get_graph` and `vault_stats` answer the session's graph,
 //! stats and note health, bounded, read-only (a read-only vault answers them too), each for the
 //! vault the call names and no other.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Which project a task belongs to (R-3.2.21), through `crate::project`'s resolver.
 
 use super::Index;

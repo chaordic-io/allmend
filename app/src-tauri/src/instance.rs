@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Quick capture from outside the app (R-3.6.73): `allmend add --gui` runs `allmend-app
 //! --capture`. When the app is already running, that second process hands the request to it and
 //! exits; otherwise it starts as the app and opens quick capture once the UI listens.

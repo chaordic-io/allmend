@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.97, R-3.6.98: where the preview card and the "Link to…" picker go: below their anchor,
 // inside the window; above it when there is no room below.
 import fc from "fast-check";

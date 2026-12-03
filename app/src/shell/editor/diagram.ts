@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Mermaid diagrams in the live preview (R-3.6.48). The library is loaded only when a note shows a
 // diagram. It draws in strict mode with SVG labels only, and its SVG is shown as an <img> from a
 // blob: URL: an image runs no script, follows no link and needs no inline style in the page, so the

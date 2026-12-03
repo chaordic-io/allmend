@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The attachment commands (R-3.10.10 to R-3.10.13): adding a file, reading one's bytes,
 //! listing them, and opening one in the system app. Bytes cross the bridge as raw binary, not
 //! JSON: an add sends the file as the request body (its other arguments percent-encoded in

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! End to end (E5): the `allmend` binary's server commands against a real `allmend-server` (built from
 //! this workspace, SQLite accounts) on a real S3 store (`SeaweedFS`), through
 //! `test-support`. Docker or Podman is required; this test never skips.
@@ -108,6 +109,26 @@ fn rest(lines: &mpsc::Receiver<String>, seen: &mut Vec<String>) -> String {
     all
 }
 
+/// Runs a command that must succeed and returns what it printed on stderr.
+fn ok_stderr(home: &Path, args: &[&str]) -> String {
+    let o = vault(home, args);
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.success(), "{args:?}: {stderr}");
+    stderr
+}
+
+/// Asserts the `note:` line of a login deleted from the vault's `old` file (R-3.3.61).
+fn assert_removed(stderr: &str, old: &Path) {
+    assert!(
+        stderr.contains(&format!(
+            "note: removed an old sync login from the vault folder ({}) for safety: agents \
+             working there can read and replace it; logins are kept outside the vault folder",
+            old.display()
+        )),
+        "{stderr}"
+    );
+}
+
 fn code(home: &Path, args: &[&str]) -> i32 {
     vault(home, args).status.code().unwrap_or(-1)
 }
@@ -157,7 +178,10 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
         6
     );
 
-    // Login inside the vault: no keychain here, so the vault's credentials file, mode 0600.
+    // Login inside the vault: no keychain here, so the user's credentials file, mode 0600, and
+    // nothing in the vault folder, where agents work (R-3.3.61; until decision
+    // 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va the token went to the
+    // vault's `.allmend/local/credentials`).
     let o = vault(
         home_dir,
         &[
@@ -173,7 +197,8 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
     );
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("warning: no OS keychain"));
-    let creds = laptop.path().join(".allmend/local/credentials");
+    assert!(!laptop.path().join(".allmend/local/credentials").exists());
+    let creds = home_dir.join("allmend/credentials");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -224,7 +249,8 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
         fs::read(b.join(".allmend/config.toml")).unwrap(),
         fs::read(laptop.path().join(".allmend/config.toml")).unwrap()
     );
-    assert!(b.join(".allmend/local/credentials").is_file());
+    // R-3.3.63: the clone holds no copy of the login (decision 2026-11-29-wayland-gets-…).
+    assert!(!b.join(".allmend/local/credentials").exists());
     assert_eq!(code(home_dir, &["clone", &remote, &bs]), 1);
     assert_eq!(
         code(
@@ -258,9 +284,51 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
     );
     assert!(half.join(".allmend/local/remote.json").is_file());
     fs::write(&user_file, &good).unwrap();
-    fs::write(half.join(".allmend/local/credentials"), &good).unwrap();
     let out = ok(home_dir, &["--vault", half.to_str().unwrap(), "sync"]);
     assert!(out.starts_with("Synced at rev "), "{out}");
+
+    // R-3.3.61: a login an earlier version kept in the vault (`.allmend/local/credentials`) is
+    // deleted unread on first use, never imported. Until decision
+    // 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old- was changed it was
+    // moved to the user's file: an agent in the vault could plant a token for an account it
+    // controls there and have it installed user-wide. Regression: a planted file, here a valid
+    // login, with no login stored outside, is deleted and not stored; the command asks for a login.
+    let old_file = half.join(".allmend/local/credentials");
+    let good_json: Value = serde_json::from_str(&good).unwrap();
+    fs::write(&old_file, &good).unwrap();
+    fs::remove_file(&user_file).unwrap();
+    let o = vault(home_dir, &["--vault", half.to_str().unwrap(), "sync"]);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{stderr}");
+    assert_removed(&stderr, &old_file);
+    assert!(
+        stderr.contains(&format!(
+            "not logged in to {url}: the old sync login in the vault folder was removed for \
+             safety and is not used; run `allmend login {url}` once"
+        )),
+        "{stderr}"
+    );
+    assert!(!old_file.exists());
+    assert!(
+        !user_file.exists(),
+        "the vault's login was stored user-wide"
+    );
+    fs::write(&user_file, &good).unwrap();
+    // With a login stored outside: the vault's file (here another account's token) is deleted,
+    // the stored login is kept and used.
+    let mut planted: Value = good_json.clone();
+    planted[&url]["token"] = json!("planted");
+    fs::write(&old_file, planted.to_string()).unwrap();
+    let stderr = ok_stderr(home_dir, &["--vault", half.to_str().unwrap(), "sync"]);
+    assert_removed(&stderr, &old_file);
+    assert!(!old_file.exists());
+    let kept: Value = serde_json::from_str(&fs::read_to_string(&user_file).unwrap()).unwrap();
+    assert_eq!(kept[&url], good_json[&url]);
+    // A file that cannot be parsed is deleted the same way: it is never read.
+    fs::write(&old_file, "{ not json").unwrap();
+    let stderr = ok_stderr(home_dir, &["--vault", half.to_str().unwrap(), "sync"]);
+    assert_removed(&stderr, &old_file);
+    assert!(!old_file.exists());
     assert!(
         fs::read_to_string(half.join("Inbox.md"))
             .unwrap()
@@ -319,6 +387,41 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
         2,
         "{tokens}"
     );
+    // R-3.3.61: an old vault file that cannot be deleted (here its folder is read-only) is a
+    // warning, and the command still runs with the login stored outside; the vault's login is
+    // never used or stored (decision 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let local = half.join(".allmend/local");
+        fs::write(&old_file, planted.to_string()).unwrap();
+        fs::set_permissions(&local, fs::Permissions::from_mode(0o500)).unwrap();
+        let o = vault(
+            home_dir,
+            &[
+                "--vault",
+                half.to_str().unwrap(),
+                "token",
+                "create",
+                "--name",
+                "half",
+            ],
+        );
+        // Restored before any assertion, so the temporary folder can be removed on a failure.
+        fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "warning: cannot remove an old sync login from the vault folder ({}): ",
+                old_file.display()
+            )) && stderr.contains("; it is not used; delete the file"),
+            "{stderr}"
+        );
+        let kept: Value = serde_json::from_str(&fs::read_to_string(&user_file).unwrap()).unwrap();
+        assert_eq!(kept[&url], good_json[&url]);
+        fs::remove_file(&old_file).unwrap();
+    }
 
     // Watch: an outside edit on the laptop is recorded as the watcher's actor and synced.
     let (mut watch, lines, mut seen) =
@@ -458,23 +561,42 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert!(String::from_utf8_lossy(&o.stderr).contains("no OS keychain"));
     }
+    // R-3.3.61: a login inside a vault deletes an old vault file too, unread: its entry for
+    // another server is not stored (before decision
+    // 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old- was changed it
+    // joined this login in the user's file).
+    let other = "http://other.example";
+    fs::write(
+        &old_file,
+        json!({ other: { "token": "t-other", "device_id": "d-other", "device_name": "old" } })
+            .to_string(),
+    )
+    .unwrap();
+    let stderr = ok_stderr(
+        home_dir,
+        &[
+            "--vault",
+            half.to_str().unwrap(),
+            "login",
+            &url,
+            "--email",
+            EMAIL,
+        ],
+    );
+    assert_removed(&stderr, &old_file);
+    assert!(!old_file.exists());
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&user_file).unwrap()).unwrap();
+    assert!(stored.get(other).is_none(), "{stored}");
+    assert!(stored[&url]["token"].is_string());
 
     // R-3.3.53: a device the owner revoked is refused, which is exit 1 (not 6), with a hint.
-    let devices = api(
-        Method::GET,
-        &format!("{url}/me/devices"),
-        Some(&admin_token),
-        &json!({}),
-    );
-    let laptop_device = devices["devices"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|d| d["name"] == "laptop")
-        .unwrap_or_else(|| panic!("{devices}"))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    // The device is the latest login's: one login per server and user, kept outside the vault
+    // (decision 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va; before it,
+    // the laptop's vault held its own "laptop" login).
+    let stored: Value =
+        serde_json::from_str(&fs::read_to_string(home_dir.join("allmend/credentials")).unwrap())
+            .unwrap();
+    let laptop_device = stored[&url]["device_id"].as_str().unwrap().to_owned();
     let revoked = reqwest::blocking::Client::new()
         .delete(format!("{url}/me/devices/{laptop_device}"))
         .bearer_auth(&admin_token)

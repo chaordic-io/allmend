@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The "+" beside a sidebar heading (Projects, Notes) and above a project's notes tree: one control
 // for every "make a new one" action, so an action never looks like an item of the list below it
 // (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).

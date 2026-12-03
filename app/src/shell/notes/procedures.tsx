@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Procedures in the app (R-3.6.117 to R-3.6.119; docs/proposals/procedures.md steps 4 and 5): the
 // vault's procedures in the Notes tab and on a project's Procedures tab (a project's own first,
 // then the vault-wide ones, §Q4 (a)), "Mark as procedure" / "Unmark as procedure" where a note's

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Give this to an agent" and the Context section (R-3.6.85; decision
 // 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links): what the dialog
 // derives from the core's pack (R-3.10.34) without reading markdown. The pack says what each item

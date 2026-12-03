@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.95: the Recommended setup help page, linked from Settings → Agents and the Connect
 // dialog's sandbox help; it claims only what is built.
 import { readdirSync, readFileSync } from "node:fs";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Saved views made from the app's search (R-3.10.23, R-3.6.55 "Save as view"): a note under the
 //! views folder holding `# <name>` and a `query` block, one change through history as the given
 //! actor, so it can be undone.

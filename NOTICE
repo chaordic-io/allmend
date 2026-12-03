@@ -1,0 +1,21 @@
+Allmend
+Copyright (C) 2026 Wille Faler
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License along with this program
+(the file LICENSE). If not, see <https://www.gnu.org/licenses/>.
+
+This applies to every file in this repository unless the file says otherwise. Source files carry
+the line "SPDX-License-Identifier: AGPL-3.0-or-later" instead of a full header.
+
+The name "Allmend" and its logo are not licensed under the AGPL; see TRADEMARKS.md.
+
+Third-party components keep their own licences, listed in Cargo.lock, app/package-lock.json and
+crates/vault-wasm/js/package-lock.json and checked by `make deny` and `make app-licences`.

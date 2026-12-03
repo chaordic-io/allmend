@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Task counters (R-3.2.38; docs/proposals/insights.md §3.1, §3.4): how many of the vault's tasks
 //! are open, done and cancelled, the open ones by due date and the done ones by `@done` date,
 //! kept as each file's facts come and go (as the other derived tables, R-3.2.19), so a stats

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The folder a new project is made in (R-3.6.43, R-3.7.15): "New project" asks for a name and
 // a folder, and saving a capture whose `#Name` is a new project asks for the folder; both offer
 // every folder of the vault's notes tree with the vault's root selected

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the index keeps per file: plain, serialisable records extracted from a [`ParsedNote`].
 
 use serde::{Deserialize, Serialize};

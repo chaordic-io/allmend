@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // One popup menu (the ARIA menu pattern) for every menu the app opens: a task row's menus and the
 // notes tree's context menu. It takes focus on its first item, the arrow keys move (wrapping),
 // Enter or a click chooses, and Escape or a press anywhere else closes it. Its keys never reach

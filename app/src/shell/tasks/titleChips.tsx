@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Link chips in task titles (R-3.6.96; docs/proposals/friendlier-linking.md §3.7): a list asks the
 // core once for the states of all its titles' links (one `linkStates` per vault in the list, each
 // link resolved from the note its title is written in), never once per row, and again when the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.85: "Give this to an agent" — the agent, the Context section over the core's pack
 // (R-3.10.34), the one `set_context` write, the ready prompt (R-3.3.91) and Claude Code's
 // terminal line; "Edit context" and the detail panel's Context.

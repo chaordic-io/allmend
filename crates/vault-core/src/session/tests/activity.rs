@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The activity of each change in the Changes feed (R-3.3.95, R-3.10.35): the events, the
 //! blocker's title and whether it asks a person, as the vault is now.
 

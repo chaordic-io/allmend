@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The local change history: who changed which file, with the content before and after
 //! (R-3.3.9 to R-3.3.12; docs/decisions/2026-11-25-clients-index-in-memory-and-keep-local-history-as-files-with.md).
 //!

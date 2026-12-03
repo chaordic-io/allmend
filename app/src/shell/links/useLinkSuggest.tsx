@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // `[[` link suggestions in a one-line field (R-3.6.21, R-3.6.98): the Outcome field (R-3.6.71) and
 // a task title being edited (§Q13). Typing `[[` lists notes and headings from the core's
 // `suggest`, `[[@` tasks where the field takes them; a pick completes the link through what the

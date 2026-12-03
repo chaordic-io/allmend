@@ -37,11 +37,15 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
 
 ## What's in the first release
 
+Version 0.1.0; the [release notes](docs/release-notes/0.1.0.md) list what's in it and what isn't.
+
 - **Desktop app** for Linux (AppImage, deb, rpm). Windows (msi) and macOS (dmg) builds come from CI.
   None of the builds are signed yet, and Linux gets the most testing. Every desktop build ships the
   `allmend` CLI and keeps a copy of it in a fixed folder for you (on Linux
   `~/.local/share/allmend/bin/allmend`), so an agent's setup can point there. Static Linux builds of the CLI, with checksums, come from CI for containers.
-- **Notes:** a live-preview markdown editor with a formatting toolbar, tables, code blocks with
+- **Notes:** a live-preview markdown editor with a formatting toolbar, tables edited as a grid in
+  place (a size picker, rows and columns added and moved from handles and menus, tables pasted from
+  a spreadsheet or a web page), list items made into tasks in one step ("Make into tasks"), code blocks with
   syntax highlighting, Mermaid diagrams (C4 architecture diagrams included), formulas (`$…$` and `$$…$$`; a price such as `$20–$30`
   stays text), find and replace, attachments (inline images, PDF previews), a notes tree with
   folders and files, and print or save as PDF. An outline of the note's headings beside it; a
@@ -228,15 +232,17 @@ as the S3-compatible store, and covers TLS, configuration, backups and checks.
 ## Contributing
 
 Contributions are welcome. Each one needs a contributor licence agreement (CLA), so the project can
-keep offering the code under other licences as well. Work follows the discipline workflow: read the
-relevant part of the spec first, write tests with the change, keep `make check` green, and record
-decisions in `docs/decisions/`. `CLAUDE.md` holds the binding rules for people and agents alike.
+keep offering the code under other licences as well; the agreement will be linked from
+[`CONTRIBUTING.md`](CONTRIBUTING.md) before contributions are accepted. CONTRIBUTING.md also covers
+setting up, the gate (`make check`) and how changes are reviewed. `CLAUDE.md` holds the binding
+rules for people and agents alike.
 
 ## Licence
 
-The desktop and web client, the CLI, `vault-core` and the other crates in this repository, and the
-sync server `allmend-server` are licensed under the GNU Affero General Public License, version 3
-or (at your option) any later version (AGPL-3.0-or-later). The licence text (`LICENSE`) and the
-licence metadata in the crates are pending: they land with the publishing pass, and until then the
-crates still declare a proprietary licence. The planned approvals gateway is a separate, proprietary
-product and is not part of this repository.
+Allmend is free software: the desktop and web client, the CLI, `vault-core` and the other crates in
+this repository, and the sync server `allmend-server` are licensed under the GNU Affero General
+Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). See
+[`LICENSE`](LICENSE) for the licence text and [`NOTICE`](NOTICE) for the copyright; each source file
+carries an SPDX line. The name and logo are not covered by the licence: see
+[`TRADEMARKS.md`](TRADEMARKS.md). The planned approvals gateway is a separate, proprietary product
+and is not part of this repository.

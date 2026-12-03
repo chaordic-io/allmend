@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A storage for tests, over a [`MemoryFs`], for what memory alone cannot show: a read that
 //! meddles or fails, a late `exists`, contended swaps, stamps, and counts of reads and swaps.
 

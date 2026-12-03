@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A search hit's snippet with its matched words marked (R-3.6.55). The core gives the spans as
 // UTF-8 bytes into the snippet; ../../core/spans.ts maps them to the string's UTF-16 offsets. The
 // UI reads no markdown and finds no words itself: it only cuts the text where the core says.

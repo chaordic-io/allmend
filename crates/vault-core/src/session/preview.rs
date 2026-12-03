@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A note's first lines as a link's preview card shows them (R-3.10.38;
 //! docs/proposals/friendlier-linking.md §3.1): plain text parts built from the core's parse, so
 //! the app never parses markdown. Markup delimiters, list and heading markers, task checkboxes

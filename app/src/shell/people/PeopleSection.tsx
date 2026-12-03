@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings → People (R-3.6.123; docs/proposals/people-and-agents-list.md §3.6): per mounted vault,
 // a local vault's collaborators (`.allmend/members.json`, written by the core as one change by this
 // app) with "Edit name", "Remove" and "Add a collaborator"; a synced vault's members, read-only,

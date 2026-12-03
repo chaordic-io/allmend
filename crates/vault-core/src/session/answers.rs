@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The decision handoff read back (R-3.10.31; docs/proposals/agent-collaboration.md "Summary"
 //! 5, step 4): what each blocker of a task answered, its Outcome, its ticked options and the
 //! notes they link to, so an agent reads a person's decision in one call (MCP `get_task`, the

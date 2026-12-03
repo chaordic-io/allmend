@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The desktop shell (Tauri 2) around the React UI in `app/src`. It composes `vault-core` and
 //! does IO; it holds no format or merge logic (E12, `.agents/review-context.md` "architecture").
 //! Mobile shells reuse this crate in phase 3.

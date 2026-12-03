@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.109: one document per note. The same note in two panes is one document (one save path,
 // one revision): what is typed in one shows in the other and is saved once. A tab's editor that
 // goes (the tab shown no more, or closed) saves its unsaved text first, never drops it (E13).

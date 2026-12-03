@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { lazy, Suspense, useMemo } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";

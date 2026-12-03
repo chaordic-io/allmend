@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Where the writers of a new description line put it, and what they must keep: the Outcome
 //! (R-3.1.71) and the `Context:` list (R-3.1.72, "like an Outcome") share one placement, so a fix
 //! to it reaches both.

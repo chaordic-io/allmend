@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A minimal W3C WebDriver client (https://www.w3.org/TR/webdriver2/) for the desktop journeys:
 // tauri-driver speaks WebDriver, not Playwright's protocol. Only what the journeys use.
 

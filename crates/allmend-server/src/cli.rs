@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The `allmend-server` command: `allmend-server serve` and `allmend-server migrate`.
 
 use std::path::PathBuf;

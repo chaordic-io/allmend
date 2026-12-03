@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A task's `Context:` list (docs/proposals/context-packs.md §3.3, step 5b; R-3.1.72): the notes
 //! and tasks a person or an agent attached to a task, and notes in their own words, kept in the
 //! task's description as a line `Context:` followed by one bullet per link or note.

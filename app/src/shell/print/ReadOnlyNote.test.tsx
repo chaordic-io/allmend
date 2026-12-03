@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.106: note embeds drawn read-only by the renderer print shares (./ReadOnlyNote.tsx): the
 // frame's header and "Open", a double-click, a heading's section, missing notes and headings,
 // nested embeds, cycles and deeper embeds as chips, the size cap, nothing editable inside, links

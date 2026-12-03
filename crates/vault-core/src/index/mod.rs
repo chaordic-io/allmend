@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The in-memory vault index (`docs/SPEC.md` 3.2.1; decision
 //! `docs/decisions/2026-11-25-clients-index-in-memory-and-keep-local-history-as-files-with.md`):
 //! notes, tasks, tokens, links and backlinks, project membership, tags and full-text search,

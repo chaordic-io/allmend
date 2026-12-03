@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The notes tree (06 "Notes tree", docs/proposals/projects-tasks-notes-ux.md §3,
 // docs/proposals/files-in-the-tree.md): the vault's folders, notes and other files from the core
 // (`listFolders`), and every change to them as a core op through `applyOps` (or `addFile`), so

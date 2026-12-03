@@ -4,6 +4,7 @@
 [package]
 name = "vault-core-fuzz"
 version = "0.0.0"
+license = "AGPL-3.0-or-later"
 publish = false
 edition = "2024"
 

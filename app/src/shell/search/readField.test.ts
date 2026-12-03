@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The one field's text (R-3.6.54): a leading `>` asks for commands only; the rest is the words.
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";

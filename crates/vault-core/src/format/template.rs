@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Templates (R-3.1.75, R-3.1.76; docs/proposals/notes-round.md §3.1): a template is an ordinary
 //! note in the templates folder whose `{{…}}` variables are filled in when it is copied. This
 //! module is pure: it takes the template's text and the values, and gives the text to write.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useState } from "react";
 
 /** The time now, as state that moves on every `every` ms, so "2 minutes ago" keeps up while shown. */

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The twelve launch locales (docs/decisions/2026-11-25-twelve-launch-locales.md and
 // docs/decisions/2026-11-25-locale-variants-register-and-capture-parsing.md). en-US is the source
 // catalogue. Which locale a user gets is data (this list and the aliases), never a branch per

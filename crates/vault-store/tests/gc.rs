@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! GC and its lease against `SeaweedFS` (E5): crash injection, the retention window, the trash
 //! that makes a racing commit safe, and lease exclusivity (R-3.5.9, R-3.5.10).
 

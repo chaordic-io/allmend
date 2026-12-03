@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Files that are not notes as the notes tree changes them (R-3.10.25, R-3.10.26, R-3.1.68):
 //! renaming, moving and deleting one through history as the given actor, every link to it
 //! rewritten by the one file-rename rewrite (`ops::rename_file_links`, R-3.1.59), and adding one

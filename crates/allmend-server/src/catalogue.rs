@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The message catalogue for the HTML pages allmend-server serves (the OAuth sign-in and consent pages).
 //! One TOML file per locale in `crates/allmend-server/locales/`, compiled in; the locale is picked from
 //! `Accept-Language`, falling back to en-US. Text is never hard-coded in the pages (E8).

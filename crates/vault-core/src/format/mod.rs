@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The lossless markdown layer: blocks with source spans, task lines and tokens, span edits.
 //!
 //! This is the only markdown parser and writer in the product (E12). [`ParsedNote::parse`]

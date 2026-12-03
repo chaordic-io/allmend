@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mermaidConfig, mountDiagram, renderDiagram, setMermaidLoader, sizedSvg, type MermaidLike } from "./diagram";
 import { STYLE_REF } from "./diagramStyles";

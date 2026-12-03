@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Nested subtasks in a task list (R-3.6.67): the core lists the tasks that match, each naming its
 // parent (R-3.2.32); the list shows a subtask under its parent's row when the parent is in the
 // list too and in the same group, else on its own with a breadcrumb ("in: <parent>"). A parent's

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! "Check for changes by other programs" (R-3.6.87; decision
 //! 2026-11-30-the-app-also-checks-for-changes-on-a-timer): besides the file watcher, every
 //! interval the app reads what other Allmend processes appended to the history log and scans

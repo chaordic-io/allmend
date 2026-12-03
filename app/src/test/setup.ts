@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Test setup: DOM matchers, cleanup, and quiet-log enforcement (E9: a test fails on an error or
 // warning it did not expect; a test that expects one replaces the spy itself).
 import "@testing-library/jest-dom/vitest";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Context packs (R-3.10.34, R-3.1.72; decision
 //! 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links): the `Context:` list
 //! written with "Give this to an agent", and the pack: the task and the list's text as text,

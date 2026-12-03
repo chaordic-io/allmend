@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Search through the real core (R-3.2.29): the one field (R-3.6.54), the search page and Save as
 // view (R-3.6.55, R-3.10.23), and find and replace in the open note (R-3.6.56).
 import { MOD, openNoteAtEnd } from "./app";

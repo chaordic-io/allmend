@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A line's inline pieces as the live view shows them off the cursor's lines (R-3.6.49): text with
 // the classes of the marks over it, and what replaces syntax (a checkbox, a chip, a bullet, an
 // embed; hidden delimiters left out). Built only from the specs (./specs.ts, from the core's

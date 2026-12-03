@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The data the UI receives from the core (crates/vault-core), as JSON.
 //
 // Every shape mirrors a Rust type that exists and serialises this way (the module is named in the

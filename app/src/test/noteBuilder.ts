@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Test and demo fixtures only: builds a note's text and the ParsedNote the core would return for
 // it, together, piece by piece. It never reads markdown back (E12): every span is recorded while
 // the text is written.

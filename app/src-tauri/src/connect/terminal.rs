@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! "Use `allmend` in my terminal" (R-3.6.81; §Q9 (a)): the per-user copy's folder on `PATH`, on
 //! request, with Undo: a marked block at the end of the login shell's file on Linux and macOS,
 //! an entry in the user's `Path` on Windows.

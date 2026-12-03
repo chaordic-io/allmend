@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Golden cases for each merge rule (R-3.4.1 to R-3.4.16). The property tests are in
 //! `tests/sync/`, but for the one on blockers, which is next to its golden case.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report

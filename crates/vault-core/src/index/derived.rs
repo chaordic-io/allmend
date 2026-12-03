@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lookup tables derived from the file entries. Each file contributes a set of
 //! (table, key, value) facts; adding and removing a file apply the same facts, so the tables
 //! after any sequence of upserts equal those of a fresh build (R-3.2.19).

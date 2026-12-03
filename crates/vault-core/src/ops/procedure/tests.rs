@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Starting procedures and continuing runs (R-3.1.77 to R-3.1.80, R-3.10.43).
 
 use jiff::civil::{Date, Time, date, time};

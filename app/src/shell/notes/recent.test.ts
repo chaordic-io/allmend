@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Notes tab's "Recent" list (R-3.6.1) where storage refuses it or holds something else.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

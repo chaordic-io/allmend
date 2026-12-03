@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { canPickFolder, pickFolder } from "@vault-wasm/js/src/storage";
 import { registerFolder } from "../core/webStorage";
 import { CoreError } from "../core/errors";

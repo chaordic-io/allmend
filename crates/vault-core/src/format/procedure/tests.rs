@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Procedure notes and runs as text (R-3.1.77, R-3.1.78, R-3.1.79).
 
 use proptest::prelude::*;

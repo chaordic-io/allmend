@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Renames: project keys, notes and attachments (R-3.1.38, R-3.1.49, R-3.1.50, R-3.1.59).
 
 use super::links::{encode_dest, relative_path, resolve_relative};

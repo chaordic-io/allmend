@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A task group heading's text (R-3.6.30), for the list on screen and its print (R-3.6.52).
 import { useIntl } from "react-intl";
 import type { PlainDate } from "../../core/types";

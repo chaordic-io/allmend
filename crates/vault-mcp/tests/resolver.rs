@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The per-request resolver path allmend-server uses (R-3.3.48): a fake resolver with two vaults, one
 //! read-only, driven through an in-process rmcp client.
 

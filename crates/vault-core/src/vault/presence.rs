@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Agent presence (R-3.3.83): when an agent last used the vault on this device, kept in
 //! `.allmend/local/agents/` as one small JSON file per agent.
 //!

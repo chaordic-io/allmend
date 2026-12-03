@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The notes tree's operations (R-3.10.14 to R-3.10.17) and the task removal and description
 //! ops (R-3.1.60, R-3.1.61).
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.125 (insights §3.1 budget: "the local graph opens in under 200 ms"), measured without
 // coverage (src/test/timing.ts; decision 2026-11-30-timing-claims-are-measured-without-coverage-instrumentation):
 // at the local graph's bound, 300 nodes, its drawing appears and its layout settles within 200 ms.

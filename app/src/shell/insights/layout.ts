@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The graphs' force layout (R-3.6.125, R-3.6.126; decision 2026-12-01-graphs-are-drawn-with-d3-force-…):
 // d3-force, run off the UI thread in our own worker (layout.worker.ts), positions streamed to the
 // page a few ticks at a time. Pure and seeded, so the same graph and seed always lay out the same

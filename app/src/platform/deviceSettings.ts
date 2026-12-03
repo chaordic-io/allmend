@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings remembered per device (the theme, the UI language): kept in the browser's or webview's
 // local storage, never in a vault (CLAUDE.md "The markdown files are the source of truth" covers
 // vault content; these are UI settings of one device).

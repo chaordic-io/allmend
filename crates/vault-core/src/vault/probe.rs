@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! "Check connection" for a sandbox (R-3.3.93; docs/spikes/2026-11-30-sandbox-mounts.md): does
 //! a sandbox that mounts the vault reach the same folder as the app, are its writes reported to
 //! the app, does the vault's write lock reach across the mount, and do the files it makes belong

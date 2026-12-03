@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The app's places, addressed by the URL hash (`#/today`), which works the same in the Tauri
 // shells and in a static web build. Paths inside a vault are carried percent-encoded per segment.
 

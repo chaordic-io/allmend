@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import source from "./locales/en-US.json";
 import { SOURCE_LOCALE, type Locale } from "./locales";
 

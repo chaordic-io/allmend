@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.60 (the sidebar's Projects list, the Projects page's filter and status menu, the notes
 // tree's closed project folders, the pickers, closed projects still reachable) and R-3.6.61 (a
 // project's menus and their confirmation)

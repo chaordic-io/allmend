@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.126: the layout runs in our own worker file; its frames come back to the drawing that
 // asked, the last marked done; a cancelled layout sends nothing more; and the worker lays out two
 // graphs at once, each to its own end.

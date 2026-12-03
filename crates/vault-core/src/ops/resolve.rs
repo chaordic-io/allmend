@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The one link resolver (R-3.1.49, R-3.2.22): which note a wiki target or a markdown destination
 //! names. Operations and lint ([`super::NoteSet`]) and the index, its backlinks and the UI
 //! ([`crate::index::Index`]) all resolve through [`resolve_wiki`] and [`resolve_markdown`], over

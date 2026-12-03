@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, useSyncExternalStore } from "react";
 import { DEFAULT_ROUTE, formatHash, parseHash, type Route } from "./routes";
 

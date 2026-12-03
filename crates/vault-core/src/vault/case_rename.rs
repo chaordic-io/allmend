@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Renames that change only letter case (R-3.1.3, R-3.3.5, R-3.10.16): a file renamed in two
 //! steps through a temporary name, and a folder's files moved out to temporary names and back
 //! under its new spelling where the storage folds case, recorded in `.allmend/local/` while they

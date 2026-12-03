@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A fake of the File System Access / OPFS handles, enough for DirectoryStorage: folders, files,
 // swap-file writes that replace the file on close, NotFoundError like the browsers.
 

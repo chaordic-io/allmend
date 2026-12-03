@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The formatting toolbar above a note's text (R-3.6.50): headings, bold, italic,
 // strikethrough, inline code, code block, link, bullets, numbers, task, quote and insert table,
 // and at its end, apart from them, "Outline" (R-3.6.101): the note's headings in a popover, to

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The CoreApi for the web build: vault-core compiled to WASM (crates/vault-wasm, SPEC 3.12),
 // driven through its `VaultClient`, with the vault in a folder the user picked (Chromium-based
 // browsers) or in the browser's own storage (OPFS). The WASM module (several MB) loads only when a

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Words as ranked search sees them (R-3.2.29): runs of letters, digits and the combining marks
 //! that belong to them, compared in NFC lower case, the same split as the suggestion search's
 //! (R-3.2.24), which takes its words from [`split`]. The index, the query and the highlighting

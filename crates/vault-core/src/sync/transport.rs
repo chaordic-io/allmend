@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! How the sync client reaches the server (R-3.4.28): the [`SyncTransport`] trait, and
 //! [`MemoryServer`], an in-process server with the same per-file compare-and-swap, for tests and
 //! for running the app without a server. The HTTP transport for `allmend-server` is

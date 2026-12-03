@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Claims (docs/proposals/agent-collaboration.md step 3; docs/decisions/2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h.md):
 //! the conditional claim, its modes and instances, release, stale and next (R-3.3.79,
 //! R-3.10.30), races between threads on one folder, and the invariants as properties.

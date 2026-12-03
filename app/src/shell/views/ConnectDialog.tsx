@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Connect dialog (SPEC R-3.6.78 to R-3.6.80; docs/proposals/agents-in-the-app.md §3.2): choose
 // the agent, how it connects, the vault, its name and access, then review the planned change and
 // connect, or follow the sandbox or Copy setup steps; then the live check. What the engine names

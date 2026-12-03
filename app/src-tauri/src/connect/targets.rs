@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Connect's targets as data (R-3.6.75; docs/proposals/agents-in-the-app.md §2 and §3.2, as
 //! step 0 verified them): one row per agent app. A new agent app is one row; the engine reads
 //! the rows and has no branch per app (E4).

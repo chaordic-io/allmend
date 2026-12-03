@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Agents page's data (R-3.3.88, R-3.10.33): who the agents are, from config, assignees,
 //! history and presence; what each holds, waits on a person for, holds stale and is given; its
 //! identity in `config.toml`, edited in place; and the Changes feed filtered by one agent.

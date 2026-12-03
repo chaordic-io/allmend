@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Connect through the real engine (R-3.6.75 to R-3.6.78; docs/proposals/agents-in-the-app.md
 // §3.2): a file row (Cursor, `~/.cursor/mcp.json`) in a home folder of the journey's own, its
 // review diff, Connect writing only our `mcpServers` entry, and Disconnect removing only that.

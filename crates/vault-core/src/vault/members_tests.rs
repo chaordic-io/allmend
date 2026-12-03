@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tests for `members.json` (R-3.1.82, R-3.1.83).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report

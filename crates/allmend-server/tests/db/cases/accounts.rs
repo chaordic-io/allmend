@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Sign-up, login, devices, authentication errors, rate limits.
 
 use serde_json::json;

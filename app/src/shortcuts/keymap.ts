@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The keyboard shortcut layer: one map from actions to key chords, matched per platform
 // (06-ux: `Cmd` on macOS, `Ctrl` elsewhere). Task-list keys (j/k/x…) join with the task views.
 

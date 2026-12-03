@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The grouped listbox under a combobox (the one field, R-3.6.54; the "Link to…" picker,
 // R-3.6.98): options in labelled groups, then an ungrouped last row. The combobox keeps focus and
 // points at the selected option with `aria-activedescendant`; a click picks without taking focus.

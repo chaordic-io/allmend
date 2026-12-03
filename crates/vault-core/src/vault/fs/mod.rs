@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Storage behind a vault: the [`Fs`] trait and its implementations (R-3.3.1 to R-3.3.3).
 //!
 //! Every path is a [`VaultPath`], relative to the vault root. [`NativeFs`] keeps the vault as a

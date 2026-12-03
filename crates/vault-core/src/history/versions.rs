@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A note's versions as the History panel lists them (R-3.10.41; docs/proposals/version-history.md
 //! §Q-a, answer 2 (a)): every change history keeps of the note, newest first, a run of changes by
 //! one actor with no gap longer than the window shown as one entry that opens to its changes.

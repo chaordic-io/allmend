@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The capture field shared by quick capture and every list's "Add task" row (06 "Quick capture",
 // "Add task"): the core reads the text as it is typed and its chips are highlighted in place;
 // clicking a chip, or its highlighted words, turns it back into plain text. `>` picks a note or project, `@` an assignee and

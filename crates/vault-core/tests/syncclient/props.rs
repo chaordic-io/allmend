@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The sync client's state machine against the in-process server, under random interleavings
 //! of edits, renames, syncs and network loss on three devices (R-3.4.22 to R-3.4.26): once
 //! everyone is back online and has synced, every device has the same files, every line any

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.57 (the status menu), R-3.6.58 (cancelled tasks) and R-3.6.59 (priority) in the task lists,
 // the detail panel, quick capture and the "Add task" rows
 // (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md;

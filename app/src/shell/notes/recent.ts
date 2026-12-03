@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The notes opened lately on this device, for the Notes tab's "Recent" (R-3.6.1): kept in local
 // storage like the tree's open folders, newest first; where storage is missing or refuses (a
 // private window) the list lives until the app closes.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projects as folders (R-3.1.36): a new project (R-3.3.58, 06 "New project") and marking or
 //! unmarking a folder (R-3.10.22). One implementation of the folder, the key and the
 //! `index.md`'s `type: project`, for the CLI, the app and MCP alike

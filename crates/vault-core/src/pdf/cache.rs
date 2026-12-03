@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The extraction cache (R-3.2.48): what was read of each distinct PDF, keyed by the SHA-256 of
 //! its bytes, in `.allmend/local/extract/v1/<hash>.json` where the vault is a folder (in memory
 //! otherwise). Never synced, rebuildable: delete it and every PDF is read again.

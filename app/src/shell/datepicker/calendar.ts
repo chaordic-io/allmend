@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The date picker's calendar arithmetic (R-3.6.14, R-3.6.17): the weeks of a month starting on
 // the vault's `week_start` (R-3.3.4), and where each key of the WAI-ARIA date-picker grid moves
 // the focused day. Pure, on floating dates (`YYYY-MM-DD`).

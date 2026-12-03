@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Moving between a graph's nodes with the arrow keys (R-3.6.125; insights §3.2: "arrows move
 // between nodes, Enter opens"): the nearest node in the arrow's direction, where a node straight
 // ahead beats one as near but off to the side.

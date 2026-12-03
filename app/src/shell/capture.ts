@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Quick-capture helpers that only track positions in what the user typed; the core does all the
 // parsing (SPEC 3.7).
 import { OffsetMap } from "../core/spans";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Task-aware 3-way merge (`docs/spec/04-sync.md` "Merge algorithm", binding rules
 //! `docs/SPEC.md` R-3.4.1 to R-3.4.16).
 //!

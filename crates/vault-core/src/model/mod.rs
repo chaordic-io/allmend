@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Domain types: notes, tasks, tokens, links, tags, dates (`docs/spec/01-vault-format.md`,
 //! binding rules in `docs/SPEC.md` section 3.1).
 //!

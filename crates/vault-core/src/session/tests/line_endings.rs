@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lines the core adds take the note's dominant line ending (R-3.1.4): CRLF in a note mostly in
 //! CRLF, LF otherwise, in every operation that inserts lines.
 

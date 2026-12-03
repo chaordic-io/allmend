@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bearer tokens: device tokens, agent tokens and invite tokens (R-3.8.5).
 //!
 //! A token is `vlt_<kind>_` followed by 64 lowercase hex characters (256 random bits). The prefix

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Vaults and their members (R-2.1, R-2.3, R-2.5, R-2.8, R-3.8.12).
 
 use axum::extract::State;

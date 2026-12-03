@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // How a core error is told to the user: in words from the catalogue (errors.ts), as an alert in
 // place or as a toast. One place to change how errors are worded or announced.
 import { useCallback } from "react";

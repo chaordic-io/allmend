@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Links the app writes and shows (R-3.10.38, R-3.6.21): every written link resolves back to what
 //! was picked, tasks get an id when picked, and chips and preview cards read the index alone.
 

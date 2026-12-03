@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // One version of a note, read-only (R-3.6.112): drawn as the note reads, or compared with the
 // current text line by line, with "Restore this version", which asks first and can be undone
 // (docs/proposals/version-history.md §Q-a 3 (a)).

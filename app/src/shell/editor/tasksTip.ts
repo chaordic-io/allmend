@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The "Make into tasks" tip's triggers in the editor (R-3.6.136; docs/proposals/list-to-tasks.md
 // §3.2): once a selection that takes in list items has been still for 400 ms (no typing, no
 // pointer held down), the tip is asked for, anchored at the selection so it never covers it;

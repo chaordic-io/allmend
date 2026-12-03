@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authorisation: the one place where `allmend-server` decides who may do what in a vault
 //! (docs/SPEC.md section 2, rules R-2.1 to R-2.8).
 //!

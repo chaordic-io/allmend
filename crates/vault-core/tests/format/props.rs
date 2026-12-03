@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Property tests of the format layer. Each property names the rules it pins.
 
 use std::fmt::Write as _;

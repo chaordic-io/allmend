@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What the live preview costs per update, for the tests that pin it to R-3.6.49's frame (16 ms):
 // a note's specs from the core's parse, and the decorations for the whole text, each the median of
 // 15 runs after a warm-up, so one slow run (a GC pause, a busy CI machine) doesn't decide.

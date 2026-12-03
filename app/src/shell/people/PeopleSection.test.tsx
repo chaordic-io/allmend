@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.123: Settings → People. A local vault's collaborators (add with the handle the core would
 // give, edit a name, remove after asking), a damaged file and "Start a new list", and a synced
 // vault's members with the collaborators left from before.

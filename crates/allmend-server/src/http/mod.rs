@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The account HTTP API (JSON; errors as problem+json, [`error`]).
 //!
 //! Routes (all JSON; "device" means `Authorization: Bearer vlt_dev_…`):

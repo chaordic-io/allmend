@@ -23,15 +23,22 @@ COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: name-check image smoke bundles portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+.PHONY: name-check licence-check image smoke bundles portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
 
-check: name-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
+check: name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
 
 # The product's earlier name appears nowhere outside history (allow-list in the script; decision
 # 2026-11-29-the-product-is-renamed-to-allmend). Its own test runs first.
 name-check:
 	sh scripts/name-check.test.sh
 	sh scripts/name-check.sh
+
+# AGPL-3.0-or-later everywhere: the SPDX line in every source file, LICENSE as the GNU text, the
+# crates' and packages' licence, one copyright holder and one version (docs/proposals/publishing-pass.md
+# §3.1). `sh scripts/licence-check.sh --fix` adds missing SPDX lines. Its own test runs first.
+licence-check:
+	sh scripts/licence-check.test.sh
+	sh scripts/licence-check.sh
 
 # The fixer's quick check: formatting and clippy with warnings as errors.
 lint: fmt-check clippy app-lint

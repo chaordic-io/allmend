@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The domain types stored in a vault store (`docs/spec/04-sync.md` "Model", `docs/SPEC.md` 3.5).
 //!
 //! The sync wire types (revisions, blob hashes, paths, actors, changes, manifests) are defined

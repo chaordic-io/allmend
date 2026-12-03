@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // PDF previews with pdf.js (pdfjs-dist, Apache-2.0), loaded only when a PDF is shown. A PDF is
 // untrusted input (R-3.6.37): pages are drawn to a canvas only, with no annotation, form, XFA or
 // text layer, so nothing in the file can run, link or submit. pdf.js 6 has no code path that

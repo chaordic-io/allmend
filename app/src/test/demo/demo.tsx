@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The screenshot page (test-only): the real app on the demo vault. Built by vite.demo.config.ts
 // with the production content security policy, so screenshots also prove the UI runs under it.
 import { StrictMode } from "react";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Procedures in the session's shapes (R-3.10.43; docs/proposals/procedures.md): the vault's
 //! procedures, starting one, deciding a decision with its option, and marking or unmarking a
 //! note. Each write is one change through history as the given actor, so it can be undone

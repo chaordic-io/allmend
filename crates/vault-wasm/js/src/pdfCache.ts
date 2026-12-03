@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The web build's PDF text cache (R-3.2.48; docs/proposals/pdf-search.md §3.7): what was read
 // of each PDF, by its content hash, in IndexedDB beside the write-ahead copy, so a reload reads
 // no PDF again. One store keyed by `<vault>|<content hash>`; a vault's entries are its own.

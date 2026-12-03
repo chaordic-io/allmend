@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The filter language (`docs/SPEC.md` 3.2, design in `docs/spec/02-queries.md`): the parser, the
 //! canonical printer, date resolution and matching against one task.
 //!

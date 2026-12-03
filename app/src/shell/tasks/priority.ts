@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Priority's three levels (R-3.6.59, R-3.1.18;
 // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md): High,
 // Medium and Low, each with its own colour on the checkbox ring; no `@p` is none.

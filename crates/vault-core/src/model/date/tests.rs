@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tests of date values and their reading in a zone (R-3.1.17, R-3.1.62).
 
 use proptest::prelude::*;

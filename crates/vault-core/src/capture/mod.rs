@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Natural-language quick capture into canonical task fields (`docs/SPEC.md` 3.7,
 //! `docs/spec/06-ux.md` "Quick capture").
 //!

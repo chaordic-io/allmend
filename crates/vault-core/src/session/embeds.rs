@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! What a note embed draws (R-3.10.40; docs/proposals/notes-round.md §3.3): the embedded note's
 //! text, or the section under a heading, cut line by line from the note as the session has it and
 //! parsed, with the embeds inside it resolved the same way to a depth of [`EMBED_DEPTH`]. A cycle,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The request and response shapes every client shares (R-3.10.2). Field names and
 //! enum spellings follow `app/src/core/types.ts`; where a core type already has a serde shape
 //! (`ParsedNote`, `ChangeRecord`, `Actor`, `ParseError`, spans, ids, paths, dates) it is used

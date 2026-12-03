@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The metadata scan (R-3.6.87): which files changed since the last scan, by size and
 //! modification time, for an app on a mount that reports no change events (a container on
 //! Docker Desktop, WSL 2's Windows drives, a network drive). Reads no file's content; the

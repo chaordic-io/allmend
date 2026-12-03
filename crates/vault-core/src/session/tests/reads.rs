@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The read log in the session (R-3.3.97, R-3.10.36): the task an instance holds, suggestions
 //! from similar tasks' reads in a pack's related tier, and the reads grouped for the timeline.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.70: a held task's chip on its row, beside the status chip and never in its place.
 import type { TaskRow } from "../../core/types";
 import { useList, useT } from "../../i18n/useT";

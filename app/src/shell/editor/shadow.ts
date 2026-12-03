@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The editor lives in a shadow root so CodeMirror's own styles go into a constructable
 // stylesheet, which the content security policy's `style-src 'self'` allows; in the page itself
 // CodeMirror would add a <style> element, which the policy blocks (E7: no inline styles).

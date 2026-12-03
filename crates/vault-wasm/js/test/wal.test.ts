@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.12.6: the IndexedDB write-ahead copy.
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";

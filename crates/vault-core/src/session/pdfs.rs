@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! PDF text in search, the session's side (R-3.2.48): which PDFs the vault has, the content hash
 //! of each (by its stamp, so an unchanged file is not read again), what the cache holds of each,
 //! and their pages in the search index. The reading itself happens outside the session's lock:

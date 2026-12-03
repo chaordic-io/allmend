@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCore } from "../../core/CoreProvider";
 import { useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";

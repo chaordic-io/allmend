@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // People and agents in task lists (docs/proposals/agent-collaboration.md step 1): nested subtasks
 // (R-3.6.67), the "Assigned to" choice (R-3.6.68) and agents marked as agents (R-3.2.33).
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";

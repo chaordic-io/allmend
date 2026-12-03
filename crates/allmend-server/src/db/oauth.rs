@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! OAuth records (docs/SPEC.md 3.11): registered clients, consent tickets, authorization codes,
 //! and the expiry and rotating refresh token of agent tokens issued through OAuth. Only hashes of
 //! codes, tickets and tokens are stored.

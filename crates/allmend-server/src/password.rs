@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Passwords for local accounts (R-3.8.3): Argon2id with the library's default parameters,
 //! hashed off the async runtime.
 

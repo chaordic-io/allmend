@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The rows of the "Link to…" picker (R-3.6.98; docs/proposals/friendlier-linking.md §3.4): what
 // the typed text finds in the note's vault, in its groups, and what picking a row links to. The
 // rows come from the core (the one field's ranked search, its projects, its headings); the link's

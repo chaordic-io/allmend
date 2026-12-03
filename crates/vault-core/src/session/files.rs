@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Notes and folders as the notes tree works with them (R-3.10.14 to R-3.10.17): the folder
 //! listing, and creating, renaming, moving and deleting notes and folders, each file written
 //! through history as the given actor (so every change can be undone), links rewritten as a

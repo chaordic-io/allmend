@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The serialised cache (R-3.2.27): the file records, never the derived tables, which are
 //! rebuilt on load. A cache from another version, or one that fails any check, is rejected as a
 //! whole and the caller rebuilds from the files.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Blockers (R-3.1.70, R-3.2.34): each task's `@blocked-by` ids, resolved through the index's
 //! id table, and the reverse edges (the tasks naming an id). Blocked is worked out when asked,
 //! one lookup per edge, and never walks the chain, so a cycle of blockers cannot loop.

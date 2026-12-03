@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Graph answers for the insights tests (R-3.10.47): a node with the core's fields, a note by default.
 import type { GraphNode, NotePath } from "../core/types";
 

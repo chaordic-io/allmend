@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Memberships: members, roles and handles (R-2.3, R-2.8, R-3.8.9).
 
 use sqlx::{Any, Transaction};

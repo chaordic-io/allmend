@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // "Check for changes by other programs" (SPEC R-3.6.87): the stored setting read back. Every offered
 // interval round-trips; anything else (another number, a spelling of one, nothing) is the default.
 import fc from "fast-check";

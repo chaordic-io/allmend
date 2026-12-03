@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // 06 "Editable detail panel": every field of a task, each saving as it changes (§Q9) through the
 // core's ops (`set_title`, `set_due`, `set_status`, `set_priority`, `set_project`, `set_repeat`, `update_task`,
 // `set_description`), so nothing here writes markdown. Undo is the Changes feed's.

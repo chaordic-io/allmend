@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Timing tests skip themselves under coverage, and `make app-test` (for the app) and
 // `make wasm-js-test` (for the WASM bridge, crates/vault-wasm/js/test) run every
 // `*.timing.test.ts` again without it (src/test/timing.ts; decision

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! `allmend mcp` as a real child process, driven over stdio by an rmcp client through every tool,
 //! and a concurrency test with CLI processes, an MCP agent and direct file edits on one vault.
 //! Each test names the `docs/SPEC.md` 3.3 rules it pins.

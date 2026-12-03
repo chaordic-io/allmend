@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // A popover or menu anchored at a point of the page (a button, a cell's "⋯", a character in the
 // text), not tied to any one feature: the table size picker and the table's menus use it
 // (docs/proposals/visual-tables.md §3.3, §3.4), and later features anchor their tips and menus the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The Insights page (R-3.6.127 to R-3.6.130; docs/proposals/insights.md §3.6): the vault's link
 // graph, its notes' health, its task stats and what people and agents did. Every number is the
 // core's (R-3.10.47), each answer bounded; nothing here walks the files.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! End to end (E5): two client vaults on real folders sync through a real `allmend-server` (built from
 //! this workspace, SQLite accounts) on a real S3 store (`SeaweedFS` in Docker), over the HTTP
 //! transport. Docker or Podman is required (`test-support`); this test never skips.

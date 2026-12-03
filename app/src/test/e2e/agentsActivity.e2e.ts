@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What agents did, through the real core (docs/proposals/agents-in-the-app.md §3.5, steps 6 and 8;
 // context-packs.md §3.5, L1): an agent completes a task with the real `allmend done --as`, and the
 // Changes feed words it task by task (R-3.6.89), the Agents page counts it today and this week, in

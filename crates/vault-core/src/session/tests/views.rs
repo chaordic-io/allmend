@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Saved views made through the session (R-3.10.23; "Save as view", R-3.6.55): the file and its
 //! layout, the refusals, and one undoable change by the actor that made it.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The notes tree's filter (R-3.6.41; docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md):
 // no field of its own. Typing while the tree has focus starts it, shown as a "Filtering: …" chip
 // whose field then takes the typing; Escape or the chip's clear button ends it. A filter icon in

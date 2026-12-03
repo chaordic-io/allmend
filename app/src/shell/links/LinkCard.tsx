@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The preview card (R-3.6.97; docs/proposals/friendlier-linking.md §3.3): what a link points at,
 // from the core's `link_preview`, below the chip or the link the cursor rests on. It never takes
 // focus (its buttons are for the pointer; Mod+Enter opens from the keyboard), it stays while the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The note's outline (R-3.6.101): a `nav` named "Outline" holding the headings as nested lists,
 // the one the view's top is in marked `aria-current="location"`. One tab stop (a roving tab
 // index, as the notes tree has): the arrows, Home and End move between the headings, Enter or a
