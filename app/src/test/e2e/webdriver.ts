@@ -117,6 +117,28 @@ export class WebDriverSession {
     await this.call("DELETE", "/actions");
   }
 
+  /** Drags with the left mouse button through `points` of the viewport, `stepMs` between moves. */
+  async drag(points: readonly { readonly x: number; readonly y: number }[], stepMs: number): Promise<void> {
+    const [first, ...rest] = points;
+    if (first === undefined) return;
+    await this.call("POST", "/actions", {
+      actions: [
+        {
+          type: "pointer",
+          id: "mouse",
+          parameters: { pointerType: "mouse" },
+          actions: [
+            { type: "pointerMove", origin: "viewport", x: Math.round(first.x), y: Math.round(first.y) },
+            { type: "pointerDown", button: 0 },
+            ...rest.map((p) => ({ type: "pointerMove", origin: "viewport", x: Math.round(p.x), y: Math.round(p.y), duration: stepMs })),
+            { type: "pointerUp", button: 0 },
+          ],
+        },
+      ],
+    });
+    await this.call("DELETE", "/actions");
+  }
+
   /** Reloads the page; the driver answers once the new one has loaded. */
   async refresh(): Promise<void> {
     await this.call("POST", "/refresh", {});

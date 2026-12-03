@@ -138,6 +138,7 @@ describe("routes", () => {
     const vault = fc.string({ minLength: 1, maxLength: 40 });
     const inVault: fc.Arbitrary<Route> = fc.oneof(
       fc.record({ section: fc.constantFrom("views", "notes"), path, vault }),
+      fc.record({ section: fc.constant("notes" as const), vault }),
       fc.record({ section: fc.constant("notes" as const), path, line: fc.integer({ min: 1, max: 999 }), vault }),
       fc.record({ section: fc.constant("notes" as const), path, page: fc.integer({ min: 1, max: 999 }), vault }),
       fc.record({ section: fc.constant("projects" as const), key: segment, vault }),
@@ -149,9 +150,14 @@ describe("routes", () => {
       }),
     );
     expect(formatHash({ section: "notes", path: "Inbox.md", line: 3, vault: "/home/me/Team" })).toBe("#/notes/Inbox.md?line=3&vault=%2Fhome%2Fme%2FTeam");
-    for (const hash of ["#/notes/a.md?vault=", "#/notes/a.md?vault=%E0%A4%A", "#/notes?vault=x", "#/today?vault=x", "#/views?vault=x"]) {
+    for (const hash of ["#/notes/a.md?vault=", "#/notes/a.md?vault=%E0%A4%A", "#/today?vault=x", "#/views?vault=x"]) {
       expect(parseHash(hash)).toBeNull();
     }
+    // The Notes place names the vault in view once the vault menu chose it (R-3.6.149; review
+    // question app-ui#8, assumed 2026-12-03): until then `#/notes?vault=x` was refused.
+    expect(parseHash("#/notes?vault=x")).toEqual({ section: "notes", vault: "x" });
+    expect(formatHash({ section: "notes", vault: "x" })).toBe("#/notes?vault=x");
+    expect(parseHash("#/notes?vault=x&line=3")).toBeNull();
   });
 
   it("R-3.6.2: opens on Today", () => {

@@ -26,6 +26,7 @@ import { useVirtualList } from "./useVirtualList";
 import { usePressHold } from "./pressHold";
 import { offerLink, useCopyLink } from "../links/copyLink";
 import { isOpened, openedOf, refOf, useChooseStatus, useTaskActions, useUndoToast, type OpenedTask } from "./useTaskActions";
+import { asksForMenu } from "../ui/contextMenu";
 
 type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage" | "give"; readonly row: TaskRow };
 
@@ -230,6 +231,9 @@ export function TaskList({
   const chooseStatus = useChooseStatus();
   /** The row whose status menu `s` opened (R-3.6.57), by its key. */
   const [statusMenu, setStatusMenu] = useState<string | null>(null);
+  // The row whose "…" menu is open (its button, a right-click or the menu key, R-3.6.148), and
+  // whether a key opened it: then closing it gives the list the focus back, as `s` does.
+  const [moreMenu, setMoreMenu] = useState<{ readonly row: string; readonly byKey: boolean } | null>(null);
   const undoToast = useUndoToast();
   /** The heading whose own "Add task" row is open, by its item key. */
   const [adding, setAdding] = useState<string | null>(null);
@@ -288,6 +292,13 @@ export function TaskList({
       event.preventDefault();
       event.stopPropagation();
       openLink(current, link);
+      return;
+    }
+    // The menu key and Shift+F10 open the selected row's "…" menu, as a right-click does (R-3.6.148).
+    if (asksForMenu(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      setMoreMenu({ row: rowKey(current), byKey: true });
       return;
     }
     const action = matchTaskKey(event);
@@ -577,6 +588,11 @@ export function TaskList({
                     onEdit={() => {
                       setSelected(i);
                       setEditing(refOf(row));
+                    }}
+                    moreOpen={moreMenu?.row === rowKey(row)}
+                    onMoreOpenChange={(open) => {
+                      setMoreMenu(open ? { row: rowKey(row), byKey: false } : null);
+                      if (!open && moreMenu?.row === rowKey(row) && moreMenu.byKey) list.current?.focus();
                     }}
                     statusOpen={statusMenu === rowKey(row)}
                     onStatusOpenChange={(open) => {

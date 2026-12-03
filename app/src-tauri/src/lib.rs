@@ -58,6 +58,7 @@ fn with_state<R: Runtime>(base: Builder<R>) -> Builder<R> {
         .manage(attach::FileOpener::default())
         .manage(instance::PendingCapture::default())
         .manage(connect::Connect::default())
+        .manage(menu::MenuLabels::default())
 }
 
 /// Adds the app's plugins, state and commands to a builder, on any runtime (the tests pass
@@ -81,6 +82,10 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         core::core_unavailable_vaults,
         core::core_retry_vault,
         core::core_forget_vault,
+        core::core_folder_kind,
+        core::core_recent_vaults,
+        core::core_open_recent_vault,
+        core::core_clear_recent_vaults,
         core::core_query_tasks,
         core::core_list_folders,
         core::core_get_task,
@@ -219,9 +224,13 @@ pub fn open_argument_in<R: Runtime, A: Into<OsString>>(
         vaults.grant(path);
         vaults.open_creating(path, Some(app.clone()), Some(&created))
     });
-    if let Err(error) = opened {
-        // The user named a folder that can't be a vault: expected, not a failure of the app.
-        tracing::warn!(folder = %folder.display(), "could not open the folder: {error}");
+    match opened {
+        // A recent vault opened this way leaves "Open Recent" in the macOS menu too (R-3.6.149).
+        Ok(_) => menu::refresh(app),
+        Err(error) => {
+            // The user named a folder that can't be a vault: expected, not a failure of the app.
+            tracing::warn!(folder = %folder.display(), "could not open the folder: {error}");
+        }
     }
 }
 
@@ -230,7 +239,11 @@ pub fn open_argument_in<R: Runtime, A: Into<OsString>>(
 pub fn restore_mounts<R: Runtime>(app: &tauri::AppHandle<R>) {
     let vaults = app.state::<core::Vaults>();
     match app.path().app_config_dir() {
-        Ok(dir) => vaults.remember_in(dir.join("mounts.json")),
+        Ok(dir) => {
+            vaults.remember_in(dir.join("mounts.json"));
+            // The vaults closed on this device, for "Open recent" (R-3.6.149).
+            vaults.recent_in(dir.join("recent.json"));
+        }
         Err(error) => {
             tracing::error!(
                 "the app's config folder is unknown, folders are not remembered: {error}"
@@ -239,6 +252,7 @@ pub fn restore_mounts<R: Runtime>(app: &tauri::AppHandle<R>) {
         }
     }
     vaults.restore(Some(app));
+    menu::refresh(app);
 }
 
 /// Runs the startup opens `open` (the remembered folders, then the command-line folder: R-3.6.33,

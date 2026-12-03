@@ -36,6 +36,36 @@ const strip = (name = en["tabs.label"]) => screen.getByRole("tablist", { name })
 const tabNames = (list: HTMLElement) => within(list).getAllByRole("tab").map((tab) => tab.textContent);
 const selected = (list: HTMLElement) => within(list).getAllByRole("tab").find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent;
 const heading = () => screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent);
+/**
+ * Mod+\ with Today shown leaves one pane: no divider (the sidebar's edge is a separator of its
+ * own, R-3.6.150) and Today twice in the one strip.
+ */
+async function splitKeyLeavesOnePane(): Promise<void> {
+  await userEvent.keyboard("{Control>}\\{/Control}");
+  await settle();
+  expect(screen.queryByRole("separator", { name: en["pane.resize"] })).toBeNull();
+  expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.today"]]);
+}
+
+/** Two panes, Today and Inbox; their divider and the workspace, its box `box`. */
+async function splitWithBox(box: () => DOMRect): Promise<{ readonly divider: HTMLElement; readonly workspace: HTMLElement }> {
+  await start(L.openBeside(L.initialLayout({ section: "today" }), { section: "inbox" }, true));
+  const divider = screen.getByRole("separator", { name: en["pane.resize"] });
+  const workspace = present(divider.parentElement);
+  workspace.getBoundingClientRect = box;
+  return { divider, workspace };
+}
+
+/** The next animation frame, when a handle draws the moves since the last (R-3.6.107). */
+const nextFrame = () =>
+  act(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      }),
+  );
 
 /** Waits for the main area's first page (two panes have two headings), then lets its loads land. */
 async function shown(): Promise<void> {
@@ -356,10 +386,7 @@ describe("R-3.6.107: two panes", () => {
     fireEvent.pointerDown(within(left).getByRole("heading", { level: 1 }));
     await settle();
     expect(left).toHaveClass("pane--active");
-    await userEvent.keyboard("{Control>}\\{/Control}");
-    await settle();
-    expect(screen.queryByRole("separator", { name: en["pane.resize"] })).toBeNull();
-    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.today"]]);
+    await splitKeyLeavesOnePane();
     // Joining moves the focus back to the main area (WCAG 2.4.3).
     expect(document.getElementById("main")).toHaveFocus();
   });
@@ -398,10 +425,7 @@ describe("R-3.6.107: two panes", () => {
   it("opens a tab instead where the window has no room for two panes", async () => {
     media.width = 1200;
     await start(null, { hash: "#/today" });
-    await userEvent.keyboard("{Control>}\\{/Control}");
-    await settle();
-    expect(screen.queryByRole("separator")).toBeNull();
-    expect(tabNames(strip())).toEqual([en["nav.today"], en["nav.today"]]);
+    await splitKeyLeavesOnePane();
   });
 });
 
@@ -665,29 +689,61 @@ describe("R-3.6.107: the pointer on tabs and the divider", () => {
   });
 
   it("follows the pointer dragging the divider, within its bounds", async () => {
-    await start(L.openBeside(L.initialLayout({ section: "today" }), { section: "inbox" }, true));
-    const divider = screen.getByRole("separator", { name: en["pane.resize"] });
-    const workspace = divider.parentElement;
-    if (workspace === null) throw new Error("no workspace");
-    workspace.getBoundingClientRect = () => new DOMRect(100, 0, 1000, 800);
+    // The workspace's box is read once, when the drag starts (R-3.6.107).
+    const box = vi.fn(() => new DOMRect(100, 0, 1000, 800));
+    const { divider, workspace } = await splitWithBox(box);
     fireEvent.pointerDown(divider, { button: 0, clientX: 600 });
+    expect(document.documentElement).toHaveAttribute("data-resizing");
+    // Moves are drawn once per frame, the last one of the frame (R-3.6.107).
+    fireEvent.pointerMove(window, { clientX: 700 });
     fireEvent.pointerMove(window, { clientX: 400 });
+    expect(divider).toHaveAttribute("aria-valuenow", "50");
+    await nextFrame();
     expect(divider).toHaveAttribute("aria-valuenow", "30");
     expect(workspace.style.gridTemplateColumns).toBe("minmax(0px, 0.3fr) auto minmax(0px, 0.7fr)");
     fireEvent.pointerMove(window, { clientX: 1090 });
+    await nextFrame();
     expect(divider).toHaveAttribute("aria-valuenow", "80");
-    // A move writes nothing to the device; letting go keeps the share once (R-3.6.49, R-3.6.108).
+    expect(box).toHaveBeenCalledTimes(1);
+    // A move writes nothing to the device; letting go keeps the share once (R-3.6.107, R-3.6.108).
     expect(stored()?.divider).toBe(0.5);
+    // Let go before the frame: the last move still counts.
+    fireEvent.pointerMove(window, { clientX: 1000 });
     fireEvent.pointerUp(window);
+    expect(document.documentElement).not.toHaveAttribute("data-resizing");
     expect(stored()?.divider).toBe(L.DIVIDER_MAX);
     expect(divider).toHaveAttribute("aria-valuenow", "80");
     fireEvent.pointerMove(window, { clientX: 400 });
+    await nextFrame();
     expect(divider).toHaveAttribute("aria-valuenow", "80");
     // Another button than the main one doesn't drag.
     fireEvent.pointerDown(divider, { button: 2, clientX: 600 });
     fireEvent.pointerMove(window, { clientX: 400 });
+    await nextFrame();
     expect(divider).toHaveAttribute("aria-valuenow", "80");
+    expect(document.documentElement).not.toHaveAttribute("data-resizing");
+    // A double click centres it again.
+    fireEvent.doubleClick(divider);
     await settle();
+    expect(divider).toHaveAttribute("aria-valuenow", "50");
+    expect(stored()?.divider).toBe(0.5);
+  });
+
+  it("ends a drag when the pointer is lost (cancelled), keeping where it got to", async () => {
+    const { divider, workspace } = await splitWithBox(() => new DOMRect(0, 0, 1000, 800));
+    const capture = vi.fn();
+    divider.setPointerCapture = capture;
+    fireEvent.pointerDown(divider, { button: 0, clientX: 500, pointerId: 7 });
+    expect(capture).toHaveBeenCalledWith(7);
+    fireEvent.pointerMove(window, { clientX: 350 });
+    fireEvent(divider, new Event("lostpointercapture"));
+    expect(document.documentElement).not.toHaveAttribute("data-resizing");
+    await settle();
+    expect(stored()?.divider).toBe(0.35);
+    // A box with no width (not laid out) starts no drag.
+    workspace.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+    fireEvent.pointerDown(divider, { button: 0, clientX: 500 });
+    expect(document.documentElement).not.toHaveAttribute("data-resizing");
   });
 });
 

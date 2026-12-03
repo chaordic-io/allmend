@@ -28,6 +28,10 @@ import { RowMenu } from "../tasks/RowMenu";
 import { pickableProjects, shownStatus } from "./projectFilter";
 import { ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
 import { FilterChip, focusTreeIn, useTreeFilter } from "./TreeFilter";
+import { asksForMenu, useItemMenu, usePlaceItems } from "../ui/contextMenu";
+import { forgetNote } from "./recent";
+import { revealInTree } from "./reveal";
+import { useCopyLink } from "../links/copyLink";
 
 /** "New project": asks for a name and a folder (the vault's root selected, R-3.6.43), has the
  * core make the project's folder in it, and opens the project. In the
@@ -90,8 +94,9 @@ export function NewProjectButton({ onNavigate, add = false }: { readonly onNavig
   );
 }
 
-/** A project in the sidebar's list: its link, its status when not active, and its "…" menu,
- * which a right-click on the row opens too (R-3.6.61). */
+/** A project in the sidebar's list: its link, its status when not active, and its "…" menu. A
+ * right-click on the row, or the menu key on its link, opens the same menu with Open, Open in new
+ * tab and Open to the side above its actions (R-3.6.61, R-3.6.148). */
 function SidebarProject({
   project,
   all,
@@ -107,16 +112,33 @@ function SidebarProject({
 }) {
   const t = useT();
   const inVault = useInVault();
-  const [open, setOpen] = useState(false);
+  const placeItems = usePlaceItems();
+  // Closed, opened by its "…", or opened by a right-click or the menu key (with the place's items).
+  const [open, setOpen] = useState<"closed" | "button" | "context">("closed");
+  const link = useRef<HTMLAnchorElement>(null);
+  const route: Route = { section: "projects", key: project.key, ...inVault(project.vault) };
+  const own = menuItems(project, all);
+  const items = open === "context" ? [...placeItems(route, onNavigate), ...own.map((item, i) => (i === 0 ? { ...item, separator: true } : item))] : own;
   return (
     <li
       className="nav__project"
       onContextMenu={(event) => {
         event.preventDefault();
-        setOpen(true);
+        setOpen("context");
       }}
     >
-      <a className="nav__subitem" href={formatHash({ section: "projects", key: project.key, ...inVault(project.vault) })} aria-current={current ? "page" : undefined} onClick={onNavigate}>
+      <a
+        ref={link}
+        className="nav__subitem"
+        href={formatHash(route)}
+        aria-current={current ? "page" : undefined}
+        onClick={onNavigate}
+        onKeyDown={(event) => {
+          if (!asksForMenu(event)) return;
+          event.preventDefault();
+          setOpen("context");
+        }}
+      >
         {project.title}
         {shownStatus(project, all) !== "active" && (
           <>
@@ -125,7 +147,20 @@ function SidebarProject({
           </>
         )}
       </a>
-      <RowMenu label={t("project.menu", { title: project.title })} items={menuItems(project, all)} className="nav__project-menu" tabbable open={open} onOpenChange={setOpen}>
+      <RowMenu
+        label={t("project.menu", { title: project.title })}
+        items={items}
+        className="nav__project-menu"
+        tabbable
+        open={open !== "closed"}
+        onOpenChange={(next) => {
+          setOpen(next ? "button" : "closed");
+          // Opened on the project itself (right-click, the menu key, Shift+F10): Escape gives the
+          // project the focus back (R-3.6.148), not the "…" the menu just refocused.
+          const menuButton = link.current?.parentElement?.querySelector(".row-menu__button");
+          if (!next && open === "context" && document.activeElement !== null && document.activeElement === menuButton) link.current?.focus();
+        }}
+      >
         <span aria-hidden="true">{GLYPHS.more}</span>
       </RowMenu>
     </li>
@@ -145,10 +180,18 @@ export function SidebarProjects({ route, onNavigate, icon }: { readonly route: R
   const current = route.section === "projects" ? route.key : undefined;
   // The open project is the route's vault's: another vault's project of that key is not it.
   const currentVault = route.section === "projects" ? (route.vault ?? vault?.id) : undefined;
+  const places = useItemMenu();
+  const placeItems = usePlaceItems();
   return (
     <>
       <div className="nav__row">
-        <a className="nav__item" href={formatHash({ section: "projects" })} aria-current={route.section === "projects" ? "page" : undefined} onClick={onNavigate}>
+        <a
+          className="nav__item"
+          href={formatHash({ section: "projects" })}
+          aria-current={route.section === "projects" ? "page" : undefined}
+          onClick={onNavigate}
+          {...places.bind(t("context.placeActions", { name: t("nav.projects") }), () => placeItems({ section: "projects" }, onNavigate))}
+        >
           {icon}
           <span>{t("nav.projects")}</span>
         </a>
@@ -162,6 +205,7 @@ export function SidebarProjects({ route, onNavigate, icon }: { readonly route: R
         </ul>
       )}
       {menu.dialog}
+      {places.menu}
     </>
   );
 }
@@ -194,6 +238,35 @@ function RecentNotes({ route, filter, onNavigate }: { readonly route: Route; rea
     [core, inScope, revision],
   );
   const titles = useMemo(() => new Map((notes.status === "ready" ? notes.value : []).filter((e) => e !== null)), [notes]);
+  const menu = useItemMenu();
+  const placeItems = usePlaceItems();
+  const copyLink = useCopyLink();
+  /** A recent note's menu (R-3.6.148): the place's items, then Copy link, Show in notes tree and Remove from Recent. */
+  const itemsOf = (n: { readonly vault: string; readonly path: string }) => [
+    ...placeItems({ section: "notes", path: n.path, ...inVault(n.vault) }, onNavigate),
+    {
+      key: "copyLink",
+      label: t("link.copy"),
+      separator: true,
+      onSelect: () => {
+        copyLink({ kind: "note", vault: n.vault as VaultId, path: n.path as NotePath });
+      },
+    },
+    {
+      key: "reveal",
+      label: t("context.showInTree"),
+      onSelect: () => {
+        revealInTree(n.vault, n.path);
+      },
+    },
+    {
+      key: "forget",
+      label: t("context.removeFromRecent"),
+      onSelect: () => {
+        forgetNote(n.vault, n.path);
+      },
+    },
+  ];
   const openVault = route.section === "notes" ? (route.vault ?? vault?.id) : undefined;
   const openPath = route.section === "notes" ? route.path : undefined;
   const shown = inScope.flatMap((n) => {
@@ -214,12 +287,14 @@ function RecentNotes({ route, filter, onNavigate }: { readonly route: Route; rea
               href={formatHash({ section: "notes", path: n.path, ...inVault(n.vault) })}
               aria-current={openVault === n.vault && openPath === n.path ? "page" : undefined}
               onClick={onNavigate}
+              {...menu.bind(t("context.placeActions", { name: n.title }), () => itemsOf(n))}
             >
               {n.title}
             </a>
           </li>
         ))}
       </ul>
+      {menu.menu}
     </section>
   );
 }
@@ -236,6 +311,8 @@ export function SidebarNotes({ route, onNavigate }: { readonly route: Route; rea
   const current = route.section === "notes" ? route.path : undefined;
   // The open note is the route's vault's: every vault has an `Inbox.md`.
   const currentVault = route.section === "notes" ? (route.vault ?? vault?.id) : undefined;
+  const places = useItemMenu();
+  const placeItems = usePlaceItems();
   return (
     <div className="sidebar__notes" ref={container}>
       <FilterChip
@@ -259,15 +336,23 @@ export function SidebarNotes({ route, onNavigate }: { readonly route: Route; rea
           current={currentVault === v.id ? current : undefined}
           onNavigate={onNavigate}
           followFilter
+          revealable
         />
       ))}
       {/* The notes deleted within the retention period, with Restore (R-3.6.115). */}
-      <a className="nav__item sidebar__deleted" href={formatHash({ section: "deleted" })} aria-current={route.section === "deleted" ? "page" : undefined} onClick={onNavigate}>
+      <a
+        className="nav__item sidebar__deleted"
+        href={formatHash({ section: "deleted" })}
+        aria-current={route.section === "deleted" ? "page" : undefined}
+        onClick={onNavigate}
+        {...places.bind(t("context.placeActions", { name: t("deleted.title") }), () => placeItems({ section: "deleted" }, onNavigate))}
+      >
         <svg className="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />
         </svg>
         <span>{t("deleted.title")}</span>
       </a>
+      {places.menu}
     </div>
   );
 }

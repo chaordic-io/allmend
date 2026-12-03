@@ -84,6 +84,8 @@ export interface PlatformApi {
 export interface ShellMenu {
   /** Called when the menu's "Close Tab" is chosen (Cmd+W on macOS). */
   onCloseTab(listener: () => void): () => void;
+  /** Called with a vault's folder when it is chosen in the menu's "Open Recent" (R-3.6.149). */
+  onOpenRecent(listener: (folder: string) => void): () => void;
   /** Closes the window, as its close button does. */
   closeWindow(): Promise<void>;
   /** The menu's labels in the user's language, by item (app/src/shell/menu.ts). */

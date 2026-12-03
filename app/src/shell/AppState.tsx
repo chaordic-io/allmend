@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { createContext, use, useCallback, type ReactNode } from "react";
 import type { CoreError } from "../core/errors";
-import type { VaultScope, VaultSummary, WeekdayName } from "../core/types";
+import type { RecentVault, VaultScope, VaultSummary, WeekdayName } from "../core/types";
 
 /** What every view shares: the mounted vaults and a revision that changes with the vault. */
 export interface AppState {
@@ -24,6 +24,26 @@ export interface AppState {
   readonly retryVault: (folder: string) => Promise<void>;
   /** Closes an unavailable folder: it is no longer remembered. */
   readonly forgetVault: (folder: string) => Promise<void>;
+  /** The vaults closed on this device, newest first (R-3.6.149); none on the web. */
+  readonly recent: readonly RecentVault[];
+  /** Opens a recent vault; one that can't be reached is said so and never made a vault. */
+  readonly openRecent: (folder: string) => Promise<void>;
+  /** Empties "Open recent". */
+  readonly clearRecent: () => Promise<void>;
+  /** Reads the recent vaults again, with whether each can be reached now (the menu opening). */
+  readonly refreshRecent: () => void;
+  /**
+   * A picked plain folder waiting for the user to say it becomes a vault (R-3.6.149), with what
+   * the question names it; null when nothing is asked.
+   */
+  readonly makeVault: MakeVault | null;
+}
+
+/** The question before a plain folder becomes a vault: its name, and the two answers. */
+export interface MakeVault {
+  readonly name: string;
+  readonly confirm: () => void;
+  readonly cancel: () => void;
 }
 
 const Context = createContext<AppState | null>(null);

@@ -4,16 +4,30 @@ import { useIntl } from "react-intl";
 import { useCore } from "../core/CoreProvider";
 import { saveKeptVault } from "./editor/unsaved";
 import { toCoreError, type CoreError } from "../core/errors";
-import type { NewVault, VaultScope, VaultSummary } from "../core/types";
+import type { NewVault, RecentVault, VaultScope, VaultSummary } from "../core/types";
 import { BROWSER_VAULT } from "../core/webStorage";
 import { usePlatform } from "../platform/PlatformProvider";
-import type { AppState } from "./AppState";
+import type { AppState, MakeVault } from "./AppState";
 import { useReportError } from "./CoreErrorMessage";
 import type { MessageKey } from "../i18n/messages";
 import { useT } from "../i18n/useT";
 import { useToast } from "./Toast";
 
 const ALL_VAULTS: VaultScope = { kind: "all" };
+
+/**
+ * The name a picked folder goes by in the question before it becomes a vault (R-3.6.149): a
+ * path's last folder (`/`, or `\\` on Windows), or the web's picked folder's own name (its key is
+ * `folder:<name>#<n>`, ../core/webStorage.ts).
+ */
+export function folderName(key: string): string {
+  if (key.startsWith("folder:")) {
+    const end = key.lastIndexOf("#");
+    return key.slice("folder:".length, end < 0 ? undefined : end);
+  }
+  const parts = key.split(/[\\/]/).filter((part) => part !== "");
+  return parts.at(-1) ?? key;
+}
 
 /**
  * The catalogue's default status names, in order, that a vault this app creates gets in the
@@ -27,6 +41,9 @@ export function useVaultState(): AppState {
   const platform = usePlatform();
   const [vaults, setVaultList] = useState<readonly VaultSummary[] | null>(null);
   const [unavailable, setUnavailable] = useState<readonly string[]>([]);
+  const [recent, setRecent] = useState<readonly RecentVault[]>([]);
+  // A picked plain folder the user is asked about before it becomes a vault (R-3.6.149).
+  const [asking, setAsking] = useState<string | null>(null);
   const [vaultError, setError] = useState<CoreError | null>(null);
   const [revision, setRevision] = useState(0);
   const report = useReportError();
@@ -71,6 +88,13 @@ export function useVaultState(): AppState {
       },
       () => undefined,
     );
+    // "Open recent" (R-3.6.149): not knowing it leaves it empty, as the unavailable list.
+    core.listRecentVaults().then(
+      (list) => {
+        if (current) setRecent(list);
+      },
+      () => undefined,
+    );
     return () => {
       current = false;
     };
@@ -89,11 +113,13 @@ export function useVaultState(): AppState {
   // then on they are file data, never translated on screen (R-3.1.65).
   // Its starter templates are written in the app's language, too (R-3.3.3, R-3.6.146).
   const created = useMemo((): NewVault => ({ statuses: NEW_VAULT_STATUSES.map((key) => t(key)), locale: intl.locale }), [t, intl.locale]);
-  const openWith = useCallback(
-    async (folder: () => Promise<string | null>) => {
+  const loadRecent = useCallback(() => {
+    core.listRecentVaults().then(setRecent, () => undefined);
+  }, [core]);
+  /** Mounts the vault `key` names (a folder becomes one with `created`), saying what failed. */
+  const mount = useCallback(
+    async (key: string) => {
       try {
-        const key = await folder();
-        if (key === null) return;
         const vault = await core.openVault(key, created);
         setError(null);
         setVaults((list) => [...(list ?? []).filter((v) => v.id !== vault.id), vault]);
@@ -102,16 +128,96 @@ export function useVaultState(): AppState {
         const opened = vault.location.kind === "folder" ? vault.location.path : null;
         setUnavailable((list) => list.filter((f) => f !== opened));
         core.listUnavailableVaults().then(setUnavailable, () => undefined);
+        // An opened vault is no longer a recent one (R-3.6.149).
+        loadRecent();
       } catch (raw: unknown) {
         const error = toCoreError(raw);
         setError(error);
         if (mounted.current) report(error);
       }
     },
-    [core, report, created, setVaults],
+    [core, report, created, setVaults, loadRecent],
+  );
+  const openWith = useCallback(
+    async (folder: () => Promise<string | null>) => {
+      let key: string | null;
+      try {
+        key = await folder();
+        if (key === null) return;
+        // A plain folder becomes a vault only once the user says so, wherever it was picked
+        // (R-3.6.149, assumed 2026-12-03); the browser's own storage is a vault's by choice.
+        if (key !== BROWSER_VAULT && (await core.folderKind(key)) === "new") {
+          setAsking(key);
+          return;
+        }
+      } catch (raw: unknown) {
+        const error = toCoreError(raw);
+        setError(error);
+        if (mounted.current) report(error);
+        return;
+      }
+      await mount(key);
+    },
+    [core, report, mount],
   );
   const openFolder = useCallback(() => openWith(() => platform.pickFolder()), [openWith, platform]);
   const openBrowserVault = useCallback(() => openWith(() => Promise.resolve(BROWSER_VAULT)), [openWith]);
+
+  const makeVault = useMemo(
+    (): MakeVault | null =>
+      asking === null
+        ? null
+        : {
+            name: folderName(asking),
+            confirm: () => {
+              setAsking(null);
+              void mount(asking);
+            },
+            cancel: () => {
+              setAsking(null);
+            },
+          },
+    [asking, mount],
+  );
+
+  /** A vault opened: listed with the others, and no error said any longer. */
+  const added = useCallback(
+    (vault: VaultSummary) => {
+      setError(null);
+      setVaults((list) => [...(list ?? []).filter((v) => v.id !== vault.id), vault]);
+    },
+    [setVaults],
+  );
+  const openRecent = useCallback(
+    async (folder: string) => {
+      try {
+        added(await core.openRecentVault(folder));
+      } catch (raw: unknown) {
+        const error = toCoreError(raw);
+        // Out of reach (a drive unplugged): expected, said in words; it stays in the list.
+        if (error.code !== "notFound") {
+          setError(error);
+          if (mounted.current) report(error);
+        } else toast({ text: t("vaultMenu.unreachableToast", { path: folder }) });
+      }
+      loadRecent();
+    },
+    [core, t, toast, report, added, loadRecent],
+  );
+  const clearRecent = useCallback(async () => {
+    try {
+      await core.clearRecentVaults();
+      setRecent([]);
+    } catch (raw: unknown) {
+      // Said where it happened while a vault is open, as the other vault actions do (R-3.6.26).
+      const error = toCoreError(raw);
+      setError(error);
+      if (mounted.current) report(error);
+    }
+  }, [core, report]);
+  // The macOS menu's "Open Recent" opens a vault the same way (R-3.6.149).
+  const menu = platform.menu;
+  useEffect(() => menu?.onOpenRecent((folder) => void openRecent(folder)), [menu, openRecent]);
 
   const closeVault = useCallback(
     async (vault: VaultSummary) => {
@@ -122,11 +228,13 @@ export function useVaultState(): AppState {
       try {
         await core.closeVault(vault.id);
         setVaults((list) => (list ?? []).filter((v) => v.id !== vault.id));
+        // A closed vault heads "Open recent" (R-3.6.149).
+        loadRecent();
       } catch (raw: unknown) {
         setError(toCoreError(raw));
       }
     },
-    [core, setVaults],
+    [core, setVaults, loadRecent],
   );
 
   const retryVault = useCallback(
@@ -158,7 +266,7 @@ export function useVaultState(): AppState {
   );
 
   return useMemo(
-    () => ({ vaults, vault: vaults?.[0] ?? null, scope: ALL_VAULTS, revision, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault }),
-    [vaults, revision, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault],
+    () => ({ vaults, vault: vaults?.[0] ?? null, scope: ALL_VAULTS, revision, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, refreshRecent: loadRecent, makeVault }),
+    [vaults, revision, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, loadRecent, makeVault],
   );
 }

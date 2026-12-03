@@ -20,3 +20,12 @@ export function writeDeviceSetting(key: string, value: string): void {
     // Not remembered on this device.
   }
 }
+
+/** Forgets a value, so the default applies again; where storage is unavailable there is nothing to forget. */
+export function removeDeviceSetting(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Nothing kept on this device.
+  }
+}

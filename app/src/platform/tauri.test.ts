@@ -6,7 +6,7 @@ import { CoreError } from "../core/errors";
 import type { NotePath, VaultId } from "../core/types";
 import agentsFixture from "./fixtures/agents.json";
 import fixture from "./fixtures/app-info.json";
-import { AGENT_COMMANDS, CLOSE_TAB_EVENT, createTauriPlatform, QUICK_CAPTURE_EVENT, remoteImageBlob, SHELL_COMMANDS } from "./tauri";
+import { AGENT_COMMANDS, CLOSE_TAB_EVENT, createTauriPlatform, OPEN_RECENT_EVENT, QUICK_CAPTURE_EVENT, remoteImageBlob, SHELL_COMMANDS } from "./tauri";
 import { createWebPlatform } from "./web";
 import { present } from "../test/render";
 
@@ -161,6 +161,17 @@ describe("the Tauri platform adapter", () => {
     listener.mockClear();
     await emit(CLOSE_TAB_EVENT);
     expect(listener).not.toHaveBeenCalled();
+    // R-3.6.149: "Open Recent" names the vault's folder; anything else the event carries is no folder.
+    const opened = vi.fn();
+    const stopRecent = menu.onOpenRecent(opened);
+    await vi.waitFor(async () => {
+      await emit(OPEN_RECENT_EVENT, "/home/me/Archive");
+      expect(opened).toHaveBeenCalledWith("/home/me/Archive");
+    });
+    opened.mockClear();
+    await emit(OPEN_RECENT_EVENT, { folder: 1 });
+    expect(opened).not.toHaveBeenCalled();
+    stopRecent();
     calls.length = 0;
     await menu.closeWindow();
     await menu.setLabels({ closeTab: "Tab schließen" });

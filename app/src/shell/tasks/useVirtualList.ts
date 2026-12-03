@@ -4,6 +4,7 @@
 // a selected row that stays in the DOM, which a generic virtualiser would need adapting for.
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import { offsetsOf, rangeIn, runsOf, type Range } from "./virtual";
+import { cancelWhenResized, whenResized } from "../layout/resizing";
 
 /** Lists with more items than this render only the items in and near view. */
 export const VIRTUAL_FROM = 200;
@@ -81,19 +82,37 @@ export function useVirtualList(
   const [heights] = useState(() => new Heights());
   const [, setVersion] = useState(0);
   const [band, setBand] = useState<Band>(() => ({ top: 0, bottom: Math.ceil(window.innerHeight / STEP) * STEP }));
-  const [observer] = useState(() =>
-    typeof ResizeObserver === "undefined"
-      ? null
-      : new ResizeObserver((entries) => {
-          let changed = false;
-          for (const entry of entries) {
-            const el = entry.target as HTMLElement;
-            const key = el.dataset["vkey"];
-            if (key !== undefined && heights.set(key, outerHeight(el))) changed = true;
-          }
-          if (changed) setVersion((v) => v + 1);
-        }),
-  );
+  const [{ observer, late }] = useState(() => {
+    /** Rows whose height changed while a resize handle was dragged: measured once, when it ends (R-3.6.107). */
+    const waiting = new Set<HTMLElement>();
+    const record = (elements: Iterable<HTMLElement>) => {
+      let changed = false;
+      for (const el of elements) {
+        const key = el.dataset["vkey"];
+        if (key !== undefined && el.isConnected && heights.set(key, outerHeight(el))) changed = true;
+      }
+      if (changed) setVersion((v) => v + 1);
+    };
+    const later = () => {
+      const rows = [...waiting];
+      waiting.clear();
+      record(rows);
+    };
+    return {
+      late: later,
+      observer:
+        typeof ResizeObserver === "undefined"
+          ? null
+          : new ResizeObserver((entries) => {
+              const rows = entries.map((entry) => entry.target as HTMLElement);
+              if (!whenResized(later)) {
+                record(rows);
+                return;
+              }
+              for (const row of rows) waiting.add(row);
+            }),
+    };
+  });
 
   useEffect(() => {
     const el = list.current;
@@ -113,7 +132,13 @@ export function useVirtualList(
     };
   }, [enabled, list]);
 
-  useEffect(() => () => observer?.disconnect(), [observer]);
+  useEffect(
+    () => () => {
+      cancelWhenResized(late);
+      observer?.disconnect();
+    },
+    [observer, late],
+  );
 
   const measure = useCallback(
     (el: HTMLElement | null) => {

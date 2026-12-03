@@ -540,8 +540,15 @@ describe("R-3.6.61: a project's menus", () => {
 
   it("R-3.6.61: the sidebar row's right-click opens its menu", async () => {
     const { list } = await sidebarProjects();
-    fireEvent.contextMenu(present(within(list).getByRole("link", { name: "Garden" }).closest("li")));
-    expect(within(screen.getByRole("menu", { name: say("project.menu", { title: "Garden" }) })).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([en["project.markDone"], en["project.archive"]]);
+    const row = present(within(list).getByRole("link", { name: "Garden" }).closest("li"));
+    // Its own actions stay; since R-3.6.148 the place's Open items come first.
+    expect(fireEvent.contextMenu(row)).toBe(false);
+    const items = () => within(screen.getByRole("menu", { name: say("project.menu", { title: "Garden" }) })).getAllByRole("menuitem").map((i) => i.textContent);
+    expect(items()).toEqual([en["context.open"], en["tabs.openInNew"], en["tabs.openBeside"], en["project.markDone"], en["project.archive"]]);
+    // The "…" button opens its own actions only, as before.
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(within(row).getByRole("button", { name: say("project.menu", { title: "Garden" }) }));
+    expect(items()).toEqual([en["project.markDone"], en["project.archive"]]);
   });
 
   it("R-3.6.61: reopening and unarchiving ask nothing", async () => {

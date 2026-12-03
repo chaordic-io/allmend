@@ -12,6 +12,7 @@ import { useTheme } from "../../theme/ThemeProvider";
 import { byProminence, labelOf, layoutInput, neighboursOf, nodeKey, radiusOf, startFrom, useStableGraph } from "./graphModel";
 import { seedOf } from "./layout";
 import { startLayout } from "./layoutClient";
+import { cancelWhenResized, whenResized } from "../layout/resizing";
 import { arrowDirection, nextNode } from "./spatial";
 
 /** The drawing's height in CSS pixels. */
@@ -202,12 +203,20 @@ export function GraphCanvas({
   useEffect(() => {
     const element = canvas.current?.parentElement;
     if (element === null || element === undefined || typeof ResizeObserver === "undefined") return;
+    // While a resize handle is dragged the drawing keeps its size and is drawn again once, at the
+    // width the drag ends at (R-3.6.107): observing afresh reports the size then.
+    const again = () => {
+      observer.unobserve(element);
+      observer.observe(element);
+    };
     const observer = new ResizeObserver((entries) => {
+      if (whenResized(again)) return;
       const w = entries[0]?.contentRect.width ?? 0;
       if (w > 0) setWidth(Math.round(w));
     });
     observer.observe(element);
     return () => {
+      cancelWhenResized(again);
       observer.disconnect();
     };
   }, []);

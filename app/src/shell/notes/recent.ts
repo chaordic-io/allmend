@@ -46,7 +46,17 @@ export function recentNotes(): readonly RecentNote[] {
 export function rememberNote(vault: string, path: string): void {
   const current = recentNotes();
   if (current[0]?.vault === vault && current[0].path === path) return;
-  const next = [{ vault, path }, ...current.filter((n) => n.vault !== vault || n.path !== path)].slice(0, RECENT_LIMIT);
+  save([{ vault, path }, ...current.filter((n) => n.vault !== vault || n.path !== path)].slice(0, RECENT_LIMIT));
+}
+
+/** Takes a note off the list ("Remove from Recent", R-3.6.148); the note itself is untouched. */
+export function forgetNote(vault: string, path: string): void {
+  const current = recentNotes();
+  const next = current.filter((n) => n.vault !== vault || n.path !== path);
+  if (next.length !== current.length) save(next);
+}
+
+function save(next: readonly RecentNote[]): void {
   const text = JSON.stringify(next);
   writeDeviceSetting(KEY, text);
   unsaved = readDeviceSetting(KEY) === text ? null : text;

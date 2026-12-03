@@ -70,3 +70,21 @@ describe("R-3.6.1: the recent notes", () => {
     expect(recentNotes()).not.toBe(first);
   });
 });
+
+describe("R-3.6.148: Remove from Recent", () => {
+  it("takes only that note of that vault off the list, and leaves a list without it as it is", async () => {
+    const { forgetNote, recentNotes, rememberNote } = await load();
+    rememberNote("v1", "a.md");
+    rememberNote("v2", "a.md");
+    rememberNote("v1", "b.md");
+    forgetNote("v1", "a.md");
+    expect(recentNotes()).toEqual([
+      { vault: "v1", path: "b.md" },
+      { vault: "v2", path: "a.md" },
+    ]);
+    expect(JSON.parse(window.localStorage.getItem("recent-notes") ?? "null")).toEqual(recentNotes());
+    const before = recentNotes();
+    forgetNote("v1", "gone.md");
+    expect(recentNotes()).toBe(before);
+  });
+});

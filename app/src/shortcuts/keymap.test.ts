@@ -58,11 +58,12 @@ describe("R-3.6.3: the shortcut map", () => {
   });
 
   it("R-3.6.54: opens quick open with Mod-O, also from a field; O alone and Mod-Shift-O don't", () => {
+    // Mod-Shift-O is the vault menu since R-3.6.149; it still never opens quick open.
     expect(matchShortcut(press({ key: "o", metaKey: true }), "mac")).toBe("quickOpen");
     expect(matchShortcut(press({ key: "o", ctrlKey: true, inEditable: true }), "other")).toBe("quickOpen");
     expect(matchShortcut(press({ key: "щ", code: "KeyO", ctrlKey: true }), "other")).toBe("quickOpen");
     expect(matchShortcut(press({ key: "o" }), "other")).toBeNull();
-    expect(matchShortcut(press({ key: "O", ctrlKey: true, shiftKey: true }), "other")).toBeNull();
+    expect(matchShortcut(press({ key: "O", ctrlKey: true, shiftKey: true }), "other")).toBe("vaultMenu");
     expect(formatChord(SHORTCUTS.quickOpen, "other", "Strg")).toBe("Strg+O");
   });
 

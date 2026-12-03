@@ -23,7 +23,9 @@ const isInsightsTab = (tab: string): tab is InsightsTab => (INSIGHTS_TABS as rea
 /**
  * A route to something inside a vault carries the vault (`?vault=<id>`) when it was opened from a
  * list that spans vaults, so a note of the second open vault never opens in the first one. Without
- * it, the route means the vault new things go to (the first open one).
+ * it, the route means the vault new things go to (the first open one). The bare Notes place is the
+ * exception: there `vault` names the vault in view, and without it no vault is in view ("All vaults"
+ * when several are open, R-3.6.149).
  */
 export type Route =
   | { readonly section: "inbox" | "today" | "upcoming" | "agents" | "conflicts" | "settings" | "deleted" }
@@ -36,7 +38,11 @@ export type Route =
   /** The Insights page on one of its tabs (R-3.6.127); without one, the graph. */
   | { readonly section: "insights"; readonly tab?: InsightsTab }
   | { readonly section: "views"; readonly path?: string; readonly vault?: string }
-  /** A note, optionally scrolled to a 1-based line (task `o`, 06); a PDF, optionally at a 1-based page (R-3.6.63, R-3.2.48). */
+  /**
+   * A note, optionally scrolled to a 1-based line (task `o`, 06); a PDF, optionally at a 1-based page
+   * (R-3.6.63, R-3.2.48). Without a path, the Notes place itself, and `vault` names the vault in view:
+   * the vault menu's choice, which names its button and decides which vault is checked (R-3.6.149).
+   */
   | { readonly section: "notes"; readonly path?: string; readonly line?: number; readonly page?: number; readonly vault?: string }
   | { readonly section: "projects"; readonly key?: string; readonly tab?: ProjectTab; readonly vault?: string };
 
@@ -139,7 +145,8 @@ export function parseHash(hash: string): Route | null {
       if (rest.length === 0) return vault === undefined ? { section: head } : null;
       return tail === "" ? null : { section: head, path: tail, ...inVault };
     case "notes": {
-      if (rest.length === 0) return params.size === 0 ? { section: head } : null;
+      // The Notes place may name the vault in view (the vault menu's choice, R-3.6.149).
+      if (rest.length === 0) return others === 0 ? { section: head, ...inVault } : null;
       if (tail === "") return null;
       const line = params.get("line");
       const page = params.get("page");
@@ -172,7 +179,7 @@ export function formatHash(route: Route): string {
     case "views":
       return route.path === undefined ? base : `${base}/${encodePath(route.path)}${queryOf([["vault", route.vault]])}`;
     case "notes":
-      if (route.path === undefined) return base;
+      if (route.path === undefined) return `${base}${queryOf([["vault", route.vault]])}`;
       return `${base}/${encodePath(route.path)}${queryOf([
         ["line", route.line === undefined ? undefined : String(route.line)],
         ["page", route.page === undefined || route.line !== undefined ? undefined : String(route.page)],

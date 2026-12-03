@@ -5,6 +5,7 @@ import { createWasmCore, REFRESH_MS, type ClientLike } from "./wasm";
 import type { PdfEntry } from "./pdfScan";
 import { fakeModule } from "../test/fakeWasm";
 import { BROWSER_VAULT, registerFolder } from "./webStorage";
+import { MemoryStorage } from "@vault-wasm/js/src/storage";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -60,6 +61,26 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.listUnavailableVaults()).toEqual([]);
     await expect(core.retryVault("/x")).rejects.toMatchObject({ code: "notFound" });
     await expect(core.forgetVault("/x")).rejects.toMatchObject({ code: "notFound" });
+  });
+
+  it("R-3.6.149: says whether a picked folder is a vault without taking it, and keeps no recent folder", async () => {
+    const core = createWasmCore(() => Promise.resolve(fakeModule().module));
+    const plain = new MemoryStorage();
+    await plain.write("Notes.md", new TextEncoder().encode("# Notes\n"));
+    const vault = new MemoryStorage();
+    await vault.write(".allmend/config.toml", new TextEncoder().encode('name = "Notes"\n'));
+    const plainKey = registerFolder("Plain", plain);
+    expect(await core.folderKind(plainKey)).toBe("new");
+    expect(await core.folderKind(registerFolder("Notes", vault))).toBe("vault");
+    expect(await core.folderKind(BROWSER_VAULT)).toBe("vault");
+    await expect(core.folderKind("folder:none#99")).rejects.toMatchObject({ code: "notFound" });
+    // Asking took nothing: the folder still opens by its key, and nothing was written to it.
+    expect(plain.files.has(".allmend/config.toml")).toBe(false);
+    expect((await core.openVault(plainKey)).id).toBe(plainKey);
+    // The web's picker can't open a folder again without asking (R-3.6.29): no "Open recent".
+    expect(await core.listRecentVaults()).toEqual([]);
+    await expect(core.openRecentVault("/x")).rejects.toMatchObject({ code: "notFound" });
+    await expect(core.clearRecentVaults()).resolves.toBeUndefined();
   });
 
   it("opens a picked folder by the key the platform registered, once", async () => {

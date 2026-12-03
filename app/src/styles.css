@@ -189,10 +189,40 @@ svg {
 
 /* Layout: sidebar and main side by side from tablet width; a drawer on phones. */
 .app {
+  /* The sidebar's width, as its handle set it or the default, within its limits as the window
+     changes (R-3.6.150; panelWidths.ts PANEL_LIMITS). */
+  --sidebar-shown: clamp(200px, var(--sidebar-width), min(480px, 40vw));
   display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-shown) minmax(0, 1fr);
   height: 100%;
 }
+
+/* The sidebar's edge (R-3.6.150): a separator over the sidebar's border, 9 px to grab. */
+.sidebar-handle {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: var(--sidebar-shown);
+  z-index: 5;
+  width: 9px;
+  margin-left: -5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.sidebar-handle:hover,
+.sidebar-handle:focus-visible {
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 6px, transparent 6px);
+}
+
+.sidebar-handle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
+/* No rule reads `data-resizing` (R-3.6.107): a selector on it would restyle the whole document as
+   a drag starts and ends. The captured pointer keeps the handle's cursor, and the handle's
+   pointerdown, its default prevented, selects no text. */
 
 .topbar {
   display: none;
@@ -219,9 +249,43 @@ svg {
   font-weight: 650;
 }
 
+/* The vault's name is the vault menu's button (R-3.6.149). */
 .sidebar__vault {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  margin-inline-start: -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
   color: var(--muted);
+  font: inherit;
   font-size: 0.875rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sidebar__vault:hover,
+.sidebar__vault[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.sidebar__vault-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__vault-caret {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
 }
 
 /* The one field, "Search or type a command" (R-3.6.3, R-3.6.54): drawn as a search field, it
@@ -1878,10 +1942,37 @@ svg {
 }
 
 /* The note editor (live preview from the core's spans). */
+/* The note, the handle in the gap between it and its side panel (R-3.6.151), and the side panel at
+   the width its handle set or the default, within its limits as the window changes
+   (panelWidths.ts PANEL_LIMITS). Its widest also leaves the note's text 360 px beside the 32 px
+   gap (100% is the note's width here), never below its narrowest (panelWidths.ts NOTE_TEXT_MIN;
+   review question app-ui#1). */
 .note {
+  --note-side-shown: clamp(200px, var(--note-side-width, 260px), min(600px, 35vw, 100% - 392px));
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(200px, 260px);
-  gap: 32px;
+  grid-template-columns: minmax(0, 1fr) auto var(--note-side-shown);
+  gap: 32px 0;
+}
+
+.note__resize {
+  position: relative;
+  align-self: stretch;
+  width: 32px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.note__resize:hover::before,
+.note__resize:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 0 14px;
+  background: var(--accent);
+}
+
+.note__resize:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .note__main {
@@ -2286,6 +2377,25 @@ svg {
   height: 1px;
   margin: 4px 2px;
   background: var(--border);
+}
+
+/* A group's heading in a menu (the vault menu's "Open recent", R-3.6.149), and an item's second line. */
+.menu__heading {
+  padding: 6px 8px 2px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.menu__lines {
+  display: flex;
+  flex-direction: column;
+}
+
+.menu__detail {
+  color: var(--muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 /* "Insert table"'s size picker (R-3.6.66). */
@@ -2969,6 +3079,11 @@ svg {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* The side panel is under the note: no edge to drag (R-3.6.151). */
+  .note__resize {
+    display: none;
+  }
+
   .note__outline-button {
     display: inline-flex;
   }
@@ -2979,6 +3094,10 @@ svg {
 .pane--split .tasks--detail,
 .pane--split .note {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.pane--split .note__resize {
+  display: none;
 }
 
 @media screen {
@@ -3051,6 +3170,11 @@ svg {
   .sidebar--open {
     transform: none;
     visibility: visible;
+  }
+
+  /* A drawer has no edge to drag (R-3.6.150). */
+  .sidebar-handle {
+    display: none;
   }
 
   .sidebar__palette {
@@ -3623,12 +3747,29 @@ svg {
   cursor: pointer;
 }
 
-.tree__name {
+/* A long name gives way in its middle: the head shortens with an ellipsis, the tail (its end: a
+   date, a number) stays (R-3.6.152); the tail's margin draws a space at the seam. The row's
+   accessible name is `.tree__name`, the whole name out of sight. */
+.tree__label {
+  display: flex;
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tree__name-head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree__name-tail {
+  flex: none;
+}
+
+.tree__name-tail--spaced {
+  margin-inline-start: 0.28em;
 }
 
 .tree__more {
@@ -5373,6 +5514,8 @@ svg {
   .note__outline-popover,
   .tabstrip,
   .pane-divider,
+  .sidebar-handle,
+  .note__resize,
   .tasks__bar,
   .task__actions,
   .toast-region {

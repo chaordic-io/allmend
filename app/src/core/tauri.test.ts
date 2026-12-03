@@ -40,6 +40,10 @@ describe("the Tauri core adapter", () => {
     await core.listUnavailableVaults();
     await core.retryVault("/media/usb/Notes");
     await core.forgetVault("/media/usb/Notes");
+    await core.folderKind("/home/me/Plain");
+    await core.listRecentVaults();
+    await core.openRecentVault("/home/me/Old");
+    await core.clearRecentVaults();
     await core.queryTasks(all, { kind: "builtin", view: "today" });
     await core.getTask(ref);
     await core.getTaskContext(ref, { exclude: ["Venue.md"], include: ["attached"] });
@@ -125,6 +129,9 @@ describe("the Tauri core adapter", () => {
     expect(args["core_set_person"]).toEqual({ vault, handle: "lee-chen", name: "Lee C." });
     expect(args["core_register_agent"]).toEqual({ vault, name: "claude", label: "Claude Code" });
     expect(args["core_retry_vault"]).toEqual({ folder: "/media/usb/Notes" });
+    // R-3.6.149: the vault menu's commands, by the names the shell takes.
+    expect(args["core_folder_kind"]).toEqual({ folder: "/home/me/Plain" });
+    expect(args["core_open_recent_vault"]).toEqual({ folder: "/home/me/Old" });
     // R-3.6.141 to R-3.6.143: the sync tools' conflicts, the notice and git's merge, by name as the shell's commands take them.
     expect(args["core_sync_conflicts"]).toEqual({ scope: all });
     expect(args["core_resolve_sync_conflict"]).toEqual({ vault, request: { path: "Plan.md", copy: null, choice: "merge", this_hash: "h-1", other_hash: "h-1" } });

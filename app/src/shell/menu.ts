@@ -22,6 +22,8 @@ export const MENU_LABELS = {
   file: "menu.file",
   closeTab: "menu.closeTab",
   closeWindow: "menu.closeWindow",
+  openRecent: "menu.openRecent",
+  clearRecent: "menu.clearRecent",
   edit: "menu.edit",
   undo: "menu.undo",
   redo: "menu.redo",

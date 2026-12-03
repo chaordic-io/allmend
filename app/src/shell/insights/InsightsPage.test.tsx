@@ -10,7 +10,8 @@ import { DATE_FORMAT_STORAGE_KEY } from "../../i18n/dateFormat";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
 import { VAULT, type FakeCore, vaultSummary } from "../../test/fakeCore";
-import { renderApp } from "../../test/render";
+import { present, renderApp } from "../../test/render";
+import { beginResize, endResize } from "../layout/resizing";
 import { nodeAt } from "./GraphCanvas";
 import { LIST_PAGE, OVERVIEW_MAX_NODES } from "./InsightsPage";
 import { startLayout } from "./layoutClient";
@@ -235,6 +236,57 @@ describe("R-3.6.127: the Insights page and its global graph", () => {
     // Drawn again for the focus ring, at the zoom the person chose.
     expect(drawn.fonts.length).toBeGreaterThan(drawsBefore);
     expect(drawn.fonts.slice(drawsBefore).every((font) => font === zoomed)).toBe(true);
+  });
+
+  it("draws again at a new width once, when a resize handle's drag ends, not on every frame of it (R-3.6.107)", async () => {
+    // A ResizeObserver the test reports through: jsdom has none.
+    const observers: { callback: ResizeObserverCallback; observed: Set<Element> }[] = [];
+    let widthNow = 800;
+    class FakeResizeObserver {
+      readonly observed = new Set<Element>();
+      readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push(this);
+      }
+      observe(el: Element) {
+        this.observed.add(el);
+        // As a browser does, a new observation reports the size it starts with.
+        this.callback([{ target: el, contentRect: { width: widthNow } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      }
+      unobserve(el: Element) {
+        this.observed.delete(el);
+      }
+      disconnect() {
+        this.observed.clear();
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    try {
+      open("graph");
+      const canvas = await screen.findByRole("img", { name: /Link graph/ });
+      const observer = present(observers.find((o) => o.observed.has(present(canvas.parentElement))));
+      const report = (width: number) => {
+        widthNow = width;
+        act(() => {
+          observer.callback([{ target: present(canvas.parentElement), contentRect: { width } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      };
+      expect(canvas).toHaveAttribute("width", "800");
+      beginResize();
+      for (const width of [780, 700, 640, 600]) report(width);
+      // Not drawn at a new width during the drag.
+      expect(canvas).toHaveAttribute("width", "800");
+      act(() => {
+        endResize();
+      });
+      expect(canvas).toHaveAttribute("width", "600");
+      // Outside a drag it follows at once.
+      report(620);
+      expect(canvas).toHaveAttribute("width", "620");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps the keyboard on its node when a new answer reorders the nodes", async () => {

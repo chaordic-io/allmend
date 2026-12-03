@@ -2306,8 +2306,187 @@ fn r_3_6_33_an_unavailable_folder_keeps_its_place() -> TestResult {
     Ok(())
 }
 
+// R-3.6.149, regression (review, 2026-12-03): the macOS menu's "Open Recent" items were named by
+// their place in the list, read against the list as it is now: a vault opened another way (Open
+// folder…) shifted the list, and the stale menu's item for it opened the next vault instead.
+// An item names its folder, and one no longer in the list opens nothing.
+#[test]
+fn r_3_6_149_a_stale_open_recent_item_never_opens_another_vault() -> TestResult {
+    use std::sync::{Arc, Mutex, PoisonError};
+    use vault_app::menu;
+    let f = Fixture::new()?;
+    let state = tempfile::tempdir()?;
+    let vaults = f.app.state::<Vaults>();
+    vaults.recent_in(state.path().join("recent.json"));
+    let personal = f.open()?;
+    let team_root = second_vault(&f, "Team")?;
+    let team = f.open_folder(&team_root)?;
+    f.invoke("core_close_vault", json!({ "vault": personal }))?;
+    f.invoke("core_close_vault", json!({ "vault": team }))?;
+    // The menu as built now: Team, then Personal.
+    let ids: Vec<String> = vaults.recent().iter().map(menu::recent_id).collect();
+    assert_eq!(ids.len(), 2);
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = Arc::clone(&asked);
+    f.app.listen_any(menu::OPEN_RECENT_EVENT, move |event| {
+        record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(event.payload().to_owned());
+    });
+    // Team opened with Open folder…: it leaves the list, and its stale item opens nothing.
+    f.open_folder(&team_root)?;
+    assert_eq!(vaults.recent().len(), 1);
+    menu::on_menu(f.app.handle(), &ids[0]);
+    assert_eq!(
+        *asked.lock().unwrap_or_else(PoisonError::into_inner),
+        Vec::<String>::new()
+    );
+    // Personal's item still opens Personal.
+    menu::on_menu(f.app.handle(), &ids[1]);
+    assert_eq!(
+        *asked.lock().unwrap_or_else(PoisonError::into_inner),
+        [serde_json::to_string(&personal)?]
+    );
+    Ok(())
+}
+
 /// R-3.6.33: the unavailable folders of [`r_3_6_33_mounted_folders_are_remembered_and_reopened`]
 /// are retried (`gone_root` comes back from `unplugged`) and closed (`plain_root`).
+// R-3.6.149: a closed vault heads "Open recent" (`recent.json` in the config folder, newest
+// first, at most 10); opening it again takes it off the list. Only a folder the list holds opens
+// from it (R-3.6.34), and only while its `.allmend/` can be seen: one that can't be reached is
+// listed as such and never made a vault. "Clear recent" empties the list; the next start reads it.
+#[test]
+fn r_3_6_149_closed_vaults_are_recent_and_reopen_from_there() -> TestResult {
+    let f = Fixture::new()?;
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("config/recent.json");
+    let vaults = f.app.state::<Vaults>();
+    vaults.recent_in(file.clone());
+    assert_eq!(f.invoke("core_recent_vaults", json!({}))?, json!([]));
+    let personal = f.open()?;
+    let team_root = second_vault(&f, "Team")?;
+    let team = f.open_folder(&team_root)?;
+    f.invoke("core_close_vault", json!({ "vault": personal }))?;
+    f.invoke("core_close_vault", json!({ "vault": team }))?;
+    let recent = f.invoke("core_recent_vaults", json!({}))?;
+    let paths: Vec<&str> = recent
+        .as_array()
+        .ok_or("a list")?
+        .iter()
+        .filter_map(|v| v["path"].as_str())
+        .collect();
+    assert_eq!(paths, [team.as_str(), personal.as_str()], "newest first");
+    assert_eq!(recent[0]["reachable"], json!(true));
+    assert!(recent[0]["name"].as_str().is_some_and(|n| !n.is_empty()));
+    assert!(recent[0]["closed"].as_u64() >= recent[1]["closed"].as_u64());
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    assert_eq!(saved["vaults"].as_array().map(Vec::len), Some(2), "{saved}");
+
+    // Reopened from the list: it is open again and no longer recent.
+    let reopened = f.invoke("core_open_recent_vault", json!({ "folder": personal }))?;
+    assert_eq!(reopened["id"], json!(personal));
+    assert_eq!(
+        f.invoke("core_recent_vaults", json!({}))?
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    // A folder the list doesn't hold is refused before anything is read or written there.
+    let plain = tempfile::tempdir()?;
+    assert_eq!(
+        f.error_code("core_open_recent_vault", json!({ "folder": plain.path() })),
+        Some(json!("invalid"))
+    );
+    assert!(!plain.path().join(".allmend").exists());
+    // A recent vault that can't be reached (its .allmend/ gone) is listed so, and never made a vault.
+    std::fs::remove_dir_all(team_root.join(".allmend"))?;
+    assert_eq!(
+        f.invoke("core_recent_vaults", json!({}))?[0]["reachable"],
+        json!(false)
+    );
+    assert_eq!(
+        f.error_code("core_open_recent_vault", json!({ "folder": team })),
+        Some(json!("notFound"))
+    );
+    assert!(!team_root.join(".allmend").exists(), "never initialised");
+
+    // The next start reads the list; one written longer than the limit keeps the newest 10.
+    let next = Fixture::new()?;
+    let restarted = next.app.state::<Vaults>();
+    restarted.recent_in(file.clone());
+    assert_eq!(restarted.recent().len(), 1);
+    let many: Vec<Value> = (0..12)
+        .map(
+            |i| json!({ "path": format!("/gone/{i}"), "name": format!("V{i}"), "closed": 100 - i }),
+        )
+        .collect();
+    std::fs::write(&file, serde_json::to_string(&json!({ "vaults": many }))?)?;
+    restarted.recent_in(file.clone());
+    let kept = restarted.recent();
+    assert_eq!(kept.len(), vault_app::core::RECENT_LIMIT);
+    assert_eq!(kept.first().map(|v| v.name.as_str()), Some("V0"));
+    // Closing one more keeps 10, the closed one first.
+    let id = next.open()?;
+    next.invoke("core_close_vault", json!({ "vault": id }))?;
+    let kept = restarted.recent();
+    assert_eq!(kept.len(), vault_app::core::RECENT_LIMIT);
+    assert_eq!(kept.first().map(|v| v.path.display().to_string()), Some(id));
+    assert_eq!(kept.last().map(|v| v.name.as_str()), Some("V8"));
+
+    // "Clear recent" empties it, on disk too; an unreadable file is an empty list.
+    next.invoke("core_clear_recent_vaults", json!({}))?;
+    assert_eq!(next.invoke("core_recent_vaults", json!({}))?, json!([]));
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    assert_eq!(saved["vaults"], json!([]));
+    std::fs::write(&file, "not json")?;
+    let ((), log) = logged(|| restarted.recent_in(file.clone()));
+    assert_eq!(restarted.recent(), Vec::new());
+    test_support::assert_one_warning(&log, "recent vaults unreadable, forgotten: ");
+    Ok(())
+}
+
+// R-3.6.149 (Q2, assumed 2026-12-03): before a plain folder becomes a vault the UI asks, so the
+// shell says what opening a picked folder would do, writing nothing: `new` for a plain folder,
+// `vault` for one in a vault; a folder the user didn't give is refused (R-3.6.34), and one that
+// opening would refuse (it holds a vault) is refused here too.
+#[test]
+fn r_3_6_149_the_shell_says_whether_opening_makes_a_vault() -> TestResult {
+    let f = Fixture::new()?;
+    let plain = tempfile::tempdir()?;
+    assert_eq!(
+        f.error_code("core_folder_kind", json!({ "folder": plain.path() })),
+        Some(json!("invalid")),
+        "not picked by the user"
+    );
+    f.app.state::<Vaults>().grant(plain.path());
+    assert_eq!(
+        f.invoke("core_folder_kind", json!({ "folder": plain.path() }))?,
+        json!("new")
+    );
+    assert_eq!(
+        std::fs::read_dir(plain.path())?.count(),
+        0,
+        "nothing written"
+    );
+    f.open()?;
+    let inner = f.root.join("projects");
+    f.app.state::<Vaults>().grant(&inner);
+    assert_eq!(
+        f.invoke("core_folder_kind", json!({ "folder": inner }))?,
+        json!("vault")
+    );
+    let around = f.root.parent().ok_or("a parent")?.to_path_buf();
+    f.app.state::<Vaults>().grant(&around);
+    assert_eq!(
+        f.error_code("core_folder_kind", json!({ "folder": around })),
+        Some(json!("invalid"))
+    );
+    assert!(!around.join(".allmend").exists());
+    Ok(())
+}
+
 fn retry_and_close_unavailable(
     next: &Fixture,
     gone_root: &Path,

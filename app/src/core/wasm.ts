@@ -6,14 +6,17 @@
 // The client and its write-ahead log are small and in the main bundle anyway (conflictsOf is used
 // up front); only the WASM glue and binary are loaded lazily.
 import { conflictsOf, VaultClient, type WebVaultLike as ClientVault } from "@vault-wasm/js/src/client";
-import { folderIdOf, openOpfs, type VaultStorage } from "@vault-wasm/js/src/storage";
+import { folderIdOf, openOpfs, VAULT_DIR, type VaultStorage } from "@vault-wasm/js/src/storage";
 import { IdbWal } from "@vault-wasm/js/src/wal";
 import type { CoreApi } from "./api";
 import { idbPdfCache } from "@vault-wasm/js/src/pdfCache";
 import { browserPdfWorker, PDF_LIMITS, pdfPass, type HashMemo, type PdfCache, type PdfEntry, type PdfLimits, type PdfWorker } from "./pdfScan";
 import { CoreError, toCoreError } from "./errors";
 import type { CoreEvent, NewVault, NotePath, PdfSkipReason, VaultId, VaultScope, VaultSummary } from "./types";
-import { BROWSER_VAULT, rememberVault, rememberedVault, takeFolder } from "./webStorage";
+import { BROWSER_VAULT, peekFolder, rememberVault, rememberedVault, takeFolder } from "./webStorage";
+
+/** The file a vault's folder has (R-3.3.3): a picked folder without it is a plain folder (R-3.6.149). */
+const VAULT_CONFIG = `${VAULT_DIR}/config.toml`;
 
 /** How often the web client takes in changes made outside this tab (R-3.12.2). */
 export const REFRESH_MS = 3000;
@@ -433,6 +436,20 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     listUnavailableVaults: () => Promise.resolve([]),
     retryVault: (folder) => Promise.reject(new CoreError("notFound", `${folder} is not a remembered folder`)),
     forgetVault: (folder) => Promise.reject(new CoreError("notFound", `${folder} is not a remembered folder`)),
+    // A picked folder is a vault when its `.allmend/config.toml` is there; the browser's own
+    // storage is the one the user chose to keep a vault in, never a folder of theirs (R-3.6.149).
+    folderKind: (folder) =>
+      call(async () => {
+        if (folder === BROWSER_VAULT) return "vault" as const;
+        const picked = peekFolder(folder);
+        if (picked === undefined) throw new CoreError("notFound", `no picked folder ${folder}`);
+        const config = await (picked.storage as VaultStorage).read(VAULT_CONFIG);
+        return config === null ? ("new" as const) : ("vault" as const);
+      }),
+    // The web remembers no closed folder: its picker can't open one again without asking (R-3.6.29).
+    listRecentVaults: () => Promise.resolve([]),
+    openRecentVault: (folder) => Promise.reject(new CoreError("notFound", `${folder} is not a recent vault`)),
+    clearRecentVaults: () => Promise.resolve(),
     queryTasks: (scope, query, status, assign) =>
       call(async () => {
         // With each vault's id, so a vault whose query fails is named beside the others' tasks (R-3.6.31).

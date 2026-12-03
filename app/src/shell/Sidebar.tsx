@@ -8,6 +8,8 @@ import { SidebarNotes, SidebarProjects } from "./notes/SidebarSections";
 import { SIDEBAR_ITEMS, SIDEBAR_LABELS, SIDEBAR_TAB_LABELS, SIDEBAR_TABS, type SidebarItem, type SidebarTab } from "./sidebar";
 import { SyncStatusIndicator } from "./SyncStatusIndicator";
 import { AgentGlyph } from "./agents/AgentMark";
+import { VaultMenu } from "./VaultMenu";
+import { usePlaceItems, useItemMenu } from "./ui/contextMenu";
 
 /** A shortcut as shown (`Ctrl+K`) and as announced (`aria-keyshortcuts`). */
 export interface ShortcutLabel {
@@ -114,6 +116,9 @@ export function Sidebar({
   waiting,
   conflicts,
   unavailable,
+  vaultMenu,
+  onVaultMenu,
+  vaultMenuShortcut,
 }: {
   readonly route: Route;
   readonly vault: VaultSummary | null;
@@ -136,15 +141,23 @@ export function Sidebar({
   readonly conflicts: number;
   /** Remembered vaults that couldn't be reached (R-3.6.33); Settings lists them. */
   readonly unavailable: number;
+  /** The vault menu is open (R-3.6.149): its button, or Mod+Shift+O. */
+  readonly vaultMenu: boolean;
+  readonly onVaultMenu: (open: boolean) => void;
+  readonly vaultMenuShortcut: ShortcutLabel;
 }) {
   const t = useT();
   const panelId = useId();
+  // Right-click on a place, or the menu key on it: Open, Open in new tab, Open to the side (R-3.6.148).
+  const places = useItemMenu();
+  const placeItems = usePlaceItems();
+  const place = (to: Route, name: string) => places.bind(t("context.placeActions", { name }), () => placeItems(to, onNavigate));
 
   return (
     <aside className={`sidebar${open ? " sidebar--open" : ""}`} id="sidebar">
       <div className="sidebar__brand">
         <span className="sidebar__product">{PRODUCT_NAME}</span>
-        {vault !== null && <span className="sidebar__vault">{vault.name}</span>}
+        <VaultMenu route={route} open={vaultMenu} onOpenChange={onVaultMenu} shortcut={vaultMenuShortcut} />
       </div>
       {/* The one field, "Search or type a command" (R-3.6.3, R-3.6.54): it opens the field's
           dialog, where the typing goes. Its shortcut is its tooltip, as the tabs' are: beside the
@@ -188,6 +201,7 @@ export function Sidebar({
                       href={formatHash({ section: item })}
                       aria-current={route.section === item ? "page" : undefined}
                       onClick={onNavigate}
+                      {...place({ section: item }, t(SIDEBAR_LABELS[item]))}
                     >
                       <Icon item={item} />
                       <span>{t(SIDEBAR_LABELS[item])}</span>
@@ -207,7 +221,13 @@ export function Sidebar({
         )}
       </div>
       <div className="sidebar__footer">
-        <a className="nav__item" href={formatHash({ section: "changes" })} aria-current={route.section === "changes" ? "page" : undefined} onClick={onNavigate}>
+        <a
+          className="nav__item"
+          href={formatHash({ section: "changes" })}
+          aria-current={route.section === "changes" ? "page" : undefined}
+          onClick={onNavigate}
+          {...place({ section: "changes" }, t(SIDEBAR_LABELS.changes))}
+        >
           <Icon item="changes" />
           <span>{t(SIDEBAR_LABELS.changes)}</span>
           {unreviewed > 0 && (
@@ -217,7 +237,13 @@ export function Sidebar({
           )}
         </a>
         {/* Insights (R-3.6.127): the graph, note health and stats, for notes and tasks alike. */}
-        <a className="nav__item" href={formatHash({ section: "insights" })} aria-current={route.section === "insights" ? "page" : undefined} onClick={onNavigate}>
+        <a
+          className="nav__item"
+          href={formatHash({ section: "insights" })}
+          aria-current={route.section === "insights" ? "page" : undefined}
+          onClick={onNavigate}
+          {...place({ section: "insights" }, t(SIDEBAR_LABELS.insights))}
+        >
           <Icon item="insights" />
           <span>{t(SIDEBAR_LABELS.insights)}</span>
         </a>
@@ -234,13 +260,20 @@ export function Sidebar({
             {t("vault.unavailableIndicator", { count: unavailable })}
           </a>
         )}
-        <a className="sidebar__settings" href={formatHash({ section: "settings" })} aria-current={route.section === "settings" ? "page" : undefined} onClick={onNavigate}>
+        <a
+          className="sidebar__settings"
+          href={formatHash({ section: "settings" })}
+          aria-current={route.section === "settings" ? "page" : undefined}
+          onClick={onNavigate}
+          {...place({ section: "settings" }, t("settings.title"))}
+        >
           <svg className="nav__icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-1-3-2 .2-1.4-1.4L17 5l-3-1-1 2h-2L10 4 7 5l.2 2L5.8 8.4 4 8l-1 3 2 1v1l-2 1 1 3 2-.2 1.4 1.4L7 19l3 1 1-2h2l1 2 3-1-.2-2 1.4-1.4 2 .4 1-3-2-1z" />
           </svg>
           {t("settings.title")}
         </a>
       </div>
+      {places.menu}
     </aside>
   );
 }

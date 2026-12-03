@@ -141,6 +141,7 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
       await withElement(target, (element) => session.click(element));
     },
     clickAt: (x, y) => session.clickAt(x, y),
+    drag: (points, stepMs) => session.drag(points, stepMs),
     hover: (target) => withElement(target, (element) => session.moveTo(element)),
     type: async (target, text) => {
       await withElement(target, (element) => session.sendKeys(element, text));
@@ -236,6 +237,17 @@ export function webApp(page: Page): AppDriver {
       await clickTarget(target);
     },
     clickAt: (x, y) => page.mouse.click(x, y),
+    drag: async (points, stepMs) => {
+      const [first, ...rest] = points;
+      if (first === undefined) return;
+      await page.mouse.move(first.x, first.y);
+      await page.mouse.down();
+      for (const p of rest) {
+        await new Promise((resolve) => setTimeout(resolve, stepMs));
+        await page.mouse.move(p.x, p.y);
+      }
+      await page.mouse.up();
+    },
     hover: async (target) => {
       await withElement(target, (element) => element.hover({ timeout: 2_000 }));
     },

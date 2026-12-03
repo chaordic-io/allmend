@@ -127,3 +127,33 @@ describe("the desktop driver's resize", () => {
     expect(requests.at(-1)).toMatchObject({ method: "POST", path: "/session/s/window/rect", body: { width: 1440, height: 900 } });
   });
 });
+
+describe("the desktop driver's drag", () => {
+  it("presses at the first point, moves through the rest a step apart, and lets go (R-3.6.107)", async () => {
+    const { app, requests } = await driver(() => ok(null));
+    await app.drag([{ x: 10.4, y: 20 }, { x: 30, y: 20 }, { x: 50.6, y: 21 }], 16);
+    const [perform, release] = requests.slice(-2);
+    expect(perform).toMatchObject({ method: "POST", path: "/session/s/actions" });
+    expect(perform?.body).toEqual({
+      actions: [
+        {
+          type: "pointer",
+          id: "mouse",
+          parameters: { pointerType: "mouse" },
+          actions: [
+            { type: "pointerMove", origin: "viewport", x: 10, y: 20 },
+            { type: "pointerDown", button: 0 },
+            { type: "pointerMove", origin: "viewport", x: 30, y: 20, duration: 16 },
+            { type: "pointerMove", origin: "viewport", x: 51, y: 21, duration: 16 },
+            { type: "pointerUp", button: 0 },
+          ],
+        },
+      ],
+    });
+    expect(release).toMatchObject({ method: "DELETE", path: "/session/s/actions" });
+    // No points, nothing sent.
+    const sent = requests.length;
+    await app.drag([], 16);
+    expect(requests.length).toBe(sent);
+  });
+});

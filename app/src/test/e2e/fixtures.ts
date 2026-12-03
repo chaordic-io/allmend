@@ -59,6 +59,11 @@ export interface LaunchOptions {
    */
   readonly home?: string;
   /**
+   * Desktop only: the folder the app's folder dialog answers with (a debug build reads
+   * ALLMEND_TEST_PICKED_FOLDER, R-3.6.149), since a journey can't drive the system's dialog.
+   */
+  readonly pickedFolder?: string;
+  /**
    * Files put in the vault (path and text) before the app opens it: what a sync tool or another
    * computer left there (R-3.1.86, R-3.3.116). Desktop: written into the folder before the app
    * starts; web: into the browser's vault before the page loads it.
@@ -264,6 +269,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
           // HOME moves the home folder on Linux and macOS; on Windows only the app's own
           // variable does (the profile's known folder ignores HOME).
           ...(options.home === undefined ? {} : { HOME: options.home, ALLMEND_TEST_HOME: options.home }),
+          ...(options.pickedFolder === undefined ? {} : { ALLMEND_TEST_PICKED_FOLDER: options.pickedFolder }),
         });
         cleanups.push(() => driver.stop());
         app = await desktopApp(driver, appBinary, [folder.root]);

@@ -20,6 +20,7 @@ import { canRelease, canTake } from "./claims";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { isAgent, shownName } from "./assignees";
 import { AgentGlyph } from "../agents/AgentMark";
+import { inEditableText } from "../ui/contextMenu";
 
 function initials(handle: string): string {
   return handle.slice(0, 2).toLocaleUpperCase();
@@ -119,6 +120,8 @@ export function TaskRowView({
   actions,
   statusOpen,
   onStatusOpenChange,
+  moreOpen,
+  onMoreOpenChange,
   fold,
   breadcrumb = null,
   children,
@@ -142,6 +145,9 @@ export function TaskRowView({
   /** The row's status menu is open as the list says (`s`, R-3.6.57); it opens on its own otherwise. */
   readonly statusOpen?: boolean;
   readonly onStatusOpenChange?: (open: boolean) => void;
+  /** The row's "…" menu is open (a right-click on the row, or the menu key in the list, R-3.6.148). */
+  readonly moreOpen: boolean;
+  readonly onMoreOpenChange: (open: boolean) => void;
   /** In a list that shows nesting (R-3.6.67): the row's chevron, or its place; none elsewhere. */
   readonly fold?: RowFold | undefined;
   /** A subtask shown without its parent: the parent's title, shown as "in: <title>" (R-3.6.67). */
@@ -158,7 +164,22 @@ export function TaskRowView({
   const title = row.title;
   const openTaskNote = useOpenTaskNote();
   return (
-    <div className={`task${selected ? " task--selected" : ""}${hold === undefined ? "" : ` task--hold-${hold}`}${done ? " task--done" : ""}${cancelled ? " task--cancelled" : ""}`} onMouseDown={onSelect}>
+    <div
+      className={`task${selected ? " task--selected" : ""}${hold === undefined ? "" : ` task--hold-${hold}`}${done ? " task--done" : ""}${cancelled ? " task--cancelled" : ""}`}
+      onMouseDown={onSelect}
+      onContextMenu={(event) => {
+        if (inEditableText(event.nativeEvent)) return;
+        event.preventDefault();
+        // Already open: the browser's own `contextmenu` that follows the menu key (it lands on the
+        // menu's focused item) must not turn a key-opened menu into a mouse-opened one, or Escape
+        // would leave the focus on the row's "…" instead of the list.
+        if (moreOpen) return;
+        // A right-click on the row opens its "…" menu (R-3.6.148); in its title being edited, the
+        // text field's own menu stays.
+        onSelect();
+        onMoreOpenChange(true);
+      }}
+    >
       {fold?.kind === "parent" && (
         <button
           type="button"
@@ -268,6 +289,8 @@ export function TaskRowView({
           </svg>
         </button>
         <RowMenu
+          open={moreOpen}
+          onOpenChange={onMoreOpenChange}
           label={t("task.action.more", { title })}
           items={[
             ...(canTake(row) ? [{ key: "take", label: t("task.take"), onSelect: actions.onTake }] : []),

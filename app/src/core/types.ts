@@ -295,6 +295,21 @@ export type VaultScope = { readonly kind: "all" } | { readonly kind: "vault"; re
 /** vault/config.rs `Weekday` as config.toml writes it (`week_start`, R-3.3.4). */
 export type WeekdayName = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
 
+/** What opening a picked folder would do (R-3.6.149): open a vault, or make the plain folder one. */
+export type FolderKind = "vault" | "new";
+
+/** A vault closed on this device, for "Open recent" (R-3.6.149; the shell's `RecentVaultView`). */
+export interface RecentVault {
+  /** Its folder. */
+  readonly path: string;
+  /** Its name when it was closed. */
+  readonly name: string;
+  /** When it was closed, in milliseconds since the Unix epoch. */
+  readonly closed: number;
+  /** Whether its `.allmend/` can be seen now; one that can't is shown dimmed and never opened. */
+  readonly reachable: boolean;
+}
+
 export interface VaultSummary {
   readonly id: VaultId;
   readonly name: string;

@@ -62,6 +62,7 @@ import { useCompletionToast } from "../tasks/useTaskActions";
 import { buildSpecs, taskId } from "./specs";
 import { acquireNote, asEditorText, fromCore, fromTwin, type Member, type SharedNote } from "./sharedNote";
 import { usePane } from "../layout/pane";
+import { NoteSideHandle } from "../layout/PanelHandles";
 import { DateFormatBridge, useDateFormat, type DateFormatState } from "../../i18n/I18nProvider";
 import { GLYPHS } from "../format";
 import { useRegisterPrintable, type Printable } from "../print/printing";
@@ -1652,6 +1653,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           />
         )}
       </div>
+      {/* Its edge widens or narrows the side panel beside the note (R-3.6.151). */}
+      <NoteSideHandle />
       {/* The side panel: the outline (its own landmark, R-3.6.101), then what links here. */}
       <div className="note__side">
         {historyOpen && (

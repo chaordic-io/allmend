@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type {
+  FolderKind,
+  RecentVault,
   AddedAttachment,
   TableEdit,
   TableOp,
@@ -106,6 +108,23 @@ export interface CoreApi {
   retryVault(folder: string): Promise<VaultSummary>;
   /** Forgets a remembered unavailable folder (the user closed it). */
   forgetVault(folder: string): Promise<void>;
+  /**
+   * What opening a picked folder would do (R-3.6.149): `vault` when it is in one, `new` when the
+   * plain folder would become one, which the UI asks about first. Nothing is written. Refuses
+   * with `invalid` (desktop) for a folder the shell didn't get from the user (R-3.6.34) or one
+   * opening would refuse; the web build answers `notFound` for a folder its picker didn't give.
+   */
+  folderKind(folder: string): Promise<FolderKind>;
+  /** The vaults closed on this device, newest first (R-3.6.149); none on the web. */
+  listRecentVaults(): Promise<readonly RecentVault[]>;
+  /**
+   * Opens a recent vault; `notFound` while it can't be reached (it is never made a vault).
+   * `invalid` (desktop) for a folder the recent list doesn't hold; the web build, which keeps no
+   * recent list, answers `notFound` for every folder.
+   */
+  openRecentVault(folder: string): Promise<VaultSummary>;
+  /** Empties "Open recent". */
+  clearRecentVaults(): Promise<void>;
 
   /**
    * A task list. `status` is the list's status toggle (R-3.6.45): it replaces the query's own

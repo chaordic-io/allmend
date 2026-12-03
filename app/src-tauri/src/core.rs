@@ -85,6 +85,53 @@ struct Mounts {
     folders: Vec<PathBuf>,
 }
 
+/// How many closed vaults "Open recent" keeps (R-3.6.149).
+pub const RECENT_LIMIT: usize = 10;
+
+/// A vault closed on this device, for "Open recent" (R-3.6.149): its folder, its name when it
+/// was closed, and when, in milliseconds since the Unix epoch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentVault {
+    /// The vault's folder, as it was open.
+    pub path: PathBuf,
+    /// Its name when it was closed (its config's `name`).
+    pub name: String,
+    /// When it was closed.
+    pub closed: u64,
+}
+
+/// The closed vaults remembered on this device (R-3.6.149), in `recent.json` in the app's config
+/// folder beside `mounts.json`, never in a vault; newest first.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Recent {
+    vaults: Vec<RecentVault>,
+}
+
+/// What a folder the user picked is (R-3.6.149): in a vault already, or a plain folder that
+/// opening would make a vault, which the UI asks about first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FolderKind {
+    /// In a vault (or a remembered vault folder that opens only once it can be reached).
+    Vault,
+    /// A plain folder: opening it makes it a vault.
+    New,
+}
+
+/// A recent vault as the UI lists it (`app/src/core/types.ts` `RecentVault`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentVaultView {
+    /// The folder.
+    pub path: String,
+    /// Its name when it was closed.
+    pub name: String,
+    /// When it was closed, in milliseconds since the Unix epoch.
+    pub closed: u64,
+    /// Whether its `.allmend/` can be seen now; one that can't is shown dimmed, never opened.
+    pub reachable: bool,
+}
+
 /// One open vault: its folder, its session and its watcher.
 pub struct OpenVault {
     /// The vault's id (its folder).
@@ -254,6 +301,11 @@ pub struct Vaults {
     /// This computer's device (R-3.3.115), which every vault opened from now on is opened
     /// with; `None` (tests, or an id that could not be made) opens them without one.
     device: Mutex<Option<DeviceId>>,
+    /// Where the closed vaults are remembered (R-3.6.149); `None` remembers none on disk.
+    recent_file: Mutex<Option<PathBuf>>,
+    /// The closed vaults, newest first, at most [`RECENT_LIMIT`]; held while the file is
+    /// written, so saves never cross.
+    recent: Mutex<Vec<RecentVault>>,
 }
 
 /// Marks the startup opens done when dropped, also when they panicked
@@ -284,6 +336,17 @@ fn canonical(folder: &Path) -> Result<PathBuf, ApiError> {
         .canonicalize()
         .map(simplified)
         .map_err(|e| ApiError::not_found(format!("{}: {e}", folder.display())))
+}
+
+/// Writes `value` as JSON to `file` in one step (a temporary file renamed over it), making its
+/// folder first: the shell's own files in the config folder (`mounts.json`, `recent.json`).
+fn write_json(file: &Path, value: &impl Serialize) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temp = file.with_extension("json.tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(value)?)?;
+    std::fs::rename(&temp, file)
 }
 
 /// The nearest folder at or above `folder` that has a `.allmend/` folder, as the CLI finds its
@@ -529,32 +592,7 @@ impl Vaults {
         remembered_as: Option<&Path>,
         created: Option<&NewVault>,
     ) -> Result<Arc<OpenVault>, ApiError> {
-        let folder = canonical(folder)?;
-        if !folder.is_dir() {
-            return Err(ApiError::invalid(format!(
-                "{} is not a folder",
-                folder.display()
-            )));
-        }
-        let root = if let Some(root) = enclosing_vault(&folder) {
-            root.to_path_buf()
-        } else {
-            if let Some(inner) = self.all().into_iter().find(|v| v.root.starts_with(&folder)) {
-                return Err(ApiError::invalid(format!(
-                    "{} holds the open vault {}",
-                    folder.display(),
-                    inner.id
-                )));
-            }
-            if let Some(inner) = nested_vault(&folder, NESTED_VAULT_DEPTH, NESTED_VAULT_ENTRIES) {
-                return Err(ApiError::invalid(format!(
-                    "{} holds the vault {}: open that vault instead",
-                    folder.display(),
-                    inner.display()
-                )));
-            }
-            folder
-        };
+        let (root, _) = self.vault_root(folder)?;
         let id = root.display().to_string();
         if let Ok(open) = self.get(&id) {
             if remembered_as.is_some_and(|f| f != open.root) {
@@ -593,6 +631,158 @@ impl Vaults {
             .push(Arc::clone(&open));
         lock(&self.unavailable).retain(|f| *f != open.root);
         self.save_mounts();
+        // An open vault is not a recent one (R-3.6.149).
+        self.change_recent(|recent| recent.retain(|v| v.path != open.root));
+        Ok(open)
+    }
+
+    /// The vault folder opening `folder` opens, and its kind: the nearest folder at or above it
+    /// with a `.allmend/` ([`FolderKind::Vault`]), else `folder` itself, which opening makes a
+    /// vault ([`FolderKind::New`]) unless a vault is inside it (R-3.6.28).
+    ///
+    /// # Errors
+    /// The folder can't be read, or isn't a directory; `invalid` for a folder in no vault that
+    /// holds a vault.
+    fn vault_root(&self, folder: &Path) -> Result<(PathBuf, FolderKind), ApiError> {
+        let folder = canonical(folder)?;
+        if !folder.is_dir() {
+            return Err(ApiError::invalid(format!(
+                "{} is not a folder",
+                folder.display()
+            )));
+        }
+        if let Some(root) = enclosing_vault(&folder) {
+            return Ok((root.to_path_buf(), FolderKind::Vault));
+        }
+        if let Some(inner) = self.all().into_iter().find(|v| v.root.starts_with(&folder)) {
+            return Err(ApiError::invalid(format!(
+                "{} holds the open vault {}",
+                folder.display(),
+                inner.id
+            )));
+        }
+        if let Some(inner) = nested_vault(&folder, NESTED_VAULT_DEPTH, NESTED_VAULT_ENTRIES) {
+            return Err(ApiError::invalid(format!(
+                "{} holds the vault {}: open that vault instead",
+                folder.display(),
+                inner.display()
+            )));
+        }
+        Ok((folder, FolderKind::New))
+    }
+
+    /// What opening `folder` would do (R-3.6.149): open a vault, or make the plain folder one,
+    /// which the UI asks about first. Only a folder the user gave the shell (R-3.6.34); nothing
+    /// is written. A remembered unavailable folder is a vault: opening it never initialises it
+    /// (R-3.6.33).
+    ///
+    /// # Errors
+    /// `invalid` for a folder the shell didn't get from the user, or one opening would refuse;
+    /// else as [`Vaults::open`].
+    pub fn folder_kind(&self, folder: &Path) -> Result<FolderKind, ApiError> {
+        if self.unavailable_entry(folder).is_some() {
+            return Ok(FolderKind::Vault);
+        }
+        let root = canonical(folder)?;
+        if !lock(&self.granted).contains(&root) {
+            return Err(ApiError::invalid(format!(
+                "{} was not picked by the user",
+                root.display()
+            )));
+        }
+        self.vault_root(&root).map(|(_, kind)| kind)
+    }
+
+    /// Remembers the closed vaults in `file` from now on, and reads the ones it holds
+    /// (R-3.6.149). A file that can't be read is taken as empty, after one warning.
+    pub fn recent_in(&self, file: PathBuf) {
+        let read: Recent = match std::fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                tracing::warn!(file = %file.display(), "recent vaults unreadable, forgotten: {e}");
+                Recent::default()
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Recent::default(),
+            Err(e) => {
+                tracing::warn!(file = %file.display(), "recent vaults unreadable: {e}");
+                Recent::default()
+            }
+        };
+        let mut vaults = read.vaults;
+        vaults.truncate(RECENT_LIMIT);
+        *lock(&self.recent) = vaults;
+        *lock(&self.recent_file) = Some(file);
+    }
+
+    /// The closed vaults, newest first (R-3.6.149).
+    pub fn recent(&self) -> Vec<RecentVault> {
+        lock(&self.recent).clone()
+    }
+
+    /// The closed vaults as the UI lists them: each with whether it can be reached now.
+    pub fn recent_views(&self) -> Vec<RecentVaultView> {
+        self.recent()
+            .into_iter()
+            .map(|v| RecentVaultView {
+                reachable: v.path.join(VAULT_DIR).is_dir(),
+                path: v.path.display().to_string(),
+                name: v.name,
+                closed: v.closed,
+            })
+            .collect()
+    }
+
+    /// Changes the closed vaults with `change` and writes them, in one step, when it changed
+    /// them.
+    fn change_recent(&self, change: impl FnOnce(&mut Vec<RecentVault>)) {
+        let mut recent = lock(&self.recent);
+        let before = recent.clone();
+        change(&mut recent);
+        recent.truncate(RECENT_LIMIT);
+        if *recent == before {
+            return;
+        }
+        let Some(file) = lock(&self.recent_file).clone() else {
+            return;
+        };
+        let saved = Recent {
+            vaults: recent.clone(),
+        };
+        if let Err(e) = write_json(&file, &saved) {
+            tracing::error!(file = %file.display(), "remembering the recent vaults failed: {e}");
+        }
+    }
+
+    /// Empties "Open recent" (R-3.6.149).
+    pub fn clear_recent(&self) {
+        self.change_recent(Vec::clear);
+    }
+
+    /// Opens a vault from "Open recent" (R-3.6.149): only a folder the list holds, which the
+    /// user opened before (R-3.6.34), and only while its `.allmend/` can be seen: it is never
+    /// made a vault again.
+    ///
+    /// # Errors
+    /// `invalid` for a folder not in the list; `notFound` while it can't be reached; else as
+    /// [`Vaults::open`].
+    pub fn open_recent<R: Runtime>(
+        &self,
+        folder: &Path,
+        app: Option<AppHandle<R>>,
+    ) -> Result<Arc<OpenVault>, ApiError> {
+        if !lock(&self.recent).iter().any(|v| v.path == folder) {
+            return Err(ApiError::invalid(format!(
+                "{} is not a recent vault",
+                folder.display()
+            )));
+        }
+        if !folder.join(VAULT_DIR).is_dir() {
+            return Err(ApiError::not_found(format!(
+                "{} can't be reached, or is no longer a vault",
+                folder.display()
+            )));
+        }
+        let open = self.open_as(folder, app, None, None)?;
+        self.grant(&open.root);
         Ok(open)
     }
 
@@ -755,15 +945,7 @@ impl Vaults {
         let mounts = Mounts {
             folders: lock(&self.remembered).clone(),
         };
-        let write = || -> std::io::Result<()> {
-            if let Some(dir) = file.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            let temp = file.with_extension("json.tmp");
-            std::fs::write(&temp, serde_json::to_vec_pretty(&mounts)?)?;
-            std::fs::rename(&temp, &file)
-        };
-        if let Err(e) = write() {
+        if let Err(e) = write_json(&file, &mounts) {
             tracing::error!(file = %file.display(), "remembering the open folders failed: {e}");
         }
     }
@@ -779,8 +961,18 @@ impl Vaults {
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|v| v.id != id);
         lock(&self.remembered).retain(|f| *f != open.root);
+        let name = open.summary().name;
         open.stop();
         self.save_mounts();
+        // The closed vault heads "Open recent" (R-3.6.149).
+        let closed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let path = open.root.clone();
+        self.change_recent(|recent| {
+            recent.retain(|v| v.path != path);
+            recent.insert(0, RecentVault { path, name, closed });
+        });
         Ok(())
     }
 }
@@ -1062,9 +1254,10 @@ pub fn core_open_vault<R: Runtime>(
     locale: Option<String>,
 ) -> Result<VaultSummary, ApiError> {
     let created = NewVault { statuses, locale };
-    Ok(vaults
-        .open_granted(Path::new(&folder), Some(app), Some(&created))?
-        .summary())
+    let open = vaults.open_granted(Path::new(&folder), Some(app.clone()), Some(&created))?;
+    // A recent vault opened this way leaves "Open Recent" in the macOS menu too (R-3.6.149).
+    crate::menu::refresh(&app);
+    Ok(open.summary())
 }
 
 /// The remembered folders that couldn't be reached or opened at start (R-3.6.33).
@@ -1090,7 +1283,10 @@ pub fn core_retry_vault<R: Runtime>(
     vaults: State<'_, Vaults>,
     folder: String,
 ) -> Result<VaultSummary, ApiError> {
-    Ok(vaults.retry(Path::new(&folder), Some(app))?.summary())
+    let open = vaults.retry(Path::new(&folder), Some(app.clone()))?;
+    // A recent vault opened this way leaves "Open Recent" in the macOS menu too (R-3.6.149).
+    crate::menu::refresh(&app);
+    Ok(open.summary())
 }
 
 /// Forgets a remembered unavailable folder: the user closed it (R-3.6.33).
@@ -1103,14 +1299,64 @@ pub fn core_forget_vault(vaults: State<'_, Vaults>, folder: String) -> Result<()
     vaults.forget(Path::new(&folder))
 }
 
-/// Closes a vault.
+/// Closes a vault; it heads "Open recent" (R-3.6.149), in the macOS menu too.
 ///
 /// # Errors
 /// The vault isn't open.
 #[tauri::command(async)]
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
-pub fn core_close_vault(vaults: State<'_, Vaults>, vault: String) -> Result<(), ApiError> {
-    vaults.close(&vault)
+pub fn core_close_vault<R: Runtime>(
+    app: AppHandle<R>,
+    vaults: State<'_, Vaults>,
+    vault: String,
+) -> Result<(), ApiError> {
+    vaults.close(&vault)?;
+    crate::menu::refresh(&app);
+    Ok(())
+}
+
+/// What opening a folder the user picked would do: open a vault, or make the plain folder one
+/// (R-3.6.149), which the UI asks about first.
+///
+/// # Errors
+/// As [`Vaults::folder_kind`].
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_folder_kind(vaults: State<'_, Vaults>, folder: String) -> Result<FolderKind, ApiError> {
+    vaults.folder_kind(Path::new(&folder))
+}
+
+/// The vaults closed on this device, newest first, each saying whether it can be reached
+/// (R-3.6.149).
+#[tauri::command(async)]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes managed state by value.
+pub fn core_recent_vaults(vaults: State<'_, Vaults>) -> Vec<RecentVaultView> {
+    vaults.recent_views()
+}
+
+/// Opens a vault from "Open recent" (R-3.6.149).
+///
+/// # Errors
+/// As [`Vaults::open_recent`].
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_open_recent_vault<R: Runtime>(
+    app: AppHandle<R>,
+    vaults: State<'_, Vaults>,
+    folder: String,
+) -> Result<VaultSummary, ApiError> {
+    let open = vaults.open_recent(Path::new(&folder), Some(app.clone()))?;
+    crate::menu::refresh(&app);
+    Ok(open.summary())
+}
+
+/// Empties "Open recent" (R-3.6.149), in the macOS menu too.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_clear_recent_vaults<R: Runtime>(app: AppHandle<R>, vaults: State<'_, Vaults>) {
+    vaults.clear_recent();
+    crate::menu::refresh(&app);
 }
 
 /// Tasks for a query, across the scope's vaults, merged by the first vault's view; a vault

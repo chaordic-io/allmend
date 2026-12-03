@@ -10,6 +10,7 @@ import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { cssRule, STYLES } from "../../test/css";
 import { VAULT } from "../../test/fakeCore";
 import { renderApp } from "../../test/render";
+import { settle } from "../../test/settle";
 import { LOCAL_GRAPH_MAX_NODES } from "./LocalGraph";
 import { graphNode } from "../../test/graphs";
 
@@ -88,6 +89,10 @@ describe("R-3.6.125: the local graph", () => {
     expect(document.activeElement).toBe(links[0]);
     // Enter follows the focused link (a link's own behaviour): it goes where its href says.
     expect(links[2]).toHaveAttribute("href", "#/notes/Launch%20plan.md");
+    // The page's other loads (its task list's link states) land inside act, not in the moment
+    // between the test's end and the cleanup's settle, where they logged an act warning whenever
+    // they were slower than the test (flaky after the sidebar's menus added renders, 2026-12-03).
+    await settle();
   });
 
   it("keeps the tab stop on its node when a new answer reorders the nodes", async () => {

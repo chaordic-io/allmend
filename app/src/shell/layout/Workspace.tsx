@@ -3,7 +3,7 @@
 // pane's tab strip (the WAI-ARIA tabs pattern, manual activation) shows once two tabs are open,
 // and scrolls sideways when the tabs don't fit (no limit, §Q25); only the shown tab of each pane is drawn, so an inactive tab keeps no editor (R-3.6.109).
 // Below 768 px only the active pane's shown tab is drawn, without a strip (R-3.6.111).
-import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import { useT } from "../../i18n/useT";
 import { formatHash, type Route } from "../../routing/routes";
 import { setPrintPane } from "../print/printing";
@@ -11,6 +11,7 @@ import { Main } from "../views/Main";
 import { useTabTitle } from "./tabTitle";
 import * as L from "./layout";
 import { MAIN_HEADING_ID, PaneProvider, type PaneInfo } from "./pane";
+import { ResizeHandle } from "./ResizeHandle";
 import type { LayoutModel } from "./useLayout";
 
 /** The MIME type a dragged tab carries, to the other pane's strip. */
@@ -208,64 +209,36 @@ function gridColumns(share: number): string {
   return `minmax(0, ${String(share)}fr) auto minmax(0, ${String(1 - share)}fr)`;
 }
 
-/** The divider between two panes: a separator the arrows, Home and End move, and the pointer drags. */
-function Divider({ model, container }: { readonly model: LayoutModel; readonly container: React.RefObject<HTMLDivElement | null> }) {
+/**
+ * The divider between two panes (R-3.6.107), inside the workspace: the arrows (5 %), Home and End
+ * move it, the pointer drags it, a double click centres it.
+ */
+function Divider({ model }: { readonly model: LayoutModel }) {
   const t = useT();
-  const share = model.layout.divider;
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next =
-      event.key === "ArrowLeft"
-        ? share - L.DIVIDER_STEP
-        : event.key === "ArrowRight"
-          ? share + L.DIVIDER_STEP
-          : event.key === "Home"
-            ? L.DIVIDER_MIN
-            : event.key === "End"
-              ? L.DIVIDER_MAX
-              : null;
-    if (next === null) return;
-    event.preventDefault();
-    model.setDivider(next);
-  };
-  // A drag moves the columns and the separator's value on the elements themselves, and commits
-  // the share to the layout (so to the device) once, when the pointer is let go: a move re-renders
-  // nothing and writes nothing (R-3.6.49).
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const divider = event.currentTarget;
-    let dragged: number | null = null;
-    const move = (e: PointerEvent) => {
-      const workspace = container.current;
-      const box = workspace?.getBoundingClientRect();
-      if (workspace === null || box === undefined || box.width <= 0) return;
-      dragged = L.clampDivider((e.clientX - box.left) / box.width);
-      workspace.style.gridTemplateColumns = gridColumns(dragged);
-      divider.setAttribute("aria-valuenow", String(Math.round(dragged * 100)));
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      if (dragged !== null) model.setDivider(dragged);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
   return (
-    <div
+    <ResizeHandle
       className="pane-divider"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t("pane.resize")}
-      aria-valuemin={Math.round(L.DIVIDER_MIN * 100)}
-      aria-valuemax={Math.round(L.DIVIDER_MAX * 100)}
-      aria-valuenow={Math.round(share * 100)}
-      tabIndex={0}
-      onKeyDown={onKeyDown}
-      onPointerDown={onPointerDown}
+      label={t("pane.resize")}
+      value={model.layout.divider}
+      bounds={dividerBounds}
+      step={L.DIVIDER_STEP}
+      spoken={percent}
+      measure={(divider) => divider.parentElement?.getBoundingClientRect() ?? null}
+      fromPointer={(x, box) => (x - box.left) / box.width}
+      preview={(share, divider) => {
+        const workspace = divider.parentElement;
+        if (workspace !== null) workspace.style.gridTemplateColumns = gridColumns(share);
+      }}
+      commit={model.setDivider}
+      reset={() => {
+        model.setDivider(0.5);
+      }}
     />
   );
 }
+
+const dividerBounds = () => ({ min: L.DIVIDER_MIN, max: L.DIVIDER_MAX });
+const percent = (share: number) => share * 100;
 
 /** The panes, drawn: the main area's content once a vault is open. */
 export function Workspace({ model }: { readonly model: LayoutModel }) {
@@ -308,7 +281,7 @@ export function Workspace({ model }: { readonly model: LayoutModel }) {
       style={split ? { gridTemplateColumns: gridColumns(share) } : undefined}
     >
       {shown.flatMap((pane, index) => [
-        ...(index === 1 ? [<Divider key="divider" model={model} container={container} />] : []),
+        ...(index === 1 ? [<Divider key="divider" model={model} />] : []),
         <PaneView key={pane.id} pane={pane} index={narrow ? 0 : index} model={model} strip={strip} split={split} />,
       ])}
     </div>

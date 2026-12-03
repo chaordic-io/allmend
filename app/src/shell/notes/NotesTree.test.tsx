@@ -14,6 +14,7 @@ import { NoteBuilder } from "../../test/noteBuilder";
 import { createFakePlatform, present, renderApp, toggleOf } from "../../test/render";
 import { settle } from "../../test/settle";
 import { saveOpenEditors } from "../editor/openEditor";
+import { revealInTree } from "./reveal";
 import { keepUnsaved, takeUnsaved, type Unsaved } from "../editor/unsaved";
 import type * as ToastModule from "../Toast";
 import type { ToastMessage } from "../Toast";
@@ -1237,5 +1238,72 @@ describe("R-3.6.107: the tree opens notes in tabs and panes", () => {
     expect(opsSince(core, before)).toEqual([]);
     expect(rightTabs()).toEqual(["Landing page"]);
     await settle();
+  });
+});
+
+describe("R-3.6.148: Show in notes tree", () => {
+  // Regression (review, 2026-12-03): a request for a note the tree didn't draw stayed pending, and
+  // the row took the focus whenever it appeared later.
+  it("ends a request for a note the filter leaves out, so the row takes no focus when it shows later", async () => {
+    const { tree } = await sidebarTree();
+    focus(item(tree, "Inbox"));
+    await userEvent.keyboard("lan");
+    expect(names(tree)).toEqual(["Landing page"]);
+    act(() => {
+      revealInTree("v-personal", "Meeting notes.md");
+    });
+    await settle();
+    await userEvent.keyboard("{Backspace}{Backspace}{Backspace}");
+    expect(names(tree)).toContain("Meeting notes");
+    await settle();
+    expect(item(tree, "Meeting notes")).not.toHaveFocus();
+  });
+
+  it("is answered by the sidebar's tree, not a project page's tree of its folder", async () => {
+    const tree = await projectTree();
+    act(() => {
+      revealInTree("v-personal", "projects/Website relaunch/Research/Competitors.md");
+    });
+    await settle();
+    expect(item(tree, "Research")).toHaveAttribute("aria-expanded", "false");
+    expect(within(tree).queryByRole("treeitem", { name: "Competitors" })).toBeNull();
+  });
+});
+
+describe("R-3.6.152: long names and deep folders in the tree", () => {
+  it("shortens a long name in its middle, keeping its end, with the whole name and path as its tooltip; deep levels indent less", async () => {
+    const path = "Areas/Clients/Northwind/Contracts/Quarterly planning meeting 2026-12-03.md";
+    const { tree } = await sidebarTree((c) => {
+      c.data.notes[path] = { ...new NoteBuilder(path, "Quarterly planning").heading(1, "Quarterly planning").build(), hash: "h-deep" };
+      const vault = c.data.vaults[0]?.id ?? ("" as VaultId);
+      c.data.folders = [
+        ...c.data.folders.map((f) => (f.vault === vault && f.path === "" ? { ...f, folders: ["Areas", ...f.folders] } : f)),
+        folder(vault, "Areas", [], ["Areas/Clients"]),
+        folder(vault, "Areas/Clients", [], ["Areas/Clients/Northwind"]),
+        folder(vault, "Areas/Clients/Northwind", [], ["Areas/Clients/Northwind/Contracts"]),
+        folder(vault, "Areas/Clients/Northwind/Contracts", ["Quarterly planning meeting 2026-12-03"]),
+      ];
+    });
+    for (const name of ["Areas", "Clients", "Northwind", "Contracts"]) await userEvent.click(item(tree, name));
+    const row = item(tree, "Quarterly planning meeting 2026-12-03");
+    expect(row).toHaveAttribute("aria-level", "5");
+    // The row is named by the whole name, written once out of sight; the drawing, in two parts, is
+    // hidden from assistive technology (flex items' texts would be read apart).
+    expect(present(row.querySelector(".tree__name"))).toHaveTextContent("Quarterly planning meeting 2026-12-03", { normalizeWhitespace: false });
+    expect(row.querySelector(".tree__name")).toHaveClass("visually-hidden");
+    const label = present(row.querySelector<HTMLElement>(".tree__label"));
+    expect(label).toHaveAttribute("aria-hidden", "true");
+    expect(label.querySelector(".tree__name-head")?.textContent).toBe("Quarterly planning meeting");
+    expect(label.querySelector(".tree__name-tail")?.textContent).toBe("2026-12-03");
+    // The space between the parts is drawn by the tail's margin.
+    expect(label.querySelector(".tree__name-tail")).toHaveClass("tree__name-tail--spaced");
+    expect(label).toHaveAttribute("title", `Quarterly planning meeting 2026-12-03\n${path}`);
+    // A short name is one part.
+    expect(item(tree, "Inbox").querySelector(".tree__name-tail")).toBeNull();
+    expect(item(tree, "Inbox").querySelector(".tree__name-head")?.textContent).toBe("Inbox");
+    // 14 px for each of the first three levels, 6 px for the fourth (R-3.6.152).
+    expect(item(tree, "Areas").style.paddingInlineStart).toBe("4px");
+    expect(item(tree, "Contracts").style.paddingInlineStart).toBe("46px");
+    expect(row.style.paddingInlineStart).toBe("52px");
   });
 });

@@ -10,14 +10,19 @@
 //! Window" (Shift+Cmd+W) closes the window. Linux and Windows keep what they have (no menu), so
 //! the UI's own `Mod-W` rule holds there. Which menu a system gets is data ([`MenuKind::for_os`]),
 //! not `cfg`s; the labels come from the UI's catalogues ([`set_menu_labels`]), English until the
-//! UI has sent them.
+//! UI has sent them. The File menu also has "Open Recent" (R-3.6.149): the vaults closed on this
+//! device, newest first, and "Clear Menu"; it is built again whenever that list changes
+//! ([`refresh`]).
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, PoisonError};
 
 use tauri::menu::{
     AboutMetadata, HELP_SUBMENU_ID, Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+use crate::core::{RecentVault, Vaults};
 
 /// The event "Close Tab" sends the page (`app/src/platform/tauri.ts`).
 pub const CLOSE_TAB_EVENT: &str = "shell://close-tab";
@@ -26,6 +31,16 @@ pub const CLOSE_TAB_EVENT: &str = "shell://close-tab";
 pub const CLOSE_TAB: &str = "close-tab";
 /// See [`CLOSE_TAB`].
 pub const CLOSE_WINDOW: &str = "close-window";
+/// See [`CLOSE_TAB`]: "Clear Menu" under "Open Recent" (R-3.6.149).
+pub const CLEAR_RECENT: &str = "clear-recent";
+/// The id prefix of a recent vault's item in "Open recent": `open-recent:<its folder>`. The folder,
+/// not its place in the list: a menu not yet built again after the list changed must not open
+/// another vault (R-3.6.149).
+pub const OPEN_RECENT_PREFIX: &str = "open-recent:";
+
+/// The event a recent vault's item sends the page, with the vault's folder: the page opens it
+/// through `core_open_recent_vault`, as its own vault menu does (`app/src/platform/tauri.ts`).
+pub const OPEN_RECENT_EVENT: &str = "shell://open-recent";
 
 /// Which menu the app carries on a system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +85,10 @@ pub enum Label {
     CloseTab,
     /// The close window label.
     CloseWindow,
+    /// The open recent label (R-3.6.149).
+    OpenRecent,
+    /// The clear recent label: macOS's "Clear Menu".
+    ClearRecent,
     /// The edit label.
     Edit,
     /// The undo label.
@@ -106,7 +125,7 @@ pub enum Label {
 
 impl Label {
     /// Every label: the menu's, in its order, then the About box's lines ([`Self::CREDITS`]).
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 27] = [
         Self::About,
         Self::Services,
         Self::Hide,
@@ -116,6 +135,8 @@ impl Label {
         Self::File,
         Self::CloseTab,
         Self::CloseWindow,
+        Self::OpenRecent,
+        Self::ClearRecent,
         Self::Edit,
         Self::Undo,
         Self::Redo,
@@ -150,6 +171,8 @@ impl Label {
             Self::File => "file",
             Self::CloseTab => "closeTab",
             Self::CloseWindow => "closeWindow",
+            Self::OpenRecent => "openRecent",
+            Self::ClearRecent => "clearRecent",
             Self::Edit => "edit",
             Self::Undo => "undo",
             Self::Redo => "redo",
@@ -194,6 +217,8 @@ impl Label {
             Self::File => "File",
             Self::CloseTab => "Close Tab",
             Self::CloseWindow => "Close Window",
+            Self::OpenRecent => "Open Recent",
+            Self::ClearRecent => "Clear Menu",
             Self::Edit => "Edit",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -302,6 +327,9 @@ pub enum Entry {
     Standard(Standard, Label),
     /// A line between groups of items.
     Separator,
+    /// "Open Recent" (R-3.6.149): a submenu of the recent vaults, by name, newest first, then a
+    /// line and "Clear Menu" (unavailable while the list is empty).
+    Recent,
 }
 
 /// A submenu: its label and entries.
@@ -353,6 +381,8 @@ pub fn tabs_menu() -> Vec<SubmenuSpec> {
                     label: Label::CloseWindow,
                     accelerator: "Shift+CmdOrCtrl+W",
                 },
+                Separator,
+                Entry::Recent,
             ],
         },
         SubmenuSpec {
@@ -426,7 +456,38 @@ fn standard_item<R: Runtime>(
     }
 }
 
-/// Builds the menu `spec` describes, with `labels`' texts.
+/// The "Open Recent" submenu (R-3.6.149): `recent` by name, each item's id its folder after
+/// [`OPEN_RECENT_PREFIX`], then "Clear Menu".
+fn recent_submenu<R: Runtime>(
+    app: &AppHandle<R>,
+    labels: &Labels,
+    recent: &[RecentVault],
+) -> tauri::Result<Submenu<R>> {
+    let submenu = Submenu::new(app, labels.text(Label::OpenRecent), true)?;
+    for vault in recent {
+        submenu.append(&MenuItem::with_id(
+            app,
+            recent_id(vault),
+            &vault.name,
+            // One that can't be reached now is shown, unavailable: it is never made a vault.
+            vault.path.join(vault_core::vault::VAULT_DIR).is_dir(),
+            None::<&str>,
+        )?)?;
+    }
+    if !recent.is_empty() {
+        submenu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    submenu.append(&MenuItem::with_id(
+        app,
+        CLEAR_RECENT,
+        labels.text(Label::ClearRecent),
+        !recent.is_empty(),
+        None::<&str>,
+    )?)?;
+    Ok(submenu)
+}
+
+/// Builds the menu `spec` describes, with `labels`' texts and `recent` in "Open Recent".
 ///
 /// # Errors
 /// When the system refuses a menu item.
@@ -434,6 +495,7 @@ pub fn build<R: Runtime>(
     app: &AppHandle<R>,
     spec: &[SubmenuSpec],
     labels: &Labels,
+    recent: &[RecentVault],
 ) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(app)?;
     for sub in spec {
@@ -462,6 +524,7 @@ pub fn build<R: Runtime>(
                     submenu.append(&standard_item(app, item, labels.text(label), labels)?)?;
                 }
                 Entry::Separator => submenu.append(&PredefinedMenuItem::separator(app)?)?,
+                Entry::Recent => submenu.append(&recent_submenu(app, labels, recent)?)?,
             }
         }
         menu.append(&submenu)?;
@@ -469,9 +532,33 @@ pub fn build<R: Runtime>(
     Ok(menu)
 }
 
+/// The id of `vault`'s item in "Open Recent" (`open-recent:<its folder>`).
+#[must_use]
+pub fn recent_id(vault: &RecentVault) -> String {
+    format!("{OPEN_RECENT_PREFIX}{}", vault.path.display())
+}
+
+/// The vault a recent item's id names (`open-recent:<its folder>`), while the list as it is now
+/// still holds it; none once it left the list (opened another way, or the list cleared), even
+/// from a menu not yet built again.
+#[must_use]
+pub fn recent_of(id: &str, recent: &[RecentVault]) -> Option<RecentVault> {
+    let folder = id.strip_prefix(OPEN_RECENT_PREFIX)?;
+    recent
+        .iter()
+        .find(|v| v.path.display().to_string() == folder)
+        .cloned()
+}
+
 /// Carries out one of the app's own items: "Close Tab" asks the page, "Close Window" closes the
-/// window as its close button does. Other ids (the standard items') are the system's.
+/// window as its close button does; a recent vault's item asks the page to open it, "Clear Menu"
+/// empties the list (R-3.6.149). Other ids (the standard items') are the system's.
 pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    if let Some(vault) = recent_of(id, &app.state::<Vaults>().recent()) {
+        // Emitting fails only when the app is shutting down.
+        let _ = app.emit(OPEN_RECENT_EVENT, vault.path.display().to_string());
+        return;
+    }
     match id {
         // Emitting fails only when the app is shutting down.
         CLOSE_TAB => {
@@ -483,7 +570,52 @@ pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
                 let _ = window.close();
             }
         }
+        CLEAR_RECENT => {
+            app.state::<Vaults>().clear_recent();
+            refresh(app);
+        }
         _ => {}
+    }
+}
+
+/// The labels the UI sent last, so a menu built again for a new recent list keeps the user's
+/// language.
+#[derive(Debug, Default)]
+pub struct MenuLabels(Mutex<Labels>);
+
+impl MenuLabels {
+    fn get(&self) -> Labels {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, labels: Labels) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = labels;
+    }
+}
+
+/// Builds the menu again where the app has its own (macOS), with the labels the UI sent and the
+/// recent vaults as they are now (R-3.6.149); elsewhere nothing happens. A menu the system
+/// refuses keeps the one before, after one warning.
+pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
+    if MenuKind::for_os(std::env::consts::OS) != MenuKind::Tabs {
+        return;
+    }
+    let handle = app.clone();
+    // Menus are the main thread's; the commands that change the list run on workers.
+    let scheduled = app.run_on_main_thread(move || {
+        let labels = handle.state::<MenuLabels>().get();
+        let recent = handle.state::<Vaults>().recent();
+        if let Err(error) =
+            build(&handle, &tabs_menu(), &labels, &recent).and_then(|m| handle.set_menu(m))
+        {
+            tracing::warn!("the menu could not be built again: {error}");
+        }
+    });
+    if let Err(error) = scheduled {
+        tracing::warn!("the menu could not be built again: {error}");
     }
 }
 
@@ -493,7 +625,7 @@ pub fn install<R: Runtime>(builder: tauri::Builder<R>, kind: MenuKind) -> tauri:
     match kind {
         MenuKind::Platform => builder,
         MenuKind::Tabs => builder
-            .menu(|app| build(app, &tabs_menu(), &Labels::default()))
+            .menu(|app| build(app, &tabs_menu(), &Labels::default(), &[]))
             .on_menu_event(|app, event| on_menu(app, event.id().as_ref())),
     }
 }
@@ -519,8 +651,11 @@ pub fn set_menu_labels<R: Runtime>(
     app: AppHandle<R>,
     labels: BTreeMap<String, String>,
 ) -> tauri::Result<()> {
+    let labels = Labels::from_ui(&labels);
+    app.state::<MenuLabels>().set(labels.clone());
     if MenuKind::for_os(std::env::consts::OS) == MenuKind::Tabs {
-        app.set_menu(build(&app, &tabs_menu(), &Labels::from_ui(&labels))?)?;
+        let recent = app.state::<Vaults>().recent();
+        app.set_menu(build(&app, &tabs_menu(), &labels, &recent)?)?;
     }
     Ok(())
 }
@@ -571,9 +706,58 @@ mod tests {
                 (CLOSE_WINDOW, Label::CloseWindow, "Shift+CmdOrCtrl+W"),
             ]
         );
-        // Both are in the File menu.
+        // Both are in the File menu, followed by "Open Recent" (R-3.6.149, which added it).
         let file = spec.iter().find(|s| s.label == Some(Label::File));
-        assert_eq!(file.map(|f| f.entries.len()), Some(2));
+        assert_eq!(file.map(|f| f.entries.len()), Some(4));
+    }
+
+    #[test]
+    fn r_3_6_149_the_file_menu_ends_with_open_recent() {
+        let spec = tabs_menu();
+        let file = spec.iter().find(|s| s.label == Some(Label::File));
+        assert_eq!(
+            file.and_then(|f| f.entries.last().copied()),
+            Some(Entry::Recent)
+        );
+        // Only the File menu has it.
+        let count = spec
+            .iter()
+            .flat_map(|s| s.entries.iter())
+            .filter(|e| **e == Entry::Recent)
+            .count();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn r_3_6_149_a_recent_item_names_its_vault_by_its_folder() {
+        let recent = vec![
+            RecentVault {
+                path: "/home/me/Work".into(),
+                name: "Work".into(),
+                closed: 2,
+            },
+            RecentVault {
+                path: "/home/me/Notes".into(),
+                name: "Notes".into(),
+                closed: 1,
+            },
+        ];
+        // By its folder, not its place (R-3.6.149: a stale menu must not open another vault).
+        assert_eq!(recent_id(&recent[1]), "open-recent:/home/me/Notes");
+        assert_eq!(
+            recent_of("open-recent:/home/me/Notes", &recent).map(|v| v.path),
+            Some("/home/me/Notes".into())
+        );
+        assert_eq!(
+            recent_of(&recent_id(&recent[0]), &recent).map(|v| v.name),
+            Some("Work".into())
+        );
+        // A folder the list no longer has, or an id of another item, names none.
+        assert_eq!(recent_of("open-recent:/home/me/Gone", &recent), None);
+        assert_eq!(recent_of("open-recent:1", &recent), None);
+        assert_eq!(recent_of(&recent_id(&recent[0]), &recent[1..]), None);
+        assert_eq!(recent_of(CLEAR_RECENT, &recent), None);
+        assert_eq!(recent_of(CLOSE_TAB, &recent), None);
     }
 
     #[test]
@@ -625,7 +809,7 @@ mod tests {
                 .into_iter()
                 .chain(sub.entries.iter().filter_map(|e| match *e {
                     Entry::Own { label, .. } | Entry::Standard(_, label) => Some(label),
-                    Entry::Separator => None,
+                    Entry::Separator | Entry::Recent => None,
                 }))
             {
                 assert!(Label::ALL.contains(&label), "{label:?}");

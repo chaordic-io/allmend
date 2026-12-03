@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LOCALES } from "../../i18n/locales";
-import { MOD, showNotes } from "./app";
+import { MOD, showNotes, type AppDriver } from "./app";
 import { expect, test } from "./fixtures";
 
 // The Tasks tab's places, the two tabs, and Changes below them (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
@@ -38,6 +38,39 @@ test("R-3.6.1: the sidebar navigates by address", async ({ launch }) => {
   await app.click({ role: "link", name: "Settings" });
   await app.waitFor({ role: "heading", name: "Settings" });
   expect(await app.hash()).toBe("#/settings");
+});
+
+/**
+ * Right-clicks the first element `selector` finds whose text is `text` (in the page, as the mouse's
+ * `contextmenu` arrives); true when something prevented the web view's own menu.
+ */
+async function rightClick(app: AppDriver, selector: string, text: string | null): Promise<boolean> {
+  return app.evaluate<boolean>(
+    `var text = ${JSON.stringify(text)};
+     var el = Array.prototype.find.call(document.querySelectorAll(${JSON.stringify(selector)}), function (e) { return text === null || e.textContent.trim() === text; });
+     var r = el.getBoundingClientRect();
+     var event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2, clientX: r.left + 4, clientY: r.top + 4 });
+     el.dispatchEvent(event);
+     return event.defaultPrevented;`,
+  );
+}
+
+// docs/decisions/2026-12-03-right-click-opens-the-app-s-own-menus-never-the-web-view-s.md
+test("R-3.6.148: right-click on a sidebar place opens the app's menu, never the web view's", async ({ launch }) => {
+  const { app } = await launch();
+  await app.waitFor({ role: "heading", name: "Today" });
+  expect(await rightClick(app, "#sidebar a", "Upcoming")).toBe(true);
+  await app.waitFor({ role: "menu", name: "Actions for Upcoming" });
+  for (const item of ["Open", "Open in new tab", "Open to the side"]) expect(await app.exists({ role: "menuitem", name: item })).toBe(true);
+  await app.click({ role: "menuitem", name: "Open in new tab" });
+  await app.waitFor({ role: "tab", name: "Upcoming" });
+  // A heading: nothing of ours, and the web view's menu held back too.
+  expect(await rightClick(app, "main h1", null)).toBe(true);
+  expect(await app.exists({ role: "menu", name: /^Actions for/ })).toBe(false);
+  // Text being edited keeps the system's menu (spelling, paste).
+  await app.press(`${MOD}+k`);
+  await app.waitFor({ role: "dialog", name: "Search or type a command" });
+  expect(await rightClick(app, "[role=dialog] input", null)).toBe(false);
 });
 
 // The one field, "Search or type a command" (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md).

@@ -3,7 +3,7 @@
 // docs/proposals/files-in-the-tree.md): the vault's folders, notes and other files from the core
 // (`listFolders`), and every change to them as a core op through `applyOps` (or `addFile`), so
 // the core writes the files and history (E12, R-3.3.11).
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
@@ -31,10 +31,12 @@ import { RowMenu } from "../tasks/RowMenu";
 import { useBookmarkItems } from "./bookmarks";
 import { FilterButton, FilterChip, focusTreeIn, typesIntoFilter, useTreeFilter, type TreeFilter } from "./TreeFilter";
 import { isTemplatesFolder, NewNoteFromTemplate, useAddStarterTemplates, useSetDailyTemplate, useTemplatePaths } from "./templates";
+import { onRevealInTree } from "./reveal";
 import { useProcedureItems } from "./procedures";
 import { useLayoutActions, wantsNewTab } from "../layout/useLayout";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import type { Route } from "../../routing/routes";
+import { indentOf, rowTooltip, splitName } from "./treeName";
 
 /** What a row's menu, or a dialog, acts on: a row, or a folder to make something in. */
 interface Target {
@@ -150,6 +152,23 @@ function RowIcon({ kind }: { readonly kind: "folder" | "note" | FileKind }) {
   );
 }
 
+/** A row's name, shortened in its middle when it doesn't fit, its whole name and path as its tooltip (R-3.6.152). */
+function RowName({ name, path }: { readonly name: string; readonly path: string }) {
+  const { head, space, tail } = splitName(name);
+  // The parts are drawn side by side, apart (flex items, which an accessible name separates with a
+  // space), so the row is named by the whole name, written once, out of sight; the drawing is
+  // hidden from assistive technology. The tail's margin draws a space at the seam.
+  return (
+    <>
+      <span className="tree__label" title={rowTooltip(name, path)} aria-hidden="true">
+        <span className="tree__name-head">{head}</span>
+        {tail !== "" && <span className={space === "" ? "tree__name-tail" : "tree__name-tail tree__name-tail--spaced"}>{tail}</span>}
+      </span>
+      <span className="tree__name visually-hidden">{name}</span>
+    </>
+  );
+}
+
 export function NotesTree({
   vault,
   root = "",
@@ -159,11 +178,15 @@ export function NotesTree({
   current,
   onNavigate,
   followFilter = false,
+  revealable = false,
 }: {
   readonly vault: VaultSummary;
   /** The sidebar's tree: the folder of a done or archived project is left out, or shown dimmed and
    * labelled, as the Notes menu's "Show done and archived projects" says (R-3.6.60). */
   readonly followFilter?: boolean;
+  /** The sidebar's tree, which answers "Show in notes tree" (R-3.6.148, R-3.6.149); a project
+   * page's tree of its folder does not. */
+  readonly revealable?: boolean;
   /** The heading the "+" sits beside (the sidebar's Notes tab: "Notes", or the vault's name). */
   readonly heading?: string;
   /** The Notes tab's one filter, over every tree and "Recent" (its chip is above them all);
@@ -255,6 +278,52 @@ export function NotesTree({
     setFocused(path);
     items.current.get(path)?.focus();
   };
+
+  // "Show in notes tree" (R-3.6.148): the folders the note is in open, and its row gets the focus
+  // once it is drawn; for the tree itself (the vault menu's choice of an open vault, R-3.6.149),
+  // its first row. Only a tree of the request's vault that holds the note answers.
+  const [revealing, setRevealing] = useState<{ readonly path: string | null } | null>(null);
+  const latestExpanded = useRef(expanded);
+  useEffect(() => {
+    latestExpanded.current = expanded;
+  });
+  useEffect(
+    () =>
+      onRevealInTree((request) => {
+        if (!revealable || request.vault !== vault.id || !isWithin(request.path, root)) return false;
+        if (request.path === root) {
+          setRevealing({ path: null });
+          return true;
+        }
+        // A folder's index.md has no row of its own: its folder's row is the note's (R-3.6.41).
+        const folder = parentOf(request.path);
+        const target = folder !== root && request.path.slice(folder.length).toLowerCase() === "/index.md" ? folder : request.path;
+        const next = new Set(latestExpanded.current);
+        for (let above = parentOf(target); above !== root && above !== ""; above = parentOf(above)) next.add(above);
+        setExpanded(next);
+        saveExpanded(storageId, next);
+        setFocused(target);
+        setRevealing({ path: target });
+        return true;
+      }),
+    [revealable, vault.id, root, storageId],
+  );
+  // The rows are drawn and the note isn't among them (a filter leaves it out, or it is gone): the
+  // request ends here (adjusted while rendering), so no row drawn later takes the focus.
+  if (revealing !== null && folders.status !== "loading") {
+    const wanted = revealing.path ?? rows[0]?.path;
+    if (wanted === undefined || !rows.some((r) => r.path === wanted)) setRevealing(null);
+  }
+  useEffect(() => {
+    if (revealing === null) return;
+    const path = revealing.path ?? rows[0]?.path;
+    const row = path === undefined ? undefined : items.current.get(path);
+    if (path === undefined || row === undefined) return;
+    setRevealing(null);
+    setFocused(path);
+    row.scrollIntoView({ block: "nearest" });
+    row.focus();
+  }, [revealing, rows]);
 
   /** Opens `path` here, in a new tab or in the other pane (R-3.6.107). */
   const open = (path: string, where: "here" | "tab" | "beside" = "here") => {
@@ -719,7 +788,7 @@ export function NotesTree({
                 aria-current={(row.kind === "folder" ? row.index : row.path) === current ? "page" : undefined}
                 tabIndex={isActive ? 0 : -1}
                 className={`tree__row${dropTarget === row.path && row.kind === "folder" ? " tree__row--drop" : ""}${dimmed(row.path) ? " tree__row--closed" : ""}`}
-                style={{ paddingInlineStart: `${String(4 + row.depth * 14)}px` }}
+                style={{ paddingInlineStart: `${String(indentOf(row.depth))}px` }}
                 draggable={row.kind !== "folder"}
                 onFocus={() => {
                   setFocused(row.path);
@@ -765,7 +834,7 @@ export function NotesTree({
                   <span className="tree__spacer" />
                 )}
                 <RowIcon kind={row.kind === "file" ? row.fileKind : row.kind} />
-                <span className="tree__name">{row.name}</span>
+                <RowName name={row.name} path={row.path} />
                 {closedStatus !== undefined && (
                   <>
                     {" "}

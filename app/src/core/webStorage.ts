@@ -23,6 +23,11 @@ export function registerFolder(name: string, storage: unknown): string {
   return key;
 }
 
+/** The folder registered under a key, without taking it: what it holds can be looked at first (R-3.6.149). */
+export function peekFolder(key: string): { readonly name: string; readonly storage: unknown } | undefined {
+  return folders.get(key);
+}
+
 /** The folder registered under a key (its name and storage), once. */
 export function takeFolder(key: string): { readonly name: string; readonly storage: unknown } | undefined {
   const folder = folders.get(key);

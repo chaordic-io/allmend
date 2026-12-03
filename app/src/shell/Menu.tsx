@@ -24,6 +24,10 @@ export interface MenuItem {
   readonly group?: string;
   /** A line drawn before it, setting it apart from the items above. */
   readonly separator?: boolean;
+  /** A heading drawn before it (after its line), naming the group it starts: "Open recent". */
+  readonly heading?: string;
+  /** A second, smaller line under the label: a recent vault's folder (R-3.6.149). */
+  readonly detail?: string;
 }
 
 const ITEMS = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]';
@@ -90,6 +94,13 @@ export function MenuList({
     <ul ref={list} id={id} role="menu" aria-label={label} className={className} style={style} onKeyDown={onKeyDown}>
       {items.flatMap((item) => [
         ...(item.separator === true ? [<li key={`${item.key}-separator`} role="separator" className="menu__separator" />] : []),
+        ...(item.heading === undefined
+          ? []
+          : [
+              <li key={`${item.key}-heading`} role="presentation" className="menu__heading">
+                {item.heading}
+              </li>,
+            ]),
         <li key={item.key} role="none">
           <button
             type="button"
@@ -110,7 +121,14 @@ export function MenuList({
                 {item.checked === true && <path d="M4.5 8.5l2.5 2.5L11.5 5.5" />}
               </svg>
             )}
-            {item.label}
+            {item.detail === undefined ? (
+              item.label
+            ) : (
+              <span className="menu__lines">
+                <span>{item.label}</span>
+                <span className="menu__detail">{item.detail}</span>
+              </span>
+            )}
           </button>
         </li>,
       ])}

@@ -33,12 +33,15 @@ export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemote
 /** The desktop shell's app menu, its "Close Tab" fired by a test. */
 export interface FakeMenu extends ShellMenu {
   fireCloseTab(): void;
+  /** "Open Recent" chose the vault in `folder` (R-3.6.149). */
+  fireOpenRecent(folder: string): void;
   readonly closedWindows: number;
   readonly labels: Readonly<Record<string, string>>[];
 }
 
 function createFakeMenu(): FakeMenu {
   const listeners = new Set<() => void>();
+  const recentListeners = new Set<(folder: string) => void>();
   const menu = {
     closedWindows: 0,
     labels: [] as Readonly<Record<string, string>>[],
@@ -50,6 +53,15 @@ function createFakeMenu(): FakeMenu {
     },
     fireCloseTab: () => {
       for (const listener of listeners) listener();
+    },
+    onOpenRecent: (listener: (folder: string) => void) => {
+      recentListeners.add(listener);
+      return () => {
+        recentListeners.delete(listener);
+      };
+    },
+    fireOpenRecent: (folder: string) => {
+      for (const listener of recentListeners) listener(folder);
     },
     closeWindow: () => {
       menu.closedWindows += 1;
@@ -167,5 +179,10 @@ export function appStateOf(vault: VaultSummary, scope: VaultScope = { kind: "vau
     unavailable: [],
     retryVault: () => Promise.resolve(),
     forgetVault: () => Promise.resolve(),
+    recent: [],
+    openRecent: () => Promise.resolve(),
+    clearRecent: () => Promise.resolve(),
+    refreshRecent: () => undefined,
+    makeVault: null,
   };
 }

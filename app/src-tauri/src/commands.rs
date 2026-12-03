@@ -84,6 +84,10 @@ pub fn picked_folder(picked: Option<FilePath>) -> Result<Option<String>, ApiErro
     folder_to_string(path).map(Some)
 }
 
+/// The variable a debug build's folder dialog answers with, for the end-to-end journeys
+/// (`app/src/test/e2e/fixtures.ts`): the folder "picked", or empty for a cancelled dialog.
+pub const TEST_PICKED_FOLDER: &str = "ALLMEND_TEST_PICKED_FOLDER";
+
 /// Asks the user for a vault folder with the OS's dialog; `None` when they cancel. The folder
 /// picked is one the webview may then open (R-3.6.34).
 ///
@@ -92,6 +96,17 @@ pub fn picked_folder(picked: Option<FilePath>) -> Result<Option<String>, ApiErro
 /// dialog couldn't be shown.
 #[tauri::command]
 pub async fn pick_vault_folder<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, ApiError> {
+    // The end-to-end journeys can't drive the system's dialog: a debug build answers with the
+    // folder they name (empty: cancelled). Release builds have no such answer.
+    #[cfg(debug_assertions)]
+    if let Some(folder) = std::env::var_os(TEST_PICKED_FOLDER) {
+        if folder.is_empty() {
+            return Ok(None);
+        }
+        let folder = folder_to_string(folder.into())?;
+        app.state::<Vaults>().grant(std::path::Path::new(&folder));
+        return Ok(Some(folder));
+    }
     // The blocking dialog must not run on the main thread; this runs on a worker.
     let dialog = app.clone();
     let picked =

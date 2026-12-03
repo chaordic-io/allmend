@@ -128,11 +128,32 @@ fn r_3_6_107_the_macos_menu_builds_and_close_tab_asks_the_ui()
         vault_app::with_commands(mock_builder()).build(tauri::generate_context!(test = true))?;
     let _window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build()?;
     // The UI's German labels, as `set_menu_labels` receives them.
-    let sent: BTreeMap<String, String> = [("file", "Ablage"), ("closeTab", "Tab schließen")]
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-    let built = menu::build(app.handle(), &menu::tabs_menu(), &Labels::from_ui(&sent))?;
+    let sent: BTreeMap<String, String> = [
+        ("file", "Ablage"),
+        ("closeTab", "Tab schließen"),
+        ("openRecent", "Zuletzt geöffnet"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    // Two vaults closed on this device (R-3.6.149), newest first, as `recent.json` keeps them.
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("recent.json");
+    std::fs::write(
+        &file,
+        serde_json::to_string(&serde_json::json!({ "vaults": [
+            { "path": "/home/me/Work", "name": "Work", "closed": 2 },
+            { "path": "/home/me/Notes", "name": "Notes", "closed": 1 },
+        ] }))?,
+    )?;
+    let vaults = app.state::<vault_app::core::Vaults>();
+    vaults.recent_in(file);
+    let built = menu::build(
+        app.handle(),
+        &menu::tabs_menu(),
+        &Labels::from_ui(&sent),
+        &vaults.recent(),
+    )?;
     let submenus = built.items()?;
     // Six with Help: Tauri's default menu has it, and the decision keeps the other standard items
     // (docs/decisions/2026-12-01-on-macos-cmd-w-closes-the-active-tab-and-the-window-only-whe.md,
@@ -160,7 +181,19 @@ fn r_3_6_107_the_macos_menu_builds_and_close_tab_asks_the_ui()
         .filter_map(|item| item.as_menuitem().map(tauri::menu::MenuItem::text))
         .collect::<Result<_, _>>()?;
     assert_eq!(texts, ["Tab schließen", "Close Window"]);
-
+    // "Open Recent" ends the File menu: the vaults by name, newest first, then "Clear Menu".
+    let recent = file
+        .items()?
+        .last()
+        .and_then(|item| item.as_submenu().cloned())
+        .ok_or("no Open Recent")?;
+    assert_eq!(recent.text()?, "Zuletzt geöffnet");
+    let entries: Vec<String> = recent
+        .items()?
+        .iter()
+        .filter_map(|item| item.as_menuitem().map(tauri::menu::MenuItem::text))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(entries, ["Work", "Notes", "Clear Menu"]);
     let heard = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&heard);
     app.listen_any(menu::CLOSE_TAB_EVENT, move |_| {
@@ -170,6 +203,58 @@ fn r_3_6_107_the_macos_menu_builds_and_close_tab_asks_the_ui()
     // A standard item's id is the system's: nothing is sent.
     menu::on_menu(app.handle(), "copy");
     assert_eq!(heard.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+// R-3.6.149: an item of the macOS menu's "Open Recent" asks the page to open its vault's folder,
+// by the event name the page listens for; "Clear Menu" empties the list.
+#[test]
+fn r_3_6_149_open_recent_asks_the_page_and_clear_menu_empties_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::Arc;
+    use tauri::Listener;
+    use vault_app::menu;
+
+    let app =
+        vault_app::with_commands(mock_builder()).build(tauri::generate_context!(test = true))?;
+    let _window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build()?;
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("recent.json");
+    std::fs::write(
+        &file,
+        serde_json::to_string(&serde_json::json!({ "vaults": [
+            { "path": "/home/me/Work", "name": "Work", "closed": 2 },
+            { "path": "/home/me/Notes", "name": "Notes", "closed": 1 },
+        ] }))?,
+    )?;
+    let vaults = app.state::<vault_app::core::Vaults>();
+    vaults.recent_in(file);
+    // A recent vault's item asks the page to open its folder.
+    let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let record = Arc::clone(&asked);
+    app.listen_any(menu::OPEN_RECENT_EVENT, move |event| {
+        record
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(event.payload().to_owned());
+    });
+    // The page listens for the same name (`app/src/platform/tauri.ts` `OPEN_RECENT_EVENT`).
+    assert!(
+        include_str!("../../src/platform/tauri.ts").contains(&format!(
+            "OPEN_RECENT_EVENT = \"{}\"",
+            menu::OPEN_RECENT_EVENT
+        ))
+    );
+    menu::on_menu(app.handle(), "open-recent:/home/me/Notes");
+    assert_eq!(
+        *asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [r#""/home/me/Notes""#]
+    );
+    // "Clear Menu" empties the list.
+    menu::on_menu(app.handle(), menu::CLEAR_RECENT);
+    assert_eq!(vaults.recent(), Vec::new());
     Ok(())
 }
 

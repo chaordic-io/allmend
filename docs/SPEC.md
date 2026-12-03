@@ -2881,7 +2881,7 @@ React app for desktop, mobile and web: shell, task views, capture, editor, Chang
 settings) and the desktop shell in `app/src-tauri`. The core API behind it is a draft until the Rust
 side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 
-- **R-3.6.1** At the sidebar's top, below the product's and vault's names, is the one field,
+- **R-3.6.1** At the sidebar's top, below the product's name and the vault menu (the vault's name, R-3.6.149), is the one field,
   "Search or type a command", drawn as a search field with its shortcut as its tooltip, as the tabs' are (R-3.6.54); there is no other search or command
   field in the sidebar (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md). Below it the sidebar has two tabs, Tasks and Notes (the ARIA tabs pattern: the
   arrows, Home and End move between them). Tasks lists, in order: Capture, Inbox, Today, Upcoming,
@@ -3110,6 +3110,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   symbolic link, doesn't look into `.allmend/` and passes over folders it can't read. When the walk
   reaches its bound without finding one, the folder becomes a vault (docs/decisions/2026-11-27-the-desktop-app-opens-the-enclosing-vault-remembers-its-fold.md,
   docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md).
+  A folder picked in the app (not the command-line folder) becomes a vault only once the user
+  answers "Make “<folder>” a vault?" (R-3.6.149, assumed 2026-12-03, not confirmed).
 - **R-3.6.29** The web build runs the core as WASM (3.12), loaded only when a vault opens. It starts
   with no vault; a vault in the browser's own storage is named "Vault" and is opened again by itself
   on the next visit on that device, until it is closed; a picked folder has to be picked again after
@@ -3157,7 +3159,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   opens it as "Try again" would, and it is no longer listed as unavailable. These opens and the command-line folder's run off the main
   thread, so the window shows while they index; the UI's list of vaults answers once they are done (docs/decisions/2026-11-27-the-desktop-app-opens-the-enclosing-vault-remembers-its-fold.md).
 - **R-3.6.34** The desktop shell opens, for the webview, only folders it got from the user: the
-  folder dialog's answer, the command-line folder and the remembered folders (R-3.6.33). Any other
+  folder dialog's answer, the command-line folder, the remembered folders (R-3.6.33) and the
+  recent vaults it keeps itself (R-3.6.149). Any other
   path the webview sends is refused with `invalid` before anything is read or written there, so
   script in the webview can't mount or initialise other folders (docs/decisions/2026-11-27-the-desktop-app-opens-the-enclosing-vault-remembers-its-fold.md).
 - **R-3.6.35** Internal errors (code `internal`: a bug or a broken invariant) that the UI hits are
@@ -3606,7 +3609,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   The `>` picker leaves out a closed project's own `index.md` and offers the other notes in its
   folder; the labels "Done" and "Archived" are on the search page, not in quick open (R-3.6.54),
   whose list stays as it is (product owner, 2026-11-28).
-- **R-3.6.61** A project's menus (the "…" and right-click of its row in the sidebar, the "…" on its
+- **R-3.6.61** A project's menus (the "…" and right-click of its row in the sidebar, where right-click adds Open, Open in new tab and Open to the side first, R-3.6.148, the "…" on its
   page, its folder's menu in the notes tree, R-3.6.42, shown there for a closed project when the
   Notes menu shows closed projects, R-3.6.60) offer, by its shown status (its own, or
   closed through a project it rolls up into, R-3.1.67; a project closed only through an outer one
@@ -4002,6 +4005,64 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   letter case ignored). Either runs `add_starter_templates` (R-3.10.50) in the app's language; a
   toast says how many were added, with Undo, or that all of them are there already; a failure says
   why. The daily-note button (R-3.6.103) uses the Daily note template as R-3.3.98 says.
+- **R-3.6.148** Right-click in the app (product owner, 2026-12-03, step 12m;
+  docs/decisions/2026-12-03-right-click-opens-the-app-s-own-menus-never-the-web-view-s.md): the web
+  view's own context menu ("Open link", "Download linked file", "Copy URL") never shows, in the
+  desktop app and the web build alike, except in text being edited (a text field or text area that
+  can be typed in, and the note editor's text, not its widgets), where the system's menu stays: it
+  alone offers spelling suggestions and Paste (no API gives the page either). Right-click, the menu
+  key and Shift+F10 on the focused item open the app's own menu (the app's one menu: the arrows
+  move, Escape closes it and gives the item the focus back):
+  - a place in the sidebar (Inbox, Today, Upcoming, Views, Projects, Agents, Changes, Insights,
+    Settings, Recently deleted): **Open** (as a click), **Open in new tab** and **Open to the
+    side** (R-3.6.107);
+  - a project in the sidebar: the same three, then, after a line, its "…" actions (R-3.6.61); its
+    "…" button keeps offering its actions alone;
+  - a recent note (R-3.6.1): the same three, then **Copy link** (R-3.6.100), **Show in notes tree**
+    (the folders it is in open and its row, or for a folder's `index.md` the folder's row, gets the
+    focus) and **Remove from Recent** (the note itself stays);
+  - a notes-tree row: its menu, as before (R-3.6.41);
+  - a task row: its "…" menu (06 "Task views"); in a task list the menu key and Shift+F10 open the
+    selected row's. While its title is edited, its text field keeps the system's menu.
+
+  Anywhere else (empty space, a heading) nothing opens. A long press on touch keeps opening what it
+  opened (a table cell's row menu, R-3.6.65) and keeps the system's own long-press menu back. Every
+  context action the app had keeps working as it did (product owner: "as long as we do not remove
+  context actions where we have intentionally added them").
+- **R-3.6.149** The vault menu (docs/proposals/vault-menu.md;
+  docs/decisions/2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.md): the
+  vault's name at the sidebar's top (R-3.6.1) is a menu button (the WAI-ARIA menu button pattern,
+  as the projects filter's; Mod+Shift+O opens it, on a phone with the drawer). It reads the vault's
+  name, or with several open the vault the shown place names, else "All vaults". Its menu, in
+  order: **the open vaults** (the one in view checked; choosing one shows its notes tree, its first
+  row focused, and makes it the vault in view: the Notes place names it, `#/notes?vault=<id>`, so the
+  button names it, its item is checked and Close is offered for it (review question app-ui#8;
+  assumed 2026-12-03, not confirmed)); **Open recent** (desktop): the vaults closed on this device, newest first, each by
+  name with its folder below, one whose `.allmend/` can't be seen dimmed with "Can't be reached:
+  <path>" and never opened, then **Clear recent**; **Open folder…** (where a folder can be picked)
+  and, on the web while no vault is in the browser's storage, "Keep a vault in this browser"; and
+  **Close “<name>”** for the vault in view. Choosing a vault adds it to the open vaults, and every
+  list spans it (Q1 (a), assumed 2026-12-03, not confirmed). A picked folder in no vault becomes
+  one only once the user answers "Make “<folder>” a vault?" ("Allmend adds a .allmend folder,
+  AGENTS.md, Inbox.md and three views in a views folder. Files already in the folder stay as they
+  are.", Cancel or "Make it a vault"), wherever it was picked: this menu, the one field, Settings
+  and the no-vault screen (Q2 (a), assumed 2026-12-03, not confirmed); a folder in a vault opens
+  without a question, as R-3.6.28 says. The shell says what opening a picked folder would do
+  without writing (`core_folder_kind`: `vault` or `new`, R-3.6.34's check first); the web build
+  reads whether the picked folder has `.allmend/config.toml`. Built before 0.1.0 (Q3 (a), assumed
+  2026-12-03, not confirmed).
+  **Recent vaults** are kept by the desktop shell in `recent.json` in the app's config folder,
+  beside `mounts.json`, never in a vault: at most 10 (path, name, when closed), newest first.
+  Closing a vault puts it first; opening a vault, by any way, takes it off; Clear recent empties
+  the list; a file that can't be read is an empty list, after one warning. The webview opens a
+  recent vault only through the shell (`core_open_recent_vault`), which takes only a folder the
+  list holds (a folder the user opened before, R-3.6.34) and only while its `.allmend/` can be
+  seen; one that can't be reached is refused with `notFound` ("<path> can't be reached.") and is
+  never made a vault. The web build keeps no recent list: its picker can't open a folder again
+  without asking (R-3.6.29). On macOS the File menu ends with **Open Recent**: the same vaults by
+  name (one out of reach unavailable), then "Clear Menu"; the shell builds the menu again whenever
+  the list changes. The one field lists "Open recent vault: <name>" for each that can be reached,
+  and "Clear recent vaults".
 - **R-3.6.75** Connect's targets are data (docs/proposals/agents-in-the-app.md §3.2, step 2;
   E4): one row per agent app in `app/src-tauri/src/connect/targets.rs` with its product name, the
   default agent name, how it is detected, how it is connected on each OS and how it is
@@ -4513,7 +4574,25 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   one field's Attach (R-3.6.38) and every navigation act on its shown tab. Two panes are `region`s named "Left pane" and "Right pane", their strips
   "Tabs in the left pane" and "Tabs in the right pane" (one pane's "Tabs"), and a page heading in
   each, with its own id. The divider between them is a `separator` with `aria-valuenow` (the left
-  pane's share, 20 to 80 %), moved by the pointer and by the arrows (5 %), Home and End. Opening a
+  pane's share, 20 to 80 %), moved by the pointer and by the arrows (5 %), Home and End; a double
+  click puts it back at 50 % (assumed 2026-12-03, not confirmed). A drag of the divider is fluent
+  (product owner, 2026-12-03, "it moves quite sluggishly"): the pointer's moves are drawn once per
+  animation frame, the workspace's box is read once when the drag starts, the pointer is captured
+  by the divider, the columns change on the element itself (no render, nothing written; the share
+  is kept once, when the pointer is let go, R-3.6.108), and while it is dragged the document is
+  marked `data-resizing`, so work that follows a size (the global graph drawn again at its width,
+  a long task list measuring its rows) waits and runs once at the end; the sidebar's and the side
+  panel's edges (R-3.6.150, R-3.6.151) are the same handle. Budget, pinned by
+  app/src/test/e2e/resizing.e2e.ts on the desktop app and the web build (Chromium): in a
+  1,440 × 900 window, the divider dragged across a 1,600-line note shown in both panes with its
+  local graph, 270 moves 2 ms apart, no frame longer than 50 ms and the median frame at most
+  20 ms. Measured 2026-12-03 (Linux, Xvfb, no GPU; median / 95th percentile / longest frame):
+  before, desktop 16–17 / 19–21 / 21–27 ms, the 270 moves taking 129–134 frames to arrive, as each
+  move laid the page out; after, desktop 16–17 / 19–20 / 21–33 ms in 76–86 frames; web 16.7 /
+  16.8 / 16.8 ms before and after. In a 2,560 × 1,400 window the desktop app takes 28–29 ms a
+  frame before and after: there any change to the page's layout costs that much without a GPU,
+  whatever the panes hold
+  (docs/decisions/2026-12-03-resize-handles-move-once-per-frame-and-size-work-waits-for-t.md). Opening a
   pane moves the focus into it, closing one back to the other (WCAG 2.4.3); F6 and Shift+F6 move
   the focus between the sidebar and the panes. Closing a pane's last tab closes the pane; closing
   the last tab of all leaves one tab showing Today (R-3.6.2). A tab dragged onto the other pane's
@@ -4574,6 +4653,42 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   where picking one shows it. The panes are kept, so a wider window shows the split again
   (assumed 2026-11-30, not confirmed: notes-round §Q22 (a); keeping the second pane rather than closing it into a tab is a
   convention of step 7).
+- **R-3.6.150** The sidebar is resizable (product owner, 2026-12-03, for deeply nested folders and
+  long names): its right edge is a handle, the divider's (R-3.6.107), named "Resize sidebar", a
+  focusable `separator` whose value is the sidebar's width in pixels. It is dragged with the
+  pointer, fluently as the divider is; the arrows move it 16 px, Home to the narrowest and End to
+  the widest; a double click puts the default back (260 px; 220 px below 1,100 px). The width is
+  at least 200 px and at most 480 px or 40 % of the window, whichever is less, kept so as the
+  window changes. It is kept per device in app storage, as the layout is (R-3.6.108), never in a
+  vault; the default kept is no width at all. Below 768 px, where the sidebar is a drawer
+  (R-3.6.11), there is no handle. The room for two panes (R-3.6.107) is still judged by the
+  window's width (assumed 2026-12-03, not confirmed)
+  (docs/decisions/2026-12-03-resize-handles-move-once-per-frame-and-size-work-waits-for-t.md).
+  A drag moves an edge (and the split divider, R-3.6.107) by as much as the pointer has moved since it went
+  down, from the value drawn then, so grabbing a handle off its centre never makes the edge jump to the pointer
+  (regression from web-webkit, 2026-12-03).
+- **R-3.6.151** The side panel beside a note (its outline, what links here and the local graph,
+  R-3.6.101, R-3.6.125) is resizable the same way: the gap between the note and the panel is a
+  handle named "Resize side panel", its value the panel's width in pixels; ArrowLeft widens the
+  panel and ArrowRight narrows it (16 px), Home is the narrowest and End the widest, and a double
+  click puts the default (260 px) back. The width is at least 200 px and at most 600 px or 35 % of
+  the window, whichever is less (assumed 2026-12-03, not confirmed); one width for every note, kept
+  per device as the sidebar's is (R-3.6.150). Its widest also leaves the note's text at least
+  360 px beside the 32 px gap, measured from the note (so a wide sidebar narrows it), but never
+  below its 200 px least: a kept width wider than that is drawn narrower and comes back when there
+  is room again, and the handle's value, End and drag stop there (assumed 2026-12-03, not
+  confirmed; review question app-ui#1). Where even 200 px leaves the text less than 360 px (a
+  window just over 1,100 px with a wide sidebar), the panel stays beside the note at 200 px; it
+  goes under the note only by the rule below. Where the panel is under the note (a window below
+  1,100 px, a pane of a split view, print) there is no handle.
+- **R-3.6.152** Long names and deep folders in the notes tree (R-3.6.41): a name too long for its
+  row is shortened in its middle, its end kept in view (its last characters, up to 10 and at most
+  a third of the name, without the spaces before them), so a date, a number or an
+  extension at the end still tells similar names apart; a name shorter than 16 characters
+  shortens at its end, as before. The row's tooltip is its whole name and its path in the vault,
+  and its accessible name is its whole name. The first three levels are indented 14 px each, every
+  deeper level 6 px, so a deep folder keeps room for its names (assumed 2026-12-03, not
+  confirmed).
 - **R-3.6.112** A note's History (docs/proposals/version-history.md step 2): "History" in the
   note's "…" opens a panel beside the note, a region titled "History of “<title>”" whose heading
   takes focus; Close or Escape closes it and gives focus back to the "…". It lists the note's

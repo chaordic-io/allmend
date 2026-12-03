@@ -1,9 +1,9 @@
 ---
 title: The vault menu: open recent, open or make a vault from the sidebar
-status: proposal             # proposal | accepted | building | built | dropped
+status: building             # proposal | accepted | building | built | dropped
 date: 2026-12-03
 area: [ux]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions: [2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.md]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the
@@ -105,6 +105,26 @@ touched.
 
 ## Q-a. Answers
 
+Not answered yet. Built on the recommended option of each, marked `(assumed 2026-12-03, not
+confirmed)` in SPEC R-3.6.149: Q1 (a), Q2 (a), Q3 (a).
+
 ## Built
 
 <!-- Conventions taken during the build, so they can be revisited. -->
+
+Built in step 12g (2026-12-03), SPEC R-3.6.149, decision
+2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.
+
+- The menu button (`app/src/shell/VaultMenu.tsx`), Mod+Shift+O, the open vaults (choosing one
+  shows its notes tree), Open recent with Clear recent, Open folder… (and "Keep a vault in this
+  browser" on the web), Close “<name>”.
+- `recent.json` in the shell (`app/src-tauri/src/core.rs`: `recent_in`, `open_recent`,
+  `clear_recent`, `folder_kind`), at most 10, newest first; closing adds, any open removes.
+- The question before a plain folder becomes a vault, from the menu, the one field, Settings and
+  the no-vault screen (`useVaultState`, `MakeVaultDialog`).
+- macOS File → Open Recent and Clear Menu (`app/src-tauri/src/menu.rs`), rebuilt when the list
+  changes.
+- The one field's "Open recent vault: <name>" and "Clear recent vaults".
+- Conventions: with several vaults open the button names the vault the route names, else "All
+  vaults", and Close is offered only for a vault in view; a debug build's folder dialog answers
+  with `ALLMEND_TEST_PICKED_FOLDER` for the e2e journeys.

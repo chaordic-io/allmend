@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCore } from "../core/CoreProvider";
 import { useT } from "../i18n/useT";
 import { applyChangeCheck, readChangeCheck } from "../platform/changeCheck";
@@ -41,6 +41,8 @@ import { useVaultState } from "./useVaultState";
 import { SectionHeading, TITLES } from "./views/Main";
 import { LayoutActionsProvider, useLayoutModel, useRegionKeys } from "./layout/useLayout";
 import { Workspace } from "./layout/Workspace";
+import { SidebarHandle } from "./layout/PanelHandles";
+import { restoreWidths } from "./layout/panelWidths";
 import type { Route } from "../routing/routes";
 import { useCanPrint } from "./print/printing";
 import { PrintRoot } from "./print/PrintRoot";
@@ -48,6 +50,8 @@ import { usePrint } from "./print/usePrint";
 import { KeyboardPlatform } from "../shortcuts/KeyboardPlatform";
 import { menuOwningCloseKey, useAppMenu } from "./menu";
 import { useContextCommands } from "./contextCommands";
+import { installContextMenuRule } from "./ui/contextMenu";
+import { MakeVaultDialog } from "./VaultMenu";
 
 const THEME_COMMANDS = { system: "command.themeSystem", light: "command.themeLight", dark: "command.themeDark" } as const;
 
@@ -84,12 +88,20 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const { navigate } = useRoute();
   const { setPreference } = useTheme();
   const state = useVaultState();
-  const { vaults, vault, vaultError, openFolder, openBrowserVault, scope, revision, bump } = state;
+  const { vaults, vault, vaultError, openFolder, openBrowserVault, scope, revision, bump, recent, openRecent, clearRecent, makeVault } = state;
   // The main area's panes and tabs (R-3.6.107); the address is the active tab's route (R-3.6.110).
   const layoutModel = useLayoutModel({ core, vaults, platform: keyboardPlatform });
   const { route, narrow, room, tabCount, paneTabs, split, openTabs, actions: layoutActions, closeActive: closeTab, moveActive, cycle, toggleSplit, activate: activateTab } = layoutModel;
   const [overlay, setOverlay] = useState<Overlay>("none");
   const [drawer, setDrawer] = useState(false);
+  // The vault menu (R-3.6.149): its button, or Mod+Shift+O, which opens the drawer on a phone.
+  const [vaultMenu, setVaultMenu] = useState(false);
+  const openVaultMenu = useCallback(() => {
+    // Only a phone's sidebar is a drawer; on a wider window it is always shown, and the drawer's
+    // scrim would take a column of the layout's grid.
+    if (narrow) setDrawer(true);
+    setVaultMenu(true);
+  }, [narrow]);
   // "New note from template" (R-3.6.104): its picker and name dialog, open from the one field.
   const [fromTemplate, setFromTemplate] = useState(false);
   const newFromTemplate = useCallback(() => {
@@ -118,12 +130,19 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   useEffect(() => {
     writeDeviceSetting(SIDEBAR_TAB_KEY, tab);
   }, [tab]);
+  // The sidebar and the note's side panel come back at the widths kept on this device (R-3.6.150,
+  // R-3.6.151), before the first paint (./layout/panelWidths.ts also draws them as it loads).
+  useLayoutEffect(() => {
+    restoreWidths();
+  }, []);
   // The desktop shell starts at the default interval; this device's choice applies from the start
   // (R-3.6.87). A refusal is reported by the platform adapter.
   const agentsApi = platform.agents;
   useEffect(() => {
     if (agentsApi !== undefined) applyChangeCheck(agentsApi, readChangeCheck(), false).catch(() => undefined);
   }, [agentsApi]);
+  // Right-click opens the app's own menus, never the web view's, except in text being edited (R-3.6.148).
+  useEffect(() => installContextMenuRule(document), []);
   const showTasks = useCallback(() => {
     setTab("tasks");
   }, []);
@@ -223,6 +242,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
     ...(vault === null ? {} : { quickOpen: openPalette, search: openSearchPage }),
     ...(openDaily === null ? {} : { dailyNote: openDaily }),
     ...(canPrint ? { print } : {}),
+    vaultMenu: openVaultMenu,
   });
   useEffect(() => platform.onQuickCapture(openCapture), [platform, openCapture]);
 
@@ -308,6 +328,11 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           ]
         : []),
       ...(platform.canPickFolder ? [{ id: "open-folder", group: "actions" as const, label: t("vault.open"), run: () => void openFolder() }] : []),
+      // The vault menu's choices (R-3.6.149): each recent vault that can be reached, and Clear recent.
+      ...recent
+        .filter((r) => r.reachable)
+        .map((r) => ({ id: `open-recent:${r.path}`, group: "actions" as const, label: t("command.openRecent", { name: r.name }), run: () => void openRecent(r.path) })),
+      ...(recent.length > 0 ? [{ id: "clear-recent", group: "actions" as const, label: t("command.clearRecent"), run: () => void clearRecent() }] : []),
       // Tabs and split view (R-3.6.107): on the web these are the way to the tab keys the browser keeps.
       ...(narrow ? [] : [{ id: "tab-new", group: "actions" as const, label: t("tabs.duplicate"), run: () => { layoutActions.openTab(route); } }]),
       ...(tabCount > 1 ? [{ id: "tab-close", group: "actions" as const, label: t("tabs.closeCommand"), ...(desktop ? { shortcut: formatChord(SHORTCUTS.closeTab, keyboardPlatform, modLabel) } : {}), run: closeTab }] : []),
@@ -332,7 +357,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
         },
       })),
     ],
-    [t, navigate, openCapture, openFolder, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel, shiftLabel, hasVault, openSearchPage, openDaily, canPrint, print, newFromTemplate, startProcedure, newProcedure, noteBookmark, narrow, layoutActions, route, tabCount, desktop, closeTab, paneTabs, nextTab, previousTab, split, room, toggleSplit, moveActive],
+    [t, navigate, openCapture, openFolder, recent, openRecent, clearRecent, platform.canPickFolder, setPreference, noteOpen, showTasks, showNotes, keyboardPlatform, modLabel, shiftLabel, hasVault, openSearchPage, openDaily, canPrint, print, newFromTemplate, startProcedure, newProcedure, noteBookmark, narrow, layoutActions, route, tabCount, desktop, closeTab, paneTabs, nextTab, previousTab, split, room, toggleSplit, moveActive],
   );
 
   const noteRoute = (noteVault: string, path: string, line: number | undefined, page?: number): Route => ({
@@ -394,7 +419,12 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
             waiting={waiting}
             conflicts={conflictCount}
             unavailable={state.unavailable.length}
+            vaultMenu={vaultMenu}
+            onVaultMenu={setVaultMenu}
+            vaultMenuShortcut={shortcut(SHORTCUTS.vaultMenu)}
           />
+          {makeVault !== null && <MakeVaultDialog ask={makeVault} />}
+          {!layoutModel.narrow && <SidebarHandle />}
           {drawer && (
             <div
               className="scrim"

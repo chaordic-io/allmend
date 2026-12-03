@@ -13,6 +13,7 @@ import { openNoteWithText } from "../../test/editor";
 import { present } from "../../test/render";
 import { contextCommands } from "../contextCommands";
 import { LONG_PRESS_MS } from "../ui/touch";
+import { installContextMenuRule } from "../ui/contextMenu";
 
 const PATH = "notes/Prices.md" as NotePath;
 const TEXT = "# Prices\n\n| Item | Cost |\n| ---- | ---- |\n| Tea  | 3    |\n\nEnd.\n";
@@ -25,6 +26,21 @@ async function openTable(text = TEXT) {
     return dom === null ? null : EditorView.findFromDOM(dom);
   };
   return { core, root, editor, cell, cellEditor, live };
+}
+
+/** A touch held still on `target` for the long press (the touch rule), on fake timers. */
+function longPress(target: Element): void {
+  vi.useFakeTimers();
+  try {
+    const down = new MouseEvent("pointerdown", { bubbles: true }) as MouseEvent & { pointerType: string };
+    Object.defineProperty(down, "pointerType", { value: "touch" });
+    target.dispatchEvent(down);
+    act(() => {
+      vi.advanceTimersByTime(LONG_PRESS_MS);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 const paste = (target: Element, types: Record<string, string>) => {
@@ -99,18 +115,42 @@ describe("R-3.6.65: tables in the note editor", () => {
 
   it("opens a cell's row menu on a long press (the touch rule)", async () => {
     const { cell } = await openTable();
-    vi.useFakeTimers();
-    try {
-      const down = new MouseEvent("pointerdown", { bubbles: true }) as MouseEvent & { pointerType: string };
-      Object.defineProperty(down, "pointerType", { value: "touch" });
-      cell(1, 1).dispatchEvent(down);
-      act(() => {
-        vi.advanceTimersByTime(LONG_PRESS_MS);
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+    longPress(cell(1, 1));
     expect(await screen.findByRole("menu", { name: en["table.rowMenu"] })).toBeInTheDocument();
+  });
+
+  it("R-3.6.148: keeps the web view's menu in the note's text, none on a cell, and the cell's long press still opens its row menu", async () => {
+    const { editor, cell, cellEditor } = await openTable();
+    const stopRule = installContextMenuRule(document);
+    try {
+      const rightClick = (target: Element) => target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true }));
+      // The note's text is text being edited: spelling suggestions and paste stay the system's.
+      expect(rightClick(present(editor.contentDOM.querySelector(".cm-line")))).toBe(true);
+      // A cell is the grid's widget, not text being edited: no "Open link" or "Copy URL" there.
+      expect(rightClick(cell(1, 1))).toBe(false);
+      expect(screen.queryByRole("menu")).toBeNull();
+      longPress(cell(1, 1));
+      expect(await screen.findByRole("menu", { name: en["table.rowMenu"] })).toBeInTheDocument();
+      // The contextmenu a long press may send afterwards opens nothing more: the row menu stays the only one.
+      expect(rightClick(cell(1, 1))).toBe(false);
+      expect(screen.getAllByRole("menu").map((m) => m.getAttribute("aria-label"))).toEqual([en["table.rowMenu"]]);
+      fireEvent.keyDown(screen.getByRole("menu", { name: en["table.rowMenu"] }), { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByRole("menu")).toBeNull();
+      });
+      // A cell being edited is text being edited, inside the grid's widget: the system's menu stays.
+      // A new press, as a browser sends it (pointerdown, then mousedown), starts the edit.
+      act(() => {
+        cell(1, 1).dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+        fireEvent.mouseDown(cell(1, 1));
+      });
+      await waitFor(() => {
+        expect(cellEditor()).not.toBeNull();
+      });
+      expect(rightClick(present(cellEditor()).contentDOM)).toBe(true);
+    } finally {
+      stopRule();
+    }
   });
 });
 

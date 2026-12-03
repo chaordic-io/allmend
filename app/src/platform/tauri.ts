@@ -40,6 +40,8 @@ export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_fol
 export const QUICK_CAPTURE_EVENT = "shell://quick-capture";
 /** The app menu's "Close Tab" (app/src-tauri/src/menu.rs, R-3.6.107). */
 export const CLOSE_TAB_EVENT = "shell://close-tab";
+/** A vault chosen in the macOS menu's "Open Recent", with its folder (menu.rs `OPEN_RECENT_EVENT`, R-3.6.149). */
+export const OPEN_RECENT_EVENT = "shell://open-recent";
 
 /** The connect engine's commands (app/src-tauri/src/connect/, R-3.6.75 to R-3.6.81). */
 export const AGENT_COMMANDS = {
@@ -120,11 +122,11 @@ export function createTauriAgents(report: PlatformApi["reportError"]): AgentsApi
 function listenWhileActive(
   report: PlatformApi["reportError"],
   event: string,
-  listener: () => void,
+  listener: (payload: unknown) => void,
 ): { readonly stop: () => void; readonly active: () => boolean; readonly ready: Promise<unknown> } {
   let active = true;
-  const unlisten = listen(event, () => {
-    if (active) listener();
+  const unlisten = listen(event, (heard) => {
+    if (active) listener(heard.payload);
   });
   unlisten.catch((raw: unknown) => {
     reportIfInternal(report, raw, `listen:${event}`);
@@ -166,6 +168,11 @@ export function createTauriPlatform(): PlatformApi {
     agents: createTauriAgents(report),
     menu: {
       onCloseTab: (listener) => listenWhileActive(report, CLOSE_TAB_EVENT, listener).stop,
+      // The folder comes from the shell's own list; opening it goes through the same check (R-3.6.34).
+      onOpenRecent: (listener) =>
+        listenWhileActive(report, OPEN_RECENT_EVENT, (folder) => {
+          if (typeof folder === "string") listener(folder);
+        }).stop,
       closeWindow: () => invokeShell(report, "closeWindow", SHELL_COMMANDS.closeWindow, {}, () => undefined),
       setLabels: (labels) => invokeShell(report, "setMenuLabels", SHELL_COMMANDS.setMenuLabels, { labels }, () => undefined),
     },

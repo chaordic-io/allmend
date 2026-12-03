@@ -8,12 +8,15 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-03 | [The vault menu: open recent, open folder, ask before making a vault](decisions/2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.md) | product | agent | ux |  |
 | 2026-12-03 | [The start-failure test answers the native box with a real key press through x11rb's XTEST](decisions/2026-12-03-the-start-failure-test-answers-the-native-box-with-a-real-ke.md) | technical | agent | infra, ux |  |
 | 2026-12-03 | [The publishing pass's assumed answers are confirmed: holder, SPDX lines, trademarks, crate names, CLA, repository URL, old vault token deleted](decisions/2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s.md) | product | people (product owner) | release, security |  |
 | 2026-12-03 | [The device is the computer's user account, and a lock record of another device is stale at once](decisions/2026-12-03-the-device-is-the-computer-s-user-account-and-a-lock-record-.md) | technical | agent | sync, format |  |
 | 2026-12-03 | [The build installs its own prerequisites: make setup, and every build target checks first](decisions/2026-12-03-the-build-installs-its-own-prerequisites-make-setup-and-ever.md) | technical | together (product owner) | infra |  |
 | 2026-12-03 | [The answers to review questions 24 to 30 on bring-your-own-sync are confirmed](decisions/2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s.md) | product | people (product owner) | sync, format |  |
 | 2026-12-03 | [Sync tools and their conflict-copy names are data, and a copy counts only beside its original](decisions/2026-12-03-sync-tools-and-their-conflict-copy-names-are-data-and-a-copy.md) | technical | agent | sync, format |  |
+| 2026-12-03 | [Right-click opens the app's own menus, never the web view's](decisions/2026-12-03-right-click-opens-the-app-s-own-menus-never-the-web-view-s.md) | product | together (product owner) | ux |  |
+| 2026-12-03 | [Resize handles move once per frame and size work waits for the drag's end; the sidebar and side panel are resizable](decisions/2026-12-03-resize-handles-move-once-per-frame-and-size-work-waits-for-t.md) | technical | together (product owner) | ux |  |
 | 2026-12-03 | [Release plan: 0.1.0 is desktop with safe bring-your-own sync; 0.2.0 brings Android, iOS and iPadOS with app sync](decisions/2026-12-03-release-plan-0-1-0-is-desktop-with-safe-bring-your-own-sync-.md) | product | people (product owner) | release, sync |  |
 | 2026-12-03 | [Per-computer state from another device is noticed and left in place, never moved aside](decisions/2026-12-03-per-computer-state-from-another-device-is-noticed-and-left-i.md) | technical | agent | sync, format |  |
 | 2026-12-03 | [New vaults get eight starter templates, written per market](decisions/2026-12-03-new-vaults-get-eight-starter-templates-written-per-market.md) | product | together (product owner) | format, ux |  |

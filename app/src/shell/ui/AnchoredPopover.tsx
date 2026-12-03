@@ -6,7 +6,7 @@
 // anchor (above it when it fits only there, moved left to stay in the window), closes on Escape
 // (the opener gets the focus back) and on a press anywhere else (the focus stays where the press
 // puts it). A press is read by the event's path, so a press in the editor's shadow root counts.
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { MenuList, type MenuItem } from "../Menu";
 
@@ -127,12 +127,22 @@ export function AnchoredPopover({
 const MENU_ITEM_HEIGHT = 34;
 /** A separator between items (CSS `.menu__separator`: 1 px and 4 px of margin above and below). */
 const SEPARATOR_HEIGHT = 9;
+/** A group's heading (CSS `.menu__heading`), and an item's second line (`.menu__detail`). */
+const HEADING_HEIGHT = 26;
+const DETAIL_HEIGHT = 16;
 /** A menu's padding and border, top and bottom (CSS `.menu`). */
 const MENU_CHROME = 10;
 
 /** The height a menu of `items` takes, separators included, for its placement. */
 export function menuHeight(items: readonly MenuItem[]): number {
-  return items.length * MENU_ITEM_HEIGHT + items.filter((i) => i.separator === true).length * SEPARATOR_HEIGHT + MENU_CHROME;
+  const count = (has: (item: MenuItem) => boolean) => items.filter(has).length;
+  return (
+    items.length * MENU_ITEM_HEIGHT +
+    count((i) => i.separator === true) * SEPARATOR_HEIGHT +
+    count((i) => i.heading !== undefined) * HEADING_HEIGHT +
+    count((i) => i.detail !== undefined) * DETAIL_HEIGHT +
+    MENU_CHROME
+  );
 }
 /** A menu's width for its placement (CSS `.menu`'s `min-width` and its usual labels). */
 const MENU_WIDTH = 220;
@@ -146,14 +156,29 @@ export function AnchoredMenu({
   label,
   items,
   onClose,
+  id,
+  inside,
 }: {
   readonly anchor: Anchor;
   readonly label: string;
   readonly items: readonly MenuItem[];
   readonly onClose: (refocus: boolean) => void;
+  /** The menu's id, for the button that controls it (`aria-controls`). */
+  readonly id?: string;
+  /** What a press does not close the menu in: the button that toggles it. */
+  readonly inside?: RefObject<HTMLElement | null>;
 }) {
   return createPortal(
-    <MenuList label={label} items={items} onClose={onClose} className="menu anchored-menu" itemClassName="menu__item" style={anchoredPlace(anchor, windowViewport(), MENU_WIDTH, menuHeight(items))} />,
+    <MenuList
+      {...(id === undefined ? {} : { id })}
+      {...(inside === undefined ? {} : { inside })}
+      label={label}
+      items={items}
+      onClose={onClose}
+      className="menu anchored-menu"
+      itemClassName="menu__item"
+      style={anchoredPlace(anchor, windowViewport(), MENU_WIDTH, menuHeight(items))}
+    />,
     document.body,
   );
 }

@@ -19,6 +19,12 @@ export interface AppDriver {
   /** Clicks with the mouse at a point of the page (CSS pixels from the viewport's top left), for
    * what has no role of its own, such as a highlighted phrase behind a field (R-3.6.18). */
   clickAt(x: number, y: number): Promise<void>;
+  /**
+   * Drags with the main mouse button through `points` (CSS pixels from the viewport's top left):
+   * down at the first, a move to each next one `stepMs` apart, up at the last. For what is
+   * dragged by hand, such as a resize handle (R-3.6.107).
+   */
+  drag(points: readonly { readonly x: number; readonly y: number }[], stepMs: number): Promise<void>;
   /** Moves the pointer over the element, as a user does before using what shows on hover. */
   hover(target: Target): Promise<void>;
   /** Types into the element, as key presses. */

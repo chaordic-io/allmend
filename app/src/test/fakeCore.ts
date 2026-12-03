@@ -46,6 +46,7 @@ import type {
   LinkState,
   LinkTarget,
   NewVault,
+  RecentVault,
   NotePath,
   NoteSummary,
   Op,
@@ -111,6 +112,10 @@ export interface FakeData {
   vaults: VaultSummary[];
   /** Remembered folders that couldn't be reached at start (R-3.6.33). */
   unavailable: string[];
+  /** The vaults closed on this device, newest first (R-3.6.149); closing a folder vault adds it. */
+  recent: RecentVault[];
+  /** Picked folders that are plain folders, which opening makes vaults (R-3.6.149); any other is a vault. */
+  plainFolders: string[];
   /** Task lists by query: `inbox`, `today`, `upcoming`, `project:<key>`, or a query's text. */
   tasks: Record<string, TaskRow[]>;
   /** The `sort:` keys the core answers with, by the same keys as `tasks` (none: file order). */
@@ -514,6 +519,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
   const data: FakeData = {
     vaults: [],
     unavailable: [],
+    recent: [],
+    plainFolders: [],
     tasks: {},
     sorts: {},
     statusFixed: [],
@@ -619,9 +626,10 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     }
   }
 
-  /** Opens `folder` as a vault, which is then no longer unavailable. */
+  /** Opens `folder` as a vault, which is then no longer unavailable, nor recent (R-3.6.149: opening a vault, by any way, takes it off). */
   function mount(folder: string): VaultSummary {
     data.unavailable = data.unavailable.filter((f) => f !== folder);
+    data.recent = data.recent.filter((r) => r.path !== folder);
     const vault: VaultSummary = vaultSummary(`v-${folder}`, folder.split("/").at(-1) ?? folder, { location: { kind: "folder", path: folder } });
     data.vaults.push(vault);
     return vault;
@@ -714,7 +722,27 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
       }),
     closeVault: (vault) =>
       answer("closeVault", () => {
+        // As the shell does (R-3.6.149): a closed folder heads "Open recent".
+        const closing = data.vaults.find((v) => v.id === vault);
+        if (closing?.location.kind === "folder") {
+          const path = closing.location.path;
+          data.recent = [{ path, name: closing.name, closed: Date.now(), reachable: true }, ...data.recent.filter((r) => r.path !== path)].slice(0, 10);
+        }
         data.vaults = data.vaults.filter((v) => v.id !== vault);
+      }),
+    folderKind: (folder) => answer("folderKind", () => (data.plainFolders.includes(folder) ? "new" : "vault")),
+    listRecentVaults: () => answer("listRecentVaults", () => [...data.recent]),
+    openRecentVault: (folder) =>
+      answer("openRecentVault", () => {
+        const recent = data.recent.find((r) => r.path === folder);
+        if (recent === undefined) throw new CoreError("invalid", `${folder} is not a recent vault`);
+        if (!recent.reachable) throw new CoreError("notFound", `${folder} can't be reached`);
+        data.recent = data.recent.filter((r) => r.path !== folder);
+        return mount(folder);
+      }),
+    clearRecentVaults: () =>
+      answer("clearRecentVaults", () => {
+        data.recent = [];
       }),
     listUnavailableVaults: () => answer("listUnavailableVaults", () => [...data.unavailable]),
     retryVault: (folder) =>

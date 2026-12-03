@@ -3,6 +3,7 @@ import { act, fireEvent, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { present } from "../../test/render";
+import { beginResize, endResize } from "../layout/resizing";
 import { useVirtualList } from "./useVirtualList";
 
 // R-3.6.14: the windowed list as the app uses it: inside `.main`, which scrolls (overflow-y: auto),
@@ -123,5 +124,30 @@ describe("R-3.6.14: a long list in a scrolling container", () => {
     });
     const firstShown = Number(present(view.getAllByText(/^k\d+$/)[0]?.textContent.slice(1)));
     expect(parseFloat(present(view.getAllByTestId("before")[0]).style.height)).toBe(firstShown * ESTIMATE + 30);
+  });
+
+  it("measures rows whose height changed during a resize handle's drag once, when it ends (R-3.6.107)", () => {
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    const view = render(<List />);
+    const observer = present(FakeResizeObserver.last ?? undefined);
+    const [first, second] = [...observer.observed];
+    const shown = () => view.getAllByText(/^k\d+$/).length;
+    const before = shown();
+    const height = vi.fn(() => rect(0, 80));
+    vi.spyOn(present(first), "getBoundingClientRect").mockImplementation(height);
+    vi.spyOn(present(second), "getBoundingClientRect").mockImplementation(height);
+    beginResize();
+    // Reported on every frame of the drag: nothing is measured, nothing drawn again.
+    act(() => {
+      for (let frame = 0; frame < 10; frame++) observer.report([present(first), present(second)]);
+    });
+    expect(height).not.toHaveBeenCalled();
+    expect(shown()).toBe(before);
+    act(() => {
+      endResize();
+    });
+    // Once, at the end: each row measured once; two rows 30 px taller than estimated leave room for one item fewer.
+    expect(height).toHaveBeenCalledTimes(2);
+    expect(shown()).toBe(before - 1);
   });
 });

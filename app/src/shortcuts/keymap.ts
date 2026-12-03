@@ -38,6 +38,8 @@ export const SHORTCUTS = {
   previousTab: { key: "tab", mod: false, ctrl: true, shift: true },
   /** Splits the main area in two panes, or joins them. */
   split: { key: "\\", mod: true },
+  /** The vault menu (R-3.6.149): open recent, open folder, close. */
+  vaultMenu: { key: "o", mod: true, shift: true },
 } as const satisfies Record<string, Chord>;
 
 export type ShortcutAction = keyof typeof SHORTCUTS;
