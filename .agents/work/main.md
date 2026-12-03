@@ -59,8 +59,8 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
   outline 1–4 and split-pane Cmd+W (decision 2026-12-01-the-outline-is-in-the-formatting-toolbar-…).
 - Publishing pass (proposals/publishing-pass.md): assumed Q1 holder Wille Faler, Q2 SPDX-only, Q3 TRADEMARKS.md,
   Q4 names kept + publish=false, Q5 CLA linked later, Q6 repo URL, Q12 old vault token deleted never imported
-  (R-3.3.61). Asked: Q7 publish .agents/.claude/review, Q8 delete the 6 local refs/review/trees snapshots that
-  hold removed private docs + gc (never push refs/review/*), Q9 AGPL line in Settings/About, Q10 GPL deps,
+  (R-3.3.61). Asked: Q7 publish .agents/.claude/review, Q8 delete 6 local refs/review/trees snapshots + gc: NOT before the
+  owner copies the ignored local folder elsewhere (found emptied 12-02 14:18, cause unknown; restored from them), Q9 AGPL line in Settings/About, Q10 GPL deps,
   Q11 third-party notices in bundles (~3 h, before release).
 - New, assumed (2026-12-02): lists → tasks 10 build conventions (proposal Built) + macOS Option+Return; visual tables §Q1–9, paste (layout-table HTML pastes as text; text-shown table
   takes plain text), 7 build conventions (proposal Built). PDF search §Q1–7,9 + agent's 2–8 (owner agreed 2–8), capped pages `too-much-text`,
