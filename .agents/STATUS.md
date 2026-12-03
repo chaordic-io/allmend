@@ -20,7 +20,7 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
    calendar view and sync. Accepted and queued, in this order (2026-11-29): the rename to Allmend
    (done), agents in the app (done 2026-11-30, test build 3c), friendlier linking (done 2026-11-30), a notes round (done 2026-12-01) (templates, daily-note button, note embeds, outline, bookmarks,
    math, tabs and split view; decision 2026-11-30-first-release-adds-templates-…), LikeC4 diagrams (dropped 2026-12-01: Mermaid C4 instead), version history (done 2026-12-01, test build 4), procedures (done 2026-12-01), a people-and-agents list (done 2026-12-01), PDF contents in search (owner 2026-12-01), visual table editing (owner 2026-12-01, pre-release), insights (done 2026-12-01); then the publishing
-   pass and the first release; agent scorecards after insights. The queue with estimates: .agents/work/main.md (the release comes once everything before app sync is built). Before app sync: insights (link graph, note health, stats; proposals/insights.md).
+   pass and the first release; agent scorecards after insights. The queue with estimates: .agents/work/main.md (0.1.0, desktop: everything before app sync, plus starts-everywhere and bring-your-own sync made safe; 0.2.0: Android, iOS and iPadOS with app sync, one batch; decision 2026-12-03-release-plan-…). Before app sync: insights (link graph, note health, stats; proposals/insights.md).
    After app sync: notifications (desktop, web, mobile; no email; proposals/notifications.md).
    Last, after app sync and the sync server work: approvals (human-in-the-loop gates for agents,
    server-enforced, verifiable by other systems; proposals/approvals.md). Backlog proposals: calendar.md, web-clipper.md; email-in.md (email in after app sync, email references earlier; owner 2026-12-02); agent-task-protocol.md (far
@@ -64,8 +64,9 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
   agent token) completing a task the app then shows, and reading a decision a person answered in
   the app (product owner, 2026-11-28, on headless agents).
 - Windows and macOS builds come only from CI (release.yml: msi, app/dmg; check.yml builds all three
-  OSes); no run has been seen to pass yet (`gh` not logged in here). All bundles are unsigned:
-  signing certificates (Windows, Apple notarisation) are the product owner's call and a cost.
+  OSes); no run has been seen to pass yet (`gh` not logged in here). macOS is signed ad hoc (one
+  universal app, start-tested in release.yml); Windows is unsigned; Developer ID/notarisation and
+  Windows signing wait (owner 2026-12-03, proposals/starts-everywhere.md step 6).
 - Before the first release (open source, AGPL-3.0-or-later): the publishing pass is built
   (docs/proposals/publishing-pass.md: history scan, LICENSE/NOTICE/SPDX lines with `make
   licence-check`, AGPL-compatible allow list, TRADEMARKS.md, CONTRIBUTING.md, release notes, the

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The desktop app starts on every supported machine (R-3.6.137 to R-3.6.140;
+// docs/proposals/starts-everywhere.md): what the help page, the release notes and the README claim
+// is what the bundle configuration and release.yml do.
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const root = resolve(import.meta.dirname, "..", "..");
+const read = (path: string): string => readFileSync(join(root, path), "utf8");
+
+interface TauriConfig {
+  app: { windows: { label: string; create?: boolean }[] };
+  bundle: { macOS?: { signingIdentity?: string }; windows?: { webviewInstallMode?: { type: string } } };
+}
+
+const config = JSON.parse(read("app/src-tauri/tauri.conf.json")) as TauriConfig;
+const release = read(".github/workflows/release.yml");
+const help = read("docs/help/if-allmend-doesnt-start.md");
+const notes = read("docs/release-notes/0.1.0.md");
+const readme = read("README.md");
+const smoke = read("scripts/bundle-smoke.sh");
+
+describe("the desktop app starts on every supported machine", () => {
+  it("R-3.6.137: macOS is signed ad hoc, Windows embeds the WebView2 bootstrapper", () => {
+    expect(config.bundle.macOS?.signingIdentity).toBe("-");
+    expect(config.bundle.windows?.webviewInstallMode).toEqual({ type: "embedBootstrapper" });
+  });
+
+  it("R-3.6.137: releases build Linux on Ubuntu 22.04 and one universal macOS app", () => {
+    expect(release).toMatch(/- os: ubuntu-22\.04\n\s+bundles: deb,rpm,appimage/);
+    expect(release).not.toMatch(/- os: ubuntu-24\.04\n\s+bundles: deb/);
+    expect(release).toContain("target: universal-apple-darwin");
+    expect(release).toContain("rustup target add aarch64-apple-darwin x86_64-apple-darwin");
+    expect(release).toContain('${TARGET:+--target "$TARGET"}');
+  });
+
+  it("R-3.6.137: release.yml fails unless the macOS app's signature verifies", () => {
+    expect(release).toContain('codesign --verify --deep --strict --verbose=2 "$app"');
+    expect(release).toContain('grep -q "Signature=adhoc"');
+  });
+
+  it("E6: release.yml fails unless the embedded WebView2 bootstrapper is signed by Microsoft, before the msi is installed or kept", () => {
+    const check = release.indexOf("Check the embedded WebView2 bootstrapper (Windows)");
+    expect(check).toBeGreaterThan(release.indexOf("Build the bundles"));
+    expect(check).toBeLessThan(release.indexOf("Starts on a clean machine (Windows, from the msi)"));
+    const step = release.slice(check, release.indexOf("- name:", check));
+    expect(step).toContain("-Filter 'MicrosoftEdgeWebview2Setup.exe'");
+    expect(step).toContain('if ($found.Count -eq 0) { throw');
+    expect(step).toContain("if ($signature.Status -ne 'Valid') { throw");
+    expect(step).toContain("-notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw");
+  });
+
+  it("R-3.6.138: every bundle is started on a clean machine before it is kept", () => {
+    expect(release).toContain("make bundle-smoke");
+    expect(release).toContain("Starts on a clean machine (macOS, from the dmg)");
+    expect(release).toContain("Starts on a clean machine (Windows, from the msi)");
+    // The checks come before the upload, so a bundle that doesn't start is never kept.
+    const upload = release.indexOf("actions/upload-artifact", release.indexOf("Starts on a clean machine (Windows"));
+    expect(upload).toBeGreaterThan(release.indexOf("Starts on a clean machine (Linux distributions)"));
+    for (const image of ["ubuntu:22.04", "ubuntu:24.04", "debian:12", "fedora:", "archlinux:"]) expect(smoke).toContain(image);
+  });
+
+  it("R-3.6.139: the shell's help link is the help page in the repository", () => {
+    const start = read("app/src-tauri/src/start.rs");
+    const url = /pub const HELP_URL: &str =\s*"([^"]+)"/.exec(start)?.[1] ?? "";
+    expect(url).toBe("https://github.com/chaordic-io/allmend/blob/main/docs/help/if-allmend-doesnt-start.md");
+    expect(existsSync(join(root, "docs/help/if-allmend-doesnt-start.md"))).toBe(true);
+    expect(config.app.windows.find((w) => w.label === "main")?.create).toBe(false);
+  });
+
+  it("R-3.6.140: the help page gives each system's steps, as built", () => {
+    for (const step of ["Privacy & Security", "Open Anyway", "More info", "Run anyway", "sudo apt install ./", "sudo dnf install ./", "dpkg -i", "--appimage-extract-and-run", "Ubuntu 22.04", "Debian 12", "WebView2"]) {
+      expect(help).toContain(step);
+    }
+    expect(help).toContain('signed "ad hoc"');
+    expect(help).toContain("not notarized");
+    expect(help).toContain("installer is not signed");
+  });
+
+  it("R-3.6.140: the release notes and the README point to the help page and claim no more signing than there is", () => {
+    for (const text of [notes, readme]) {
+      expect(text).toContain("if-allmend-doesnt-start.md");
+      expect(text).toContain("ad hoc");
+      expect(text).toContain("not notarized");
+    }
+    expect(notes).toContain("sudo apt install ./Allmend_0.1.0_amd64.deb");
+  });
+});

@@ -2,9 +2,11 @@ name: release
 
 # Release builds: the desktop bundles on Linux, macOS and Windows (each with the `allmend` CLI), the
 # CLI as static Linux programs, and the allmend-server container image.
-# Everything is unsigned (docs/decisions/2026-11-25-proprietary-for-now-unsigned-builds-in-phase-1.md,
-# its unsigned-builds part) and kept as workflow artifacts;
-# nothing is published. The image is built and smoke-tested but not pushed: no registry has been
+# The macOS app is signed ad-hoc and Windows is unsigned for now (R-3.6.137; docs/proposals/
+# starts-everywhere.md §Q-a; no Developer ID, notarization or Windows signing yet); everything is
+# kept as workflow artifacts; nothing is published. Each desktop bundle must start on a clean
+# machine before it is kept (R-3.6.138): the Linux ones in containers (`make bundle-smoke`), the
+# dmg and msi on the runner that built them. The image is built and smoke-tested but not pushed: no registry has been
 # decided yet.
 
 on:
@@ -26,14 +28,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          # The oldest supported Linux (§Q3 (a): Ubuntu 22.04 and Debian 12 or newer): an
+          # AppImage runs only where glibc is at least the build's (R-3.6.137).
+          - os: ubuntu-22.04
             bundles: deb,rpm,appimage
+            target: ""
+            out: target/release/bundle
+          # One universal app for Apple silicon and Intel Macs.
           - os: macos-15
             bundles: app,dmg
+            target: universal-apple-darwin
+            out: target/universal-apple-darwin/release/bundle
           - os: windows-2025
             bundles: msi
+            target: ""
+            out: target/release/bundle
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,26 +65,142 @@ jobs:
       # missing prerequisite fails the job instead of being fetched (E6).
       - name: The WebAssembly target
         run: rustup target add wasm32-unknown-unknown
+      # Both architectures of the universal app (and of the CLI it carries, app/scripts/sidecar.ts).
+      - name: The macOS targets (universal build)
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       # The app imports the core's WebAssembly modules (crates/vault-wasm/pkg, crates/pdf-wasm/pkg),
       # which are built, not committed.
       - name: Build the WebAssembly modules
         run: make wasm
       # Each bundle carries the `allmend` CLI beside the app (R-3.6.74): tauri.bundle.json builds
       # it (app/scripts/sidecar.ts) and names it in bundle.externalBin.
-      - name: Build the bundles (unsigned)
+      # macOS: signed ad-hoc (tauri.conf.json `signingIdentity: "-"`); Windows and Linux unsigned.
+      - name: Build the bundles
         working-directory: app
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: npx tauri build --bundles ${{ matrix.bundles }} --config src-tauri/tauri.bundle.json
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: npx tauri build --bundles ${{ matrix.bundles }} ${TARGET:+--target "$TARGET"} --config src-tauri/tauri.bundle.json
+      # Linux (R-3.6.138): each bundle installed on clean Ubuntu 22.04, 24.04, Debian 12, Fedora
+      # and Arch images and started on an empty folder (scripts/bundle-smoke.sh). Built on the
+      # oldest supported Ubuntu, every image is expected to pass.
+      - name: Starts on a clean machine (Linux distributions)
+        if: runner.os == 'Linux'
+        run: make bundle-smoke
+      # macOS: the app and everything in it carries a valid signature (ad-hoc), and both
+      # architectures. Ad-hoc is what lets Privacy & Security offer "Open Anyway" instead of
+      # calling the download damaged; Gatekeeper's assessment (`spctl`) passes only with a
+      # Developer ID and notarization, which come later (proposal build step 6).
+      - name: Check the signature and the architectures (macOS)
+        if: runner.os == 'macOS'
+        env:
+          OUT: ${{ matrix.out }}
+        run: |
+          set -eu
+          app=$(ls -d "$OUT"/macos/*.app)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --verbose=2 "$app" 2>&1 | tee /dev/stderr | grep -q "Signature=adhoc"
+          for program in "$app"/Contents/MacOS/*; do
+            archs=$(lipo -archs "$program")
+            echo "$program: $archs"
+            case " $archs " in *" x86_64 "*) ;; *) echo "$program lacks x86_64" >&2; exit 1 ;; esac
+            case " $archs " in *" arm64 "*) ;; *) echo "$program lacks arm64" >&2; exit 1 ;; esac
+          done
+      # macOS (R-3.6.138): the dmg as people get it, the app copied out of it, started on an empty
+      # folder with a fresh home (the app's config folder is under it): still running after the
+      # wait and the folder a vault is a pass, the same check as on Linux.
+      - name: Starts on a clean machine (macOS, from the dmg)
+        if: runner.os == 'macOS'
+        env:
+          OUT: ${{ matrix.out }}
+        run: |
+          set -eu
+          dmg=$(ls "$OUT"/dmg/*.dmg)
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          apps=$(mktemp -d)
+          cp -R "$mnt"/*.app "$apps"/
+          hdiutil detach "$mnt"
+          app=$(ls -d "$apps"/*.app)
+          program="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          home=$(mktemp -d)
+          vault=$(mktemp -d)
+          HOME="$home" "$program" "$vault" > app.log 2>&1 &
+          pid=$!
+          started=no
+          for _ in $(seq 1 60); do
+            if [ -e "$vault/.allmend" ] && [ -e "$vault/AGENTS.md" ] && [ -e "$vault/Inbox.md" ] && [ -e "$vault/views" ]; then started=yes; break; fi
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          sleep 5
+          running=no
+          kill -0 "$pid" 2>/dev/null && running=yes
+          kill "$pid" 2>/dev/null || true
+          echo "folder: $(ls -A "$vault" | tr '\n' ' ')"
+          cat app.log
+          [ "$started" = yes ] && [ "$running" = yes ] || { echo "the app did not start on an empty folder (vault: $started, running: $running)" >&2; exit 1; }
+      # Windows (E6): the WebView2 bootstrapper the bundler downloaded and embedded in the msi
+      # (tauri.conf.json `embedBootstrapper`), which the msi runs on people's machines, is
+      # Microsoft's: its Authenticode signature is valid and Microsoft Corporation signed it. The
+      # bundler checks neither, so the release does, before the msi is installed or kept.
+      - name: Check the embedded WebView2 bootstrapper (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          OUT: ${{ matrix.out }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $found = @(Get-ChildItem (Split-Path $env:OUT -Parent) -Recurse -File -Filter 'MicrosoftEdgeWebview2Setup.exe')
+          if ($found.Count -eq 0) { throw "no MicrosoftEdgeWebview2Setup.exe in the build" }
+          foreach ($file in $found) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            Write-Host "$($file.FullName): $($signature.Status), $($signature.SignerCertificate.Subject)"
+            if ($signature.Status -ne 'Valid') { throw "the bootstrapper's signature is not valid: $($signature.Status)" }
+            if ($signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw "the bootstrapper is not signed by Microsoft Corporation" }
+          }
+      # Windows (R-3.6.138): the msi installed silently as an installer would, the app started on
+      # an empty folder (a fresh runner has no config folder for it yet): still running after the
+      # wait and the folder a vault is a pass.
+      - name: Starts on a clean machine (Windows, from the msi)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          OUT: ${{ matrix.out }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem "$env:OUT/msi/*.msi" | Select-Object -First 1).FullName
+          if (Test-Path "$env:APPDATA/app.allmend") { throw "the runner already has the app's config folder" }
+          $install = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'install.log' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { Get-Content install.log -Tail 50; throw "msiexec failed: $($install.ExitCode)" }
+          $dir = Join-Path $env:ProgramFiles 'Allmend'
+          $program = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notin @('allmend.exe', 'uninstall.exe') } | Select-Object -First 1
+          if ($null -eq $program) { Get-ChildItem $dir; throw "no app program in $dir" }
+          $vault = Join-Path $env:RUNNER_TEMP 'empty-vault'
+          New-Item -ItemType Directory $vault | Out-Null
+          $app = Start-Process $program.FullName -ArgumentList "`"$vault`"" -PassThru
+          $started = $false
+          foreach ($i in 1..60) {
+            if ((Test-Path "$vault/.allmend") -and (Test-Path "$vault/AGENTS.md") -and (Test-Path "$vault/Inbox.md") -and (Test-Path "$vault/views")) { $started = $true; break }
+            if ($app.HasExited) { break }
+            Start-Sleep -Seconds 1
+          }
+          Start-Sleep -Seconds 5
+          $running = -not $app.HasExited
+          if ($running) { Stop-Process -Id $app.Id -Force }
+          Write-Host "folder: $((Get-ChildItem -Force $vault).Name -join ' ')"
+          if (-not ($started -and $running)) { throw "the app did not start on an empty folder (vault: $started, running: $running)" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ runner.os }}
           path: |
-            target/release/bundle/deb/*.deb
-            target/release/bundle/rpm/*.rpm
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/dmg/*.dmg
-            target/release/bundle/msi/*.msi
+            ${{ matrix.out }}/deb/*.deb
+            ${{ matrix.out }}/rpm/*.rpm
+            ${{ matrix.out }}/appimage/*.AppImage
+            ${{ matrix.out }}/dmg/*.dmg
+            ${{ matrix.out }}/msi/*.msi
           if-no-files-found: error
           retention-days: 30
 

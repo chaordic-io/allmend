@@ -436,7 +436,7 @@ pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
             let _ = app.emit(CLOSE_TAB_EVENT, ());
         }
         CLOSE_WINDOW => {
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window(crate::start::MAIN_WINDOW) {
                 // A window already closing can't be closed again: nothing to do.
                 let _ = window.close();
             }

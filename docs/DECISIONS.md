@@ -8,7 +8,11 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-03 | [The start-failure test answers the native box with a real key press through x11rb's XTEST](decisions/2026-12-03-the-start-failure-test-answers-the-native-box-with-a-real-ke.md) | technical | agent | infra, ux |  |
 | 2026-12-03 | [The build installs its own prerequisites: make setup, and every build target checks first](decisions/2026-12-03-the-build-installs-its-own-prerequisites-make-setup-and-ever.md) | technical | together (product owner) | infra |  |
+| 2026-12-03 | [Release plan: 0.1.0 is desktop with safe bring-your-own sync; 0.2.0 brings Android, iOS and iPadOS with app sync](decisions/2026-12-03-release-plan-0-1-0-is-desktop-with-safe-bring-your-own-sync-.md) | product | people (product owner) | release, sync |  |
+| 2026-12-03 | [macOS builds are signed ad hoc and Windows stays unsigned for now; Linux releases support Ubuntu 22.04 and Debian 12 or newer](decisions/2026-12-03-macos-builds-are-signed-ad-hoc-and-windows-stays-unsigned-fo.md) | product | people (product owner) | infra, ux |  |
+| 2026-12-03 | [Bundles embed the WebView2 bootstrapper, macOS is one universal app, every bundle is start-tested on clean images, and the shell says why it couldn't start](decisions/2026-12-03-bundles-embed-the-webview2-bootstrapper-macos-is-one-univers.md) | technical | agent | infra, ux |  |
 | 2026-12-02 | [The core writes pipe tables through table ops, padding only where every line is rewritten](decisions/2026-12-02-the-core-writes-pipe-tables-through-table-ops-padding-only-w.md) | technical | agent | format |  |
 | 2026-12-02 | [The CLI's device token never lives in a vault folder; an old one is deleted unread, never imported](decisions/2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-.md) | technical | agent | security, sync |  |
 | 2026-12-02 | [The AGPL is applied through SPDX lines, a NOTICE and a gate check; dependencies stay AGPL-compatible](decisions/2026-12-02-the-agpl-is-applied-through-spdx-lines-a-notice-and-a-gate-c.md) | technical | agent | release, dependencies |  |

@@ -33,6 +33,7 @@
     "tests": [
       "crates/**/*.rs",
       "app/src/**/*.test.ts",
+      "app/scripts/**/*.test.ts",
       "app/src/**/*.test.tsx",
       "app/src/**/*.e2e.ts",
       "crates/vault-wasm/js/test/**/*.ts",

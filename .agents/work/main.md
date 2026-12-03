@@ -15,8 +15,8 @@ Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (
 Committed through agent scorecards = TEST BUILD 5 (verified 2026-12-01; §Q1–6 and review Qs assumed).
 Then model in agent identity (verified 2026-12-02; Q1–5 + 2 review Qs assumed), then PDF search (verified
 2026-12-02; always on per owner), then visual table editing (verified 2026-12-02; §Q1–9 + 2 paste Qs assumed).
-Then lists → tasks (verified 2026-12-02; owner's answers; macOS Option+Return assumed). Then the publishing pass (verified 2026-12-03; Q1–6, Q12 assumed). Then (2026-12-03) business-model remnants removed, `make setup` + build self-install, empty table rows one line high. Then commercial notes removed from tracked files (owner 2026-12-03; not committed yet). STOPPED at the stop point: before app sync.
-Next only when the owner says: owner's Qs below, then app sync (proposals/app-sync.md). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
+Then lists → tasks (verified 2026-12-02; owner's answers; macOS Option+Return assumed). Then the publishing pass (verified 2026-12-03; Q1–6, Q12 assumed). Then (2026-12-03) business-model remnants removed, `make setup` + build self-install, empty table rows one line high. Then starts everywhere 12b (verified 2026-12-03; macOS/Windows CI steps unverified until pushed; step 6 waits). Next: 12c BYO sync. Then commercial notes removed from tracked files (owner 2026-12-03; not committed yet). STOPPED at the stop point: before app sync.
+Next only when the owner says: owner's Qs below, then app sync (proposals/app-sync.md); owner 12-03: 0.1.0 = desktop + BYO-sync safety, 0.2.0 = mobile + app sync (decision 2026-12-03-release-plan-…). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
 diagrams instead; decision). Cmd+W built (macOS unverified: menu, labels); embeds ≤ 50 notes; §Q of
 notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source" wraps.
 
@@ -44,7 +44,8 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 | 11d | Lists → tasks (owner 2026-12-02: command + tip, no right-click; reuse visual tables pieces; §Q1–4 (a) owner 2026-12-02 + nested lists → subtasks at every depth; after 11c) | ~0.5 day | proposals/list-to-tasks.md |
 | 12 | Publishing pass: history scan, LICENSE AGPL-3.0-or-later + headers + crate metadata, licence checks, trademark notice, CONTRIBUTING, README final pitch (decision 2026-11-30-the-pitch-…), release notes, CLI token out of the vault, crate rename decision → prepare 0.1.0 locally, final test build | 7 h | |
 | 12b | Starts everywhere (owner 2026-12-03: §Q-a: ad-hoc signing only, no Apple/Microsoft signing for now; Ubuntu 22.04/Debian 12; AppImage then AUR) | ~1.5 days | proposals/starts-everywhere.md |
-| | **STOP** before app sync | ~120 h | |
+| 12c | Bring your own sync, made safe (owner 2026-12-03: in 0.1.0; §Q1–3 open, recs) | ~1.5 days | proposals/bring-your-own-sync.md |
+| | **STOP**: then 0.2.0 = Android + iOS/iPadOS + app sync (decision 2026-12-03-release-plan-…) | | |
 
 ## Open for the owner (none blocking; report at check-in)
 
@@ -54,8 +55,8 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
   (review question delta1#2, R-3.10.38); step 8's timeline place/limit, bar design, help page.
 - Not tracked elsewhere: touch-row actions; `[[Note\|text]]` in cells; `create_task` fields, typed
   `@blocked-by`; in-app duplicate-id fix; claim modes on tokens; native reads (de/fi headings); column-0
-  lazy description vs Outcome; handoff follow-ups; app sync's 13.
-- New, assumed (2026-12-01): Cmd+W keeps the window open when notes can't be saved (R-3.6.107); the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
+  lazy description vs Outcome; handoff follow-ups; app sync's 13. Rig row in Connect's sandbox choices once Rig has `mounts:`/`mcp:`.
+- New, assumed (2026-12-01): a closed editor's kept text is saved first (R-3.6.109); Cmd+W keeps the window open when notes can't be saved (R-3.6.107); the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
   outline 1–4 and split-pane Cmd+W (decision 2026-12-01-the-outline-is-in-the-formatting-toolbar-…).
 - Publishing pass (proposals/publishing-pass.md): assumed Q1 holder Wille Faler, Q2 SPDX-only, Q3 TRADEMARKS.md,
   Q4 names kept + publish=false, Q5 CLA linked later, Q6 repo URL, Q12 old vault token deleted never imported
@@ -67,8 +68,7 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
   server MCP description local-only, NCSA for libfuzzer-sys, search bound timed warm; scale benchmarks fail
   under CPU load (1.4x headroom idle: owner's call). Agent models Q1–5 (proposals/agent-models.md), per-token model in server memory,
   client-row names; an undo no longer counts as rework (owner: rec.).
-- New, assumed (2026-12-01): a closed editor's kept text is saved before the notes tree renames, moves or deletes its note (refused if it can't be), and before its vault closes (the vault stays open while it can't be) (R-3.6.109).
-- Unverified on real machines: Docker Desktop lock/change (spikes 2026-11-30); Windows Give line.
+- Unverified on real machines: Docker Desktop lock/change (spikes 2026-11-30; R-3.3.7's lock folder); Windows Give line.
 
 ## In progress
 

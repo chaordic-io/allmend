@@ -3693,6 +3693,60 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   since its mount moves with every launch). A copy that can't be made (on Windows, one an agent
   is running) is a warning and is tried again at the next start. Tauri's packaging puts a sidecar beside the app's program, so the deb and rpm install the CLI as `/usr/bin/allmend`, on `PATH` from the install on, as system packages are expected to; the AppImage, dmg and msi put it on `PATH` only on request (§Q9 (a); product owner's standing instruction, 2026-11-29, decision 2026-11-29-wayland-gets-allmend-add-gui-…). Each release also builds the CLI as static Linux programs (musl, x86_64 and
   aarch64) with SHA-256 sums, for the sandboxes people bring (a container, a VM), checked to link no shared library and to work with an empty environment.
+- **R-3.6.137** What each desktop bundle carries and how it is signed (docs/proposals/starts-everywhere.md
+  §3.1–3.3, §Q-a; decisions 2026-12-03-macos-builds-are-signed-ad-hoc-and-windows-stays-unsigned-fo.md and 2026-12-03-bundles-embed-the-webview2-bootstrapper-macos-is-one-univers.md): everything it can (the app, the
+  `allmend` CLI and its PDF helper); the system's web view comes with macOS (WebKit) and Windows
+  (WebView2: the msi embeds Microsoft's bootstrapper, `webviewInstallMode: embedBootstrapper`, which
+  installs it during the install when it is missing, with an internet connection; release.yml fails
+  unless the embedded bootstrapper's Authenticode signature is valid and Microsoft Corporation's,
+  E6), the deb and rpm
+  declare WebKitGTK and GTK as dependencies, and the AppImage carries WebKitGTK and leaves to the
+  desktop only what every desktop has (GTK 3, the graphics stack, sound). macOS gets one universal
+  app (Apple silicon and Intel), signed ad hoc (`signingIdentity: "-"`), so macOS offers "Open
+  Anyway" in Privacy & Security instead of calling the download damaged; release.yml fails unless
+  `codesign --verify --deep --strict` passes on it and every program in it carries both
+  architectures. Developer ID signing with notarization, and signing the Windows installer, wait
+  for the owner's accounts (§Q-a; build step 6): the Windows installer and the Linux packages are
+  unsigned. Linux releases are built on Ubuntu 22.04, the oldest supported system with Debian 12
+  (§Q3 (a)), since a build runs only where glibc is at least the build machine's; Arch and other
+  distributions use the AppImage (an AUR package later, §Q4 (a)). Supported: Linux x86_64, macOS on
+  Apple silicon and Intel, Windows 10 and 11 on x86_64 *(assumed 2026-12-03, not confirmed;
+  proposal Assumption 1)*.
+- **R-3.6.138** Every desktop bundle starts on a clean machine before it is kept (proposal §3.4):
+  `make bundle-smoke` (scripts/bundle-smoke.sh) installs the deb with `apt-get install ./….deb` on
+  clean Ubuntu 22.04, Ubuntu 24.04 and Debian 12 images, the rpm with `dnf install ./….rpm` on
+  Fedora, and runs the AppImage on each of these and on Arch (images pinned by digest, Arch's
+  packages from the Arch Linux Archive of one day rather than today's mirrors; each run a fresh
+  container), and starts the app as a normal user under Xvfb with a fresh config folder on an
+  empty folder for 20 seconds: still running, and `.allmend`, `AGENTS.md`, `Inbox.md` and `views`
+  in the folder, is a pass. The deb and rpm runs get nothing but their declared dependencies; the
+  AppImage runs first get what a desktop has (GTK 3, Mesa, ALSA), which a container image lacks. A
+  run on an image whose glibc is older than the build machine's is reported as not expected, never
+  hidden; any expected run that fails fails the smoke. release.yml runs it on the Linux bundles it
+  built on Ubuntu 22.04 (every image expected), and on the macOS and Windows runners installs the
+  dmg (copied out of the mounted image) or the msi (`msiexec /qn`) and starts the app the same way
+  (unverified until CI runs them, 2026-12-03).
+- **R-3.6.139** When the app can't start, it says why (proposal §3.5): the shell creates its main
+  window itself (`tauri.conf.json` marks it `create: false`), and if the window or its web view
+  can't be created it shows a native message box (GTK, AppKit or the Windows message box), as
+  there is no page to show it in, with a title, one sentence of cause (the window or web view
+  didn't start, or the start stopped before the window), the help page's address (R-3.6.140) and
+  the buttons "Open help page" and "Close"; then the app ends with exit code 1 and starts nothing
+  else (no vaults opened, no folder remembered). The text is in the system's preferred language,
+  matched to the twelve locales as the UI matches them (R-3.6.5), not the in-app language setting,
+  which lives in the web view's storage *(assumed 2026-12-03, not confirmed)*; the messages are the
+  `startFailure.*` keys of the UI's catalogues, copied into the shell at build time. The failure
+  is reported as one error line in the shell's log (R-3.6.35) with its cause and locale. A debug
+  build fails here on purpose when `ALLMEND_DEBUG_FAIL_START` is set, for its test; release builds
+  never read it. A missing system library that stops the program before it runs can't be caught
+  in the app; R-3.6.137 and R-3.6.138 cover it.
+- **R-3.6.140** The help page "If Allmend doesn't start" (docs/help/if-allmend-doesnt-start.md),
+  linked from the message box, the release notes and the README, gives each system's steps as
+  built: macOS, allowing the ad-hoc-signed app once in Privacy & Security → Open Anyway; Windows,
+  SmartScreen's More info → Run anyway, and the WebView2 runtime; Linux, `sudo apt install ./….deb`
+  (not `dpkg -i`), `sudo dnf install ./….rpm`, and the AppImage (FUSE 2 or
+  `--appimage-extract-and-run`). It is a page in the repository, in English, since it must be
+  readable when the app isn't *(assumed 2026-12-03, not confirmed)*.
 - **R-3.6.75** Connect's targets are data (docs/proposals/agents-in-the-app.md §3.2, step 2;
   E4): one row per agent app in `app/src-tauri/src/connect/targets.rs` with its product name, the
   default agent name, how it is detected, how it is connected on each OS and how it is

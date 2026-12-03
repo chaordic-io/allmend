@@ -40,7 +40,9 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
 Version 0.1.0; the [release notes](docs/release-notes/0.1.0.md) list what's in it and what isn't.
 
 - **Desktop app** for Linux (AppImage, deb, rpm). Windows (msi) and macOS (dmg) builds come from CI.
-  None of the builds are signed yet, and Linux gets the most testing. Every desktop build ships the
+  The macOS app is signed ad hoc (not notarized) and the others are not signed yet, so macOS and
+  Windows ask once before it opens ([If Allmend doesn't start](docs/help/if-allmend-doesnt-start.md)).
+  Every build is installed and started on a clean machine before it is kept; Linux gets the most testing. Every desktop build ships the
   `allmend` CLI and keeps a copy of it in a fixed folder for you (on Linux
   `~/.local/share/allmend/bin/allmend`), so an agent's setup can point there. Static Linux builds of the CLI, with checksums, come from CI for containers.
 - **Notes:** a live-preview markdown editor with a formatting toolbar, tables edited as a grid in
@@ -187,6 +189,7 @@ make test             # the Rust tests without coverage
 make app-e2e-desktop  # end-to-end journeys against the desktop app
 make app-e2e-web      # end-to-end journeys against the web build (Chromium, WebKit)
 make bundles          # Linux desktop bundles (deb, rpm, AppImage), unsigned
+make bundle-smoke     # install and start them on clean Ubuntu, Debian, Fedora and Arch images
 make image smoke      # the server's container image and its self-hosting smoke test
 ```
 

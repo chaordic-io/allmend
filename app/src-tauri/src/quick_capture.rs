@@ -47,7 +47,7 @@ fn wayland_session() -> bool {
 
 /// Shows and focuses the main window, then asks the UI to open quick capture.
 pub fn open_capture<R: Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(crate::start::MAIN_WINDOW) {
         // Best effort: a window that can't be raised still receives the event.
         let _ = window.unminimize();
         let _ = window.show();

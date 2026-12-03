@@ -1,9 +1,9 @@
 ---
 title: The desktop app starts on every supported machine, first time
-status: accepted             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-03
 area: [infra, ux]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions: [2026-12-03-macos-builds-are-signed-ad-hoc-and-windows-stays-unsigned-fo, 2026-12-03-bundles-embed-the-webview2-bootstrapper-macos-is-one-univers]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the
@@ -156,4 +156,31 @@ anything. No non-goal is touched.
 
 ## Built
 
+Steps 1–5 (2026-12-03); step 6 waits for the owner's accounts (§Q-a). Spec R-3.6.137 to R-3.6.140.
+Unverified until CI runs release.yml: the universal macOS build and its signature check, and the
+start checks on the macOS and Windows runners.
+
 <!-- Conventions taken during the build, so they can be revisited. -->
+- **§1 verified:** CI's old base (Ubuntu 24.04, glibc 2.39) is newer than Ubuntu 22.04 (2.35) and
+  Debian 12 (2.36). The AppImage built here on Debian 12 does not start on Ubuntu 22.04, though not
+  for glibc: its bundled Pango needs a newer HarfBuzz than 22.04's (a library AppImage leaves to the
+  system), the same build-on-the-oldest-base problem; the deb built here does start there. The
+  smoke shows both as "not expected" for a local build. Every apt package of the build exists in
+  Ubuntu 22.04.
+- **The AppImage needs a desktop:** on a bare Debian 12 image it lacked libfribidi, libasound and
+  libGLESv2 (AppImage's exclude list leaves them to the system). The smoke gives the AppImage runs
+  GTK 3, Mesa (with GLES) and ALSA first, as every desktop has; the deb and rpm runs get only their
+  own dependencies. The help page says the AppImage takes these from the desktop.
+- **The main window is created by the shell** (`create: false`): Tauri panics when a configured
+  window fails in its own setup, so nothing could be said otherwise.
+- **The message box** is shown from a worker thread while the event loop runs, then the app exits
+  with code 1. Buttons "Open help page" and "Close". The language is the system's, not the in-app
+  setting (assumed, R-3.6.139). The help page is on GitHub, in English (assumed, R-3.6.140).
+- **The message's test** sees the box on an Xvfb framebuffer (`-fbdir`): a native box can't be
+  reached through WebDriver.
+- **The deb and rpm declare WebKitGTK** (checked in each smoke run before the install).
+- **The macOS start check** copies the app out of the mounted dmg and starts its program with a
+  fresh `HOME`; the Windows one installs the msi with `msiexec /qn` on a runner that has no config
+  folder for the app yet. Gatekeeper's `spctl --assess` is not checked: it passes only with a
+  Developer ID and notarization (step 6).
+- No download page exists; the download wording is in the release notes and the README.

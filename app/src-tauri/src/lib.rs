@@ -13,6 +13,7 @@ pub mod instance;
 pub mod menu;
 pub mod quick_capture;
 pub mod remote;
+pub mod start;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -237,7 +238,7 @@ pub fn start_vaults<R: Runtime>(
 /// Builds and runs the app until its last window closes.
 ///
 /// # Errors
-/// When the webview or the event loop can't be created.
+/// When the app can't be built (its main window failing is reported by [`start::fail`]).
 pub fn run() -> tauri::Result<()> {
     tracing_subscriber::util::SubscriberInitExt::init(log_subscriber(std::io::stderr));
     // `args_os`: `args` panics on an argument that is not valid Unicode.
@@ -258,6 +259,12 @@ pub fn run() -> tauri::Result<()> {
         menu::MenuKind::for_os(std::env::consts::OS),
     )
     .setup(move |app| {
+        // The window first, as Tauri would; if it can't be made, the person is told why
+        // (R-3.6.139) and nothing else starts.
+        if let Err(error) = start::create_main_window(app.handle()) {
+            start::fail(app.handle(), error);
+            return Ok(());
+        }
         quick_capture::install(app)?;
         if capture {
             app.state::<instance::PendingCapture>().ask();

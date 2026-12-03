@@ -6032,6 +6032,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "system-deps"
 version = "6.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7207,14 +7216,17 @@ dependencies = [
  "open",
  "proptest",
  "reqwest",
+ "rfd",
  "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sys-locale",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-global-shortcut",
+ "tauri-runtime",
  "tempfile",
  "test-support",
  "thiserror 2.0.21",
@@ -7223,6 +7235,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vault-core",
+ "x11rb",
  "yaml-rust2",
 ]
 

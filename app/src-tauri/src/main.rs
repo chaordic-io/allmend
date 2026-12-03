@@ -6,7 +6,13 @@
 
 fn main() {
     if let Err(error) = vault_app::run() {
-        eprintln!("the app could not start: {error}");
+        // Logged and told in a native message box, with the help page (R-3.6.139).
+        vault_app::start::report(
+            &error,
+            vault_app::start::system_locale(),
+            &vault_app::start::NativeNotice,
+            &vault_app::attach::FileOpener::default(),
+        );
         std::process::exit(1);
     }
 }

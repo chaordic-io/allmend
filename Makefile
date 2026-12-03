@@ -32,9 +32,9 @@ COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: setup setup-test tools name-check licence-check image smoke bundles portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+.PHONY: setup setup-test tools name-check licence-check image smoke bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
 
-check: setup-test name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
+check: setup-test bundle-smoke-test name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
 
 # Everything building and testing needs, in one command: the pinned tools (mise), the Rust
 # components and targets, the system libraries (sudo), npm packages, Playwright browsers and
@@ -52,6 +52,11 @@ tools:
 
 setup-test:
 	sh scripts/setup.test.sh
+
+# The bundle smoke's own test (its verdicts, vault check and pinned images); the smoke itself needs
+# Docker and the bundles: `make bundle-smoke`.
+bundle-smoke-test:
+	sh scripts/bundle-smoke.test.sh
 
 # The product's earlier name appears nowhere outside history (allow-list in the script; decision
 # 2026-11-29-the-product-is-renamed-to-allmend). Its own test runs first.
@@ -231,6 +236,15 @@ smoke: image
 bundles: $(APP_DEPS) wasm
 	rm -rf target/release/bundle
 	cd app && APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles deb,rpm,appimage --config src-tauri/tauri.bundle.json
+
+# "Starts on a clean machine" (R-3.6.138): the bundles `make bundles` left in target/release/bundle,
+# each installed on clean distribution images in containers (the deb on Ubuntu 22.04, 24.04 and
+# Debian 12 with apt, the rpm on Fedora with dnf, the AppImage on all of them and Arch) and started
+# on an empty folder (scripts/bundle-smoke.sh). Needs Docker or Podman; tests the bundles as they
+# are, so run `make bundles` first. A run on an image older than the build machine's glibc is
+# reported as not expected; release builds are made on Ubuntu 22.04, where none is.
+bundle-smoke:
+	sh scripts/bundle-smoke.sh
 
 # The web client's core: vault-core as WASM (crates/vault-wasm) and its JavaScript storage adapters.
 WASM_JS_DEPS := crates/vault-wasm/js/node_modules/.package-lock.json

@@ -22,6 +22,8 @@ workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }
+# Reads the start-failure messages out of the UI's catalogues into the shell (build.rs, R-3.6.139).
+serde_json.workspace = true
 
 [dependencies]
 vault-core = { workspace = true, features = ["watch", "http"] }
@@ -29,6 +31,9 @@ jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.12.7", features = [] }
+# The error a window or web view that can't be created fails with (`start.rs`, R-3.6.139), which
+# tauri wraps but does not re-export; already in the build through tauri, same version.
+tauri-runtime = "2.12.4"
 tauri-plugin-dialog = "2.8.4"
 # Loads a remote image a note embeds when the user asks for it (R-3.6.36, `remote.rs`): the
 # workspace's reqwest (blocking, rustls), already in the build through vault-core's `http`.
@@ -60,6 +65,12 @@ tauri = { version = "2.12.7", features = ["test"] }
 
 # Connect (R-3.6.76, engine.rs `may_write`): whether this user may write another app's config
 # file and folder (access(2), safe, as unsafe code is forbidden); already in the build.
+# tests/start_failure.rs answers the native "couldn't start" box (R-3.6.139) with a real key press
+# (XTEST) on its Xvfb: x11rb is already in the build through global-hotkey; only its xtest
+# protocol module is added.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13.2", features = ["xtest"] }
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", features = ["fs"] }
 
@@ -69,3 +80,9 @@ tauri-plugin-global-shortcut = "2.4.1"
 # inside an open vault (R-3.10.13). Chosen over tauri-plugin-opener, which wraps this same crate
 # but adds 34 crates (zbus and an async runtime) for features the app does not use.
 open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
+# The native "couldn't start" message (R-3.6.139, `start.rs`), shown when there is no window to
+# show it in: rfd, already in the build through tauri-plugin-dialog, with the same features.
+rfd = { version = "0.17.2", default-features = false, features = ["gtk3", "common-controls-v6"] }
+# The system's preferred languages for that message, read before any webview exists (no
+# dependencies on desktop; MIT OR Apache-2.0).
+sys-locale = "0.3.2"

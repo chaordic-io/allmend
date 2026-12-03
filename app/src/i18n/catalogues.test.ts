@@ -35,6 +35,27 @@ function productionSources(root: string): string[] {
     .filter((path) => !relative(root, path).startsWith("test"));
 }
 
+/**
+ * A Rust file without its test module: everything from the top-level `#[cfg(test)]` that opens a
+ * `mod` (possibly after more attributes). A `#[cfg(test)]` on an indented item stays.
+ */
+function rustProduction(text: string): string {
+  const tests = /^#\[cfg\(test\)\]\n(?:#!?\[[^\n]*\n)*(?:pub(?:\([^)]*\))? )?mod \w+/m.exec(text);
+  return tests === null ? text : text.slice(0, tests.index);
+}
+
+describe("rustProduction: the Rust code the app runs", () => {
+  it("leaves out the test module, attributes between included", () => {
+    const code = 'fn a() { m("startFailure.window") }\n#[cfg(test)]\n#[allow(clippy::unwrap_used)] // why\nmod tests {\n  "startFailure.other"\n}\n';
+    expect(rustProduction(code)).toBe('fn a() { m("startFailure.window") }\n');
+  });
+
+  it("keeps an indented test-only item and the code after it", () => {
+    const code = 'impl A {\n    #[cfg(test)]\n    fn t() {}\n}\nfn b() { "k" }\n';
+    expect(rustProduction(code)).toBe(code);
+  });
+});
+
 describe("R-3.6.6: message catalogues", () => {
   it("has exactly one catalogue per launch locale", () => {
     const files = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, "")).sort();
@@ -94,7 +115,15 @@ describe("R-3.6.6: message catalogues", () => {
   });
 
   it("every key is used by the app (a key the catalogue lacks fails the type check)", () => {
-    const code = productionSources(join(import.meta.dirname, "..")).map((path) => readFileSync(path, "utf8")).join("\n");
+    // The desktop shell's own messages (R-3.6.139: `startFailure.*`, shown before any page exists)
+    // are read by its Rust code, which build.rs gives them to. As with the TS tests, the Rust test
+    // modules don't count: a key named only there is not read by the app.
+    const shell = join(import.meta.dirname, "..", "..", "src-tauri", "src");
+    const rust = readdirSync(shell, { withFileTypes: true, recursive: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".rs"))
+      .map((entry) => rustProduction(readFileSync(join(entry.parentPath, entry.name), "utf8")));
+    const ts = productionSources(join(import.meta.dirname, "..")).map((path) => readFileSync(path, "utf8"));
+    const code = [...ts, ...rust].join("\n");
     const unused = keys.filter((key) => !code.includes(`"${key}"`));
     expect(unused).toEqual([]);
   });
