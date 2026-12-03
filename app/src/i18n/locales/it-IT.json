@@ -852,6 +852,8 @@
   "embed.more": "Leggi il resto nella nota",
   "embed.failed": "Impossibile mostrare «{target}». {reason}",
   "link.copy": "Copia link",
+  "link.openInNewTab": "Apri il link in una nuova scheda",
+  "link.openBeside": "Apri il link affiancato",
   "link.copied": "Link copiato",
   "link.copyFailed": "Non è stato possibile copiare il link.",
   "link.otherVault": "I link funzionano solo all’interno dello stesso vault: qui non si può collegare.",

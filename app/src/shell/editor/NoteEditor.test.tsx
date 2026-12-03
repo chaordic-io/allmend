@@ -20,6 +20,7 @@ import { settle } from "../../test/settle";
 import { ERROR_MESSAGES } from "../errors";
 import { freshModel } from "./editorFormat";
 import { linkContext } from "../linkContext";
+import { contextCommands } from "../contextCommands";
 import { LINK_DRAG } from "../links/copyLink";
 import { SAVE_DELAY_MS } from "./NoteEditor";
 
@@ -37,6 +38,22 @@ async function missingLink(editor: EditorView, root: ShadowRoot): Promise<HTMLEl
     if (found === undefined) throw new Error("no link");
     return found;
   });
+}
+
+/**
+ * Makes "[[Landing page]]" in the project note resolve to the second of two tasks in a daily note
+ * the core can read; returns that task's line.
+ */
+function linkToDailyTask(core: ReturnType<typeof createDemoCore>): number {
+  const daily = new NoteBuilder("daily/2026-11-25.md", "2026-11-25")
+    .heading(1, "2026-11-25")
+    .blank()
+    .task({ title: ["Call the printer"] })
+    .task({ title: ["Send the invoice"] })
+    .build();
+  core.data.notes["daily/2026-11-25.md"] = { ...daily, hash: "h-daily" };
+  core.data.links[`v-personal|${PROJECT_PATH}|Landing page`] = { task: ["daily/2026-11-25.md" as NotePath, 1] };
+  return present(daily.parsed.tasks[1]).location.line;
 }
 
 async function openNote(hash = NOTE_HASH, conflicts = false, platform: FakePlatform = createFakePlatform(), prepare: (core: ReturnType<typeof createDemoCore>) => void = () => undefined) {
@@ -291,15 +308,7 @@ describe("R-3.6.19: the editor's live preview", () => {
     // docs/decisions/2026-11-27-ctrl-click-on-a-task-link-opens-its-note-at-the-task-s-line.md:
     // before, it opened the note at its top.
     const { root, core } = await openNote();
-    const daily = new NoteBuilder("daily/2026-11-25.md", "2026-11-25")
-      .heading(1, "2026-11-25")
-      .blank()
-      .task({ title: ["Call the printer"] })
-      .task({ title: ["Send the invoice"] })
-      .build();
-    core.data.notes["daily/2026-11-25.md"] = { ...daily, hash: "h-daily" };
-    const line = present(daily.parsed.tasks[1]).location.line;
-    core.data.links[`v-personal|${PROJECT_PATH}|Landing page`] = { task: ["daily/2026-11-25.md" as NotePath, 1] };
+    const line = linkToDailyTask(core);
     await ctrlClickLandingPage(root, `#/notes/daily/2026-11-25.md?line=${String(line)}`);
   });
 
@@ -1039,6 +1048,197 @@ describe("R-3.6.97: the preview card", () => {
     await waitFor(() => {
       expect(window.location.hash).toBe("#/notes/Landing%20page.md");
     });
+  });
+});
+
+describe("R-3.6.97, R-3.6.107: a place's card opens it in a new tab or to the side", () => {
+  const chipOf = (root: ShadowRoot, target: string) => present([...root.querySelectorAll<HTMLElement>(".cm-link-chip")].find((c) => c.dataset["target"] === target));
+  const hover = async (root: ShadowRoot, target: string) => {
+    fireEvent.mouseOver(chipOf(root, target));
+    return screen.findByRole("group", { name: en["link.card.label"].replace("{target}", target) }, { timeout: 2000 });
+  };
+  const buttons = (card: HTMLElement) => within(card).getAllByRole("button").map((b) => b.textContent);
+  const tabTitles = (list: HTMLElement) => within(list).getAllByRole("tab").map((tab) => tab.getAttribute("title"));
+  const landing = (c: ReturnType<typeof createDemoCore>) => {
+    c.data.linkPreviews["Landing page"] = { kind: "note", path: "Landing page.md" as NotePath, title: "Landing page", folder: null, lines: [] };
+  };
+
+  it("a note's card: Open, Open in new tab, Open to the side, Copy link, in the tree menu's words; none takes focus", async () => {
+    const { root } = await openNote(NOTE_HASH, false, createFakePlatform(), landing);
+    const card = await hover(root, "Landing page");
+    expect(buttons(card)).toEqual([en["link.card.open"], en["tabs.openInNew"], en["tabs.openBeside"], en["link.copy"]]);
+    for (const button of within(card).getAllByRole("button")) expect(button).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("a card taller than assumed (three rows of buttons) goes above a link it would run off the window below", async () => {
+    // Regression (review): a card was placed for 250 px whatever its height, so its last row of
+    // buttons fell outside the window. The window is 768 px high; the link has 264 px below it.
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.classList.contains("link-card")) return new DOMRect(0, 0, 320, 340);
+      if (this.classList.contains("cm-link-chip")) return new DOMRect(100, 480, 80, 20);
+      // Anything else measures nothing, as jsdom draws nothing.
+      return new DOMRect();
+    });
+    try {
+      expect(window.innerHeight).toBe(768);
+      const { root } = await openNote(NOTE_HASH, false, createFakePlatform(), landing);
+      const card = await hover(root, "Landing page");
+      await waitFor(() => {
+        expect(card.style.bottom).toBe("292px");
+      });
+      expect(card.style.top).toBe("");
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it("Open in new tab opens the linked note in a new tab right of the shown one, shown, and closes the card", async () => {
+    const { root } = await openNote(NOTE_HASH, false, createFakePlatform(), landing);
+    const card = await hover(root, "Landing page");
+    fireEvent.click(within(card).getByRole("button", { name: en["tabs.openInNew"] }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/Landing%20page.md");
+    });
+    const strip = await screen.findByRole("tablist", { name: en["tabs.label"] });
+    await waitFor(() => {
+      expect(tabTitles(strip)).toEqual(["Website relaunch", "Landing page"]);
+    });
+    expect(within(strip).getByRole("tab", { name: "Landing page" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("group", { name: en["link.card.label"].replace("{target}", "Landing page") })).toBeNull();
+    await settle();
+  });
+
+  it("Open to the side opens it in a second pane where the window has room", async () => {
+    const { root } = await openNote(NOTE_HASH, false, createFakePlatform(), landing);
+    const card = await hover(root, "Landing page");
+    fireEvent.click(within(card).getByRole("button", { name: en["tabs.openBeside"] }));
+    const right = await screen.findByRole("region", { name: en["pane.right"] });
+    await waitFor(() => {
+      expect(tabTitles(within(right).getByRole("tablist"))).toEqual(["Landing page"]);
+    });
+    expect(tabTitles(within(screen.getByRole("region", { name: en["pane.left"] })).getByRole("tablist"))).toEqual(["Website relaunch"]);
+    await settle();
+  });
+
+  it("a linked task's card opens its note at the task's line in a new tab", async () => {
+    let row = task("Placeholder");
+    const { root, core } = await openNote(NOTE_HASH, false, createFakePlatform(), (c) => {
+      row = present(Object.values(c.data.tasks).flat().find((r) => r.due !== null && r.status === "open"));
+      c.data.linkPreviews["Landing page"] = { kind: "task", task: detailOf(row) };
+    });
+    const line = linkToDailyTask(core);
+    const card = await hover(root, "Landing page");
+    // In a note, where no details panel is: "Open note", then the two, then "Copy link".
+    expect(buttons(card)).toEqual([en["detail.openNote"], en["tabs.openInNew"], en["tabs.openBeside"], en["link.copy"]]);
+    fireEvent.click(within(card).getByRole("button", { name: en["tabs.openInNew"] }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe(`#/notes/daily/2026-11-25.md?line=${String(line)}`);
+    });
+    expect(tabTitles(await screen.findByRole("tablist", { name: en["tabs.label"] }))).toHaveLength(2);
+    await settle();
+  });
+
+  it("a web link's card and an other file's card have no tab choices; a PDF's opens as its page in a new tab", async () => {
+    const { root, core } = await openNote(NOTE_HASH, false, createFakePlatform(), (c) => {
+      c.data.linkPreviews["Q1 review"] = { kind: "web", address: "https://example.org/q1" };
+      c.data.linkPreviews["Landing page"] = { kind: "file", path: "files/brief.zip" as NotePath, file_kind: "other" };
+    });
+    const web = await hover(root, "Q1 review");
+    expect(buttons(web)).toEqual([en["link.card.openBrowser"]]);
+    fireEvent.mouseOut(chipOf(root, "Q1 review"));
+    await waitFor(() => {
+      expect(web).not.toBeInTheDocument();
+    });
+    const other = await hover(root, "Landing page");
+    expect(buttons(other)).toEqual([en["link.card.open"]]);
+    fireEvent.mouseOut(chipOf(root, "Landing page"));
+    await waitFor(() => {
+      expect(other).not.toBeInTheDocument();
+    });
+    core.data.linkPreviews["Q1 review"] = { kind: "file", path: "files/brief.pdf" as NotePath, file_kind: "pdf" };
+    core.data.links[`v-personal|${PROJECT_PATH}|Q1 review`] = { file: "files/brief.pdf" as NotePath };
+    const pdf = await hover(root, "Q1 review");
+    expect(buttons(pdf)).toEqual([en["link.card.open"], en["tabs.openInNew"], en["tabs.openBeside"]]);
+    fireEvent.click(within(pdf).getByRole("button", { name: en["tabs.openInNew"] }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/files/brief.pdf");
+    });
+    await settle();
+  });
+
+  it("says so, and opens nothing, when the core resolves the link to nothing by then", async () => {
+    const { root, core } = await openNote(NOTE_HASH, false, createFakePlatform(), landing);
+    const card = await hover(root, "Landing page");
+    // The note went meanwhile: the core now resolves the link to nothing.
+    core.data.links = {};
+    fireEvent.click(within(card).getByRole("button", { name: en["tabs.openBeside"] }));
+    expect(await screen.findByText(en["task.linkMissing"].replace("{target}", "Landing page"))).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: en["pane.right"] })).toBeNull();
+    expect(window.location.hash).toBe(NOTE_HASH);
+    await settle();
+  });
+
+  it("the one field lists Open link in new tab and Open link to the side while the cursor is on a link to a place", async () => {
+    // The chip's state says the link is to a note: a link the core resolves to nothing is no place (R-3.6.97).
+    const { editor } = await openNote(NOTE_HASH, false, createFakePlatform(), (c) => {
+      c.data.linkStates["Landing page"] = { kind: "note", path: "Landing page.md" as NotePath, title: "Landing page", heading_found: null };
+    });
+    const command = (id: string) => contextCommands().find((c) => c.id === id);
+    expect(command("open-link-in-new-tab")).toBeUndefined();
+    const at = editor.state.doc.toString().indexOf("[[Landing page]]");
+    act(() => {
+      editor.dispatch({ selection: EditorSelection.cursor(at + 3) });
+    });
+    await waitFor(() => {
+      expect(command("open-link-in-new-tab")?.label).toBe(en["link.openInNewTab"]);
+    });
+    expect(command("open-link-beside")?.label).toBe(en["link.openBeside"]);
+    act(() => {
+      present(command("open-link-beside")).run();
+    });
+    const right = await screen.findByRole("region", { name: en["pane.right"] });
+    await waitFor(() => {
+      expect(tabTitles(within(right).getByRole("tablist"))).toEqual(["Landing page"]);
+    });
+    // Off the link they go.
+    act(() => {
+      editor.dispatch({ selection: EditorSelection.cursor(0) });
+    });
+    await waitFor(() => {
+      expect(command("open-link-in-new-tab")).toBeUndefined();
+    });
+    await settle();
+  });
+
+  it("the one field lists no link commands on a web link, a file that opens in the system's app, or a link to nothing", async () => {
+    const { editor } = await openNote(NOTE_HASH, false, createFakePlatform(), (c) => {
+      c.data.linkStates["Landing page"] = { kind: "note", path: "Landing page.md" as NotePath, title: "Landing page", heading_found: null };
+      c.data.linkStates["files/brief.zip"] = { kind: "file", path: "files/brief.zip" as NotePath, file_kind: "other" };
+    });
+    const listed = () => contextCommands().some((c) => c.id === "open-link-in-new-tab" || c.id === "open-link-beside");
+    act(() => {
+      editor.dispatch({ changes: { from: editor.state.doc.length, insert: "\nSee [the docs](https://example.com/docs), [[files/brief.zip]], ![[budget.xlsx]], [[Nowhere]].\n" } });
+    });
+    const text = () => editor.state.doc.toString();
+    /** Puts the cursor inside `written`, and waits until the chips' states are in and the one field follows. */
+    const rest = async (written: string, expected: boolean) => {
+      act(() => {
+        editor.dispatch({ selection: EditorSelection.cursor(text().indexOf(written) + 3) });
+      });
+      await waitFor(() => {
+        expect(listed()).toBe(expected);
+      });
+    };
+    // A link to a place lists them, so the others' absence is not the states still coming.
+    await rest("[[Landing page]]", true);
+    await rest("https://example.com/docs", false);
+    await rest("[[Landing page]]", true);
+    await rest("[[files/brief.zip]]", false);
+    await rest("[[Landing page]]", true);
+    await rest("![[budget.xlsx]]", false);
+    await rest("[[Landing page]]", true);
+    await rest("[[Nowhere]]", false);
+    await settle();
   });
 });
 

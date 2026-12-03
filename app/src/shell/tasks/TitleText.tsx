@@ -168,6 +168,9 @@ export function TitleText({
                     onOpenNote(row);
                   },
                 })}
+            onClose={() => {
+              hover.setCard(null);
+            }}
             onPointer={hover.pointer}
           />,
           document.body,

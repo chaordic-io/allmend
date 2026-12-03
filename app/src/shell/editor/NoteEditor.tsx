@@ -20,9 +20,9 @@ import { PlatformProvider, usePlatform } from "../../platform/PlatformProvider";
 import { addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf } from "../attachments/attach";
 import { OffsetMap } from "../../core/spans";
 import { AttachmentEmbed, PdfViewer, type RemoteLoads } from "../attachments/Attachments";
-import { useOpenNote, useOpenResolvedLink } from "../openLink";
+import { useOpenLinkIn, useOpenNote, useOpenResolvedLink } from "../openLink";
 import { usePressOutside } from "../usePressOutside";
-import { formatSize, MAX_ATTACHMENT_BYTES, namesOnlyText, pastedStamp } from "../attachments/files";
+import { formatSize, isFileTarget, kindOf, MAX_ATTACHMENT_BYTES, namesOnlyText, pastedStamp } from "../attachments/files";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
 import { AppStateProvider, useAppState, useInVault, type AppState } from "../AppState";
@@ -51,8 +51,8 @@ import { MakeTasksTip, tipShortcutWords } from "./MakeTasksTip";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { mountDiagram } from "./diagram";
 import { mountMath } from "./math";
-import { linkOf, livePreview, setRaw, setSpecs, type NoteEmbedSpec } from "./livePreview";
-import { chipView, linkKey, linkStatesField, linkStatesSync, refreshLinkStates } from "./linkChips";
+import { linkAt, linkOf, livePreview, setRaw, setSpecs, type NoteEmbedSpec } from "./livePreview";
+import { chipView, linkKey, linkStatesField, linkStatesSync, refreshLinkStates, setLinkStates } from "./linkChips";
 import { linkCard, type CardAnchor } from "./linkCard";
 import { LinkCard } from "../links/LinkCard";
 import { LINK_DRAG, linkSourceOf, linkTextFor, useCopyLink, vaultOf } from "../links/copyLink";
@@ -95,6 +95,22 @@ function sameFormat(a: FormatState, b: FormatState): boolean {
 }
 
 export { asEditorText, SAVE_DELAY_MS } from "./sharedNote";
+
+/**
+ * The link to a place the cursor rests in or beside, for the one field's link commands
+ * (R-3.6.97): no web link, no link the core resolves to nothing, and no file that opens in the
+ * system's app, as the link's card offers them. A file's embed or an image has no chip state; its
+ * target's extension says what it is.
+ */
+function placeLinkAt(state: EditorState): LinkRef | null {
+  const sel = state.selection.main;
+  const spec = sel.empty ? linkAt(state, sel.head) : null;
+  if (spec === null || spec.link.kind === "external") return null;
+  const known = state.field(linkStatesField, false)?.get(linkKey(spec.link));
+  if (known?.kind === "missing" || (known?.kind === "file" && known.file_kind === "other")) return null;
+  if (known === undefined && isFileTarget(spec.link.target) && kindOf(spec.link.target.split("#")[0] ?? "") === "other") return null;
+  return spec.link;
+}
 
 /** The 1-based line at the top of the editor's visible part (R-3.6.101): where the outline's current heading is read. */
 function topLine(editor: EditorView): number {
@@ -500,6 +516,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const embedNote = useRef({ vault: vault.id, path, onOpenPdf: setViewing, remote: new Map() as RemoteLoads });
   const openLink = useOpenResolvedLink();
   const openNote = useOpenNote();
+  const openLinkIn = useOpenLinkIn();
   const fileInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const backlinksId = useId();
@@ -641,6 +658,44 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     openLinkRef.current = openLink;
     openNoteRef.current = openNote;
   }, [openLink, openNote]);
+
+  /** The link to a place the cursor is in or beside (no web link), for the one field's link commands. */
+  const [cursorLink, setCursorLink] = useState<LinkRef | null>(null);
+  /** The palette's link commands are this editor's own. */
+  const linkCommandOwner = `${useId()}-link`;
+  // "Open link in new tab" and "Open link to the side" in the one field (R-3.6.54, R-3.6.107), for
+  // the active pane's note while its cursor is on a link to a place: the keyboard's way to the
+  // preview card's two buttons, which never take focus (R-3.6.97).
+  useEffect(() => {
+    if (state !== "ready" || !pane.active || cursorLink === null) {
+      publishContextCommands(linkCommandOwner, null);
+      return;
+    }
+    publishContextCommands(linkCommandOwner, [
+      {
+        id: "open-link-in-new-tab",
+        group: "actions",
+        label: t("link.openInNewTab"),
+        run: () => {
+          openLinkIn(vault.id, path, cursorLink, "tab");
+        },
+      },
+      {
+        id: "open-link-beside",
+        group: "actions",
+        label: t("link.openBeside"),
+        run: () => {
+          openLinkIn(vault.id, path, cursorLink, "beside");
+        },
+      },
+    ]);
+  }, [state, pane.active, cursorLink, t, openLinkIn, vault.id, path, linkCommandOwner]);
+  useEffect(
+    () => () => {
+      publishContextCommands(linkCommandOwner, null);
+    },
+    [linkCommandOwner],
+  );
 
   // Adds files to the note and inserts their links at the cursor (R-3.6.38); the widgets and
   // event handlers call the latest version through this ref.
@@ -996,6 +1051,12 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 if (parsed) {
                   const fresh = freshParse(update.state);
                   if (fresh !== null) followOutline(update.view, fresh.headings);
+                }
+                const states = update.transactions.some((tr) => tr.effects.some((e) => e.is(setLinkStates)));
+                if (update.docChanged || update.selectionSet || parsed || states) {
+                  // The link to a place at the cursor, for the one field's link commands.
+                  const at = placeLinkAt(update.state);
+                  setCursorLink((prev) => (prev === null || at === null ? at : linkKey(prev) === linkKey(at) ? prev : at));
                 }
                 if (update.docChanged || update.selectionSet || parsed) {
                   const model = freshModel(update.state);
@@ -1438,6 +1499,9 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             anchor={card.anchor}
             onOpen={() => {
               openInEditorRef.current(card.link);
+            }}
+            onClose={() => {
+              setCard(null);
             }}
             onPointer={cardPointer}
           />

@@ -852,6 +852,8 @@
   "embed.more": "Näytä loput muistiinpanossa",
   "embed.failed": "Kohdetta ”{target}” ei voitu näyttää. {reason}",
   "link.copy": "Kopioi linkki",
+  "link.openInNewTab": "Avaa linkki uudessa välilehdessä",
+  "link.openBeside": "Avaa linkki viereen",
   "link.copied": "Linkki kopioitu",
   "link.copyFailed": "Linkin kopiointi ei onnistunut.",
   "link.otherVault": "Linkit toimivat vain saman vaultin sisällä, joten tätä ei voi linkittää tähän.",

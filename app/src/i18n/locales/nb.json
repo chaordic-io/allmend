@@ -852,6 +852,8 @@
   "embed.more": "Se resten i notatet",
   "embed.failed": "Kunne ikke vise «{target}». {reason}",
   "link.copy": "Kopier lenke",
+  "link.openInNewTab": "Åpne lenken i ny fane",
+  "link.openBeside": "Åpne lenken ved siden av",
   "link.copied": "Lenken er kopiert",
   "link.copyFailed": "Kunne ikke kopiere lenken.",
   "link.otherVault": "Lenker virker bare innenfor samme vault, så dette kan ikke lenkes her.",

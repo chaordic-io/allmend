@@ -852,6 +852,8 @@
   "embed.more": "Rest in de notitie bekijken",
   "embed.failed": "‘{target}’ kan niet worden getoond. {reason}",
   "link.copy": "Link kopiëren",
+  "link.openInNewTab": "Link openen in nieuw tabblad",
+  "link.openBeside": "Link ernaast openen",
   "link.copied": "Link gekopieerd",
   "link.copyFailed": "Kopiëren van de link is niet gelukt.",
   "link.otherVault": "Links werken alleen binnen één vault, dus hier kun je dit niet linken.",

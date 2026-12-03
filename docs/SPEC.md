@@ -4239,7 +4239,20 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   "Open note" only, which opens its note at the task's line as Ctrl/Cmd+click does (assumed
   2026-11-30, not confirmed). It stays while the pointer is over it, Escape closes it, it never
   takes focus (WCAG 1.4.13), no animation under reduced motion. Opening: Ctrl/Cmd+click and the
-  card's "Open" as before, and Mod+Enter in the editor opens the link at the cursor.
+  card's "Open" as before, and Mod+Enter in the editor opens the link at the cursor. A card for a
+  place (a note or a heading in it, a task, a PDF or an image) also has "Open in new tab" and "Open
+  to the side", in the notes tree menu's words and with its behaviour (R-3.6.107), after "Open"
+  (and "Open note") and before "Copy link"; a web link's card and a card for a file that opens in
+  the system's app (R-3.6.62) keep only their "Open" (product owner 2026-12-03). In a note's
+  editor and in task titles alike; a task's card opens there the note the task is written in, at
+  the task's line, as its "Open note" does (assumed 2026-12-03, not confirmed). The card's buttons
+  show no shortcut: Ctrl/Cmd+click on a link in a note's text or a task title opens it in the shown
+  tab (R-3.6.19, R-3.6.13), so no click opens it in a new tab there. From the keyboard, while the
+  cursor of the active pane's note is in or beside a link to a place, the one field's Actions list
+  "Open link in new tab" and "Open link to the side" (R-3.6.54), which do the same (assumed
+  2026-12-03, not confirmed). On a touch screen the card shows when the cursor rests on a link (a
+  tap puts it there), and its buttons have 44 px hit areas; there is no long-press menu on a link
+  (assumed 2026-12-03, not confirmed).
 - **R-3.6.98** "Link to…", one picker (friendlier-linking §3.4, §3.7): Mod+K and the toolbar's Link
   button in a note's text, and Mod+K while a task title is edited, open a combobox over a listbox at
   the selection with labelled groups: Notes (ranked as the one search field ranks them, at most 8),
@@ -4409,8 +4422,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   "Close “<title>”" for the pointer; a middle click on a tab closes it. There is no limit on tabs:
   the strip scrolls sideways when they don't fit (assumed 2026-11-30, not confirmed: §Q25 (a)). Mod+click or a middle click on a
   link to a place, on a notes-tree row, and "Open in new tab" in a note's (or a viewable file's)
-  tree menu open it in a new tab right of the shown one, shown; a plain click opens it in the
-  shown tab, as before. "Open to the side" (the tree menu, and Mod+Enter in the one field, R-3.6.54)
+  tree menu and in a link's preview card (R-3.6.97) open it in a new tab right of the shown one,
+  shown; a plain click opens it in the shown tab, as before. "Open to the side" (the tree menu, a
+  link's preview card, and Mod+Enter in the one field, R-3.6.54)
   opens it in the other pane, made when there is one pane and the main area has room for two
   (a window at least 1,360 px wide: 1,100 px beside the sidebar), else in a new tab. At most two
   panes. The pane last clicked or focused is the active one, marked by an accent along its top; the

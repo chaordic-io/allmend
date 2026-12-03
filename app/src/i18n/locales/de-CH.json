@@ -852,6 +852,8 @@
   "embed.more": "Rest in der Notiz ansehen",
   "embed.failed": "«{target}» lässt sich nicht anzeigen. {reason}",
   "link.copy": "Link kopieren",
+  "link.openInNewTab": "Link in neuem Tab öffnen",
+  "link.openBeside": "Link daneben öffnen",
   "link.copied": "Link kopiert",
   "link.copyFailed": "Der Link konnte nicht kopiert werden.",
   "link.otherVault": "Links funktionieren nur innerhalb eines Vaults – hierhin lässt sich das nicht verlinken.",

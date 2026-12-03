@@ -11,7 +11,7 @@ import { formatHash } from "../../routing/routes";
 import { coreParse } from "../../test/coreParse";
 import { createDemoCore } from "../../test/demoData";
 import { detailOf, keyOf, okResult, refOf, task, VAULT, type FakeCore } from "../../test/fakeCore";
-import { renderApp } from "../../test/render";
+import { present, renderApp } from "../../test/render";
 import { CARD_DELAY_MS } from "../editor/linkCard";
 
 const words = (key: keyof typeof en, values: Record<string, string>) => Object.entries(values).reduce((s, [k, v]) => s.replace(`{${k}}`, v), en[key]);
@@ -109,6 +109,45 @@ describe("R-3.6.96: links in task titles are the editor's chips", () => {
     await waitFor(() => {
       expect(window.location.hash).toBe(formatHash({ section: "notes", path: SHIP_ROW.path, line: SHIP_ROW.line }));
     });
+  });
+});
+
+describe("R-3.6.97, R-3.6.107: a title link's card opens its place in a new tab or to the side", () => {
+  const card = async (list: HTMLElement, name: RegExp | string, target: string) => {
+    const [first] = within(list).getAllByRole("link", { name });
+    fireEvent.mouseEnter(present(first));
+    return screen.findByRole("group", { name: words("link.card.label", { target }) }, { timeout: CARD_DELAY_MS + 2000 });
+  };
+  const buttons = (found: HTMLElement) => within(found).getAllByRole("button").map((b) => b.textContent);
+
+  it("a task's card beside a list: Open, Open note, Open in new tab, Open to the side, Copy link; a new tab shows its note at its line", async () => {
+    const { list } = await inbox();
+    const found = await card(list, /shipping/, "t-ship");
+    expect(buttons(found)).toEqual([en["link.card.open"], en["detail.openNote"], en["tabs.openInNew"], en["tabs.openBeside"], en["link.copy"]]);
+    await userEvent.click(within(found).getByRole("button", { name: en["tabs.openInNew"] }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe(formatHash({ section: "notes", path: SHIP_ROW.path, line: SHIP_ROW.line }));
+    });
+    expect(within(await screen.findByRole("tablist", { name: en["tabs.label"] })).getAllByRole("tab")).toHaveLength(2);
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: words("link.card.label", { target: "t-ship" }) })).toBeNull();
+    });
+  });
+
+  it("a note's card opens the note to the side, the list staying in the left pane", async () => {
+    const { list } = await inbox((core) => {
+      core.data.links[`${VAULT.id}|Inbox.md|Plan`] = { note: "work/Q3 plan.md" as NotePath };
+    });
+    const found = await card(list, words("link.chip.note", { text: "Q3 plan" }), "Plan");
+    expect(buttons(found)).toEqual([en["link.card.open"], en["tabs.openInNew"], en["tabs.openBeside"], en["link.copy"]]);
+    await userEvent.click(within(found).getByRole("button", { name: en["tabs.openBeside"] }));
+    const right = await screen.findByRole("region", { name: en["pane.right"] });
+    await waitFor(() => {
+      expect(within(right).getByRole("tab")).toHaveAttribute("title", "Q3 plan");
+    });
+    expect(within(screen.getByRole("region", { name: en["pane.left"] })).getByRole("tree", { name: en["nav.inbox"] })).toBeInTheDocument();
+    // The list stays, so the card it showed must go of itself.
+    expect(screen.queryByRole("group", { name: words("link.card.label", { target: "Plan" }) })).toBeNull();
   });
 });
 

@@ -2526,6 +2526,9 @@ svg {
   z-index: 40;
   width: 320px;
   max-width: calc(100vw - 8px);
+  /* A window too short for the card on either side of its link scrolls it, its buttons reachable. */
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   box-sizing: border-box;
   padding: 0.625rem 0.75rem;
   border: 1px solid var(--border);
@@ -2601,11 +2604,18 @@ svg {
   background: var(--accent-soft);
 }
 
-/* A task's card beside a list: "Open" (its details) and "Open note" (R-3.6.97). */
+/* A card's buttons (R-3.6.97): Open, Open in new tab, Open to the side, Copy link; wrapped. */
 .link-card__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.375rem;
+}
+
+/* The touch rule (touch.ts TOUCH_MEDIA): a 44 px hit area. */
+@media (hover: none), (pointer: coarse) {
+  .link-card__open {
+    min-height: 44px;
+  }
 }
 
 /* "Link to…" (R-3.6.98): a combobox over grouped rows below the selection, as wide as the card,

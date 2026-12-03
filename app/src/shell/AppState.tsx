@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { createContext, use, type ReactNode } from "react";
+import { createContext, use, useCallback, type ReactNode } from "react";
 import type { CoreError } from "../core/errors";
 import type { VaultScope, VaultSummary, WeekdayName } from "../core/types";
 
@@ -46,7 +46,8 @@ export function useAppState(): AppState {
 export function useInVault(): (id: string) => { readonly vault?: string } {
   const { vaults } = useAppState();
   const several = (vaults?.length ?? 0) > 1;
-  return (id) => (several ? { vault: id } : {});
+  // The same function while that holds, so the openers built on it keep theirs.
+  return useCallback((id: string) => (several ? { vault: id } : {}), [several]);
 }
 
 /**

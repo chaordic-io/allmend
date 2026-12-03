@@ -852,6 +852,8 @@
   "embed.more": "Visa resten i anteckningen",
   "embed.failed": "Det gick inte att visa ”{target}”. {reason}",
   "link.copy": "Kopiera länk",
+  "link.openInNewTab": "Öppna länken i ny flik",
+  "link.openBeside": "Öppna länken bredvid",
   "link.copied": "Länken kopierad",
   "link.copyFailed": "Det gick inte att kopiera länken.",
   "link.otherVault": "Länkar fungerar bara inom ett och samma vault, så det går inte att länka hit.",

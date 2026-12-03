@@ -71,7 +71,7 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 
 ## In progress
 
-- 12d merge: branch worktree-agent-aaa913f1a635a444e (63b80a5, 8c11fa4) into main, re-committed as the owner; then 12m.
+- Worktrees: 12e DONE on worktree-agent-accd6ab8605af6814 (d7e975f, gate passed 3rd run; 2 scale benches failed under load ~10–18: root-cause in 12k); 12h DONE on worktree-agent-a993abda92f59e0a5 (0d51b02; based on 2296cfa: its R-3.1.86, R-3.3.115, R-3.6.141, R-3.10.50 clash with 12c — renumber on merge; e2e only partly run; jscpd ignore added for starter/*). Merge order: 12d commit → 12e → 12h. Then 12m + 12g after 12d's commit; then 12i/12j, 12l (screenshots to owner first), 12k.
 
 ## State
 
