@@ -446,6 +446,11 @@
   "template.useDaily": "Utiliser comme modèle des notes quotidiennes",
   "template.dailySet": "Désormais, la note du jour sera créée à partir de « {name} ».",
   "template.dailyFailed": "Impossible de définir le modèle des notes quotidiennes. {reason}",
+  "template.addStarters": "Ajouter les modèles de départ",
+  "template.addStartersTo": "Ajouter les modèles de départ à {vault}",
+  "template.startersAdded": "{count, plural, one {Un modèle de départ a été ajouté à {vault}.} other {# modèles de départ ont été ajoutés à {vault}.}}",
+  "template.startersThere": "{vault} contient déjà tous les modèles de départ.",
+  "template.startersFailed": "Impossible d’ajouter les modèles de départ à {vault}. {reason}",
   "slash.template": "Modèle",
   "slash.template.keywords": "modèle gabarit canevas insérer template snippet",
   "bookmarks.title": "Favoris",
@@ -1506,5 +1511,12 @@
   "settings.gitMerge.cancel": "Annuler",
   "settings.gitMerge.write": "Écrire",
   "settings.gitMerge.written": "C’est fait. git fusionne désormais les notes de ce vault avec la fusion d’Allmend.",
-  "settings.gitMerge.done": "Configuré : git fusionne les notes de ce vault avec la fusion d’Allmend."
+  "settings.gitMerge.done": "Configuré : git fusionne les notes de ce vault avec la fusion d’Allmend.",
+  "about.licence": "Allmend est un logiciel libre, distribué sous licence GNU AGPL 3.0 ou ultérieure.",
+  "about.source": "Code source",
+  "about.sourceAt": "Code source : {url}",
+  "about.notices": "Licences tierces",
+  "about.noticesInSettings": "Les licences des logiciels tiers qu’il intègre se trouvent dans Réglages, rubrique « À propos d’Allmend ».",
+  "about.noticesMissing": "Cette version n’inclut pas les licences tierces ; l’app installée, si.",
+  "about.noticesFailed": "Impossible d’ouvrir les licences tierces : {reason}"
 }

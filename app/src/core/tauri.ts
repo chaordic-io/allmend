@@ -107,7 +107,7 @@ export function createTauriCore(): CoreApi {
   const c = CORE_COMMANDS;
   return {
     listVaults: () => call(c.listVaults),
-    openVault: (folder, created) => call(c.openVault, { folder, ...(created === undefined ? {} : { statuses: created.statuses }) }),
+    openVault: (folder, created) => call(c.openVault, { folder, ...(created === undefined ? {} : { statuses: created.statuses, locale: created.locale }) }),
     closeVault: (vault) => call(c.closeVault, { vault }),
     listUnavailableVaults: () => call(c.listUnavailableVaults),
     retryVault: (folder) => call(c.retryVault, { folder }),

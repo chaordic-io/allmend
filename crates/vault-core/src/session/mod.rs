@@ -256,6 +256,26 @@ impl Session {
         Ok(Self::from_vault(id, Vault::init(fs, config, actor, env)?))
     }
 
+    /// Creates a vault in `fs` with the starter templates of the set `locale` picks (R-3.3.3,
+    /// R-3.1.88) as `actor`, and opens it: what the apps create.
+    ///
+    /// # Errors
+    /// As [`Session::init`].
+    pub fn init_with_starters(
+        id: &str,
+        fs: Arc<dyn Fs>,
+        config: VaultConfig,
+        locale: &str,
+        actor: &Actor,
+        env: VaultEnv,
+    ) -> Result<Self, ApiError> {
+        let starters = crate::vault::starter::starter_set(locale);
+        Ok(Self::from_vault(
+            id,
+            Vault::init_with_starters(fs, config, starters, actor, env)?,
+        ))
+    }
+
     /// A session over a vault that is already open.
     #[must_use]
     pub fn from_vault(id: &str, vault: Vault) -> Self {
@@ -553,6 +573,7 @@ impl Session {
             week_start: crate::vault::weekday_name(self.vault.config().week_start).to_owned(),
             statuses: self.vault.config().statuses(),
             history_days: self.vault.config().history_days(),
+            templates: self.vault.config().templates().to_string(),
         }
     }
 

@@ -4,9 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import { OffsetMap } from "../../core/spans";
-import type { NotePath, PlainDate, RankedHit, TaskRow, VaultId, VaultSummary } from "../../core/types";
+import type { NotePath, PlainDate, RankedHit, TaskRow, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
-import { createFakeCore, detailOf, keyOf, refOf, task, VAULT, type FakeInit } from "../../test/fakeCore";
+import { createFakeCore, detailOf, keyOf, refOf, task, VAULT, type FakeInit, vaultSummary } from "../../test/fakeCore";
 import { folder } from "../../test/fakeFolders";
 import { present, ready, renderApp } from "../../test/render";
 import { RECENT_LIMIT, rememberNote } from "../notes/recent";
@@ -30,7 +30,7 @@ function taskHit(row: TaskRow, snippet: string, marked: readonly string[]): Rank
   return hit("task", row.path, row.title, snippet, marked, { line: row.line, task: row });
 }
 
-const SECOND: VaultSummary = { id: "v-work" as VaultId, name: "Work", location: { kind: "folder", path: "/home/me/Work" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 };
+const SECOND: VaultSummary = vaultSummary("v-work", "Work");
 
 function setup(init: FakeInit = {}) {
   return renderApp({ core: createFakeCore({ vaults: [VAULT], ...init }) });

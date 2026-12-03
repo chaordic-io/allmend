@@ -11,6 +11,7 @@ pub mod connect;
 pub mod core;
 pub mod instance;
 pub mod menu;
+pub mod notices;
 pub mod quick_capture;
 pub mod remote;
 pub mod start;
@@ -73,6 +74,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         commands::report_client_error,
         remote::fetch_remote_image,
         remote::open_web_link,
+        notices::open_third_party_notices,
         core::core_list_vaults,
         core::core_open_vault,
         core::core_close_vault,
@@ -187,19 +189,35 @@ pub fn folder_argument<A: Into<OsString>>(args: impl IntoIterator<Item = A>) -> 
 
 /// Opens the folder named on the command line, if any, before the UI asks for vaults, and lets
 /// the webview open it again (R-3.6.34). A folder that can't be opened (or whose path is not
-/// valid UTF-8) leaves the app on its "no vault" screen.
+/// valid UTF-8) leaves the app on its "no vault" screen. A folder in no vault becomes one with
+/// its starter templates in the system's language, the UI's language before the webview runs
+/// (R-3.6.5, R-3.6.146).
 pub fn open_argument<R: Runtime, A: Into<OsString>>(
     app: &tauri::AppHandle<R>,
     args: impl IntoIterator<Item = A>,
+) {
+    open_argument_in(app, args, start::system_locale());
+}
+
+/// [`open_argument`] in the UI language `locale` (`de-CH`), which picks a new vault's starter
+/// templates (R-3.3.3, R-3.1.88).
+pub fn open_argument_in<R: Runtime, A: Into<OsString>>(
+    app: &tauri::AppHandle<R>,
+    args: impl IntoIterator<Item = A>,
+    locale: &str,
 ) {
     let Some(folder) = folder_argument(args) else {
         return;
     };
     let vaults = app.state::<core::Vaults>();
+    let created = core::NewVault {
+        statuses: None,
+        locale: Some(locale.to_owned()),
+    };
     let opened = commands::folder_to_string(folder.clone()).and_then(|path| {
         let path = std::path::Path::new(&path);
         vaults.grant(path);
-        vaults.open(path, Some(app.clone()))
+        vaults.open_creating(path, Some(app.clone()), Some(&created))
     });
     if let Err(error) = opened {
         // The user named a folder that can't be a vault: expected, not a failure of the app.

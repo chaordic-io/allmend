@@ -19,7 +19,7 @@ use crate::commands::{Failure, fail, print};
 /// note three ways with vault-core's merge (R-3.4.1 to R-3.4.14) and writes the result into
 /// `<ours>`, as git expects. Exit 0 always when the three are text, clashes included: they
 /// are kept as a conflict callout (R-3.4.13), never git's markers, so `git pull` never stops on
-/// a note and nothing is dropped (§Q3 (a), assumed 2026-12-03, not confirmed). A version that
+/// a note and nothing is dropped (§Q3 (a), product owner 2026-12-03). A version that
 /// is not UTF-8 text (or can't be read) leaves `<ours>` as it is and exits 1, which git takes
 /// as a conflict, its other side kept in the index.
 pub fn merge_driver(base: &Path, ours: &Path, theirs: &Path, path: &str) -> u8 {

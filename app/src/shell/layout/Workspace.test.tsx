@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import de from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
 import { LOCALE_NAMES } from "../../i18n/locales";
+import { REPOSITORY_URL } from "../../product";
 import { CoreError } from "../../core/errors";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { noteEditors } from "../../test/noteEditors";
@@ -281,6 +282,12 @@ describe("R-3.6.107: the tab shortcuts", () => {
     await userEvent.selectOptions(screen.getByRole("combobox", { name: en["language.label"] }), LOCALE_NAMES["de-DE"]);
     await waitFor(() => {
       expect(menu.labels.at(-1)).toMatchObject({ closeTab: de["menu.closeTab"], copy: de["menu.copy"] });
+    });
+    // The About box's lines too, the source line with the repository's address (R-3.6.145).
+    expect(menu.labels.at(-1)).toMatchObject({
+      aboutLicence: de["about.licence"],
+      aboutSource: de["about.sourceAt"].replace("{url}", REPOSITORY_URL),
+      aboutNotices: de["about.noticesInSettings"],
     });
   });
 

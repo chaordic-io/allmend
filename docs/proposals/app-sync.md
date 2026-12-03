@@ -105,7 +105,8 @@ the claim decisions, both cited below.
     and 2026-11-27-the-cli-credentials-file-is-owner-only-on-windows-through-ic);
   - `clone`, which used to copy the user-file credentials into the vault's
     `.allmend/local/credentials`; since the publishing pass (2026-12-02, §Q12 (a), built) no login
-    is ever written into a vault, and an old vault file is moved out on first use (R-3.3.61, R-3.3.63);
+    is ever written into a vault, and an old vault file is deleted unread on first use, never
+    imported (R-3.3.61, R-3.3.63; confirmed by the product owner 2026-12-03);
   - `watch` (:724) and `claim_confirm` (:681).
 - `remote.json` per vault, never synced (R-3.3.62).
 

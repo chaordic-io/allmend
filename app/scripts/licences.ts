@@ -21,6 +21,8 @@ export interface Exception {
   readonly reason: string;
   /** A file (relative to app/) that must contain `contains`, as what keeps the reason true. */
   readonly guard?: { readonly file: string; readonly contains: string };
+  /** False when its code never reaches the build, so the third-party notices leave it out (scripts/notices.ts). */
+  readonly ships?: false;
 }
 
 export const EXCEPTIONS: readonly Exception[] = [
@@ -31,6 +33,7 @@ export const EXCEPTIONS: readonly Exception[] = [
     reason:
       "never ships: vite.config.ts replaces mermaid's optional ELK layout (elkjs/lib/elk.bundled.js) with a stub (docs/SPEC.md R-3.6.48)",
     guard: { file: "vite.config.ts", contains: '"elkjs/lib/elk.bundled.js": fileURLToPath(new URL("./src/shell/editor/elkStub.ts"' },
+    ships: false,
   },
   {
     path: "node_modules/khroma",

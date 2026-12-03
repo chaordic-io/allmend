@@ -35,7 +35,8 @@ On a stamp of another device (R-3.3.116), nothing in `.allmend/local/` is moved 
 The real fix is keeping the folder out of the sync (`.allmend/.gitignore`, Dropbox's attribute,
 Syncthing's `.stignore`). Where a tool can't (iCloud Drive, OneDrive), the stamp flips between the
 computers and their history logs can land in the tool's conflict copies of the log, which history
-does not read: kept, not merged (§Q1 (a), assumed 2026-12-03, not confirmed).
+does not read: kept, not merged (§Q1 (a); confirmed by the product owner 2026-12-03, decision
+2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed).
 
 ## Alternatives turned down
 
@@ -70,4 +71,5 @@ does not read: kept, not merged (§Q1 (a), assumed 2026-12-03, not confirmed).
   id count as one computer. The stamp also records the names of the computers that stamped it,
   for OneDrive's copies (decision 2026-12-03-sync-tools-and-their-conflict-copy-names-are-data-and-a-copy).
   R-3.3.116, `crates/vault-core/src/vault/device/computer.rs`, tests in
-  `crates/vault-core/src/vault/device/tests.rs`.
+  `crates/vault-core/src/vault/device/tests.rs`. Confirmed by the product owner on 2026-12-03
+  (decision 2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s).

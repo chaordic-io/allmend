@@ -96,11 +96,17 @@ pub enum Label {
     Zoom,
     /// The help label.
     Help,
+    /// The About box's licence line (R-3.6.145; macOS shows it among the credits).
+    AboutLicence,
+    /// The About box's source line: where the source code is.
+    AboutSource,
+    /// The About box's line saying where the third-party licences are.
+    AboutNotices,
 }
 
 impl Label {
-    /// Every label, in the menu's order.
-    pub const ALL: [Self; 22] = [
+    /// Every label: the menu's, in its order, then the About box's lines ([`Self::CREDITS`]).
+    pub const ALL: [Self; 25] = [
         Self::About,
         Self::Services,
         Self::Hide,
@@ -123,7 +129,13 @@ impl Label {
         Self::Minimize,
         Self::Zoom,
         Self::Help,
+        Self::AboutLicence,
+        Self::AboutSource,
+        Self::AboutNotices,
     ];
+
+    /// The About box's credits, in order (R-3.6.145).
+    pub const CREDITS: [Self; 3] = [Self::AboutLicence, Self::AboutSource, Self::AboutNotices];
 
     /// Its id in what the UI sends (`app/src/shell/menu.ts`).
     #[must_use]
@@ -151,6 +163,21 @@ impl Label {
             Self::Minimize => "minimize",
             Self::Zoom => "zoom",
             Self::Help => "help",
+            Self::AboutLicence => "aboutLicence",
+            Self::AboutSource => "aboutSource",
+            Self::AboutNotices => "aboutNotices",
+        }
+    }
+
+    /// Its key in the UI's catalogues: `menu.<id>` for a menu item; the About box's lines are
+    /// Settings → About's own texts (R-3.6.145), which say the same.
+    #[must_use]
+    pub fn catalogue_key(self) -> String {
+        match self {
+            Self::AboutLicence => "about.licence".to_owned(),
+            Self::AboutSource => "about.sourceAt".to_owned(),
+            Self::AboutNotices => "about.noticesInSettings".to_owned(),
+            _ => format!("menu.{}", self.id()),
         }
     }
 
@@ -180,6 +207,12 @@ impl Label {
             Self::Minimize => "Minimize",
             Self::Zoom => "Zoom",
             Self::Help => "Help",
+            Self::AboutLicence => "Allmend is free software under the GNU AGPL 3.0 or later.",
+            // The repository named in the crates' metadata (Cargo.toml `repository`).
+            Self::AboutSource => concat!("Source code: ", env!("CARGO_PKG_REPOSITORY")),
+            Self::AboutNotices => {
+                "The licenses of the third-party software it includes are in Settings, under “About Allmend”."
+            }
         }
     }
 }
@@ -208,6 +241,13 @@ impl Labels {
     #[must_use]
     pub fn text(&self, label: Label) -> &str {
         self.0.get(&label).map_or(label.english(), String::as_str)
+    }
+
+    /// The About box's credits (R-3.6.145): the licence line, where the source is and where the
+    /// third-party licences are, one per line. macOS shows them under the copyright.
+    #[must_use]
+    pub fn credits(&self) -> String {
+        Label::CREDITS.map(|label| self.text(label)).join("\n")
     }
 }
 
@@ -354,6 +394,7 @@ fn standard_item<R: Runtime>(
     app: &AppHandle<R>,
     item: Standard,
     text: &str,
+    labels: &Labels,
 ) -> tauri::Result<PredefinedMenuItem<R>> {
     let text = Some(text);
     match item {
@@ -363,6 +404,7 @@ fn standard_item<R: Runtime>(
                 name: Some(info.name.clone()),
                 version: Some(info.version.to_string()),
                 copyright: app.config().bundle.copyright.clone(),
+                credits: Some(labels.credits()),
                 ..Default::default()
             };
             PredefinedMenuItem::about(app, text, Some(metadata))
@@ -417,7 +459,7 @@ pub fn build<R: Runtime>(
                     Some(accelerator),
                 )?)?,
                 Entry::Standard(item, label) => {
-                    submenu.append(&standard_item(app, item, labels.text(label))?)?;
+                    submenu.append(&standard_item(app, item, labels.text(label), labels)?)?;
                 }
                 Entry::Separator => submenu.append(&PredefinedMenuItem::separator(app)?)?,
             }
@@ -598,15 +640,15 @@ mod tests {
         let catalogue: HashMap<String, String> =
             serde_json::from_str(include_str!("../../src/i18n/locales/en-US.json"))?;
         for label in Label::ALL {
-            let key = format!("menu.{}", label.id());
-            assert_eq!(
-                catalogue.get(&key).map(String::as_str),
-                Some(label.english()),
-                "{key}"
-            );
+            let key = label.catalogue_key();
+            // The source line's address is the crates' repository (R-3.6.145).
+            let text = catalogue
+                .get(&key)
+                .map(|t| t.replace("{url}", env!("CARGO_PKG_REPOSITORY")));
+            assert_eq!(text.as_deref(), Some(label.english()), "{key}");
         }
         let menu_keys = catalogue.keys().filter(|k| k.starts_with("menu.")).count();
-        assert_eq!(menu_keys, Label::ALL.len());
+        assert_eq!(menu_keys, Label::ALL.len() - Label::CREDITS.len());
         Ok(())
     }
 
@@ -627,5 +669,41 @@ mod tests {
         assert_eq!(labels.text(Label::Paste), "Paste");
         assert_eq!(labels.text(Label::Quit), "Quit Allmend");
         assert_eq!(Labels::default().text(Label::CloseWindow), "Close Window");
+    }
+
+    #[test]
+    fn r_3_6_145_the_about_box_names_the_licence_the_source_and_the_notices() {
+        let english = Labels::default().credits();
+        assert_eq!(
+            english.lines().collect::<Vec<_>>(),
+            [
+                "Allmend is free software under the GNU AGPL 3.0 or later.",
+                "Source code: https://github.com/chaordic-io/allmend",
+                "The licenses of the third-party software it includes are in Settings, under “About Allmend”.",
+            ]
+        );
+        // The address is the crates' repository, never typed twice.
+        assert!(english.contains(env!("CARGO_PKG_REPOSITORY")));
+        // In the UI's language once it has sent its texts; a line it left blank stays English.
+        let sent: BTreeMap<String, String> = [
+            (
+                "aboutLicence",
+                "Allmend ist freie Software unter der GNU AGPL 3.0 oder neuer.",
+            ),
+            (
+                "aboutSource",
+                "Quellcode: https://github.com/chaordic-io/allmend",
+            ),
+            ("aboutNotices", " "),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let german = Labels::from_ui(&sent).credits();
+        assert!(german.starts_with("Allmend ist freie Software"), "{german}");
+        assert!(
+            german.ends_with("in Settings, under “About Allmend”."),
+            "{german}"
+        );
     }
 }

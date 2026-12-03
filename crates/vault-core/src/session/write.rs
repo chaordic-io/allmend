@@ -205,6 +205,7 @@ impl Session {
             | Op::UnmarkProcedure { .. }
             | Op::SetDailyTemplate { .. }
             | Op::SetHistoryDays { .. }
+            | Op::AddStarterTemplates { .. }
             | Op::Bookmark { .. }
             | Op::Unbookmark { .. }
             | Op::MoveBookmark { .. }

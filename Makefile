@@ -24,6 +24,8 @@ MISE_PATHS = $(shell PATH='$(SHELL_PATH)' mise bin-paths 2>/dev/null | paste -sd
 export PATH = $(if $(MISE_PATHS),$(MISE_PATHS):)$(SHELL_PATH)
 endif
 APP_DEPS := app/node_modules/.package-lock.json
+# The web core's JavaScript adapters' installed dependencies, likewise.
+WASM_JS_DEPS := crates/vault-wasm/js/node_modules/.package-lock.json
 # Line coverage floors; raise them, never lower them to let a change through.
 COVERAGE_MIN := 90
 # The Tauri shell (crate vault-app, binary allmend-app): main/run, the native folder dialog and X11 hotkey registration need a real
@@ -32,9 +34,9 @@ COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: setup setup-test tools name-check licence-check image smoke bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+.PHONY: setup setup-test tools name-check licence-check notices-check image smoke bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
 
-check: setup-test bundle-smoke-test name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
+check: setup-test bundle-smoke-test name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
 
 # Everything building and testing needs, in one command: the pinned tools (mise), the Rust
 # components and targets, the system libraries (sudo), npm packages, Playwright browsers and
@@ -155,8 +157,11 @@ deny:
 	cargo deny --locked check -A license-exception-not-encountered
 	cargo deny --manifest-path crates/vault-core/fuzz/Cargo.toml --config deny.toml --locked check licenses advisories bans sources
 
+# The starter templates (crates/vault-core/src/vault/starter/<locale>/*.md, R-3.1.88) are per-locale
+# text catalogues like the UI's locales: a language's variants (en-US/en-GB, de-DE/de-CH) share
+# most of their words by nature, so they are left out as the catalogues are.
 dup: $(APP_DEPS)
-	$(JSCPD) --min-tokens 60 --threshold 0 --reporters console --exit-code 1 --ignore "**/locales/*.json,**/snapshots/**,**/golden/**,**/proptest-regressions/**,**/coverage/**" crates app/src app/src-tauri/src
+	$(JSCPD) --min-tokens 60 --threshold 0 --reporters console --exit-code 1 --ignore "**/locales/*.json,**/vault/starter/*/*.md,**/snapshots/**,**/golden/**,**/proptest-regressions/**,**/coverage/**" crates app/src app/src-tauri/src
 
 discipline-check:
 	$(DISCIPLINE) check
@@ -185,6 +190,12 @@ app-audit: $(APP_DEPS)
 # Cargo; E6). Exceptions, each pinned to a version with its reason, are in app/scripts/licences.ts.
 app-licences:
 	cd app && node scripts/licences.ts ../deny.toml package-lock.json ../crates/vault-wasm/js/package-lock.json
+
+# THIRD-PARTY-NOTICES.txt (R-3.6.145): generated as for a bundle (cargo-about over the app's and
+# the CLI's crates, the npm lockfiles' shipped packages) and checked to list every crate `cargo tree`
+# resolves for them and every shipped package, without writing it (app/scripts/notices.ts).
+notices-check: $(APP_DEPS) $(WASM_JS_DEPS)
+	cd app && node scripts/notices.ts --check
 
 # The production web build and the desktop binary (unbundled; packaging comes with releases).
 app-build: $(APP_DEPS) wasm
@@ -229,7 +240,9 @@ smoke: image
 	deploy/smoke.sh $(ALLMEND_SERVER_IMAGE)
 
 # The desktop bundles for Linux (deb, rpm, AppImage), unsigned, into target/release/bundle/, each
-# with the `allmend` CLI beside the app (tauri.bundle.json, app/scripts/sidecar.ts; R-3.6.74).
+# with the `allmend` CLI beside the app (tauri.bundle.json, app/scripts/sidecar.ts; R-3.6.74) and
+# THIRD-PARTY-NOTICES.txt among its resources, written first (app/scripts/notices.ts, cargo-about;
+# R-3.6.145).
 # APPIMAGE_EXTRACT_AND_RUN lets linuxdeploy run without FUSE (containers, CI).
 # The old bundles are removed first: every build has the same file names, so a failed build must
 # not leave an earlier one looking current.
@@ -246,9 +259,8 @@ bundles: $(APP_DEPS) wasm
 bundle-smoke:
 	sh scripts/bundle-smoke.sh
 
-# The web client's core: vault-core as WASM (crates/vault-wasm) and its JavaScript storage adapters.
-WASM_JS_DEPS := crates/vault-wasm/js/node_modules/.package-lock.json
-
+# The web client's core: vault-core as WASM (crates/vault-wasm) and its JavaScript storage adapters
+# (WASM_JS_DEPS is set near the top, with APP_DEPS).
 $(WASM_JS_DEPS): crates/vault-wasm/js/package.json crates/vault-wasm/js/package-lock.json | tools
 	cd crates/vault-wasm/js && npm ci
 

@@ -23,7 +23,7 @@
 //! copy is never the only version of something and hidden for it. A name whose `{host}` is no
 //! computer name known to share the vault (`Project-ideas.md`, `Standup-2026-12-03.md`) is
 //! only a *possible* copy ([`CopyOf::certain`] false): it stays a note, and lint says it may
-//! be one (R-3.1.86, assumed 2026-12-03, not confirmed).
+//! be one (R-3.1.86; review question 25, product owner 2026-12-03).
 
 use std::collections::HashSet;
 

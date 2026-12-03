@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import type { MessageKey } from "../i18n/messages";
 import { useT } from "../i18n/useT";
 import type { ShellMenu } from "../platform/api";
+import { REPOSITORY_URL } from "../product";
 import type { Platform } from "../shortcuts/keymap";
 import { saveOpenEditors } from "./editor/openEditor";
 
@@ -34,6 +35,10 @@ export const MENU_LABELS = {
   minimize: "menu.minimize",
   zoom: "menu.zoom",
   help: "menu.help",
+  // The About box's credits (R-3.6.145), Settings → About's own texts.
+  aboutLicence: "about.licence",
+  aboutSource: "about.sourceAt",
+  aboutNotices: "about.noticesInSettings",
 } as const satisfies Record<string, MessageKey>;
 
 /**
@@ -53,7 +58,7 @@ export function useAppMenu(menu: ShellMenu | null, tabCount: number, closeTab: (
   const t = useT();
   useEffect(() => {
     if (menu === null) return;
-    const labels = Object.fromEntries(Object.entries(MENU_LABELS).map(([id, key]) => [id, t(key)]));
+    const labels = Object.fromEntries(Object.entries(MENU_LABELS).map(([id, key]) => [id, t(key, { url: REPOSITORY_URL })]));
     // A refusal is reported by the platform adapter; the menu keeps its earlier labels.
     menu.setLabels(labels).catch(() => undefined);
   }, [menu, t]);

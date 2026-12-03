@@ -23,7 +23,8 @@ and deny.toml's allow list was written for a proprietary product.
   `.gitattributes` (`-text`); `NOTICE` carries the holder's copyright line and the "or later"
   statement from the licence's "How to Apply"; `TRADEMARKS.md` keeps the name out of the licence.
   The holder, the per-file form and the trademark notice are the owner's questions Q1–Q3 of the
-  proposal, built on the recommended answers *(assumed 2026-12-02, not confirmed)*.
+  proposal, built on the recommended answers (assumed 2026-12-02; confirmed by the product owner
+  2026-12-03, decision 2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s).
 - Every source file (`.rs .ts .tsx .js .mjs .cjs .css .sh`) starts with
   `SPDX-License-Identifier: AGPL-3.0-or-later` (after a shebang). SQL migrations don't: sqlx checks
   an applied migration's checksum, so an edited migration breaks every existing database.

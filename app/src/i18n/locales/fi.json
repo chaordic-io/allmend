@@ -446,6 +446,11 @@
   "template.useDaily": "Käytä päivittäisten muistiinpanojen pohjana",
   "template.dailySet": "Päivän muistiinpano luodaan tästä lähtien pohjasta ”{name}”.",
   "template.dailyFailed": "Päivittäisten muistiinpanojen pohjaa ei voitu asettaa. {reason}",
+  "template.addStarters": "Lisää aloituspohjat",
+  "template.addStartersTo": "Lisää aloituspohjat vaultiin {vault}",
+  "template.startersAdded": "{count, plural, one {Vaultiin {vault} lisättiin yksi aloituspohja.} other {Vaultiin {vault} lisättiin # aloituspohjaa.}}",
+  "template.startersThere": "Vaultissa {vault} on jo kaikki aloituspohjat.",
+  "template.startersFailed": "Aloituspohjia ei voitu lisätä vaultiin {vault}. {reason}",
   "slash.template": "Pohja",
   "slash.template.keywords": "pohja malli template snippet lisää",
   "bookmarks.title": "Kirjanmerkit",
@@ -1506,5 +1511,12 @@
   "settings.gitMerge.cancel": "Peruuta",
   "settings.gitMerge.write": "Kirjoita",
   "settings.gitMerge.written": "Valmis. Nyt git yhdistää tämän vaultin muistiinpanot Allmendin yhdistämisellä.",
-  "settings.gitMerge.done": "Käytössä: git yhdistää tämän vaultin muistiinpanot Allmendin yhdistämisellä."
+  "settings.gitMerge.done": "Käytössä: git yhdistää tämän vaultin muistiinpanot Allmendin yhdistämisellä.",
+  "about.licence": "Allmend on vapaa ohjelmisto, ja sen lisenssi on GNU AGPL 3.0 tai uudempi.",
+  "about.source": "Lähdekoodi",
+  "about.sourceAt": "Lähdekoodi: {url}",
+  "about.notices": "Kolmansien osapuolten lisenssit",
+  "about.noticesInSettings": "Mukana tulevien kolmansien osapuolten ohjelmistojen lisenssit löydät Asetuksista kohdasta ”Tietoja ohjelmasta Allmend”.",
+  "about.noticesMissing": "Tässä versiossa ei ole kolmansien osapuolten lisenssejä, mutta asennetussa sovelluksessa ne ovat mukana.",
+  "about.noticesFailed": "Kolmansien osapuolten lisenssejä ei voitu avata: {reason}"
 }

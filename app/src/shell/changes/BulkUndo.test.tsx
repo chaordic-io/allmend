@@ -59,14 +59,7 @@ function withTeam() {
   const team = "v-team" as VaultId;
   core.data.vaults = [
     ...core.data.vaults,
-    {
-      id: team,
-      name: "Team",
-      location: { kind: "folder", path: "/home/me/Team" },
-      week_start: "monday",
-      statuses: [],
-      history_days: 30,
-    },
+    { ...VAULT, id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, statuses: [] },
   ];
   core.data.history = [
     ...core.data.history.slice(0, 1),

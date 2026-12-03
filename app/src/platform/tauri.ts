@@ -36,7 +36,7 @@ export function remoteImageBlob(body: ArrayBuffer): Blob {
 }
 
 /** Shell commands and events (app/src-tauri/src/commands.rs, lib.rs). */
-export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file", loadRemoteImage: "fetch_remote_image", openWebLink: "open_web_link", takeCaptureRequest: "take_capture_request", closeWindow: "close_window", setMenuLabels: "set_menu_labels" } as const;
+export const SHELL_COMMANDS = { appInfo: "app_info", pickFolder: "pick_vault_folder", reportError: "report_client_error", openFile: "core_open_file", loadRemoteImage: "fetch_remote_image", openWebLink: "open_web_link", openThirdPartyNotices: "open_third_party_notices", takeCaptureRequest: "take_capture_request", closeWindow: "close_window", setMenuLabels: "set_menu_labels" } as const;
 export const QUICK_CAPTURE_EVENT = "shell://quick-capture";
 /** The app menu's "Close Tab" (app/src-tauri/src/menu.rs, R-3.6.107). */
 export const CLOSE_TAB_EVENT = "shell://close-tab";
@@ -162,6 +162,7 @@ export function createTauriPlatform(): PlatformApi {
     openFile: (vault, path) => invokeShell(report, "openFile", SHELL_COMMANDS.openFile, { vault, path }, () => undefined),
     loadRemoteImage: (url) => invokeShell(report, "loadRemoteImage", SHELL_COMMANDS.loadRemoteImage, { url }, (raw) => remoteImageBlob(raw as ArrayBuffer)),
     openWebLink: (url) => invokeShell(report, "openWebLink", SHELL_COMMANDS.openWebLink, { url }, () => undefined),
+    openThirdPartyNotices: () => invokeShell(report, "openThirdPartyNotices", SHELL_COMMANDS.openThirdPartyNotices, {}, () => undefined),
     agents: createTauriAgents(report),
     menu: {
       onCloseTab: (listener) => listenWhileActive(report, CLOSE_TAB_EVENT, listener).stop,

@@ -45,6 +45,8 @@ printf '#!/bin/sh\nexit 0\n' > "$dir/bin/mise"
 chmod +x "$dir/bin/mise"
 if out=$(PATH="$dir/bin" sh "$setup" --check build 2>&1); then fail "--check build passed without cargo"; fi
 echo "$out" | grep -q "wasm-bindgen (from mise.toml)" || fail "--check build does not name wasm-bindgen: $out"
+# The bundles' third-party notices need cargo-about (R-3.6.145).
+echo "$out" | grep -q "cargo-about (from mise.toml)" || fail "--check build does not name cargo-about: $out"
 
 # --ensure outside a terminal (CI, a pipe): says what is missing and how to install it, installs
 # nothing, and fails, unless ALLMEND_AUTO_SETUP=1 asks it to install.

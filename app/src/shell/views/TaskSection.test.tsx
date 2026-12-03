@@ -4,18 +4,18 @@ import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { describe, expect, it } from "vitest";
 import { CoreProvider } from "../../core/CoreProvider";
-import type { DateValueText, NotePath, PlainDate, VaultId, VaultScope, VaultSummary } from "../../core/types";
+import type { DateValueText, NotePath, PlainDate, VaultScope, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { PlatformProvider } from "../../platform/PlatformProvider";
 import { createDemoCore } from "../../test/demoData";
-import { task, VAULT } from "../../test/fakeCore";
+import { task, VAULT, vaultSummary } from "../../test/fakeCore";
 import { appStateOf, createFakePlatform, present, ready, renderApp } from "../../test/render";
 import { AppStateProvider } from "../AppState";
 import { LONG_LIST } from "../tasks/TaskList";
 import { ToastProvider } from "../Toast";
 import { TaskQueryView } from "./TaskSection";
 
-const TEAM: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 };
+const TEAM: VaultSummary = vaultSummary("v-team", "Team");
 
 describe("R-3.6.31: an \"All vaults\" list with a vault whose query fails", () => {
   it("names that vault and its error above the other vaults' tasks", async () => {

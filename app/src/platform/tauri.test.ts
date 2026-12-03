@@ -109,6 +109,24 @@ describe("the Tauri platform adapter", () => {
     });
   });
 
+  it("R-3.6.145: opens the third-party notices through the shell; a build without them is expected, not reported", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    let refuse: unknown = null;
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Tauri rejects invoke with the command's serialized error value, not an Error
+      if (cmd === SHELL_COMMANDS.openThirdPartyNotices && refuse !== null) throw refuse;
+      return null;
+    });
+    const platform = createTauriPlatform();
+    await present(platform.openThirdPartyNotices)();
+    expect(calls).toEqual([{ cmd: SHELL_COMMANDS.openThirdPartyNotices, args: {} }]);
+    refuse = { code: "notFound", message: "this build carries no third-party notices" };
+    calls.length = 0;
+    await expect(present(platform.openThirdPartyNotices)()).rejects.toMatchObject({ code: "notFound" });
+    expect(calls.map((c) => c.cmd)).toEqual([SHELL_COMMANDS.openThirdPartyNotices]);
+  });
+
   it("R-3.6.4: calls back when the global quick-capture hotkey fires, until stopped", async () => {
     mockIPC(() => undefined, { shouldMockEvents: true });
     const listener = vi.fn();

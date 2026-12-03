@@ -71,8 +71,9 @@ test("R-3.6.114, R-3.10.42: an agent's edits through the CLI are undone together
   if (root === undefined) throw new Error("the desktop vault has a folder");
   const landing = await vault.read("Landing page.md");
   const meeting = await vault.read("Meeting notes.md");
-  // The agent works as one without MCP does (R-3.3.84).
-  for (const [note, text] of [["Landing page", "Scout drafted this line."], ["Meeting notes", "Scout added an agenda item."]] as const)
+  // The agent works as one without MCP does (R-3.3.84). By path: a new vault also has the
+  // starter template templates/Meeting notes.md (R-3.3.3, R-3.1.88).
+  for (const [note, text] of [["Landing page.md", "Scout drafted this line."], ["Meeting notes.md", "Scout added an agenda item."]] as const)
     execFileSync(cliBinary, ["note", "append", note, text, "--as", "agent:scout", "--vault", root], { encoding: "utf8" });
   await expect.poll(() => vault.read("Meeting notes.md")).toContain("Scout added an agenda item.");
 

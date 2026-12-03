@@ -18,7 +18,10 @@ use vault_core::session::{ApiError, MAX_ATTACHMENT_BYTES, Session};
 use vault_core::vault::{NativeFs, UndoOutcome, Vault, VaultConfig, VaultEnv, VaultError};
 use vault_mcp::{McpServer, ToolError, VaultService};
 
-use crate::cli::{Args, AsArgs, Command, EditArgs, FolderCommand, HistoryCommand, ProjectCommand};
+use crate::cli::{
+    Args, AsArgs, Command, EditArgs, FolderCommand, HistoryCommand, ProjectCommand,
+    TemplatesCommand,
+};
 use crate::output;
 use crate::remote;
 
@@ -172,11 +175,21 @@ pub(crate) fn system_locale() -> String {
 }
 
 fn locale_from(var: impl Fn(&str) -> Option<String>) -> String {
+    first_locale_var(var, |v| v != "C" && v != "POSIX" && !v.starts_with("C."))
+        .unwrap_or_else(|| vault_core::session::SEARCH_DEFAULT_LOCALE.to_owned())
+}
+
+/// The first of `LC_ALL`, `LC_MESSAGES` and `LANG` (in that order) that `var` gives, is not
+/// empty (or only blanks) and passes `keep`: the one walk of the system's locale variables
+/// (R-3.2.29, R-3.3.3).
+fn first_locale_var(
+    var: impl Fn(&str) -> Option<String>,
+    keep: impl Fn(&str) -> bool,
+) -> Option<String> {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .filter_map(var)
-        .find(|v| !v.is_empty() && v != "C" && v != "POSIX" && !v.starts_with("C."))
-        .unwrap_or_else(|| vault_core::session::SEARCH_DEFAULT_LOCALE.to_owned())
+        .find(|v| !v.trim().is_empty() && keep(v))
 }
 
 /// `allmend index status|rebuild|update` (R-3.3.76, R-3.2.48).
@@ -375,7 +388,17 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             timezone,
             git,
             dry_run,
-        } => init(given, path, name, &timezone, git, dry_run, json, out),
+            locale,
+        } => init(
+            given,
+            path,
+            name,
+            &timezone,
+            (git, dry_run),
+            locale.as_deref(),
+            json,
+            out,
+        ),
         Command::MergeDriver {
             base,
             ours,
@@ -440,7 +463,10 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
         Command::Index { command } => index(given, &command, json, out),
         Command::ExtractPdf { start, memory } => extract_pdf(start, memory, out),
         Command::Daily { date } => daily(given, date.as_deref(), json, out),
-        Command::Templates => crate::notes::templates(given, json, out),
+        Command::Templates { command: None } => crate::notes::templates(given, json, out),
+        Command::Templates {
+            command: Some(TemplatesCommand::AddStarter { locale }),
+        } => crate::notes::add_starter(given, locale.as_deref(), json, out),
         Command::Stats {
             kind,
             days,
@@ -770,14 +796,30 @@ fn fields(
     fields
 }
 
+/// The locale the starter templates are written in (R-3.3.3, R-3.3.121): `--locale`, else the
+/// system's (`LC_ALL`, then `LC_MESSAGES`, then `LANG`, the first set and not empty), else none
+/// (which gets en-US).
+pub(crate) fn starter_locale(given: Option<&str>) -> String {
+    starter_locale_from(given, |k| std::env::var(k).ok())
+}
+
+/// [`starter_locale`] over the environment `var`. `C` and `POSIX` are kept: the starter set
+/// maps them to en-US.
+fn starter_locale_from(given: Option<&str>, var: impl Fn(&str) -> Option<String>) -> String {
+    given.map_or_else(
+        || first_locale_var(var, |_| true).unwrap_or_default(),
+        str::to_owned,
+    )
+}
+
 #[allow(clippy::too_many_arguments)] // the command's own options, passed on as they came
 fn init(
     given: Option<&Path>,
     path: Option<PathBuf>,
     name: Option<String>,
     timezone: &str,
-    git: bool,
-    dry_run: bool,
+    (git, dry_run): (bool, bool),
+    locale: Option<&str>,
     json: bool,
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
@@ -821,7 +863,15 @@ fn init(
     // assumed 2026-11-28).
     let mut config = VaultConfig::new(name.clone(), timezone);
     config.statuses = Some(vault_core::vault::default_statuses());
-    Vault::init(Arc::new(native_fs(&root)), config, &Actor::Cli, env()?).map_err(|e| match e {
+    let starters = vault_core::vault::starter::starter_set(&starter_locale(locale));
+    Vault::init_with_starters(
+        Arc::new(native_fs(&root)),
+        config,
+        starters,
+        &Actor::Cli,
+        env()?,
+    )
+    .map_err(|e| match e {
         VaultError::AlreadyInitialised => fail(1, e.to_string()),
         e => vault_failure(&e),
     })?;
@@ -1336,8 +1386,8 @@ mod tests {
             Some(root.clone()),
             Some("T".into()),
             "UTC",
-            false,
-            false,
+            (false, false),
+            Some("en-US"),
             false,
             &mut Vec::new(),
         )
@@ -1414,6 +1464,50 @@ mod tests {
         assert_eq!(vault_core::session::SEARCH_DEFAULT_LOCALE, "en-US");
     }
 
+    /// `starter_locale_from` with `--locale` `given` over a fixed environment.
+    fn starter_in(given: Option<&str>, env: &[(&str, &str)]) -> String {
+        starter_locale_from(given, |k| {
+            env.iter()
+                .find(|(name, _)| *name == k)
+                .map(|(_, v)| (*v).to_owned())
+        })
+    }
+
+    #[test]
+    fn r_3_3_3_the_starter_locale_is_the_option_else_the_first_set() {
+        // R-3.3.3, R-3.3.121: `--locale`, then `LC_ALL`, then `LC_MESSAGES`, then `LANG`, the
+        // first set and not empty; `C` is kept (the starter set gives it en-US).
+        let all = [
+            ("LC_ALL", "fr_FR.UTF-8"),
+            ("LC_MESSAGES", "it_IT.UTF-8"),
+            ("LANG", "de_DE.UTF-8"),
+        ];
+        assert_eq!(starter_in(Some("sv"), &all), "sv");
+        assert_eq!(starter_in(None, &all), "fr_FR.UTF-8");
+        assert_eq!(starter_in(None, &all[1..]), "it_IT.UTF-8");
+        assert_eq!(starter_in(None, &all[2..]), "de_DE.UTF-8");
+        assert_eq!(
+            starter_in(
+                None,
+                &[
+                    ("LC_ALL", ""),
+                    ("LC_MESSAGES", "  "),
+                    ("LANG", "nl_NL.UTF-8")
+                ]
+            ),
+            "nl_NL.UTF-8"
+        );
+        assert_eq!(
+            starter_in(None, &[("LC_ALL", "C"), ("LANG", "de_DE.UTF-8")]),
+            "C"
+        );
+        assert_eq!(starter_in(None, &[]), "");
+        assert!(std::ptr::eq(
+            vault_core::vault::starter::starter_set(&starter_in(None, &[("LANG", "C")])),
+            vault_core::vault::starter::starter_set("en-US")
+        ));
+    }
+
     /// `edit <id>` with `--context`/`--uncontext` as given, everything else left out.
     fn edit_of(id: &str, context: &[&str], uncontext: &[&str]) -> EditArgs {
         let owned = |l: &[&str]| l.iter().map(|x| (*x).to_owned()).collect();
@@ -1446,8 +1540,8 @@ mod tests {
             None,
             Some("T".into()),
             "UTC",
-            false,
-            false,
+            (false, false),
+            Some("en-US"),
             false,
             &mut Vec::new(),
         )

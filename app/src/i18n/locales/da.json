@@ -446,6 +446,11 @@
   "template.useDaily": "Brug som skabelon til daglige noter",
   "template.dailySet": "Dagens note tager nu udgangspunkt i »{name}«, når den oprettes.",
   "template.dailyFailed": "Skabelonen til daglige noter kunne ikke indstilles. {reason}",
+  "template.addStarters": "Tilføj startskabeloner",
+  "template.addStartersTo": "Tilføj startskabeloner til {vault}",
+  "template.startersAdded": "{count, plural, one {Der er tilføjet én startskabelon til {vault}.} other {Der er tilføjet # startskabeloner til {vault}.}}",
+  "template.startersThere": "{vault} har allerede alle startskabelonerne.",
+  "template.startersFailed": "Startskabelonerne kunne ikke tilføjes til {vault}. {reason}",
   "slash.template": "Skabelon",
   "slash.template.keywords": "skabelon template snippet tekstblok indsæt",
   "bookmarks.title": "Bogmærker",
@@ -1506,5 +1511,12 @@
   "settings.gitMerge.cancel": "Annuller",
   "settings.gitMerge.write": "Skriv",
   "settings.gitMerge.written": "Færdig. Nu fletter git noterne i denne vault med Allmends fletning.",
-  "settings.gitMerge.done": "Konfigureret: git fletter noterne i denne vault med Allmends fletning."
+  "settings.gitMerge.done": "Konfigureret: git fletter noterne i denne vault med Allmends fletning.",
+  "about.licence": "Allmend er fri software under GNU AGPL 3.0 eller nyere.",
+  "about.source": "Kildekode",
+  "about.sourceAt": "Kildekode: {url}",
+  "about.notices": "Tredjepartslicenser",
+  "about.noticesInSettings": "Licenserne for den medfølgende tredjepartssoftware finder du i Indstillinger under »Om Allmend«.",
+  "about.noticesMissing": "Tredjepartslicenserne følger ikke med i denne version, men det gør de i den installerede app.",
+  "about.noticesFailed": "Tredjepartslicenserne kunne ikke åbnes: {reason}"
 }

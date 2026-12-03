@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Templates in the app (R-3.6.104; docs/proposals/notes-round.md §3.1): the template picker, and the
 // flows that use it — "New note from template…" (the notes tree's "+" and a folder's menu, the one
-// field's command), "Add tasks from template…" (a task list's "…") and "Use as daily template" (a
-// template's row menu). The core lists the templates, expands them and writes every change
+// field's command), "Add tasks from template…" (a task list's "…"), "Use as daily template" (a
+// template's row menu) and "Add starter templates" (R-3.6.146: Settings and the templates folder's menu). The core lists the templates, expands them and writes every change
 // (R-3.10.39): the UI never reads or fills a template's text itself.
 import { useCallback, useId, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
-import type { NotePath, NoteSummary, TaskTarget, VaultId } from "../../core/types";
+import type { NotePath, NoteSummary, TaskTarget, VaultId, VaultSummary } from "../../core/types";
 import { useList, useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
 import { useAppState, useInVault } from "../AppState";
@@ -292,6 +292,42 @@ export function useSetDailyTemplate(): (vault: VaultId, template: NoteSummary) =
       );
     },
     [core, bump, undoToast, toast, t, list],
+  );
+}
+
+/** Whether `folder` (a notes tree path) is `vault`'s templates folder (R-3.6.146): the config's name, letter case ignored. */
+export function isTemplatesFolder(vault: VaultSummary, folder: string): boolean {
+  const plain = (path: string) => path.replace(/^\/+|\/+$/g, "").toLowerCase();
+  return plain(vault.templates) !== "" && plain(folder) === plain(vault.templates);
+}
+
+/**
+ * "Add starter templates" (R-3.6.146): the core writes the starter templates the vault lacks, in
+ * the app's language (R-3.10.50); a toast says how many, with Undo, or that all are there.
+ */
+export function useAddStarterTemplates(): (vault: VaultSummary) => void {
+  const t = useT();
+  const list = useList();
+  const intl = useIntl();
+  const core = useCore();
+  const toast = useToast();
+  const undoToast = useUndoToast();
+  const { bump } = useAppState();
+  return useCallback(
+    (vault) => {
+      core.applyOps(vault.id, [{ kind: "add_starter_templates", locale: intl.locale }]).then(
+        (result) => {
+          bump();
+          const count = result.files.length;
+          if (count === 0) toast({ text: t("template.startersThere", { vault: vault.name }) });
+          else undoToast(vault.id, result, t("template.startersAdded", { count, vault: vault.name }));
+        },
+        (raw: unknown) => {
+          toast({ text: t("template.startersFailed", { vault: vault.name, reason: errorReason(t, list, toCoreError(raw)) }) });
+        },
+      );
+    },
+    [core, bump, undoToast, toast, t, list, intl.locale],
   );
 }
 

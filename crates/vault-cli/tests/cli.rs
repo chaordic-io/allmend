@@ -105,6 +105,15 @@ fn ok_in(dir: &Path, lang: &str, args: &[&str]) -> String {
     r.out
 }
 
+/// Runs `args` (an `init`, no `--vault`) in `cwd` with the system's language `lang`; it must
+/// succeed without logging an error it did not expect (E9).
+fn init_ok(cwd: &Path, args: &[&str], lang: &str) {
+    let r = run_with(cwd, args, "UTC", lang);
+    assert_eq!(r.code, 0, "{args:?}: {}{}", r.out, r.err);
+    let errors = test_support::error_log_lines(&r.err);
+    assert!(errors.is_empty(), "{args:?} logged errors: {errors:#?}");
+}
+
 fn json(dir: &Path, args: &[&str]) -> Value {
     json_in(dir, LANG, args)
 }
@@ -2744,6 +2753,9 @@ fn r_3_3_98_daily_prints_and_creates_the_day_s_note_once() {
     // with its date as its title only when it is missing; `--json` says whether it was made.
     let tmp = init();
     let dir = tmp.path();
+    // Init writes the starter templates (R-3.3.3); the day's note is the Daily note's (R-3.3.98),
+    // whose file this test removes to see the plain date heading.
+    std::fs::remove_file(dir.join("templates/Daily note.md")).unwrap();
     assert_eq!(
         ok(dir, &["daily", "--date", "2026-11-30"]),
         "daily/2026-11-30.md\n"
@@ -2867,6 +2879,8 @@ fn r_3_10_39_templates_lists_and_note_new_template_expands() {
     // tasks until copied, and lint passes over them.
     let tmp = init();
     let dir = tmp.path();
+    // Init writes the starter templates (R-3.3.3, R-3.1.88); this test lists its own alone.
+    std::fs::remove_dir_all(dir.join("templates")).unwrap();
     std::fs::create_dir_all(dir.join("templates")).unwrap();
     std::fs::write(
         dir.join("templates/Meeting.md"),
@@ -3554,8 +3568,9 @@ fn r_3_3_108_stats_and_graph_from_the_command_line() {
     std::fs::write(d.join("a/One.md"), "# One\n\n[[Hub]] and [[Nowhere]].\n").unwrap();
     std::fs::write(d.join("a/Two.md"), "# Two\n\n[[Hub]]\n").unwrap();
     let both = ok(d, &["stats"]);
+    // Init writes eight starter templates (R-3.3.3, R-3.1.88): notes, and orphans, too.
     assert!(
-        both.starts_with("Notes: 8, links: 2, broken links: 1, orphans: 5\n"),
+        both.starts_with("Notes: 16, links: 2, broken links: 1, orphans: 13\n"),
         "{both}"
     );
     assert!(both.contains("Tasks: "), "{both}");
@@ -3946,5 +3961,90 @@ fn r_3_3_115_without_the_account_s_device_the_cli_stamps_nothing() {
     assert!(
         !file.exists(),
         "the CLI only reads the device, never makes it"
+    );
+}
+
+/// The template notes' paths, sorted, as `allmend templates --json` lists them.
+fn template_paths(dir: &Path) -> Vec<String> {
+    let mut paths: Vec<String> = json(dir, &["templates"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["path"].as_str().unwrap().to_owned())
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn r_3_3_3_init_writes_the_starter_templates_in_the_system_s_language() {
+    // R-3.3.3, R-3.3.121, R-3.1.88: the system's language (`LANG`), else `--locale`; `C` is
+    // en-US. Each is a change by `cli`, and a new vault is lint-clean.
+    let tmp = tempfile::tempdir().unwrap();
+    let ch = tmp.path().join("ch");
+    init_ok(tmp.path(), &["init", ch.to_str().unwrap()], "de_CH.UTF-8");
+    let paths = template_paths(&ch);
+    assert_eq!(paths.len(), 8, "{paths:?}");
+    assert!(
+        paths.contains(&"templates/Sitzungsnotizen.md".to_owned()),
+        "{paths:?}"
+    );
+    assert!(read(&ch, "templates/Sitzungsnotizen.md").contains("## Traktanden\n"));
+    assert_eq!(actors(&ch, "templates/Sitzungsnotizen.md"), ["cli"]);
+    let r = vault(&ch, &["lint"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+
+    let fr = tmp.path().join("fr");
+    init_ok(
+        tmp.path(),
+        &["init", fr.to_str().unwrap(), "--locale", "fr"],
+        "de_CH.UTF-8",
+    );
+    assert!(fr.join("templates/Compte rendu de réunion.md").is_file());
+
+    let c = tmp.path().join("c");
+    init_ok(tmp.path(), &["init", c.to_str().unwrap()], "C");
+    assert!(c.join("templates/Meeting notes.md").is_file());
+    assert!(c.join("templates/1-1 notes.md").is_file());
+}
+
+#[test]
+fn r_3_3_121_templates_add_starter_adds_only_the_missing_ones() {
+    // R-3.3.121, R-3.10.50: a deleted starter comes back only when asked for; an edited one is
+    // never overwritten; nothing missing writes nothing; the day's note is the Daily note's.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::remove_file(dir.join("templates/Weekly review.md")).unwrap();
+    std::fs::write(dir.join("templates/Meeting notes.md"), "# Our meetings\n").unwrap();
+    // Opening the vault again writes nothing back (R-3.1.88).
+    assert_eq!(template_paths(dir).len(), 7);
+    assert_eq!(
+        ok(dir, &["templates", "add-starter", "--locale", "en-US"]),
+        "Added templates/Weekly review.md\n"
+    );
+    assert_eq!(read(dir, "templates/Meeting notes.md"), "# Our meetings\n");
+    assert!(read(dir, "templates/Weekly review.md").starts_with("# Weekly review\n"));
+    assert_eq!(
+        ok(dir, &["templates", "add-starter"]),
+        "All starter templates are there already\n"
+    );
+    let v = json(dir, &["templates", "add-starter", "--locale", "nb"]);
+    assert_eq!(v["written"].as_array().unwrap().len(), 8, "{v}");
+    let changes: Vec<String> = v["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(changes.len(), 8);
+    for change in changes.iter().rev() {
+        ok(dir, &["undo", change]);
+    }
+    assert!(!dir.join("templates/Møtereferat.md").exists());
+    // The daily-note command uses the Daily note template (R-3.3.98).
+    ok(dir, &["daily", "--date", "2026-12-03"]);
+    assert_eq!(
+        read(dir, "daily/2026-12-03.md"),
+        "# 2026-12-03\n\n## Top 3 today\n1. \n2.\n3.\n\n## Log\n\n## Carried over\n"
     );
 }

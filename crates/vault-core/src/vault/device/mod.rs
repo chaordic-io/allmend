@@ -254,7 +254,7 @@ fn kept_case_rename(short: &str, n: usize) -> VaultPath {
 /// Checks the vault's device stamp against `fs`'s device (R-3.3.115, R-3.3.116). A missing or
 /// unreadable stamp is written with this device; nothing else changes then. A stamp of another
 /// device written on this computer (the same machine: another user account of it) is this
-/// computer's state and left as it is (assumed 2026-12-03, not confirmed). A stamp of another
+/// computer's state and left as it is (review question 24, product owner 2026-12-03). A stamp of another
 /// device from elsewhere is rewritten with this one, and a case-rename record there is renamed
 /// to `case-rename.from-<device>.json` (kept beside any kept before, never acted on here). The
 /// stamp written records this computer's machine and adds its name to the computer names the

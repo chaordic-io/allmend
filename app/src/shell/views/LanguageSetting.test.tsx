@@ -38,8 +38,8 @@ describe("R-3.6.25: Settings offers the language", () => {
     // the agents come right after the vaults (R-3.6.25, R-3.6.78), which this expected before them;
     // the vaults' version history after the agents (R-3.6.113, docs/spec/06-ux.md "Settings"), and
     // People between them since R-3.6.123 (docs/proposals/people-and-agents-list.md §3.6).
-    // Search after the agents (R-3.6.135).
-    expect(headings).toEqual([en["settings.vaults"], en["agents.title"], en["settings.search"], en["settings.people"], en["settings.history"], en["language.label"], en["dateFormat.label"], en["theme.label"], en["settings.server"]]);
+    // Search after the agents (R-3.6.135). About last (R-3.6.145).
+    expect(headings).toEqual([en["settings.vaults"], en["agents.title"], en["settings.search"], en["settings.people"], en["settings.history"], en["language.label"], en["dateFormat.label"], en["theme.label"], en["settings.server"], en["menu.about"]]);
   });
 
   it("names System in the UI's current language", async () => {

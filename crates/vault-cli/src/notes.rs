@@ -127,6 +127,42 @@ pub fn templates(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Resul
     Ok(0)
 }
 
+/// `allmend templates add-starter [--locale]` (R-3.3.121): `add_starter_templates` as the actor
+/// `cli`, in `--locale`'s language, else the system's; prints each note written, or that none was
+/// missing; `--json` gives `{written, changes}`.
+///
+/// # Errors
+/// As opening the vault and the op.
+pub fn add_starter(
+    given: Option<&Path>,
+    locale: Option<&str>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let service = open(given)?;
+    let mut session = service.session();
+    let op = Op::AddStarterTemplates {
+        locale: crate::commands::starter_locale(locale),
+    };
+    let (result, _) = crate::commands::apply_as_cli(&mut session, &op)?;
+    let written: Vec<&str> = result.files.iter().map(|f| f.path.as_str()).collect();
+    let changes: Vec<String> = result.changes.iter().map(ToString::to_string).collect();
+    let v = json!({ "written": written, "changes": changes });
+    print(out, json, &v, |v| {
+        let written = v["written"].as_array().map_or(&[][..], Vec::as_slice);
+        if written.is_empty() {
+            return "All starter templates are there already\n".to_owned();
+        }
+        written.iter().fold(String::new(), |mut text, p| {
+            text.push_str("Added ");
+            text.push_str(p.as_str().unwrap_or(""));
+            text.push('\n');
+            text
+        })
+    })?;
+    Ok(0)
+}
+
 /// The procedure `name` names (R-3.3.102): a procedure whose path, file name (with or without
 /// `.md`) or title is `name`, ignoring letter case; else any note `name` names, as a `[[link]]`
 /// does (the start then says it is no procedure); exit 1 when none does.

@@ -21,6 +21,7 @@ pub mod probe;
 pub mod reads;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scan;
+pub mod starter;
 mod templates;
 mod undo;
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
@@ -335,8 +336,8 @@ fn gitignore_path() -> VaultPath {
 
 impl Vault {
     /// Creates a vault (R-3.3.3): `.allmend/config.toml`, `AGENTS.md`, the inbox and the default
-    /// views. Files that already exist are left as they are; each new file is a change by
-    /// `actor` in history.
+    /// views, without the starter templates ([`Vault::init_with_starters`] adds them). Files that
+    /// already exist are left as they are; each new file is a change by `actor` in history.
     ///
     /// The config always gets `statuses` written (R-3.1.65): the names in `config.statuses`,
     /// which the caller gives in its user's language (the app's catalogue defaults), else
@@ -347,7 +348,33 @@ impl Vault {
     /// status names a config could not hold; storage errors.
     pub fn init(
         fs: Arc<dyn Fs>,
+        config: VaultConfig,
+        actor: &Actor,
+        env: VaultEnv,
+    ) -> Result<Self, VaultError> {
+        Self::init_with(fs, config, None, actor, env)
+    }
+
+    /// [`Vault::init`] plus the starter templates of `starters` in the templates folder
+    /// (R-3.3.3, R-3.1.88), each a change by `actor`: what `allmend init` and the apps create.
+    /// [`Vault::init`] alone writes none.
+    ///
+    /// # Errors
+    /// As [`Vault::init`].
+    pub fn init_with_starters(
+        fs: Arc<dyn Fs>,
+        config: VaultConfig,
+        starters: &starter::StarterSet,
+        actor: &Actor,
+        env: VaultEnv,
+    ) -> Result<Self, VaultError> {
+        Self::init_with(fs, config, Some(starters), actor, env)
+    }
+
+    fn init_with(
+        fs: Arc<dyn Fs>,
         mut config: VaultConfig,
+        starters: Option<&starter::StarterSet>,
         actor: &Actor,
         env: VaultEnv,
     ) -> Result<Self, VaultError> {
@@ -369,6 +396,9 @@ impl Vault {
         for (path, text) in templates::INIT_FILES {
             files.push((VaultPath::new(path)?, text));
         }
+        if let Some(set) = starters {
+            files.extend(vault.starters_lacking(set)?);
+        }
         for (path, text) in files {
             match vault.write(&path, None, &NewContent::Text(text.to_owned()), actor)? {
                 WriteOutcome::Conflict { .. } if path == config_path() => {
@@ -378,6 +408,29 @@ impl Vault {
             }
         }
         Ok(vault)
+    }
+
+    /// The starters of `set` a folder being made a vault lacks, at their paths (R-3.3.3), chosen
+    /// as `add_starter_templates` chooses them (R-3.10.50): in the templates folder as an
+    /// existing file or empty folder spells it, and none whose file name a template note at any
+    /// depth already has, letter case ignored (R-3.1.88).
+    fn starters_lacking(
+        &self,
+        set: &starter::StarterSet,
+    ) -> Result<Vec<(VaultPath, &'static str)>, VaultError> {
+        let fs = self.fs();
+        let listed = fs.list()?.files;
+        let empties = fs.shown_empty_folders()?;
+        let folder =
+            starter::templates_folder_as_spelt(&self.config().templates(), &listed, &empties);
+        let dir = folder.as_str().to_owned();
+        let templates = listed
+            .iter()
+            .filter(|p| p.is_markdown() && crate::index::is_template_in(&dir, p));
+        Ok(starter::missing_starters(
+            &starter::starter_paths(set, &folder)?,
+            templates,
+        ))
     }
 
     /// Opens an existing vault: reads `.allmend/config.toml` (R-3.3.4).

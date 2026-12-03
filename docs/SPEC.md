@@ -757,7 +757,7 @@ them)
 - **R-3.1.75** Template notes (docs/proposals/notes-round.md §3.1, step 5): every note in the folder
   `templates` in `config.toml` names (R-3.3.4; default `templates`, at any depth, letter case
   ignored) is a template. It is an ordinary note, shown in the notes tree, searched and edited like
-  any other, and `allmend init` makes none (assumed 2026-11-30, not confirmed: notes-round §Q1 (a)).
+  any other; a new vault gets the starter templates (R-3.1.88).
   Its tasks are no tasks of the vault: they are in no task list, query, agenda, Today, lookup by
   `@id`, task tree or task search hit, so no reminder or recurrence comes from them; `allmend lint`
   runs none of its task checks on them (tokens, statuses, ids, recurrence, blockers), and a link with
@@ -790,6 +790,29 @@ them)
   copy, unknown placeholders survive, expanding a copy again changes nothing, a template
   without variables is copied unchanged but for its title line, and for any title a copy's
   frontmatter is read and its `title: {{title}}` reads back as exactly the title.
+- **R-3.1.88** Starter templates (docs/proposals/starter-templates.md;
+  decision 2026-12-03-new-vaults-get-eight-starter-templates-written-per-market): eight
+  template notes (R-3.1.75) that `init` writes into a new vault (R-3.3.3) and "add starter
+  templates" into an existing one (R-3.10.50): Meeting notes, Daily note, Project brief, Agent
+  task brief, Decision record, Weekly review, 1:1 notes and Research note. Each is written for
+  each of the twelve launch locales (SPEC 5), as the UI's texts are. Its file name is its name in
+  that language made portable (`1-1 notes.md`: `:` is not portable, R-3.1.1), and its first
+  heading the name as written (`# 1:1 notes`), which the template picker lists (R-3.10.39); its
+  body's tokens and markers are the format's (`@due`, `Context:`, `Outcome:`), its dates
+  template variables (R-3.1.76), never localised. The texts are data in vault-core
+  (`vault/starter/<locale>/<name>.md`), the one place that writes them. A locale tag picks its set
+  as the app picks a catalogue (`app/src/i18n/locales.ts`): the same language and region, else that
+  language's first set (`de-AT` → de-DE, `en` → en-US), `no` and `nn` → nb; `_` reads as `-`, a POSIX
+  `.charset` or `@modifier` is ignored, and any other tag (`C`, `POSIX`, none) gets en-US. A placeholder task
+  is titled `…`, never empty, and the Daily note holds no task, since the daily-note button writes
+  it each day with nobody typing into it (conventions of the build). They are ordinary notes:
+  edited, renamed or deleted like any; nothing writes one again except `init` and "add starter
+  templates", so a deleted one stays deleted. "Add starter templates" writes, as one operation by
+  the actor (a history change per note, undone together), each starter of the locale whose file name no template note has (letter case ignored, at
+  any depth of the templates folder), into the templates folder as an existing folder spells it,
+  and never overwrites a note. Tests pin, for every template in every locale expanded for any date
+  (a property), that the note parses, writes back unchanged and lints with no error or warning
+  (R-3.1.54) and no task without a title.
 **Procedures** (docs/proposals/procedures.md, steps 1 to 6)
 
 - **R-3.1.77** A procedure (decision 2026-11-27-procedures-have-branches-from-the-start-vault-wide-and-per-project;
@@ -949,8 +972,9 @@ them)
   `.allmend/local`, brings the other computers' names. Any other such name (`Project-ideas.md`,
   `Standup-2026-12-03.md` beside `Project.md`, `Standup.md`) is only a *possible* copy: it stays a
   note, lint reports it as `possible-sync-conflict-copy` (info: "may be a OneDrive conflict copy
-  of `<original>`"), and the conflict card does not offer it *(assumed 2026-12-03, not
-  confirmed)*. A copy of a note is no note:
+  of `<original>`"), and the conflict card does not offer it (review question vault-core-sync#1;
+  product owner 2026-12-03, decision
+  2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s). A copy of a note is no note:
   the index, lists, search and links leave it out, so its tasks are not counted twice; lint
   reports every copy as `sync-conflict-copy` (a warning: "a <tool> conflict copy of `<original>`"),
   and the app shows it on the original's conflict card (R-3.6.142). Dropbox's and the other
@@ -966,8 +990,10 @@ them)
   marker, and the app shows it as the same card as a copy (R-3.6.142). As each side is a version,
   lint does not report `duplicate-id` (R-3.1.30) for an id written once on each side of a block;
   one written twice on one side, on a side and outside the blocks, or in another note still is;
-  an id in a diff3 base never counts, since the base is no version a person keeps; and `lint
-  --fix` leaves the note alone (R-3.1.56) (assumed 2026-12-03, not confirmed).
+  and `lint --fix` leaves the note alone (R-3.1.56) (assumed 2026-12-03, not confirmed). An id in
+  a diff3 base never counts, since the base is no version a person keeps (review question
+  vault-core-format, the diff3 base; product owner 2026-12-03, decision
+  2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s).
 ### 3.2 Queries and views
 [docs/spec/02-queries.md](spec/02-queries.md): the filter language shared by the UI, CLI and MCP;
 saved views as markdown. `crates/vault-core/src/query/` parses a query, prints it canonically,
@@ -1477,7 +1503,10 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   config's `inbox` path (`# Inbox`), `views/Today.md` (02's Today query), `views/Upcoming.md`
   (`has:due is:open`, sorted by due date then priority, grouped by due date: every dated open task,
   overdue ones first) and `views/By project.md` (`is:open`, sorted by due date then priority,
-  grouped by project: every open task, dated or not; docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md). A file that already exists is kept as it is. Each new file is a change by the
+  grouped by project: every open task, dated or not; docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md),
+  and the eight starter templates in the templates folder (R-3.1.88), in the creator's language:
+  the app's (R-3.6.146); for `allmend init`, `--locale <tag>`, else the system's (`LC_ALL`, then
+  `LC_MESSAGES`, then `LANG`, the first set and not empty). A file that already exists is kept as it is. Each new file is a change by the
   actor that ran `init`. `init` fails if `.allmend/config.toml` exists.
 - **R-3.3.4** `open` reads `.allmend/config.toml` (TOML) with 01's keys `name`, `timezone`, `inbox` (a
   portable path), `daily_note` (a path pattern, R-3.1.74), `week_start` (`monday` … `sunday`), `attachments` (a portable
@@ -1538,7 +1567,7 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   monotonic clock, never by comparing timestamps written on another machine. On Linux it also
   breaks it at once when the record names a process of its own kernel and process namespace
   that no longer runs, and a waiter breaks a record of another device at once, as R-3.3.115 says when (on macOS and
-  Windows not when neither names a kernel, assumed 2026-12-03, not confirmed). Breaking deletes the records it saw by name and then removes the folder if
+  Windows not when neither names a kernel; review question delta2#1, product owner 2026-12-03). Breaking deletes the records it saw by name and then removes the folder if
   it is empty, so only that hold is broken and of several waiters only one breaks it. Before each
   write that replaces content (a swap, a rename, a removal, a rewrite of an existing file), the
   holder checks that its record is still there and that it raised the beat within the last
@@ -1642,8 +1671,9 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   one: no writer on another computer can hold this folder's lock, so the record came with a file
   sync tool. A record of its own kernel is never judged so (another user account on this
   computer); where neither the record nor the writer names a kernel (macOS, Windows), the two may
-  share one, so it is not judged so either and waits out the lease *(assumed 2026-12-03, not
-  confirmed)*; and a writer without a device, or a record without one (an older Allmend, a
+  share one, so it is not judged so either and waits out the lease (review question delta2#1;
+  product owner 2026-12-03, decision
+  2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s); and a writer without a device, or a record without one (an older Allmend, a
   sandbox), keeps the lease of R-3.3.7: the lock between an app on the host and an agent in its
   VM or container is unchanged.
 - **R-3.3.116** `.allmend/local/device.json` names the device whose state `.allmend/local/` holds
@@ -1668,11 +1698,13 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   to the first `.`), which R-3.1.86 reads. A stamp of another device with this computer's machine
   is another user account of this computer: its state is this computer's, so there is no
   notice, the case-rename record is not set aside and the stamp is left as it is. Without a
-  machine id on either side, another device counts as another computer, as above *(assumed
-  2026-12-03, not confirmed)*. Where a tool keeps syncing `.allmend/local` (iCloud Drive,
+  machine id on either side, another device counts as another computer, as above (review
+  question vault-core-vault-history#5; product owner 2026-12-03, decision
+  2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s). Where a tool keeps syncing `.allmend/local` (iCloud Drive,
   OneDrive), the two computers rewrite the stamp in turn and their history logs can end up in the
   tool's conflict copies of the log, which history does not read: the per-computer state is kept,
-  not merged (§Q1 (a), assumed 2026-12-03, not confirmed).
+  not merged (§Q1 (a), product owner 2026-12-03; decision
+  2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed).
 - **R-3.3.117** `init`, and every open of a vault folder on this computer whose member may write
   (as R-3.3.72's refresh), write `.allmend/.gitignore` as `system` when it is missing: two comment
   lines and `/local/`, so git leaves this computer's state alone (gitignore(5); spike §2). An
@@ -1692,8 +1724,8 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   `com.dropbox.ignored`), which an open sets itself only when the vault is in a Dropbox folder and
   it makes `.allmend/local` (nothing in it was synced yet); an existing folder gets it only at the
   person's word in the notice, because Dropbox removes an ignored folder it had synced from its
-  server and the other computers (spike §3; §Q2 (a) as narrowed, assumed 2026-12-03, not
-  confirmed; decision 2026-12-03-dropbox-s-ignore-attribute-is-set-by-itself-only-on-a-new-al). Syncthing's `.stignore` is the person's file: the app shows the line
+  server and the other computers (spike §3; §Q2 (a) as narrowed, product owner 2026-12-03,
+  decision 2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed; decision 2026-12-03-dropbox-s-ignore-attribute-is-set-by-itself-only-on-a-new-al). Syncthing's `.stignore` is the person's file: the app shows the line
   `/<the vault's path in the Syncthing folder>/.allmend/local*`, to add on each computer
   (`.stignore` is not synced), and asks no more once the file has it.
 #### 3.3.2 MCP server
@@ -1815,7 +1847,8 @@ routes write the same way. Text output is English.
   2026-12-03-git-merges-notes-through-allmend-merge-driver-which-writes-o) and writes the result into
   `<ours>`, exit 0, also when both sides changed the same lines: they stay in the note as a
   conflict callout labelled `git: the other side`, never git's markers, so `git pull` never stops
-  on a note and nothing is dropped (§Q3 (a), assumed 2026-12-03, not confirmed). Its callouts
+  on a note and nothing is dropped (§Q3 (a), product owner 2026-12-03; decision
+  2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed). Its callouts
   name neither side as this computer's: git also runs it on a rebase or cherry-pick, where the
   sides are the other way round (spike §2). A version that is not UTF-8 text, or can't be read,
   leaves `<ours>` as it is and exits 1, which git takes as a conflict. It needs no vault.
@@ -1834,8 +1867,9 @@ routes write the same way. Text output is English.
   clone; outside a repository it fails (exit 1). With `--dry-run` on a folder that is no vault
   yet, nothing at all is written, not the vault nor the folder: it prints the vault `init` would
   make and what `--git` would add. The app's Settings → Vault does the same (R-3.6.143), and says
-  when the driver names another allmend before it is rewritten *(assumed 2026-12-03, not
-  confirmed: the stale driver and the dry run on a new folder)*.
+  when the driver names another allmend before it is rewritten (the stale driver and the dry run
+  on a new folder: review questions vault-core-sync#4, vault-cli#5, vault-cli#6; product owner
+  2026-12-03, decision 2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s).
 - **R-3.3.54** The vault is `--vault <path>`, else the nearest folder at or above the current one
   that has a `.allmend/` folder.
 - **R-3.3.55** Every read command (`ls`, `show`, `search`, `lint`, `history`) and every write
@@ -1901,7 +1935,8 @@ routes write the same way. Text output is English.
   `%APPDATA%\allmend\credentials` on Windows, else `~/.config/allmend/credentials` (an empty variable
   counts as unset). Never in a vault folder, where agents work, inside a vault or not. Lookup tries
   the keychain, then the user's file. A `.allmend/local/credentials` an earlier version wrote into a
-  vault is never imported or used (assumed 2026-12-02, not confirmed): agents working in the
+  vault is never imported or used (product owner 2026-12-03, app-sync §Q12 (a) as built; decision
+  2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s): agents working in the
   vault can write it, so it may hold a token an agent planted for an account it controls. The
   first command that looks up a login in that vault (or logs in there) deletes it unread and says so on stderr in one `note:` line (a
   file that cannot be deleted is a warning, and the command still runs; a file another `allmend`
@@ -2407,8 +2442,11 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   and the merge keeps both texts, section 3.4). A pattern that names no note is `invalid` with the
   field `daily_note`. When `daily_template` names a note, a new daily note is that template's
   expansion (R-3.1.76) for the day: titled `# YYYY-MM-DD`, `{{date}}` being that day; a
-  `daily_template` naming no note is passed over and the date heading written, so the day's note
-  always opens (assumed 2026-11-30, not confirmed: notes-round §Q5 (a)). `set_daily_template {
+  `daily_template` naming no note is passed over, so the day's note always opens (assumed
+  2026-11-30, not confirmed: notes-round §Q5 (a)). Without one, a template note whose file name is
+  a starter Daily note's in any locale (R-3.1.88; letter case ignored, the first by path) is
+  used the same way, so a renamed or deleted one is simply no longer used
+  (docs/proposals/starter-templates.md §3, a convention); else the date heading is written. `set_daily_template {
   template }` sets the key (`null` removes it) as one minimal edit of `config.toml` by the actor,
   recorded in history; a template that is no note is `notFound` with field `template`. `allmend daily [--date YYYY-MM-DD]` runs it as the actor
   `cli` and prints the note's path; `--json` gives `{path, created, change}` (`change` the id
@@ -2569,6 +2607,13 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   names each row's model under its line: "Model: claude-opus-4-5, as stated by the agent",
   "Models, as stated by the agent: a, b" (with "; not stated for some work" when some was not),
   or "Model not stated", and a client's row adds "; client claude-code 2.1.3".
+- **R-3.3.121** Starter templates in the CLI (docs/proposals/starter-templates.md, step 3):
+  `allmend init [--locale <tag>]` writes them in the locale R-3.3.3 names; `allmend templates
+  add-starter [--locale <tag>]` runs `add_starter_templates` (R-3.10.50) as the actor `cli`, the
+  locale picked the same way, and prints each note written (`Added templates/Meeting notes.md`)
+  or, when nothing was missing, "All starter templates are there already"; `--json` gives
+  `{written: [paths], changes: [ids]}` (one history change per note, each an id `allmend undo`
+  takes; both empty when nothing was written). `allmend templates` alone still lists the templates.
 ### 3.4 Sync
 [docs/spec/04-sync.md](spec/04-sync.md): revisions, per-file compare-and-swap, the task-aware merge,
 conflicts, history and undo. The merge is `vault-core::merge` (pure; edit times, actors and the
@@ -3045,8 +3090,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   then the agents (R-3.6.78), Search (R-3.6.135), the language (R-3.6.5), the date format ("Follow language", the default, or one of
   `27.11.2026`, `27/11/2026`, `11/27/2026`, `2026-11-27`, each option showing today's date in it;
   remembered on the device and applied at once, R-3.6.7; quick capture reads numeric dates in its
-  order, sent to the core as `date_order`, R-3.7.12; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md), the theme (R-3.6.8), and says that connecting to a sync server comes
-  in a later version. It is reachable from
+  order, sent to the core as `date_order`, R-3.7.12; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md), the theme (R-3.6.8), says that connecting to a sync server comes
+  in a later version, and ends with About (R-3.6.145). It is reachable from
   the sidebar and the palette, with or without a vault.
 - **R-3.6.26** A query the core can't parse (a view's or a `query` block's) is reported in the UI's
   words for its error kind (`query.<kind>`); every kind the core defines has a message, and an unknown
@@ -3900,7 +3945,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   that sets the ignore attribute after saying that Dropbox then removes the folder from its server
   and the other computers, where Allmend starts a new one; iCloud Drive, OneDrive and Google
   Drive, that they can't skip a folder, that Allmend notices it and copes, and that Syncthing or
-  git are the safer choice for two computers (§Q1 (a), assumed 2026-12-03, not confirmed); and a
+  git are the safer choice for two computers (§Q1 (a), product owner 2026-12-03; decision
+  2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed); and a
   link to the help page (R-3.6.144).
 - **R-3.6.142** The conflict card for a sync tool's copy or git's markers (§3.3, step 5): on the
   original note, and with the other conflicts, the two versions side by side (this note and the
@@ -3921,6 +3967,41 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   per tool, how to set it up, what Allmend does by itself and what to avoid; which are safest for
   two computers and why. Its claims are pinned to the code by a test
   (`app/scripts/syncTools.test.ts`).
+- **R-3.6.145** The licence in the app (docs/proposals/publishing-pass.md Q9 (a) and Q11 (a),
+  product owner 2026-12-03; AGPL-3.0 §5(d) "Appropriate Legal Notices", which a modified version
+  keeps): Settings ends with **About Allmend** (the macOS menu's "About Allmend" words): "Allmend
+  is free software under the GNU AGPL 3.0 or later.", a **Source code** link to the repository the
+  crates' and the app's metadata name (Cargo.toml `repository`, `app/package.json`;
+  https://github.com/chaordic-io/allmend), opened in the system's browser (R-3.6.13), and, on the
+  desktop, **Third-party licenses**, which opens `THIRD-PARTY-NOTICES.txt` from the app's
+  resources in the system's app for text files. A build without it (not bundled: a debug or
+  `--no-bundle` build) says "This build doesn't include the third-party licenses. The installed
+  app does."; another failure says why. The web build shows the line and the link, not the
+  button: it is not handed out as a bundle. The macOS About box shows, under the copyright, the
+  same licence line, "Source code: <the repository>" and "The licenses of the third-party
+  software it includes are in Settings, under “About Allmend”.", in the UI's language once it has
+  sent the menu's texts (R-3.6.107), English before. Written for all twelve locales; a test pins
+  the line, the link and the address to the crates' metadata in each. **The notices file**
+  (decision 2026-12-03-bundles-carry-third-party-notices-made-with-cargo-about): `app/scripts/notices.ts` writes it before every bundle is built
+  (`tauri.bundle.json`'s `beforeBuildCommand`; `make bundles` and release.yml alike) and the
+  bundle carries it as a resource (`bundle.resources`: deb, rpm, AppImage, the macOS app and dmg,
+  msi). It lists every third-party Rust crate of the app's and the `allmend` CLI's dependency
+  trees for the bundles' platforms, and of the WebAssembly modules the app's web build embeds
+  (`crates/vault-wasm`, `crates/pdf-wasm`) for wasm32, with its licence expression, then each licence text
+  (cargo-about, pinned in mise.toml, run offline against `about.toml`, whose accepted licences are
+  exactly `deny.toml`'s allow list), and every production npm package of `app/package-lock.json`
+  and `crates/vault-wasm/js/package-lock.json` with the licence files it ships (left out: packages
+  for another OS or CPU, native Node add-ons that never reach the page, and those
+  `app/scripts/licences.ts` says never ship). It is checked before it is written: a crate `cargo
+  tree` resolves for those programs, or a shipped package, that it leaves out fails the bundle;
+  `make notices-check` runs the same in the gate.
+- **R-3.6.146** Starter templates in the app (docs/proposals/starter-templates.md, step 4): a vault
+  the app creates gets them in the app's language (R-3.3.3). For an existing vault nothing appears
+  unasked: "Add starter templates" is a button on each vault's row in Settings → Vaults, and an item
+  of the templates folder's row menu in the notes tree (the folder `VaultSummary.templates` names,
+  letter case ignored). Either runs `add_starter_templates` (R-3.10.50) in the app's language; a
+  toast says how many were added, with Undo, or that all of them are there already; a failure says
+  why. The daily-note button (R-3.6.103) uses the Daily note template as R-3.3.98 says.
 - **R-3.6.75** Connect's targets are data (docs/proposals/agents-in-the-app.md §3.2, step 2;
   E4): one row per agent app in `app/src-tauri/src/connect/targets.rs` with its product name, the
   default agent name, how it is detected, how it is connected on each OS and how it is
@@ -5724,6 +5805,17 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   by?: agent|model|client, model?})`; each agent row adds `model`, `client`, `client_version`
   (strings or `null`), `models` (strings) and `model_unstated` (boolean); rows in agent, model,
   client and client-version order, `null` first.
+- **R-3.10.50** Starter templates in the session's shapes (docs/proposals/starter-templates.md,
+  step 3): the op `add_starter_templates { locale }` writes the starter templates (R-3.1.88) of the
+  set `locale` picks that the vault lacks, as one operation by the actor (a history change per
+  note; `changes` lists them, and undoing them all takes the operation back), and writes nothing
+  when none is missing; `files` in the result lists the notes written. A templates
+  folder whose spelling differs only in letter case from an existing folder is written as that
+  folder is spelt. `VaultSummary.templates` is the templates folder (R-3.1.75) as the config
+  names it, `templates` by default, so the app can tell that folder's row. `init` takes the
+  creator's locale (the app passes its own, `NewVault.locale`; the web client's `openVault` and
+  the desktop's `core_open_vault` take `locale` beside `statuses`); without one, a new vault gets
+  the en-US set.
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and
@@ -5903,15 +5995,15 @@ the storage adapters and a client wrapper
   conflicts, the current revision and content.
 - **Licence:** everything in this repository is AGPL-3.0-or-later
   (docs/decisions/2026-11-28-client-and-sync-server-are-agpl-3-0-…): `LICENSE` is the GNU text,
-  `NOTICE` names the copyright holder, Wille Faler *(assumed 2026-12-02, not confirmed;
-  docs/proposals/publishing-pass.md Q1)*, and every source file carries the line
-  `SPDX-License-Identifier: AGPL-3.0-or-later` instead of a full header *(assumed 2026-12-02, not
-  confirmed; Q2)*. The name and logo are not licensed: `TRADEMARKS.md` *(assumed 2026-12-02, not
-  confirmed; Q3)*. No crate is published to crates.io and the crate names stay *(assumed 2026-12-02,
-  not confirmed; Q4)*. Contributions need a CLA, linked from `CONTRIBUTING.md` before any is
-  accepted *(assumed 2026-12-02, not confirmed; Q5)*. Linked dependencies carry only
+  `NOTICE` names the copyright holder, Wille Faler (docs/proposals/publishing-pass.md Q1), and
+  every source file carries the line `SPDX-License-Identifier: AGPL-3.0-or-later` instead of a
+  full header (Q2). The name and logo are not licensed: `TRADEMARKS.md` (Q3). No crate is
+  published to crates.io and the crate names stay (Q4). Contributions need a CLA, linked from
+  `CONTRIBUTING.md` before any is accepted (Q5; Q1–Q5 confirmed by the product owner 2026-12-03,
+  decision 2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s). Linked dependencies carry only
   AGPL-compatible licences (`deny.toml`). `make licence-check` keeps the headers, the licence
-  metadata, the holder and the version consistent.
+  metadata, the holder and the version consistent. The app shows the licence and links to the
+  source, and every desktop bundle carries the third-party notices (R-3.6.145).
 
 ## 6. Quality workflow
 

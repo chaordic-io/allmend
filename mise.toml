@@ -6,6 +6,7 @@ uv = "0.13.9"      # runs the pinned `discipline check` in the gate (fetches its
 "aqua:EmbarkStudios/cargo-deny" = "0.22.1"   # licences, advisories (RustSec), bans, sources
 "aqua:taiki-e/cargo-llvm-cov" = "0.9.2"      # coverage with thresholds
 "github:wasm-bindgen/wasm-bindgen" = "0.2.130"  # must match the =0.2.130 wasm-bindgen pin in Cargo.toml
+"github:EmbarkStudios/cargo-about" = "0.9.3"  # the Rust half of THIRD-PARTY-NOTICES.txt (about.toml; R-3.6.145)
 
 [settings]
 # Downloads are checked against the checksums in mise.lock (E6); refresh it with

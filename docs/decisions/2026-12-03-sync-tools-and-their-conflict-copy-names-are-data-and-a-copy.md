@@ -60,4 +60,7 @@ ordinary names (spike §5).
   R-3.1.86.
 - 2026-12-03, review question 30 (the same instruction): an id inside a diff3 base section never
   counts toward `duplicate-id`, since the base is no version a person keeps; R-3.1.87 now says
-  so, inside its assumed mark.
+  so.
+- Questions 25 and 30 confirmed by the product owner on 2026-12-03 (decision
+  2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s); R-3.1.86's and
+  R-3.1.87's marks for them removed.

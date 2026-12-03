@@ -46,8 +46,9 @@ write `.allmend/local/credentials` as well as read it. Moving its entries user-w
 plant a token for an account it controls (and point `.allmend/local/remote.json` at the user's
 server): the import installed that token in the keychain or the user's file, so the user's later
 syncs of every vault on that server went to the agent's account. Decided by an agent on the most
-conservative reading (security), assumed 2026-12-02, not confirmed: the product owner can choose
-otherwise.
+conservative reading (security), assumed 2026-12-02; confirmed by the product owner on
+2026-12-03 ("your recommendation on all.", decision
+2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s).
 
 - The old file is deleted unread; nothing in it is stored or used. A user whose only login was in
   the vault logs in once more (`allmend login <server>`), and the failure says so.

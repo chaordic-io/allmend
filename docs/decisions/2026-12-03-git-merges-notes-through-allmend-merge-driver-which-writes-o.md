@@ -26,7 +26,8 @@ without the program on `PATH` "falls back to a conflict with our side only and n
 - `allmend init --git [--dry-run]` and Settings → Vault write `*.md merge=allmend` to the vault's
   `.gitattributes` (through the vault, appended) and a `[merge "allmend"]` section with the CLI's
   **absolute** path to the repository's config, through `config.lock` as git does (R-3.3.120).
-- Marked `(assumed 2026-12-03, not confirmed)` in the spec until the owner answers §Q3.
+- Marked as assumed in the spec until the owner answered §Q3: confirmed on 2026-12-03 (decision
+  2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed).
 
 ## Alternatives turned down
 
@@ -52,3 +53,5 @@ without the program on `PATH` "falls back to a conflict with our side only and n
   dry-running only git's part (the help said it writes nothing), and refusing the combination.
   R-3.3.120; tests in `crates/vault-cli/tests/git_merge.rs` and
   `crates/vault-core/src/sync_tools/tests.rs`.
+- Questions 26–28 confirmed by the product owner on 2026-12-03 (decision
+  2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s).

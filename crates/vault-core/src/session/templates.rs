@@ -10,12 +10,16 @@ use super::{ApiError, Session};
 use crate::format::template::{
     Expanded, TemplateVars, expand_template, template_body, template_tasks,
 };
+
 use crate::history::Actor;
-use crate::index::{LinkRef, LinkTarget};
+use crate::index::{LinkRef, LinkTarget, is_template_in};
 use crate::model::Link;
 use crate::model::fold::fold;
-use crate::ops::{self, Target};
+use crate::ops::{self, FileChange, Target};
 use crate::paths::VaultPath;
+use crate::vault::starter::{
+    is_starter_daily_note, missing_starters, starter_paths, starter_set, templates_folder_as_spelt,
+};
 
 impl Session {
     /// The template notes (R-3.10.39): every note in the templates folder (R-3.1.75), by title
@@ -94,21 +98,27 @@ impl Session {
 
     /// A new daily note's text for `date` (R-3.3.98): the daily template's expansion, titled
     /// with the date and `{{date}}` being that day, when `daily_template` names a note; else
-    /// `# YYYY-MM-DD` (notes-round §Q8 (a)). A `daily_template` naming no note is passed over,
-    /// so the day's note always opens.
+    /// the starter Daily note's (any locale's name, the first by path) when the templates folder
+    /// has one (R-3.1.88); else `# YYYY-MM-DD` (notes-round §Q8 (a)). A `daily_template` naming
+    /// no note is passed over, so the day's note always opens.
     pub(super) fn daily_note_text(&self, date: jiff::civil::Date) -> String {
         let day = date.to_string();
         let template = self.config().daily_template.clone();
-        let source = template.as_ref().and_then(|t| {
-            self.notes
-                .get(t)
-                .or_else(|| {
-                    self.notes
-                        .values()
-                        .find(|n| n.path.case_key() == t.case_key())
-                })
-                .map(crate::format::ParsedNote::source)
+        let configured = template.as_ref().and_then(|t| {
+            self.notes.get(t).or_else(|| {
+                self.notes
+                    .values()
+                    .find(|n| n.path.case_key() == t.case_key())
+            })
         });
+        let starter = || {
+            self.notes.values().find(|n| {
+                self.index.is_template(&n.path) && is_starter_daily_note(n.path.file_name())
+            })
+        };
+        let source = configured
+            .or_else(starter)
+            .map(crate::format::ParsedNote::source);
         match source {
             Some(source) => expand_template(source, &self.template_vars(&day, Some(date))).text,
             None => format!("# {day}\n"),
@@ -144,6 +154,66 @@ impl Session {
             result,
         )?;
         Ok(())
+    }
+
+    /// Writes the starter templates of the set `locale` picks that the templates folder lacks
+    /// (R-3.1.88, R-3.10.50) as `actor`, in one operation: a starter is there when a template note
+    /// at any depth has its file name, letter case ignored. Each goes into the templates folder
+    /// as an existing folder spells it; nothing is written when none is missing.
+    ///
+    /// # Errors
+    /// `invalid` where the storage folds case and a parent folder is spelt otherwise
+    /// (R-3.10.16); storage errors.
+    pub(super) fn add_starter_templates(
+        &mut self,
+        locale: &str,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let folder = self.templates_folder_as_spelt()?;
+        self.check_folder_spelling(&folder)?;
+        let dir = self.index.config().templates_dir.clone();
+        let starters = starter_paths(starter_set(locale), &folder).map_err(|e| {
+            ApiError::invalid(format!("a starter cannot be written in `{folder}`: {e}"))
+        })?;
+        self.run(
+            &|notes, _| {
+                let templates = notes
+                    .notes()
+                    .iter()
+                    .filter(|n| is_template_in(&dir, &n.path))
+                    .map(|n| &n.path);
+                let changes = missing_starters(&starters, templates)
+                    .into_iter()
+                    .map(|(path, text)| FileChange::Create {
+                        path,
+                        content: text.to_owned(),
+                    })
+                    .collect();
+                Ok(ops::OpOutcome {
+                    changes,
+                    ..ops::OpOutcome::default()
+                })
+            },
+            actor,
+            result,
+        )?;
+        Ok(())
+    }
+
+    /// The templates folder (R-3.1.75) as the vault spells it (R-3.10.50): as a note, a file or
+    /// a shown empty folder spells it under another letter case (`Templates/` for `templates`);
+    /// else as the config names it.
+    ///
+    /// # Errors
+    /// Storage errors (listing the empty folders).
+    fn templates_folder_as_spelt(&self) -> Result<VaultPath, ApiError> {
+        let empties = self.vault.fs().shown_empty_folders()?;
+        Ok(templates_folder_as_spelt(
+            &self.config().templates(),
+            self.notes.keys().chain(self.files.paths()),
+            &empties,
+        ))
     }
 
     /// Sets or removes `daily_template` in `config.toml` as `actor` (R-3.3.98).

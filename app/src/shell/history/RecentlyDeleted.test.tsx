@@ -9,7 +9,7 @@ import { CoreError } from "../../core/errors";
 import type { DeletedNote, NotePath, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
-import { okResult, VAULT } from "../../test/fakeCore";
+import { okResult, VAULT, vaultSummary } from "../../test/fakeCore";
 import { present, renderApp } from "../../test/render";
 import { settle } from "../../test/settle";
 
@@ -142,7 +142,7 @@ describe("R-3.6.115: Recently deleted", () => {
   it("with several vaults names each note's vault and opens a restored note in its own", async () => {
     const core = demo([]);
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: [], history_days: 30 }];
+    core.data.vaults = [...core.data.vaults, vaultSummary(team, "Team", { statuses: [] })];
     core.data.deleted = [{ ...gone("Shopping.md", "2026-11-25T09:30:00Z", "app", null, "c-8"), vault: team }];
     renderApp({ core });
     const page = await screen.findByRole("region", { name: en["deleted.title"] });

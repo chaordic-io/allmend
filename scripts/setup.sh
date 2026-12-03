@@ -35,9 +35,10 @@ DNF_E2E="xorg-x11-server-Xvfb"
 PACMAN_BUILD="webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool"
 PACMAN_E2E="xorg-server-xvfb"
 
-# The tools mise.toml pins, by the command each provides: what building the app needs, and what
-# only the gate (`make check`) needs.
-BUILD_BINS="cargo node npm wasm-bindgen"
+# The tools mise.toml pins, by the command each provides: what building the app needs (its
+# bundles: cargo-about writes their third-party notices, R-3.6.145), and what only the gate
+# (`make check`) needs.
+BUILD_BINS="cargo node npm wasm-bindgen cargo-about"
 GATE_BINS="uv cargo-deny cargo-llvm-cov"
 # Building the app needs only the WebAssembly target besides the host's; rust-toolchain.toml's
 # other targets are for the mobile and cross builds.

@@ -443,7 +443,8 @@ pattern invalid, which `allmend lint` reports as `daily-note-pattern` (SPEC R-3.
 note" in the app and `allmend daily` open the day's note, creating it with its date as its title
 (`# 2026-11-30`) only when it is missing, so it is never made twice (SPEC R-3.3.98, R-3.6.103).
 With `daily_template` set, a new daily note is that template filled in for its day, still titled
-with its date (SPEC R-3.3.98; assumed 2026-11-30, not confirmed).
+with its date (SPEC R-3.3.98; assumed 2026-11-30, not confirmed); without it, the starter Daily note
+template is used when the templates folder has it under its name (`Daily note.md`, `Tagesnotiz.md`, …).
 
 ## Templates
 
@@ -466,6 +467,11 @@ Date: {{date}}
 ## Actions
 - [ ] Send the notes @due({{date+1d}})
 ```
+
+A new vault gets eight starter templates in its creator's language (Meeting notes, Daily note,
+Project brief, Agent task brief, Decision record, Weekly review, 1:1 notes, Research note); an
+existing one gets them only when asked ("Add starter templates", `allmend templates add-starter`),
+and only those it lacks. They are ordinary notes, and a deleted one is not written again (SPEC R-3.1.88).
 
 ## Procedures
 

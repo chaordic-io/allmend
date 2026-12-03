@@ -25,9 +25,12 @@ test("R-3.6.98, R-3.6.96, R-3.6.97: Mod+K links the selection to a note; it read
   };
   // The field starts with the selection, selected: typing replaces it.
   await app.type(picker, "Meeting");
-  await app.waitFor({ role: "option", name: /Meeting notes/ }, 15_000);
+  // The root note, by its path: a new vault also has the starter template
+  // templates/Meeting notes.md (R-3.3.3, R-3.1.88), so the list's order decides nothing.
+  const rootNote = { role: "option", name: /^Meeting notes\s*Meeting notes\.md$/u } as const;
+  await app.waitFor(rootNote, 15_000);
   await shot("picker");
-  await app.press("Enter");
+  await app.click(rootNote);
   // The core writes the link; the selected text stays its text.
   await expect.poll(() => vault.read("Landing page.md"), { timeout: 10_000 }).toContain("\nSee the [[Meeting notes|notes]]");
   // Off the link it reads as a chip, named by what it is.

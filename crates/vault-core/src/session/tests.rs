@@ -199,6 +199,7 @@ fn init_writes_the_default_files_as_the_app() {
             week_start: "monday".into(),
             statuses: vec!["In progress".into(), "Blocked".into(), "Waiting".into()],
             history_days: 30,
+            templates: "templates".into(),
         }
     );
     for p in [
@@ -2661,6 +2662,7 @@ mod procedures;
 mod projects;
 mod reads;
 mod scorecards;
+mod starter;
 mod statuses;
 mod subtrees;
 mod sync_conflicts;

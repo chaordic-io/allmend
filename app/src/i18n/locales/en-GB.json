@@ -446,6 +446,11 @@
   "template.useDaily": "Use as daily template",
   "template.dailySet": "Today’s note now starts from “{name}” when it’s made.",
   "template.dailyFailed": "Couldn’t set the daily template. {reason}",
+  "template.addStarters": "Add starter templates",
+  "template.addStartersTo": "Add starter templates to {vault}",
+  "template.startersAdded": "{count, plural, one {Added # starter template to {vault}.} other {Added # starter templates to {vault}.}}",
+  "template.startersThere": "{vault} already has all the starter templates.",
+  "template.startersFailed": "Couldn’t add the starter templates to {vault}. {reason}",
   "slash.template": "Template",
   "slash.template.keywords": "template snippet boilerplate insert",
   "bookmarks.title": "Bookmarks",
@@ -1506,5 +1511,12 @@
   "settings.gitMerge.cancel": "Cancel",
   "settings.gitMerge.write": "Write",
   "settings.gitMerge.written": "Done. git now merges this vault’s notes with Allmend’s merge.",
-  "settings.gitMerge.done": "Set up: git merges this vault’s notes with Allmend’s merge."
+  "settings.gitMerge.done": "Set up: git merges this vault’s notes with Allmend’s merge.",
+  "about.licence": "Allmend is free software under the GNU AGPL 3.0 or later.",
+  "about.source": "Source code",
+  "about.sourceAt": "Source code: {url}",
+  "about.notices": "Third-party licences",
+  "about.noticesInSettings": "The licences of the third-party software it includes are in Settings, under “About Allmend”.",
+  "about.noticesMissing": "This build doesn’t include the third-party licences. The installed app does.",
+  "about.noticesFailed": "The third-party licences couldn’t be opened: {reason}"
 }

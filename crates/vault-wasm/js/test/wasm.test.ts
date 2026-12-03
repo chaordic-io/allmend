@@ -45,7 +45,7 @@ describe("vault-wasm in Node", () => {
   it("creates a vault in the storage and opens it again (R-3.12.1)", async () => {
     const { vault, storage } = await fresh();
     // R-3.3.100: `VaultSummary.history_days` carries the retention, 30 by default.
-    expect(vault.summary()).toEqual({ id: "v1", name: "Web", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 });
+    expect(vault.summary()).toEqual({ id: "v1", name: "Web", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30, templates: "templates" });
     expect(vault.hasPending()).toBe(true);
     const report = await vault.flush();
     expect(report.conflicts).toEqual([]);
@@ -70,6 +70,25 @@ describe("vault-wasm in Node", () => {
     for (const name of statuses) expect(config).toContain(`"${name}"`);
     const again = (await wasm.openVault("v2", storage, undefined)) as WebVault;
     expect((again.summary() as { statuses: string[] }).statuses).toEqual(statuses);
+  });
+
+  it("creates a vault with the starter templates in the app's language (R-3.3.3, R-3.1.88)", async () => {
+    const storage = new MemoryStorage();
+    const vault = (await wasm.openVault("v2", storage, { init: { name: "Web", timezone: "UTC", locale: "de-CH" } })) as WebVault;
+    const paths = (vault.templates() as { path: string }[]).map((t) => t.path).sort();
+    expect(paths).toEqual(
+      ["Agentenauftrag", "Einzelgespräch", "Entscheidungsprotokoll", "Projektsteckbrief", "Recherchenotiz", "Sitzungsnotizen", "Tagesnotiz", "Wochenrückblick"]
+        .map((n) => `templates/${n}.md`)
+        .sort(),
+    );
+    await vault.flush();
+    const meeting = text(storage.files.get("templates/Sitzungsnotizen.md")?.data);
+    expect(meeting).toMatch(/^# Sitzungsnotizen\n/);
+    // de-CH never uses ß (SPEC 5).
+    for (const path of paths) expect(text(storage.files.get(path)?.data)).not.toContain("ß");
+    // Without a locale, the en-US set.
+    const { vault: english } = await fresh();
+    expect((english.templates() as { path: string }[]).map((t) => t.path)).toContain("templates/Meeting notes.md");
   });
 
   it("rejects invalid init statuses as `invalid` and writes nothing (R-3.1.65)", async () => {
@@ -647,7 +666,8 @@ describe("vault-wasm in Node", () => {
     const folders = vault.listFolders(null) as { path: string; folders: string[] }[];
     // The projects folder is in the tree (product owner, 2026-11-27: "Project folders should be
     // first class notes in our new notes navigation tab."; R-3.10.14).
-    expect(folders.map((f) => f.path)).toEqual(["", "notes", "projects", "projects/Web"]);
+    // A new vault has its starter templates in `templates/` (R-3.3.3, R-3.1.88).
+    expect(folders.map((f) => f.path)).toEqual(["", "notes", "projects", "projects/Web", "templates"]);
     expect((vault.listFolders("projects/Web") as { notes: { path: string }[] }[])[0]?.notes.map((n) => n.path)).toEqual(["projects/Web/index.md"]);
     expect(vault.listProjects()).toMatchObject([{ key: "web", folder: "projects/Web", index: "projects/Web/index.md" }]);
     const preview = vault.capturePreview("Fix bug #web", [], "en-GB") as { project: { key: string; exists: boolean } };
@@ -686,7 +706,9 @@ describe("vault-wasm in Node", () => {
     await storage.write("templates/Meeting.md", new TextEncoder().encode("# Meeting\n\nFor {{title}}: {{cursor}}\n- [ ] Send notes @id(t-tmpl)\n"));
     await storage.write("Plan.md", new TextEncoder().encode("# Plan\n"));
     await client.refresh();
-    expect(vault.templates()).toEqual([{ vault: expect.any(String) as string, path: "templates/Meeting.md", title: "Meeting" }]);
+    // Beside the eight starter templates a new vault has (R-3.3.3, R-3.1.88).
+    expect(vault.templates()).toHaveLength(9);
+    expect(vault.templates()).toContainEqual({ vault: expect.any(String) as string, path: "templates/Meeting.md", title: "Meeting" });
     expect(vault.templateText("templates/Meeting.md", "Plan.md")).toEqual({ text: "For Plan: \n- [ ] Send notes\n", cursor: "For Plan: ".length });
     expect(vault.templateText("templates/Meeting.md", null)).toMatchObject({ text: "For : \n- [ ] Send notes\n" });
     expect(thrown(() => vault.templateText("templates/Nope.md", null))).toMatchObject({ code: "notFound", field: "template" });

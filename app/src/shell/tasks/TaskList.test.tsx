@@ -7,7 +7,7 @@ import type { NotePath, Op, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { cssMedia, cssRule } from "../../test/css";
 import { createDemoCore } from "../../test/demoData";
-import { okResult } from "../../test/fakeCore";
+import { okResult, vaultSummary } from "../../test/fakeCore";
 import { scrolledIntoView } from "../../test/setup";
 import { settle } from "../../test/settle";
 import { dragData, expectNoMove } from "../../test/drag";
@@ -863,7 +863,7 @@ describe("06-ux All vaults: a task of the second open vault", () => {
   it("opens its source note in that vault, not in the first one", async () => {
     const core = createDemoCore({ conflicts: false });
     const [first] = core.data.vaults;
-    const team: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 };
+    const team: VaultSummary = vaultSummary("v-team", "Team", { location: { kind: "browser" } });
     core.data.vaults.push(team);
     const today = core.data.tasks["today"] ?? [];
     core.data.tasks["today"] = today.map((row, i) => (i === 0 ? { ...row, vault: team.id } : row));
@@ -881,7 +881,7 @@ describe("06-ux All vaults: a task of the second open vault", () => {
 
   it("offers only that vault's projects when it is moved to a project", async () => {
     const core = createDemoCore({ conflicts: false });
-    core.data.vaults.push({ id: "v-team" as VaultId, name: "Team", location: { kind: "browser" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 });
+    core.data.vaults.push(vaultSummary("v-team", "Team", { location: { kind: "browser" } }));
     core.data.projects.push({ vault: "v-team" as VaultId, key: "hiring", title: "Hiring", path: "projects/Hiring/index.md" as NotePath, open_tasks: 0, status: "active", folder: "projects/Hiring", index: "projects/Hiring/index.md" as NotePath });
     renderApp({ core });
     const list = await screen.findByRole("tree", { name: en["nav.today"] });

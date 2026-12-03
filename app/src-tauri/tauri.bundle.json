@@ -1,9 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "build": {
-    "beforeBuildCommand": "npm run build && node scripts/sidecar.ts"
+    "beforeBuildCommand": "npm run build && node scripts/sidecar.ts && node scripts/notices.ts"
   },
   "bundle": {
-    "externalBin": ["binaries/allmend"]
+    "externalBin": ["binaries/allmend"],
+    "resources": { "notices/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt" }
   }
 }

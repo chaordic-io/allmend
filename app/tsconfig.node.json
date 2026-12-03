@@ -6,6 +6,9 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "types": ["node"],
+    // The scripts run under Node, which strips their types and needs a module's own file name
+    // (`./licences.ts`) to import it; nothing here is emitted.
+    "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "moduleDetection": "force",

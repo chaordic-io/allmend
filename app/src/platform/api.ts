@@ -55,6 +55,12 @@ export interface PlatformApi {
    */
   openWebLink(url: string): Promise<void>;
   /**
+   * Opens the third-party notices the bundle carries (`THIRD-PARTY-NOTICES.txt`, R-3.6.145) in
+   * the system's app for text files; `notFound` from a build that isn't bundled. Desktop only;
+   * absent on the web, whose build is not handed out as a bundle.
+   */
+  readonly openThirdPartyNotices?: () => Promise<void>;
+  /**
    * Connect: the agent apps on this computer, the connections made from this device, and
    * `allmend` in the terminal (R-3.6.75 to R-3.6.81). Desktop only; absent on the web, which says
    * to connect agents from the desktop app.

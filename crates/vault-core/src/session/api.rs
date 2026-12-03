@@ -56,6 +56,9 @@ pub struct VaultSummary {
     /// How many days its history keeps every change (`history_days`, R-3.3.100): Settings shows
     /// and changes it.
     pub history_days: u32,
+    /// Its templates folder (`templates`, R-3.1.75), as the config names it: the app offers "Add
+    /// starter templates" on that folder's row (R-3.10.50, R-3.6.146).
+    pub templates: String,
 }
 
 /// Where a vault lives (`app/src/core/types.ts` `VaultSummary.location`).
@@ -1429,6 +1432,17 @@ pub enum Op {
         /// The template note; `null` removes the key.
         #[serde(default)]
         template: Option<VaultPath>,
+    },
+    /// Add the starter templates (R-3.1.88, R-3.10.50) of the set `locale` picks that the
+    /// templates folder lacks, in one operation (a history change per note, in `changes`);
+    /// nothing is written when none is missing, and no note is overwritten. `files` in the
+    /// result lists the notes written (empty: all of them are there already). They go into the
+    /// templates folder as an existing folder spells it. `invalid` where the storage folds case
+    /// and a parent folder is spelt otherwise (R-3.10.16), or a starter name cannot be written
+    /// in the templates folder.
+    AddStarterTemplates {
+        /// The language to write them in, a locale tag (`de-CH`); any tag picks a set.
+        locale: String,
     },
     /// Set `history_days` in `config.toml` (R-3.3.100), or remove it (`null`, the default).
     SetHistoryDays {

@@ -13,7 +13,7 @@ import { CoreError } from "../../core/errors";
 import type { LinkState, NotePath, TaskStatus, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
-import { createFakeCore, noteEmbed, task, type FakeCore } from "../../test/fakeCore";
+import { createFakeCore, noteEmbed, task, type FakeCore, vaultSummary } from "../../test/fakeCore";
 import { CoreProvider } from "../../core/CoreProvider";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { coreParse } from "../../test/coreParse";
@@ -486,7 +486,7 @@ describe("R-3.6.52: printing a task list", () => {
     expect(present(tent.querySelector(".print-task__meta")).textContent).toContain(en["task.inParent"].replace("{title}", "Plan the trip"));
   });
 
-  const TEAM: VaultSummary = { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 };
+  const TEAM: VaultSummary = vaultSummary("v-team", "Team");
 
   async function printList(hash: string, core: FakeCore) {
     window.location.hash = hash;

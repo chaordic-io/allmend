@@ -1419,6 +1419,14 @@ svg {
   margin-bottom: 24px;
 }
 
+/* Settings → About (R-3.6.145): the source link and the third-party licences' button, wrapping. */
+.settings__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
 .settings__select {
   max-width: 100%;
   padding: 6px 12px;

@@ -250,4 +250,6 @@ this repository, and the sync server `allmend-server` are licensed under the GNU
 Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). See
 [`LICENSE`](LICENSE) for the licence text and [`NOTICE`](NOTICE) for the copyright; each source file
 carries an SPDX line. The name and logo are not covered by the licence: see
-[`TRADEMARKS.md`](TRADEMARKS.md).
+[`TRADEMARKS.md`](TRADEMARKS.md). The app says so in Settings → About Allmend, with a link to this
+repository; each desktop package carries `THIRD-PARTY-NOTICES.txt` with the licences of the
+third-party software it includes, opened from there.

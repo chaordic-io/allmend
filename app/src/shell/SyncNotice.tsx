@@ -89,7 +89,7 @@ export function SyncNoticeCard({ notice, vaultName, onDismiss, onExcluded }: { r
           <Copyable label={t("syncNotice.stignoreLabel")} text={notice.stignore_line} />
         </div>
       )}
-      {/* §Q1 (a): these tools are supported, the help recommends Syncthing or git (assumed 2026-12-03, not confirmed). */}
+      {/* §Q1 (a): these tools are supported, the help recommends Syncthing or git (product owner 2026-12-03). */}
       {notice.cannot_exclude.length > 0 && <p>{t("syncNotice.cannotExclude", { tools: names(notice.cannot_exclude), count: notice.cannot_exclude.length })}</p>}
       <div className="dialog__actions">
         <a

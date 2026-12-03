@@ -411,6 +411,32 @@ fn r_3_1_65_a_vault_lists_its_statuses_in_config_order() -> TestResult {
 }
 
 #[test]
+fn r_3_3_3_a_vault_the_app_creates_gets_the_starter_templates_in_its_language() -> TestResult {
+    // R-3.3.3, R-3.10.50, R-3.6.146: `core_open_vault` passes the UI's locale to the vault it
+    // creates; the summary names the templates folder; "Add starter templates" crosses the bridge
+    // and writes only what is missing.
+    let f = Fixture::new()?;
+    f.app.state::<Vaults>().grant(&f.root);
+    let summary = f.invoke(
+        "core_open_vault",
+        json!({ "folder": f.root, "statuses": ["In Arbeit", "Blockiert", "Wartet"], "locale": "de-CH" }),
+    )?;
+    assert_eq!(summary["templates"], json!("templates"));
+    let vault = summary["id"].clone();
+    let sitting = f.root.join("templates/Sitzungsnotizen.md");
+    assert!(std::fs::read_to_string(&sitting)?.contains("## Traktanden\n"));
+    assert_eq!(std::fs::read_dir(f.root.join("templates"))?.count(), 8);
+    let delete = json!([{ "kind": "delete_note", "path": "templates/Sitzungsnotizen.md" }]);
+    f.invoke("core_apply_ops", json!({ "vault": vault, "ops": delete }))?;
+    assert!(!sitting.exists());
+    let op = json!([{ "kind": "add_starter_templates", "locale": "de-CH" }]);
+    let added = f.invoke("core_apply_ops", json!({ "vault": vault, "ops": op }))?;
+    assert_eq!(added["files"].as_array().map(Vec::len), Some(1), "{added}");
+    assert!(sitting.is_file());
+    Ok(())
+}
+
+#[test]
 fn r_3_2_29_ranked_search_crosses_the_bridge() -> TestResult {
     let f = Fixture::new()?;
     f.open()?;
@@ -1324,6 +1350,26 @@ fn r_3_6_28_open_argument_opens_the_folder_or_leaves_the_app_without_one() -> Te
         f.invoke("core_list_vaults", json!({}))?[0]["name"],
         "Personal"
     );
+    Ok(())
+}
+
+#[test]
+fn r_3_6_146_a_vault_the_command_line_creates_gets_starters_in_the_ui_language() -> TestResult {
+    // R-3.6.28, R-3.6.146, R-3.3.3: a command-line folder in no vault becomes one with the
+    // starter templates in the UI's language, not always English.
+    let f = Fixture::new()?;
+    vault_app::open_argument_in(
+        f.app.handle(),
+        ["allmend-app".to_owned(), f.root.display().to_string()],
+        "de-CH",
+    );
+    assert_eq!(
+        f.invoke("core_list_vaults", json!({}))?[0]["name"],
+        "Personal"
+    );
+    assert!(f.root.join("templates/Sitzungsnotizen.md").is_file());
+    assert!(!f.root.join("templates/Meeting notes.md").exists());
+    assert_eq!(std::fs::read_dir(f.root.join("templates"))?.count(), 8);
     Ok(())
 }
 
@@ -2533,6 +2579,26 @@ fn r_3_6_13_web_links_open_through_the_system_opener() -> TestResult {
         f.error_code("open_web_link", json!({ "url": "https://example.com/" })),
         Some(json!("io"))
     );
+    Ok(())
+}
+
+// R-3.6.145: Settings → About opens the third-party notices among the app's resources; a build
+// that isn't bundled (as this test's) carries none, says `notFound` and opens nothing.
+#[test]
+fn r_3_6_145_a_build_without_notices_opens_nothing() -> TestResult {
+    let f = Fixture::new()?;
+    let opened = f.record_opened();
+    let resources = f.app.path().resource_dir()?;
+    assert!(
+        !resources.join(vault_app::notices::NOTICES_FILE).exists(),
+        "the test's resource folder {} has notices",
+        resources.display()
+    );
+    assert_eq!(
+        f.error_code("open_third_party_notices", json!({})),
+        Some(json!("notFound"))
+    );
+    assert_eq!(opened(), [] as [PathBuf; 0]);
     Ok(())
 }
 

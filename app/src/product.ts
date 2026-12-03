@@ -12,3 +12,10 @@ export const CLI_NAME = "allmend";
  * (R-3.6.144), in the repository as R-3.6.140's is: the sync notice links to it (R-3.6.141).
  */
 export const SYNC_HELP_URL = "https://github.com/chaordic-io/allmend/blob/main/docs/help/using-allmend-with-sync-tools.md";
+
+/**
+ * Where Allmend's source code is: the repository in the crates' and the app's package metadata
+ * (Cargo.toml `repository`, app/package.json), which Settings → About links to and the macOS
+ * About box names (R-3.6.145; AGPL-3.0 §5(d) and §13). A test keeps the three the same.
+ */
+export const REPOSITORY_URL = "https://github.com/chaordic-io/allmend";

@@ -11,17 +11,9 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { TestInfo } from "@playwright/test";
-import { MOD, openNote, runCommand, showNotes, showTasks, type AppDriver } from "./app";
+import { localDay, MOD, openNote, openTemplatePicker, runCommand, showNotes, showTasks, TEMPLATE_PICKER, type AppDriver } from "./app";
 import { expect, test, type VaultFiles } from "./fixtures";
 import { LOCATE_SOURCE, targetArgs } from "./locate";
-
-/** The device's today as the app takes it (R-3.6.32): this machine's local date, YYYY-MM-DD. */
-function localDay(offset = 0): string {
-  const day = new Date();
-  day.setDate(day.getDate() + offset);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${String(day.getFullYear())}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
-}
 
 /** Attaches the window as it looks now to the report, for the visual check. */
 async function shot(app: AppDriver, testInfo: TestInfo, name: string): Promise<void> {
@@ -103,7 +95,9 @@ test("R-3.3.98, R-3.6.103: Today's note by its shortcut and by the Notes tab's r
   expect(await vault.readIfThere(path)).toBeNull();
   await app.press(`${MOD}+Shift+D`);
   await expect.poll(() => app.hash(), { timeout: 15_000 }).toBe(`#/notes/daily/${day}.md`);
-  await expect.poll(() => vault.readIfThere(path), { timeout: 10_000 }).toBe(`# ${day}\n`);
+  // A new vault has the starter Daily note, so the day's note is made from it (R-3.3.98, R-3.1.88).
+  const made = `# ${day}\n\n## Top 3 today\n1. \n2.\n3.\n\n## Log\n\n## Carried over\n`;
+  await expect.poll(() => vault.readIfThere(path), { timeout: 10_000 }).toBe(made);
   await app.waitFor({ role: "textbox", name: `Text of ${day}` }, 15_000);
   // The row opens the same note and writes nothing.
   await showTasks(app);
@@ -113,7 +107,7 @@ test("R-3.3.98, R-3.6.103: Today's note by its shortcut and by the Notes tab's r
   await shot(app, testInfo, "today's note row");
   await app.click({ role: "button", name: "Today’s note" });
   await expect.poll(() => app.hash(), { timeout: 15_000 }).toBe(`#/notes/daily/${day}.md`);
-  expect(await vault.read(path)).toBe(`# ${day}\n`);
+  expect(await vault.read(path)).toBe(made);
   if (vault.root !== undefined) expect(readdirSync(join(vault.root, "daily"))).toEqual([`${day}.md`]);
 });
 
@@ -148,13 +142,10 @@ test("R-3.3.99, R-3.6.105: bookmark a note from its … menu; it is in the Bookm
 test("R-3.1.76, R-3.10.39, R-3.6.104: a new note from a template has its title and date filled in", async ({ launch }, testInfo) => {
   const { app, vault } = await launch();
   await vault.write("templates/Meeting.md", "# Meeting template\n\nNotes for {{title}}, held {{date}}.\n\n## Actions\n\n- [ ] Send the notes @due({{date+1d}})\n");
-  await showNotes(app);
-  await app.waitFor({ role: "treeitem", name: "templates" }, 20_000);
-  await app.click({ role: "button", name: "New note or folder" });
-  await app.click({ role: "menuitem", name: "New note from template…" });
-  const picker = { role: "dialog", name: "New note from template" } as const;
-  await app.waitFor(picker, 15_000);
-  await app.type({ role: "combobox", name: "Find a template", within: picker }, "meet");
+  await openTemplatePicker(app);
+  const picker = TEMPLATE_PICKER;
+  // "meeting template": the starter Meeting notes (R-3.1.88) matches "meet" too.
+  await app.type({ role: "combobox", name: "Find a template", within: picker }, "meeting template");
   await app.waitFor({ role: "option", name: /Meeting template/ }, 15_000);
   await shot(app, testInfo, "template picker");
   await app.press("Enter");

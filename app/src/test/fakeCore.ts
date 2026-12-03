@@ -217,8 +217,13 @@ export interface FakeData {
 export const VAULT: VaultSummary = {
   id: "v-personal" as VaultId,
   name: "Personal",
-  location: { kind: "folder", path: "/home/me/Personal" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30,
+  location: { kind: "folder", path: "/home/me/Personal" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30, templates: "templates",
 };
+
+/** A vault summary with VAULT's defaults: `id`, `name` and a folder `/home/me/<name>`, then `extra`; one place to add a VaultSummary field. */
+export function vaultSummary(id: string, name: string, extra: Partial<VaultSummary> = {}): VaultSummary {
+  return { ...VAULT, id: id as VaultId, name, location: { kind: "folder", path: `/home/me/${name}` }, ...extra };
+}
 
 let line = 0;
 
@@ -617,7 +622,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
   /** Opens `folder` as a vault, which is then no longer unavailable. */
   function mount(folder: string): VaultSummary {
     data.unavailable = data.unavailable.filter((f) => f !== folder);
-    const vault: VaultSummary = { id: `v-${folder}` as VaultId, name: folder.split("/").at(-1) ?? folder, location: { kind: "folder", path: folder }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 };
+    const vault: VaultSummary = vaultSummary(`v-${folder}`, folder.split("/").at(-1) ?? folder, { location: { kind: "folder", path: folder } });
     data.vaults.push(vault);
     return vault;
   }

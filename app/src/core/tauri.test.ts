@@ -142,10 +142,10 @@ describe("the Tauri core adapter", () => {
     // R-3.10.42: a bulk undo, as a dry run, and the undo of its own changes.
     expect(args["core_undo_since"]).toEqual({ vault, request: { since: "2026-11-25T10:00:00Z", actor: "agent:claude" }, dryRun: true });
     expect(args["core_undo_changes"]).toEqual({ vault, changes: ["c-2"], dryRun: false });
-    // R-3.1.65: what a vault the open creates gets goes along as `statuses`.
+    // R-3.1.65, R-3.3.3: what a vault the open creates gets goes along as `statuses` and `locale`.
     calls.length = 0;
-    await core.openVault("/home/me/Neu", { statuses: ["In Arbeit", "Blockiert", "Wartet"] });
-    expect(calls).toEqual([["core_open_vault", { folder: "/home/me/Neu", statuses: ["In Arbeit", "Blockiert", "Wartet"] }]]);
+    await core.openVault("/home/me/Neu", { statuses: ["In Arbeit", "Blockiert", "Wartet"], locale: "de-DE" });
+    expect(calls).toEqual([["core_open_vault", { folder: "/home/me/Neu", statuses: ["In Arbeit", "Blockiert", "Wartet"], locale: "de-DE" }]]);
     expect(args["core_file_info"]).toEqual({ vault, path: "Work/a.pdf" });
     expect(args["core_forget_vault"]).toEqual({ folder: "/media/usb/Notes" });
     expect(args["core_query_tasks"]).toEqual({ scope: all, query: { kind: "builtin", view: "today" } });

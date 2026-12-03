@@ -9,7 +9,7 @@ import type { GraphNode, HealthItem, HealthRequest, NotePath, Person, Stats, Sub
 import { DATE_FORMAT_STORAGE_KEY } from "../../i18n/dateFormat";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
-import { VAULT, type FakeCore } from "../../test/fakeCore";
+import { VAULT, type FakeCore, vaultSummary } from "../../test/fakeCore";
 import { renderApp } from "../../test/render";
 import { nodeAt } from "./GraphCanvas";
 import { LIST_PAGE, OVERVIEW_MAX_NODES } from "./InsightsPage";
@@ -273,7 +273,7 @@ describe("R-3.6.127: the Insights page and its global graph", () => {
   it("with several vaults open, shows the one chosen in its Vault field, its filters its own", async () => {
     const team = "v-team" as VaultId;
     const core = open("graph", (c) => {
-      c.data.vaults = [...c.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: [], history_days: 30 }];
+      c.data.vaults = [...c.data.vaults, vaultSummary(team, "Team", { statuses: [] })];
       c.data.graphs[`${team}|`] = PROJECTS;
     });
     const asked = vi.spyOn(core, "graph");

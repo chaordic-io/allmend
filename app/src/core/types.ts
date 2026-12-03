@@ -308,15 +308,20 @@ export interface VaultSummary {
   readonly statuses: readonly string[];
   /** How many days the vault's history keeps every change (`history_days`, R-3.3.100): 30 to 3650, 30 by default. */
   readonly history_days: number;
+  /** The vault's templates folder (`templates`, R-3.1.75) as its config names it: its row in the notes tree offers "Add starter templates" (R-3.6.146). */
+  readonly templates: string;
 }
 
 /**
  * What a vault that an open creates gets (R-3.1.65; docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md):
  * its in-between statuses, the catalogue's default names in the user's language, written into
- * its config. An existing vault is opened as it is.
+ * its config, and the starter templates in the app's language (R-3.3.3). An existing vault is
+ * opened as it is.
  */
 export interface NewVault {
   readonly statuses: readonly string[];
+  /** The app's locale (`de-CH`): the starter templates are written in it (R-3.3.3, R-3.1.88). */
+  readonly locale: string;
 }
 
 /** Where a task is, for ops that address it before it has an `@id`. */
@@ -1230,6 +1235,8 @@ export type Op =
   | { readonly kind: "set_daily_template"; readonly template: NotePath | null }
   /** `history_days` in config.toml (R-3.3.100): 30 to 3650 days; null removes it (the default, 30). */
   | { readonly kind: "set_history_days"; readonly days: number | null }
+  /** The starter templates the vault lacks, in `locale` (R-3.10.50), into the templates folder as an existing folder spells it; no note is overwritten. `files` in the result lists those written, empty when none was missing (all are there already). `invalid` where a case-folding storage spells a parent folder otherwise (R-3.10.16) or a starter name can't be written in the templates folder. */
+  | { readonly kind: "add_starter_templates"; readonly locale: string }
   /** Bookmarks a note, a heading, a view or a file (R-3.3.99): one line appended to the bookmarks note, made when missing; nothing when bookmarked already. */
   | { readonly kind: "bookmark"; readonly target: LinkTo }
   /** Removes the bookmark on that line of the bookmarks note (R-3.3.99), when its link is still `link` (the item's `link` from `bookmarks`); another link on that line (the note changed since it was read) is `invalid` with field `link`. */

@@ -446,6 +446,11 @@
   "template.useDaily": "Gebruiken als sjabloon voor dagnotities",
   "template.dailySet": "De notitie van vandaag begint voortaan met ‘{name}’ zodra ze wordt aangemaakt.",
   "template.dailyFailed": "Kan het sjabloon voor dagnotities niet instellen. {reason}",
+  "template.addStarters": "Startsjablonen toevoegen",
+  "template.addStartersTo": "Startsjablonen toevoegen aan {vault}",
+  "template.startersAdded": "{count, plural, one {Er is één startsjabloon toegevoegd aan {vault}.} other {Er zijn # startsjablonen toegevoegd aan {vault}.}}",
+  "template.startersThere": "{vault} heeft alle startsjablonen al.",
+  "template.startersFailed": "Kan de startsjablonen niet toevoegen aan {vault}. {reason}",
   "slash.template": "Sjabloon",
   "slash.template.keywords": "sjabloon template snippet tekstblok invoegen",
   "bookmarks.title": "Bladwijzers",
@@ -1506,5 +1511,12 @@
   "settings.gitMerge.cancel": "Annuleren",
   "settings.gitMerge.write": "Schrijven",
   "settings.gitMerge.written": "Klaar. git voegt de notities van deze vault nu samen met Allmends samenvoeging.",
-  "settings.gitMerge.done": "Ingesteld: git voegt de notities van deze vault samen met Allmends samenvoeging."
+  "settings.gitMerge.done": "Ingesteld: git voegt de notities van deze vault samen met Allmends samenvoeging.",
+  "about.licence": "Allmend is vrije software onder de GNU AGPL 3.0 of een latere versie.",
+  "about.source": "Broncode",
+  "about.sourceAt": "Broncode: {url}",
+  "about.notices": "Licenties van derden",
+  "about.noticesInSettings": "De licenties van de software van derden die erin zit, vind je in Instellingen onder ‘Over Allmend’.",
+  "about.noticesMissing": "In deze build zitten de licenties van derden niet. In de geïnstalleerde app wel.",
+  "about.noticesFailed": "De licenties van derden konden niet worden geopend: {reason}"
 }

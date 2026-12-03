@@ -1,9 +1,9 @@
 ---
 title: Starter templates in every new vault
-status: accepted             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-03
 area: [format, ux]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions: [2026-12-03-new-vaults-get-eight-starter-templates-written-per-market.md]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the
@@ -244,9 +244,49 @@ the build's screenshots or in a vault.
 ## Q-a. Answers
 
 - The set: the six suggested plus 1:1 notes and Research note (product owner, 2026-12-03).
-- Timing: before 0.1.0, with the other refinements (the agent's recommendation; assumed
-  2026-12-03, not confirmed).
+- Timing: before 0.1.0, with the other refinements (the agent's recommendation; *(assumed
+  2026-12-03, not confirmed)*).
 
 ## Built
 
 <!-- Conventions taken during the build, so they can be revisited. -->
+Built 2026-12-03 (SPEC R-3.1.88, R-3.3.3, R-3.3.98, R-3.3.121, R-3.6.146, R-3.10.50; decision
+2026-12-03-new-vaults-get-eight-starter-templates-written-per-market). Checked against the format
+(step 1); every template in every locale, expanded for any date, parses, round-trips and lints with
+no diagnostic at all (a property test). Adjustments to §2 *(conventions)*:
+
+- **First heading = the template's name**, not `# {{title}}`: the picker lists a template by its
+  title, so `# {{title}}` would list eight "{{title}}"s. A note made from it still gets `# <name>`
+  (R-3.1.76 replaces the first heading).
+- **File names are localised** (the template's name in the locale's language), with `:` made `-`
+  (`1-1 notes.md`; `:` is not a portable path, R-3.1.1); the heading keeps `1:1 notes`.
+- **No empty `@assign(agent:)`.** The format reads it as an assignee named `agent:` (no lint error, but
+  a handle no agent has, which claims and people lists would show). The Agent task brief has no
+  assignee; its last line says to assign it to an agent when the brief is ready, and that the agent
+  answers in an `Outcome:` line.
+- **No placeholder Outcome.** `Outcome: (the agent writes …)` would be read as the task's answer
+  before any work (R-3.1.71); the agent writes the line when it completes the task.
+- **`Context:` as the format writes it** (R-3.1.72): `Context:` alone on its line with a bullet one
+  level deeper (a text entry: "The notes and tasks the agent needs, as links"), not `Context: [[]]`
+  (an empty link, and no list).
+- **The brief's task is `{{title}}`**, the note's name, so "New note from template" → "Draft the
+  venue shortlist" gives that task.
+- **No task without a title.** An empty title (`- [ ]  @due(…)`, or `{{cursor}}` alone, which is
+  removed) is a blank row in Today and an `info` diagnostic (non-canonical); placeholder tasks are
+  titled `…`. `{{cursor}}` moved to the first plain bullet of each template.
+- **The Daily note holds no task.** The daily-note button writes it every day with nobody typing
+  into it, so three `…` tasks due today would pile up in Today; "Top 3 today" is a numbered list.
+- **No trailing spaces**: an empty bullet is `-` alone (always right under a heading, so never a
+  setext underline), which editors that strip trailing white space leave alone.
+- **de-CH** says Sitzung, Traktanden, Pendenzen and «»; **en-GB** "One-to-one notes", "Actions",
+  "Carried forward"; French typography with narrow no-break spaces before `:` and `?`.
+- **The daily-note button** uses a template named as any locale's starter Daily note when
+  `daily_template` is unset or names no note; an explicit `daily_template` wins.
+- **The CLI's locale**: `--locale`, else `LC_ALL`, `LC_MESSAGES`, `LANG`; `C`/`POSIX` give en-US.
+- **One history change per note** written by "Add starter templates"; Undo takes them all back.
+- **jscpd** leaves out `crates/vault-core/src/vault/starter/*/*.md` as it leaves out the UI's locale
+  catalogues: a language's variants share most of their words.
+- **`Vault::init`** (tests, tools) still writes no starters; `Vault::init_with_starters` is what the CLI
+  and the apps call.
+
+The final English texts are `crates/vault-core/src/vault/starter/en-US/*.md`.

@@ -3,13 +3,15 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { NotePath, NoteSummary, VaultId } from "../../core/types";
+import type { ContentHash, NotePath, NoteSummary, VaultId } from "../../core/types";
+import deCH from "../../i18n/locales/de-CH.json";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
-import { okResult, VAULT } from "../../test/fakeCore";
+import { okResult, VAULT, vaultSummary } from "../../test/fakeCore";
+import { folder } from "../../test/fakeFolders";
 import { renderApp } from "../../test/render";
 import { settle } from "../../test/settle";
-import { matchTemplates } from "./templates";
+import { isTemplatesFolder, matchTemplates } from "./templates";
 
 // R-3.6.104: the app's template UI (docs/proposals/notes-round.md §3.1), on the core's templates,
 // their expansion and the template ops (R-3.10.39).
@@ -178,7 +180,7 @@ describe("R-3.6.104: Add tasks from template", () => {
     window.location.hash = "#/projects/website?vault=v-team";
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: ["In progress", "Blocked", "Waiting"], history_days: 30 }];
+    core.data.vaults = [...core.data.vaults, vaultSummary(team, "Team")];
     core.data.projects = [...core.data.projects, { vault: team, key: "website", title: "Website relaunch", path: PROJECT_PATH, open_tasks: 5, status: "active", folder: "projects/Website relaunch", index: PROJECT_PATH }];
     core.data.templates = [{ ...MEETING, vault: team }];
     renderApp({ core });
@@ -208,5 +210,64 @@ describe("R-3.6.104: Add tasks from template", () => {
     act(() => {
       fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     });
+  });
+});
+
+describe("R-3.6.146: Add starter templates", () => {
+  const STARTERS = ["Meeting notes", "Daily note", "Project brief", "Agent task brief", "Decision record", "Weekly review", "1-1 notes", "Research note"];
+  const added = (count: number) => okResult({ files: STARTERS.slice(0, count).map((n) => ({ path: `templates/${n}.md` as NotePath, hash: "h-1" as ContentHash })), changes: STARTERS.slice(0, count).map((_, i) => `c-${String(i)}`), change: `c-${String(count - 1)}` });
+
+  it("is a button on each vault in Settings: writes the missing ones in the app's language, with Undo", async () => {
+    const { core } = await setup("#/settings");
+    core.result = (ops) => (ops.some((op) => op.kind === "add_starter_templates") ? added(8) : okResult());
+    await userEvent.click(await screen.findByRole("button", { name: en["template.addStartersTo"].replace("{vault}", VAULT.name) }));
+    await waitFor(() => {
+      expect(opsOf(core, "add_starter_templates")).toEqual([{ vault: VAULT.id, op: { kind: "add_starter_templates", locale: "en-US" } }]);
+    });
+    const toast = await screen.findByText(`Added 8 starter templates to ${VAULT.name}.`);
+    await userEvent.click(within(toast.parentElement ?? toast).getByRole("button", { name: en["toast.undo"] }));
+    await waitFor(() => {
+      expect(core.undone).toEqual(["c-7", "c-6", "c-5", "c-4", "c-3", "c-2", "c-1", "c-0"]);
+    });
+  });
+
+  it("says when all of them are there already, and why it failed", async () => {
+    const { core } = await setup("#/settings");
+    const button = await screen.findByRole("button", { name: en["template.addStartersTo"].replace("{vault}", VAULT.name) });
+    expect(button).toHaveTextContent(en["template.addStarters"]);
+    await userEvent.click(button);
+    expect(await screen.findByText(en["template.startersThere"].replace("{vault}", VAULT.name))).toBeInTheDocument();
+    core.failNext("applyOps", new CoreError("io"));
+    await userEvent.click(button);
+    expect(await screen.findByText(en["template.startersFailed"].replace("{vault}", VAULT.name).replace("{reason}", en["error.io"]))).toBeInTheDocument();
+  });
+
+  it("is in the templates folder's row menu only (its name, letter case ignored), in the language the app speaks", async () => {
+    window.location.hash = "#/notes";
+    const core = createDemoCore({ conflicts: false });
+    const [root, ...rest] = core.data.folders;
+    if (root === undefined) throw new Error("the demo vault has a root");
+    core.data.folders = [{ ...root, folders: [...root.folders, "Templates"] }, ...rest, folder(VAULT.id, "Templates", ["Weekly review"])];
+    core.result = (ops) => (ops.some((op) => op.kind === "add_starter_templates") ? added(1) : okResult());
+    renderApp({ core, languages: ["de-CH"] });
+    await settle();
+    const tree = await screen.findByRole("tree", { name: deCH["nav.notes"] });
+    fireEvent.contextMenu(await within(tree).findByRole("treeitem", { name: "Work" }));
+    expect(screen.queryByRole("menuitem", { name: deCH["template.addStarters"] })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    fireEvent.contextMenu(within(tree).getByRole("treeitem", { name: "Templates" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: deCH["template.addStarters"] }));
+    await waitFor(() => {
+      expect(opsOf(core, "add_starter_templates")).toEqual([{ vault: VAULT.id, op: { kind: "add_starter_templates", locale: "de-CH" } }]);
+    });
+    expect(await screen.findByText(`Eine Startvorlage wurde zu ${VAULT.name} hinzugefügt.`)).toBeInTheDocument();
+  });
+
+  it("knows the templates folder by the vault's setting", () => {
+    expect(isTemplatesFolder(VAULT, "templates")).toBe(true);
+    expect(isTemplatesFolder(VAULT, "Templates")).toBe(true);
+    expect(isTemplatesFolder(VAULT, "templates/sub")).toBe(false);
+    expect(isTemplatesFolder({ ...VAULT, templates: "Blueprints/" }, "blueprints")).toBe(true);
+    expect(isTemplatesFolder({ ...VAULT, templates: "" }, "")).toBe(false);
   });
 });

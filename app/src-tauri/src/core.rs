@@ -191,6 +191,7 @@ impl OpenVault {
             week_start: vault_core::vault::weekday_name(config.week_start).to_owned(),
             statuses: config.statuses(),
             history_days: config.history_days(),
+            templates: config.templates().to_string(),
         }
     }
 
@@ -454,7 +455,7 @@ impl Vaults {
         &self,
         folder: &Path,
         app: Option<AppHandle<R>>,
-        statuses: Option<&[String]>,
+        created: Option<&NewVault>,
     ) -> Result<Arc<OpenVault>, ApiError> {
         let root = canonical(folder)?;
         if !lock(&self.granted).contains(&root) {
@@ -463,7 +464,7 @@ impl Vaults {
                 root.display()
             )));
         }
-        self.open_creating(&root, app, statuses)
+        self.open_creating(&root, app, created)
     }
 
     /// Opens the vault `folder` belongs to, indexes it and starts its watcher; opening an open
@@ -487,9 +488,10 @@ impl Vaults {
         self.open_creating(folder, app, None)
     }
 
-    /// [`Vaults::open`], where a folder in no vault becomes one whose config gets `statuses`
-    /// (the user's language's default names from the UI's catalogue, R-3.1.65); `None` writes
-    /// the English defaults.
+    /// [`Vaults::open`], where a folder in no vault becomes one as `created` says: its config
+    /// gets the user's language's default status names from the UI's catalogue (R-3.1.65) and
+    /// its starter templates are in the UI's language (R-3.3.3, R-3.1.88); `None` writes the
+    /// English ones (en-US).
     ///
     /// # Errors
     /// As [`Vaults::open`]; `invalid` for status names a config could not hold.
@@ -497,12 +499,12 @@ impl Vaults {
         &self,
         folder: &Path,
         app: Option<AppHandle<R>>,
-        statuses: Option<&[String]>,
+        created: Option<&NewVault>,
     ) -> Result<Arc<OpenVault>, ApiError> {
         if let Some(entry) = self.unavailable_entry(folder) {
             return self.retry(&entry, app);
         }
-        self.open_as(folder, app, None, statuses)
+        self.open_as(folder, app, None, created)
     }
 
     /// The remembered unavailable entry `folder` names: the entry itself, or the folder it
@@ -525,7 +527,7 @@ impl Vaults {
         folder: &Path,
         app: Option<AppHandle<R>>,
         remembered_as: Option<&Path>,
-        statuses: Option<&[String]>,
+        created: Option<&NewVault>,
     ) -> Result<Arc<OpenVault>, ApiError> {
         let folder = canonical(folder)?;
         if !folder.is_dir() {
@@ -562,7 +564,7 @@ impl Vaults {
             return Ok(open);
         }
         let device = self.device();
-        let session = open_session(&id, &root, statuses, device.as_ref())?;
+        let session = open_session(&id, &root, created, device.as_ref())?;
         let watcher = Watcher::start(session.vault().clone(), &root, WatchOptions::default())
             .map_err(|e| ApiError::io(e.to_string()))?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -825,12 +827,23 @@ fn native_fs_for(root: &Path, device: Option<&DeviceId>) -> NativeFs {
         .with_computer(Some(vault_core::vault::device::this_computer()))
 }
 
+/// What a vault an open creates gets (R-3.1.65, R-3.3.3): the UI's default status names and
+/// the UI's language for its starter templates, each English when absent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewVault {
+    /// The in-between statuses, in the user's language.
+    pub statuses: Option<Vec<String>>,
+    /// The UI's locale (`de-CH`), which picks the starter templates' set (R-3.1.88).
+    pub locale: Option<String>,
+}
+
 /// The session of the vault in `root`, its storage stamped with `device` (R-3.3.115: the lock
-/// and the per-computer state are judged by it; R-3.3.116: another computer's state is noticed).
+/// and the per-computer state are judged by it; R-3.3.116: another computer's state is noticed);
+/// a folder in no vault becomes one as `created` says.
 fn open_session(
     id: &str,
     root: &Path,
-    statuses: Option<&[String]>,
+    created: Option<&NewVault>,
     device: Option<&DeviceId>,
 ) -> Result<Session, ApiError> {
     let env = || -> Result<VaultEnv, ApiError> {
@@ -849,10 +862,14 @@ fn open_session(
                 .map_or_else(|| "Vault".to_owned(), |n| n.to_string_lossy().into_owned());
             // A new vault's timezone is UTC, as `allmend init` writes (R-3.3.4); what the app
             // shows and counts as today follows the device's zone (R-3.6.32).
-            // Its statuses are the UI's, in the user's language (R-3.1.65).
+            // Its statuses are the UI's, in the user's language (R-3.1.65), and so are its
+            // starter templates (R-3.3.3, R-3.1.88).
             let mut config = VaultConfig::new(name, "UTC");
-            config.statuses = statuses.map(<[String]>::to_vec);
-            Session::init(id, fs, config, &ACTOR, env()?)?
+            config.statuses = created.and_then(|c| c.statuses.clone());
+            let locale = created
+                .and_then(|c| c.locale.as_deref())
+                .unwrap_or_default();
+            Session::init_with_starters(id, fs, config, locale, &ACTOR, env()?)?
         }
         Err(e) => return Err(e),
     };
@@ -1030,7 +1047,8 @@ pub fn core_list_vaults(vaults: State<'_, Vaults>) -> Vec<VaultSummary> {
 
 /// Opens the vault a folder belongs to; only a folder the user gave the shell (R-3.6.34). A
 /// folder in no vault becomes one with `statuses`, the UI's default names in the user's
-/// language (R-3.1.65); without them, the English ones.
+/// language (R-3.1.65), and the starter templates in `locale`, the UI's language (R-3.3.3);
+/// without them, the English ones.
 ///
 /// # Errors
 /// As [`Vaults::open_granted`].
@@ -1041,9 +1059,11 @@ pub fn core_open_vault<R: Runtime>(
     vaults: State<'_, Vaults>,
     folder: String,
     statuses: Option<Vec<String>>,
+    locale: Option<String>,
 ) -> Result<VaultSummary, ApiError> {
+    let created = NewVault { statuses, locale };
     Ok(vaults
-        .open_granted(Path::new(&folder), Some(app), statuses.as_deref())?
+        .open_granted(Path::new(&folder), Some(app), Some(&created))?
         .summary())
 }
 

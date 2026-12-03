@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { useIntl } from "react-intl";
 import { useCore } from "../core/CoreProvider";
 import { saveKeptVault } from "./editor/unsaved";
 import { toCoreError, type CoreError } from "../core/errors";
@@ -30,6 +31,7 @@ export function useVaultState(): AppState {
   const [revision, setRevision] = useState(0);
   const report = useReportError();
   const t = useT();
+  const intl = useIntl();
   const toast = useToast();
   // Whether a vault is mounted: then a failed open is said where it happened, as a toast; the
   // no-vault screen and Settings show `vaultError` (R-3.6.26: failures are said in words).
@@ -85,7 +87,8 @@ export function useVaultState(): AppState {
 
   // A folder that is not a vault yet becomes one with the statuses in the user's language; from
   // then on they are file data, never translated on screen (R-3.1.65).
-  const created = useMemo((): NewVault => ({ statuses: NEW_VAULT_STATUSES.map((key) => t(key)) }), [t]);
+  // Its starter templates are written in the app's language, too (R-3.3.3, R-3.6.146).
+  const created = useMemo((): NewVault => ({ statuses: NEW_VAULT_STATUSES.map((key) => t(key)), locale: intl.locale }), [t, intl.locale]);
   const openWith = useCallback(
     async (folder: () => Promise<string | null>) => {
       try {

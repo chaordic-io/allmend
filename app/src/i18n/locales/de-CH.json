@@ -446,6 +446,11 @@
   "template.useDaily": "Als Vorlage für Tagesnotizen verwenden",
   "template.dailySet": "Die heutige Notiz startet ab jetzt mit «{name}», sobald sie angelegt wird.",
   "template.dailyFailed": "Die Vorlage für Tagesnotizen konnte nicht festgelegt werden. {reason}",
+  "template.addStarters": "Startvorlagen hinzufügen",
+  "template.addStartersTo": "Startvorlagen zu {vault} hinzufügen",
+  "template.startersAdded": "{count, plural, one {Eine Startvorlage wurde zu {vault} hinzugefügt.} other {# Startvorlagen wurden zu {vault} hinzugefügt.}}",
+  "template.startersThere": "{vault} hat bereits alle Startvorlagen.",
+  "template.startersFailed": "Die Startvorlagen konnten nicht zu {vault} hinzugefügt werden. {reason}",
   "slash.template": "Vorlage",
   "slash.template.keywords": "Vorlage Template Textbaustein Baustein Snippet einfügen",
   "bookmarks.title": "Lesezeichen",
@@ -1506,5 +1511,12 @@
   "settings.gitMerge.cancel": "Abbrechen",
   "settings.gitMerge.write": "Schreiben",
   "settings.gitMerge.written": "Erledigt. git führt die Notizen dieses Vaults jetzt mit Allmends Zusammenführung zusammen.",
-  "settings.gitMerge.done": "Eingerichtet: git führt die Notizen dieses Vaults mit Allmends Zusammenführung zusammen."
+  "settings.gitMerge.done": "Eingerichtet: git führt die Notizen dieses Vaults mit Allmends Zusammenführung zusammen.",
+  "about.licence": "Allmend ist freie Software unter der GNU AGPL 3.0 oder einer späteren Version.",
+  "about.source": "Quellcode",
+  "about.sourceAt": "Quellcode: {url}",
+  "about.notices": "Lizenzen von Drittanbietern",
+  "about.noticesInSettings": "Die Lizenzen der mitgelieferten Software von Drittanbietern findest du in den Einstellungen unter «Über Allmend».",
+  "about.noticesMissing": "In diesem Build fehlen die Lizenzen von Drittanbietern – die installierte App bringt sie mit.",
+  "about.noticesFailed": "Die Lizenzen von Drittanbietern liessen sich nicht öffnen: {reason}"
 }

@@ -54,6 +54,26 @@ export async function shot(app: AppDriver, testInfo: TestInfo, name: string): Pr
   await testInfo.attach(name, { body: await app.screenshot(), contentType: "image/png" });
 }
 
+/** The device's today plus `offset` days as the app takes it (R-3.6.32): this machine's local date, YYYY-MM-DD. */
+export function localDay(offset = 0): string {
+  const day = new Date();
+  day.setDate(day.getDate() + offset);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(day.getFullYear())}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+}
+
+/** The template picker of "New note from template…" (R-3.6.104), from the notes tree's "+", once the tree shows the templates folder. */
+export const TEMPLATE_PICKER = { role: "dialog", name: "New note from template" } as const;
+
+/** Opens "New note from template…" from the notes tree's "+" and waits for its picker (R-3.6.104). */
+export async function openTemplatePicker(app: AppDriver): Promise<void> {
+  await showNotes(app);
+  await app.waitFor({ role: "treeitem", name: "templates" }, 20_000);
+  await app.click({ role: "button", name: "New note or folder" });
+  await app.click({ role: "menuitem", name: "New note from template…" });
+  await app.waitFor(TEMPLATE_PICKER, 15_000);
+}
+
 /** The modifier the app uses for its shortcuts on this machine (R-3.6.3). */
 export const MOD = process.platform === "darwin" ? "Meta" : "Control";
 

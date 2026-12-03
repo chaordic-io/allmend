@@ -6,11 +6,13 @@ area: [release, security]
 decisions:
   - 2026-12-02-the-agpl-is-applied-through-spdx-lines-a-notice-and-a-gate-c.md
   - 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-.md
+  - 2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s.md
+  - 2026-12-03-bundles-carry-third-party-notices-made-with-cargo-about.md
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the
-> owner's call; they are built on their recommended answer, marked *(assumed 2026-12-02, not
-> confirmed)*, each so that another answer is a one-line change. Statements about licences cite a
+> owner's call; they were built on their recommended answer, marked as assumed until the owner
+> confirmed them on 2026-12-03 (§Q-a), each so that another answer is a one-line change. Statements about licences cite a
 > source; those marked **(verify)** must be checked against the primary source before the release.
 > This is not legal advice: the CLA text and a lawyer's review of it
 > are the owner's, later (decision 2026-11-28-client-and-sync-server-are-agpl-3-0-…).
@@ -53,7 +55,8 @@ into this pass.
 
 ## Assumptions
 
-Each is §Q's recommended answer, built and marked; see §Q for the options.
+Each is §Q's recommended answer, built; all confirmed by the product owner on 2026-12-03 (§Q-a).
+See §Q for the options.
 
 - Copyright holder: Wille Faler (Q1).
 - Per-file headers: the SPDX line only (Q2).
@@ -195,8 +198,8 @@ Scope: every object reachable from any ref (`--all`: `main`, `origin/main`, and 
   that vault, the file is deleted unread and stderr says so once; without a login stored outside,
   the command asks to log in once more *(revised: the first build moved its entries to the keychain
   or the user's file, which let an agent plant a token for its own account user-wide; decision
-  2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-, assumed 2026-12-02, not
-  confirmed)*.
+  2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-; confirmed by the
+  product owner 2026-12-03, §Q-a)*.
 - `clone` no longer copies the user's entry into the vault.
 
 ### 3.4 Docs
@@ -242,8 +245,7 @@ Scope: every object reachable from any ref (`--all`: `main`, `origin/main`, and 
 
 1. **Copyright holder** named in NOTICE, `Cargo.toml` `authors`, `app/package.json` `author` and
    Tauri's `copyright`. (a) *(recommended)* Wille Faler, an individual: the commit author, matching
-   the CLA decision's "sole copyright holder"; (b) a company. Built on (a) *(assumed 2026-12-02,
-   not confirmed)*; another answer changes one line in each of those four files (the gate checks
+   the CLA decision's "sole copyright holder"; (b) a company. Built on (a), confirmed 2026-12-03 (§Q-a); another answer changes one line in each of those four files (the gate checks
    they agree).
 2. **Per-file headers.** (a) *(recommended)* the SPDX line only, copyright in NOTICE (REUSE
    style); (b) a full copyright and licence header per file. Built on (a) *(assumed)*.
@@ -287,6 +289,9 @@ Scope: every object reachable from any ref (`--all`: `main`, `origin/main`, and 
 
 ## Q-a. Answers
 
+- "Q12" is the old CLI token in a vault being deleted unread, never imported (app-sync §Q12 (a),
+  R-3.3.61): confirmed by the owner with "open questions: as you recommend." (2026-12-03).
+
 - "your recommendation on all." (product owner, 2026-12-03), given on the open list: Q1–Q6 and Q12
   as assumed (confirmed); Q7 (a) publish `.agents/` and `.claude/review/`; Q8 (a) never push
   `refs/review/*`, delete the six snapshot refs, then `git gc --prune=now` (the owner had backed up
@@ -298,8 +303,9 @@ Scope: every object reachable from any ref (`--all`: `main`, `origin/main`, and 
 
 ## Built
 
-2026-12-02, on the recommended answers to Q1–Q6 *(assumed 2026-12-02, not confirmed)*; Q7–Q11
-left open (nothing changed for them).
+2026-12-02, on the recommended answers to Q1–Q6 (assumed then; confirmed by the product owner
+2026-12-03, §Q-a, decision 2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s);
+Q7–Q11 left open in that build (nothing changed for them).
 
 - SPDX lines added to 860 source files with `scripts/licence-check.sh --fix`; `make licence-check`
   in the gate, with its own test.
@@ -317,3 +323,18 @@ left open (nothing changed for them).
   its own); an old vault entry for a server already stored outside is dropped, not merged over it.
 - README: "Notes" gains visual table editing and "Make into tasks" (built in the last two steps);
   "Contributing" and "Licence" rewritten; a pointer to the release notes.
+
+2026-12-03, on the answers (§Q-a), step 12e:
+
+- **Q9 (a)** the licence line: Settings ends with "About Allmend" (the licence line, a "Source
+  code" link to the repository in the crates' metadata, and on the desktop "Third-party
+  licenses"); the macOS About box shows the same lines under the copyright; all twelve locales
+  (SPEC R-3.6.145). Linux and Windows have no app menu, so no About box: Settings is the place.
+- **Q11 (a)** `THIRD-PARTY-NOTICES.txt` (a `.txt` so every system opens it): cargo-about 0.9.3
+  (pinned in mise.toml, checksums in mise.lock; `about.toml` accepts exactly deny.toml's list)
+  for the app's and the CLI's crates, a script over the two npm lockfiles for the JS side
+  (`app/scripts/notices.ts`), written before every bundle through `tauri.bundle.json` (so `make
+  bundles` and release.yml alike) and carried as a resource; checked against `cargo tree` and the
+  lockfiles before it is written, and in the gate (`make notices-check`). Decision
+  2026-12-03-bundles-carry-third-party-notices-made-with-cargo-about.
+- Q7, Q10: nothing to build. Q8 and the history rewrite are step 12f (the owner's force-push).

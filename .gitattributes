@@ -8,3 +8,5 @@ docs/DECISIONS.md merge=union
 crates/vault-core/tests/format/golden/*.md -text
 # The licence text is checked by its hash (scripts/licence-check.sh): keep its exact bytes
 LICENSE -text
+# The starter templates are written as LF whatever the checkout (R-3.1.88): keep their bytes
+crates/vault-core/src/vault/starter/**/*.md -text

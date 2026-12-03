@@ -120,6 +120,9 @@ impl Session {
                 self.set_daily_template(template.as_ref(), actor, result)?;
             }
             Op::SetHistoryDays { days } => self.set_history_days(*days, actor, result)?,
+            Op::AddStarterTemplates { locale } => {
+                self.add_starter_templates(locale, actor, result)?;
+            }
             Op::Bookmark { target } => self.bookmark(target, actor, result)?,
             Op::Unbookmark { line, link } => {
                 self.edit_bookmark(*line, link, BookmarkEdit::Remove, actor, result)?;

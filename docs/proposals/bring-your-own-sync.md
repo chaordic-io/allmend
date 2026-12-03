@@ -225,13 +225,19 @@ edit" (CLAUDE.md) has to hold there too. No non-goal is touched.
 
 - "this also goes to 0.1.0 - then after this, we do Android, iOS + iPadOS, and sync as the next big
   0.2.0 batch." (product owner, 2026-12-03)
+- "your recommendation on all." (product owner, 2026-12-03), given on the open list: §Q1 (a),
+  §Q2 (a) as narrowed by the build (Dropbox's attribute set by Allmend only on a `.allmend/local`
+  it makes) and §Q3 (a), as built (decision
+  2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed); also review questions
+  24–30 on this build (decision 2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s).
 
 ## Built
 
 <!-- Conventions taken during the build, so they can be revisited. -->
 
 Steps 1–6 built on 2026-12-03 (spec R-3.1.86, R-3.1.87, R-3.3.115 to R-3.3.120, R-3.4.31,
-R-3.6.141 to R-3.6.144); §Q1–3 taken as recommended and marked assumed in the spec. The spike
+R-3.6.141 to R-3.6.144); §Q1–3 taken as recommended and marked assumed in the spec, then confirmed by the owner the same
+day (§Q-a). The spike
 (docs/spikes/2026-12-03-bring-your-own-sync.md) changed two parts of §3:
 
 - **§3.2, moving `.allmend/local` aside: dropped.** A sync tool carries the move to the other

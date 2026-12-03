@@ -12,11 +12,13 @@ import { THEME_PREFERENCES, type ThemePreference } from "../../theme/theme";
 import { useTheme } from "../../theme/ThemeProvider";
 import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
+import { AboutSection } from "./AboutSection";
 import { AgentsSection } from "./AgentsSection";
 import { GitMergeSetting } from "./GitMergeSetting";
 import { HistorySetting } from "./HistorySetting";
 import { SearchSetting } from "./SearchSetting";
 import { PeopleSection } from "../people/PeopleSection";
+import { useAddStarterTemplates } from "../notes/templates";
 
 /** The last part of a folder's path, `\\` or `/` separated: the name an unavailable vault is shown by. */
 function folderName(folder: string): string {
@@ -34,11 +36,12 @@ const DATE_FORMAT_LABELS: Readonly<Record<DateFormat, MessageKey>> = {
 
 const THEME_LABELS = { system: "theme.system", light: "theme.light", dark: "theme.dark" } as const;
 
-/** Settings: the mounted vaults, the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, and the sync server (phase 2). */
+/** Settings: the mounted vaults (each with "Add starter templates", R-3.6.146), the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, the sync server (phase 2), and About: the licence, the source and the third-party licences (R-3.6.145). */
 export function SettingsView() {
   const t = useT();
   const platform = usePlatform();
   const { vaults, vaultError, openFolder, closeVault, unavailable, retryVault, forgetVault } = useAppState();
+  const addStarters = useAddStarterTemplates();
   const { preference, setPreference } = useTheme();
   const language = useLanguage();
   const intl = useIntl();
@@ -59,6 +62,10 @@ export function SettingsView() {
             <li key={vault.id} className="list__row list__row--actions">
               <span className="list__title">{vault.name}</span>
               <span className="list__detail">{vault.location.kind === "folder" ? vault.location.path : t("settings.inBrowser")}</span>
+              {/* Nothing appears in an existing vault unasked (R-3.6.146). */}
+              <button type="button" className="button" aria-label={t("template.addStartersTo", { vault: vault.name })} onClick={() => { addStarters(vault); }}>
+                {t("template.addStarters")}
+              </button>
               <button type="button" className="button" onClick={() => void closeVault(vault)}>
                 {t("settings.closeVault")}
               </button>
@@ -159,6 +166,7 @@ export function SettingsView() {
         <h2 id={serverId}>{t("settings.server")}</h2>
         <p className="detail__empty">{t("settings.serverLater")}</p>
       </section>
+      <AboutSection />
     </div>
   );
 }

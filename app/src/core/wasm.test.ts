@@ -72,11 +72,11 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     await expect(core.openVault(key)).rejects.toMatchObject({ code: "notFound" });
   });
 
-  it("R-3.1.65: gives a vault it creates the statuses the open names", async () => {
+  it("R-3.1.65, R-3.3.3: gives a vault it creates the statuses and the starter templates' locale the open names", async () => {
     const fake = fakeModule();
     const core = createWasmCore(() => Promise.resolve(fake.module));
-    await core.openVault(BROWSER_VAULT, { statuses: ["En cours", "Bloquée", "En attente"] });
-    expect(fake.opened[0]?.init).toEqual({ init: { name: "Vault", timezone: "UTC", statuses: ["En cours", "Bloquée", "En attente"] } });
+    await core.openVault(BROWSER_VAULT, { statuses: ["En cours", "Bloquée", "En attente"], locale: "fr-FR" });
+    expect(fake.opened[0]?.init).toEqual({ init: { name: "Vault", timezone: "UTC", statuses: ["En cours", "Bloquée", "En attente"], locale: "fr-FR" } });
   });
 
   it("opens the same folder picked twice once: one session, one write-ahead copy (E13)", async () => {

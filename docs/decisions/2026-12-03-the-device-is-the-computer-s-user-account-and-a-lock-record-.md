@@ -53,7 +53,8 @@ per-kernel id would make the two "different devices" and break the lock between 
   (macOS and Windows write none; only Linux has a boot id), the two may be user accounts of one
   computer, so the record is **not** broken at once but waits out the R-3.3.7 lease, the
   conservative choice. The immediate break above therefore holds on Linux only. R-3.3.115 and
-  R-3.3.7 say so, marked `(assumed 2026-12-03, not confirmed)`. Turned down for now: a per-boot
+  R-3.3.7 say so, marked as assumed until the product owner confirmed it on 2026-12-03 (decision
+  2026-12-03-the-answers-to-review-questions-24-to-30-on-bring-your-own-s). Turned down for now: a per-boot
   id on macOS (`kern.boottime`) and Windows (boot time from `GetTickCount64`), which would bring
   the immediate break back there, and restoring the break with the risk to another account's
   live lock.

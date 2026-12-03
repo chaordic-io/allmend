@@ -446,6 +446,11 @@
   "template.useDaily": "Usar como plantilla de las notas diarias",
   "template.dailySet": "Desde ahora, la nota de hoy se creará con «{name}» como base.",
   "template.dailyFailed": "No se ha podido definir la plantilla de las notas diarias. {reason}",
+  "template.addStarters": "Añadir plantillas de inicio",
+  "template.addStartersTo": "Añadir plantillas de inicio a {vault}",
+  "template.startersAdded": "{count, plural, one {Se ha añadido una plantilla de inicio a {vault}.} other {Se han añadido # plantillas de inicio a {vault}.}}",
+  "template.startersThere": "{vault} ya tiene todas las plantillas de inicio.",
+  "template.startersFailed": "No se han podido añadir las plantillas de inicio a {vault}. {reason}",
   "slash.template": "Plantilla",
   "slash.template.keywords": "plantilla modelo fragmento insertar template snippet",
   "bookmarks.title": "Marcadores",
@@ -1506,5 +1511,12 @@
   "settings.gitMerge.cancel": "Cancelar",
   "settings.gitMerge.write": "Escribir",
   "settings.gitMerge.written": "Listo. Ahora git combina las notas de este vault con la combinación de Allmend.",
-  "settings.gitMerge.done": "Configurado: git combina las notas de este vault con la combinación de Allmend."
+  "settings.gitMerge.done": "Configurado: git combina las notas de este vault con la combinación de Allmend.",
+  "about.licence": "Allmend es software libre con licencia GNU AGPL 3.0 o posterior.",
+  "about.source": "Código fuente",
+  "about.sourceAt": "Código fuente: {url}",
+  "about.notices": "Licencias de terceros",
+  "about.noticesInSettings": "Las licencias del software de terceros que incluye están en Ajustes, en «Acerca de Allmend».",
+  "about.noticesMissing": "Esta versión no incluye las licencias de terceros; la app instalada, sí.",
+  "about.noticesFailed": "No se han podido abrir las licencias de terceros: {reason}"
 }

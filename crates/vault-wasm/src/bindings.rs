@@ -202,6 +202,10 @@ struct InitOptions {
     /// without them, the English defaults.
     #[serde(default)]
     statuses: Option<Vec<String>>,
+    /// The UI's locale (`de-CH`): the starter templates' language (R-3.3.3, R-3.1.88); without
+    /// it, en-US.
+    #[serde(default)]
+    locale: Option<String>,
 }
 
 struct State {
@@ -401,7 +405,8 @@ pub fn vault_dir() -> String {
 }
 
 /// Opens the vault kept in `storage` (a `VaultStorage`), loading every file into memory.
-/// `options.init = { name, timezone, statuses? }` creates a vault when the storage holds none.
+/// `options.init = { name, timezone, statuses?, locale? }` creates a vault when the storage holds
+/// none, with the starter templates in `locale` (R-3.3.3).
 /// `id` is how the app names the vault. Resolves to a `WebVault`.
 #[wasm_bindgen(js_name = openVault)]
 pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
@@ -427,7 +432,9 @@ pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
                 Some(init) => {
                     let mut config = VaultConfig::new(init.name, init.timezone);
                     config.statuses = init.statuses;
-                    Session::init(&id, fs.clone(), config, &APP, env()?).map_err(|e| err(&e))?
+                    let locale = init.locale.unwrap_or_default();
+                    Session::init_with_starters(&id, fs.clone(), config, &locale, &APP, env()?)
+                        .map_err(|e| err(&e))?
                 }
                 None => return Err(err(&e)),
             },

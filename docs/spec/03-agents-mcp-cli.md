@@ -107,7 +107,7 @@ Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`, `work-on-ta
 ## CLI
 
 ```
-allmend init [path]                     # create a vault and AGENTS.md
+allmend init [path] [--locale <tag>]    # create a vault, AGENTS.md and the starter templates (SPEC R-3.3.3)
 allmend init [path] --git [--dry-run]   # also (or, on a vault that exists, only) set git's merge to allmend for this clone (SPEC R-3.3.120)
 allmend merge-driver %O %A %B %P        # git's merge driver for notes: never stops, keeps clashes in a callout (SPEC R-3.3.119)
 allmend clone <server>/<vault> [path]   # local folder that syncs
@@ -134,6 +134,7 @@ allmend attach <file> --note <note>     # copy a file into attachments/<the note
 allmend attachments [--note <note>]     # files that are not notes, with the notes linking to them
 allmend note new <title> [--folder F] [--template T]   # a note titled <title> (file name made portable); from template T (SPEC R-3.3.69)
 allmend templates [--json]              # the templates: the notes in the templates folder, by title
+allmend templates add-starter [--locale <tag>]  # add the starter templates the vault lacks (SPEC R-3.3.121)
 allmend procedures [--project P] [--json]   # the procedures (notes marked type: procedure), with project and inputs (SPEC R-3.3.102)
 allmend stats [kind] [--days N] [--project KEY] [--actor A] [--tag T] [--all-work] [--by agent|model|client] [--limit N] [--cursor C] [--months N] [--json]   # notes, tasks, actors, agents, or a health list: orphans, broken, hubs, untouched; no kind: notes and tasks (SPEC R-3.3.108, R-3.3.110, R-3.3.114)
 allmend … --as agent:claude --model claude-opus-4-5   # the model the agent is, recorded on its writes; or ALLMEND_MODEL; the flag first (SPEC R-3.3.113)

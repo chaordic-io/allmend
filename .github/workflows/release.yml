@@ -74,7 +74,10 @@ jobs:
       - name: Build the WebAssembly modules
         run: make wasm
       # Each bundle carries the `allmend` CLI beside the app (R-3.6.74): tauri.bundle.json builds
-      # it (app/scripts/sidecar.ts) and names it in bundle.externalBin.
+      # it (app/scripts/sidecar.ts) and names it in bundle.externalBin. It also writes
+      # THIRD-PARTY-NOTICES.txt first (app/scripts/notices.ts: cargo-about from mise.toml and the
+      # npm lockfiles; it fails when a shipped crate or package is left out) and carries it as a
+      # resource (R-3.6.145).
       # macOS: signed ad-hoc (tauri.conf.json `signingIdentity: "-"`); Windows and Linux unsigned.
       - name: Build the bundles
         working-directory: app
@@ -83,6 +86,23 @@ jobs:
           TARGET: ${{ matrix.target }}
         shell: bash
         run: npx tauri build --bundles ${{ matrix.bundles }} ${TARGET:+--target "$TARGET"} --config src-tauri/tauri.bundle.json
+      # R-3.6.145: the notices are in the bundles people get (the msi's after its install, below).
+      - name: The third-party notices are in the bundles (Linux, macOS)
+        if: runner.os != 'Windows'
+        env:
+          OUT: ${{ matrix.out }}
+        shell: bash
+        run: |
+          set -eu
+          if [ "$RUNNER_OS" = Linux ]; then
+            dpkg-deb -c "$OUT"/deb/*.deb | grep -q '/THIRD-PARTY-NOTICES\.txt$'
+            dir=$(mktemp -d)
+            (cd "$dir" && "$OLDPWD"/"$OUT"/appimage/*.AppImage --appimage-extract >/dev/null)
+            find "$dir/squashfs-root" -name THIRD-PARTY-NOTICES.txt | grep -q .
+          else
+            app=$(ls -d "$OUT"/macos/*.app)
+            test -s "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+          fi
       # Linux (R-3.6.138): each bundle installed on clean Ubuntu 22.04, 24.04, Debian 12, Fedora
       # and Arch images and started on an empty folder (scripts/bundle-smoke.sh). Built on the
       # oldest supported Ubuntu, every image is expected to pass.
@@ -177,6 +197,8 @@ jobs:
           if ($install.ExitCode -ne 0) { Get-Content install.log -Tail 50; throw "msiexec failed: $($install.ExitCode)" }
           $dir = Join-Path $env:ProgramFiles 'Allmend'
           $program = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notin @('allmend.exe', 'uninstall.exe') } | Select-Object -First 1
+          # R-3.6.145: the third-party notices are installed with the app.
+          if (-not (Test-Path (Join-Path $dir 'THIRD-PARTY-NOTICES.txt'))) { Get-ChildItem $dir; throw "no THIRD-PARTY-NOTICES.txt in $dir" }
           if ($null -eq $program) { Get-ChildItem $dir; throw "no app program in $dir" }
           $vault = Join-Path $env:RUNNER_TEMP 'empty-vault'
           New-Item -ItemType Directory $vault | Out-Null

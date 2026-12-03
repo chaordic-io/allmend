@@ -446,6 +446,11 @@
   "template.useDaily": "Använd som mall för dagliga anteckningar",
   "template.dailySet": "Dagens anteckning utgår nu från ”{name}” när den skapas.",
   "template.dailyFailed": "Det gick inte att ställa in mallen för dagliga anteckningar. {reason}",
+  "template.addStarters": "Lägg till startmallar",
+  "template.addStartersTo": "Lägg till startmallar i {vault}",
+  "template.startersAdded": "{count, plural, one {Lade till en startmall i {vault}.} other {Lade till # startmallar i {vault}.}}",
+  "template.startersThere": "{vault} har redan alla startmallar.",
+  "template.startersFailed": "Det gick inte att lägga till startmallarna i {vault}. {reason}",
   "slash.template": "Mall",
   "slash.template.keywords": "mall template snippet textblock infoga",
   "bookmarks.title": "Bokmärken",
@@ -1506,5 +1511,12 @@
   "settings.gitMerge.cancel": "Avbryt",
   "settings.gitMerge.write": "Skriv",
   "settings.gitMerge.written": "Klart. Nu sammanfogar git anteckningarna i den här vaulten med Allmends sammanfogning.",
-  "settings.gitMerge.done": "Inställt: git sammanfogar anteckningarna i den här vaulten med Allmends sammanfogning."
+  "settings.gitMerge.done": "Inställt: git sammanfogar anteckningarna i den här vaulten med Allmends sammanfogning.",
+  "about.licence": "Allmend är fri programvara under GNU AGPL 3.0 eller senare.",
+  "about.source": "Källkod",
+  "about.sourceAt": "Källkod: {url}",
+  "about.notices": "Tredjepartslicenser",
+  "about.noticesInSettings": "Licenserna för tredjepartsprogramvaran som ingår hittar du i Inställningar, under ”Om Allmend”.",
+  "about.noticesMissing": "Tredjepartslicenserna finns inte med i den här versionen, men i den installerade appen.",
+  "about.noticesFailed": "Det gick inte att öppna tredjepartslicenserna: {reason}"
 }

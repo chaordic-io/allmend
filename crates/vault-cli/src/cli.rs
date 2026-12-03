@@ -29,7 +29,8 @@ pub struct Args {
 /// The commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Create a vault: `.allmend/config.toml`, `AGENTS.md`, the inbox and default views.
+    /// Create a vault: `.allmend/config.toml`, `AGENTS.md`, the inbox, default views and the
+    /// starter templates.
     Init {
         /// The folder (default: the current one; created if missing).
         path: Option<PathBuf>,
@@ -50,6 +51,9 @@ pub enum Command {
         /// vault yet, not the vault either).
         #[arg(long, requires = "git")]
         dry_run: bool,
+        /// The language of the starter templates (`de-CH`, `fr`; default: the system's).
+        #[arg(long)]
+        locale: Option<String>,
     },
     // R-3.3.119.
     /// git's merge driver for notes (`.gitattributes` `merge=allmend`): merges `<ours>` with
@@ -182,8 +186,13 @@ pub enum Command {
         memory: Option<u64>,
     },
     // R-3.10.39.
-    /// List the templates: the notes in the templates folder (`templates` in the config).
-    Templates,
+    /// List the templates: the notes in the templates folder (`templates` in the config); `allmend
+    /// templates add-starter` adds the starter templates the vault lacks.
+    Templates {
+        /// What to do; none lists them.
+        #[command(subcommand)]
+        command: Option<TemplatesCommand>,
+    },
     // R-3.3.105.
     /// List whom tasks can be assigned to (the vault's people and agents), or change the local
     /// vault's collaborators: `allmend people add|rename|remove`.
@@ -456,6 +465,18 @@ pub enum HistoryCommand {
     /// Apply the retention rules now (they also run when a vault opens, at most once a day):
     /// changes older than 30 days are merged into one per file and day.
     Compact,
+}
+
+/// Templates commands (R-3.3.121).
+#[derive(Debug, Subcommand)]
+pub enum TemplatesCommand {
+    /// Add the starter templates (Meeting notes, Daily note, …) the vault lacks; a note is never
+    /// overwritten and one that exists under the same file name is kept.
+    AddStarter {
+        /// Their language (`de-CH`, `fr`; default: the system's).
+        #[arg(long)]
+        locale: Option<String>,
+    },
 }
 
 /// People commands (R-3.3.105): the collaborators of a local-only vault, in

@@ -21,6 +21,8 @@ export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemote
   agents?: FakeAgents;
   /** The web addresses `openWebLink` was asked to open, in order. */
   readonly openedLinks: string[];
+  /** Desktop only: how often the third-party notices were opened (R-3.6.145). */
+  openedNotices: number;
   /** The errors reported through `reportError`, with their operation. */
   readonly reported: { readonly code: string; readonly operation: string }[];
   fireQuickCapture(): void;
@@ -73,6 +75,15 @@ export function createFakePlatform(kind: "desktop" | "web" = "desktop"): FakePla
     pickFolder: () => Promise.resolve(platform.picked),
     ...(kind === "desktop" ? { agents: createFakeAgents(), menu: createFakeMenu() } : {}),
     openedLinks: [],
+    openedNotices: 0,
+    ...(kind === "desktop"
+      ? {
+          openThirdPartyNotices: () => {
+            platform.openedNotices += 1;
+            return Promise.resolve();
+          },
+        }
+      : {}),
     openWebLink: (url) => {
       platform.openedLinks.push(url);
       return Promise.resolve();

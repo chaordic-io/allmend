@@ -30,7 +30,7 @@ import { ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
 import { RowMenu } from "../tasks/RowMenu";
 import { useBookmarkItems } from "./bookmarks";
 import { FilterButton, FilterChip, focusTreeIn, typesIntoFilter, useTreeFilter, type TreeFilter } from "./TreeFilter";
-import { NewNoteFromTemplate, useSetDailyTemplate, useTemplatePaths } from "./templates";
+import { isTemplatesFolder, NewNoteFromTemplate, useAddStarterTemplates, useSetDailyTemplate, useTemplatePaths } from "./templates";
 import { useProcedureItems } from "./procedures";
 import { useLayoutActions, wantsNewTab } from "../layout/useLayout";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
@@ -230,6 +230,7 @@ export function NotesTree({
   // Templates (R-3.6.104): a template's row offers "Use as daily template".
   const templates = useTemplatePaths(vault.id);
   const setDailyTemplate = useSetDailyTemplate();
+  const addStarters = useAddStarterTemplates();
   // Procedures (R-3.6.117): a note's row offers "Mark as procedure", a procedure's "Start procedure…" and "Unmark as procedure".
   const procedureItems = useProcedureItems(vault.id);
 
@@ -615,6 +616,8 @@ export function NotesTree({
       ...(target.kind === "folder"
         ? ([[t(project === null ? "notes.markProject" : "notes.unmarkProject"), () => void write(marking, target.name)]] as const)
         : []),
+      // The templates folder's row (R-3.6.146).
+      ...(target.kind === "folder" && isTemplatesFolder(vault, target.path) ? ([[t("template.addStarters"), () => { addStarters(vault); }]] as const) : []),
       [t("notes.rename"), () => { setDialog({ kind: "rename", target }); }],
       [t("notes.moveTo"), () => { setDialog({ kind: "move", target }); }],
       // "Copy link" (R-3.6.100): a note's link, to paste into another note or a task.

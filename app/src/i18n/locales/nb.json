@@ -446,6 +446,11 @@
   "template.useDaily": "Bruk som mal for daglige notater",
   "template.dailySet": "Dagens notat tar nå utgangspunkt i «{name}» når det opprettes.",
   "template.dailyFailed": "Kunne ikke angi malen for daglige notater. {reason}",
+  "template.addStarters": "Legg til startmaler",
+  "template.addStartersTo": "Legg til startmaler i {vault}",
+  "template.startersAdded": "{count, plural, one {La til én startmal i {vault}.} other {La til # startmaler i {vault}.}}",
+  "template.startersThere": "{vault} har allerede alle startmalene.",
+  "template.startersFailed": "Kunne ikke legge til startmalene i {vault}. {reason}",
   "slash.template": "Mal",
   "slash.template.keywords": "mal template snippet tekstblokk sett inn",
   "bookmarks.title": "Bokmerker",
@@ -1506,5 +1511,12 @@
   "settings.gitMerge.cancel": "Avbryt",
   "settings.gitMerge.write": "Skriv",
   "settings.gitMerge.written": "Ferdig. Nå slår git sammen notatene i denne vaulten med Allmends sammenslåing.",
-  "settings.gitMerge.done": "Satt opp: git slår sammen notatene i denne vaulten med Allmends sammenslåing."
+  "settings.gitMerge.done": "Satt opp: git slår sammen notatene i denne vaulten med Allmends sammenslåing.",
+  "about.licence": "Allmend er fri programvare under GNU AGPL 3.0 eller nyere.",
+  "about.source": "Kildekode",
+  "about.sourceAt": "Kildekode: {url}",
+  "about.notices": "Tredjepartslisenser",
+  "about.noticesInSettings": "Lisensene for tredjepartsprogramvaren som følger med, finner du i Innstillinger under «Om Allmend».",
+  "about.noticesMissing": "Tredjepartslisensene følger ikke med i denne versjonen, men det gjør de i den installerte appen.",
+  "about.noticesFailed": "Kunne ikke åpne tredjepartslisensene: {reason}"
 }

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { NotePath, Op, PlainDate, TaskRow, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
-import { task } from "../../test/fakeCore";
+import { task, vaultSummary } from "../../test/fakeCore";
 import { present, renderApp } from "../../test/render";
 import { LONG_LIST } from "./TaskList";
 
@@ -184,7 +184,7 @@ describe("R-3.6.67: nested subtasks in a task list", () => {
     // status and "Assigned to" choices, so only the list and its scope tell the requests apart.
     const core = createDemoCore({ conflicts: false });
     const team = "v-team" as VaultId;
-    core.data.vaults = [...core.data.vaults, { id: team, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: [], history_days: 30 }];
+    core.data.vaults = [...core.data.vaults, vaultSummary(team, "Team", { statuses: [] })];
     core.data.projects = [...core.data.projects, { vault: team, key: "website", title: "Website relaunch", path: PROJECT_PATH, open_tasks: 2, status: "active", folder: "projects/Website relaunch", index: PROJECT_PATH }];
     const long = Array.from({ length: LONG_LIST + 1 }, (_, i) => task(`Step ${String(i)}`, { path: "Long.md" as NotePath, line: i + 2 }));
     const top = task("Water the garden", { vault: team, path: "Short.md" as NotePath, line: 2, progress: { done: 0, total: 1 } });

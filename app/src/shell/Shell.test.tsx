@@ -140,7 +140,7 @@ describe("R-3.6.10: empty states", () => {
     const { core } = renderApp({ languages: ["de-DE"] });
     await userEvent.click(await screen.findByRole("button", { name: de["vault.open"] }));
     await waitFor(() => {
-      expect(core.opened).toEqual([{ folder: expect.any(String) as string, created: { statuses: ["In Arbeit", "Blockiert", "Wartet"] } }]);
+      expect(core.opened).toEqual([{ folder: expect.any(String) as string, created: { statuses: ["In Arbeit", "Blockiert", "Wartet"], locale: "de-DE" } }]); // and the starter templates in its language (R-3.3.3)
     });
   });
 
@@ -148,7 +148,7 @@ describe("R-3.6.10: empty states", () => {
     const { core } = renderApp({ platform: createFakePlatform("web") });
     await userEvent.click(await screen.findByRole("button", { name: en["vault.useBrowser"] }));
     await waitFor(() => {
-      expect(core.opened.map((o) => o.created)).toEqual([{ statuses: ["In progress", "Blocked", "Waiting"] }]);
+      expect(core.opened.map((o) => o.created)).toEqual([{ statuses: ["In progress", "Blocked", "Waiting"], locale: "en-US" }]); // R-3.3.3: the starters' language
     });
   });
 

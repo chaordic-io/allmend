@@ -7,10 +7,10 @@ import { EditorView } from "@codemirror/view";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { NotePath, NoteVersion, NoteVersions, VaultId } from "../../core/types";
+import type { NotePath, NoteVersion, NoteVersions } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
-import { VAULT } from "../../test/fakeCore";
+import { VAULT, vaultSummary } from "../../test/fakeCore";
 import { VERSIONS_PAGE } from "./HistoryPanel";
 import { present, renderApp } from "../../test/render";
 import { settle } from "../../test/settle";
@@ -279,7 +279,7 @@ async function retention(core: ReturnType<typeof createDemoCore>) {
 describe("R-3.6.113: Settings, version history per vault", () => {
   it("offers 30 days (the default) to a year per vault and writes the choice through the core", async () => {
     const core = createDemoCore({ conflicts: false });
-    core.data.vaults = [...core.data.vaults, { id: "v-team" as VaultId, name: "Team", location: { kind: "folder", path: "/home/me/Team" }, week_start: "monday", statuses: [], history_days: 45 }];
+    core.data.vaults = [...core.data.vaults, vaultSummary("v-team", "Team", { statuses: [], history_days: 45 })];
     const { section, personal } = await retention(core);
     expect(within(personal).getAllByRole("option").map((o) => o.textContent)).toEqual(["30 days (default)", "60 days", "90 days", "180 days", "365 days"]);
     expect(personal).toHaveValue("30");

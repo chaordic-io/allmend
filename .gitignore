@@ -52,4 +52,6 @@ playwright-report/
 
 # the CLI the desktop bundles carry, built by app/scripts/sidecar.ts
 app/src-tauri/binaries/
+# the third-party notices the desktop bundles carry, written by app/scripts/notices.ts
+app/src-tauri/notices/
 
