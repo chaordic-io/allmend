@@ -29,9 +29,8 @@ proposals." (product owner, 2026-11-29)
   work log, and attribution. It has two bindings for doing these operations safely: MCP tools and a
   command line. Allmend is the reference implementation. A conformance suite, built from tests that
   already exist, lets any tool prove it follows the protocol.
-- **Why:** Allmend's position is agent-neutral (business-model.md "Positioning": providers won't
-  build bring-your-own-agent). A protocol others can implement makes that position checkable and
-  shows it in public. Every agent that reads the protocol is an agent that works in Allmend. The
+- **Why:** Allmend works with any agent: you bring your own (docs/SPEC.md section 0). A protocol
+  others can implement makes that checkable and shows it in public. Every agent that reads the protocol is an agent that works in Allmend. The
   expertise shown is the hard part: an atomic claim, blocked as a derived state, an answer an agent
   reads back in one call, and writes that never lose text.
 - **Small by design:** it specifies only the coordination layer (about a dozen rules), not
@@ -44,7 +43,7 @@ proposals." (product owner, 2026-11-29)
   suite under **Apache-2.0**, while Allmend's code stays AGPL-3.0-or-later. A permissive protocol
   can be adopted by anyone, including proprietary tools; the code stays protected. MCP itself is
   licensed this way **(verify)**.
-- **Name:** a neutral name without "Allmend" (recommended: *Commons Task Protocol*), so competitors
+- **Name:** a neutral name without "Allmend" (recommended: *Commons Task Protocol*), so other tools
   can adopt it without promoting us. "Reference implementation: Allmend" carries the brand
   (§3.7, §Q1).
 - **Versioning:** `0.x` drafts until the spec's open assumptions on these rules are confirmed, then
@@ -285,7 +284,7 @@ whose suite it passes (§3.7).
     *(verify with counsel)*.
   - *Precedent.* MCP is under Apache-2.0 (code and specification) and CC-BY-4.0 (documentation)
     **(verify, §2)**, and OpenAPI is under Apache-2.0 **(verify: https://github.com/OAI/OpenAPI-Specification/blob/main/LICENSE)**.
-  - *What stays protected:* the code. A competitor can implement the protocol, but not take
+  - *What stays protected:* the code. Another tool can implement the protocol, but not take
     Allmend's app or server without AGPL's obligations. The name stays ours through the trademark
     (§3.7), not the licence.
 - **Contributions** to the spec and suite go under the same CLA as the code, so the owner keeps the
@@ -296,7 +295,7 @@ whose suite it passes (§3.7).
 
 ### 3.7 Name
 
-A neutral name helps competitors adopt it, and the brand travels as "reference implementation:
+A neutral name helps other tools adopt it, and the brand travels as "reference implementation:
 Allmend". Candidates, each to be checked in the trademark registers (§2) and for collisions with
 software names *(verify with counsel)*:
 
@@ -311,8 +310,8 @@ software names *(verify with counsel)*:
 - **TASKS.md:** in the style of AGENTS.md and easy to remember. But it suggests one file, while the
   protocol covers many notes and operations, and other projects may already use the name
   **(verify)**.
-- **Allmend Task Protocol:** the strongest brand link. Competitors are less likely to adopt a rival's
-  name, and the name would tie the spec to the product if the protocol later moved to a foundation.
+- **Allmend Task Protocol:** the strongest brand link. Other tools are less likely to adopt another
+  product's name, and the name would tie the spec to the product if the protocol later moved to a foundation.
 
 **Trademark policy:** the name may be used freely to describe a tool that passes the suite at a
 version and level. "Certified" or logo use needs a passing run published *(convention; verify with

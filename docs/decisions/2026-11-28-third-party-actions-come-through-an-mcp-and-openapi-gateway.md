@@ -1,5 +1,5 @@
 ---
-title: 'Third-party actions come through an MCP and OpenAPI gateway, a paid tier'
+title: 'Third-party actions come through an MCP and OpenAPI gateway'
 date: 2026-11-28
 kind: product                # product | technical
 decided-by: together         # agent | together | people
@@ -16,8 +16,7 @@ The product owner wanted third-party plugins built as standalone repositories ag
 configured into the server by URL, with their actions exposed through our MCP so access and
 human-in-the-loop rules apply, approved in our UI. Offered: use MCP itself (and OpenAPI) as the
 plugin API, with Mimirbase as a gateway. Answer: "I'm ok with taking your recommendations. It makes
-sense. And it gives us a second tier for subs: basic sync and permissions is one tier, full mcp proxy
-is another commercial tier." (2026-11-28)
+sense. …" (2026-11-28)
 
 ## Decision
 
@@ -28,8 +27,6 @@ is another commercial tier." (2026-11-28)
   records every call; tool definitions are pinned by hash.
 - An optional annotation of ours lets providers give an approval summary template; MCP's own tool
   annotations give default policies.
-- Commercial tiers: sync and permissions is one tier; the full MCP gateway is a higher paid tier
-  (docs/proposals/business-model.md).
 
 ## Alternatives turned down
 

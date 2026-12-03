@@ -80,10 +80,10 @@ path = "/var/lib/allmend-server/accounts.db"
   data is in the store, and only the SQLite account file is local to `allmend-server`. With Postgres it can
   run several replicas, and the notifier fans out through Postgres `LISTEN/NOTIFY`.
 - **SaaS:** the same binary with Postgres and S3, plus multi-tenant config:
-  quotas, billing hooks and signup. Tenancy is the account: a vault belongs to one
+  quotas and signup. Tenancy is the account: a vault belongs to one
   account, and its members can come from any account. That account is its creator's until an
   explicit transfer to another owner; until then its account owner can be neither demoted nor
-  removed, so quotas and billing never silently follow a user who left (R-3.8.15).
+  removed, so quotas never silently follow a user who left (R-3.8.15).
 
 ## Identity and auth
 

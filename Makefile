@@ -14,6 +14,15 @@ DISCIPLINE := uvx --exclude-newer $(DISCIPLINE_DEPS_AS_OF) --from "git+https://g
 JSCPD := app/node_modules/.bin/jscpd
 # The app's installed dependencies. Defined before every rule that lists it as a prerequisite:
 # make expands prerequisites as it reads each rule, so a later definition leaves them empty.
+# mise's pinned tools (mise.toml) on every recipe's PATH, also when the shell doesn't activate
+# mise. Expanded per recipe (`=`, not `:=`), so tools `make setup` installs during this same run
+# are found by the recipes after it. Not on Windows: mise prints C:\ paths there and PATH is
+# ';'-separated, so a ':' join would break it; mise-action or `mise activate` sets PATH there.
+ifneq ($(OS),Windows_NT)
+SHELL_PATH := $(PATH)
+MISE_PATHS = $(shell PATH='$(SHELL_PATH)' mise bin-paths 2>/dev/null | paste -sd: -)
+export PATH = $(if $(MISE_PATHS),$(MISE_PATHS):)$(SHELL_PATH)
+endif
 APP_DEPS := app/node_modules/.package-lock.json
 # Line coverage floors; raise them, never lower them to let a change through.
 COVERAGE_MIN := 90
@@ -23,9 +32,26 @@ COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: name-check licence-check image smoke bundles portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+.PHONY: setup setup-test tools name-check licence-check image smoke bundles portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
 
-check: name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
+check: setup-test name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences wasm-js-test
+
+# Everything building and testing needs, in one command: the pinned tools (mise), the Rust
+# components and targets, the system libraries (sudo), npm packages, Playwright browsers and
+# tauri-driver (scripts/setup.sh).
+setup:
+	sh scripts/setup.sh
+
+# Every target that builds the app or installs its npm packages runs this first: if something is
+# missing it says what and how to install it, and asks to install it (in a terminal; without one,
+# only ALLMEND_AUTO_SETUP=1 installs), so a build never trips over a missing tool or library.
+# On CI (CI set) it never installs: the workflow installs and pins what the job needs (E6).
+# (ALLMEND_SETUP: inside `make setup`'s own make calls, it doesn't start itself again.)
+tools:
+	[ -n "$${ALLMEND_SETUP:-}" ] || sh scripts/setup.sh --ensure
+
+setup-test:
+	sh scripts/setup.test.sh
 
 # The product's earlier name appears nowhere outside history (allow-list in the script; decision
 # 2026-11-29-the-product-is-renamed-to-allmend). Its own test runs first.
@@ -132,7 +158,7 @@ discipline-check:
 
 # The app (app/): installed from the lockfile, with no install scripts (app/.npmrc). APP_DEPS is
 # set near the top, before the first rule that names it.
-$(APP_DEPS): app/package.json app/package-lock.json
+$(APP_DEPS): app/package.json app/package-lock.json | tools
 	cd app && npm ci
 
 # Type checks (strict) and ESLint with zero warnings.
@@ -171,7 +197,7 @@ XVFB := $(if $(DISPLAY),,xvfb-run -a -s "-screen 0 1440x900x24")
 $(TAURI_DRIVER):
 	cargo install --locked tauri-driver@$(TAURI_DRIVER_VERSION) --root $(CURDIR)/target/tools
 
-app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER)
+app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER) wasm
 	cd app && npx tauri build --debug --no-bundle
 	# The CLI the Agents page journey runs as an agent would (agentsPage.e2e.ts), and the PDF helper
 	# the app runs from beside its program (R-3.2.48, pdfSearch.e2e.ts): both in target/debug.
@@ -200,16 +226,19 @@ smoke: image
 # The desktop bundles for Linux (deb, rpm, AppImage), unsigned, into target/release/bundle/, each
 # with the `allmend` CLI beside the app (tauri.bundle.json, app/scripts/sidecar.ts; R-3.6.74).
 # APPIMAGE_EXTRACT_AND_RUN lets linuxdeploy run without FUSE (containers, CI).
-bundles: $(APP_DEPS)
+# The old bundles are removed first: every build has the same file names, so a failed build must
+# not leave an earlier one looking current.
+bundles: $(APP_DEPS) wasm
+	rm -rf target/release/bundle
 	cd app && APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles deb,rpm,appimage --config src-tauri/tauri.bundle.json
 
 # The web client's core: vault-core as WASM (crates/vault-wasm) and its JavaScript storage adapters.
 WASM_JS_DEPS := crates/vault-wasm/js/node_modules/.package-lock.json
 
-$(WASM_JS_DEPS): crates/vault-wasm/js/package.json crates/vault-wasm/js/package-lock.json
+$(WASM_JS_DEPS): crates/vault-wasm/js/package.json crates/vault-wasm/js/package-lock.json | tools
 	cd crates/vault-wasm/js && npm ci
 
-wasm: $(WASM_JS_DEPS)
+wasm: tools $(WASM_JS_DEPS)
 	npm --prefix crates/vault-wasm/js run build:wasm
 
 # Type checks, the adapters' tests with coverage, and the Node test that drives the built .wasm.

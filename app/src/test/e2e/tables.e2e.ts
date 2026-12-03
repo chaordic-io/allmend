@@ -24,6 +24,14 @@ const pasteCells = (tsv: string) => `
   return true;
 `;
 
+/** The drawn grid's row heights in pixels, and the line height of the text in its body cells. */
+const ROW_HEIGHTS = `
+  const root = document.querySelector(".note__editor").shadowRoot;
+  const rows = [...root.querySelectorAll(".cm-table__grid tr")].map((tr) => tr.getBoundingClientRect().height);
+  const line = parseFloat(getComputedStyle(root.querySelector(".cm-table__grid td .cm-table__content")).lineHeight);
+  return { rows, line };
+`;
+
 /** The text the editor shows, inside its shadow root. */
 const SOURCE = `return document.querySelector(".note__editor").shadowRoot.querySelector(".cm-content").textContent;`;
 
@@ -48,6 +56,11 @@ test("R-3.6.66, R-3.6.65: insert a 3 × 4 table from the picker and type through
   await app.press("Enter");
   // The first header cell is edited; Tab goes through the cells row by row.
   await app.waitFor(cell("Row 1 of 4, Column 1"), 10_000);
+  // Empty rows are a line of text high, not just their padding (owner, 2026-12-03).
+  const empty = await app.evaluate<{ rows: number[]; line: number }>(ROW_HEIGHTS);
+  expect(empty.rows).toHaveLength(4);
+  for (const height of empty.rows) expect(height).toBeGreaterThanOrEqual(empty.line);
+  await shot(app, testInfo, "empty table");
   const words = ["Item", "Cost", "Qty", "Tea", "3", "2", "Cake", "5", "1", "Jam", "4", "6"];
   for (const [i, word] of words.entries()) {
     if (i > 0) await app.press("Tab");
@@ -60,6 +73,9 @@ test("R-3.6.66, R-3.6.65: insert a 3 × 4 table from the picker and type through
     expect.stringMatching(/^\| Cake\s*\| 5\s*\| 1\s*\|$/u),
     expect.stringMatching(/^\| Jam\s*\| 4\s*\| 6\s*\|$/u),
   ]);
+  // A row of text is as high as an empty one was: the minimum is one line, no more.
+  const typed = await app.evaluate<{ rows: number[]; line: number }>(ROW_HEIGHTS);
+  expect(Math.abs((typed.rows[2] ?? 0) - (empty.rows[2] ?? 0))).toBeLessThanOrEqual(1);
   // Tab in the last cell adds a row; Mod+Z takes it back as one step.
   await app.press("Tab");
   await app.waitFor(cell("Row 5 of 5, Item"), 10_000);

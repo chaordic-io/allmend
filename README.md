@@ -149,7 +149,7 @@ Planned, in roughly this order. None of it is in the first release.
    service run by us, next to self-hosting, comes with it.
 5. **Approvals:** when an agent needs to act on the outside world (deploy, send, pay), it asks, you
    approve, and the action is carried out with credentials the agent never sees. The gateway that
-   does this will be a separate product.
+   does this will live in its own repository.
 
 Under consideration: a calendar view and calendar sync, a web clipper, live co-editing and
 end-to-end encrypted vaults.
@@ -173,12 +173,15 @@ The specification is [`docs/SPEC.md`](docs/SPEC.md), with the detailed design in
 
 ### Build from source
 
-Every tool version is pinned in `mise.toml`. On Linux the desktop shell also needs the WebKitGTK
-development packages that Tauri 2 requires, and the tests need Docker or Podman (they run the server
-against a real S3-compatible store in a container).
+Every tool version is pinned in `mise.toml`. Install [mise](https://mise.jdx.dev/) (on Arch
+and macOS `make setup` does it for you), then `make setup` installs the rest in one go: the pinned
+tools, the Rust components and targets, the system libraries Tauri 2 needs (apt, dnf or pacman,
+through sudo), the npm packages, the Playwright browsers and tauri-driver. Every build target checks
+first: it lists what is missing with the command that installs it, and asks to install it. The tests also need Docker or Podman (they run the
+server against a real S3-compatible store in a container), which you install yourself.
 
 ```sh
-mise install          # Rust, Node and the gate's tools, at the pinned versions
+make setup            # everything building and testing needs (asks for sudo for system packages)
 make check            # the full gate: fmt, clippy, coverage floors, cargo-deny, the app's checks
 make test             # the Rust tests without coverage
 make app-e2e-desktop  # end-to-end journeys against the desktop app
@@ -244,5 +247,4 @@ this repository, and the sync server `allmend-server` are licensed under the GNU
 Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). See
 [`LICENSE`](LICENSE) for the licence text and [`NOTICE`](NOTICE) for the copyright; each source file
 carries an SPDX line. The name and logo are not covered by the licence: see
-[`TRADEMARKS.md`](TRADEMARKS.md). The planned approvals gateway is a separate, proprietary product
-and is not part of this repository.
+[`TRADEMARKS.md`](TRADEMARKS.md).

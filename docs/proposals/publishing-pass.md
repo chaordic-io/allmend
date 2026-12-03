@@ -12,7 +12,7 @@ decisions:
 > owner's call; they are built on their recommended answer, marked *(assumed 2026-12-02, not
 > confirmed)*, each so that another answer is a one-line change. Statements about licences cite a
 > source; those marked **(verify)** must be checked against the primary source before the release.
-> This is not legal advice: the CLA text and a lawyer's review of it and of the open/proprietary line
+> This is not legal advice: the CLA text and a lawyer's review of it
 > are the owner's, later (decision 2026-11-28-client-and-sync-server-are-agpl-3-0-…).
 
 ## Request (verbatim)

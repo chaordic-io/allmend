@@ -41,8 +41,7 @@ useful. Search index can live in the vault as files. Spitball with me." Then, as
 6. **For agents**: MCP `search` (hybrid retrieval, paths and lines, no LLM of ours involved) and
    `allmend search`. This is "bring your own agent" done properly: agents get the vault's best
    context, through their own models.
-7. **Hosted service**: a server-side index and embeddings for the web app, phones and remote MCP, as
-   part of the subscription (docs/proposals/business-model.md).
+7. **Hosted service**: a server-side index and embeddings for the web app, phones and remote MCP.
 
 ## Purpose fit
 
@@ -117,7 +116,7 @@ bring-your-own models over a built-in AI.
   gives all of them, maintained.
 - **Sync the index**: turned down (derived data, conflicts, size); each device rebuilds.
 - **Built-in AI with our key**: turned down for the open product (positioning: you bring your agents
-  and keys); a hosted, managed option belongs to the paid service.
+  and keys).
 - **SQLite FTS5**: possible, but weaker ranking and stemming per language, and SQLite on the web is
   heavier than an in-memory index.
 

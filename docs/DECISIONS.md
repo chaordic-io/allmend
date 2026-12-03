@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-03 | [The build installs its own prerequisites: make setup, and every build target checks first](decisions/2026-12-03-the-build-installs-its-own-prerequisites-make-setup-and-ever.md) | technical | together (product owner) | infra |  |
 | 2026-12-02 | [The core writes pipe tables through table ops, padding only where every line is rewritten](decisions/2026-12-02-the-core-writes-pipe-tables-through-table-ops-padding-only-w.md) | technical | agent | format |  |
 | 2026-12-02 | [The CLI's device token never lives in a vault folder; an old one is deleted unread, never imported](decisions/2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-.md) | technical | agent | security, sync |  |
 | 2026-12-02 | [The AGPL is applied through SPDX lines, a NOTICE and a gate check; dependencies stay AGPL-compatible](decisions/2026-12-02-the-agpl-is-applied-through-spdx-lines-a-notice-and-a-gate-c.md) | technical | agent | release, dependencies |  |
@@ -86,7 +87,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-29 | [A click in a drawn table cell maps through its text parts](decisions/2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts.md) | technical | agent | format, ux |  |
 | 2026-11-29 | [A claim is one compare-and-swap re-checked under the lock, and server-confirmed when a server is set](decisions/2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an.md) | technical | agent | mcp, sync |  |
 | 2026-11-28 | [Web links in task titles open through a shell command; the member's role is cached in the local sync state](decisions/2026-11-28-web-links-in-task-titles-open-through-a-shell-command-the-me.md) | technical | agent | ux, sync |  |
-| 2026-11-28 | [Third-party actions come through an MCP and OpenAPI gateway, a paid tier](decisions/2026-11-28-third-party-actions-come-through-an-mcp-and-openapi-gateway.md) | product | together (product owner) | server, mcp |  |
+| 2026-11-28 | [Third-party actions come through an MCP and OpenAPI gateway](decisions/2026-11-28-third-party-actions-come-through-an-mcp-and-openapi-gateway.md) | product | together (product owner) | server, mcp |  |
 | 2026-11-28 | [The vault purge runs with GC and claims the vault before it deletes](decisions/2026-11-28-the-vault-purge-runs-with-gc-and-claims-the-vault-before-it-.md) | technical | agent | server |  |
 | 2026-11-28 | [The statuses and files-in-the-tree assumptions are confirmed as built](decisions/2026-11-28-the-statuses-and-files-in-the-tree-assumptions-are-confirmed.md) | product | people (product owner) | ux, format |  |
 | 2026-11-28 | [The status menu offers only the in-between statuses and Cancelled](decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md) | product | people (product owner) | ux |  |
@@ -107,7 +108,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-28 | [File ops are applyOps ops, add_file carries raw bytes, and the desktop window hands file drops to the page](decisions/2026-11-28-file-ops-are-applyops-ops-add-file-carries-raw-bytes-and-the.md) | technical | agent | ux, format |  |
 | 2026-11-28 | [Done and archived projects leave the lists behind a status filter](decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md) | product | together (product owner) | ux, format |  |
 | 2026-11-28 | [Core refusals the app words itself carry a refusal kind beside the error code](decisions/2026-11-28-core-refusals-the-app-words-itself-carry-a-refusal-kind-besi.md) | technical | agent | core, ux |  |
-| 2026-11-28 | [Client and sync server are AGPL-3.0 open source; the gateway and other server parts stay proprietary](decisions/2026-11-28-client-and-sync-server-are-agpl-3-0-open-source-the-gateway-.md) | product | together (product owner) | server |  |
+| 2026-11-28 | [Client and sync server are AGPL-3.0 open source; the gateway is in its own repository](decisions/2026-11-28-client-and-sync-server-are-agpl-3-0-open-source-the-gateway-.md) | product | together (product owner) | server |  |
 | 2026-11-28 | [Approvals gate agents, and grow into an approval and privilege proxy](decisions/2026-11-28-approvals-gate-agents-and-grow-into-an-approval-and-privilege-proxy.md) | product | together (product owner) | server, mcp |  |
 | 2026-11-28 | [Agents claim in one of two modes, and only one instance can hold a claim](decisions/2026-11-28-agents-claim-in-one-of-two-modes-and-only-one-instance-can-h.md) | product | together (product owner) | mcp, ux |  |
 | 2026-11-28 | [Afternoon answers: missing links in the editor, vault restore, verification pairs](decisions/2026-11-28-afternoon-answers-editor-missing-links-vault-restore-verification-pairs.md) | product | people (product owner) | ux, server |  |

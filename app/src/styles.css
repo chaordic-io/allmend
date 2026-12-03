@@ -2006,6 +2006,15 @@ svg {
   font-weight: 600;
 }
 
+/* A cell is at least one line high, the height of the cursor in it, so an empty row is as tall as
+   a row of text rather than its padding alone (owner, 2026-12-03). Longer text still grows it. */
+.cm-table__content {
+  /* 1.6em is the line height the editor sets (.cm-editor, .cm-scroller), the fallback where the
+     webview lacks the lh unit (Safari before 16.4, older WebKitGTK). */
+  min-height: 1.6em;
+  min-height: 1lh;
+}
+
 /* Editing tables in place (R-3.6.65): room around the grid for its handles, which show on hover
    or while one of its cells is focused, and always on a touch screen (the touch rule below). */
 .cm-table--editable {

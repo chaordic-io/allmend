@@ -49,6 +49,15 @@ jobs:
       - name: Install the app's dependencies (lockfile, no install scripts)
         working-directory: app
         run: npm ci
+      # The WebAssembly target the app's build needs, installed here and pinned to the toolchain mise
+      # set up (rust-toolchain.toml): `make tools` never installs anything on CI (CI=true), so a
+      # missing prerequisite fails the job instead of being fetched (E6).
+      - name: The WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
+      # The app imports the core's WebAssembly modules (crates/vault-wasm/pkg, crates/pdf-wasm/pkg),
+      # which are built, not committed.
+      - name: Build the WebAssembly modules
+        run: make wasm
       # Each bundle carries the `allmend` CLI beside the app (R-3.6.74): tauri.bundle.json builds
       # it (app/scripts/sidecar.ts) and names it in bundle.externalBin.
       - name: Build the bundles (unsigned)

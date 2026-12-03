@@ -31,8 +31,7 @@ rename to mimirbase when convenient."
 - The rename, made when convenient (after the current build round): the CLI `mimirbase`, the server
   `mimirbased`, the vault folder `.mimirbase/` instead of `.vault/`, the app's product name and identifier,
   the docs and the catalogues. "Vault" stays the word for a workspace inside the product.
-- The name and logo are to be kept as a trademark under the open-core model
-  (docs/proposals/business-model.md).
+- The name and logo are to be kept as a trademark.
 
 ## Alternatives turned down
 

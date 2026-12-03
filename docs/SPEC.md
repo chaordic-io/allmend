@@ -3486,7 +3486,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   ruled with the border colour, from theme tokens in the light and dark themes; each cell's text as
   the live view shows it elsewhere (strong, emphasis, strikethrough and inline code styled, their
   delimiters hidden, a link as its chip, a tag as a tag, an embed drawn, a cell's `\|` as `|`); a
-  row's missing cells are empty. Its source shows only in Source mode, or for the one table switched
+  row's missing cells are empty, and every cell, an empty one too, is at least one line of text high
+  (the cursor's height; product owner, 2026-12-03), so an empty row is as tall as a row of text. Its source shows only in Source mode, or for the one table switched
   to "Edit as text" (its menu) until the cursor leaves its lines. A table wider than the note scrolls
   sideways inside its own box; the note's page never scrolls sideways. The main cursor moves over a
   drawn grid, never into its hidden source.

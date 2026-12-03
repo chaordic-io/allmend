@@ -28,17 +28,15 @@
 
 ## Setting up on another computer (the session moved on 2026-11-30)
 
-1. Clone `git@github.com:chaordic-io/allmend.git`; copy `private/` by hand (git-ignored launch drafts).
-2. `mise install` (rust, node, uv), Docker or Podman (the tests start containers), Tauri 2's Linux
-   packages (webkit2gtk 4.1 and its dev packages), `webkit2gtk-driver` and glibc locale sources for the
-   desktop e2e, `xvfb-run` without a display; see the sections below for the details and quirks.
-   Then, in a NEW shell in the repo, `mise env` must show the repo's `RUSTUP_TOOLCHAIN`: a shell started
-   before `mise trust` keeps the global config's (e.g. `rust = "latest"`), which overrides
-   `rust-toolchain.toml`. The variable also stops rustup installing that file's components and
-   targets, and `mise install` doesn't add them, so add them by hand:
-   `rustup component add --toolchain <ver> clippy rustfmt llvm-tools-preview` and
-   `rustup target add --toolchain <ver> <the targets in rust-toolchain.toml>`. Without them clippy
-   fails with "can't find crate for `core`" for wasm32-unknown-unknown (2026-11-30).
+1. Clone `git@github.com:chaordic-io/allmend.git`; copy the git-ignored private notes by hand.
+2. `make setup` (scripts/setup.sh; owner 2026-12-03: one command, no reliance on the machine's state):
+   mise tools, the rust-toolchain.toml components and targets (added explicitly, because mise's
+   `RUSTUP_TOOLCHAIN` stops rustup adding them: "can't find crate for `core`" on wasm32, 2026-11-30),
+   the system packages (apt incl. the e2e ones; dnf and pacman: build + Xvfb, from Tauri's page,
+   not run here), npm packages, Playwright browsers, tauri-driver. Installs mise itself on Arch and
+   macOS only. Docker or Podman by hand. Every build target runs `make tools` (`setup.sh --ensure`) first: lists what
+   is missing with the install command and asks; no terminal: fails unless `ALLMEND_AUTO_SETUP=1`. The Makefile puts `mise bin-paths` on PATH,
+   so an unactivated shell works.
 3. The discipline plugin: opening the repo in Claude Code offers to install it from
    `.claude/settings.json` (marketplace `chaordic`, GitHub `chaordic-io/discipline`). If not:
    `/plugin marketplace add chaordic-io/discipline`, `/plugin install discipline@chaordic`, then

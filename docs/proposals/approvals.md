@@ -159,8 +159,6 @@ agreed to the gateway design ("I'm ok with taking your recommendations"). Decisi
 - **Identity:** calls are made with the vault's upstream credential on behalf of a named person and
   agent, both recorded; where the upstream supports it (OAuth token exchange, RFC 8693 **(verify)**),
   as the approving person.
-- **Commercial:** the gateway is its own paid tier, above sync and permissions
-  (docs/proposals/business-model.md).
 - This step comes after §3.1–3.4 are built and used.
 
 ### 3.6 Surfaces

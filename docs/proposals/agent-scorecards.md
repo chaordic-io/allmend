@@ -32,8 +32,8 @@ after insights. Answer: "I think this makes all the sense in the world, write up
 
   It answers "which agent is good at *my* work", per project and tag, not on a public benchmark.
 - **Why only Allmend can:** every agent works on the same tasks with the same operations and is
-  attributed the same way (R-3.3.8, R-3.3.9). A provider's own tool sees only its own agent
-  (business-model.md "Positioning").
+  attributed the same way (R-3.3.8, R-3.3.9). A provider's own tool sees only its own agent,
+  while in Allmend you bring your own (docs/SPEC.md section 0).
 - **Honest numbers:** every figure shows its count. Rates show a range (a 95% Wilson interval) and
   are hidden below 5 cases ("too few to say"). There is no single score and no ranking. Agents are
   compared only on the same kind of work (the same project or tag), with the difference in task mix

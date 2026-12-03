@@ -72,11 +72,12 @@ design, and §4 says how this one differs.
 
 ## Purpose fit
 
-Section 0's positioning: "Hand one a task with the notes it needs; it claims the task, does the
-work, and asks you when a decision is yours" (docs/proposals/business-model.md, first-release pitch).
+Section 0's positioning, in the pitch's words: "assign it a task with the notes it needs. It claims
+the task, does the work, and when a decision is yours it asks you" (README.md; decision
+2026-11-30-the-pitch-a-shared-workspace-that-works-the-way-you-already-.md).
 Today the pitch's "with the notes it needs" depends on the person writing a good prompt. This
-proposal makes it a feature. It works the same for every agent (agent-neutral,
-business-model.md "Positioning"), because the context is plain links in the file plus one MCP tool.
+proposal makes it a feature. It works the same for every agent (you bring your own
+agents, docs/SPEC.md section 0), because the context is plain links in the file plus one MCP tool.
 
 It also serves the success measure "an agent session … leaves the vault `allmend lint`-clean": an
 agent that is given the project's decisions and the related Outcomes guesses less. The `Context:`

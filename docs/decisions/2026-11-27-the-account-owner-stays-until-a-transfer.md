@@ -13,7 +13,7 @@ superseded-by:               # set later: the file of the decision that replaced
 ## Trigger
 
 Review question 38 (vaultd-db): "Which account does a vault belong to after its creator steps down
-or is removed?" `vaults.owner_id` (tenancy, quotas and billing, 05 "Deployment") was set to the
+or is removed?" `vaults.owner_id` (tenancy and quotas, 05 "Deployment") was set to the
 creator and never changed, while R-2.8 let the creator be demoted or removed once another owner
 existed. The product owner answered "Take the recommendation" on 2026-11-27: refuse to demote or
 remove that owner until an explicit transfer.
@@ -30,14 +30,14 @@ vault) 404; a caller who is not the account owner 403 `forbidden`. Vaults show
 
 ## Alternatives turned down
 
-- Keep `owner_id` as the creator forever: billing and quotas follow a user with no role in, or no
+- Keep `owner_id` as the creator forever: the account and its quotas follow a user with no role in, or no
   access to, the vault.
-- Move `owner_id` silently to another remaining owner on demotion or removal: billing would move to
-  someone who never agreed to it.
+- Move `owner_id` silently to another remaining owner on demotion or removal: the account would move
+  to someone who never agreed to it.
 
 ## Conventions taken during the build
 
-- Only the current account owner may transfer, because the transfer moves billing (assumed
+- Only the current account owner may transfer, because the transfer moves the account (assumed
   2026-11-27, not confirmed; the alternative is any owner of the vault).
 - The error code `account_owner`, the route `/vaults/{id}/transfer` and the field
   `account_owner_id`.

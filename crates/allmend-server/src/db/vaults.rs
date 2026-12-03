@@ -194,7 +194,7 @@ impl Db {
         Ok(())
     }
 
-    /// Transfers the vault's account (`owner_id`: quotas and billing) to another owner of it
+    /// Transfers the vault's account (`owner_id`: tenancy and quotas) to another owner of it
     /// (R-3.8.15). Only the current account owner may (assumed 2026-11-27, not confirmed);
     /// transferring to oneself changes nothing.
     ///

@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { NotePath } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { coreParse } from "../../test/coreParse";
+import { cssRule } from "../../test/css";
 import { openNoteWithText } from "../../test/editor";
 import { present } from "../../test/render";
 import { contextCommands } from "../contextCommands";
@@ -110,5 +111,19 @@ describe("R-3.6.65: tables in the note editor", () => {
       vi.useRealTimers();
     }
     expect(await screen.findByRole("menu", { name: en["table.rowMenu"] })).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.65: an empty row is as tall as a row of text", () => {
+  // jsdom lays nothing out, so this pins the declarations; the e2e test in tables.e2e.ts measures.
+  it("gives a cell's content one line of the editor's line height, with a fallback of the same height", () => {
+    const lineHeight = /line-height:\s*([\d.]+);/;
+    const editor = lineHeight.exec(cssRule(".cm-editor"))?.[1];
+    const scroller = lineHeight.exec(cssRule(".cm-editor .cm-scroller"))?.[1];
+    expect(scroller).toBe(editor);
+    const content = cssRule(".cm-table__content");
+    expect(content).not.toMatch(/line-height/);
+    // Where the webview lacks lh (Safari before 16.4, older WebKitGTK), the em fallback applies.
+    expect(content).toMatch(new RegExp(`min-height: ${String(editor)}em;\\s*min-height: 1lh;`));
   });
 });

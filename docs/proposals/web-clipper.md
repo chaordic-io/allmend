@@ -56,8 +56,7 @@ also download any images and media and link it as true as possible to the origin
 4. Server only (the extension talks to `allmend-server`).
 5. Selection and highlights as well as the whole page, to clip only a section.
 
-Business model (docs/proposals/business-model.md, answered 2026-11-27): the clipper is open source, free
-with a self-hosted server, and part of the subscription on the hosted service.
+The clipper is open source and works with a self-hosted server and the hosted service.
 
 Still open for when it is picked up: large media (video, audio) against the 32 MiB per-file limit
 (skip and link the original, or a lower or higher limit); and how "unsure" is measured.

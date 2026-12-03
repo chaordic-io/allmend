@@ -1,5 +1,5 @@
 ---
-title: 'Client and sync server are AGPL-3.0 open source; the gateway and other server parts stay proprietary'
+title: 'Client and sync server are AGPL-3.0 open source; the gateway is in its own repository'
 date: 2026-11-28
 kind: product                # product | technical
 decided-by: together         # agent | together | people
@@ -13,10 +13,9 @@ superseded-by:               # set later: the file of the decision that replaced
 ## Trigger
 
 Asked whether the sync server and the MCP gateway belong in separate repositories, the product owner
-said: "I think client and sync server are open source, gateway possibly a proprietary commercial
-product." Offered AGPL-3.0, Apache-2.0, a mix, or source-available; answer: "Would you suggest AGPL
-for the open parts, if I read correctly? I think I am ok with this, if it is your recommendation,
-and we can keep other server components proprietary." (2026-11-28)
+said: "I think client and sync server are open source, …" Offered AGPL-3.0, Apache-2.0, a mix, or
+source-available; answer: "Would you suggest AGPL for the open parts, if I read correctly? I think I
+am ok with this, if it is your recommendation, …" (2026-11-28)
 
 ## Decision
 
@@ -24,9 +23,8 @@ and we can keep other server components proprietary." (2026-11-28)
   licence; its unsigned-builds part stands.
 - The desktop and web client, the CLI, `vault-core` and the other crates of this repository, and the
   sync server `mimirbased` are open source under AGPL-3.0.
-- The MCP and OpenAPI gateway (docs/proposals/approvals.md §3.5) and other server components the
-  product owner chooses are proprietary, in their own repositories, and talk to the open server
-  through its network API.
+- The MCP and OpenAPI gateway (docs/proposals/approvals.md §3.5) is not part of this repository; it
+  talks to the open server through its network API.
 - One repository for client and sync server, with separate build targets and release tags; the
   gateway in its own repository when it is built.
 - Contributions need a contributor licence agreement, so the copyright holder can keep relicensing
@@ -35,8 +33,7 @@ and we can keep other server components proprietary." (2026-11-28)
   stays available under it to those who received it.
 - Published at the first release (after people + agents), after a publishing
   pass (history scan for secrets and personal data, licence files and headers, the licence checks
-  allowing AGPL-compatible dependencies only, trademark notice); a lawyer's review of the CLA and the
-  open/proprietary line.
+  allowing AGPL-compatible dependencies only, trademark notice); a lawyer's review of the CLA.
 
 ### Licence version (2026-11-29)
 

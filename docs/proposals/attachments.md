@@ -241,7 +241,7 @@ Steps 1 to 3 give working images. Step 4 adds PDFs.
    - (b) a new `@attach(path)` token on the task line.
 7. **Size limits?** Options:
    - (a) keep the server's 32 MiB per file and refuse larger files when they are added, with no
-     per-vault quota until SaaS pricing (phase 4) *(recommended)*;
+     per-vault quota until hosting (phase 4) *(recommended)*;
    - (b) a different per-file limit (say which);
    - (c) a per-vault quota now.
 8. **Unused and renamed attachments?** Options:

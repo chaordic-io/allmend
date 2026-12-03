@@ -23,6 +23,10 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+      # The WebAssembly target the app's build needs, installed here and pinned to the toolchain mise
+      # set up (rust-toolchain.toml): `make tools` never installs anything on CI (CI=true), so a
+      # missing prerequisite fails the job instead of being fetched (E6).
+      - run: rustup target add wasm32-unknown-unknown
       - run: make check
 
   # The desktop shell must build on every OS the product supports
@@ -45,6 +49,10 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+      # The WebAssembly target the app's build needs, installed here and pinned to the toolchain mise
+      # set up (rust-toolchain.toml): `make tools` never installs anything on CI (CI=true), so a
+      # missing prerequisite fails the job instead of being fetched (E6).
+      - run: rustup target add wasm32-unknown-unknown
       - run: make app-build
 
   # The CLI's Windows code paths (the owner-only credentials file, the password prompt) are

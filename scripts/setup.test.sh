@@ -1,0 +1,141 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The setup script's own test (`make setup-test`, part of `make check`): the package manager is
+# found from os-release (ID and ID_LIKE), the apt list is CI's, and a machine without mise is told
+# to run `make setup` instead of failing later inside the build.
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+setup="$here/setup.sh"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+fail() { echo "setup.test: $*" >&2; exit 1; }
+
+if [ "$(uname -s)" = Linux ]; then
+  pm() { printf '%s\n' "$1" > "$dir/os-release"; OS_RELEASE="$dir/os-release" sh "$setup" --package-manager; }
+  [ "$(pm 'ID=ubuntu')" = apt ] || fail "Ubuntu is apt"
+  [ "$(pm 'ID=linuxmint
+ID_LIKE="ubuntu debian"')" = apt ] || fail "an Ubuntu derivative is apt (ID_LIKE)"
+  [ "$(pm 'ID=fedora')" = dnf ] || fail "Fedora is dnf"
+  [ "$(pm 'ID="rocky"
+ID_LIKE="rhel centos fedora"')" = dnf ] || fail "a RHEL derivative is dnf"
+  [ "$(pm 'ID=endeavouros
+ID_LIKE=arch')" = pacman ] || fail "an Arch derivative is pacman"
+  [ "$(pm 'ID=nixos')" = "" ] || fail "an unknown distribution has no package manager"
+fi
+
+# CI installs the same apt packages for building the app as the script does (the gate adds xvfb).
+want=$(sh "$setup" --list apt)
+for wf in check release; do
+  sed -n 's/.*sudo apt-get install -y \(libwebkit2gtk.*\)/\1/p' "$here/../.github/workflows/$wf.yml" |
+    sed 's/ xvfb$//' | while IFS= read -r ci; do
+      [ "$ci" = "$want" ] || fail "$wf.yml installs '$ci', scripts/setup.sh '$want'"
+    done
+done
+
+# Without mise: --check names it and says to run make setup, and fails.
+mkdir "$dir/bin"
+for t in sh sed tr uname paste grep cat printf dirname head; do
+  p=$(command -v "$t" 2>/dev/null) && ln -s "$p" "$dir/bin/$t"
+done
+if out=$(PATH="$dir/bin" sh "$setup" --check 2>&1); then fail "--check passed without mise"; fi
+echo "$out" | grep -q "mise" || fail "--check does not name mise: $out"
+echo "$out" | grep -q "make setup" || fail "--check does not say make setup: $out"
+# With mise but without the pinned tools: --check build names the missing build tool.
+printf '#!/bin/sh\nexit 0\n' > "$dir/bin/mise"
+chmod +x "$dir/bin/mise"
+if out=$(PATH="$dir/bin" sh "$setup" --check build 2>&1); then fail "--check build passed without cargo"; fi
+echo "$out" | grep -q "wasm-bindgen (from mise.toml)" || fail "--check build does not name wasm-bindgen: $out"
+
+# --ensure outside a terminal (CI, a pipe): says what is missing and how to install it, installs
+# nothing, and fails, unless ALLMEND_AUTO_SETUP=1 asks it to install.
+# (CI unset: on a CI runner, CI=true takes the branch tested below.)
+# (ALLMEND_AUTO_SETUP unset too: a developer may have it exported, and this case is the default.)
+if out=$(unset CI ALLMEND_AUTO_SETUP; PATH="$dir/bin" sh "$setup" --ensure 2>&1 </dev/null); then fail "--ensure passed with tools missing"; fi
+echo "$out" | grep -q "Everything at once: make setup" || fail "--ensure does not name make setup: $out"
+echo "$out" | grep -q "Not a terminal, so nothing was installed" || fail "--ensure does not say it installed nothing: $out"
+
+# ALLMEND_AUTO_SETUP=1 without CI does install, without asking: a stub sudo only logs what it is
+# given and fails, so the install stops at its first step (the system packages) and nothing is
+# installed for real. Linux only: the os-release fixture picks apt there, while macOS takes the
+# brew branch, which never calls sudo.
+if [ "$(uname -s)" = Linux ]; then
+  printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$dir/sudo.log" > "$dir/bin/sudo"
+  chmod +x "$dir/bin/sudo"
+  printf 'ID=ubuntu\n' > "$dir/os-release-auto"
+  (unset CI; ALLMEND_AUTO_SETUP=1 OS_RELEASE="$dir/os-release-auto" PATH="$dir/bin" sh "$setup" --ensure </dev/null >/dev/null 2>&1) &&
+    fail "--ensure with ALLMEND_AUTO_SETUP=1 passed although the stub sudo failed"
+  grep -q "^apt-get" "$dir/sudo.log" 2>/dev/null || fail "--ensure with ALLMEND_AUTO_SETUP=1 did not start the install"
+  rm "$dir/bin/sudo"
+fi
+
+# With CI set it never installs, even with ALLMEND_AUTO_SETUP=1: the workflow installs and pins
+# what the runner needs, so a missing prerequisite fails the job instead of being fetched (E6).
+# Run on a known and an unrecognised distribution (os-release fixtures, so the host's own does not
+# decide the output): the hint to install Tauri's prerequisites by hand is a `==> ` line but no
+# install; any other `==> ` line is a step of the install.
+printf 'ID=gentoo\n' > "$dir/os-release-unknown"
+printf 'ID=ubuntu\n' > "$dir/os-release-known"
+for os_release in "$dir/os-release-known" "$dir/os-release-unknown"; do
+  if out=$(CI=true ALLMEND_AUTO_SETUP=1 OS_RELEASE="$os_release" PATH="$dir/bin" sh "$setup" --ensure 2>&1 </dev/null); then
+    fail "--ensure in CI passed with tools missing"
+  fi
+  echo "$out" | grep -q "CI is set, so nothing was installed" || fail "--ensure in CI does not say it installed nothing: $out"
+  echo "$out" | grep "==> " | grep -qv "==> Unknown Linux distribution" && fail "--ensure in CI started installing: $out"
+done
+
+# In a terminal it asks, and "n" installs nothing and fails (util-linux `script` gives the terminal).
+if [ "$(uname -s)" = Linux ] && command -v script >/dev/null 2>&1; then
+  out=$(printf 'n\n' | script -qec "env -u CI -u ALLMEND_AUTO_SETUP PATH='$dir/bin' sh '$setup' --ensure" /dev/null 2>&1) &&
+    fail "--ensure answered no passed"
+  echo "$out" | grep -q "Install now (make setup; system packages need sudo)? \[Y/n\]" ||
+    fail "--ensure in a terminal does not ask: $out"
+  echo "$out" | grep -q "==> Pinned tools" && fail "--ensure installed after no: $out"
+fi
+
+if [ "$(uname -s)" = Linux ]; then
+  # Missing system packages are listed with the package manager's own install command.
+  printf 'ID=cachyos\nID_LIKE=arch\n' > "$dir/os-release"
+  printf '#!/bin/sh\nexit 1\n' > "$dir/bin/pacman"
+  chmod +x "$dir/bin/pacman"
+  out=$(OS_RELEASE="$dir/os-release" PATH="$dir/bin" sh "$setup" --check build 2>&1 || true)
+  echo "$out" | grep -q "The system packages alone: sudo pacman -S --needed webkit2gtk-4.1 " ||
+    fail "--check does not give pacman's command: $out"
+  rm "$dir/bin/pacman"
+fi
+
+# mise's tools go on PATH, but not on Windows (Git Bash, MSYS, Cygwin), where mise prints C:\
+# paths and PATH is ';'-separated: a ':' join there would break PATH.
+mkdir "$dir/win" "$dir/mbin"
+for t in sh sed tr paste grep cat printf dirname head; do
+  p=$(command -v "$t" 2>/dev/null) && ln -s "$p" "$dir/win/$t"
+done
+printf '#!/bin/sh\n[ "$1" = bin-paths ] && echo "%s"\nexit 0\n' "$dir/mbin" > "$dir/win/mise"
+printf '#!/bin/sh\nexit 0\n' > "$dir/mbin/wasm-bindgen"
+chmod +x "$dir/win/mise" "$dir/mbin/wasm-bindgen"
+uname_is() { printf '#!/bin/sh\necho %s\n' "$1" > "$dir/win/uname"; chmod +x "$dir/win/uname"; }
+uname_is Linux
+out=$(OS_RELEASE=/nonexistent PATH="$dir/win" sh "$setup" --check build 2>&1 || true)
+echo "$out" | grep -q "wasm-bindgen (from mise.toml)" && fail "mise's tools are not put on PATH: $out"
+for os in MINGW64_NT-10.0 MSYS_NT-10.0 CYGWIN_NT-10.0; do
+  uname_is "$os"
+  out=$(OS_RELEASE=/nonexistent PATH="$dir/win" sh "$setup" --check build 2>&1 || true)
+  echo "$out" | grep -q "wasm-bindgen (from mise.toml)" || fail "mise's paths are joined into PATH on $os: $out"
+done
+# The Makefile likewise: mise's paths first on PATH, except on Windows (OS=Windows_NT).
+if command -v make >/dev/null 2>&1; then
+  mk_path() { PATH="$dir/win:$PATH" make -s -C "$here/.." --eval 'setup-test-path: ; @echo "$$PATH"' "$@" setup-test-path; }
+  rm "$dir/win/uname"
+  case "$(mk_path)" in "$dir/mbin:$dir/win:"*) ;; *) fail "make does not put mise's tools first on PATH: $(mk_path)" ;; esac
+  [ "$(mk_path OS=Windows_NT)" = "$dir/win:$PATH" ] || fail "make changes PATH on Windows: $(mk_path OS=Windows_NT)"
+fi
+
+# The Makefile runs the check before building the WebAssembly modules and before each npm install,
+# so no build starts on a machine that lacks something (the build used to depend on what an
+# earlier `make check` had left behind).
+mk="$here/../Makefile"
+grep -q '^wasm: tools ' "$mk" || fail "make wasm does not run make tools first"
+[ "$(grep -c '| tools$' "$mk")" -ge 2 ] || fail "the npm installs do not run make tools first"
+for t in bundles app-build app-e2e-desktop app-e2e-web; do
+  grep -q "^$t:.* wasm" "$mk" || fail "make $t does not build the WebAssembly modules first"
+done
+echo "setup.test: ok"

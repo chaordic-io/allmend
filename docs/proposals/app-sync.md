@@ -532,7 +532,7 @@ Added 2026-12-01 at the owner's request ("we need to support both self-hosting, 
 hosting. It probably means that provisioning of the app sync needs to be possible from both a SaaS
 service, or something self hosted. Not sure how to resolve that."). Already decided: the server is
 self-hosted or run by us as SaaS (docs/decisions/2026-11-25-self-hosting-and-saas-with-local-disk-or-s3-compatible-stora.md),
-and SaaS is "the same binary with Postgres and S3, plus multi-tenant config: quotas, billing hooks
+and SaaS is "the same binary with Postgres and S3, plus multi-tenant config: quotas
 and signup" (docs/spec/05-server.md, Deployment). What is open is how the apps and provisioning
 handle both. Recommended shape: **one open server and one app; the difference is configuration
 and where the app connects, never a second code path** (CLAUDE.md: customer-specific behaviour is
@@ -543,9 +543,9 @@ configuration on a generic engine, E4).
     `make image`, `make smoke` already prove it). The first account becomes the operator (R-3.8.2)
     and sign-up stays closed unless opened; members join by invite.
   - SaaS: we run the same image with `[signup] mode = "open"`, Postgres and S3, and a
-    `[hosted]` section that turns on quotas and billing hooks. The billing itself (subscriptions,
-    a payment provider) lives in a small separate service that calls the server's admin API, so the
-    open server carries no payment code and self-hosters carry no SaaS code *(recommended, §Q18)*.
+    `[hosted]` section that turns on quotas. Anything only the hosted service needs lives in a small
+    separate service that calls the server's admin API, so self-hosters carry no SaaS code
+    *(recommended, §Q18)*.
 - **Connecting the app.** The sign-in screen (§3.1) offers two doors: "Allmend Cloud" (our SaaS
   URL, built into the app's configuration, not hard-coded logic) and "Your own server" (a URL).
   Both lead to the same sign-in, sign-up and vault lists; nothing else in the app differs.
@@ -555,18 +555,15 @@ configuration on a generic engine, E4).
   email address or a domain *(recommended, §Q19)*.
 - **What differs by host, as configuration:** sign-up open or by invite; OIDC providers (SaaS:
   Google, GitHub, Apple; self-hosted: password, optionally the company's OIDC, docs/spec/05);
-  quotas and plan limits (SaaS only); billing hooks (SaaS only). The app reads what a server
+  quotas (SaaS only). The app reads what a server
   offers from one endpoint (`GET /info`: name, sign-up mode, sign-in methods, limits) rather than
   from which door was used.
 - **Moving between them.** A vault moves from SaaS to a self-hosted server and back with the
   existing export (`allmend-server export`, docs/spec/05 Backups) and Upload (§3.2), history
-  included *(to verify in the build: the history archive's import)*; no lock-in is the claim the
-  business model rests on (docs/proposals/business-model.md).
+  included *(to verify in the build: the history archive's import)*, so there is no lock-in.
 - **Administration.** A self-hosted operator manages accounts and invites from the app (a small
   "Server" page for the operator role) or the CLI; on SaaS the same page shows only the account's
-  own vaults and plan *(recommended, §Q20)*.
-- **Licence and the paid part** are business-model questions still open there (its §Q2, §Q5):
-  this design works with any of their answers, as long as the billing service is separate.
+  own vaults *(recommended, §Q20)*.
 
 ### 3.17 Local agents on a synced vault: who made the change
 
@@ -785,7 +782,7 @@ suites where named.
 | 9 | Web: the fetch transport and event stream in `vault-wasm`; sign-in by cookie; Upload, Open, status, conflicts, claims; Web Lock per vault; spec 3.12 | 4 h |
 | 10 | Web e2e (Chromium and WebKit) journeys 1–6; smoke additions (served web, cookie round, agent on server) | 3.5 h |
 | 11 | Decisions for the answers and conventions, STATUS and the dependent proposals' notes, the review loop over the changed units, the full gate | 3 h |
-| 12 | Hosting (§3.16): `GET /info`; the two doors on sign-in; invite links with the server URL; `/.well-known/allmend` discovery; `[hosted]` config with quotas and a billing webhook (no payment code); isolation and config tests; spec 05 and 3.8 | 4 h |
+| 12 | Hosting (§3.16): `GET /info`; the two doors on sign-in; invite links with the server URL; `/.well-known/allmend` discovery; `[hosted]` config with quotas; isolation and config tests; spec 05 and 3.8 | 4 h |
 | 13 | Hosting: the operator's "Server" page; vault move SaaS ↔ self-hosted with history (export, Upload), in the smoke run | 4 h |
 | 16 | Stateless replicas (§3.18): rate limits in Postgres, MCP sessions rebuildable with their id in Postgres, the web session in Postgres; the two-replica smoke run with a replica restarted mid-run; spec 05 and 3.8 | 6 h |
 | 15 | Local agents' attribution (§3.17, §Q22): the actor in a push, its validation and recording; per-agent tokens from Connect for the local MCP; attribution and isolation tests on a real server | 7 h |
@@ -895,10 +892,10 @@ client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4
     - (b) A URL field only (the cloud URL typed like any other).
     - (c) Cloud only in store builds, own server only in direct downloads.
 18. **Hosting: where the SaaS-only parts live.** (§3.16)
-    - (a) *(recommended)* The open server has the generic hooks (quotas, a billing webhook, an
-      admin API) behind configuration; payments live in a small separate service of ours.
-    - (b) Everything, payments included, in the open server behind configuration.
-    - (c) A closed SaaS fork of the server.
+    - (a) *(recommended)* The open server has the generic hooks (quotas, an admin API) behind
+      configuration; anything only the hosted service needs lives in a small separate service of ours.
+    - (b) Everything in the open server behind configuration.
+    - (c) A separate SaaS fork of the server.
 19. **Hosting: finding a self-hosted server.** (§3.16)
     - (a) *(recommended)* Invite links carry the server's URL, and `/.well-known/allmend` on a
       company's domain lets people sign in with just their email.

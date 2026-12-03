@@ -23,7 +23,7 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
    pass and the first release; agent scorecards after insights. The queue with estimates: .agents/work/main.md (the release comes once everything before app sync is built). Before app sync: insights (link graph, note health, stats; proposals/insights.md).
    After app sync: notifications (desktop, web, mobile; no email; proposals/notifications.md).
    Last, after app sync and the sync server work: approvals (human-in-the-loop gates for agents,
-   server-enforced, verifiable by other systems; proposals/approvals.md). Backlog proposals: calendar.md, web-clipper.md, business-model.md; email-in.md (email in after app sync, email references earlier; owner 2026-12-02); agent-task-protocol.md (far
+   server-enforced, verifiable by other systems; proposals/approvals.md). Backlog proposals: calendar.md, web-clipper.md; email-in.md (email in after app sync, email references earlier; owner 2026-12-02); agent-task-protocol.md (far
    down: only after real users have battle-tested the conventions and someone outside asks).
 
 ## Branches in flight
@@ -71,8 +71,8 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
   licence-check`, AGPL-compatible allow list, TRADEMARKS.md, CONTRIBUTING.md, release notes, the
   CLI token out of the vault, 0.1.0 prepared). Left for the owner: its §Q (holder, trademark, the
   private review snapshots in `refs/review/trees/*` never pushed, third-party notices in the
-  bundles, a licence line in the app), the CLA text and a lawyer's review of it and of the
-  open/proprietary line (decision 2026-11-28-client-and-sync-server-are-agpl-…).
+  bundles, a licence line in the app), the CLA text and a lawyer's review of it (decision
+  2026-11-28-client-and-sync-server-are-agpl-…).
 - With sharing: a "Recently deleted" list of vaults (endpoint + UI) for restoring within 30 days.
 - Files in the tree (step 3a): the CLI and MCP have no rename/move/delete/add-file commands or
   tools yet (docs/spec/03-agents-mcp-cli.md); a follow-up when agents need them.

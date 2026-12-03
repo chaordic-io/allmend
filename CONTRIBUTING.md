@@ -33,15 +33,15 @@ Every tool version is pinned in [`mise.toml`](mise.toml) (Rust, Node, uv, cargo-
 cargo-llvm-cov, wasm-bindgen); the Rust components and targets are in
 [`rust-toolchain.toml`](rust-toolchain.toml).
 
-1. Install [mise](https://mise.jdx.dev/), then run `mise install` in the repository.
-2. Open a **new** shell in the repository and check that `mise env` sets the repository's
-   `RUSTUP_TOOLCHAIN`. If rustup then lacks the components or targets, add them for that toolchain:
-   `rustup component add --toolchain 1.100.1 clippy rustfmt llvm-tools-preview` and
-   `rustup target add --toolchain 1.100.1 <the targets in rust-toolchain.toml>`.
-3. On Linux, install the system libraries Tauri 2 needs. On Debian or Ubuntu:
-   `sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config xvfb`
-   (the same list as [`.github/workflows/check.yml`](.github/workflows/check.yml)).
-4. Install Docker or Podman: the tests start real services (SeaweedFS as the S3-compatible store,
+1. Install [mise](https://mise.jdx.dev/) (on Arch and macOS, step 2 does it for you).
+2. Run `make setup` in the repository. It installs the pinned tools, the Rust components and
+   targets, the system libraries Tauri 2 needs (apt, dnf or pacman, through sudo), the npm
+   packages, the Playwright browsers and tauri-driver, and then checks that everything is there
+   (`sh scripts/setup.sh --check`). Every build target runs the same check first; when something is missing it
+   lists it with the command that installs it and asks "Install now? [Y/n]" (outside a terminal it
+   fails instead, unless `ALLMEND_AUTO_SETUP=1`), so a build never depends on what an earlier
+   command left behind.
+3. Install Docker or Podman: the tests start real services (SeaweedFS as the S3-compatible store,
    Postgres) in containers.
 
 ## The gate

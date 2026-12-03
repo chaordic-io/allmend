@@ -41,7 +41,7 @@ have a new verification build to test out." (product owner, 2026-11-28)
 - **Tables** (docs/proposals/tables.md): accepted as designed (drawn off the cursor, edited as text),
   with an "Insert table" toolbar button, built after statuses + priority.
 - **First release:** after people + agents, so the pitch's handing agents work and their decision
-  handoffs are true at launch (docs/proposals/business-model.md, Positioning).
+  handoffs are true at launch (docs/SPEC.md section 0).
 - **A verification build to test** after statuses + priority (and after each step, as now).
 
 ## Alternatives turned down
