@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CoreEvent, NotePath, VaultId } from "./types";
+import type { ContentHash, CoreEvent, NotePath, VaultId } from "./types";
 import { createWasmCore, REFRESH_MS, type ClientLike } from "./wasm";
 import type { PdfEntry } from "./pdfScan";
 import { fakeModule } from "../test/fakeWasm";
@@ -308,6 +308,13 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     await expect(core.capture({ vault: v, text: "", ignored: [], locale: "en-US" })).rejects.toMatchObject({ code: "invalid", message: "empty" });
     await expect(core.acknowledge(v, [])).rejects.toMatchObject({ code: "unavailable" });
     expect(await core.listConflicts(all)).toEqual([]);
+    // R-3.6.141 to R-3.6.143: the browser's vault is in no folder a sync tool or git reaches.
+    expect(await core.syncConflicts(all)).toEqual([]);
+    expect(await core.syncNotice(v)).toBeNull();
+    await core.dismissSyncNotice(v);
+    await expect(core.resolveSyncConflict(v, { path: "a.md" as NotePath, copy: null, choice: "merge", this_hash: "h" as ContentHash, other_hash: "h" as ContentHash })).rejects.toMatchObject({ code: "unavailable" });
+    await expect(core.excludeFromDropbox(v)).rejects.toMatchObject({ code: "unavailable" });
+    await expect(core.gitMerge(v, false)).rejects.toMatchObject({ code: "unavailable" });
     expect(await core.syncStatus()).toEqual({ state: "local" });
     stop();
   });

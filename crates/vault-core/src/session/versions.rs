@@ -50,16 +50,13 @@ fn version_hash(r: &ChangeRecord) -> Option<ContentHash> {
 #[must_use]
 pub fn line_diff(old: &str, new: &str) -> Vec<DiffLine> {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
-    let mut ids: HashMap<&str, u32> = HashMap::new();
-    let ai = intern(&mut ids, &a);
-    let bi = intern(&mut ids, &b);
     let line = |kind, text: &str| DiffLine {
         kind,
         text: text.to_owned(),
     };
     let mut out = Vec::with_capacity(a.len().max(b.len()));
     let (mut i, mut j) = (0, 0);
-    for (x, y) in crate::diff::matches(&ai, &bi)
+    for (x, y) in crate::diff::line_matches(&a, &b, |l| *l)
         .into_iter()
         .chain([(a.len(), b.len())])
     {
@@ -71,17 +68,6 @@ pub fn line_diff(old: &str, new: &str) -> Vec<DiffLine> {
         (i, j) = (x + 1, y + 1);
     }
     out
-}
-
-/// Each line's id: equal lines, equal ids.
-fn intern<'a>(ids: &mut HashMap<&'a str, u32>, lines: &[&'a str]) -> Vec<u32> {
-    lines
-        .iter()
-        .map(|l| {
-            let next = u32::try_from(ids.len()).unwrap_or(u32::MAX);
-            *ids.entry(l).or_insert(next)
-        })
-        .collect()
 }
 
 impl Session {

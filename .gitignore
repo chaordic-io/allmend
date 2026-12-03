@@ -2,6 +2,8 @@
 .claude/review/run.json
 .claude/review/snapshot.index
 .claude/review/outcomes.tmp.json
+# agent worktrees (local checkouts of other branches; merged, never committed)
+.claude/worktrees/
 .agents/USER.local.md
 
 # build output

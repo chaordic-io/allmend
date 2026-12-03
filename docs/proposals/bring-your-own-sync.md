@@ -1,9 +1,9 @@
 ---
 title: Bring your own sync, made safe (Dropbox, Syncthing, iCloud Drive, OneDrive, git)
-status: accepted             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-03
 area: [format, sync]
-decisions: [docs/decisions/2026-12-03-release-plan-0-1-0-is-desktop-with-safe-bring-your-own-sync-.md]
+decisions: [docs/decisions/2026-12-03-release-plan-0-1-0-is-desktop-with-safe-bring-your-own-sync-.md, docs/decisions/2026-12-03-the-device-is-the-computer-s-user-account-and-a-lock-record-.md, docs/decisions/2026-12-03-per-computer-state-from-another-device-is-noticed-and-left-i.md, docs/decisions/2026-12-03-sync-tools-and-their-conflict-copy-names-are-data-and-a-copy.md, docs/decisions/2026-12-03-git-merges-notes-through-allmend-merge-driver-which-writes-o.md, docs/decisions/2026-12-03-dropbox-s-ignore-attribute-is-set-by-itself-only-on-a-new-al.md]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the
@@ -229,3 +229,38 @@ edit" (CLAUDE.md) has to hold there too. No non-goal is touched.
 ## Built
 
 <!-- Conventions taken during the build, so they can be revisited. -->
+
+Steps 1–6 built on 2026-12-03 (spec R-3.1.86, R-3.1.87, R-3.3.115 to R-3.3.120, R-3.4.31,
+R-3.6.141 to R-3.6.144); §Q1–3 taken as recommended and marked assumed in the spec. The spike
+(docs/spikes/2026-12-03-bring-your-own-sync.md) changed two parts of §3:
+
+- **§3.2, moving `.allmend/local` aside: dropped.** A sync tool carries the move to the other
+  computer, whose live folder is renamed under it, and the two then ping-pong (spike §5). Instead
+  nothing is moved: the stamp is rewritten, another device's case-rename record kept under another
+  name, its lock records broken at once, derived state checked by hash (R-3.3.116; decision
+  2026-12-03-per-computer-state-from-another-device-is-noticed-and-left-i). Per-device folders or
+  §Q1 (b) would also stop the history logs landing in a tool's conflict copies; left for the owner.
+- **§3.1 / §Q2 (a), Dropbox: narrowed.** Dropbox deletes an ignored folder it had synced from its
+  server and the other computers (spike §3), so Allmend sets the attribute by itself only on a
+  `.allmend/local` it is making; an existing one at the person's word in the notice (decision
+  2026-12-03-dropbox-s-ignore-attribute-is-set-by-itself-only-on-a-new-al).
+
+Conventions:
+
+- A device is the computer's user account: an id in the local data folder, made by the app, read
+  by the CLI, so a sandbox without that folder has none and keeps R-3.3.7's lease (decision
+  2026-12-03-the-device-is-the-computer-s-user-account-and-a-lock-record-).
+- `.allmend/.gitignore` is `/local/` (anchored, spike §2), with two comment lines.
+- Conflict-copy patterns are a small pattern language in `vault-core::sync_tools::COPY_PATTERNS`;
+  iCloud Drive's and OneDrive's apply only in their folders, and every copy only beside its
+  original. Google Drive has no pattern until one is seen (decision
+  2026-12-03-sync-tools-and-their-conflict-copy-names-are-data-and-a-copy).
+- The merge without a base takes the lines both have as the base, with a sentinel line where both
+  have something else, so merge3's rules decide (R-3.4.31).
+- The merge driver's callouts say `git: the other side`, never "this computer", because git runs
+  it on rebases with the sides swapped; its line names the CLI by absolute path (R-3.3.119,
+  R-3.3.120).
+- `allmend init --git` on an existing vault only sets git up; `--dry-run` shows it.
+- MCP gets a `lint` tool (the CLI's diagnostics), so agents see copies and markers (R-3.3.40).
+- The notice's dismissals are per device, in `.allmend/local/sync-notice.json` (R-3.6.141).
+- The help page is in English in the repository, as R-3.6.140's (R-3.6.144).

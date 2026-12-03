@@ -103,6 +103,10 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
             "invalid-members-file",
             "invalid-member-entry",
             "members-file-on-server",
+            // Added by R-3.1.86 and R-3.1.87 (docs/proposals/bring-your-own-sync.md step 3).
+            "sync-conflict-copy",
+            "possible-sync-conflict-copy",
+            "git-conflict-markers",
         ]
     );
     for c in Code::ALL {
@@ -128,6 +132,11 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
     assert_eq!(Code::InvalidMembersFile.severity(), Severity::Warning);
     assert_eq!(Code::InvalidMemberEntry.severity(), Severity::Warning);
     assert_eq!(Code::MembersFileOnServer.severity(), Severity::Warning);
+    // R-3.1.86: a conflict copy is a warning; R-3.1.87: so are git's markers.
+    assert_eq!(Code::SyncConflictCopy.severity(), Severity::Warning);
+    assert_eq!(Code::GitConflictMarkers.severity(), Severity::Warning);
+    // A possible OneDrive copy is a note: said, not counted as a problem.
+    assert_eq!(Code::PossibleSyncConflictCopy.severity(), Severity::Info);
 }
 
 #[test]
@@ -1006,5 +1015,129 @@ fn r_3_1_80_runs_are_checked_and_fixed() {
         pending.len(),
         1,
         "only the ambiguous one is left: {again:?}"
+    );
+}
+
+/// A note with one git conflict block in which both sides edited the same task (so its `@id`
+/// is on each side), with lines `lint --fix` would otherwise rewrite.
+const MARKED: &str = "# Plan\n\
+- [ ] Shared  @id(t-cccc) @p(high)\n\
+<<<<<<< HEAD\n\
+- [X] Call Bob @id(t-aaaa) @p(medium)  now\n\
+=======\n\
+- [ ] Call Bob @id(t-aaaa) @due(2026-12-04)\n\
+>>>>>>> a1b2c3 (theirs)\n\
+- [x] Daily @id(t-dddd) @every(day)\n";
+
+#[test]
+fn r_3_1_56_and_r_3_1_87_fix_leaves_a_note_with_git_markers_byte_identical() {
+    // Assumed 2026-12-03, not confirmed (review question vault-core-format#2): fix rewrites
+    // nothing in a note with whole marker blocks, as it leaves conflict callouts for a person.
+    // The same lines in a note without markers are fixed, so the fix had work to do.
+    let plain = "- [X] Call Bob @id(t-bbbb) @p(medium)  now\n- [ ] Again @id(t-bbbb)\n";
+    let n = notes(&[("a.md", MARKED), ("b.md", plain)]);
+    let set = NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap());
+    let out = fix_on(&set, 0);
+    assert!(
+        out.changes.iter().all(|c| c.path().as_str() != "a.md"),
+        "{:?}",
+        out.changes
+    );
+    let fixed = fixed_notes(&n, &out);
+    assert_eq!(fixed[0].source(), MARKED);
+    assert_ne!(fixed[1].source(), plain);
+    // Fixing again changes nothing.
+    let set = NoteSet::new(&fixed, VaultPath::new("Inbox.md").unwrap());
+    assert_eq!(fix_on(&set, 9).changes, []);
+}
+
+#[test]
+fn r_3_1_87_duplicate_id_is_not_reported_across_the_sides_of_git_markers() {
+    // Assumed 2026-12-03, not confirmed (review question vault-core-format#2): each side of a
+    // block is a version of the note, so an id once in each side is one task.
+    let (_, d) = lint_one(MARKED);
+    assert!(d.iter().all(|x| x.code != Code::DuplicateId), "{d:?}");
+    assert!(crate::sync_tools::markers::has_markers(MARKED));
+    // With a base (diff3) too.
+    let diff3 = MARKED.replace(
+        "=======\n",
+        "||||||| base\n- [ ] Call Bob @id(t-aaaa)\n=======\n",
+    );
+    let (_, d) = lint_one(&diff3);
+    assert!(d.iter().all(|x| x.code != Code::DuplicateId), "{d:?}");
+}
+
+#[test]
+fn r_3_1_87_duplicate_id_only_in_the_diff3_base_is_not_reported() {
+    // Assumed 2026-12-03, not confirmed (R-3.1.87): the base is only the merge's ancestor, no
+    // version a person keeps, so an id there and outside the block is no duplicate. Here each
+    // device gave the second task its own new id after both had `t-aaaa` twice.
+    let text = "# Plan\n\
+- [ ] A @id(t-aaaa)\n\
+<<<<<<< HEAD\n\
+- [ ] B @id(t-bbbb)\n\
+||||||| base\n\
+- [ ] B @id(t-aaaa)\n\
+=======\n\
+- [ ] B @id(t-eeee)\n\
+>>>>>>> a1b2c3 (theirs)\n";
+    assert!(crate::sync_tools::markers::has_markers(text));
+    let (_, d) = lint_one(text);
+    assert!(d.iter().all(|x| x.code != Code::DuplicateId), "{d:?}");
+}
+
+#[test]
+fn r_3_1_87_duplicate_id_twice_on_the_second_side_is_reported_there() {
+    // Assumed 2026-12-03, not confirmed (R-3.1.87): once in the first version and twice in the
+    // second, the second version has the duplicate, reported on its second line.
+    let twice = MARKED.replace(
+        ">>>>>>> a1b2c3",
+        "- [ ] Call Bob again @id(t-aaaa)\n>>>>>>> a1b2c3",
+    );
+    let (_, d) = lint_one(&twice);
+    assert_eq!(
+        codes(&d)
+            .into_iter()
+            .filter(|c| c.2 == "duplicate-id")
+            .collect::<Vec<_>>(),
+        [("a.md", Some(7), "duplicate-id")],
+        "{d:?}"
+    );
+}
+
+#[test]
+fn r_3_1_87_duplicate_id_is_still_reported_within_one_side_of_git_markers() {
+    // Twice on one side: a duplicate in that version.
+    let twice = MARKED.replace("=======\n", "- [ ] Call Bob again @id(t-aaaa)\n=======\n");
+    let (_, d) = lint_one(&twice);
+    assert_eq!(
+        codes(&d)
+            .into_iter()
+            .filter(|c| c.2 == "duplicate-id")
+            .collect::<Vec<_>>(),
+        [("a.md", Some(5), "duplicate-id")],
+        "{d:?}"
+    );
+    // On one side and outside the block (in every version): a duplicate too.
+    let outside = format!("{MARKED}- [ ] Elsewhere @id(t-aaaa)\n");
+    let (_, d) = lint_one(&outside);
+    assert_eq!(
+        codes(&d)
+            .into_iter()
+            .filter(|c| c.2 == "duplicate-id")
+            .collect::<Vec<_>>(),
+        [("a.md", Some(9), "duplicate-id")],
+        "{d:?}"
+    );
+    // In another note: a duplicate across notes, as ever.
+    let n = notes(&[("a.md", MARKED), ("b.md", "- [ ] Other @id(t-aaaa)\n")]);
+    let d = lint(&NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap()), &[]);
+    assert_eq!(
+        codes(&d)
+            .into_iter()
+            .filter(|c| c.2 == "duplicate-id")
+            .collect::<Vec<_>>(),
+        [("b.md", Some(1), "duplicate-id")],
+        "{d:?}"
     );
 }

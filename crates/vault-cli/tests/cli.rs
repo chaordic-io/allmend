@@ -43,7 +43,9 @@ fn run_fed(cwd: &Path, args: &[&str], zone: &str, lang: &str, input: &[u8]) -> R
 }
 
 /// [`run_fed`] with the variables `vars` set. The host's `ALLMEND_MODEL` never reaches the
-/// binary (R-3.3.113): an agent running these tests may have it set.
+/// binary (R-3.3.113): an agent running these tests may have it set. Nor does the host
+/// account's data folder, where the desktop app keeps the device (R-3.3.115,
+/// [`test_support::no_user_data`]), unless `vars` names one.
 fn run_fed_env(
     cwd: &Path,
     args: &[&str],
@@ -53,6 +55,7 @@ fn run_fed_env(
 ) -> Run {
     use std::io::Write as _;
     let mut child = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .current_dir(cwd)
         .env("ALLMEND_LOG", "error")
         .env("TZ", zone)
@@ -806,6 +809,7 @@ fn r_3_3_67_logs_go_to_stderr_only() {
     let dir = tmp.path();
     ok(dir, &["add", "Logged"]);
     let o = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .current_dir(dir)
         .env("ALLMEND_LOG", "trace")
         .args(["--json", "ls"])
@@ -1035,6 +1039,7 @@ fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
     .unwrap();
     for (args, code) in [(&["ls"][..], 0), (&["sync"][..], 6)] {
         let o = Command::new(BIN)
+            .envs(test_support::no_user_data())
             .current_dir(dir)
             .env("ALLMEND_LOG", "warn")
             .env("ALLMEND_KEYRING", "off")
@@ -1052,6 +1057,7 @@ fn r_3_3_12_a_failed_compaction_is_one_warning_on_stderr() {
     // `allmend watch` without a remote opens the vault itself: it warns before it watches.
     std::fs::remove_file(dir.join(".allmend/local/remote.json")).unwrap();
     let mut watch = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .current_dir(dir)
         .env("ALLMEND_LOG", "warn")
         .arg("watch")
@@ -1586,6 +1592,7 @@ fn r_3_6_73_add_gui_starts_the_desktop_app_for_quick_capture() {
     std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
     // No vault is needed: the app captures into its own open vault (R-3.6.4).
     let o = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .current_dir(tmp.path())
         .env("ALLMEND_LOG", "error")
         .env("ALLMEND_APP", &app)
@@ -1608,6 +1615,7 @@ fn r_3_6_73_add_gui_starts_the_desktop_app_for_quick_capture() {
     assert_eq!(read(), "--capture");
     // A program that isn't there: exit code 1, with its path.
     let o = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .env("ALLMEND_APP", tmp.path().join("missing"))
         .args(["add", "--gui"])
         .output()
@@ -1834,6 +1842,7 @@ fn r_3_3_83_a_presence_the_cli_cannot_write_is_one_warning() {
     let _ = std::fs::remove_dir_all(&agents);
     std::fs::write(&agents, "not a folder").unwrap();
     let o = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .current_dir(dir)
         .env("ALLMEND_LOG", "warn")
         .args(["note", "append", "Inbox", "- from x", "--as", "agent:x"])
@@ -2345,6 +2354,7 @@ fn r_3_3_90_uncontext_matches_bullets_as_the_app_does() {
     // An `--uncontext` that names no item: one warning, no change reported, nothing written.
     let before = read(dir, "Plan.md");
     let o = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .current_dir(dir)
         .env("ALLMEND_LOG", "warn")
         .args(["edit", "t-plan", "--uncontext", "Nowhere"])
@@ -3866,4 +3876,75 @@ fn r_3_3_114_stats_agents_by_model() {
     assert_eq!(v["agents"].as_array().unwrap().len(), 2);
     let r = with_model_var(dir, None, &["stats", "agents", "--by", "vendor"]);
     assert_eq!(r.code, 2, "{}{}", r.out, r.err);
+}
+
+/// The variables that make `data` the account's data folder on every platform, and where its
+/// device file is then (R-3.3.115).
+fn data_folder(data: &Path) -> (Vec<(&'static str, &str)>, std::path::PathBuf) {
+    let d = data.to_str().unwrap();
+    let file = if cfg!(target_vendor = "apple") {
+        data.join("Library").join("Application Support")
+    } else {
+        data.to_path_buf()
+    }
+    .join("allmend")
+    .join("device.json");
+    (
+        vec![("HOME", d), ("XDG_DATA_HOME", d), ("LOCALAPPDATA", d)],
+        file,
+    )
+}
+
+/// Makes a vault in `dir` and lints it, with `data` as the account's data folder, which holds
+/// `device` when one is given: where the device file is.
+fn init_and_lint_as(dir: &Path, data: &Path, device: Option<&str>) -> std::path::PathBuf {
+    let (vars, file) = data_folder(data);
+    if let Some(device) = device {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("{{\"device\":\"{device}\"}}\n")).unwrap();
+    }
+    let root = dir.to_str().unwrap();
+    let r = run_fed_env(dir, &["init", root], ("UTC", LANG), b"", &vars);
+    assert_eq!(r.code, 0, "{}", r.err);
+    let r = run_fed_env(dir, &["--vault", root, "lint"], ("UTC", LANG), b"", &vars);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    file
+}
+
+#[test]
+fn r_3_3_115_the_cli_works_as_the_account_s_device() {
+    // The CLI reads the device the desktop app made and stamps the vault's state with it.
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let device = "0123456789abcdef0123456789abcdef";
+    init_and_lint_as(dir.path(), data.path(), Some(device));
+    let stamp = std::fs::read_to_string(dir.path().join(".allmend/local/device.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&stamp).unwrap();
+    assert_eq!(v["device"], device, "{stamp}");
+    // And with this computer (R-3.3.116, R-3.1.86): its machine, and its name among the
+    // computer's names, as the CLI passes it to the vault's storage.
+    let this = vault_core::vault::device::this_computer();
+    assert_eq!(v["machine"].as_str(), this.machine(), "{stamp}");
+    let names: Vec<&str> = v["names"]
+        .as_array()
+        .map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_str).collect());
+    let expected: Vec<&str> = this
+        .name()
+        .filter(|n| vault_core::vault::device::is_computer_name(n))
+        .into_iter()
+        .collect();
+    assert_eq!(names, expected, "{stamp}");
+}
+
+#[test]
+fn r_3_3_115_without_the_account_s_device_the_cli_stamps_nothing() {
+    // An account whose app never made a device (a sandbox): no stamp is written.
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let file = init_and_lint_as(dir.path(), data.path(), None);
+    assert!(!dir.path().join(".allmend/local/device.json").exists());
+    assert!(
+        !file.exists(),
+        "the CLI only reads the device, never makes it"
+    );
 }

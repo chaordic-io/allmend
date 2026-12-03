@@ -22,6 +22,7 @@ const PASSWORD: &str = "correct horse battery";
 /// Runs `allmend` with the keychain off and the user's config folder in `home`.
 fn vault(home: &Path, args: &[&str]) -> Output {
     Command::new(BIN)
+        .envs(test_support::no_user_data())
         .args(args)
         .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home)
@@ -52,6 +53,7 @@ fn start_watch(
     args: &[&str],
 ) -> (std::process::Child, mpsc::Receiver<String>, Vec<String>) {
     let mut watch = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .args(args)
         .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home)
@@ -156,6 +158,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
         1
     );
     let wrong = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .args(["--vault", &a, "login", &url, "--email", EMAIL])
         .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home_dir)
@@ -524,6 +527,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
 
     // Login: the password from stdin; no email is a usage error.
     let mut child = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .args(["login", &url, "--email", EMAIL])
         .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home_dir)
@@ -552,6 +556,7 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
     #[cfg(target_os = "linux")]
     {
         let o = Command::new(BIN)
+            .envs(test_support::no_user_data())
             .args(["--vault", &bs, "login", &url, "--email", EMAIL])
             .env("XDG_CONFIG_HOME", home_dir)
             .env("ALLMEND_PASSWORD", PASSWORD)

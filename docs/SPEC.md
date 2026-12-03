@@ -484,8 +484,10 @@ them)
   links to it rewritten (R-3.1.49), after writing into it the key generated from its title when it
   has no `key:` and no project has that key, so `@project` tokens keep resolving; one whose folder is
   taken (letter case ignored) is left and still reported (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md). Everything else is left for a
-  person. It also adds every run's pending branch (R-3.1.80). Fixing again after applying it
-  changes nothing.
+  person. It also adds every run's pending branch (R-3.1.80). It never rewrites or moves a note
+  with whole blocks of git's conflict markers (R-3.1.87), as it leaves conflict callouts for a
+  person: both versions stay as they are until the person chooses one (assumed 2026-12-03, not
+  confirmed). Fixing again after applying it changes nothing.
 - **R-3.1.57** Appending to a note adds the text, with its line breaks made the note's dominant
   line ending (R-3.1.4; LF in a new note) and a final one, at
   the end of the note or at the end of the section of the first heading with that exact text
@@ -931,6 +933,41 @@ them)
   `project:` or `actor:` with another `show:` (`not_for_kind`); the first error is reported with
   its line in the note and its key. The parse gives each block's request or its error
   (`stats_blocks`), never both; the note's text is never rewritten.
+- **R-3.1.86** A file sync tool's conflict copy (docs/proposals/bring-your-own-sync.md §3.3,
+  step 3; spike docs/spikes/2026-12-03-bring-your-own-sync.md §4) is recognised by its name, one
+  pattern per tool as data (`vault-core::sync_tools::COPY_PATTERNS`, E4; decision
+  2026-12-03-sync-tools-and-their-conflict-copy-names-are-data-and-a-copy): Syncthing
+  `<stem>.sync-conflict-<YYYYMMDD>-<HHMMSS>-<7 capitals or digits><ext>` (run in the spike) and
+  Dropbox `<stem> (…conflicted copy…)<ext>` are *sure*, applying in every vault; iCloud Drive's
+  `<stem> <n><ext>` and OneDrive's `<stem>-<computer name><ext>` look like ordinary names, so
+  they apply only when the vault's folder is in that tool's folder (R-3.3.118). Google Drive has
+  no pattern: its documentation does not say how it names a copy (spike §3). A name is a copy only
+  when the original it names exists in the same folder (a copy of a copy names the first original
+  that is no copy), so the only version of something is never hidden. OneDrive's `<computer
+  name>` must also be the name of a computer known to share the vault, in any case: this
+  computer's, or one the vault's device stamp recorded (R-3.3.116), where OneDrive, which syncs
+  `.allmend/local`, brings the other computers' names. Any other such name (`Project-ideas.md`,
+  `Standup-2026-12-03.md` beside `Project.md`, `Standup.md`) is only a *possible* copy: it stays a
+  note, lint reports it as `possible-sync-conflict-copy` (info: "may be a OneDrive conflict copy
+  of `<original>`"), and the conflict card does not offer it *(assumed 2026-12-03, not
+  confirmed)*. A copy of a note is no note:
+  the index, lists, search and links leave it out, so its tasks are not counted twice; lint
+  reports every copy as `sync-conflict-copy` (a warning: "a <tool> conflict copy of `<original>`"),
+  and the app shows it on the original's conflict card (R-3.6.142). Dropbox's and the other
+  tools' patterns come from their help pages, to be checked by hand (spike §6) *(assumed
+  2026-12-03, not confirmed)*.
+- **R-3.1.87** git's conflict markers (docs/proposals/bring-your-own-sync.md §3.3, §Q3): a line
+  of exactly seven `<` (then the end or a space and a label), the first side's lines, optionally a
+  line of seven `|` with the base's lines (`merge.conflictStyle` `diff3`, `zdiff3`), a line that
+  is exactly `=======`, the other side's lines and a line of seven `>`. Only whole blocks count (a
+  lone `=======` is a heading's underline; a block that never ends, or one inside another, is
+  text). A note with blocks is read as two versions, each with every block replaced by its side
+  (and the base when every block has one); lint reports it as `git-conflict-markers` at its first
+  marker, and the app shows it as the same card as a copy (R-3.6.142). As each side is a version,
+  lint does not report `duplicate-id` (R-3.1.30) for an id written once on each side of a block;
+  one written twice on one side, on a side and outside the blocks, or in another note still is;
+  an id in a diff3 base never counts, since the base is no version a person keeps; and `lint
+  --fix` leaves the note alone (R-3.1.56) (assumed 2026-12-03, not confirmed).
 ### 3.2 Queries and views
 [docs/spec/02-queries.md](spec/02-queries.md): the filter language shared by the UI, CLI and MCP;
 saved views as markdown. `crates/vault-core/src/query/` parses a query, prints it canonically,
@@ -1432,7 +1469,7 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
 - **R-3.3.2** A write never leaves a partial file: the content goes to a temporary file in the
   target's folder (named with `.allmend-tmp-`), is flushed to disk, renamed over the target, and the
   folder is flushed. A failed write removes its temporary file.
-- **R-3.3.3** `init` writes `.allmend/config.toml` (R-3.3.4), `AGENTS.md` (the managed block of
+- **R-3.3.3** `init` writes `.allmend/config.toml` (R-3.3.4), `.allmend/.gitignore` (R-3.3.117), `AGENTS.md` (the managed block of
   R-3.3.71 alone: what the vault is, notes and links (`[[Note|text]]` included), task syntax, never
   remove `@id`, recurrence, projects as folders, where to capture, files in `attachments/` linked with
   `![[attachments/<name>]]`, working through the CLI or MCP or editing files until `allmend lint` is
@@ -1493,13 +1530,15 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   and the lock folder `.allmend/local/write.lock.d/`, made with `mkdir`, which the file server
   carries out for both sides. The holder writes `owner-<token>.json` into it (a random token
   per hold, its process id and, on Linux, its kernel's boot id, process namespace and start
-  time) and holds the lock only if the folder holds nothing else. While it holds the lock, it
+  time, and its device when it knows one, R-3.3.115) and holds the lock only if the folder holds
+  nothing else. While it holds the lock, it
   rewrites the record with a raised beat count every second. A waiter polls (1 ms, doubling to
   50 ms) and waits as long as the record keeps changing: there is no timeout, as with the kernel
   lock. It breaks the lock when the folder has not changed for 10 seconds, as timed by its own
   monotonic clock, never by comparing timestamps written on another machine. On Linux it also
   breaks it at once when the record names a process of its own kernel and process namespace
-  that no longer runs. Breaking deletes the records it saw by name and then removes the folder if
+  that no longer runs, and a waiter breaks a record of another device at once, as R-3.3.115 says when (on macOS and
+  Windows not when neither names a kernel, assumed 2026-12-03, not confirmed). Breaking deletes the records it saw by name and then removes the folder if
   it is empty, so only that hold is broken and of several waiters only one breaks it. Before each
   write that replaces content (a swap, a rename, a removal, a rewrite of an existing file), the
   holder checks that its record is still there and that it raised the beat within the last
@@ -1591,6 +1630,72 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
 - **R-3.3.14** The vault takes its clock and randomness from its environment. On native platforms
   and the web, ids are seeded from the operating system's randomness (`getrandom`, which uses
   `Crypto.getRandomValues` in browsers); tests inject a fixed clock and a seeded generator.
+- **R-3.3.115** A device is the computer's user account (docs/proposals/bring-your-own-sync.md
+  §3.2, step 2; decision 2026-12-03-the-device-is-the-computer-s-user-account-and-a-lock-record-): a random id of 32 lowercase
+  hex digits in `device.json` (`{"device": "<id>"}`) in the account's local data folder
+  (`%LOCALAPPDATA%\allmend\` on Windows, `~/Library/Application Support/allmend/` on macOS,
+  `$XDG_DATA_HOME/allmend/`, else `~/.local/share/allmend/`, elsewhere), never in the config
+  folder, which people sync between computers. The desktop app makes it at its start; the CLI
+  only reads it, so an `allmend` in a sandbox that does not share the account's data folder has
+  no device *(assumed 2026-12-03, not confirmed)*. A writer with a device writes it into its
+  lock-folder record (R-3.3.7) and breaks a record of another device at once, by name, as a stale
+  one: no writer on another computer can hold this folder's lock, so the record came with a file
+  sync tool. A record of its own kernel is never judged so (another user account on this
+  computer); where neither the record nor the writer names a kernel (macOS, Windows), the two may
+  share one, so it is not judged so either and waits out the lease *(assumed 2026-12-03, not
+  confirmed)*; and a writer without a device, or a record without one (an older Allmend, a
+  sandbox), keeps the lease of R-3.3.7: the lock between an app on the host and an agent in its
+  VM or container is unchanged.
+- **R-3.3.116** `.allmend/local/device.json` names the device whose state `.allmend/local/` holds
+  (§3.2). Opening a vault with a device reads the stamp, and writes only under the write lock,
+  reading it again there (a stamp that needs no change is only read, so the open waits on no
+  writer and needs no write access): a missing or unreadable stamp is
+  written with this device; a stamp of another device means the folder's state came from another
+  computer (a sync tool, a copy, a restore). Then nothing is moved or deleted, since a sync tool
+  carries a move of the folder to the other computer, where it would move that computer's live
+  state away (spike §5, which turned down moving it aside as the proposal first had it; decision
+  2026-12-03-per-computer-state-from-another-device-is-noticed-and-left-i): the
+  stamp is rewritten with this device, a case-rename record (R-3.3.5) is renamed to
+  `case-rename.from-<first 8 digits of the device>.json` (`-2`, … beside one kept before), kept and
+  never acted on here, the other
+  device's lock records are broken (R-3.3.115), what is derived (the search index R-3.2.29, PDF
+  text R-3.2.48) is checked against the files by content hash as on every open, and the app
+  tells the person once (R-3.6.141). The stamp also records this computer: `"machine"`, a keyed
+  SHA-256 hash (never the id itself) of the operating system's machine id, read without
+  privileges (`/etc/machine-id`, else `/var/lib/dbus/machine-id`, on Linux; `IOPlatformUUID`
+  from `ioreg` on macOS; `MachineGuid` from `reg query` on Windows), and `"names"`, the names of
+  the computers that stamped it (at most 16, the latest; this computer's from its host name, up
+  to the first `.`), which R-3.1.86 reads. A stamp of another device with this computer's machine
+  is another user account of this computer: its state is this computer's, so there is no
+  notice, the case-rename record is not set aside and the stamp is left as it is. Without a
+  machine id on either side, another device counts as another computer, as above *(assumed
+  2026-12-03, not confirmed)*. Where a tool keeps syncing `.allmend/local` (iCloud Drive,
+  OneDrive), the two computers rewrite the stamp in turn and their history logs can end up in the
+  tool's conflict copies of the log, which history does not read: the per-computer state is kept,
+  not merged (§Q1 (a), assumed 2026-12-03, not confirmed).
+- **R-3.3.117** `init`, and every open of a vault folder on this computer whose member may write
+  (as R-3.3.72's refresh), write `.allmend/.gitignore` as `system` when it is missing: two comment
+  lines and `/local/`, so git leaves this computer's state alone (gitignore(5); spike §2). An
+  existing file is left as it is, whatever it says. Storage that is no local folder (the
+  server's store, the browser) gets none at open.
+- **R-3.3.118** The sync tools a vault's folder is in (§3.1) are found from data
+  (`vault-core::sync_tools::TOOLS`, E4): names in the folder or one above it (git `.git`,
+  Syncthing `.stfolder`, Dropbox `.dropbox` or `.dropbox.cache`, Google Drive
+  `.tmp.drivedownload` or `.tmp.driveupload`), runs of path segments (iCloud Drive `Library/Mobile
+  Documents/com~apple~CloudDocs` or `iCloudDrive`, Dropbox, OneDrive and Google Drive under
+  `Library/CloudStorage/<name>*`, Google Drive `My Drive`) and environment variables (OneDrive
+  `OneDrive`, `OneDriveConsumer`, `OneDriveCommercial`); the markers and paths not seen in the
+  spike are from the tools' pages or assumed *(assumed 2026-12-03, not confirmed)*. git, Dropbox and
+  Syncthing can be told to leave `.allmend/local` alone: git by R-3.3.117; Dropbox by its ignore
+  attribute `com.dropbox.ignored` = `1` (Linux `user.com.dropbox.ignored`; under macOS's File
+  Provider, `~/Library/CloudStorage`, `com.apple.fileprovider.ignore#P`; Windows the stream
+  `com.dropbox.ignored`), which an open sets itself only when the vault is in a Dropbox folder and
+  it makes `.allmend/local` (nothing in it was synced yet); an existing folder gets it only at the
+  person's word in the notice, because Dropbox removes an ignored folder it had synced from its
+  server and the other computers (spike §3; §Q2 (a) as narrowed, assumed 2026-12-03, not
+  confirmed; decision 2026-12-03-dropbox-s-ignore-attribute-is-set-by-itself-only-on-a-new-al). Syncthing's `.stignore` is the person's file: the app shows the line
+  `/<the vault's path in the Syncthing folder>/.allmend/local*`, to add on each computer
+  (`.stignore` is not synced), and asks no more once the file has it.
 #### 3.3.2 MCP server
 `crates/vault-mcp/`: the tools of 03 over one open vault (`VaultService`, transport-independent) and
 the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` and, later, over HTTP in
@@ -1600,7 +1705,9 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   `capture`, `update_task`, `complete_task`, `move_task`, `search`, `read_note`, `write_note`,
   `edit_note`, `append_to_note`, `add_attachment`, `list_attachments`, `get_backlinks`, `agenda`,
   `recent_changes`, `claim_task` and `release_task` (R-3.3.79), `note_history`, `read_version`,
-  `deleted_notes`, `restore_version` and `undo` (R-3.10.42), each with a JSON
+  `deleted_notes`, `restore_version` and `undo` (R-3.10.42), and `lint` (the diagnostics of
+  `allmend lint`, R-3.1.54, conflict copies and git markers included, R-3.1.86, R-3.1.87; its
+  description tells an agent to leave them for a person), each with a JSON
   schema of its arguments; unknown arguments are rejected. A result is JSON (as structured content
   and as text). A failure is a tool error whose structured content is `{"error": {"code",
   "message", "data"?}}`, with the code one of `invalid_input`, `invalid_query`, `not_found`,
@@ -1702,6 +1809,33 @@ routes write the same way. Text output is English.
   server that refuses the request, such as a wrong password, is 1; a claim the vault's server
   cannot confirm, R-3.4.30); 7 a claim or release was refused (R-3.3.79). Errors go to stderr as
   `error: <message>`.
+- **R-3.3.119** `allmend merge-driver <base> <ours> <theirs> <path>` is git's merge driver for
+  notes (git's `%O %A %B %P`; gitattributes(5); docs/proposals/bring-your-own-sync.md §3.4): it
+  merges the three with vault-core's merge (R-3.4.1 to R-3.4.14; decision
+  2026-12-03-git-merges-notes-through-allmend-merge-driver-which-writes-o) and writes the result into
+  `<ours>`, exit 0, also when both sides changed the same lines: they stay in the note as a
+  conflict callout labelled `git: the other side`, never git's markers, so `git pull` never stops
+  on a note and nothing is dropped (§Q3 (a), assumed 2026-12-03, not confirmed). Its callouts
+  name neither side as this computer's: git also runs it on a rebase or cherry-pick, where the
+  sides are the other way round (spike §2). A version that is not UTF-8 text, or can't be read,
+  leaves `<ours>` as it is and exits 1, which git takes as a conflict. It needs no vault.
+- **R-3.3.120** `allmend init --git [--dry-run]` (on a vault that exists, only this; on a new
+  one, after the vault) sets git up for the clone the vault is in: `*.md merge=allmend` in the
+  vault's `.gitattributes` (a vault file, as the actor, appended to one that lacks the line, a new
+  one with a comment line), and in the repository's config (the nearest `.git` folder or `gitdir:`
+  file, a linked work tree's common folder) a `[merge "allmend"]` section with `name` and `driver
+  = '<this allmend's absolute path>' merge-driver %O %A %B %P`, appended through `config.lock` as
+  git writes it. The path is absolute because a clone without the program on `PATH` keeps only one
+  side in the file (spike §2). Each is written only when missing, except that a section whose
+  `driver` names another program (an allmend that moved, reinstalled elsewhere) is reported with
+  the command it names and has its `driver` line rewritten with this program's, the rest of the
+  config left as it is, through `config.lock` as above; it prints what it writes (or, with
+  `--dry-run`, would write) and that every clone needs it, since git never takes a driver from a
+  clone; outside a repository it fails (exit 1). With `--dry-run` on a folder that is no vault
+  yet, nothing at all is written, not the vault nor the folder: it prints the vault `init` would
+  make and what `--git` would add. The app's Settings → Vault does the same (R-3.6.143), and says
+  when the driver names another allmend before it is rewritten *(assumed 2026-12-03, not
+  confirmed: the stale driver and the dry run on a new folder)*.
 - **R-3.3.54** The vault is `--vault <path>`, else the nearest folder at or above the current one
   that has a `.allmend/` folder.
 - **R-3.3.55** Every read command (`ls`, `show`, `search`, `lint`, `history`) and every write
@@ -2523,6 +2657,14 @@ in docs/decisions/2026-11-25-merge-uses-its-own-diff-over-atoms-instead-of-diffy
   before)` with the undoing actor as the remote side: edits made since are kept, and clashes follow
   the rules above.
 
+- **R-3.4.31** A merge without a common version (a note and a sync tool's conflict copy of it,
+  R-3.1.86; git's two sides when it wrote no base, R-3.1.87; docs/proposals/bring-your-own-sync.md
+  §3.3): the lines both have, in order (a longest common subsequence), stand for the base, and
+  where both have something else between two of them the base has a line neither has, so each such
+  stretch counts as changed by both: a stretch only one has is kept, and a clash keeps the note's
+  text in place with the other's in a conflict callout (R-3.4.13) labelled `conflict copy
+  (<tool>)` or `git: …`. Nothing either has is dropped (R-3.4.14). A task both changed is such a
+  clash too: the note's line stays and the other's is quoted.
 #### 3.4.1 Sync client
 `crates/vault-core/src/sync/` is every client's sync (04 "Protocol"; server side in 3.9): the wire
 types shared with `vault-store` and `allmend-server` (`sync::wire`, one definition, E2), the client state
@@ -3747,6 +3889,38 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (not `dpkg -i`), `sudo dnf install ./….rpm`, and the AppImage (FUSE 2 or
   `--appimage-extract-and-run`). It is a page in the repository, in English, since it must be
   readable when the app isn't *(assumed 2026-12-03, not confirmed)*.
+- **R-3.6.141** The sync-tool notice (docs/proposals/bring-your-own-sync.md §3.1, §3.2, step 5):
+  when a vault opens in the desktop app and the core has a notice for this device (R-3.3.118: a
+  tool other than git this device was not told about; R-3.3.116: another computer's state found
+  in `.allmend/local`, told once), the app shows it until it is dismissed, which is remembered per
+  device in `.allmend/local/sync-notice.json`. It names the tool (or "another app" when only the
+  other computer's state says so), what Allmend did (Dropbox: it told Dropbox to skip this
+  computer's own files, when the open made `.allmend/local`), and the fix for that tool: Syncthing,
+  the `.stignore` line with Copy, "on each computer"; Dropbox with an existing folder, a button
+  that sets the ignore attribute after saying that Dropbox then removes the folder from its server
+  and the other computers, where Allmend starts a new one; iCloud Drive, OneDrive and Google
+  Drive, that they can't skip a folder, that Allmend notices it and copes, and that Syncthing or
+  git are the safer choice for two computers (§Q1 (a), assumed 2026-12-03, not confirmed); and a
+  link to the help page (R-3.6.144).
+- **R-3.6.142** The conflict card for a sync tool's copy or git's markers (§3.3, step 5): on the
+  original note, and with the other conflicts, the two versions side by side (this note and the
+  copy from <tool>; with markers, this side and the other side with git's labels) and what differs
+  (for screen readers in words, each line with the version it is only in, that version's label
+  quoted: Only in “This note”: … (assumed 2026-12-03, not confirmed)),
+  with three choices: **Merge** (R-3.4.31; with git's base, the 3-way merge), **Keep this** and
+  **Keep the copy** (with markers, **Keep the other side**). Nothing is written until one is
+  chosen; then the note gets the chosen text and only after that is the copy removed, each a
+  change in history, so the version not kept can be brought back, and the app offers Undo. A
+  version that changed since the card showed it is refused (`conflict`) and the card shows the
+  new versions.
+- **R-3.6.143** Settings → Vault, when the vault is in a git repository: "Use Allmend's merge with
+  git" shows what R-3.3.120 writes (the `.gitattributes` line, the config file and its section)
+  and writes it on the person's word, with the CLI the app installs (R-3.6.74) as the driver.
+- **R-3.6.144** The help page "Using Allmend with Dropbox, Syncthing, iCloud Drive, OneDrive or
+  git" (docs/help/using-allmend-with-sync-tools.md; §3.5, step 6), in English as R-3.6.140's:
+  per tool, how to set it up, what Allmend does by itself and what to avoid; which are safest for
+  two computers and why. Its claims are pinned to the code by a test
+  (`app/scripts/syncTools.test.ts`).
 - **R-3.6.75** Connect's targets are data (docs/proposals/agents-in-the-app.md §3.2, step 2;
   E4): one row per agent app in `app/src-tauri/src/connect/targets.rs` with its product name, the
   default agent name, how it is detected, how it is connected on each OS and how it is

@@ -444,7 +444,9 @@
       "include": [
         "crates/vault-core/src/sync/**",
         "crates/vault-core/tests/syncclient/**",
-        "crates/vault-core/proptest-regressions/sync/**"
+        "crates/vault-core/proptest-regressions/sync/**",
+        "crates/vault-core/src/sync_tools/**",
+        "crates/vault-core/proptest-regressions/sync_tools/**"
       ],
       "lenses": [
         "security",

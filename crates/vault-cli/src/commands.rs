@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use vault_core::format::ParsedNote;
 use vault_core::history::Actor;
 use vault_core::lint::{self, Severity};
 use vault_core::model::KnownKey;
@@ -61,7 +60,7 @@ impl From<std::io::Error> for Failure {
 
 /// A session error as the exit codes of R-3.3.53: a conflict that kept conflicting is 4, not
 /// found or invalid 1, and only a vault that cannot be read 3.
-fn api_failure(e: ApiError) -> Failure {
+pub(crate) fn api_failure(e: ApiError) -> Failure {
     ToolError::from(e).into()
 }
 
@@ -121,10 +120,20 @@ fn run_model() -> Option<String> {
     MODEL.with(|m| m.borrow().clone())
 }
 
+/// The vault in the folder `root` as this computer's user account writes it: with the device
+/// the desktop app made for the account, if it has (R-3.3.115), on this computer (R-3.3.116,
+/// R-3.1.86). The CLI never makes a device, so a CLI in a sandbox without the account's data
+/// folder judges no other device.
+pub(crate) fn native_fs(root: impl Into<std::path::PathBuf>) -> NativeFs {
+    use vault_core::vault::device;
+    NativeFs::new(root)
+        .with_device(device::user_device().as_ref())
+        .with_computer(Some(device::this_computer()))
+}
+
 fn open_vault(given: Option<&Path>) -> Result<Vault, Failure> {
     let root = find_root(given)?;
-    let vault =
-        Vault::open(Arc::new(NativeFs::new(root)), env()?).map_err(|e| vault_failure(&e))?;
+    let vault = Vault::open(Arc::new(native_fs(root)), env()?).map_err(|e| vault_failure(&e))?;
     warn_compaction(&vault);
     // Recorded on the writes the run makes as an agent (R-3.3.113).
     vault.set_agent_details(run_model().map(|model| vault_core::history::AgentDetails {
@@ -150,7 +159,7 @@ pub(crate) fn open_in_vault_zone(given: Option<&Path>) -> Result<VaultService, F
 
 /// The vault's session with what every command shares: the search index stems in the
 /// system's language (R-3.2.29).
-fn session(given: Option<&Path>) -> Result<Session, Failure> {
+pub(crate) fn session(given: Option<&Path>) -> Result<Session, Failure> {
     let vault = open_vault(given)?;
     let name = vault.config().name.clone();
     Ok(Session::from_vault(&name, vault).with_search_locale(&system_locale()))
@@ -364,7 +373,15 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             path,
             name,
             timezone,
-        } => init(given, path, name, &timezone, json, out),
+            git,
+            dry_run,
+        } => init(given, path, name, &timezone, git, dry_run, json, out),
+        Command::MergeDriver {
+            base,
+            ours,
+            theirs,
+            path,
+        } => Ok(crate::git::merge_driver(&base, &ours, &theirs, &path)),
         Command::Add { gui: true, .. } => crate::gui::open_capture(),
         Command::Add {
             text, locale, who, ..
@@ -753,11 +770,14 @@ fn fields(
     fields
 }
 
+#[allow(clippy::too_many_arguments)] // the command's own options, passed on as they came
 fn init(
     given: Option<&Path>,
     path: Option<PathBuf>,
     name: Option<String>,
     timezone: &str,
+    git: bool,
+    dry_run: bool,
     json: bool,
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
@@ -766,35 +786,94 @@ fn init(
         (None, Some(g)) => g.to_path_buf(),
         (None, None) => std::env::current_dir()?,
     };
-    std::fs::create_dir_all(&root)?;
-    let root = root.canonicalize()?;
-    let name = name.unwrap_or_else(|| {
-        root.file_name()
-            .map_or_else(|| "Vault".to_owned(), |n| n.to_string_lossy().into_owned())
-    });
+    // An unknown zone is refused before anything is written.
     if jiff::tz::TimeZone::get(timezone).is_err() {
         return Err(fail(
             1,
             format!("`{timezone}` is not a known IANA timezone"),
         ));
     }
+    // Outside a git repository `--git` fails (R-3.3.120), and a command that fails writes
+    // nothing: checked before the folder or the vault is made, against the nearest folder
+    // that exists. A vault that exists is checked by `init_git` below.
+    let absolute = std::path::absolute(&root)?;
+    if git && !absolute.join(vault_core::vault::CONFIG_PATH).exists() {
+        let repo = absolute
+            .ancestors()
+            .find(|a| a.is_dir())
+            .and_then(|a| a.canonicalize().ok())
+            .and_then(|e| vault_core::sync_tools::git::repository(&e))
+            .ok_or_else(|| fail(1, "the vault is in no git repository"))?;
+        // R-3.3.120: `--dry-run` on a folder that is no vault yet writes nothing at all, not
+        // even the folder: it says the vault `init` would make and what `--git` would add.
+        if dry_run {
+            return init_dry_run(&absolute, &vault_name(name, &absolute), &repo, json, out);
+        }
+    }
+    std::fs::create_dir_all(&root)?;
+    let root = root.canonicalize()?;
+    // R-3.3.120: `--git` on a vault that exists only sets git up.
+    if git && root.join(vault_core::vault::CONFIG_PATH).exists() {
+        return crate::git::init_git(&root, dry_run, json, out);
+    }
+    let name = vault_name(name, &root);
     // The CLI has no catalogues: a new vault's statuses are the English defaults (R-3.1.65,
     // assumed 2026-11-28).
     let mut config = VaultConfig::new(name.clone(), timezone);
     config.statuses = Some(vault_core::vault::default_statuses());
-    Vault::init(Arc::new(NativeFs::new(&root)), config, &Actor::Cli, env()?).map_err(
-        |e| match e {
-            VaultError::AlreadyInitialised => fail(1, e.to_string()),
-            e => vault_failure(&e),
-        },
-    )?;
-    let v = json!({ "path": root.display().to_string(), "name": name });
+    Vault::init(Arc::new(native_fs(&root)), config, &Actor::Cli, env()?).map_err(|e| match e {
+        VaultError::AlreadyInitialised => fail(1, e.to_string()),
+        e => vault_failure(&e),
+    })?;
+    let mut v = json!({ "path": root.display().to_string(), "name": name });
+    if git {
+        v["git"] = crate::git::set_up(&root, dry_run)?;
+    }
     print(out, json, &v, |v| {
-        format!(
+        let mut text = format!(
             "Initialised vault {} at {}\n",
             v["name"].as_str().unwrap_or(""),
             v["path"].as_str().unwrap_or("")
-        )
+        );
+        if !v["git"].is_null() {
+            text.push_str(&crate::git::describe(&v["git"]));
+        }
+        text
+    })?;
+    Ok(0)
+}
+
+/// A new vault's name (R-3.3.56): the one given, else the folder's.
+fn vault_name(name: Option<String>, root: &Path) -> String {
+    name.unwrap_or_else(|| {
+        root.file_name()
+            .map_or_else(|| "Vault".to_owned(), |n| n.to_string_lossy().into_owned())
+    })
+}
+
+/// `allmend init <new folder> --git --dry-run` (R-3.3.120): the vault it would make and what
+/// `--git` would add, with nothing written (the folder neither).
+fn init_dry_run(
+    root: &Path,
+    name: &str,
+    repo: &vault_core::sync_tools::git::Repository,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let v = json!({
+        "path": root.display().to_string(),
+        "name": name,
+        "written": false,
+        "git": crate::git::plan_new(root, repo)?,
+    });
+    print(out, json, &v, |v| {
+        let mut text = format!(
+            "Would initialise vault {} at {}\n",
+            v["name"].as_str().unwrap_or(""),
+            v["path"].as_str().unwrap_or("")
+        );
+        text.push_str(&crate::git::describe(&v["git"]));
+        text
     })?;
     Ok(0)
 }
@@ -852,26 +931,9 @@ fn lint_cmd(
         }
         fixed = Some(v);
     }
-    let listing = session.listing().map_err(|e| fail(3, e.message))?;
-    let mut files: Vec<String> = listing
-        .files
-        .iter()
-        .map(|p| p.as_str().to_owned())
-        .collect();
-    files.extend(listing.skipped.iter().map(|k| k.path.clone()));
-    let notes: Vec<ParsedNote> = session.notes().cloned().collect();
-    let set = NoteSet::new(&notes, session.config().inbox.clone());
-    let mut diagnostics = lint::lint_vault(
-        &set,
-        &files,
-        &session.config().attachments,
-        &session.config().statuses(),
-        Some(&session.config().templates()),
-    );
-    // The settings' own problems (R-3.1.74), after the notes'.
-    diagnostics.extend(lint::lint_config(&session.config()));
-    // The collaborators file's (R-3.1.84).
-    diagnostics.extend(session.members_diagnostics().map_err(api_failure)?);
+    // The notes', the settings', the collaborators file's and the sync conflicts' (R-3.1.54,
+    // R-3.1.74, R-3.1.84, R-3.1.86, R-3.1.87), as MCP's `lint` gives them.
+    let diagnostics = session.lint().map_err(api_failure)?;
     let problems = diagnostics
         .iter()
         .filter(|d| d.severity != Severity::Info)
@@ -1235,7 +1297,7 @@ fn history(
 fn compact_history(given: Option<&Path>, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
     let root = find_root(given)?;
     // Without the daily compaction an open runs, which would leave this one nothing to report.
-    let vault = Vault::open_without_compaction(Arc::new(NativeFs::new(root)), env()?)
+    let vault = Vault::open_without_compaction(Arc::new(native_fs(root)), env()?)
         .map_err(|e| vault_failure(&e))?;
     let now = vault.clock().now();
     let r = vault
@@ -1274,6 +1336,8 @@ mod tests {
             Some(root.clone()),
             Some("T".into()),
             "UTC",
+            false,
+            false,
             false,
             &mut Vec::new(),
         )
@@ -1382,6 +1446,8 @@ mod tests {
             None,
             Some("T".into()),
             "UTC",
+            false,
+            false,
             false,
             &mut Vec::new(),
         )

@@ -2564,3 +2564,122 @@ pub enum Stats {
         agents: Vec<AgentScorecard>,
     },
 }
+
+/// Where a conflict a sync tool or git left comes from (R-3.6.142).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SyncConflictSource {
+    /// A sync tool's conflict copy of the note (R-3.1.86).
+    Copy {
+        /// The copy.
+        copy: VaultPath,
+        /// The tool whose naming it has.
+        tool: crate::sync_tools::SyncTool,
+    },
+    /// git's conflict markers in the note (R-3.1.87), with the labels git wrote.
+    Markers {
+        /// After `<<<<<<<` (`HEAD`).
+        ours: String,
+        /// After `>>>>>>>`.
+        theirs: String,
+    },
+}
+
+/// A conflict a sync tool or git left, for the conflict card (R-3.6.142).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncConflict {
+    /// The vault id.
+    pub vault: String,
+    /// The note.
+    pub path: VaultPath,
+    /// Its title.
+    pub note_title: String,
+    /// A copy or git's markers.
+    pub source: SyncConflictSource,
+    /// The note's version (with markers: git's first side).
+    pub this_text: String,
+    /// The note file's hash, to pass back.
+    pub this_hash: ContentHash,
+    /// The copy's version (with markers: git's other side).
+    pub other_text: String,
+    /// The copy's hash (with markers: the note's), to pass back.
+    pub other_hash: ContentHash,
+    /// What Merge writes (R-3.4.31; with markers and a base, R-3.4.1 to R-3.4.14).
+    pub merged: String,
+    /// How many conflict callouts Merge writes.
+    pub merge_conflicts: usize,
+}
+
+/// What to keep of a conflict a sync tool or git left (R-3.6.142).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncConflictChoice {
+    /// Both, merged: what both have once, clashes in a conflict callout.
+    Merge,
+    /// The note's version.
+    KeepThis,
+    /// The copy's version (with markers: git's other side).
+    KeepOther,
+}
+
+/// Resolving a conflict a sync tool or git left (R-3.6.142).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolveSyncConflict {
+    /// The note.
+    pub path: VaultPath,
+    /// The conflict copy; none for git's markers.
+    #[serde(default)]
+    pub copy: Option<VaultPath>,
+    /// What to keep.
+    pub choice: SyncConflictChoice,
+    /// The note's hash as shown.
+    pub this_hash: ContentHash,
+    /// The copy's hash as shown (with markers: the note's).
+    pub other_hash: ContentHash,
+}
+
+/// The notice about the sync tools a vault's folder is in (R-3.6.141).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncNotice {
+    /// The vault id.
+    pub vault: String,
+    /// The tools found, git left out (`.allmend/.gitignore` covers it).
+    pub tools: Vec<crate::sync_tools::SyncTool>,
+    /// The tools that can't be told to leave `.allmend/local` alone.
+    pub cannot_exclude: Vec<crate::sync_tools::SyncTool>,
+    /// Whether Dropbox is told to leave `.allmend/local` alone (its ignore attribute is set).
+    pub dropbox_excluded: bool,
+    /// Whether this open made `.allmend/local` and set Dropbox's ignore attribute on it
+    /// (R-3.3.118): the notice says so.
+    pub dropbox_excluded_now: bool,
+    /// The line for the Syncthing folder's `.stignore`, when it is not there yet.
+    pub stignore_line: Option<String>,
+    /// Another computer's state this open found in `.allmend/local` (R-3.3.116).
+    pub foreign: Option<crate::vault::Foreign>,
+}
+
+/// What setting up git's merge for a vault writes (R-3.3.120), shown before it is written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitSetup {
+    /// The vault id.
+    pub vault: String,
+    /// The repository's top folder.
+    pub repository: String,
+    /// Whether the vault's `.gitattributes` needs the line (it lacks it).
+    pub attributes_needed: bool,
+    /// The line it gets.
+    pub attributes_line: String,
+    /// The repository's config file.
+    pub config: String,
+    /// Whether the config needs the driver: it has no `[merge "allmend"]`, or one whose
+    /// driver is not this program's (R-3.3.120).
+    pub config_needed: bool,
+    /// The driver the config's `[merge "allmend"]` names now when it is not this program's
+    /// (an allmend that moved): its `driver` line is rewritten; empty when it names none.
+    /// `None` when there is no such section or it names this program.
+    pub config_driver: Option<String>,
+    /// The section it gets.
+    pub config_section: String,
+    /// Whether this call wrote it.
+    pub written: bool,
+}

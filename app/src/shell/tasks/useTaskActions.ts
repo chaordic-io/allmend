@@ -96,13 +96,13 @@ export function changesOf(result: Pick<ApplyResult, "change" | "changes">): read
  * None for a write the "moved underneath" notice was shown for: that notice has the same Undo.
  * With `undone`, a toast says so once the undo is done.
  */
-export function useUndoToast(): (vault: VaultId, result: Pick<ApplyResult, "change" | "changes">, text: string, undone?: string) => void {
+export function useUndoToast(): (vault: VaultId, result: Pick<ApplyResult, "change" | "changes">, text: string, undone?: string, afterUndo?: () => void) => void {
   const core = useCore();
   const toast = useToast();
   const report = useReportError();
   const { bump } = useAppState();
   return useCallback(
-    (vault, result, text, undone) => {
+    (vault, result, text, undone, afterUndo) => {
       if (NOTICED.has(result)) return;
       const changes = changesOf(result);
       if (changes.length === 0) {
@@ -118,6 +118,7 @@ export function useUndoToast(): (vault: VaultId, result: Pick<ApplyResult, "chan
           void undo().then(
             () => {
               bump();
+              afterUndo?.();
               if (undone !== undefined) toast({ text: undone });
             },
             (raw: unknown) => {

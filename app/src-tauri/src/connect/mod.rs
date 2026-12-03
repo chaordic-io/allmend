@@ -70,10 +70,23 @@ impl Connect {
         }
     }
 
-    fn cli<R: Runtime>(&self, app: &AppHandle<R>) -> Option<PathBuf> {
+    /// The `allmend` the app runs for agents and as git's merge driver (R-3.6.143): the test's
+    /// own when isolated, else [`cli`].
+    pub(crate) fn cli<R: Runtime>(&self, app: &AppHandle<R>) -> Option<PathBuf> {
         match self.isolated() {
             Some(i) => i.cli,
             None => cli(app),
+        }
+    }
+
+    /// The `allmend` git runs as its merge driver (R-3.6.143): the test's own when isolated, else
+    /// only the per-user copy the app installs (R-3.6.74). Never the one beside the app's
+    /// program: the path stays in the repository's config, and under `AppImage` or a mounted
+    /// disk image that one is gone once the app quits.
+    pub(crate) fn git_cli<R: Runtime>(&self, app: &AppHandle<R>) -> Option<PathBuf> {
+        match self.isolated() {
+            Some(i) => i.cli,
+            None => lasting_cli(stable_cli(app)),
         }
     }
 
@@ -88,15 +101,28 @@ impl Connect {
 /// The `allmend` the setups run (R-3.6.75): the per-user copy (R-3.6.74), else the one beside
 /// the app's program; `None` when neither exists.
 fn cli<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
-    let copy = app
-        .path()
-        .local_data_dir()
-        .ok()
-        .map(|d| cli_copy::stable_dir(std::env::consts::OS, &d).join(cli_copy::CLI_NAME));
     let beside = std::env::current_exe()
         .ok()
         .and_then(|e| cli_copy::bundled(&e));
+    first_cli(stable_cli(app), beside)
+}
+
+/// Where the per-user copy of the CLI is (R-3.6.74), whether or not it is there.
+fn stable_cli<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    app.path()
+        .local_data_dir()
+        .ok()
+        .map(|d| cli_copy::stable_dir(std::env::consts::OS, &d).join(cli_copy::CLI_NAME))
+}
+
+/// The first of the per-user `copy` and the CLI `beside` the app that exists.
+fn first_cli(copy: Option<PathBuf>, beside: Option<PathBuf>) -> Option<PathBuf> {
     copy.into_iter().chain(beside).find(|p| p.is_file())
+}
+
+/// The per-user `copy` when it exists: a path that lasts beyond this run of the app.
+fn lasting_cli(copy: Option<PathBuf>) -> Option<PathBuf> {
+    first_cli(copy, None)
 }
 
 fn records_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, ApiError> {
@@ -617,7 +643,7 @@ pub fn agents_check_start(
     vault: String,
 ) -> Result<CheckStarted, ApiError> {
     let open = vaults.get(&vault)?;
-    let fs = vault_core::vault::NativeFs::new(open.root());
+    let fs = open.native_fs();
     let code =
         probe::start(&fs, jiff::Timestamp::now()).map_err(|e| ApiError::io(e.to_string()))?;
     std::thread::spawn({
@@ -647,10 +673,7 @@ pub fn agents_check_status(
 ) -> Result<probe::Status, ApiError> {
     let open = vaults.get(&vault)?;
     let code = probe::normalise(&code).ok_or_else(|| ApiError::invalid("not a check code"))?;
-    Ok(probe::status(
-        &vault_core::vault::NativeFs::new(open.root()),
-        &code,
-    ))
+    Ok(probe::status(&open.native_fs(), &code))
 }
 
 /// Ends the check `code` (the dialog closed or moved on); its files go.
@@ -666,7 +689,35 @@ pub fn agents_check_cancel(
 ) -> Result<(), ApiError> {
     let open = vaults.get(&vault)?;
     if let Some(code) = probe::normalise(&code) {
-        probe::cancel(&vault_core::vault::NativeFs::new(open.root()), &code);
+        probe::cancel(&open.native_fs(), &code);
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // tests: a panic is the failure report
+mod cli_tests {
+    use super::{first_cli, lasting_cli};
+
+    #[test]
+    fn r_3_6_143_git_never_gets_the_cli_beside_the_app() {
+        // The per-user copy is missing (its install failed or has not finished); only the CLI
+        // in the app's bundle (an `AppImage` mount) is there.
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copy").join("allmend");
+        let beside = dir.path().join("mount").join("allmend");
+        std::fs::create_dir_all(beside.parent().unwrap()).unwrap();
+        std::fs::write(&beside, b"cli").unwrap();
+        // An agent's setup may run it now; git's config would keep a path that goes away.
+        assert_eq!(
+            first_cli(Some(copy.clone()), Some(beside.clone())),
+            Some(beside.clone())
+        );
+        assert_eq!(lasting_cli(Some(copy.clone())), None);
+        // Once the copy is there, both take it.
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, b"cli").unwrap();
+        assert_eq!(lasting_cli(Some(copy.clone())), Some(copy.clone()));
+        assert_eq!(first_cli(Some(copy.clone()), Some(beside)), Some(copy));
+    }
 }

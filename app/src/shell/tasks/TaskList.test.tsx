@@ -9,6 +9,7 @@ import { cssMedia, cssRule } from "../../test/css";
 import { createDemoCore } from "../../test/demoData";
 import { okResult } from "../../test/fakeCore";
 import { scrolledIntoView } from "../../test/setup";
+import { settle } from "../../test/settle";
 import { dragData, expectNoMove } from "../../test/drag";
 import { LINK_DRAG } from "../links/copyLink";
 import { present, renderApp } from "../../test/render";
@@ -631,11 +632,17 @@ describe("R-3.6.16: drag to reorder", () => {
       fireEvent.dragEnd(row);
     };
     expectLinkAndMove(present(within(list).getAllByRole("treeitem")[0]));
+    // The project page's loads land inside act before it is unmounted, and Upcoming's below
+    // before the test ends: one that landed in the gap before the shared afterEach's settle logged
+    // an act warning (failed the full gate on 2026-12-03, once in about 26 runs; not reproduced
+    // in 40 runs of this file under load, so this follows setup.ts's settle pattern).
+    await settle();
     cleanup();
     window.location.hash = "#/upcoming";
     renderApp({ core: createDemoCore({ conflicts: false }) });
     const upcoming = await screen.findByRole("tree", { name: en["nav.upcoming"] });
     expectLinkAndMove(present(within(upcoming).getAllByRole("treeitem")[0]));
+    await settle();
   });
 
   it("is not offered in a sorted or grouped list, where a drop would change nothing the user sees", async () => {

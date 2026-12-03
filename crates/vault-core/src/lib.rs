@@ -52,6 +52,7 @@ pub mod recurrence;
 pub(crate) mod search;
 pub mod session;
 pub mod sync;
+pub mod sync_tools;
 pub mod vault;
 
 /// The version of the vault format this build reads and writes (`docs/spec/01-vault-format.md`).

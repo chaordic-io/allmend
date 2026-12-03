@@ -140,6 +140,12 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         core::core_undo_changes,
         core::core_acknowledge,
         core::core_list_conflicts,
+        core::core_sync_conflicts,
+        core::core_resolve_sync_conflict,
+        core::core_sync_notice,
+        core::core_dismiss_sync_notice,
+        core::core_exclude_from_dropbox,
+        core::core_git_merge,
         core::agents_set_change_check,
         core::core_sync_status,
         attach::core_add_attachment,
@@ -275,6 +281,8 @@ pub fn run() -> tauri::Result<()> {
         let local_data = app.path().local_data_dir().ok();
         std::thread::spawn(move || cli_copy::install_for_user(carries_cli, local_data));
         start_vaults(app.handle(), move |handle| {
+            // This computer's device first: every vault opens with it (R-3.3.115).
+            handle.state::<core::Vaults>().use_user_device();
             restore_mounts(handle);
             open_argument(handle, args);
         });

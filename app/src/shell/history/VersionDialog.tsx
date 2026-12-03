@@ -7,7 +7,7 @@ import { useId, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
-import type { ContentHash, DiffLine, NotePath, NoteVersion, VaultId } from "../../core/types";
+import type { ContentHash, NotePath, NoteVersion, VaultId } from "../../core/types";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";
@@ -19,44 +19,9 @@ import { ChoiceDialog } from "../notes/NotesDialogs";
 import { ReadOnlyEnvProvider, ReadOnlyNote, type ReadOnlyEnv } from "../print/ReadOnlyNote";
 import { useUndoToast } from "../tasks/useTaskActions";
 import { useLoad } from "../useLoad";
+import { Comparison } from "./Comparison";
 
 const nothing = () => undefined;
-
-/** The sign before a compared line, drawn only: screen readers hear where the line is in words. */
-const SIGNS = { same: "\u2002\u2002", removed: "\u2212\u2002", added: "+\u2002" } as const;
-
-/** The comparison's lines, each marked for screen readers as well as by colour, sign and weight. */
-function Comparison({ lines }: { readonly lines: readonly DiffLine[] }) {
-  const t = useT();
-  if (lines.every((l) => l.kind === "same")) return <p className="detail__empty">{t("history.noDifference")}</p>;
-  return (
-    <>
-      <p className="history__legend">
-        <span className="history__diff history__diff--removed">{t("history.onlyThen")}</span>
-        <span className="history__diff history__diff--added">{t("history.onlyNow")}</span>
-      </p>
-      <ol className="history__compare">
-        {lines.map((line, i) =>
-          // Lines have no id; a comparison never changes while shown.
-          line.kind === "same" ? (
-            <li key={i} className="history__diff history__diff--same">
-              <span aria-hidden="true">{SIGNS.same}</span>
-              {line.text}
-            </li>
-          ) : (
-            <li key={i} className={`history__diff history__diff--${line.kind}`}>
-              <span className="visually-hidden">{t(line.kind === "removed" ? "history.lineRemoved" : "history.lineAdded", { line: line.text })}</span>
-              <span aria-hidden="true">
-                {SIGNS[line.kind]}
-                {line.text}
-              </span>
-            </li>
-          ),
-        )}
-      </ol>
-    </>
-  );
-}
 
 /** A version, read-only, with Compare and Restore (R-3.6.112). */
 export function VersionDialog({ vault, path, version, onClose }: { readonly vault: VaultId; readonly path: NotePath; readonly version: NoteVersion; readonly onClose: () => void }) {
@@ -124,7 +89,10 @@ export function VersionDialog({ vault, path, version, onClose }: { readonly vaul
           {text.status === "error" && <CoreErrorMessage error={text.error} />}
           {text.status === "ready" &&
             (compare ? (
-              <Comparison lines={text.value.compare} />
+              <Comparison
+                lines={text.value.compare}
+                labels={{ same: t("history.noDifference"), removed: t("history.onlyThen"), added: t("history.onlyNow"), removedLine: (line) => t("history.lineRemoved", { line }), addedLine: (line) => t("history.lineAdded", { line }) }}
+              />
             ) : (
               <ReadOnlyEnvProvider value={env}>
                 <ReadOnlyNote path={text.value.path} text={text.value.text} parsed={text.value.parsed} linkStates={new Map()} />

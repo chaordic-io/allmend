@@ -158,20 +158,8 @@ pub enum EditError {
 /// (`ops::adopt_line_endings`). Applying the edits to `old` gives `new` up to those endings.
 #[must_use]
 pub(crate) fn line_edits(old: &str, new: &str) -> Vec<Edit> {
-    fn ids<'s>(lines: &[&'s str], table: &mut std::collections::HashMap<&'s str, u32>) -> Vec<u32> {
-        lines
-            .iter()
-            .map(|l| {
-                let next = u32::try_from(table.len()).unwrap_or(u32::MAX);
-                *table.entry(l).or_insert(next)
-            })
-            .collect()
-    }
     let a: Vec<&str> = old.split_inclusive('\n').collect();
     let b: Vec<&str> = new.split_inclusive('\n').collect();
-    let mut table = std::collections::HashMap::new();
-    let ai = ids(&a, &mut table);
-    let bi = ids(&b, &mut table);
     let mut starts = Vec::with_capacity(a.len() + 1);
     let mut at = 0;
     starts.push(0);
@@ -181,7 +169,7 @@ pub(crate) fn line_edits(old: &str, new: &str) -> Vec<Edit> {
     }
     let mut out = Vec::new();
     let (mut i, mut j) = (0, 0);
-    for (x, y) in crate::diff::matches(&ai, &bi)
+    for (x, y) in crate::diff::line_matches(&a, &b, |l| *l)
         .into_iter()
         .chain(std::iter::once((a.len(), b.len())))
     {

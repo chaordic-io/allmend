@@ -445,8 +445,9 @@ impl Session {
 impl Session {
     /// Moves every single-note project to its own folder as `actor` (`lint --fix`, R-3.1.56):
     /// `<projects>/<Name>/index.md`, links rewritten, with the key it had written into it first
-    /// when it has none ([`crate::lint::ProjectMove`]). A note whose folder is taken is left for
-    /// a person, and lint keeps reporting it.
+    /// when it has none ([`crate::lint::ProjectMove`]). A note whose folder is taken, one with
+    /// git's markers, or one whose move would rewrite a note with git's markers (R-3.1.87), is
+    /// left for a person, and lint keeps reporting it.
     ///
     /// # Errors
     /// Storage errors; a conflict that outlasted the retries.
@@ -457,7 +458,33 @@ impl Session {
         let moves = {
             let config = self.vault.config();
             let set = crate::ops::NoteSet::from_refs(self.notes.values(), config.inbox.clone());
+            // A note with git's markers is left for a person (R-3.1.56, R-3.1.87; assumed
+            // 2026-12-03, not confirmed): neither the project note nor any note whose links or
+            // keys the move would rewrite may be marked, so a project linked from a marked note
+            // stays where it is too.
+            let marked = |p: &crate::paths::VaultPath| {
+                set.get(p)
+                    .is_some_and(|n| crate::sync_tools::markers::has_markers(n.source()))
+            };
             crate::lint::project_moves(&set)
+                .into_iter()
+                .filter(|m| {
+                    if marked(&m.from) {
+                        return false;
+                    }
+                    let moves = std::collections::BTreeMap::from([(m.from.clone(), m.to.clone())]);
+                    let touched = [
+                        crate::ops::keep_project_keys(&set, &moves, None),
+                        crate::ops::rename_note_links(&set, &m.from, &m.to),
+                    ];
+                    // An outcome that fails here fails the move itself, which reports it.
+                    !touched
+                        .iter()
+                        .flatten()
+                        .flat_map(|o| &o.changes)
+                        .any(|c| marked(c.path()))
+                })
+                .collect::<Vec<_>>()
         };
         let mut result = super::api::ApplyResult::default();
         for m in moves {

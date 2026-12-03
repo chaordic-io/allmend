@@ -98,6 +98,20 @@ pub fn owner_with_vault(url: &str, email: &str, password: &str, name: &str) -> (
     (token, vault)
 }
 
+/// The environment that keeps a spawned `allmend` from the host account's own data: `HOME`,
+/// `XDG_DATA_HOME` and `LOCALAPPDATA` all pointing at a folder that does not exist, so it reads
+/// no device the desktop app made on this computer (R-3.3.115) and no credentials from the
+/// home folder. Give it right after `Command::new`, so a test's own variables win.
+#[must_use]
+pub fn no_user_data() -> [(&'static str, std::path::PathBuf); 3] {
+    let none = std::env::temp_dir().join("allmend-tests-no-user-data");
+    [
+        ("HOME", none.clone()),
+        ("XDG_DATA_HOME", none.clone()),
+        ("LOCALAPPDATA", none),
+    ]
+}
+
 /// The lines of a `tracing` text log (the `fmt` layer's default format: time, level, target,
 /// message; ANSI colours allowed) that are at error level, for tests that fail on error logs
 /// they did not expect (E9). A message that merely contains `ERROR` does not count.

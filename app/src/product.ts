@@ -6,3 +6,9 @@
 export const PRODUCT_NAME = "Allmend";
 /** The command-line program's name, which people type; a name, never translated. */
 export const CLI_NAME = "allmend";
+
+/**
+ * The help page "Using Allmend with Dropbox, Syncthing, iCloud Drive, OneDrive or git"
+ * (R-3.6.144), in the repository as R-3.6.140's is: the sync notice links to it (R-3.6.141).
+ */
+export const SYNC_HELP_URL = "https://github.com/chaordic-io/allmend/blob/main/docs/help/using-allmend-with-sync-tools.md";

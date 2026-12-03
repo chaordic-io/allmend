@@ -541,6 +541,14 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     acknowledge: () => Promise.reject(new CoreError("unavailable", "review mode is not in the core yet")),
     // TODO(core-api): conflict callouts aren't listed by the core yet.
     listConflicts: () => Promise.resolve([]),
+    // The web's vault is in the browser, in no folder a sync tool or git reaches (R-3.6.141 to
+    // R-3.6.143 are the desktop app's): no copies, no notice, nothing to set up.
+    syncConflicts: () => Promise.resolve([]),
+    resolveSyncConflict: () => Promise.reject(new CoreError("unavailable", "the browser's vault has no sync tool's conflicts")),
+    syncNotice: () => Promise.resolve(null),
+    dismissSyncNotice: () => Promise.resolve(),
+    excludeFromDropbox: () => Promise.reject(new CoreError("unavailable", "the browser's vault is in no Dropbox folder")),
+    gitMerge: () => Promise.reject(new CoreError("unavailable", "the browser's vault is in no git repository")),
     syncStatus: () => Promise.resolve({ state: "local" }),
     subscribe: (listener) => {
       listeners.add(listener);

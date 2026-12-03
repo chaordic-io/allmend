@@ -80,6 +80,7 @@ The same tools are available over two transports:
 | `read_version` | `path`, `change` | read-only: a version's `text`, `rev` and `compare` (the lines from it to the text now); `unavailable` once history no longer has it |
 | `deleted_notes` | `since?` | read-only: the notes deleted within the history retention, with the `change` that restores each |
 | `list_people` | | read-only: whom tasks can be assigned to, people and agents: `handle` (use it exactly in `@assign(…)`), `name`, `kind`, `sources`, `role`, `former`, `open_tasks`; no tool writes the list (SPEC R-3.3.106, R-3.10.45) |
+| `lint` | | read-only: `allmend lint`'s `diagnostics` and `problems`, the number of errors and warnings (info does not count); the diagnostics include `sync-conflict-copy` (a file sync tool's conflict copy) and `git-conflict-markers`, which an agent leaves for a person to resolve in the app, and `possible-sync-conflict-copy` (a note that may be a OneDrive conflict copy, or an ordinary note), which an agent also leaves alone, never merging or deleting it (SPEC R-3.1.86, R-3.1.87, R-3.3.40) |
 | `restore_version` | `path`, `change`, `expected_rev?` | writes a version back as a new change (undoable); `expected_rev` needed while the note exists; a deleted note whose path is taken comes back as `<name> (restored YYYY-MM-DD).md`; only over the agent's own changes (`not_permitted`); marked destructive (SPEC R-3.10.42) |
 | `undo` | `changes?` or `since?` (with `until?`, `actor?`, `actor_kind?`), `dry_run?` | undoes changes newest first: what is clean is undone, the rest listed in `skipped` with its reason and left, never written with a conflict; `dry_run` reports only; an agent undoes only its own changes (`not_permitted`); marked destructive (SPEC R-3.10.42) |
 
@@ -107,6 +108,8 @@ Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`, `work-on-ta
 
 ```
 allmend init [path]                     # create a vault and AGENTS.md
+allmend init [path] --git [--dry-run]   # also (or, on a vault that exists, only) set git's merge to allmend for this clone (SPEC R-3.3.120)
+allmend merge-driver %O %A %B %P        # git's merge driver for notes: never stops, keeps clashes in a callout (SPEC R-3.3.119)
 allmend clone <server>/<vault> [path]   # local folder that syncs
 allmend sync | allmend watch [--as actor] # one-shot or continuous sync, plus the file watcher
 allmend add "Call Bob tomorrow 3pm #work p1"   # natural-language capture (#work: the project)
@@ -126,7 +129,7 @@ allmend edit <id> --context <link> | --uncontext <link or text> | --context-text
 allmend search <text> [--kind notes|tasks|files|all] [--limit N] [--json]   # ranked, with snippets; a PDF hit: file <path> p.<page>
 allmend index status | allmend index rebuild [--pdfs]   # the device's search index (.allmend/local/search/), PDFs read
 allmend index update [--retry]   # read the vault's PDFs now, to the end (SPEC R-3.2.48)
-allmend lint [--fix]                    # --fix also moves single-note projects into <Name>/index.md beside them
+allmend lint [--fix]                    # --fix also moves single-note projects into <Name>/index.md beside them; lists sync tools' conflict copies and git markers
 allmend attach <file> --note <note>     # copy a file into attachments/<the note's folder>/ and link it from the note
 allmend attachments [--note <note>]     # files that are not notes, with the notes linking to them
 allmend note new <title> [--folder F] [--template T]   # a note titled <title> (file name made portable); from template T (SPEC R-3.3.69)

@@ -7,6 +7,10 @@ import { CoreError, type CoreRefusal } from "../core/errors";
 import { addFile, applyFolderOp, listFolders } from "./fakeFolders";
 import { agentKey } from "../shell/agents/agents";
 import type {
+  GitMerge,
+  ResolveSyncConflict,
+  SyncConflict,
+  SyncNotice,
   AgentActivity,
   AgentChange,
   AgentReads,
@@ -177,6 +181,12 @@ export interface FakeData {
   /** What `deletedNotes` answers. */
   deleted: DeletedNote[];
   conflicts: Conflict[];
+  /** What `syncConflicts` answers (R-3.6.142), the core's cards given; `resolveSyncConflict` writes the choice into `notes` and takes the card away. */
+  syncConflicts: SyncConflict[];
+  /** What `syncNotice` answers per vault (R-3.6.141); `dismissSyncNotice` removes it. */
+  syncNotices: Record<string, SyncNotice>;
+  /** What `gitMerge` answers per vault (R-3.6.143); a vault without one is in no git repository (`unavailable`). */
+  gitMerges: Record<string, GitMerge>;
   sync: SyncStatus;
   /** Vault files that are not notes, by path: what `readFile` answers and `addAttachment` writes. */
   files: Record<string, Uint8Array>;
@@ -309,6 +319,10 @@ export interface FakeCore extends CoreApi {
   readonly contextAsked: { task: TaskRef; options: ContextOptions }[];
   /** Every addFile call, in order (R-3.10.26). */
   readonly added: { vault: VaultId; folder: string; fileName: string; size: number }[];
+  /** Every resolveSyncConflict call, in order (R-3.6.142). */
+  readonly syncResolved: { vault: VaultId; request: ResolveSyncConflict }[];
+  /** The vaults excludeFromDropbox was asked for, in order (R-3.3.118). */
+  readonly dropboxExcluded: VaultId[];
   /** What capturePreview answers; the default has the text as title and no chips. */
   preview: (text: string, ignored: readonly Span[]) => CapturePreview;
   /** What applyOps answers. */
@@ -538,6 +552,9 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     versionCompare: {},
     deleted: [],
     conflicts: [],
+    syncConflicts: [],
+    syncNotices: {},
+    gitMerges: {},
     sync: { state: "local" },
     files: {},
     linkedFrom: {},
@@ -666,6 +683,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     attached: [],
     added: [],
     contextAsked: [],
+    syncResolved: [],
+    dropboxExcluded: [],
     preview: (text, ignored) => emptyPreview(text, ignored),
     result: () => okResult(),
     failNext: (method, error) => failures.set(method, error),
@@ -1200,6 +1219,48 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         data.history = data.history.map((e) => (changes.includes(e.id) ? { ...e, reviewed: true } : e));
       }),
     listConflicts: () => answer("listConflicts", () => data.conflicts),
+    syncConflicts: (scope) => answer("syncConflicts", () => data.syncConflicts.filter((c) => scope.kind === "all" || c.vault === scope.vault)),
+    resolveSyncConflict: (vault, request) =>
+      answer("resolveSyncConflict", () => {
+        const copyOf = (c: SyncConflict) => (c.source.kind === "copy" ? c.source.copy : null);
+        const found = data.syncConflicts.find((c) => c.vault === vault && c.path === request.path && copyOf(c) === request.copy);
+        if (found === undefined) throw new CoreError("notFound", `\`${request.path}\` has no such conflict`);
+        // As the core: a version changed since it was shown is refused, nothing written (R-3.6.142).
+        if (found.this_hash !== request.this_hash || found.other_hash !== request.other_hash) throw new CoreError("conflict", `\`${request.path}\` changed since the conflict was shown`);
+        core.syncResolved.push({ vault, request });
+        const text = { merge: found.merged, keep_this: found.this_text, keep_other: found.other_text }[request.choice];
+        const note = data.notes[request.path];
+        // Written as the core writes it: a new hash, the text parsed again.
+        if (note !== undefined && text !== note.text) data.notes[request.path] = { text, parsed: coreParse(request.path, text), hash: `h-sync-${String(core.syncResolved.length)}` };
+        data.syncConflicts = data.syncConflicts.filter((c) => c !== found);
+        // The note's write (none for Keep this with a copy), then the copy's removal: undone newest first.
+        const changes = [...(request.choice === "keep_this" && request.copy !== null ? [] : ["c-sync-note"]), ...(request.copy === null ? [] : ["c-sync-copy"])];
+        return okResult({ change: changes.at(-1) ?? null, changes });
+      }),
+    syncNotice: (vault) => answer("syncNotice", () => data.syncNotices[vault] ?? null),
+    dismissSyncNotice: (vault) =>
+      answer("dismissSyncNotice", () => {
+        data.syncNotices = Object.fromEntries(Object.entries(data.syncNotices).filter(([key]) => key !== vault));
+      }),
+    excludeFromDropbox: (vault) =>
+      answer("excludeFromDropbox", () => {
+        core.dropboxExcluded.push(vault);
+        const notice = data.syncNotices[vault];
+        if (notice !== undefined) data.syncNotices[vault] = { ...notice, dropbox_excluded: true };
+      }),
+    gitMerge: (vault, apply) =>
+      answer("gitMerge", () => {
+        const found = data.gitMerges[vault];
+        if (found === undefined) throw new CoreError("unavailable", "the vault is in no git repository");
+        if (found.kind === "no_cli") {
+          if (apply) throw new CoreError("invalid", "no `allmend` to run as git's merge driver");
+          return found;
+        }
+        if (!apply) return found;
+        const written = found.attributes_needed || found.config_needed;
+        data.gitMerges[vault] = { ...found, attributes_needed: false, config_needed: false, config_driver: null, written: false };
+        return { ...found, written };
+      }),
     syncStatus: () => answer("syncStatus", () => data.sync),
     subscribe: (listener) => {
       listeners.add(listener);

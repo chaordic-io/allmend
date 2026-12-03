@@ -28,8 +28,7 @@ use vault_core::sync::{
     HttpTransport, RunnerOptions, SyncClient, SyncOptions, SyncReport, SyncRunner, SyncTransport,
 };
 use vault_core::vault::{
-    CONFIG_PATH, Fs, LOCAL_DIR, NativeFs, Vault, VaultConfig, VaultEnv, WatchEvent, WatchOptions,
-    Watcher,
+    CONFIG_PATH, Fs, LOCAL_DIR, Vault, VaultConfig, VaultEnv, WatchEvent, WatchOptions, Watcher,
 };
 
 use crate::cli::{Command, RemoteCommand, TokenCommand};
@@ -433,26 +432,9 @@ pub fn run(
     }
 }
 
-/// The machine's host name (R-3.3.61: the default device name), from the operating system:
-/// `HOSTNAME` is a shell variable most shells do not export, so it is only a fallback.
+/// The machine's host name (R-3.3.61: the default device name), from the operating system.
 fn host_name() -> Option<String> {
-    let clean = |s: String| Some(s.trim().to_owned()).filter(|n| !n.is_empty());
-    #[cfg(windows)]
-    let found = std::env::var("COMPUTERNAME").ok().and_then(clean);
-    #[cfg(not(windows))]
-    let found = std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .ok()
-        .and_then(clean)
-        .or_else(|| {
-            std::process::Command::new("uname")
-                .arg("-n")
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(clean)
-        });
-    found.or_else(|| std::env::var("HOSTNAME").ok().and_then(clean))
+    vault_core::vault::device::host_name()
 }
 
 /// The password for `allmend login` (R-3.3.61): typed at a prompt with echo off when stdin is a
@@ -729,7 +711,7 @@ pub fn clone(
             .into_bytes(),
     };
     std::fs::create_dir_all(&root)?;
-    let fs: Arc<dyn Fs> = Arc::new(NativeFs::new(&root));
+    let fs: Arc<dyn Fs> = Arc::new(crate::commands::native_fs(&root));
     fs.write_atomic(&config_path, &config)
         .map_err(|e| fail(3, e.to_string()))?;
     write_remote(&root, &remote)?;
@@ -754,8 +736,8 @@ pub fn clone(
 fn open_client(root: &Path) -> Result<(SyncClient, Vault), Failure> {
     let remote = read_remote(root)?;
     let creds = load_credentials(&remote.server, Some(root))?;
-    let vault =
-        Vault::open(Arc::new(NativeFs::new(root)), env()?).map_err(|e| fail(3, e.to_string()))?;
+    let vault = Vault::open(Arc::new(crate::commands::native_fs(root)), env()?)
+        .map_err(|e| fail(3, e.to_string()))?;
     crate::commands::warn_compaction(&vault);
     let client = client(vault.clone(), transport(&remote, &creds)?, &creds)?;
     Ok((client, vault))
@@ -836,7 +818,7 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
             )
         }
         None => (None, {
-            let vault = Vault::open(Arc::new(NativeFs::new(root)), env()?)
+            let vault = Vault::open(Arc::new(crate::commands::native_fs(root)), env()?)
                 .map_err(|e| fail(3, e.to_string()))?;
             crate::commands::warn_compaction(&vault);
             vault

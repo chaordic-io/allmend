@@ -56,7 +56,7 @@ pub struct ToolSpec {
 }
 
 /// Every tool, in the order of 03's table, plus `capture`.
-pub const TOOLS: [ToolSpec; 32] = [
+pub const TOOLS: [ToolSpec; 33] = [
     ToolSpec {
         name: "list_vaults",
         description: "The vaults this server serves.",
@@ -234,6 +234,12 @@ pub const TOOLS: [ToolSpec; 32] = [
     ToolSpec {
         name: "list_people",
         description: "Whom tasks in this vault can be assigned to: people and agents. Assign with the exact `handle` (`@assign(sam)`, `@assign(agent:claude)`). Each has its `name` (display name, or null), `kind` (`person` or `agent`), `sources` (`collaborator`, `member`, `agent_config`, `in_use`, `history`, `presence`), a member's `role`, `former` (a person handle in use that no member of a synced vault has) and `open_tasks` (open tasks assigned to it). Assigning a handle on no list still works, but nobody may be watching it.",
+        read_only: true,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "lint",
+        description: "Checks the vault as `allmend lint` does: `diagnostics`, each with `code`, `severity` (`error`, `warning`, `info`), `path`, `line` and `message`, and `problems`, the number of errors and warnings (info does not count). `sync-conflict-copy` is a file sync tool's conflict copy of a file (Dropbox's `(… conflicted copy …)`, Syncthing's `.sync-conflict-…`) and `git-conflict-markers` a note with git's `<<<<<<<` markers: leave both for a person, who chooses what to keep in the app; never delete or merge a copy yourself. `possible-sync-conflict-copy` (info) is a note whose name only may be OneDrive's for a conflict copy: it may be an ordinary note, so leave it too; never delete or merge it.",
         read_only: true,
         destructive: false,
     },
@@ -654,6 +660,7 @@ impl VaultService {
             "read_version" => read_version(s, &parse_args(args)?),
             "deleted_notes" => deleted_notes(s, &parse_args(args)?),
             "list_people" => list_people(s, &parse_args(args)?),
+            "lint" => lint(s, &parse_args(args)?),
             "restore_version" => restore_version(s, &parse_args(args)?, actor),
             "undo" => undo_tool(s, parse_args(args)?, actor),
             // A session's state, answered by the MCP server (`dispatch`), not a vault's tool.
@@ -1752,6 +1759,17 @@ fn read_version(s: &Session, a: &args::ReadVersion) -> Result<Value, ToolError> 
         "text": v.text,
         "compare": v.compare,
     }))
+}
+
+/// `lint` (R-3.3.40, R-3.1.54): the same diagnostics as `allmend lint`, sync tools' and git's
+/// conflicts included (R-3.1.86, R-3.1.87).
+fn lint(s: &Session, _: &args::NoArgs) -> Result<Value, ToolError> {
+    let diagnostics = s.lint()?;
+    let problems = diagnostics
+        .iter()
+        .filter(|d| d.severity != vault_core::lint::Severity::Info)
+        .count();
+    Ok(json!({ "problems": problems, "diagnostics": diagnostics }))
 }
 
 /// `deleted_notes` (R-3.10.41).

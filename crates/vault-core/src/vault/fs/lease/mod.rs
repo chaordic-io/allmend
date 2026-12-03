@@ -19,6 +19,12 @@
 //! gone before its record is in it starts again). Before every write that replaces content the
 //! holder checks that its record is still there and that it raised the beat within half the
 //! lease ([`check_current`]); otherwise nothing is written and the write is a conflict to retry.
+//!
+//! A record naming another device (R-3.3.115; a file sync tool carried it here from another
+//! computer, docs/proposals/bring-your-own-sync.md §3.2) is stale at once: no writer on another
+//! computer can hold this folder's lock. Only a waiter that knows its own device judges so, and
+//! never a record of its own kernel, so writers of one computer (an app on the host and an agent
+//! in its VM or container) keep the lease above.
 
 use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions};
@@ -87,6 +93,10 @@ pub(super) struct OwnerRecord {
     /// for the holder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<u64>,
+    /// The holder's device (R-3.3.115), when it knows one: the random id of the computer's
+    /// user account (`vault::device`), so a record carried in by a sync tool is told apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     /// Raised by every beat; only ever grows, so a rewrite in place never leaves old bytes.
     pub beat: u64,
 }
@@ -146,6 +156,24 @@ pub(super) fn holder_gone(
         Alive::Started(start) => record.start.is_some_and(|s| s != start),
         Alive::Unknown => false,
     }
+}
+
+/// Whether `record` was written on another computer (R-3.3.115): it names a device and so does
+/// this waiter, the two differ, and it is known not to have been written on this waiter's own
+/// kernel. A waiter without a device (a sandbox that has no user data folder of the computer)
+/// judges nothing. Where neither side names a kernel (macOS and Windows write none), the record
+/// may be another user account's on this very computer, so it is not judged either: only a
+/// kernel named on one side, or two different ones, tell the kernels apart.
+pub(super) fn from_another_device(
+    record: &OwnerRecord,
+    me: &Identity,
+    device: Option<&str>,
+) -> bool {
+    let (Some(theirs), Some(mine)) = (record.device.as_deref(), device) else {
+        return false;
+    };
+    let other_kernel = record.kernel != me.kernel;
+    theirs != mine && other_kernel
 }
 
 /// What the process table says about a process id.
@@ -360,6 +388,25 @@ impl Look {
         out
     }
 
+    /// The entries that are records written on another computer ([`from_another_device`]),
+    /// as a look of their own, for [`break_stale`]; `None` when there are none.
+    pub fn of_other_devices(&self, me: &Identity, device: Option<&str>) -> Option<Look> {
+        device?;
+        let entries: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(name, content)| {
+                is_record_name(name)
+                    && content
+                        .as_deref()
+                        .and_then(OwnerRecord::parse)
+                        .is_some_and(|r| from_another_device(&r, me, device))
+            })
+            .cloned()
+            .collect();
+        (!entries.is_empty()).then_some(Look { entries })
+    }
+
     /// The one holder's record, when the folder holds exactly one that can be read.
     pub fn only_record(&self) -> Option<OwnerRecord> {
         match self.entries.as_slice() {
@@ -411,11 +458,12 @@ fn new_token() -> String {
 
 /// Takes the lock folder in `local` (`.allmend/local/`), waiting while another writer holds
 /// it and breaking it when it is stale. Waits as long as the holder is alive, as the lock file
-/// does.
+/// does. `device` is this writer's device (R-3.3.115): its record carries it, and records of
+/// another device are broken at once.
 ///
 /// # Errors
 /// The folder cannot be created, read or broken (a permission problem, a file in its place).
-pub(super) fn acquire(local: &Path, config: LeaseConfig) -> io::Result<Held> {
+pub(super) fn acquire(local: &Path, config: LeaseConfig, device: Option<&str>) -> io::Result<Held> {
     let dir = local.join(LOCK_DIR);
     let me = Identity::current();
     let mut watch = Watch::default();
@@ -424,7 +472,7 @@ pub(super) fn acquire(local: &Path, config: LeaseConfig) -> io::Result<Held> {
         let token = new_token();
         match fs::create_dir(&dir) {
             Ok(()) => {
-                if let Some(held) = take_made(&dir, &token, me)? {
+                if let Some(held) = take_made(&dir, &token, me, device)? {
                     return Ok(held_with(dir, &token, config, held));
                 }
             }
@@ -434,6 +482,14 @@ pub(super) fn acquire(local: &Path, config: LeaseConfig) -> io::Result<Held> {
         let Some(seen) = look(&dir)? else {
             continue; // released meanwhile: make it
         };
+        // Records another computer wrote came with a sync tool: nobody there holds this
+        // folder's lock, so they go at once, by name, and the rest is judged as before.
+        if let Some(foreign) = seen.of_other_devices(me, device) {
+            break_stale(&dir, &foreign)?;
+            watch.reset();
+            pause = POLL_MIN;
+            continue;
+        }
         let gone = config.liveness
             && seen
                 .only_record()
@@ -457,6 +513,7 @@ fn take_made(
     dir: &Path,
     token: &str,
     me: &Identity,
+    device: Option<&str>,
 ) -> io::Result<Option<(File, OwnerRecord, Instant)>> {
     let record = OwnerRecord {
         token: token.to_owned(),
@@ -464,6 +521,7 @@ fn take_made(
         kernel: me.kernel.clone(),
         pidns: me.pidns.clone(),
         start: me.start,
+        device: device.map(str::to_owned),
         beat: 0,
     };
     let path = dir.join(record_name(token));

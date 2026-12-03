@@ -13,6 +13,7 @@ import { useTheme } from "../../theme/ThemeProvider";
 import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { AgentsSection } from "./AgentsSection";
+import { GitMergeSetting } from "./GitMergeSetting";
 import { HistorySetting } from "./HistorySetting";
 import { SearchSetting } from "./SearchSetting";
 import { PeopleSection } from "../people/PeopleSection";
@@ -77,6 +78,8 @@ export function SettingsView() {
             </li>
           ))}
         </ul>
+        {/* "Use Allmend's merge with git" for the vaults in a git repository (R-3.6.143). */}
+        {vaults !== null && vaults.length > 0 && <GitMergeSetting vaults={vaults} />}
         {vaultError !== null && vaultError.code !== "unavailable" && (
           <CoreErrorMessage error={vaultError} />
         )}

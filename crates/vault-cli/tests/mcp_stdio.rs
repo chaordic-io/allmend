@@ -28,6 +28,7 @@ const N: usize = 12;
 
 fn init(dir: &Path) {
     let o = StdCommand::new(BIN)
+        .envs(test_support::no_user_data())
         .arg("init")
         .arg(dir)
         .args(["--name", "Stdio"])
@@ -46,6 +47,7 @@ async fn within<F: std::future::Future<Output = ()>>(f: F) {
 
 async fn connect(dir: &Path, extra: &[&str], name: &str) -> Client {
     let mut cmd = Command::new(BIN);
+    cmd.envs(test_support::no_user_data());
     cmd.arg("--vault")
         .arg(dir)
         .arg("mcp")
@@ -267,6 +269,7 @@ async fn concurrent() {
     let clis: Vec<_> = (0..N)
         .map(|i| {
             StdCommand::new(BIN)
+                .envs(test_support::no_user_data())
                 .arg("--vault")
                 .arg(&dir)
                 .args(["add", &format!("cli {i}")])
@@ -323,6 +326,7 @@ async fn concurrent() {
 /// config folder (so no login is found but the vault's own).
 async fn connect_in(dir: &Path, home: &Path, extra: &[&str]) -> Client {
     let mut cmd = Command::new(BIN);
+    cmd.envs(test_support::no_user_data());
     cmd.arg("--vault")
         .arg(dir)
         .arg("mcp")
@@ -399,6 +403,7 @@ async fn r_3_3_82_mcp_as_attributes_every_write_and_r_3_3_83_notes_presence() {
         let tasks = "# Inbox\n- [ ] Fix bug @assign(agent:helper) @id(t-bugs)\n";
         std::fs::write(dir.join("Inbox.md"), tasks).unwrap();
         let mut cmd = Command::new(BIN);
+        cmd.envs(test_support::no_user_data());
         cmd.arg("--vault")
             .arg(dir)
             .args(["mcp", "--as", "agent:helper", "--instance", "one"])
@@ -458,6 +463,7 @@ async fn r_3_3_82_mcp_as_attributes_every_write_and_r_3_3_83_notes_presence() {
         assert!(!log.contains("local/agents"), "presence in history: {log}");
         // The CLI's history shows the agent (R-3.3.8).
         let o = StdCommand::new(BIN)
+            .envs(test_support::no_user_data())
             .arg("--vault")
             .arg(dir)
             .args(["history", "--actor", "agent:helper", "--json"])
@@ -468,6 +474,7 @@ async fn r_3_3_82_mcp_as_attributes_every_write_and_r_3_3_83_notes_presence() {
         assert_eq!(history["changes"].as_array().unwrap().len(), 2, "{history}");
         // A read-only server notes that it is one.
         let mut cmd = Command::new(BIN);
+        cmd.envs(test_support::no_user_data());
         cmd.arg("--vault")
             .arg(dir)
             .args(["mcp", "--read-only", "--as", "agent:viewer"])
@@ -499,6 +506,7 @@ fn r_3_3_82_mcp_as_takes_only_an_agent() {
         ("claude", "claude"),
     ] {
         let o = StdCommand::new(BIN)
+            .envs(test_support::no_user_data())
             .arg("--vault")
             .arg(tmp.path())
             .args(["mcp", "--as", given])
@@ -529,6 +537,7 @@ async fn r_3_3_89_get_task_context_over_stdio_is_what_allmend_context_gives() {
         let mcp = call(&c, "get_task_context", json!({ "id": "t-plan" })).await;
         c.cancel().await.unwrap();
         let o = StdCommand::new(BIN)
+            .envs(test_support::no_user_data())
             .args(["--json", "--vault"])
             .arg(dir)
             .args(["context", "t-plan"])

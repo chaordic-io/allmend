@@ -20,6 +20,7 @@ const TASKS: &str = "# Inbox\n- [ ] Write docs @id(t-docs)\n- [ ] Fix bug @assig
 
 fn command(home: &Path, dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(BIN);
+    c.envs(test_support::no_user_data());
     c.arg("--vault")
         .arg(dir)
         .args(args)
@@ -299,6 +300,7 @@ fn r_3_3_79_processes_racing_for_one_task_one_wins() {
 /// Runs `allmend` without `--vault` (login to the user's credentials file, clone).
 fn bare(home: &Path, args: &[&str]) -> String {
     let o = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .args(args)
         .env("ALLMEND_KEYRING", "off")
         .env("XDG_CONFIG_HOME", home)

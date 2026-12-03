@@ -4,13 +4,13 @@
 //! [`lint`] reports problems as [`Diagnostic`]s with stable [`Code`]s and spans; [`fix`]
 //! returns the span edits that write canonical forms (01 "Validation").
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::format::{Edit, ParsedNote, parse_task_line, render_task_line, set_token_in_line};
-use crate::ids::{IdGen, IdOwner, TaskId, find_duplicate_ids, plan_id_repairs};
+use crate::ids::{IdGen, IdOccurrence, IdOwner, TaskId, find_duplicate_ids, plan_id_repairs};
 use crate::model::{KnownKey, LinkKind, Span, Task};
 use crate::ops::{Changes, FileTable, Ids, NoteSet, OpError, OpOutcome, hides_tasks, prev_targets};
 use crate::paths::{VaultPath, find_case_collisions};
@@ -126,11 +126,21 @@ pub enum Code {
     /// `members-file-on-server`: a vault on a sync server has a `.allmend/members.json`; its
     /// people are its members, so the collaborators are leftovers (R-3.1.84).
     MembersFileOnServer,
+    /// `sync-conflict-copy`: a file sync tool's conflict copy of a file (R-3.1.86); a person
+    /// chooses what to keep in the app's conflict card, an agent leaves it.
+    SyncConflictCopy,
+    /// `possible-sync-conflict-copy`: a note whose name is `OneDrive`'s for a conflict copy of the
+    /// note beside it, but ends in no computer name known to share the vault, so it stays a
+    /// note (R-3.1.86).
+    PossibleSyncConflictCopy,
+    /// `git-conflict-markers`: a note with git's `<<<<<<<` … `>>>>>>>` conflict markers
+    /// (R-3.1.87).
+    GitConflictMarkers,
 }
 
 impl Code {
     /// Every code.
-    pub const ALL: [Code; 37] = [
+    pub const ALL: [Code; 40] = [
         Self::InvalidFrontmatter,
         Self::MalformedToken,
         Self::InvalidDate,
@@ -168,6 +178,9 @@ impl Code {
         Self::InvalidMembersFile,
         Self::InvalidMemberEntry,
         Self::MembersFileOnServer,
+        Self::SyncConflictCopy,
+        Self::PossibleSyncConflictCopy,
+        Self::GitConflictMarkers,
     ];
 
     /// The stable code string.
@@ -211,6 +224,9 @@ impl Code {
             Self::InvalidMembersFile => "invalid-members-file",
             Self::InvalidMemberEntry => "invalid-member-entry",
             Self::MembersFileOnServer => "members-file-on-server",
+            Self::SyncConflictCopy => "sync-conflict-copy",
+            Self::PossibleSyncConflictCopy => "possible-sync-conflict-copy",
+            Self::GitConflictMarkers => "git-conflict-markers",
         }
     }
 
@@ -228,7 +244,8 @@ impl Code {
             | Self::UnusedAttachment
             | Self::FloatingTime
             | Self::StatusOnClosedTask
-            | Self::AgentsMdUnmanaged => Severity::Info,
+            | Self::AgentsMdUnmanaged
+            | Self::PossibleSyncConflictCopy => Severity::Info,
             _ => Severity::Warning,
         }
     }
@@ -325,6 +342,138 @@ fn is_conflict_callout(line: &str) -> bool {
             .to_ascii_lowercase()
             .starts_with("[!conflict]")
     })
+}
+
+/// The conflicts file sync tools and git left (R-3.1.86, R-3.1.87): `sync-conflict-copy` for
+/// each conflict copy in `copies` (from [`crate::sync_tools::conflict_copies`]),
+/// `possible-sync-conflict-copy` for each possible one (a note), and `git-conflict-markers` at
+/// the first marker of each note in `set` that has a whole block.
+#[must_use]
+pub fn lint_sync_conflicts(
+    set: &NoteSet<'_>,
+    copies: &[(VaultPath, crate::sync_tools::CopyOf)],
+) -> Vec<Diagnostic> {
+    let mut out: Vec<Diagnostic> = copies
+        .iter()
+        .map(|(copy, of)| {
+            let tool = crate::sync_tools::signs(of.tool).name;
+            if of.certain {
+                diag(
+                    Code::SyncConflictCopy,
+                    copy.as_str(),
+                    None,
+                    None,
+                    format!(
+                        "a {tool} conflict copy of `{}`: choose what to keep in the app (Merge, Keep this, Keep the copy)",
+                        of.original
+                    ),
+                )
+            } else {
+                diag(
+                    Code::PossibleSyncConflictCopy,
+                    copy.as_str(),
+                    None,
+                    None,
+                    format!(
+                        "may be a {tool} conflict copy of `{}`; it is kept as a note, and a person decides what it is",
+                        of.original
+                    ),
+                )
+            }
+        })
+        .collect();
+    for n in set.notes() {
+        // At git's first marker, by the rule that reads the blocks (R-3.1.87).
+        let Some(start) = crate::sync_tools::markers::has_markers(n.source())
+            .then(|| crate::sync_tools::markers::read_markers(n.source()))
+            .flatten()
+            .map(|m| m.start)
+        else {
+            continue;
+        };
+        out.push(diag(
+            Code::GitConflictMarkers,
+            n.path.as_str(),
+            Some(n),
+            Some(Span {
+                start,
+                end: start + 7,
+            }),
+            "git's conflict markers: choose what to keep in the app, or merge by hand".to_owned(),
+        ));
+    }
+    out
+}
+
+/// Whether `n` has a whole block of git's conflict markers (R-3.1.87).
+fn is_marked(n: &ParsedNote) -> bool {
+    crate::sync_tools::markers::has_markers(n.source())
+}
+
+/// The lines inside the blocks of every note in `set` with git's markers (R-3.1.87), by path,
+/// each with its side ([`crate::sync_tools::markers::sides`]), read once for all ids. A note
+/// without a whole block has none.
+fn marked_sides<'a>(
+    set: &NoteSet<'a>,
+) -> HashMap<&'a VaultPath, Vec<crate::sync_tools::markers::SideLine>> {
+    set.notes()
+        .iter()
+        .filter(|n| is_marked(n))
+        .map(|n| (&n.path, crate::sync_tools::markers::sides(n.source())))
+        .filter(|(_, lines)| !lines.is_empty())
+        .collect()
+}
+
+/// The occurrences of one id that are in the same version of their notes: a note with git's
+/// markers is two versions (R-3.1.87), so in it an id written on each side of a block is one
+/// task, not two (assumed 2026-12-03, not confirmed). Of the lines inside its blocks, only
+/// those of the version with the most occurrences count, the first version on a tie; lines in
+/// a diff3 base never count, as the base is no version a person keeps; the lines outside the
+/// blocks, in every version, all count. Path order is kept. `marked` is [`marked_sides`].
+fn one_version_each<'a>(
+    marked: &HashMap<&VaultPath, Vec<crate::sync_tools::markers::SideLine>>,
+    all: &'a [IdOccurrence],
+) -> Vec<&'a IdOccurrence> {
+    use crate::sync_tools::markers::Side;
+    let mut dropped: HashSet<usize> = HashSet::new();
+    let mut paths: Vec<&VaultPath> = all.iter().map(|o| &o.path).collect();
+    paths.dedup();
+    for path in paths {
+        let Some(lines) = marked.get(path) else {
+            continue;
+        };
+        // The lines are in order and do not overlap, so the one holding a position is found
+        // by bisection.
+        let side_of = |o: &IdOccurrence| {
+            let i = lines.partition_point(|(r, _)| r.end <= o.span.start);
+            lines
+                .get(i)
+                .filter(|(r, _)| r.contains(&o.span.start))
+                .map(|(_, side)| *side)
+        };
+        let here: Vec<(usize, Option<Side>)> = all
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| &o.path == path)
+            .map(|(i, o)| (i, side_of(o)))
+            .collect();
+        let count = |side| here.iter().filter(|(_, s)| *s == Some(side)).count();
+        let kept = if count(Side::Theirs) > count(Side::Ours) {
+            Side::Theirs
+        } else {
+            Side::Ours
+        };
+        dropped.extend(
+            here.iter()
+                .filter(|(_, s)| s.is_some_and(|s| s != kept))
+                .map(|(i, _)| *i),
+        );
+    }
+    all.iter()
+        .enumerate()
+        .filter(|(i, _)| !dropped.contains(i))
+        .map(|(_, o)| o)
+        .collect()
 }
 
 /// Done tasks with a valid `@every` that nothing points at with `@prev` (R-3.1.51).
@@ -781,15 +930,22 @@ fn lint_inner(set: &NoteSet<'_>, files: &[String], statuses: &[String]) -> Vec<D
             }
         }
     }
-    for d in find_duplicate_ids(set.notes().iter().copied()) {
-        for o in d.occurrences.iter().skip(1) {
+    let duplicates = find_duplicate_ids(set.notes().iter().copied());
+    let marked = if duplicates.is_empty() {
+        HashMap::new()
+    } else {
+        marked_sides(set)
+    };
+    for d in duplicates {
+        let occurrences = one_version_each(&marked, &d.occurrences);
+        for o in occurrences.iter().skip(1) {
             let n = set.get(&o.path);
             out.push(diag(
                 Code::DuplicateId,
                 o.path.as_str(),
                 n,
                 Some(o.span),
-                format!("`{}` is already used by `{}`", d.id, d.occurrences[0].path),
+                format!("`{}` is already used by `{}`", d.id, occurrences[0].path),
             ));
         }
     }
@@ -952,7 +1108,8 @@ pub fn project_moves(set: &NoteSet<'_>) -> Vec<ProjectMove> {
 /// of notes in `templates` (the vault's templates folder) and of procedures are no tasks
 /// (R-3.1.75, R-3.1.77): their lines are never rewritten, and their ids never count as
 /// duplicates. A run's decision done with its branch not added gets it added (R-3.1.80), its
-/// relative dates counted from `today`.
+/// relative dates counted from `today`. A note with git's markers (R-3.1.87) is never rewritten:
+/// it is left for a person to choose a version (assumed 2026-12-03, not confirmed).
 ///
 /// # Errors
 /// Id exhaustion; a token edit that cannot be written.
@@ -1023,12 +1180,19 @@ pub fn fix(
     // continued (R-3.1.80), on the vault as the rewrites leave it, in the same outcome; a run
     // written in a template or a procedure is none, its lines left as they are.
     let midnight = jiff::civil::Time::midnight();
-    crate::ops::then(
+    let mut outcome = crate::ops::then(
         all,
         canonical,
         &|s, g| crate::ops::continue_pending(s, templates, today, midnight, g),
         id_gen,
-    )
+    )?;
+    // A note with git's markers is left for a person, as a conflict callout is: nothing in it
+    // is rewritten until they choose a version (R-3.1.56, R-3.1.87; assumed 2026-12-03, not
+    // confirmed).
+    outcome
+        .changes
+        .retain(|c| all.get(c.path()).is_none_or(|n| !is_marked(n)));
+    Ok(outcome)
 }
 
 #[cfg(test)]

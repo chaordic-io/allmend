@@ -15,6 +15,7 @@ mod check;
 mod claims;
 mod cli;
 mod commands;
+mod git;
 mod gui;
 mod insights;
 mod notes;

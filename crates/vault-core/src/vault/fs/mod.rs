@@ -283,6 +283,24 @@ pub trait Fs: Send + Sync {
         None
     }
 
+    /// The vault's folder on this computer's disk, for what looks at the folder around it (the
+    /// sync tools it is in, R-3.3.118); `None` for storage that is no local folder.
+    fn root_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    /// The device this storage writes as (R-3.3.115): `None` for storage that has none (memory,
+    /// the server's store, a writer in a sandbox).
+    fn device(&self) -> Option<&str> {
+        None
+    }
+
+    /// This computer as the vault's device stamp records it (R-3.3.116, R-3.1.86): `None` for
+    /// storage that has none (memory, the server's store, the browser).
+    fn computer(&self) -> Option<&crate::vault::device::Computer> {
+        None
+    }
+
     /// Every file, recursively, except `.allmend/local/` and temporary files (R-3.3.1).
     ///
     /// # Errors

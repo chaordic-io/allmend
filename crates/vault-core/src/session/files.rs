@@ -714,10 +714,22 @@ impl Session {
             self.notes.remove(from);
             self.stamps.remove(from);
             self.files.remove(from);
+            self.left.marked.remove(from);
+            self.left.copies.remove(from);
             // The reread below takes in only `to`; the search index lets go of `from` here.
             #[cfg(not(target_arch = "wasm32"))]
             self.search_changed(std::slice::from_ref(from));
-            vec![to.clone()]
+            // `from`'s conflict copies are the only versions now (R-3.1.86).
+            let mut paths = vec![to.clone()];
+            if from.is_markdown() {
+                paths.extend(super::reread::copy_candidates(
+                    &self.vault,
+                    &self.notes,
+                    &self.left,
+                    from,
+                ));
+            }
+            paths
         } else {
             vec![from.clone(), to.clone()]
         };

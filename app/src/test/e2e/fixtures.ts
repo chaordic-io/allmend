@@ -58,6 +58,17 @@ export interface LaunchOptions {
    * app's config file there (R-3.6.75), never the developer's own.
    */
   readonly home?: string;
+  /**
+   * Files put in the vault (path and text) before the app opens it: what a sync tool or another
+   * computer left there (R-3.1.86, R-3.3.116). Desktop: written into the folder before the app
+   * starts; web: into the browser's vault before the page loads it.
+   */
+  readonly files?: Readonly<Record<string, string>>;
+}
+
+/** Writes `files` into the vault through `vault`. */
+async function putFiles(vault: VaultFiles, files: Readonly<Record<string, string>> | undefined): Promise<void> {
+  for (const [path, text] of Object.entries(files ?? {})) await vault.write(path, text);
 }
 
 const tauriDriverBinary = process.env["TAURI_DRIVER"] ?? join(appRoot, "..", "target", "tools", "bin", "tauri-driver");
@@ -240,6 +251,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
       if (testInfo.project.name === "desktop") {
         const folder = folderVault();
         vault = folder;
+        await putFiles(folder, options.files);
         cleanups.push(() => {
           rmSync(folder.root, { recursive: true, force: true });
           return Promise.resolve();
@@ -289,6 +301,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
           vault = noVault;
         } else {
           vault = await browserVault(page);
+          await putFiles(vault, options.files);
           await page.reload();
         }
         app = webApp(page);

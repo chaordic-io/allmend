@@ -25,6 +25,10 @@ import type {
   CaptureResult,
   ChangeEntry,
   Conflict,
+  GitMerge,
+  ResolveSyncConflict,
+  SyncConflict,
+  SyncNotice,
   BulkUndo,
   ContextOptions,
   ContextPack,
@@ -314,6 +318,18 @@ export interface CoreApi {
   acknowledge(vault: VaultId, changes: readonly string[]): Promise<void>;
   /** Open conflict callouts. */
   listConflicts(scope: VaultScope): Promise<readonly Conflict[]>;
+  /** The conflicts sync tools and git left (R-3.1.86, R-3.1.87, R-3.6.142): each tool's conflict copy of a note, each note with git's markers. None where the vault is no folder on this computer (the web). */
+  syncConflicts(scope: VaultScope): Promise<readonly SyncConflict[]>;
+  /** Merge, Keep this or Keep the copy (the other side), as this app (R-3.6.142); a version changed since it was shown is `conflict`. The changes are undone newest first. */
+  resolveSyncConflict(vault: VaultId, request: ResolveSyncConflict): Promise<ApplyResult>;
+  /** The notice about the sync tools the vault's folder is in, when this device has something new to be told (R-3.6.141); null otherwise. */
+  syncNotice(vault: VaultId): Promise<SyncNotice | null>;
+  /** Hides the sync notice on this device (R-3.6.141). */
+  dismissSyncNotice(vault: VaultId): Promise<void>;
+  /** Tells Dropbox to skip the vault's `.allmend/local` (R-3.3.118), at the person's word; `unavailable` where it can't. */
+  excludeFromDropbox(vault: VaultId): Promise<void>;
+  /** Shows (`apply` false) or writes what setting up Allmend's merge with git writes (R-3.6.143); `unavailable` when the vault is in no git repository; `invalid` to write it (`apply` true) when this build has no CLI to run (the `no_cli` answer). */
+  gitMerge(vault: VaultId, apply: boolean): Promise<GitMerge>;
   syncStatus(): Promise<SyncStatus>;
 
   /** Changes pushed by the core: file edits (also by agents and other editors), sync status. */

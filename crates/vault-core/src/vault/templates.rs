@@ -26,3 +26,8 @@ pub const INIT_FILES: [(&str, &str); 4] = [
     ("views/Upcoming.md", UPCOMING_MD),
     ("views/By project.md", BY_PROJECT_MD),
 ];
+
+/// `.allmend/.gitignore` (R-3.3.117): git leaves out this computer's state (the write lock,
+/// history, the search index). `/local/`, anchored, names exactly `.allmend/local/`
+/// (docs/spikes/2026-12-03-bring-your-own-sync.md §2).
+pub const GITIGNORE: &str = "# Allmend: this computer's own state (write lock, history, search index).\n# Never commit or sync it: each computer keeps its own.\n/local/\n";

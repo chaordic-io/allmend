@@ -11,8 +11,12 @@ my-vault/
   .allmend/
     config.toml        # synced: vault settings
     members.json       # synced, local-only vaults: the collaborators tasks can be assigned to (SPEC R-3.1.82)
+    .gitignore         # `/local/`: git leaves this computer's state alone (SPEC R-3.3.117)
     local/             # NOT synced: index.sqlite, sync state, caches, the write lock (SPEC R-3.3.7),
-                       # search/ (the search index, R-3.2.29), extract/v1/ (PDF text by content hash, R-3.2.48)
+                       # search/ (the search index, R-3.2.29), extract/v1/ (PDF text by content hash, R-3.2.48),
+                       # device.json (whose state this is, its machine and computer names, R-3.3.115, R-3.3.116),
+                       # sync-notice.json (the sync-tool notice each device dismissed, R-3.6.141)
+  .gitattributes       # optional: `*.md merge=allmend` after `allmend init --git` (SPEC R-3.3.120)
   AGENTS.md            # conventions for agents (its marked block is kept current; the rest is yours)
   Inbox.md             # default capture target (configurable)
   daily/2026-11-25.md  # daily notes (path template configurable)
@@ -398,6 +402,11 @@ R-3.6.106).
 ## Attachments
 
 Any file that is not a note (and not under `.allmend/`) is an attachment: an image, a PDF, anything.
+
+A file sync tool's conflict copy (`Plan (Sam's conflicted copy 2026-12-03).md`,
+`Plan.sync-conflict-20261203-101500-ABCDEF7.md`) is no note while its original exists beside it,
+and a note with git's `<<<<<<<` … `>>>>>>>` markers is read as two versions: SPEC R-3.1.86,
+R-3.1.87.
 It stays a plain file in the vault, synced whole, and the note links to it:
 
 - `![[attachments/receipt.pdf]]` embeds it (the app shows images inline and PDFs as a preview

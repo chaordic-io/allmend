@@ -32,8 +32,10 @@ mod preview;
 mod procedures;
 mod projects;
 mod reads;
+mod reread;
 mod scorecards;
 mod search;
+mod sync_conflicts;
 mod templates;
 mod versions;
 mod views;
@@ -216,6 +218,11 @@ pub struct Session {
     claim_scans: std::sync::Mutex<claims::ClaimScans>,
     /// The vault's PDFs: their hashes, what the cache holds of each (R-3.2.48).
     pdf: std::sync::Mutex<pdfs::PdfIndex>,
+    /// The conflict copies and git's markers among the files read (R-3.1.86, R-3.1.87).
+    left: reread::SyncLeft,
+    /// Whether the sync notice was dismissed since this open (R-3.6.141): what this open
+    /// itself did (told Dropbox to skip `.allmend/local`) is then said.
+    notice_dismissed: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for Session {
@@ -267,6 +274,8 @@ impl Session {
             claimed: std::sync::Mutex::default(),
             claim_scans: std::sync::Mutex::default(),
             pdf: std::sync::Mutex::new(pdf),
+            left: reread::SyncLeft::default(),
+            notice_dismissed: std::sync::atomic::AtomicBool::new(false),
         };
         // A note that cannot be read now is read on the next `file_changed` or `reload`, which
         // report the error; opening a vault does not fail on one unreadable note.
@@ -409,6 +418,7 @@ impl Session {
             self.set_files(&l.files);
         }
         paths.extend(self.notes.keys().cloned());
+        paths.extend(self.left.copies.keys().cloned());
         paths.sort();
         paths.dedup();
         let read = self.reread(&paths, stamps);
@@ -460,66 +470,26 @@ impl Session {
     ) -> Result<(), VaultError> {
         // The projects are recomputed once, after every file is read (R-3.2.28).
         let index = &mut self.index;
-        let (vault, notes, own_stamps) = (&self.vault, &mut self.notes, &mut self.stamps);
-        let read = index
-            .bulk(|ix| Self::reread_into(ix, vault, notes, own_stamps, paths, stamps, changed));
+        let mut reread = reread::Reread {
+            vault: &self.vault,
+            notes: &mut self.notes,
+            stamps: &mut self.stamps,
+            left: &mut self.left,
+            trust: stamps,
+            changed,
+            first_error: None,
+        };
+        let again = index.bulk(|ix| reread.all(ix, paths));
+        let read = reread.first_error.map_or(Ok(()), Err);
         // The web build has no index to keep up to date (R-3.2.29).
         #[cfg(not(target_arch = "wasm32"))]
-        self.search_changed(paths);
-        read
-    }
-
-    fn reread_into(
-        index: &mut Index,
-        vault: &Vault,
-        notes: &mut BTreeMap<VaultPath, ParsedNote>,
-        own_stamps: &mut BTreeMap<VaultPath, Stamp>,
-        paths: &[VaultPath],
-        stamps: Stamps,
-        changed: &mut Vec<VaultPath>,
-    ) -> Result<(), VaultError> {
-        let mut first_error = None;
-        for path in paths.iter().filter(|p| p.is_markdown()) {
-            // A stamp that could not be taken only means the file is read in full.
-            let stamp = vault.fs().stamp(path).ok().flatten();
-            if stamps == Stamps::Trust
-                && stamp.is_some()
-                && notes.contains_key(path)
-                && own_stamps.get(path) == stamp.as_ref()
-            {
-                continue;
-            }
-            match vault.read(path) {
-                Ok(Some(v)) => {
-                    match stamp {
-                        Some(st) => own_stamps.insert(path.clone(), st),
-                        None => own_stamps.remove(path),
-                    };
-                    if index.hash(path) == Some(&v.hash) {
-                        continue;
-                    }
-                    let parsed = ParsedNote::parse(path.clone(), v.content.clone());
-                    index.upsert(path.clone(), v.content);
-                    if let Some(held) = notes.insert(path.clone(), parsed) {
-                        Self::keep_held(vault, &held, &mut first_error);
-                    }
-                    changed.push(path.clone());
-                }
-                Ok(None) | Err(VaultError::NotUtf8(_)) => {
-                    index.remove(path);
-                    if let Some(held) = notes.remove(path) {
-                        Self::keep_held(vault, &held, &mut first_error);
-                        changed.push(path.clone());
-                    }
-                    own_stamps.remove(path);
-                }
-                Err(e) => {
-                    own_stamps.remove(path);
-                    first_error.get_or_insert(e);
-                }
-            }
+        {
+            self.search_changed(paths);
+            self.search_changed(&again);
         }
-        first_error.map_or(Ok(()), Err)
+        #[cfg(target_arch = "wasm32")]
+        drop(again);
+        read
     }
 
     /// Keeps the version of a note this session held, now replaced or gone, in history, so an

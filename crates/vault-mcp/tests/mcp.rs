@@ -2943,3 +2943,43 @@ fn r_3_3_76_the_search_description_says_pdfs_are_searched_only_through_local_mcp
         search.description
     );
 }
+
+#[test]
+fn r_3_1_86_lint_lists_sync_conflict_copies_and_git_markers_for_an_agent() {
+    // R-3.3.40, R-3.1.86, R-3.1.87: an agent sees what a sync tool or git left, as `allmend
+    // lint` shows it, and the copy's tasks are not counted twice (no duplicate id).
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    let note = "# Plan\n- [ ] Call Bob @id(t-8a1a)\n";
+    std::fs::write(dir.join("Plan.md"), note).unwrap();
+    std::fs::write(
+        dir.join("Plan.sync-conflict-20261203-101500-ABCDEF7.md"),
+        "# Plan\n- [x] Call Bob @id(t-8a1a)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Git.md"),
+        "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> other\n",
+    )
+    .unwrap();
+    let service = service_in(dir);
+    let v = service.call("lint", json!({}), &Actor::Cli, true).unwrap();
+    let diagnostics = v["diagnostics"].as_array().unwrap();
+    let with = |code: &str| -> Vec<&str> {
+        diagnostics
+            .iter()
+            .filter(|d| d["code"] == code)
+            .map(|d| d["path"].as_str().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        with("sync-conflict-copy"),
+        ["Plan.sync-conflict-20261203-101500-ABCDEF7.md"]
+    );
+    assert_eq!(with("git-conflict-markers"), ["Git.md"]);
+    assert!(with("duplicate-id").is_empty(), "{v}");
+    assert!(v["problems"].as_u64().unwrap() >= 2);
+    // A read-only server offers it.
+    assert!(service.call("lint", json!({}), &Actor::Cli, true).is_ok());
+}

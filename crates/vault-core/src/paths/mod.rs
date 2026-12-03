@@ -171,6 +171,14 @@ impl AsRef<str> for VaultPath {
     }
 }
 
+// Ordered, compared and hashed as its string, so a map keyed by paths can be searched by text
+// (a range of names starting alike).
+impl std::borrow::Borrow<str> for VaultPath {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
 impl std::str::FromStr for VaultPath {
     type Err = PathError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {

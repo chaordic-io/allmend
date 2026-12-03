@@ -105,6 +105,12 @@ describe("the Tauri core adapter", () => {
     await core.undoChanges(vault, ["c-2"], false);
     await core.acknowledge(vault, ["c-1"]);
     await core.listConflicts(all);
+    await core.syncConflicts(all);
+    await core.resolveSyncConflict(vault, { path: "Plan.md" as NotePath, copy: null, choice: "merge", this_hash: "h-1" as ContentHash, other_hash: "h-1" as ContentHash });
+    await core.syncNotice(vault);
+    await core.dismissSyncNotice(vault);
+    await core.excludeFromDropbox(vault);
+    await core.gitMerge(vault, true);
     await core.syncStatus();
     await core.listFolders(vault, "projects/Website" as NotePath);
     expect(calls.map(([cmd]) => cmd)).toEqual(Object.values(CORE_COMMANDS));
@@ -119,6 +125,13 @@ describe("the Tauri core adapter", () => {
     expect(args["core_set_person"]).toEqual({ vault, handle: "lee-chen", name: "Lee C." });
     expect(args["core_register_agent"]).toEqual({ vault, name: "claude", label: "Claude Code" });
     expect(args["core_retry_vault"]).toEqual({ folder: "/media/usb/Notes" });
+    // R-3.6.141 to R-3.6.143: the sync tools' conflicts, the notice and git's merge, by name as the shell's commands take them.
+    expect(args["core_sync_conflicts"]).toEqual({ scope: all });
+    expect(args["core_resolve_sync_conflict"]).toEqual({ vault, request: { path: "Plan.md", copy: null, choice: "merge", this_hash: "h-1", other_hash: "h-1" } });
+    expect(args["core_sync_notice"]).toEqual({ vault });
+    expect(args["core_dismiss_sync_notice"]).toEqual({ vault });
+    expect(args["core_exclude_from_dropbox"]).toEqual({ vault });
+    expect(args["core_git_merge"]).toEqual({ vault, apply: true });
     // Tauri maps arguments by name to `core_restore(vault, change)` (R-3.10.32).
     expect(args["core_restore"]).toEqual({ vault, change: "c-1" });
     // R-3.10.41: a note's versions, one version, a restore with the hash as read, the deleted notes.

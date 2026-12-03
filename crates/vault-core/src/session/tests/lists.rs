@@ -283,6 +283,34 @@ fn r_3_1_56_fix_moves_single_note_projects_into_folders() {
     assert_eq!(s.fix_project_notes(&APP).unwrap().changes.len(), 0);
 }
 
+#[test]
+fn r_3_1_56_and_r_3_1_87_fix_leaves_a_project_note_with_git_markers_where_it_is() {
+    // Assumed 2026-12-03, not confirmed (review question vault-core-format#2): a note with git's
+    // markers is left for a person, so it gets no `key:` and is not moved.
+    let marked = "---\ntype: project\n---\n# Website relaunch\n<<<<<<< HEAD\n- [ ] ours\n=======\n- [ ] theirs\n>>>>>>> a1b2c3\n";
+    let (mut s, fs) = session(&[("projects/Website.md", marked)]);
+    assert_eq!(s.fix_project_notes(&APP).unwrap().changes.len(), 0);
+    let on_disk = fs.read(&vp("projects/Website.md")).unwrap().unwrap();
+    assert_eq!(on_disk, marked.as_bytes());
+}
+
+#[test]
+fn r_3_1_56_and_r_3_1_87_fix_leaves_a_project_linked_from_a_marked_note_where_it_is() {
+    // Assumed 2026-12-03, not confirmed (R-3.1.56): the fix never rewrites a note with git's
+    // markers, so a project whose move would rewrite a link in one is left for a person.
+    let project = "---\ntype: project\n---\n# Website relaunch\n- [ ] in it\n";
+    let notes =
+        "# Notes\n<<<<<<< HEAD\n- see [[Website]]\n=======\n- read [[Website]]\n>>>>>>> a1b2c3\n";
+    let (mut s, fs) = session(&[("projects/Website.md", project), ("Notes.md", notes)]);
+    assert_eq!(s.fix_project_notes(&APP).unwrap().changes.len(), 0);
+    assert_eq!(
+        fs.read(&vp("projects/Website.md")).unwrap().unwrap(),
+        project.as_bytes()
+    );
+    assert_eq!(fs.read(&vp("Notes.md")).unwrap().unwrap(), notes.as_bytes());
+    assert!(!fs.exists(&vp("projects/Website/index.md")).unwrap());
+}
+
 fn arb_repeat() -> impl proptest::strategy::Strategy<Value = RepeatData> {
     use proptest::prelude::*;
     const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];

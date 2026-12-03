@@ -9,6 +9,7 @@
 
 mod case_rename;
 mod config;
+pub mod device;
 mod env;
 mod fs;
 mod guide;
@@ -34,6 +35,7 @@ pub use config::{
     MIN_HISTORY_DAYS, VaultConfig, checked_statuses, daily_note_path, default_statuses, edit_agent,
     edit_int_key, edit_key, valid_agent_label, weekday_name,
 };
+pub use device::{DEVICE_STAMP, DeviceId, Foreign};
 #[cfg(not(target_arch = "wasm32"))]
 pub use env::SystemClock;
 pub use env::{Clock, ManualClock, OsIdGen};
@@ -262,6 +264,18 @@ struct Inner {
     /// Why refreshing the managed block of `AGENTS.md` at the open failed
     /// ([`Vault::guide_error`]).
     guide_error: std::sync::OnceLock<VaultError>,
+    /// Per-computer state from another device that the open found (R-3.3.116).
+    foreign: std::sync::OnceLock<Foreign>,
+    /// Whether this open told Dropbox to leave the `.allmend/local` it made alone (R-3.3.118).
+    dropbox_excluded_now: std::sync::OnceLock<bool>,
+    /// The sync tools the vault's folder is in, found on first use (R-3.3.118).
+    sync_tools: std::sync::OnceLock<Vec<crate::sync_tools::SyncTool>>,
+    /// The computer names known to share the vault, read on first use and again by
+    /// [`Vault::refresh_computer_names`] (R-3.1.86).
+    computer_names: std::sync::Mutex<Option<Vec<String>>>,
+    /// Why checking the device stamp or writing `.allmend/.gitignore` at the open failed
+    /// ([`Vault::device_error`]).
+    device_error: std::sync::OnceLock<VaultError>,
     /// What an agent's writes record beside its actor (R-3.3.111): set by the CLI for its run
     /// and by the MCP server for each call ([`Vault::agent_details_scope`]).
     agent_details: Mutex<Option<AgentDetails>>,
@@ -312,6 +326,13 @@ fn config_path() -> VaultPath {
     VaultPath::new(CONFIG_PATH).unwrap_or_else(|_| unreachable!())
 }
 
+/// `.allmend/.gitignore` (R-3.3.117).
+pub const GITIGNORE_PATH: &str = concat!(vault_dir!(), "/.gitignore");
+
+fn gitignore_path() -> VaultPath {
+    VaultPath::new(GITIGNORE_PATH).unwrap_or_else(|_| unreachable!())
+}
+
 impl Vault {
     /// Creates a vault (R-3.3.3): `.allmend/config.toml`, `AGENTS.md`, the inbox and the default
     /// views. Files that already exist are left as they are; each new file is a change by
@@ -338,10 +359,12 @@ impl Vault {
             None => default_statuses(),
         });
         let vault = Self::from_parts(fs, config, env);
+        vault.settle_device();
         let config_text = vault.config().to_toml();
         let mut files: Vec<(VaultPath, &str)> = vec![
             (config_path(), config_text.as_str()),
             (vault.config().inbox.clone(), templates::INBOX_MD),
+            (gitignore_path(), templates::GITIGNORE),
         ];
         for (path, text) in templates::INIT_FILES {
             files.push((VaultPath::new(path)?, text));
@@ -375,7 +398,177 @@ impl Vault {
         if let Err(e) = vault.refresh_agents_guide() {
             let _ = vault.inner.guide_error.set(e);
         }
+        // A vault folder on this computer keeps git away from its per-computer state
+        // (R-3.3.117); a failure is a warning, as above.
+        if let Err(e) = vault.ensure_gitignore() {
+            let _ = vault.inner.device_error.set(e);
+        }
         Ok(vault)
+    }
+
+    /// Tells Dropbox to leave `.allmend/local` alone when the vault is in a Dropbox folder and
+    /// this open is about to make that folder, so nothing in it was ever synced (R-3.3.118), then
+    /// checks the device stamp (R-3.3.115, R-3.3.116). A failure is kept for
+    /// [`Vault::open_warnings`] and never stops the open.
+    fn settle_device(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.exclude_new_local_from_dropbox();
+        match device::settle(self.inner.fs.as_ref()) {
+            Ok(Some(foreign)) => {
+                let _ = self.inner.foreign.set(foreign);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let _ = self.inner.device_error.set(VaultError::Fs(e));
+            }
+        }
+    }
+
+    /// Makes `.allmend/local` with Dropbox's ignore attribute when the vault is in a Dropbox
+    /// folder and has none yet (R-3.3.118). An existing folder is left to the person (the
+    /// notice): Dropbox removes a folder it is told to ignore from the other computers, where
+    /// it may be in use (docs/spikes/2026-12-03-bring-your-own-sync.md §3).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn exclude_new_local_from_dropbox(&self) {
+        use crate::sync_tools::SyncTool;
+        // None when a part of it is a symbolic link or a file: nothing is made where it points.
+        let Some(local) = self.inner.fs.local_dir() else {
+            return;
+        };
+        if std::fs::symlink_metadata(&local).is_ok()
+            || !self.sync_tools().contains(&SyncTool::Dropbox)
+        {
+            return;
+        }
+        let done = std::fs::create_dir_all(&local)
+            .and_then(|()| crate::sync_tools::exclude_from_dropbox(&local));
+        match done {
+            Ok(()) => {
+                let _ = self.inner.dropbox_excluded_now.set(true);
+            }
+            Err(e) => {
+                let _ = self.inner.device_error.set(VaultError::Fs(FsError::io(
+                    "exclude from Dropbox",
+                    &local.display(),
+                    &e,
+                )));
+            }
+        }
+    }
+
+    /// Per-computer state from another device that this open found, if any (R-3.3.116): the
+    /// app tells the person once (R-3.6.141).
+    #[must_use]
+    pub fn foreign(&self) -> Option<&Foreign> {
+        self.inner.foreign.get()
+    }
+
+    /// Whether this open made `.allmend/local` and told Dropbox to leave it alone (R-3.3.118).
+    #[must_use]
+    pub fn dropbox_excluded_now(&self) -> bool {
+        self.inner
+            .dropbox_excluded_now
+            .get()
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// The sync tools the vault's folder on this computer is in (R-3.3.118), in
+    /// [`crate::sync_tools::TOOLS`] order: none for storage that is no local folder. The
+    /// conflict-copy names of an uncertain tool count only in its folder (R-3.1.86).
+    #[must_use]
+    pub fn sync_tools(&self) -> &[crate::sync_tools::SyncTool] {
+        self.inner.sync_tools.get_or_init(|| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(root) = self.inner.fs.root_dir() {
+                return crate::sync_tools::detect(&root, &|name| std::env::var_os(name))
+                    .into_iter()
+                    .map(|d| d.tool)
+                    .collect();
+            }
+            Vec::new()
+        })
+    }
+
+    /// The names of the computers known to share this vault (R-3.1.86): this computer's and
+    /// those its device stamp recorded (R-3.3.116), read on first use and again by
+    /// [`Vault::refresh_computer_names`]. A `OneDrive` copy is one for certain only when its
+    /// computer name is one of them.
+    #[must_use]
+    pub fn computer_names(&self) -> Vec<String> {
+        let mut names = self
+            .inner
+            .computer_names
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        names
+            .get_or_insert_with(|| device::known_names(self.inner.fs.as_ref()))
+            .clone()
+    }
+
+    /// Reads the computer names from the device stamp again: `OneDrive` brings another
+    /// computer's name into it while the vault is open (R-3.1.86). Whether they changed since
+    /// they were last read; `false` when they were never read. A stamp that cannot be read or
+    /// parsed just now keeps the names known until then, so a passing read failure never turns
+    /// hidden copies back into notes.
+    pub fn refresh_computer_names(&self) -> bool {
+        let Some(fresh) = device::read_known_names(self.inner.fs.as_ref()) else {
+            return false;
+        };
+        let mut names = self
+            .inner
+            .computer_names
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let changed = names.as_ref().is_some_and(|n| *n != fresh);
+        *names = Some(fresh);
+        changed
+    }
+
+    /// Where a file's name is judged a sync tool's conflict copy (R-3.1.86): the tools the
+    /// vault's folder is in and `hosts`, the computer names known to share it
+    /// ([`Vault::computer_names`]).
+    #[must_use]
+    pub fn copy_context<'a>(&'a self, hosts: &'a [String]) -> crate::sync_tools::CopyContext<'a> {
+        crate::sync_tools::CopyContext {
+            active: self.sync_tools(),
+            hosts,
+        }
+    }
+
+    /// Why checking the device stamp or writing `.allmend/.gitignore` failed at the open, if it
+    /// did (R-3.3.116, R-3.3.117). The vault opened anyway.
+    #[must_use]
+    pub fn device_error(&self) -> Option<&VaultError> {
+        self.inner.device_error.get()
+    }
+
+    /// Writes `.allmend/.gitignore` (`local/` and the set-aside folders) as `system` when the
+    /// vault is a folder on this computer and the file is missing (R-3.3.117); an existing file
+    /// is left as it is, whatever it says. `None` when nothing was written. Storage that is no
+    /// local folder (the server's store, the browser) and a synced vault whose member can't
+    /// write are left alone, as for the guide (R-3.3.72).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn ensure_gitignore(&self) -> Result<Option<ChangeRecord>, VaultError> {
+        if self.inner.fs.local_dir().is_none() {
+            return Ok(None);
+        }
+        if self.member_cannot_write() {
+            return Ok(None);
+        }
+        let path = gitignore_path();
+        if self.inner.fs.exists(&path)? {
+            return Ok(None);
+        }
+        let outcome = self.write(
+            &path,
+            None,
+            &NewContent::Text(templates::GITIGNORE.to_owned()),
+            &Actor::System,
+        )?;
+        Ok(outcome.change().cloned())
     }
 
     /// Replaces the managed block of the root `AGENTS.md` with this version's, as the actor
@@ -389,10 +582,7 @@ impl Vault {
     /// # Errors
     /// Storage errors.
     pub fn refresh_agents_guide(&self) -> Result<Option<ChangeRecord>, VaultError> {
-        let role = crate::sync::SyncState::load(self.inner.fs.as_ref())
-            .ok()
-            .and_then(|state| state.role);
-        if role.is_some_and(|role| !role.can_write()) {
+        if self.member_cannot_write() {
             return Ok(None);
         }
         let path = VaultPath::new("AGENTS.md")?;
@@ -414,6 +604,16 @@ impl Vault {
         Ok(outcome.change().cloned())
     }
 
+    /// Whether this is a synced vault whose member, as the server last reported it, can't write
+    /// (a viewer): the server would refuse what an open writes by itself (R-3.3.72, R-3.3.117).
+    /// No stored role (a local vault, one never synced, a sync state that can't be read) can.
+    fn member_cannot_write(&self) -> bool {
+        crate::sync::SyncState::load(self.inner.fs.as_ref())
+            .ok()
+            .and_then(|state| state.role)
+            .is_some_and(|role| !role.can_write())
+    }
+
     /// Why refreshing the managed block of `AGENTS.md` failed at the open, if it did
     /// (R-3.3.72). The vault opened anyway; the caller reports it as a warning.
     #[must_use]
@@ -431,6 +631,9 @@ impl Vault {
         let text = to_text(&path, fs.read(&path)?)?.ok_or(VaultError::NotInitialised)?;
         let config = VaultConfig::parse(&text)?;
         let vault = Self::from_parts(fs, config, env);
+        // Per-computer state from another device goes aside before anything reads it: its
+        // case-rename record, search index and lock folder are another computer's (R-3.3.116).
+        vault.settle_device();
         // A case-only rename that stopped between its two steps left files under temporary
         // names; they are put back before anything reads the vault (R-3.3.5). A failure
         // (read-only storage, a permission problem) never stops the vault opening: the files
@@ -474,10 +677,16 @@ impl Vault {
         let guide = self.guide_error().map(|e| {
             format!("refreshing the guide in AGENTS.md failed, it was left as it was: {e}")
         });
+        let device = self.device_error().map(|e| {
+            format!(
+                "checking which computer `.allmend/local` belongs to, or writing `.allmend/.gitignore`, failed; the next open tries again: {e}"
+            )
+        });
         compaction
             .into_iter()
             .chain(case_rename)
             .chain(guide)
+            .chain(device)
             .collect()
     }
 
@@ -508,6 +717,11 @@ impl Vault {
                 compaction_error: std::sync::OnceLock::new(),
                 case_rename_error: std::sync::OnceLock::new(),
                 guide_error: std::sync::OnceLock::new(),
+                foreign: std::sync::OnceLock::new(),
+                dropbox_excluded_now: std::sync::OnceLock::new(),
+                sync_tools: std::sync::OnceLock::new(),
+                computer_names: std::sync::Mutex::new(None),
+                device_error: std::sync::OnceLock::new(),
                 agent_details: Mutex::new(None),
             }),
         }

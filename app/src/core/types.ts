@@ -1692,6 +1692,91 @@ export interface ConflictSide {
   readonly at: string;
 }
 
+// Bring your own sync (docs/proposals/bring-your-own-sync.md): what file sync tools and git leave.
+
+/** sync_tools `SyncTool`: a file sync tool, by its stable name (never translated). */
+export type SyncTool = "dropbox" | "syncthing" | "icloud_drive" | "onedrive" | "google_drive" | "git";
+
+/** session::api `SyncConflictSource`: a tool's conflict copy (R-3.1.86) or git's markers in the note (R-3.1.87). */
+export type SyncConflictSource =
+  | { readonly kind: "copy"; readonly copy: NotePath; readonly tool: SyncTool }
+  | { readonly kind: "markers"; readonly ours: string; readonly theirs: string };
+
+/**
+ * session::api `SyncConflict` as the conflict card shows it (R-3.6.142), with `differences`, the
+ * line comparison the shell adds (`SyncConflictCard`, app/src-tauri/src/core.rs): `removed` only
+ * in this note, `added` only in the other version.
+ */
+export interface SyncConflict {
+  readonly vault: VaultId;
+  readonly path: NotePath;
+  readonly note_title: string;
+  readonly source: SyncConflictSource;
+  readonly this_text: string;
+  readonly this_hash: ContentHash;
+  readonly other_text: string;
+  /** With markers: the note's hash again. */
+  readonly other_hash: ContentHash;
+  /** What Merge writes (R-3.4.31). */
+  readonly merged: string;
+  /** How many conflict callouts Merge writes. */
+  readonly merge_conflicts: number;
+  readonly differences: readonly DiffLine[];
+}
+
+/** session::api `SyncConflictChoice`. */
+export type SyncConflictChoice = "merge" | "keep_this" | "keep_other";
+
+/** session::api `ResolveSyncConflict`: the hashes as shown, so a version changed since is refused (`conflict`). */
+export interface ResolveSyncConflict {
+  readonly path: NotePath;
+  /** The copy; null for git's markers. */
+  readonly copy: NotePath | null;
+  readonly choice: SyncConflictChoice;
+  readonly this_hash: ContentHash;
+  readonly other_hash: ContentHash;
+}
+
+/** session::api `SyncNotice` (R-3.6.141). */
+export interface SyncNotice {
+  readonly vault: VaultId;
+  /** The tools found, git left out. */
+  readonly tools: readonly SyncTool[];
+  /** The tools that can't be told to skip `.allmend/local`. */
+  readonly cannot_exclude: readonly SyncTool[];
+  /** Whether Dropbox's ignore attribute is set on `.allmend/local`. */
+  readonly dropbox_excluded: boolean;
+  /** Whether this open made `.allmend/local` and set the attribute itself (R-3.3.118): the notice says so. */
+  readonly dropbox_excluded_now: boolean;
+  /** The line for the Syncthing folder's `.stignore`, when it is not there yet. */
+  readonly stignore_line: string | null;
+  /** Another computer's state this open found (R-3.3.116). */
+  readonly foreign: { readonly from_device: string } | null;
+}
+
+/** session::api `GitSetup` (R-3.3.120). */
+export interface GitSetup {
+  readonly vault: VaultId;
+  readonly repository: string;
+  readonly attributes_needed: boolean;
+  readonly attributes_line: string;
+  /** The repository's config file. */
+  readonly config: string;
+  readonly config_needed: boolean;
+  /**
+   * The driver the config's `[merge "allmend"]` names now when it is not this program's (an allmend that moved): its
+   * `driver` line is rewritten. Empty when the section names no driver; `null` when there is no such section or it
+   * names this program.
+   */
+  readonly config_driver: string | null;
+  readonly config_section: string;
+  /** Whether this call wrote it. */
+  readonly written: boolean;
+}
+
+/** The shell's `GitMerge` (R-3.6.143): what setting up git's merge writes, or no CLI in this build to run it. */
+export type GitMerge = ({ readonly kind: "ready" } & GitSetup) | { readonly kind: "no_cli"; readonly repository: string };
+
 /** 06-ux "Sync status". `local` is a vault with no server (phase 1). */
 export type SyncStatus =
   | { readonly state: "local" }

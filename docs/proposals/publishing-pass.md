@@ -287,7 +287,14 @@ Scope: every object reachable from any ref (`--all`: `main`, `origin/main`, and 
 
 ## Q-a. Answers
 
-<!-- Filled in when the owner answers. -->
+- "your recommendation on all." (product owner, 2026-12-03), given on the open list: Q1–Q6 and Q12
+  as assumed (confirmed); Q7 (a) publish `.agents/` and `.claude/review/`; Q8 (a) never push
+  `refs/review/*`, delete the six snapshot refs, then `git gc --prune=now` (the owner had backed up
+  the local notes first, 2026-12-03); Q9 (a) the licence line in Settings and the About box, before
+  the release; Q10 (a) no GPL-family dependency until one is needed; Q11 (a) third-party notices in
+  every bundle, before the release. Also: rewrite the history to remove
+  `docs/proposals/business-model.md` before the first public push (the agent's recommendation,
+  2026-12-03; the owner force-pushes `main`).
 
 ## Built
 

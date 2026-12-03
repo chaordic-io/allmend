@@ -39,6 +39,32 @@ pub enum Command {
         /// The IANA timezone for dates without one (default: UTC).
         #[arg(long, default_value = "UTC")]
         timezone: String,
+        // R-3.3.120.
+        /// Also have git merge the vault's notes with Allmend's merge, which never drops text:
+        /// `*.md merge=allmend` in the vault's `.gitattributes` and the driver in the
+        /// repository's `.git/config`. Run it on every clone. On a vault that exists, does only
+        /// this.
+        #[arg(long)]
+        git: bool,
+        /// With `--git`: show what it would write and write nothing (on a folder that is no
+        /// vault yet, not the vault either).
+        #[arg(long, requires = "git")]
+        dry_run: bool,
+    },
+    // R-3.3.119.
+    /// git's merge driver for notes (`.gitattributes` `merge=allmend`): merges `<ours>` with
+    /// `<theirs>` from `<base>` and writes the result into `<ours>`; clashes stay in the note
+    /// as a conflict callout, so git never stops on a note. Set up by `allmend init --git`.
+    #[command(name = "merge-driver")]
+    MergeDriver {
+        /// git's `%O`: the common version.
+        base: PathBuf,
+        /// git's `%A`: this side, where the merge is written.
+        ours: PathBuf,
+        /// git's `%B`: the other side.
+        theirs: PathBuf,
+        /// git's `%P`: the note's path in the repository.
+        path: String,
     },
     /// Add a task from natural language: `allmend add "Call Bob tomorrow 3pm #work p1"`.
     Add {

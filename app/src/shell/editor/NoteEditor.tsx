@@ -27,6 +27,8 @@ import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
 import { AppStateProvider, useAppState, useInVault, type AppState } from "../AppState";
 import { ConflictCard } from "../ConflictCard";
+import { useConflicts } from "../SharedConflicts";
+import { SyncConflictCard, syncConflictKey } from "../SyncConflictCard";
 import { EmptyState } from "../EmptyState";
 import { CoreErrorMessage, useReportError } from "../CoreErrorMessage";
 import { ERROR_MESSAGES } from "../errors";
@@ -1238,9 +1240,27 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const procedureItems = useProcedureItems(vault.id);
 
   const backlinks = useLoad(() => core.backlinks(vault.id, path), [core, vault.id, path, revision]);
-  // This note's conflict cards (R-3.6.22): its vault's, not another vault's note at the same path.
-  const conflicts = useLoad(() => core.listConflicts({ kind: "vault", vault: vault.id }), [core, vault.id, revision]);
-  const mine = conflicts.status === "ready" ? conflicts.value.filter((c) => c.vault === vault.id && c.path === path) : [];
+  // After a sync conflict's choice (or its undo) on this note's card, the editor reads the note
+  // again: the core tells of no write of its own, and an edit typed meanwhile is kept (E13).
+  const rereadNote = useCallback(() => {
+    const note = shared.current;
+    if (note === null) return;
+    const editsBefore = note.edits;
+    core.readNote(vault.id, path).then(
+      (doc) => {
+        note.applyIfUntouched(doc, editsBefore);
+      },
+      (raw: unknown) => {
+        setSaveError(toCoreError(raw));
+      },
+    );
+  }, [core, vault.id, path]);
+  // This note's conflict cards (R-3.6.22): its vault's, not another vault's note at the same
+  // path; from the lists the whole app shares (SharedConflicts).
+  const conflicts = useConflicts();
+  const mine = conflicts.callouts.status === "ready" ? conflicts.callouts.value.filter((c) => c.vault === vault.id && c.path === path) : [];
+  // A sync tool's copy of this note, or git's markers in it (R-3.6.142).
+  const mineSynced = conflicts.synced.status === "ready" ? conflicts.synced.value.filter((c) => c.vault === vault.id && c.path === path) : [];
 
   if (state !== "loading" && state !== "ready") {
     return state.code === "notFound" ? (
@@ -1365,6 +1385,9 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             {t("editor.saveFailed", { reason: t(ERROR_MESSAGES[saveError.code]) })}
           </p>
         )}
+        {mineSynced.map((conflict) => (
+          <SyncConflictCard key={syncConflictKey(conflict)} conflict={conflict} showNote={false} onWritten={rereadNote} />
+        ))}
         {mine.map((conflict) => (
           <ConflictCard key={conflict.id} conflict={conflict} showNote={false} />
         ))}

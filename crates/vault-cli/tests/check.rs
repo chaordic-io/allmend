@@ -37,6 +37,7 @@ impl From<std::process::Output> for Run {
 /// (E9).
 fn allmend(cwd: &Path, args: &[&str]) -> Run {
     let mut cmd = Command::new(BIN);
+    cmd.envs(test_support::no_user_data());
     cmd.current_dir(cwd)
         .env("ALLMEND_LOG", "error")
         .env("TZ", "UTC");

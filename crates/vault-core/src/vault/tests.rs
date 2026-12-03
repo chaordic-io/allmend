@@ -61,7 +61,8 @@ fn text(s: &str) -> NewContent {
 #[test]
 fn r_3_3_3_init_creates_the_layout() {
     // R-3.3.3; views/By project.md since
-    // docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md.
+    // docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md;
+    // `.allmend/.gitignore` since R-3.3.117 (docs/proposals/bring-your-own-sync.md §3.1).
     let (fs, vault) = new_vault();
     let files: Vec<String> = fs
         .list()
@@ -73,6 +74,7 @@ fn r_3_3_3_init_creates_the_layout() {
     assert_eq!(
         files,
         [
+            ".allmend/.gitignore",
             ".allmend/config.toml",
             "AGENTS.md",
             "Inbox.md",
@@ -93,9 +95,9 @@ fn r_3_3_3_init_creates_the_layout() {
     assert!(
         config.contains("name = \"Personal\"") && config.contains("timezone = \"Europe/London\"")
     );
-    // Each file is a change by the init actor (six files since the By project view).
+    // Each file is a change by the init actor (seven files since `.allmend/.gitignore`).
     let records = vault.history().records().unwrap();
-    assert_eq!(records.len(), 6);
+    assert_eq!(records.len(), 7);
     assert!(
         records
             .iter()

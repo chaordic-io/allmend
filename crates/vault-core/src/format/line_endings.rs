@@ -3,10 +3,9 @@
 //! text replaces the note (R-3.1.4, R-3.3.43).
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use super::lines::Lines;
-use crate::diff::matches;
+use crate::diff::line_matches;
 
 /// The line ending of `text` that lines the core adds to it take (R-3.1.4): CRLF when most of its
 /// lines that end in a terminator end in CRLF, else LF. An empty note, or one whose only line has
@@ -69,14 +68,11 @@ pub fn keep_line_endings<'a>(reference: &str, text: &'a str) -> Cow<'a, str> {
     }
     let old = split(reference);
     let new = split(text);
-    let mut table = HashMap::new();
-    let a = intern(&mut table, &old);
-    let b = intern(&mut table, &new);
     // For each new line, the old line whose terminator it takes: its match, or, inside a
     // changed stretch, the old line at the same place in that stretch.
     let mut source: Vec<Option<usize>> = vec![None; new.len()];
     let mut from = (0, 0);
-    for (i, j) in matches(&a, &b)
+    for (i, j) in line_matches(&old, &new, |&(content, _)| content)
         .into_iter()
         .chain(std::iter::once((old.len(), new.len())))
     {
@@ -108,17 +104,6 @@ pub fn keep_line_endings<'a>(reference: &str, text: &'a str) -> Cow<'a, str> {
         }
     }
     Cow::Owned(out)
-}
-
-/// The ids of `lines`' texts in `table`, equal texts getting the same id.
-fn intern<'s>(table: &mut HashMap<&'s str, u32>, lines: &[(&'s str, &str)]) -> Vec<u32> {
-    lines
-        .iter()
-        .map(|&(content, _)| {
-            let next = u32::try_from(table.len()).unwrap_or(u32::MAX);
-            *table.entry(content).or_insert(next)
-        })
-        .collect()
 }
 
 /// Each line's text and terminator. A byte order mark stays in the first line's text, so the

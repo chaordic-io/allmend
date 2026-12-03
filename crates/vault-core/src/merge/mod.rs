@@ -30,6 +30,8 @@ pub use binary::{
 };
 pub use doc::{NoteVersion, SIMILARITY_THRESHOLD, match_versions};
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
 
 use crate::paths::VaultPath;
@@ -232,6 +234,97 @@ fn strip(s: &str) -> &str {
 
 /// The UTF-8 byte order mark a note may start with (R-3.1.4).
 const BOM: &str = "\u{FEFF}";
+
+/// Merges two versions of a note that have no known common version (R-3.4.31): a note and a
+/// sync tool's conflict copy of it, or the two sides of git's conflict markers when git wrote
+/// no base. The lines both have, in the same order (a longest common subsequence), stand for
+/// the base; where both versions have something else between two of them, the base has a line
+/// neither has, so the two count as both changed and [`merge3`]'s rules apply: what only one
+/// version has is kept, and clashing text keeps `local` in place with `other` in a conflict
+/// callout. Nothing either version has is dropped (R-3.4.14). Equal versions give `local`.
+#[must_use]
+pub fn merge_without_base(local: &str, other: &str, ctx: &MergeContext) -> MergeResult {
+    if local == other {
+        return MergeResult::unchanged(local);
+    }
+    let a = split_keep_ends(local);
+    let b = split_keep_ends(other);
+    // The comparison ignores how lines end: a copy written on another system (or by git with
+    // `autocrlf`) may end them otherwise (R-3.4.31).
+    let pairs = crate::diff::line_matches(&a, &b, ending_aside);
+    // The shared lines stand for the base, so they read the same in all three versions: in
+    // `other` they take `local`'s bytes, and the lines only `other` has end as `local`'s lines
+    // do (R-3.1.4), so the endings alone are no change and the note keeps one line ending.
+    let other = &same_endings(local, &a, &b, &pairs);
+    let sentinel = gap_marker(local, other);
+    let mut base = String::new();
+    let (mut i, mut j) = (0, 0);
+    let mut gaps = 0usize;
+    let mut gap = |base: &mut String, both: bool| {
+        if both {
+            gaps += 1;
+            let _ = writeln!(base, "{sentinel}{gaps}");
+        }
+    };
+    for (x, y) in pairs {
+        gap(&mut base, x > i && y > j);
+        let line = a[x];
+        base.push_str(line);
+        if !line.ends_with('\n') {
+            base.push('\n');
+        }
+        (i, j) = (x + 1, y + 1);
+    }
+    gap(&mut base, a.len() > i && b.len() > j);
+    merge3(&base, local, other, ctx)
+}
+
+/// `other` (its lines `b`) with each line it shares with `local` (its lines `a`, matched by
+/// `pairs`) spelled as in `local`, and each other line's line break as `local`'s lines end
+/// ([`crate::format::dominant_ending`]). A last line without one stays without; a text with no
+/// line break in `local` to go by is left as it is.
+fn same_endings(local: &str, a: &[&str], b: &[&str], pairs: &[(usize, usize)]) -> String {
+    let ending = crate::format::dominant_ending(local);
+    let local_has_breaks = local.contains(['\n', '\r']);
+    let mut shared = vec![None; b.len()];
+    for &(x, y) in pairs {
+        shared[y] = Some(x);
+    }
+    let mut out = String::with_capacity(b.iter().map(|l| l.len()).sum());
+    for (y, line) in b.iter().enumerate() {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let has_break = body.len() < line.len();
+        match shared[y].map(|x| a[x]) {
+            // A shared line takes local's bytes, unless only one of the two ends the text.
+            Some(l) if has_break == (l.len() > body.len()) => out.push_str(l),
+            _ if has_break && local_has_breaks => {
+                out.push_str(body);
+                out.push_str(ending);
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// A line without its line break, as lines are compared ([`merge_without_base`]).
+fn ending_aside<'l>(line: &&'l str) -> &'l str {
+    line.trim_end_matches(['\n', '\r'])
+}
+
+/// `text`'s lines with their terminators.
+fn split_keep_ends(text: &str) -> Vec<&str> {
+    text.split_inclusive('\n').collect()
+}
+
+/// A line start neither version has: what [`merge_without_base`]'s base puts in each gap.
+fn gap_marker(local: &str, other: &str) -> String {
+    let mut marker = String::from("\u{1}allmend-gap\u{1}");
+    while local.contains(&marker) || other.contains(&marker) {
+        marker.push('\u{1}');
+    }
+    marker
+}
 
 /// Reverts the change `before → after` on top of `head` (R-3.4.16): the inverse change merged
 /// onto the head with [`merge3`], so edits made since are kept. `ctx.remote` is the undoing

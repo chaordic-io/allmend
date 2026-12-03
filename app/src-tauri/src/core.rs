@@ -32,12 +32,14 @@ use vault_core::session::api::{
     SearchResult, Stats, StatsRequest, StatusChoice, TaskAddress, TaskDetail, TaskQuery,
     TaskQueryResult, UndoSince, VaultLocation, VaultSummary, VersionText,
 };
+use vault_core::session::api::{DiffLine, GitSetup, ResolveSyncConflict, SyncConflict, SyncNotice};
 use vault_core::session::{
     ApiError, ContextOptions, ContextPack, PdfScanner, Session, WithSession, merge,
 };
+use vault_core::vault::device::{ensure_user_device, user_device_file};
 use vault_core::vault::{
-    AgentChange, ContentHash, NativeFs, OsIdGen, SystemClock, VAULT_DIR, VaultConfig, VaultEnv,
-    WatchEvent, WatchOptions, Watcher,
+    AgentChange, ContentHash, DeviceId, NativeFs, OsIdGen, SystemClock, VAULT_DIR, VaultConfig,
+    VaultEnv, WatchEvent, WatchOptions, Watcher,
 };
 
 /// The event every `CoreEvent` goes out as (`app/src/core/tauri.ts` `CORE_EVENT`).
@@ -95,6 +97,8 @@ pub struct OpenVault {
     probes: Mutex<HashSet<String>>,
     /// The background reading of the vault's PDFs (R-3.2.48), stopped with the vault.
     pdfs: Mutex<Option<PdfScanner>>,
+    /// This computer's device, as the vault was opened with it (R-3.3.115).
+    device: Option<DeviceId>,
 }
 
 impl std::fmt::Debug for OpenVault {
@@ -117,6 +121,13 @@ impl OpenVault {
         &self.root
     }
 
+    /// Another view of the vault's folder for the shell's own writes (the sandbox check),
+    /// stamped with this computer's device as the session's is (R-3.3.115).
+    #[must_use]
+    pub fn native_fs(&self) -> NativeFs {
+        native_fs_for(&self.root, self.device.as_ref())
+    }
+
     /// The vault in `root`, opened as the app opens one, without a watcher: for tests of what
     /// takes changes in.
     ///
@@ -124,7 +135,7 @@ impl OpenVault {
     /// When the folder can't be opened.
     #[cfg(test)]
     pub(crate) fn for_tests(root: &Path) -> Self {
-        let session = open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
+        let session = open_session("v", root, None, None).unwrap_or_else(|e| panic!("{e}"));
         Self {
             id: "v".into(),
             root: root.to_path_buf(),
@@ -133,6 +144,7 @@ impl OpenVault {
             watcher: Mutex::new(None),
             probes: Mutex::new(HashSet::new()),
             pdfs: Mutex::new(None),
+            device: None,
         }
     }
 
@@ -238,6 +250,9 @@ pub struct Vaults {
     /// The PDF helper the vaults opened from now on read with; `None` is the app's own,
     /// [`bundled_pdf_helper`].
     pdf_helper: Mutex<Option<Helper>>,
+    /// This computer's device (R-3.3.115), which every vault opened from now on is opened
+    /// with; `None` (tests, or an id that could not be made) opens them without one.
+    device: Mutex<Option<DeviceId>>,
 }
 
 /// Marks the startup opens done when dropped, also when they panicked
@@ -329,6 +344,41 @@ impl Vaults {
     /// sidecar: for a shell whose program has no `allmend` beside it (the tests' binaries).
     pub fn set_pdf_helper(&self, helper: Helper) {
         *lock(&self.pdf_helper) = Some(helper);
+    }
+
+    /// Opens the vaults opened from now on with `device` (R-3.3.115).
+    pub fn set_device(&self, device: Option<DeviceId>) {
+        *lock(&self.device) = device;
+    }
+
+    /// Makes (or reads) this user account's device in its local data folder and opens the
+    /// vaults from now on with it (R-3.3.115): the app's start, before it opens any vault.
+    /// When it can't be made, the vaults open without one, after one warning: never a failed
+    /// open.
+    pub fn use_user_device(&self) {
+        self.use_device_file(user_device_file(|name| std::env::var_os(name)));
+    }
+
+    /// [`Vaults::use_user_device`] with the device file at `file` (`None`: no data folder).
+    pub fn use_device_file(&self, file: Option<PathBuf>) {
+        let made = file
+            .ok_or_else(|| std::io::Error::other("the user's data folder is unknown"))
+            .and_then(|path| ensure_user_device(&path));
+        match made {
+            Ok(device) => self.set_device(Some(device)),
+            Err(error) => {
+                tracing::warn!(
+                    "this computer's device id could not be made, vaults open without one: {error}"
+                );
+                self.set_device(None);
+            }
+        }
+    }
+
+    /// The device the vaults opened now are opened with.
+    #[must_use]
+    pub fn device(&self) -> Option<DeviceId> {
+        lock(&self.device).clone()
     }
 
     /// The PDF helper a vault opened now reads with.
@@ -511,7 +561,8 @@ impl Vaults {
             }
             return Ok(open);
         }
-        let session = open_session(&id, &root, statuses)?;
+        let device = self.device();
+        let session = open_session(&id, &root, statuses, device.as_ref())?;
         let watcher = Watcher::start(session.vault().clone(), &root, WatchOptions::default())
             .map_err(|e| ApiError::io(e.to_string()))?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -523,6 +574,7 @@ impl Vaults {
             watcher: Mutex::new(None),
             probes: Mutex::new(HashSet::new()),
             pdfs: Mutex::new(None),
+            device,
         });
         open.start_pdfs(self.pdf_helper());
         let thread = std::thread::spawn({
@@ -764,14 +816,30 @@ pub fn without_verbatim_prefix(path: &str) -> Option<String> {
     drive.then(|| rest.to_owned())
 }
 
-fn open_session(id: &str, root: &Path, statuses: Option<&[String]>) -> Result<Session, ApiError> {
+/// The vault's folder at `root` as the app writes it: stamped with this computer's device and
+/// this computer (R-3.3.115, R-3.3.116, R-3.1.86). The session and the shell's own writes (the
+/// sandbox check) both use it, so they judge the vault alike.
+fn native_fs_for(root: &Path, device: Option<&DeviceId>) -> NativeFs {
+    NativeFs::new(root)
+        .with_device(device)
+        .with_computer(Some(vault_core::vault::device::this_computer()))
+}
+
+/// The session of the vault in `root`, its storage stamped with `device` (R-3.3.115: the lock
+/// and the per-computer state are judged by it; R-3.3.116: another computer's state is noticed).
+fn open_session(
+    id: &str,
+    root: &Path,
+    statuses: Option<&[String]>,
+    device: Option<&DeviceId>,
+) -> Result<Session, ApiError> {
     let env = || -> Result<VaultEnv, ApiError> {
         Ok(VaultEnv {
             clock: Arc::new(SystemClock),
             id_gen: Box::new(OsIdGen::new().map_err(|e| ApiError::internal(e.to_string()))?),
         })
     };
-    let fs = Arc::new(NativeFs::new(root));
+    let fs = Arc::new(native_fs_for(root, device));
     let session = match Session::open(id, fs.clone(), env()?) {
         Ok(session) => session,
         // A plain folder of notes becomes a vault (R-3.3.3), named after the folder.
@@ -2038,6 +2106,142 @@ pub fn core_sync_status() -> serde_json::Value {
     serde_json::json!({ "state": "local" })
 }
 
+/// A conflict a sync tool or git left, as the conflict card shows it (R-3.6.142): the core's
+/// conflict and what differs between its two versions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncConflictCard {
+    /// The conflict.
+    #[serde(flatten)]
+    pub conflict: SyncConflict,
+    /// What differs, line by line (`removed`: only in this note; `added`: only in the other).
+    pub differences: Vec<DiffLine>,
+}
+
+/// The conflicts sync tools and git left in the vaults of `scope` (R-3.1.86, R-3.1.87,
+/// R-3.6.142), each vault's in path order.
+///
+/// # Errors
+/// `notFound` for a vault that isn't open; storage errors.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_sync_conflicts(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+) -> Result<Vec<SyncConflictCard>, ApiError> {
+    let mut out = Vec::new();
+    for open in vaults.scoped(&scope)? {
+        for conflict in open.session().sync_conflicts()? {
+            out.push(SyncConflictCard {
+                differences: conflict.differences(),
+                conflict,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Resolves a conflict a sync tool or git left as the app (R-3.6.142): Merge, Keep this or
+/// Keep the copy (the other side); each write a change the app's Undo takes back.
+///
+/// # Errors
+/// As the session's `resolve_sync_conflict` (`conflict` when either version changed since).
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_resolve_sync_conflict(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    request: ResolveSyncConflict,
+) -> Result<ApplyResult, ApiError> {
+    vaults
+        .get(&vault)?
+        .session()
+        .resolve_sync_conflict(&request, &ACTOR)
+}
+
+/// The notice about the sync tools the vault's folder is in (R-3.6.141), when this device has
+/// something new to be told; `null` otherwise.
+///
+/// # Errors
+/// `notFound` for a vault that isn't open.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_sync_notice(
+    vaults: State<'_, Vaults>,
+    vault: String,
+) -> Result<Option<SyncNotice>, ApiError> {
+    Ok(vaults.get(&vault)?.session().sync_notice())
+}
+
+/// Hides the sync notice on this device (R-3.6.141).
+///
+/// # Errors
+/// `notFound` for a vault that isn't open; storage errors.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_dismiss_sync_notice(vaults: State<'_, Vaults>, vault: String) -> Result<(), ApiError> {
+    vaults.get(&vault)?.session().dismiss_sync_notice()
+}
+
+/// Tells Dropbox to leave the vault's `.allmend/local` alone (R-3.3.118), at the person's click
+/// after the notice said what follows (R-3.6.141).
+///
+/// # Errors
+/// `notFound` for a vault that isn't open; `unavailable` where the attribute can't be set.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_exclude_from_dropbox(vaults: State<'_, Vaults>, vault: String) -> Result<(), ApiError> {
+    vaults.get(&vault)?.session().exclude_from_dropbox()
+}
+
+/// "Use Allmend's merge with git" (R-3.6.143) for a vault in a git repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GitMerge {
+    /// What setting it up writes, with the CLI the app installs (R-3.6.74) as the driver
+    /// (R-3.3.120); `written` after it wrote it.
+    Ready(GitSetup),
+    /// The repository's top folder: this build carries no `allmend` for git to run, so
+    /// `allmend init --git` from a terminal sets it up.
+    NoCli {
+        /// The repository's top folder.
+        repository: String,
+    },
+}
+
+/// Shows (`apply` false) or writes (`apply` true) what setting up Allmend's merge with git
+/// writes for the vault (R-3.3.120, R-3.6.143), as the app.
+///
+/// # Errors
+/// `unavailable` when the vault is in no git repository; `invalid` to write it with no CLI to
+/// run (no per-user copy, R-3.6.74: the answer is then `no_cli`); else as the session's
+/// `git_setup`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_git_merge<R: Runtime>(
+    app: AppHandle<R>,
+    vaults: State<'_, Vaults>,
+    connect: State<'_, crate::connect::Connect>,
+    vault: String,
+    apply: bool,
+) -> Result<GitMerge, ApiError> {
+    let open = vaults.get(&vault)?;
+    let mut session = open.session();
+    // Only the per-user copy: the driver's path stays in `.git/config` (R-3.6.143).
+    if let Some(cli) = connect.git_cli(&app) {
+        return Ok(GitMerge::Ready(session.git_setup(&cli, apply, &ACTOR)?));
+    }
+    if apply {
+        return Err(ApiError::invalid(
+            "no `allmend` to run as git's merge driver",
+        ));
+    }
+    // Only whether the vault is in a repository: nothing is shown or written with it.
+    let repository = session
+        .git_setup(Path::new(crate::cli_copy::CLI_NAME), false, &ACTOR)?
+        .repository;
+    Ok(GitMerge::NoCli { repository })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2077,14 +2281,14 @@ mod tests {
         let root = dir.path();
         // A plain folder becomes a vault (R-3.3.3).
         let created = crate::logged(|| {
-            open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
+            open_session("v", root, None, None).unwrap_or_else(|e| panic!("{e}"));
         });
         assert_eq!(created, "");
         let marker = root.join(vault_core::history::COMPACTED_PATH);
         let _ = std::fs::remove_file(&marker);
         std::fs::create_dir_all(&marker).unwrap_or_else(|e| panic!("{e}"));
         let log = crate::logged(|| {
-            open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
+            open_session("v", root, None, None).unwrap_or_else(|e| panic!("{e}"));
         });
         test_support::assert_one_warning(
             &log,
@@ -2239,7 +2443,7 @@ mod tests {
         let open = OpenVault::for_tests(root);
         let path = VaultPath::new("Agents.md").unwrap_or_else(|e| panic!("{e}"));
         // Another process: its own session on the folder, claiming as an agent.
-        let mut other = open_session("v", root, None).unwrap_or_else(|e| panic!("{e}"));
+        let mut other = open_session("v", root, None, None).unwrap_or_else(|e| panic!("{e}"));
         let scout = Actor::Agent("scout".into());
         let who = other.claimant(&scout, None, Some("one"));
         let claimed = other

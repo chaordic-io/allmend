@@ -37,6 +37,11 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct NativeFs {
     root: PathBuf,
     atomic_exchange: bool,
+    /// This computer's device (R-3.3.115), when the caller knows it: the lock folder's
+    /// records carry it and the vault's device stamp is checked against it.
+    device: Option<String>,
+    /// This computer (R-3.3.116, R-3.1.86), when the caller knows it.
+    computer: Option<crate::vault::device::Computer>,
     #[cfg(test)]
     seams: Seams,
     /// Test only: where this writer keeps its lock file and lock folder instead of
@@ -97,6 +102,8 @@ impl NativeFs {
                 target_os = "android",
                 target_vendor = "apple"
             )),
+            device: None,
+            computer: None,
             #[cfg(test)]
             seams: Seams::default(),
             #[cfg(test)]
@@ -112,11 +119,30 @@ impl NativeFs {
         Self {
             root: root.into(),
             atomic_exchange: false,
+            device: None,
+            computer: None,
             #[cfg(test)]
             seams: Seams::default(),
             #[cfg(test)]
             locks_at: None,
         }
+    }
+
+    /// The same vault written by the device `device` (R-3.3.115, [`crate::vault::device`]): the
+    /// desktop app and the CLI pass the device of the computer's user account; a writer that has
+    /// none (a sandbox) passes nothing and judges no other device.
+    #[must_use]
+    pub fn with_device(mut self, device: Option<&crate::vault::DeviceId>) -> Self {
+        self.device = device.map(|d| d.as_str().to_owned());
+        self
+    }
+
+    /// The same vault on the computer `computer` (R-3.3.116, R-3.1.86): the desktop app and the
+    /// CLI pass [`crate::vault::device::this_computer`]; tests pass one of their own.
+    #[must_use]
+    pub fn with_computer(mut self, computer: Option<crate::vault::device::Computer>) -> Self {
+        self.computer = computer;
+        self
     }
 
     /// The same vault with its lock file and lock folder in `dir`, out of the other writers'
@@ -556,6 +582,18 @@ impl Fs for NativeFs {
         real_folder(&self.root, LOCAL_DIR.split('/'))
     }
 
+    fn device(&self) -> Option<&str> {
+        self.device.as_deref()
+    }
+
+    fn computer(&self) -> Option<&crate::vault::device::Computer> {
+        self.computer.as_ref()
+    }
+
+    fn root_dir(&self) -> Option<std::path::PathBuf> {
+        Some(self.root.clone())
+    }
+
     fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>, FsError> {
         self.refuse_symlink(path)?;
         Self::read_abs(path, &self.absolute(path)).map_err(|e| self.clash(path, e))
@@ -733,7 +771,7 @@ impl Fs for NativeFs {
         // Taken under the kernel lock, so of the writers on one kernel only one waits for it.
         let held = if seams.lock_dir {
             Some(
-                lease::acquire(&dir, seams.lease)
+                lease::acquire(&dir, seams.lease, self.device.as_deref())
                     .map_err(|e| FsError::io("lock", lease::LOCK_DIR, &e))?,
             )
         } else {

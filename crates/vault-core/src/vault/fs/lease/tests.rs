@@ -86,6 +86,7 @@ fn foreign_record() -> Vec<u8> {
         kernel: Some("another-kernel".into()),
         pidns: None,
         start: None,
+        device: None,
         beat: 7,
     }
     .to_bytes()
@@ -128,10 +129,11 @@ proptest! {
         kernel in proptest::option::of("[0-9a-f-]{1,36}"),
         pidns in proptest::option::of("pid:\\[[0-9]{1,12}\\]"),
         start in proptest::option::of(any::<u64>()),
+        device in proptest::option::of("[0-9a-f]{32}"),
         beat in any::<u64>(),
     ) {
-        // R-3.3.7
-        let record = OwnerRecord { token, pid, kernel, pidns, start, beat };
+        // R-3.3.7, R-3.3.115
+        let record = OwnerRecord { token, pid, kernel, pidns, start, device, beat };
         prop_assert_eq!(OwnerRecord::parse(&record.to_bytes()), Some(record));
     }
 
@@ -191,6 +193,7 @@ fn r_3_3_7_a_holder_is_gone_only_when_known_dead_here() {
         kernel: kernel.map(str::to_owned),
         pidns: pidns.map(str::to_owned),
         start,
+        device: None,
         beat: 0,
     };
     let here = record(Some("k"), Some("pid:[1]"), Some(9));
@@ -1007,4 +1010,186 @@ fn r_3_3_7_release_leaves_nothing_and_writes_outside_the_lock_are_free() {
         .unwrap_err();
     assert_eq!(err, FsError::NotFound(p("x.md")));
     assert_eq!(lock_entries(dir.path()), Vec::<String>::new());
+}
+
+// ---- another device (R-3.3.115) --------------------------------------------------------------
+
+const HERE: &str = "0123456789abcdef0123456789abcdef";
+const THERE: &str = "fedcba9876543210fedcba9876543210";
+
+fn record_of(device: Option<&str>, kernel: Option<&str>) -> OwnerRecord {
+    OwnerRecord {
+        token: "elsewhere".into(),
+        pid: 1,
+        kernel: kernel.map(str::to_owned),
+        pidns: None,
+        start: None,
+        device: device.map(str::to_owned),
+        beat: 7,
+    }
+}
+
+fn writer(root: &Path, device: Option<&str>, lease_ms: u64) -> NativeFs {
+    let mut seams = across_kernels(lease_ms, 50);
+    seams.lease.liveness = false; // only the device may decide at once
+    let device = device.map(|d| crate::vault::DeviceId::parse(d).unwrap());
+    NativeFs::portable(root)
+        .with_seams(seams)
+        .with_device(device.as_ref())
+}
+
+#[test]
+fn r_3_3_115_only_a_record_of_another_device_and_kernel_is_from_elsewhere() {
+    let me = Identity {
+        pid: 5,
+        kernel: Some("k-here".into()),
+        pidns: None,
+        start: None,
+    };
+    let judge = |device: Option<&str>, kernel: Option<&str>, mine: Option<&str>| {
+        from_another_device(&record_of(device, kernel), &me, mine)
+    };
+    assert!(judge(Some(THERE), Some("k-there"), Some(HERE)));
+    assert!(judge(Some(THERE), None, Some(HERE)));
+    // The same device on another kernel: an agent in this computer's VM.
+    assert!(!judge(Some(HERE), Some("k-there"), Some(HERE)));
+    // Another device's id on this very kernel (another user account here): the lease decides.
+    assert!(!judge(Some(THERE), Some("k-here"), Some(HERE)));
+    // A record without a device, or a waiter without one, judges nothing.
+    assert!(!judge(None, Some("k-there"), Some(HERE)));
+    assert!(!judge(Some(THERE), Some("k-there"), None));
+    // In a look, only those entries are picked; a live holder's record stays.
+    let look = Look {
+        entries: vec![
+            (
+                record_name("a"),
+                Some(record_of(Some(THERE), Some("k-there")).to_bytes()),
+            ),
+            (
+                record_name("b"),
+                Some(record_of(Some(HERE), Some("k-here")).to_bytes()),
+            ),
+            (record_name("c"), None),
+        ],
+    };
+    let picked = look.of_other_devices(&me, Some(HERE)).unwrap();
+    assert_eq!(picked.entries.len(), 1);
+    assert_eq!(picked.entries[0].0, record_name("a"));
+    assert!(look.of_other_devices(&me, None).is_none());
+}
+
+#[test]
+fn r_3_3_115_without_kernel_ids_another_device_is_not_judged_from_elsewhere() {
+    // macOS and Windows name no kernel: another user account on this computer writes a record
+    // without one, which a waiter without one cannot tell from its own kernel's, so the lease
+    // decides (R-3.3.115: a record of its own kernel is never judged so).
+    let me = Identity {
+        pid: 5,
+        kernel: None,
+        pidns: None,
+        start: None,
+    };
+    assert!(!from_another_device(
+        &record_of(Some(THERE), None),
+        &me,
+        Some(HERE)
+    ));
+    // A record naming a kernel came from a platform that names one: another computer.
+    assert!(from_another_device(
+        &record_of(Some(THERE), Some("k-there")),
+        &me,
+        Some(HERE)
+    ));
+}
+
+#[test]
+fn r_3_3_115_a_lock_folder_from_another_device_is_broken_at_once() {
+    // A sync tool carried another computer's lock folder in: no waiting for the lease.
+    let dir = tempfile::tempdir().unwrap();
+    leave_stale_folder(
+        dir.path(),
+        &record_of(Some(THERE), Some("another-kernel")).to_bytes(),
+    );
+    let fs = writer(dir.path(), Some(HERE), 60_000);
+    let start = Instant::now();
+    fs.with_lock(&mut || fs.write_atomic(&p("a.md"), b"x"))
+        .unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(lock_entries(dir.path()), Vec::<String>::new());
+    // This writer's own record carries its device, so other computers can tell it apart.
+    let held = std::sync::Mutex::new(None);
+    fs.with_lock(&mut || {
+        *held.lock().unwrap() = Some(the_record(dir.path()));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        held.into_inner().unwrap().unwrap().device.as_deref(),
+        Some(HERE)
+    );
+}
+
+#[test]
+fn r_3_3_115_the_same_device_or_no_device_keeps_the_lease() {
+    // The cross-kernel lock of R-3.3.7 is unchanged for writers of one computer (an app on
+    // the host, an agent in its VM) and for a writer that knows no device (a sandbox).
+    let cases = [
+        (Some(HERE), Some(HERE)), // this computer's VM
+        (Some(THERE), None),      // a sandbox, which can't judge
+        (None, Some(HERE)),       // an older Allmend's record, without a device
+    ];
+    for (theirs, mine) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        leave_stale_folder(
+            dir.path(),
+            &record_of(theirs, Some("another-kernel")).to_bytes(),
+        );
+        let fs = writer(dir.path(), mine, 400);
+        let start = Instant::now();
+        fs.with_lock(&mut || Ok(())).unwrap();
+        let waited = start.elapsed();
+        assert!(
+            waited >= Duration::from_millis(400),
+            "{theirs:?} judged by {mine:?} broken before the lease: {waited:?}"
+        );
+    }
+}
+
+#[test]
+fn r_3_3_115_a_live_holder_of_this_device_is_never_broken_by_the_device_rule() {
+    // Two writers of one device on "two kernels" (no kernel lock between them): the second
+    // waits for the first however long it holds, as R-3.3.7 says.
+    let dir = tempfile::tempdir().unwrap();
+    let first = writer(dir.path(), Some(HERE), 400);
+    let second = writer(dir.path(), Some(HERE), 400);
+    let inside = Arc::new(AtomicBool::new(false));
+    let overlapped = Arc::new(AtomicBool::new(false));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            first
+                .with_lock(&mut || {
+                    inside.store(true, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(1200));
+                    inside.store(false, Ordering::SeqCst);
+                    Ok(())
+                })
+                .unwrap();
+        });
+        while !inside.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        second
+            .with_lock(&mut || {
+                if inside.load(Ordering::SeqCst) {
+                    overlapped.store(true, Ordering::SeqCst);
+                }
+                Ok(())
+            })
+            .unwrap();
+    });
+    assert!(!overlapped.load(Ordering::SeqCst));
 }

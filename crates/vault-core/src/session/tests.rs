@@ -2663,6 +2663,7 @@ mod reads;
 mod scorecards;
 mod statuses;
 mod subtrees;
+mod sync_conflicts;
 mod templates;
 mod times;
 mod versions;

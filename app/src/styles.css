@@ -1331,6 +1331,62 @@ svg {
   font-weight: 600;
 }
 
+.conflict__intro,
+.conflict__hint {
+  margin: 0 0 8px;
+  font-size: 0.875rem;
+}
+
+.conflict__hint {
+  margin-top: 8px;
+  color: var(--muted);
+}
+
+.conflict__differences {
+  margin-top: 8px;
+}
+
+.conflict__differences > summary {
+  cursor: pointer;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+/* The sync-tool notice (R-3.6.141). */
+.sync-notice {
+  max-width: 760px;
+  margin: 0 auto 16px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--warn) 60%, var(--border));
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.sync-notice__title {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.sync-notice p {
+  margin: 0 0 8px;
+}
+
+.sync-notice__step {
+  margin-bottom: 8px;
+}
+
+.sync-notice__warning {
+  font-weight: 600;
+}
+
+.sync-notice .dialog__actions {
+  align-items: center;
+}
+
+.sync-notice__help {
+  margin-right: auto;
+}
+
 .conflict-indicator {
   display: flex;
   align-items: center;

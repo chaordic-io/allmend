@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A demo vault for component tests and the screenshot page (test-only). Everything here is the
 // structured data the core would return; the note text and its spans come from NoteBuilder.
-import type { ActivityEvent, ChangeEntry, Conflict, ContextEntry, NotePath, ProjectStatus, ProjectSummary, Span, TaskId, TaskRow, VaultId } from "../core/types";
+import type { ActivityEvent, ChangeEntry, Conflict, ContentHash, ContextEntry, NotePath, ProjectStatus, ProjectSummary, Span, SyncConflict, SyncNotice, TaskId, TaskRow, VaultId } from "../core/types";
 import { addDays, localDate } from "../shell/tasks/dates";
 import { agentOf, createFakeCore, detailOf, emptyPreview, keyOf, okResult, refOf, task, VAULT, withName, type FakeCore } from "./fakeCore";
 import { folder } from "./fakeFolders";
@@ -178,6 +178,53 @@ export function demoConflict(): Conflict {
     mine: { text: "- [ ] Send the agenda to the team by Friday", actor: "app", at: new Date(Date.now() - 3_600_000).toISOString() },
     theirs: { text: "- [x] Send the agenda to the team", actor: "device:Phone", at: new Date(Date.now() - 3_000_000).toISOString() },
   };
+}
+
+/** R-3.6.142: a Dropbox conflict copy of "Meeting notes", as the core lists it (the shell's `differences` given). */
+export function demoSyncCopy(): SyncConflict {
+  return {
+    vault: VAULT.id,
+    path: "Meeting notes.md" as NotePath,
+    note_title: "Meeting notes",
+    source: { kind: "copy", copy: "Meeting notes (Sam's conflicted copy 2026-12-03).md" as NotePath, tool: "dropbox" },
+    this_text: "# Meeting notes\n\n- [ ] Send the agenda\n",
+    this_hash: "h-this" as ContentHash,
+    other_text: "# Meeting notes\n\n- [ ] Book the room\n",
+    other_hash: "h-copy" as ContentHash,
+    merged: "# Meeting notes\n\n> [!conflict] conflict copy (Dropbox)\n",
+    merge_conflicts: 1,
+    differences: [
+      { kind: "same", text: "# Meeting notes" },
+      { kind: "same", text: "" },
+      { kind: "removed", text: "- [ ] Send the agenda" },
+      { kind: "added", text: "- [ ] Book the room" },
+    ],
+  };
+}
+
+/** R-3.6.142: git's markers in "Plan", HEAD against `laptop`. */
+export function demoSyncMarkers(): SyncConflict {
+  return {
+    vault: VAULT.id,
+    path: "Plan.md" as NotePath,
+    note_title: "Plan",
+    source: { kind: "markers", ours: "HEAD", theirs: "laptop" },
+    this_text: "- [ ] Call Ann\n",
+    this_hash: "h-plan" as ContentHash,
+    other_text: "- [ ] Call Bob\n",
+    other_hash: "h-plan" as ContentHash,
+    merged: "- [ ] Call Ann\n- [ ] Call Bob\n",
+    merge_conflicts: 0,
+    differences: [
+      { kind: "removed", text: "- [ ] Call Ann" },
+      { kind: "added", text: "- [ ] Call Bob" },
+    ],
+  };
+}
+
+/** R-3.6.141: the notice for the demo vault, nothing to say unless `extra` says it. */
+export function demoSyncNotice(extra: Partial<SyncNotice> = {}): SyncNotice {
+  return { vault: VAULT.id, tools: [], cannot_exclude: [], dropbox_excluded: false, dropbox_excluded_now: false, stignore_line: null, foreign: null, ...extra };
 }
 
 /**

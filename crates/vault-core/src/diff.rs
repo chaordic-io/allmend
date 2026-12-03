@@ -16,6 +16,28 @@ pub(crate) fn matches(a: &[u32], b: &[u32]) -> Vec<(usize, usize)> {
     out
 }
 
+/// [`matches`] over two sequences of lines (or any items) compared by `key`: equal keys, equal
+/// atoms. The one place lines are interned for the diff, so every caller compares the way its
+/// key says and no other.
+pub(crate) fn line_matches<T, K>(a: &[T], b: &[T], key: impl Fn(&T) -> K) -> Vec<(usize, usize)>
+where
+    K: Eq + std::hash::Hash,
+{
+    let mut table: std::collections::HashMap<K, u32> = std::collections::HashMap::new();
+    let mut intern = |items: &[T]| -> Vec<u32> {
+        items
+            .iter()
+            .map(|item| {
+                let next = u32::try_from(table.len()).unwrap_or(u32::MAX);
+                *table.entry(key(item)).or_insert(next)
+            })
+            .collect()
+    };
+    let ia = intern(a);
+    let ib = intern(b);
+    matches(&ia, &ib)
+}
+
 /// Appends the matches of `a` against `b`, both offset by `(ao, bo)` in the caller's
 /// coordinates.
 fn lcs(a: &[u32], b: &[u32], ao: usize, bo: usize, out: &mut Vec<(usize, usize)>) {

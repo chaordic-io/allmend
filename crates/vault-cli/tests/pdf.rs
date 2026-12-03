@@ -29,6 +29,7 @@ fn helper() -> Helper {
 fn extract(bytes: &[u8], args: &[&str]) -> (Vec<Line>, i32) {
     use std::io::Write as _;
     let mut child = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .arg("__extract-pdf")
         .args(args)
         .stdin(Stdio::piped())
@@ -99,9 +100,17 @@ fn r_3_2_48_the_helper_writes_one_line_per_page_and_is_hidden() {
     );
     assert_eq!(extract(b"no pdf", &[]).0, [Line::Unreadable]);
     // Not in the help, not in the agent guide.
-    let help = Command::new(BIN).arg("--help").output().unwrap();
+    let help = Command::new(BIN)
+        .envs(test_support::no_user_data())
+        .arg("--help")
+        .output()
+        .unwrap();
     assert!(!String::from_utf8_lossy(&help.stdout).contains("extract-pdf"));
-    let guide = Command::new(BIN).args(["help", "agents"]).output().unwrap();
+    let guide = Command::new(BIN)
+        .envs(test_support::no_user_data())
+        .args(["help", "agents"])
+        .output()
+        .unwrap();
     assert!(!String::from_utf8_lossy(&guide.stdout).contains("extract-pdf"));
 }
 
@@ -169,6 +178,7 @@ fn r_3_2_48_at_the_file_limit_the_helper_is_killed_and_the_pages_read_kept() {
 
 fn allmend(dir: &Path, args: &[&str]) -> (i32, String, String) {
     let o = Command::new(BIN)
+        .envs(test_support::no_user_data())
         .arg("--vault")
         .arg(dir)
         .args(args)

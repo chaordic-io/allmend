@@ -32,6 +32,8 @@ import { initialTab, SIDEBAR_LABELS, SIDEBAR_TAB_KEY, tabOfRoute, type SidebarTa
 import { Sidebar } from "./Sidebar";
 import { waitingDecisions } from "./agents/agents";
 import { AgentsProvider, useAgentsSource } from "./agents/SharedAgents";
+import { ConflictsProvider, useConflictsSource } from "./SharedConflicts";
+import { SyncNotice } from "./SyncNotice";
 import { ToastProvider, useToast } from "./Toast";
 import { OutcomeProvider } from "./tasks/Outcome";
 import { useLoad } from "./useLoad";
@@ -226,14 +228,17 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
 
   // The sidebar's counts: unreviewed agent changes and open conflicts.
   const history = useLoad(() => (vault === null ? Promise.resolve([]) : core.history(scope, { limit: 500 })), [core, vault, scope, revision]);
-  const conflicts = useLoad(() => (vault === null ? Promise.resolve([]) : core.listConflicts(scope)), [core, vault, scope, revision]);
+  // Conflict callouts, and what sync tools and git left (R-3.6.142), counted together. One load
+  // for the whole app: the Conflicts page and an open note's cards read it too.
+  const sharedConflicts = useConflictsSource(vault, scope, revision);
   const unreviewed = history.status === "ready" ? history.value.filter((e) => !e.reviewed).length : 0;
   // The Agents item's badge (R-3.6.82): the decisions agents' tasks wait on you for, each once.
   // One load for the whole app: the Agents page, the Changes feed and a note's "edited by" read it too.
   const sharedAgents = useAgentsSource(vault, scope, revision);
   const agents = sharedAgents.agents;
   const waiting = agents.status === "ready" ? waitingDecisions(agents.value) : 0;
-  const conflictCount = conflicts.status === "ready" ? conflicts.value.length : 0;
+  const { callouts, synced } = sharedConflicts;
+  const conflictCount = callouts.status === "ready" && synced.status === "ready" ? callouts.value.length + synced.value.length : 0;
 
   // A boolean, not the route: the route is a new object on every render, and would rebuild the
   // commands each time.
@@ -344,6 +349,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
     <AppStateProvider value={state}>
       <LayoutActionsProvider value={layoutActions}>
       <AgentsProvider value={sharedAgents}>
+      <ConflictsProvider value={sharedConflicts}>
         <div className="app">
           <a className="skip-link" href="#main">
             {t("app.skipToContent")}
@@ -436,7 +442,13 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
                 </EmptyState>
               </section>
             ) : (
-              <Workspace model={layoutModel} />
+              <>
+                {/* Each open vault's sync-tool notice, once per device (R-3.6.141). */}
+                {vaults.map((v) => (
+                  <SyncNotice key={v.id} vault={v} />
+                ))}
+                <Workspace model={layoutModel} />
+              </>
             )}
           </main>
           <button type="button" className="fab" aria-label={t("nav.capture")} onClick={openCapture}>
@@ -501,6 +513,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
             />
           )}
         </div>
+      </ConflictsProvider>
       </AgentsProvider>
       </LayoutActionsProvider>
     </AppStateProvider>

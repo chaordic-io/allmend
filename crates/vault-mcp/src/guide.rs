@@ -28,7 +28,8 @@ a `[[link]]` names it.
 
 | Command | What it does |
 |---------|--------------|
-| `allmend init [path]` | create a vault: its config, `AGENTS.md`, the inbox and default views |
+| `allmend init [path] [--git [--dry-run]]` | create a vault: its config, `AGENTS.md`, the inbox and default views; `--git` also has git merge its notes with `allmend merge-driver` (on a vault that exists, only that) |
+| `allmend merge-driver <base> <ours> <theirs> <path>` | git's merge driver for notes, set up by `init --git`: writes the merge into `<ours>`, clashes kept in a conflict callout |
 | `allmend add <words…>` | add a task from natural language: `allmend add "Call Bob tomorrow 3pm #work p1"` |
 | `allmend ls [query]` | list tasks matching a query (default `is:open`) |
 | `allmend show <id>` | show one task |
@@ -43,7 +44,7 @@ a `[[link]]` names it.
 | `allmend index rebuild [--pdfs]` | rebuild the search index from the notes and the PDF text already read; `--pdfs` reads every PDF again |
 | `allmend index update [--retry]` | read the vault's PDFs now, to the end; `--retry` tries those too large to open again |
 | `allmend daily [--date YYYY-MM-DD]` | print the path of today's daily note (`daily_note` in the config), creating the note when it is missing |
-| `allmend lint [--fix]` | check the vault; `--fix` writes the canonical forms |
+| `allmend lint [--fix]` | check the vault; `--fix` writes the canonical forms; it lists sync tools' conflict copies (`sync-conflict-copy`) and git's markers (`git-conflict-markers`), which a person resolves in the app, and notes that may be copies (`possible-sync-conflict-copy`), which may be ordinary notes: leave them all |
 | `allmend attach <file> --note <note>` | copy a file into the attachments folder and link it from the note |
 | `allmend attachments [--note <note>]` | the files that are not notes, with the notes linking to them |
 | `allmend note new <title> [--template <name>]` | create a note, from a template with `--template` |

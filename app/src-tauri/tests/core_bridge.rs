@@ -4053,3 +4053,279 @@ fn the_fixture_stops_its_vaults_scans_before_its_folder_is_deleted() -> TestResu
     assert!(errors.is_empty(), "{}", errors.join("\n"));
     Ok(())
 }
+
+/// The change ids of a write, newest last (`ApplyResult.changes`).
+fn changes_of(result: &Value) -> Vec<String> {
+    result["changes"].as_array().map_or_else(Vec::new, |c| {
+        c.iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    })
+}
+
+// R-3.6.142, R-3.1.86: a sync tool's conflict copy crosses the bridge as a card with both
+// versions and what differs; nothing is written until a choice, the choice is the app's, the
+// copy goes only after the note holds the choice, and undoing its changes newest first brings
+// both files back.
+#[test]
+fn r_3_6_142_a_conflict_copy_crosses_the_bridge_and_resolves_as_the_app() -> TestResult {
+    let f = Fixture::new()?;
+    let copy = "Meeting notes (Sam's conflicted copy 2026-12-03).md";
+    let original = std::fs::read_to_string(f.root.join("Meeting notes.md"))?;
+    let other = "# Meeting notes\n\n- [ ] Book the room for Friday\n";
+    std::fs::write(f.root.join(copy), other)?;
+    let id = f.open()?;
+    let all = f.invoke("core_sync_conflicts", json!({ "scope": { "kind": "all" } }))?;
+    let cards = all.as_array().ok_or("a list")?;
+    assert_eq!(cards.len(), 1, "{all}");
+    let card = &cards[0];
+    assert_eq!(card["path"], "Meeting notes.md");
+    assert_eq!(
+        card["source"],
+        json!({ "kind": "copy", "copy": copy, "tool": "dropbox" })
+    );
+    assert_eq!(card["this_text"], original.as_str());
+    assert_eq!(card["other_text"], other);
+    let kinds: Vec<&str> = card["differences"]
+        .as_array()
+        .ok_or("differences")?
+        .iter()
+        .filter_map(|d| d["kind"].as_str())
+        .collect();
+    assert!(
+        kinds.contains(&"same") && kinds.contains(&"removed") && kinds.contains(&"added"),
+        "{kinds:?}"
+    );
+    // Listing wrote nothing.
+    assert!(f.root.join(copy).exists());
+    let request = |hash: &Value| {
+        json!({ "vault": id, "request": {
+            "path": "Meeting notes.md", "copy": copy, "choice": "keep_other",
+            "this_hash": hash, "other_hash": card["other_hash"] } })
+    };
+    // A version that changed since the card showed it is refused (R-3.6.142).
+    let stale = json!("0".repeat(64));
+    assert_eq!(
+        f.error_code("core_resolve_sync_conflict", request(&stale)),
+        Some(json!("conflict"))
+    );
+    let result = f.invoke("core_resolve_sync_conflict", request(&card["this_hash"]))?;
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("Meeting notes.md"))?,
+        other
+    );
+    assert!(!f.root.join(copy).exists());
+    let history = f.invoke(
+        "core_history",
+        json!({ "scope": { "kind": "all" }, "filter": { "limit": 2 } }),
+    )?;
+    assert_eq!(history[0]["actor"], "app");
+    let changes = changes_of(&result);
+    assert_eq!(changes.len(), 2, "{result}");
+    for change in changes.iter().rev() {
+        f.invoke("core_undo", json!({ "vault": id, "change": change }))?;
+    }
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("Meeting notes.md"))?,
+        original
+    );
+    assert_eq!(std::fs::read_to_string(f.root.join(copy))?, other);
+    close_every_vault(&f)
+}
+
+// R-3.6.142, R-3.1.87: git's markers in a note cross as the same card, git's labels kept;
+// Merge leaves no markers.
+#[test]
+fn r_3_6_142_git_markers_cross_the_bridge_and_merge() -> TestResult {
+    let f = Fixture::new()?;
+    let text = "# Plan\n\n<<<<<<< HEAD\n- [ ] Call Ann\n=======\n- [ ] Call Bob\n>>>>>>> laptop\n";
+    std::fs::write(f.root.join("Plan.md"), text)?;
+    let id = f.open()?;
+    let all = f.invoke(
+        "core_sync_conflicts",
+        json!({ "scope": { "kind": "vault", "vault": id } }),
+    )?;
+    let card = &all[0];
+    assert_eq!(card["path"], "Plan.md");
+    assert_eq!(
+        card["source"],
+        json!({ "kind": "markers", "ours": "HEAD", "theirs": "laptop" })
+    );
+    f.invoke(
+        "core_resolve_sync_conflict",
+        json!({ "vault": id, "request": { "path": "Plan.md", "choice": "merge",
+            "this_hash": card["this_hash"], "other_hash": card["other_hash"] } }),
+    )?;
+    let merged = std::fs::read_to_string(f.root.join("Plan.md"))?;
+    assert!(
+        !merged.contains("<<<<<<<") && !merged.contains(">>>>>>>"),
+        "{merged}"
+    );
+    assert!(
+        merged.contains("Call Ann") && merged.contains("Call Bob"),
+        "{merged}"
+    );
+    assert_eq!(
+        f.invoke("core_sync_conflicts", json!({ "scope": { "kind": "all" } }))?,
+        json!([])
+    );
+    close_every_vault(&f)
+}
+
+// R-3.3.115, R-3.3.116, R-3.6.141: the app opens vaults with its device; another computer's
+// stamp in `.allmend/local` gives the notice, which a dismissal hides on this device.
+#[test]
+fn r_3_6_141_another_computers_state_gives_the_notice_until_dismissed() -> TestResult {
+    let f = Fixture::new()?;
+    let base = f.root.parent().ok_or("a fixture folder")?;
+    let vaults = f.app.state::<Vaults>();
+    vaults.use_device_file(Some(base.join("data").join("allmend").join("device.json")));
+    let device = vaults.device().ok_or("a device")?;
+    assert_ne!(device.as_str(), "fedcba9876543210fedcba9876543210");
+    // Made once: a second start reads the same.
+    vaults.use_device_file(Some(base.join("data").join("allmend").join("device.json")));
+    assert_eq!(vaults.device().ok_or("a device")?, device);
+    let local = f.root.join(".allmend").join("local");
+    std::fs::create_dir_all(&local)?;
+    std::fs::write(
+        local.join("device.json"),
+        "{\"device\":\"fedcba9876543210fedcba9876543210\"}\n",
+    )?;
+    let id = f.open()?;
+    let notice = f.invoke("core_sync_notice", json!({ "vault": id }))?;
+    assert_eq!(notice["foreign"]["from_device"], "fedcba98", "{notice}");
+    assert_eq!(notice["tools"], json!([]));
+    // The vault is this device's now (R-3.3.116).
+    assert!(std::fs::read_to_string(local.join("device.json"))?.contains(device.as_str()));
+    f.invoke("core_dismiss_sync_notice", json!({ "vault": id }))?;
+    assert_eq!(
+        f.invoke("core_sync_notice", json!({ "vault": id }))?,
+        Value::Null
+    );
+    close_every_vault(&f)
+}
+
+// R-3.3.116, R-3.1.86: the app stamps the vault with this computer too (its keyed machine hash
+// and its name), so another account of this computer is no other computer and OneDrive's copies
+// from it are known; a stamp another account of this computer wrote gives no notice and stays.
+#[test]
+fn r_3_3_116_the_stamp_records_this_computer_and_another_account_of_it_is_no_other() -> TestResult {
+    let here = vault_core::vault::device::this_computer();
+    let f = Fixture::new()?;
+    let base = f.root.parent().ok_or("a fixture folder")?;
+    let vaults = f.app.state::<Vaults>();
+    vaults.use_device_file(Some(base.join("data").join("allmend").join("device.json")));
+    f.open()?;
+    let local = f.root.join(".allmend").join("local");
+    let stamp: Value = serde_json::from_slice(&std::fs::read(local.join("device.json"))?)?;
+    assert_eq!(stamp["machine"].as_str(), here.machine(), "{stamp}");
+    let names: Vec<&str> = stamp["names"]
+        .as_array()
+        .map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_str).collect());
+    assert_eq!(
+        names,
+        here.name().into_iter().collect::<Vec<_>>(),
+        "{stamp}"
+    );
+    close_every_vault(&f)?;
+    // Another user account of this computer stamped it: this computer's state, left as it is.
+    if let Some(machine) = here.machine() {
+        let theirs = json!({ "device": "fedcba9876543210fedcba9876543210", "machine": machine });
+        let text = format!("{theirs}\n");
+        std::fs::write(local.join("device.json"), &text)?;
+        let id = f.open()?;
+        assert_eq!(
+            f.invoke("core_sync_notice", json!({ "vault": id }))?,
+            Value::Null
+        );
+        assert_eq!(std::fs::read_to_string(local.join("device.json"))?, text);
+        close_every_vault(&f)?;
+    }
+    Ok(())
+}
+
+// R-3.3.115: a device file that can't be made leaves the vaults without a device, after one
+// warning, and they still open.
+#[test]
+fn r_3_3_115_no_device_file_opens_without_a_device() -> TestResult {
+    let f = Fixture::new()?;
+    let ((), log) = logged(|| f.app.state::<Vaults>().use_device_file(None));
+    test_support::assert_one_warning(&log, "this computer's device id could not be made");
+    assert!(f.app.state::<Vaults>().device().is_none());
+    f.open()?;
+    close_every_vault(&f)
+}
+
+// R-3.6.143, R-3.3.120: outside a git repository there is nothing to set up; inside one the
+// preview writes nothing, and the write puts the line in `.gitattributes` and the driver, with
+// the app's CLI, in the repository's config. A build without a CLI says so instead.
+#[test]
+fn r_3_6_143_git_merge_is_shown_then_written_with_the_apps_cli() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    assert_eq!(
+        f.error_code("core_git_merge", json!({ "vault": id, "apply": false })),
+        Some(json!("unavailable"))
+    );
+    close_every_vault(&f)?;
+    let status = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&f.root)
+        .status()?;
+    assert!(status.success());
+    let id = f.open()?;
+    // No CLI: the repository, and nothing to write with.
+    let base = f.root.parent().ok_or("a fixture folder")?;
+    f.app.state::<vault_app::connect::Connect>().isolate(
+        vault_app::connect::engine::Env::isolated(
+            vault_app::connect::targets::Os::current(),
+            base,
+            &[],
+        ),
+        base.join("connections.json"),
+        None,
+    );
+    let none = f.invoke("core_git_merge", json!({ "vault": id, "apply": false }))?;
+    assert_eq!(none["kind"], "no_cli", "{none}");
+    assert_eq!(
+        f.error_code("core_git_merge", json!({ "vault": id, "apply": true })),
+        Some(json!("invalid"))
+    );
+    f.isolate_connect()?;
+    // The CLI `isolate_connect` gives the app: the driver must be exactly it (R-3.6.143).
+    let cli = f
+        .root
+        .parent()
+        .ok_or("a fixture folder")?
+        .join("bin")
+        .join("allmend");
+    let section = vault_core::sync_tools::git::config_section(&cli);
+    let preview = f.invoke("core_git_merge", json!({ "vault": id, "apply": false }))?;
+    assert_eq!(preview["kind"], "ready", "{preview}");
+    assert_eq!(preview["config_section"], section.as_str(), "{preview}");
+    assert_eq!(preview["attributes_needed"], true);
+    assert_eq!(preview["config_needed"], true);
+    assert_eq!(preview["written"], false);
+    assert!(!f.root.join(".gitattributes").exists());
+    let written = f.invoke("core_git_merge", json!({ "vault": id, "apply": true }))?;
+    assert_eq!(written["written"], true);
+    let attributes = std::fs::read_to_string(f.root.join(".gitattributes"))?;
+    assert!(attributes.contains(preview["attributes_line"].as_str().ok_or("a line")?));
+    let config = std::fs::read_to_string(f.root.join(".git").join("config"))?;
+    assert!(config.contains("[merge \"allmend\"]"), "{config}");
+    let driver = section
+        .lines()
+        .find(|l| l.contains("driver ="))
+        .ok_or("a driver line")?;
+    assert!(config.contains(driver), "{config}");
+    let again = f.invoke("core_git_merge", json!({ "vault": id, "apply": false }))?;
+    assert_eq!(again["attributes_needed"], false);
+    assert_eq!(again["config_needed"], false);
+    // Dropbox's attribute (R-3.3.118): set where the file system has extended attributes,
+    // else `unavailable`, never another failure.
+    match f.call("core_exclude_from_dropbox", json!({ "vault": id })) {
+        Ok(_) => assert!(f.root.join(".allmend").join("local").is_dir()),
+        Err(e) => assert_eq!(e["code"], "unavailable", "{e}"),
+    }
+    close_every_vault(&f)
+}
