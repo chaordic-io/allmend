@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// One row of the task list (./TaskList.tsx), memoised (R-3.6.154): a row renders again only when
+// what it shows changes (its task, its place in the tree, whether it is selected, held, edited,
+// a drop target, or has a menu open), not on every change of the list's state. A selection
+// moved by a click or a key renders the two rows it moves between, not every row in view
+// (docs/decisions/2026-12-04-task-rows-are-memoised-the-list-hands-them-stable-handlers.md).
+//
+// So that the row's props stay equal between renders, the list hands every row the same
+// `handlers` object: a ref whose current value the list sets after each commit, read only when
+// an event fires (never while rendering), so a handler always sees the list's latest state.
+import { memo, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from "react";
+import type { LinkRef, PlainDate, Priority, TaskRow } from "../../core/types";
+import type { StatusPick } from "./statusMenu";
+import type { RowHold } from "./pressHold";
+import { TaskRowView, type RowActions, type RowFold } from "./TaskRowView";
+import { rowKey, type TreeRow } from "./tree";
+
+/** What a row's events do, given the row and its index among the shown rows. */
+export interface RowHandlers {
+  readonly select: (row: TaskRow, index: number) => void;
+  readonly toggle: (row: TaskRow) => void;
+  readonly fold: (row: TaskRow, index: number, expanded: boolean) => void;
+  readonly open: (row: TaskRow, index: number) => void;
+  readonly rename: (row: TaskRow, title: string) => void;
+  readonly cancelEdit: () => void;
+  readonly openLink: (row: TaskRow, index: number, link: LinkRef) => void;
+  readonly edit: (row: TaskRow, index: number) => void;
+  readonly moreOpenChange: (row: TaskRow, open: boolean) => void;
+  readonly statusOpenChange: (row: TaskRow, open: boolean) => void;
+  readonly date: (row: TaskRow, index: number) => void;
+  readonly status: (row: TaskRow, index: number, pick: StatusPick) => void;
+  readonly priority: (row: TaskRow, priority: Priority | null) => void;
+  readonly project: (row: TaskRow, index: number) => void;
+  readonly openNote: (row: TaskRow) => void;
+  readonly copyLink: (row: TaskRow) => void;
+  readonly promote: (row: TaskRow) => void;
+  readonly take: (row: TaskRow) => void;
+  readonly release: (row: TaskRow) => void;
+  readonly give: (row: TaskRow, index: number) => void;
+  readonly completeSubtasks: (row: TaskRow) => void;
+  readonly remove: (row: TaskRow) => void;
+  readonly dragStart: (row: TaskRow, event: DragEvent) => void;
+  readonly dragEnd: () => void;
+  readonly dragOver: (row: TaskRow, index: number, event: DragEvent) => void;
+  readonly drop: (row: TaskRow, index: number, event: DragEvent) => void;
+}
+
+export interface TaskListRowProps {
+  /** The windowed list's key for the item (`data-vkey`). */
+  readonly vkey: string;
+  readonly row: TaskRow;
+  readonly index: number;
+  readonly place: TreeRow;
+  /** Whether any row of the list has subtasks: then every row keeps a chevron's place. */
+  readonly anyParent: boolean;
+  readonly selected: boolean;
+  readonly hold: RowHold | undefined;
+  readonly editing: boolean;
+  readonly moreOpen: boolean;
+  readonly statusOpen: boolean;
+  /** "task-drop", "task-drop-day" or "". */
+  readonly dropClass: string;
+  /** The windowed list's measuring ref, when the list is windowed. */
+  readonly measure: ((el: HTMLElement | null) => (() => void) | undefined) | undefined;
+  /** What the row shows below its meta line (a search hit's snippet). */
+  readonly below: ((row: TaskRow, index: number) => ReactNode) | undefined;
+  readonly handlers: RefObject<RowHandlers | null>;
+  /** The list's today (its group headings' too): a new day renders every row again. */
+  readonly today: PlainDate;
+}
+
+export const TaskListRow = memo(function TaskListRow({
+  vkey,
+  row,
+  index: i,
+  place,
+  anyParent,
+  selected,
+  hold,
+  editing,
+  moreOpen,
+  statusOpen,
+  dropClass,
+  measure,
+  below,
+  handlers,
+  today,
+}: TaskListRowProps) {
+  /** The list's handlers as they are now: only ever called from an event. */
+  const h = (): RowHandlers => {
+    const current = handlers.current;
+    if (current === null) throw new Error("a task row's event before its list committed");
+    return current;
+  };
+  const fold: RowFold | undefined = !anyParent
+    ? undefined
+    : place.children === 0
+      ? { kind: "leaf" }
+      : {
+          kind: "parent",
+          expanded: place.expanded,
+          onToggle: () => {
+            h().fold(row, i, place.expanded);
+          },
+        };
+  const actions: RowActions = {
+    onDate: () => {
+      h().date(row, i);
+    },
+    onStatus: (pick) => {
+      h().status(row, i, pick);
+    },
+    onPriority: (priority) => {
+      h().priority(row, priority);
+    },
+    onProject: () => {
+      h().project(row, i);
+    },
+    onOpenNote: () => {
+      h().openNote(row);
+    },
+    onCopyLink: () => {
+      h().copyLink(row);
+    },
+    onPromote: () => {
+      h().promote(row);
+    },
+    onTake: () => {
+      h().take(row);
+    },
+    onRelease: () => {
+      h().release(row);
+    },
+    onGive: () => {
+      h().give(row, i);
+    },
+    onCompleteSubtasks: () => {
+      h().completeSubtasks(row);
+    },
+    onDelete: () => {
+      h().remove(row);
+    },
+  };
+  return (
+    <li
+      id={`task-${rowKey(row)}`}
+      ref={measure}
+      data-vkey={vkey}
+      role="treeitem"
+      aria-selected={selected}
+      aria-level={place.level}
+      aria-setsize={place.setsize}
+      aria-posinset={place.posinset}
+      aria-expanded={place.children === 0 ? undefined : place.expanded}
+      // Every row drags to be linked in a note's text (R-3.6.100); only where the list
+      // reorders or reschedules does it also move (R-3.6.46).
+      draggable
+      className={[dropClass, place.level > 1 ? "task-row--sub" : ""].filter((c) => c !== "").join(" ") || undefined}
+      style={place.level > 1 ? ({ "--task-level": String(place.level - 1) } as CSSProperties) : undefined}
+      onDragStart={(event) => {
+        h().dragStart(row, event);
+      }}
+      onDragEnd={() => {
+        h().dragEnd();
+      }}
+      onDragOver={(event) => {
+        h().dragOver(row, i, event);
+      }}
+      onDrop={(event) => {
+        h().drop(row, i, event);
+      }}
+    >
+      <TaskRowView
+        row={row}
+        fold={fold}
+        breadcrumb={place.breadcrumb}
+        selected={selected}
+        hold={hold}
+        editing={editing}
+        onSelect={() => {
+          h().select(row, i);
+        }}
+        onToggle={() => {
+          h().toggle(row);
+        }}
+        onOpen={() => {
+          h().open(row, i);
+        }}
+        onRename={(title) => {
+          h().rename(row, title);
+        }}
+        onCancelEdit={() => {
+          h().cancelEdit();
+        }}
+        onOpenLink={(link) => {
+          h().openLink(row, i, link);
+        }}
+        onEdit={() => {
+          h().edit(row, i);
+        }}
+        moreOpen={moreOpen}
+        onMoreOpenChange={(open) => {
+          h().moreOpenChange(row, open);
+        }}
+        statusOpen={statusOpen}
+        onStatusOpenChange={(open) => {
+          h().statusOpenChange(row, open);
+        }}
+        actions={actions}
+        today={today}
+      >
+        {below?.(row, place.index)}
+      </TaskRowView>
+    </li>
+  );
+});

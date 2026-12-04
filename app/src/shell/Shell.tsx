@@ -13,7 +13,7 @@ import { ariaChord, formatChord, SHORTCUTS, type Chord, type Platform } from "..
 import { useShortcuts } from "../shortcuts/useShortcuts";
 import { THEME_PREFERENCES } from "../theme/theme";
 import { useTheme } from "../theme/ThemeProvider";
-import { AppStateProvider } from "./AppState";
+import { AppStateProvider, revisionOf } from "./AppState";
 import { CaptureDialog, type CaptureDraft } from "./CaptureDialog";
 import { SearchOrCommand } from "./search/SearchOrCommand";
 import type { Command } from "./commands";
@@ -88,7 +88,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const { navigate } = useRoute();
   const { setPreference } = useTheme();
   const state = useVaultState();
-  const { vaults, vault, vaultError, openFolder, openBrowserVault, scope, revision, bump, recent, openRecent, clearRecent, makeVault } = state;
+  const { vaults, vault, vaultError, openFolder, openBrowserVault, scope, bump, recent, openRecent, clearRecent, makeVault } = state;
   // The main area's panes and tabs (R-3.6.107); the address is the active tab's route (R-3.6.110).
   const layoutModel = useLayoutModel({ core, vaults, platform: keyboardPlatform });
   const { route, narrow, room, tabCount, paneTabs, split, openTabs, actions: layoutActions, closeActive: closeTab, moveActive, cycle, toggleSplit, activate: activateTab } = layoutModel;
@@ -247,14 +247,17 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   useEffect(() => platform.onQuickCapture(openCapture), [platform, openCapture]);
 
   // The sidebar's counts: unreviewed agent changes and open conflicts.
-  const history = useLoad(() => (vault === null ? Promise.resolve([]) : core.history(scope, { limit: 500 })), [core, vault, scope, revision]);
+  // The app state is made here (it is provided below), so each load's topics are read from it
+  // directly (R-3.6.154): the history for the changes count, the notes and settings for conflicts.
+  const historyRev = revisionOf(state, "history");
+  const history = useLoad(() => (vault === null ? Promise.resolve([]) : core.history(scope, { limit: 500 })), [core, vault, scope, historyRev]);
   // Conflict callouts, and what sync tools and git left (R-3.6.142), counted together. One load
   // for the whole app: the Conflicts page and an open note's cards read it too.
-  const sharedConflicts = useConflictsSource(vault, scope, revision);
+  const sharedConflicts = useConflictsSource(vault, scope, revisionOf(state, "notes", "files", "settings"));
   const unreviewed = history.status === "ready" ? history.value.filter((e) => !e.reviewed).length : 0;
   // The Agents item's badge (R-3.6.82): the decisions agents' tasks wait on you for, each once.
   // One load for the whole app: the Agents page, the Changes feed and a note's "edited by" read it too.
-  const sharedAgents = useAgentsSource(vault, scope, revision);
+  const sharedAgents = useAgentsSource(vault, scope, revisionOf(state, "history", "settings"));
   const agents = sharedAgents.agents;
   const waiting = agents.status === "ready" ? waitingDecisions(agents.value) : 0;
   const { callouts, synced } = sharedConflicts;

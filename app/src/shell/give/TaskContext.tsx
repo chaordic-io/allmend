@@ -5,7 +5,7 @@ import { useId, useState } from "react";
 import { useCore } from "../../core/CoreProvider";
 import type { TaskRow } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { useAppState } from "../AppState";
+import { useRevision } from "../AppState";
 import { useLoad } from "../useLoad";
 import { itemKey } from "./context";
 import { EditContextDialog, GiveDialog } from "./GiveDialog";
@@ -13,13 +13,13 @@ import { EditContextDialog, GiveDialog } from "./GiveDialog";
 export function TaskContext({ row }: { readonly row: TaskRow }) {
   const t = useT();
   const core = useCore();
-  const { revision } = useAppState();
   const headingId = useId();
   const [open, setOpen] = useState<"none" | "edit" | "give">("none");
   // Only the attached tier: the panel shows the list, not the whole pack.
+  const notesRev = useRevision("notes", "files");
   const pack = useLoad(
     () => core.getTaskContext({ vault: row.vault, path: row.path, line: row.line, id: row.id }, { include: ["attached"] }),
-    [core, row.vault, row.path, row.line, row.id, revision],
+    [core, row.vault, row.path, row.line, row.id, notesRev],
   );
   const attached = pack.status === "ready" ? pack.value.items.filter((i) => i.tier === "attached") : [];
   return (

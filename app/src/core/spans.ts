@@ -11,27 +11,56 @@ function utf8Length(codePoint: number): number {
   return 4;
 }
 
-/** Maps byte offsets of one text to UTF-16 offsets (and back). */
+/**
+ * Maps byte offsets of one text to UTF-16 offsets (and back). Built for every parse the editor
+ * gets (R-3.6.49: on every edit), so it is cheap (R-3.6.154): an all-ASCII text, where a byte is
+ * a code unit, needs no table at all; any other is walked once by code unit, not by the string's
+ * iterator.
+ */
 export class OffsetMap {
-  /** UTF-16 offset at each character boundary, indexed by byte offset (-1 inside a character). */
-  private readonly byteToUnit: Int32Array;
+  /** UTF-16 offset at each character boundary, indexed by byte offset (-1 inside a character); null: all ASCII, the identity. */
+  private readonly byteToUnit: Int32Array | null;
   readonly byteLength: number;
   readonly text: string;
 
   constructor(text: string) {
     this.text = text;
-    let bytes = 0;
-    for (const char of text) bytes += utf8Length(char.codePointAt(0) ?? 0);
-    this.byteLength = bytes;
-    this.byteToUnit = new Int32Array(bytes + 1).fill(-1);
-    let byte = 0;
-    let unit = 0;
-    for (const char of text) {
-      this.byteToUnit[byte] = unit;
-      byte += utf8Length(char.codePointAt(0) ?? 0);
-      unit += char.length;
+    if (!NOT_ASCII.test(text)) {
+      this.byteToUnit = null;
+      this.byteLength = text.length;
+      return;
     }
-    this.byteToUnit[byte] = unit;
+    const length = text.length;
+    let bytes = 0;
+    for (let i = 0; i < length; ) {
+      const code = text.charCodeAt(i);
+      const next = i + 1 < length ? text.charCodeAt(i + 1) : 0;
+      // A surrogate pair is one code point of 4 bytes; a lone surrogate counts as its own 3.
+      if (code >= 0xd800 && code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 2;
+      } else {
+        bytes += utf8Length(code);
+        i += 1;
+      }
+    }
+    this.byteLength = bytes;
+    const table = new Int32Array(bytes + 1).fill(-1);
+    let byte = 0;
+    for (let unit = 0; unit < length; ) {
+      table[byte] = unit;
+      const code = text.charCodeAt(unit);
+      const next = unit + 1 < length ? text.charCodeAt(unit + 1) : 0;
+      if (code >= 0xd800 && code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+        byte += 4;
+        unit += 2;
+      } else {
+        byte += utf8Length(code);
+        unit += 1;
+      }
+    }
+    table[byte] = length;
+    this.byteToUnit = table;
   }
 
   /**
@@ -40,6 +69,7 @@ export class OffsetMap {
    */
   toUnit(byte: number): number {
     let b = Math.max(0, Math.min(Math.trunc(byte), this.byteLength));
+    if (this.byteToUnit === null) return b;
     while (b > 0 && (this.byteToUnit[b] ?? -1) < 0) b -= 1;
     return this.byteToUnit[b] ?? 0;
   }
@@ -52,9 +82,13 @@ export class OffsetMap {
 
   /** The UTF-8 byte offset of a UTF-16 offset (for spans sent back to the core). */
   toByte(unit: number): number {
+    if (this.byteToUnit === null) return Math.max(0, Math.min(Math.trunc(unit), this.byteLength));
     const prefix = this.text.slice(0, Math.max(0, unit));
     let bytes = 0;
     for (const char of prefix) bytes += utf8Length(char.codePointAt(0) ?? 0);
     return bytes;
   }
 }
+
+/** A character beyond ASCII: a text without one has each character one byte and one code unit. */
+const NOT_ASCII = /[\u0080-\uffff]/;

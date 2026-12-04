@@ -66,7 +66,8 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 
 - 12l colour schemes: agent in a worktree (base 7bbb58d); phase 1 done: screenshots at https://claude.ai/artifact/QmWDNHuyRhP5UNcBi9itbW; WAITING for the owner to pick the default (Meadow recommended) and drop any; then phase 2.
 - Lesson: never symlink node_modules/pkg into worktrees (npm ci through it wiped main's, 12-03 21:56).
-- Then 12k comprehensive performance pass; then final review/verify/commit; then 12f.
+- 12k phases 1+2 COMMITTED 12-04 06:20 (verified: check, web 201, desktop 112, smoke, bundles, bundle-smoke, AppImage). Still over budget: big-list view/filter switches, ticks (Q5), desktop detail panel 100 ms, typing bursts → phase 3 after owner Qs 1–7. cross-spawn 7.1 override from 12-12 (decision 12-04).
+- Then final review/verify/commit; then 12f.
 
 ## State
 

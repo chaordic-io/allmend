@@ -9,7 +9,7 @@ import { useCore } from "../../core/CoreProvider";
 import type { Answer, LinkedTask, Op, TaskDetail, TaskRef, TaskRow, TaskStatus, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { useAppState, useInVault } from "../AppState";
+import { useInVault, useRevision } from "../AppState";
 import { arrowStep } from "../commands";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { GLYPHS } from "../format";
@@ -92,7 +92,6 @@ function StateChip({ status }: { readonly status: TaskStatus }) {
 function AddBlocker({ row, onAdd }: { readonly row: TaskRow; readonly onAdd: (blocker: TaskRef) => void }) {
   const t = useT();
   const core = useCore();
-  const { revision } = useAppState();
   const listId = useId();
   // Set when the field closes: the button, rendered again, takes the focus back.
   const restore = useRef(false);
@@ -104,6 +103,7 @@ function AddBlocker({ row, onAdd }: { readonly row: TaskRow; readonly onAdd: (bl
   // leaves out (the task itself and its blockers), so a short word in a large vault stays cheap.
   const settled = useSettled(query, SEARCH_DELAY_MS);
   const asked = BLOCKER_MATCHES + row.blocked_by.length + 1;
+  const tasksRev = useRevision("notes", "files");
   const found = useLoad(
     () =>
       open && settled !== ""
@@ -111,7 +111,7 @@ function AddBlocker({ row, onAdd }: { readonly row: TaskRow; readonly onAdd: (bl
             .queryTasks({ kind: "vault", vault: row.vault }, { kind: "query", text: blockerQuery(settled), limit: asked })
             .then((r) => ({ query: settled, tasks: r.tasks ?? [] }))
         : Promise.resolve({ query: settled, tasks: [] as readonly TaskRow[] }),
-    [core, row.vault, open, settled, asked, revision],
+    [core, row.vault, open, settled, asked, tasksRev],
   );
   // Only the answer for the text in the field counts: an earlier word's matches are never
   // offered, nor added by Enter or a click, while the new ones are on their way.

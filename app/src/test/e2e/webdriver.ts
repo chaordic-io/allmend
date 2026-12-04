@@ -98,6 +98,13 @@ export class WebDriverSession {
     });
   }
 
+  /** Moves the pointer to a point of the viewport, no button down. */
+  async moveAt(x: number, y: number): Promise<void> {
+    await this.call("POST", "/actions", {
+      actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", origin: "viewport", x: Math.round(x), y: Math.round(y) }] }],
+    });
+  }
+
   /** Clicks the left mouse button at a point of the viewport. */
   async clickAt(x: number, y: number): Promise<void> {
     await this.call("POST", "/actions", {

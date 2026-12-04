@@ -581,13 +581,8 @@ fn r_3_3_96_a_compacted_record_gives_the_events_of_its_whole_day() {
     );
 }
 
-/// R-3.3.96's budget: a week of one agent, 5,000 changes over 50 notes of 40 tasks, computed and
-/// counted under 400 ms cold and 20 ms warm in a release build (20 times that in a debug build,
-/// as the index's benchmarks allow). Cold is bound by parsing each version once (about 210 ms
-/// of the 307 ms measured on 2026-11-30).
-#[test]
-fn r_3_3_96_a_week_of_one_agent_within_budget() {
-    let slack: u32 = if cfg!(debug_assertions) { 20 } else { 1 };
+/// A week of one agent: 5,000 changes over 50 notes of 40 tasks, in a fresh history.
+fn agent_week() -> (Arc<MemoryFs>, Vec<ChangeRecord>) {
     let fs = Arc::new(MemoryFs::new());
     let history = History::new(fs.clone());
     let start: Timestamp = "2026-11-23T08:00:00Z".parse().unwrap();
@@ -623,33 +618,78 @@ fn r_3_3_96_a_week_of_one_agent_within_budget() {
     }
     let records = history.records().unwrap();
     assert_eq!(records.len(), 5_000);
-    let count = |all: &[Vec<TaskEvent>]| -> usize {
-        all.iter()
-            .flatten()
-            .filter(|e| e.kind == EventKind::Completed)
-            .count()
-    };
+    (fs, records)
+}
 
-    let cold = History::new(fs.clone());
-    let t0 = Instant::now();
-    let done = count(&cold.activity(&records));
-    let cold_ms = t0.elapsed().as_millis();
+fn completions(all: &[Vec<TaskEvent>]) -> usize {
+    all.iter()
+        .flatten()
+        .filter(|e| e.kind == EventKind::Completed)
+        .count()
+}
+
+/// R-3.3.96: a week of one agent is counted the same cold (parsing each version), warm (from
+/// the day files another process wrote) and again (from the days read). Its timings are the
+/// release benchmark below: timed here, in the parallel, instrumented debug run, they measured
+/// the machine (8.7 s against 20 times the budget on 2026-12-03; SPEC R-3.6.154).
+#[test]
+fn r_3_3_96_a_week_of_one_agent_counts_the_same_cold_and_warm() {
+    let (fs, records) = agent_week();
+    let done = completions(&History::new(fs.clone()).activity(&records));
     assert!(done > 1_000, "{done}");
-
-    // Warm: another process, the cache files written: its first call reads the day files.
     let warm = History::new(fs.clone());
-    let t1 = Instant::now();
-    assert_eq!(count(&warm.activity(&records)), done);
-    let warm_ms = t1.elapsed().as_millis();
-    // And again in that process, from the days it has read.
-    let t2 = Instant::now();
-    assert_eq!(count(&warm.activity(&records)), done);
-    let again_ms = t2.elapsed().as_millis();
+    assert_eq!(completions(&warm.activity(&records)), done);
+    assert_eq!(completions(&warm.activity(&records)), done);
+}
 
-    println!(
-        "activity of 5,000 changes: cold {cold_ms} ms, warm {warm_ms} ms, again {again_ms} ms"
+/// R-3.3.96's budget: a week of one agent, 5,000 changes over 50 notes of 40 tasks, computed and
+/// counted under 400 ms cold and 20 ms warm in a release build. Cold is bound by parsing each
+/// version once (about 210 ms of the 307 ms measured on 2026-11-30). Run by `make scale`: a
+/// release build, one test at a time; the cold and the warm runs each judged by the best of 3,
+/// since a busy machine only ever adds time (decision
+/// 2026-12-04-timing-claims-take-the-best-run-and-run-alone).
+#[test]
+#[ignore = "release-build benchmark: `make scale`"]
+fn scale_r_3_3_96_a_week_of_one_agent_within_budget() {
+    // Cold: the first call of a fresh history, which writes the day files, so each of the 3 tries
+    // has a history of its own (the same week built anew); the best is judged. The last one's
+    // files serve the warm runs.
+    let mut colds = Vec::new();
+    let mut last = None;
+    for _ in 0..3 {
+        let (fs, records) = agent_week();
+        let cold = History::new(fs.clone());
+        let t0 = Instant::now();
+        let done = completions(&cold.activity(&records));
+        colds.push(t0.elapsed().as_millis());
+        assert!(done > 1_000, "{done}");
+        if let Some((_, _, before)) = &last {
+            assert_eq!(done, *before);
+        }
+        last = Some((fs, records, done));
+    }
+    let (fs, records, done) = last.expect("three cold tries");
+    let cold_ms = colds.iter().copied().min().unwrap_or(u128::MAX);
+
+    // Warm: another process, the cache files written: its first call reads the day files. Each
+    // of the 3 tries is a new process's first call; the best is judged.
+    let mut warm_ms = u128::MAX;
+    let mut again_ms = u128::MAX;
+    for _ in 0..3 {
+        let warm = History::new(fs.clone());
+        let t1 = Instant::now();
+        assert_eq!(completions(&warm.activity(&records)), done);
+        warm_ms = warm_ms.min(t1.elapsed().as_millis());
+        // And again in that process, from the days it has read.
+        let t2 = Instant::now();
+        assert_eq!(completions(&warm.activity(&records)), done);
+        again_ms = again_ms.min(t2.elapsed().as_millis());
+    }
+
+    eprintln!(
+        "perf: activity of 5,000 changes: cold {colds:?} ms (best {cold_ms}), best warm {warm_ms} ms, best again {again_ms} ms"
     );
-    assert!(cold_ms < u128::from(400 * slack), "cold {cold_ms} ms");
-    assert!(warm_ms < u128::from(20 * slack), "warm {warm_ms} ms");
-    assert!(again_ms < u128::from(20 * slack), "again {again_ms} ms");
+    assert!(cold_ms < 400, "cold {cold_ms} ms");
+    assert!(warm_ms < 20, "warm {warm_ms} ms");
+    assert!(again_ms < 20, "again {again_ms} ms");
 }

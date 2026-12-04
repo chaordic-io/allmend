@@ -3371,6 +3371,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   No click is lost to that line: while the pointer is down in a list, every row keeps the layout it
   had when it went down, and the rows follow the new selection and focus once the click has landed
   (docs/decisions/2026-11-29-narrow-task-rows-keep-their-layout-while-the-pointer-is-down.md).
+  Only there, below 768 px with a hovering pointer, is anything held: elsewhere no row's layout
+  moves with selection or focus, and a press changes no row (R-3.6.154).
 - **R-3.6.48** A fenced code block whose info string's first word is `mermaid`, as the core parses
   it (R-3.1.8, `code_blocks`), shows in the live preview, off the cursor's lines, as the drawn
   diagram; with the cursor on one of its lines, or after a click on the diagram, its code shows for
@@ -3977,6 +3979,34 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   computer."), then `git rm -r --cached .allmend/local` with Copy, and the help page's link (its
   git section says the same, R-3.6.144). The app never runs the command
   (product owner 2026-12-03, step 12n).
+- **R-3.6.154** Rendering budgets (product owner 2026-12-03, step 12k: "rather would not" live with
+  the small lags; decision 2026-12-04-rendering-budgets-and-what-meets-them): an interaction is timed
+  from its input to the frame after the page stopped changing for it, in the release builds on the
+  desktop and in Chromium and WebKit, on the large vault of app/scripts/perfVault.ts (about 2,000
+  notes in deep folders, 5,600 tasks, 2,000-line notes), and stays within:
+  - hover feedback and a moved highlight (a row selected by click or key, a menu opened by key):
+    the next frame, 33 ms at the 95th percentile;
+  - a click, a view or filter switch, a page opened, a dialog or panel opened: 50 ms median and
+    100 ms at the 95th percentile;
+  - a write the list shows (a tick, a priority, a status): 150 ms median and 250 ms at the 95th
+    percentile until the list shows it (assumed 2026-12-04, not confirmed: the change is not
+    shown before the write completes until the owner decides on showing it at once);
+  - opening or switching to a 2,000-line note, a tab or the split view on one: 250 ms median;
+  - typing in a 2,000-line note: the change on the next frame or the one after, 33 ms a key median, 50 ms p95 (assumed 2026-12-04, not confirmed; review question app-ui#2);
+  - scrolling a long list or note, and every drag (resize handles, a row): no frame over 50 ms,
+    half of them within 20 ms (as R-3.6.107).
+  The timing journeys (app/src/test/e2e/perf.e2e.ts, `make perf`, a slow suite the main session
+  runs) assert these. What meets them: a task row renders again only when what it shows changes
+  (the list hands every row the same handlers; a reload's unchanged rows keep their objects); the
+  narrow rows' layout hold (R-3.6.47) only where the actions move; a change says what it touched
+  (the history, the notes' text, the files there are, the projects, the vault's own settings) and
+  a list or page loads again only for a change of what it reads; the same read asked in several
+  places at once is answered once, and a list of names, projects, views or the notes tree is kept
+  until the next change; the editor draws again only what an edit or a cursor move changed
+  (R-3.6.49's parse on every edit stays); the local graph is asked for once its panel is on screen
+  (R-3.6.125); the web build takes a task list from its core as one JSON text.
+  Timing claims in the tests are judged by the best of their runs, run one file at a time
+  (decision 2026-12-04-timing-claims-take-the-best-run-and-run-alone).
 - **R-3.6.142** The conflict card for a sync tool's copy or git's markers (§3.3, step 5): on the
   original note, and with the other conflicts, the two versions side by side (this note and the
   copy from <tool>; with markers, this side and the other side with git's labels) and what differs
@@ -4876,7 +4906,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   section of a note's side panel, below "Linked from": the note's neighbourhood (R-3.2.37, depth 1,
   "Two links away" a toggle for depth 2, its tasks as small nodes, at most 300 nodes) drawn as SVG,
   laid out by d3-force in a worker of the app's own (in the page where no worker can run), frames
-  drawn as they come and a changed answer starting from where its nodes were. The note is pinned
+  drawn as they come and a changed answer starting from where its nodes were. It is asked for once
+  the section is on screen, and again for a change of the notes or files only (R-3.6.154). The note is pinned
   in the middle and drawn larger, a note's size grows with its links in, a done task is faded, and
   a pointed-at or focused node lights its neighbours and dims the rest; every colour has a light and
   a dark value. Each node is a link with a name ("Ideas, 3 links in", "Done task: Write copy"): the

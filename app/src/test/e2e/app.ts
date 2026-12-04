@@ -27,6 +27,8 @@ export interface AppDriver {
   drag(points: readonly { readonly x: number; readonly y: number }[], stepMs: number): Promise<void>;
   /** Moves the pointer over the element, as a user does before using what shows on hover. */
   hover(target: Target): Promise<void>;
+  /** Moves the pointer to a point of the page (CSS pixels from the viewport's top left), no button down: hover over what has no role of its own. */
+  moveAt(x: number, y: number): Promise<void>;
   /** Types into the element, as key presses. */
   type(target: Target, text: string): Promise<void>;
   /** Picks the option with this text in a `<select>`, as a user does. */

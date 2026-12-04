@@ -6,7 +6,7 @@ import type { NotePath, VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { formatHash, type ProjectTab, type Route } from "../../routing/routes";
-import { useAppState, useInVault } from "../AppState";
+import { useAppState, useInVault, useRevision } from "../AppState";
 import { ChangesView } from "../changes/ChangesView";
 import { AgentsHelp } from "../agents/AgentsHelp";
 import { AgentsView } from "../agents/AgentsView";
@@ -134,8 +134,9 @@ function ProjectPage({ projectKey, tab, vaultId }: { readonly projectKey: string
   const t = useT();
   const headingId = usePane().headingId;
   const core = useCore();
-  const { scope, revision } = useAppState();
-  const projects = useLoad(() => core.listProjects(scope), [core, scope, revision]);
+  const { scope } = useAppState();
+  const projectsRev = useRevision("projects");
+  const projects = useLoad(() => core.listProjects(scope), [core, scope, projectsRev]);
   const project =
     projects.status === "ready" ? projects.value.find((p) => p.key === projectKey && (vaultId === undefined || p.vault === vaultId)) : undefined;
   const inVault = vaultId === undefined ? {} : { vault: vaultId };
@@ -196,9 +197,9 @@ function ViewPage({ path, vaultId }: { readonly path: string; readonly vaultId?:
   const t = useT();
   const core = useCore();
   const appState = useAppState();
-  const { revision } = appState;
   const vault = useRouteVault(vaultId);
-  const note = useLoad(() => (vault === null ? Promise.reject(new Error("no vault")) : core.readNote(vault.id, path as NotePath)), [core, vault, path, revision]);
+  const noteRev = useRevision("notes", "files");
+  const note = useLoad(() => (vault === null ? Promise.reject(new Error("no vault")) : core.readNote(vault.id, path as NotePath)), [core, vault, path, noteRev]);
   // "Bookmark" / "Remove bookmark" in the view's "…" (R-3.6.105).
   const bookmarkTarget = useMemo(() => ({ kind: "note" as const, path: path as NotePath }), [path]);
   const bookmark = useBookmarkItem(appState, vault?.id ?? null, bookmarkTarget);
@@ -239,16 +240,19 @@ export function Main({ route }: { readonly route: Route }) {
   const t = useT();
   const headingId = usePane().headingId;
   const core = useCore();
-  const { scope, revision, vault } = useAppState();
+  const { scope, vault } = useAppState();
   const inVault = useInVault();
   const groupOf = useVaultGroup();
   // "Add tasks from template…" in the Inbox's "…" (R-3.6.104): to the inbox of the vault new tasks go to.
   const inboxTemplate = useAddTasksFromTemplate(route.section === "inbox" ? (vault?.id ?? null) : null, { kind: "inbox" });
-  const projects = useLoad(() => (route.section === "projects" ? core.listProjects(scope) : Promise.resolve([])), [core, scope, revision, route.section]);
+  // Each row names its open tasks, which a tick in any of the project's notes changes.
+  const projectsRev = useRevision("projects", "notes");
+  const projects = useLoad(() => (route.section === "projects" ? core.listProjects(scope) : Promise.resolve([])), [core, scope, projectsRev, route.section]);
   // R-3.6.60: the Projects page's own filter, and each project's status menu.
   const [projectFilter, setProjectFilter] = useProjectFilter();
   const projectMenu = useProjectMenu();
-  const views = useLoad(() => (route.section === "views" ? core.listViews(scope) : Promise.resolve([])), [core, scope, revision, route.section]);
+  const viewsRev = useRevision("notes", "files");
+  const views = useLoad(() => (route.section === "views" ? core.listViews(scope) : Promise.resolve([])), [core, scope, viewsRev, route.section]);
   const heading = <SectionHeading route={route} />;
   switch (route.section) {
     case "inbox":

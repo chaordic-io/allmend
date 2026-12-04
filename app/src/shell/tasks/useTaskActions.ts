@@ -4,7 +4,7 @@ import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import type { ApplyResult, Op, TaskId, TaskRef, TaskRow, VaultId } from "../../core/types";
 import { useList, useT } from "../../i18n/useT";
-import { useAppState } from "../AppState";
+import { useAppState, type VaultChange } from "../AppState";
 import { formatPlainDate } from "../format";
 import { useReportError } from "../CoreErrorMessage";
 import { useToast } from "../Toast";
@@ -27,6 +27,38 @@ const NOTICED = new WeakSet<object>();
  * write that went over a claim the row did not show says so, with Undo (R-3.6.70): the person's
  * write stands (last write wins), the notice only tells them.
  */
+/** The ops that change lines in notes that are there, never which files there are. */
+const LINES_ONLY: ReadonlySet<Op["kind"]> = new Set<Op["kind"]>([
+  "complete",
+  "reopen",
+  "cancel",
+  "set_due",
+  "set_due_time",
+  "set_priority",
+  "set_status",
+  "set_title",
+  "set_project",
+  "set_repeat",
+  "set_description",
+  "claim_task",
+  "release_claim",
+  "add_blocker",
+  "remove_blocker",
+  "complete_subtasks",
+  "delete_task",
+  "move",
+  "ensure_id",
+  "update_task",
+]);
+
+/**
+ * What a write changed, for the loads that read it (R-3.6.154): the files it wrote, and whether
+ * a file came, went or moved (an op not known to change lines only, or a note it created).
+ */
+export function changeOf(ops: readonly Op[], result: Pick<ApplyResult, "files" | "created">): VaultChange {
+  return { paths: result.files.map((f) => f.path), files: result.created !== null || ops.some((op) => !LINES_ONLY.has(op.kind)) };
+}
+
 export function useTaskActions(): {
   apply: (row: TaskRow, ops: readonly Op[]) => Promise<ApplyResult | null>;
   toggle: (row: TaskRow) => Promise<void>;
@@ -42,7 +74,7 @@ export function useTaskActions(): {
     async (row: TaskRow, ops: readonly Op[]) => {
       try {
         const result = await core.applyOps(row.vault, ops);
-        bump();
+        bump(changeOf(ops, result));
         const holder = movedUnderneath(row, ops, result);
         if (holder !== null) {
           const text = holder.by.length === 0 ? t("task.heldMovedSomeone") : t("task.heldMoved", { names: holderNames(t, list, holder.by, false), count: holder.by.length });

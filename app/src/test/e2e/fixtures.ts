@@ -41,6 +41,8 @@ export interface Launched {
   readonly vault: VaultFiles;
   /** The errors the page logged to its console so far (web only: WebDriver doesn't read them). */
   readonly consoleErrors: readonly string[];
+  /** Web only: the browser page, for what only a browser can do (perf.e2e.ts profiles the CPU through it). */
+  readonly page?: Page;
 }
 
 export interface LaunchOptions {
@@ -69,6 +71,16 @@ export interface LaunchOptions {
    * starts; web: into the browser's vault before the page loads it.
    */
   readonly files?: Readonly<Record<string, string>>;
+  /**
+   * The folder whose files are the vault, instead of the fixture vault (./vault): the large vault
+   * of the performance pass (app/scripts/perfVault.ts, perf.e2e.ts).
+   */
+  readonly vaultDir?: string;
+  /**
+   * Web only: a script run in the page before the app's own (Playwright's init script), for a
+   * probe that must be there before React loads (perf.e2e.ts counts React's commits through it).
+   */
+  readonly initScript?: string;
 }
 
 /** Writes `files` into the vault through `vault`. */
@@ -84,10 +96,10 @@ export const cliBinary = process.env["E2E_CLI"] ?? join(process.env["CARGO_TARGE
 
 const fixtureDir = join(here, "vault");
 
-/** The fixture vault on disk, for the desktop app: a fresh folder per journey. */
-function folderVault(): VaultFiles & { readonly root: string } {
+/** The fixture vault (or `source`) on disk, for the desktop app: a fresh folder per journey. */
+function folderVault(source = fixtureDir): VaultFiles & { readonly root: string } {
   const root = mkdtempSync(join(tmpdir(), "vault-e2e-"));
-  cpSync(fixtureDir, root, { recursive: true });
+  cpSync(source, root, { recursive: true });
   return {
     root,
     read: (path) => Promise.resolve(readFileSync(join(root, path), "utf8")),
@@ -106,13 +118,13 @@ function folderVault(): VaultFiles & { readonly root: string } {
   };
 }
 
-/** Every fixture file, as vault path and text. */
-function fixtureFiles(): { path: string; text: string }[] {
-  return readdirSync(fixtureDir, { recursive: true, withFileTypes: true })
+/** Every fixture file (or every file of `source`), as vault path and text. */
+function fixtureFiles(source = fixtureDir): { path: string; text: string }[] {
+  return readdirSync(source, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => {
       const full = join(e.parentPath, e.name);
-      return { path: relative(fixtureDir, full).split("\\").join("/"), text: readFileSync(full, "utf8") };
+      return { path: relative(source, full).split("\\").join("/"), text: readFileSync(full, "utf8") };
     });
 }
 
@@ -124,7 +136,7 @@ const OPFS_DIR = "vault-browser";
  * remembered so the app opens it (`app/src/core/webStorage.ts`). Reads and writes go through the
  * page, like another tab or program changing the files.
  */
-async function browserVault(page: Page): Promise<VaultFiles> {
+async function browserVault(page: Page, source = fixtureDir): Promise<VaultFiles> {
   await page.evaluate(
     async ({ dir, files }) => {
       const root = await navigator.storage.getDirectory();
@@ -141,7 +153,7 @@ async function browserVault(page: Page): Promise<VaultFiles> {
       }
       localStorage.setItem("web-vault", "browser");
     },
-    { dir: OPFS_DIR, files: fixtureFiles() },
+    { dir: OPFS_DIR, files: fixtureFiles(source) },
   );
   /** Finds the folder of `path`; `create` makes the missing ones (a write), else they are NotFound. */
   const handle = (path: string, create = false) =>
@@ -251,10 +263,11 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
     const cleanups: (() => Promise<void>)[] = [];
     await provide(async (options = {}) => {
       let app: AppDriver;
+      let webPage: Page | undefined;
       let vault: VaultFiles;
       const consoleErrors: string[] = [];
       if (testInfo.project.name === "desktop") {
-        const folder = folderVault();
+        const folder = folderVault(options.vaultDir);
         vault = folder;
         await putFiles(folder, options.files);
         cleanups.push(() => {
@@ -295,6 +308,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
           });
           context = persistent;
         }
+        if (options.initScript !== undefined) await context.addInitScript(options.initScript);
         const page = await context.newPage();
         page.on("pageerror", (error) => {
           throw error;
@@ -306,16 +320,17 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
         if (options.privateWindow === true) {
           vault = noVault;
         } else {
-          vault = await browserVault(page);
+          vault = await browserVault(page, options.vaultDir);
           await putFiles(vault, options.files);
           await page.reload();
         }
         app = webApp(page);
+        webPage = page;
       }
       cleanups.push(() => app.close().catch(() => undefined));
       const narrow = options.viewport !== undefined && options.viewport.width < DRAWER_BELOW;
       await ready(app, options.privateWindow === true, narrow ? openMenuName(options.locale ?? "en-US") : null);
-      return { app, vault, consoleErrors };
+      return { app, vault, consoleErrors, ...(webPage === undefined ? {} : { page: webPage }) };
     });
     for (const cleanup of cleanups.reverse()) await cleanup();
   },

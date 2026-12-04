@@ -11,7 +11,7 @@ import type { ApplyResult, FileKind, NotePath, Op, ProjectStatus, VaultSummary }
 import { offerLink, useCopyLink } from "../links/copyLink";
 import { useList, useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { useAppState, useInVault } from "../AppState";
+import { useAppState, useInVault, useRevision } from "../AppState";
 import { ERROR_MESSAGES, errorReason } from "../errors";
 import { go } from "../go";
 import { useToast } from "../Toast";
@@ -208,19 +208,21 @@ export function NotesTree({
   const core = useCore();
   const toast = useToast();
   const inVault = useInVault();
-  const { revision, bump, vault: firstVault } = useAppState();
+  const { bump, vault: firstVault } = useAppState();
   const layout = useLayoutActions();
   const keyboard = useKeyboardPlatform();
   const id = useId();
   const storageId = `${vault.id}|${root}`;
-  const folders = useLoad(() => core.listFolders(vault.id, root === "" ? undefined : (root as NotePath)), [core, vault.id, root, revision]);
+  const filesRev = useRevision("files", "projects");
+  const folders = useLoad(() => core.listFolders(vault.id, root === "" ? undefined : (root as NotePath)), [core, vault.id, root, filesRev]);
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded(storageId));
   const ownFilter = useTreeFilter();
   const filtering = shared ?? ownFilter;
   const filter = filtering.text;
   const container = useRef<HTMLDivElement>(null);
   // Project folders carry a mark that opens the project (R-3.6.41), matched by folder.
-  const projects = useLoad(() => core.listProjects({ kind: "vault", vault: vault.id }), [core, vault.id, revision]);
+  const projectsRev = useRevision("projects");
+  const projects = useLoad(() => core.listProjects({ kind: "vault", vault: vault.id }), [core, vault.id, projectsRev]);
   const projectAt = useMemo(() => new Map((projects.status === "ready" ? projects.value : []).map((p) => [p.folder, p])), [projects]);
   // R-3.6.60: the closed projects' folders of this vault (by shown status), and whether the
   // sidebar's tree shows them (off by default, remembered on the device).

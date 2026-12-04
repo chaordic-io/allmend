@@ -11,7 +11,7 @@ import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
 import type { NotePath, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { useAppState } from "../AppState";
+import { useAppState, useRevision } from "../AppState";
 import { arrowStep, filterCommands, type Command } from "../commands";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { Dialog } from "../Dialog";
@@ -138,6 +138,7 @@ export function SearchOrCommand({
   // for the current one's.
   const emptyKey = `${String(wanted)}|${String(empty)}`;
   const foundKey = `${String(wanted)}|${settled}`;
+  const notesRev = useRevision("notes", "files", "projects");
   const recentNotes = useLoad(
     () =>
       answer(
@@ -154,7 +155,7 @@ export function SearchOrCommand({
             )
           : Promise.resolve([]),
       ),
-    [core, recentInScope, revision, wanted, empty],
+    [core, recentInScope, notesRev, wanted, empty],
   );
   // Enough for NOTE_LIMIT rows once the recent notes among them are left out.
   const notes = useLoad(() => answer(emptyKey, wanted && empty ? core.listNotes(scope, NOTE_LIMIT + RECENT_LIMIT) : Promise.resolve([])), [core, scope, revision, wanted, empty]);
@@ -171,7 +172,7 @@ export function SearchOrCommand({
               core.search(scope, { text: settled, kind: "files", limit: FILE_LIMIT, locale: intl.locale }),
             ]),
       ),
-    [core, scope, revision, wanted, settled, intl.locale],
+    [core, scope, notesRev, wanted, settled, intl.locale],
   );
 
   const choices = useMemo<readonly Choice[]>(() => {

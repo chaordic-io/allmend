@@ -161,7 +161,7 @@ export interface ProjectMenu {
 export function useProjectMenu(): ProjectMenu {
   const t = useT();
   const core = useCore();
-  const { bump } = useAppState();
+  const { bump, scope } = useAppState();
   const report = useReportError();
   const undoToast = useUndoToast();
   const [asking, setAsking] = useState<{ readonly project: ProjectSummary; readonly action: "markDone" | "archive"; readonly toast: MessageKey } | null>(null);
@@ -187,10 +187,28 @@ export function useProjectMenu(): ProjectMenu {
     return outer === null ? null : [{ key: "closedThrough", label: t("project.closedThrough", { status: outer.status, outer: outer.title }), onSelect: () => undefined, disabled: true }];
   };
 
-  /** Sets `status`: marking done and archiving are confirmed first, the rest ask nothing. */
+  /**
+   * Sets `status`: marking done and archiving are confirmed first, the rest ask nothing. The
+   * confirmation names the open tasks the project holds now: the menu's summary may be from
+   * before a tick (the lists it came from reload for a change of the projects only), so the
+   * current one is asked for as it opens.
+   */
   const choose = (project: ProjectSummary, status: ProjectStatus, toast: MessageKey) => {
-    if (status === "done" || status === "archived") setAsking({ project, action: status === "done" ? "markDone" : "archive", toast });
-    else run(project, status, false, toast);
+    if (status !== "done" && status !== "archived") {
+      run(project, status, false, toast);
+      return;
+    }
+    setAsking({ project, action: status === "done" ? "markDone" : "archive", toast });
+    const same = (p: ProjectSummary) => p.vault === project.vault && p.key === project.key;
+    core.listProjects(scope).then(
+      (now) => {
+        const current = now.find(same);
+        if (current !== undefined) setAsking((asked) => (asked !== null && same(asked.project) ? { ...asked, project: current } : asked));
+      },
+      (raw: unknown) => {
+        report(raw);
+      },
+    );
   };
 
   const items = (project: ProjectSummary, all: readonly ProjectSummary[]): MenuItem[] =>

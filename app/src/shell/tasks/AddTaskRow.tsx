@@ -5,7 +5,7 @@ import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
 import type { CaptureDefaults, VaultSummary } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { useAppState } from "../AppState";
+import { useAppState, useRevision } from "../AppState";
 import { CaptureInput, createdProjectName, newProjectName, useCaptureState } from "../CaptureField";
 import { ProjectFolderDialog } from "../notes/ProjectFolder";
 import { ERROR_MESSAGES } from "../errors";
@@ -22,11 +22,11 @@ function DefaultsNote({ vault, defaults }: { readonly vault: VaultSummary | null
   const intl = useIntl();
   const { preference: dateFormat } = useDateFormat();
   const core = useCore();
-  const { revision } = useAppState();
   const key = defaults.project;
+  const projectsRev = useRevision("projects");
   const projects = useLoad(
     () => (key === undefined || vault === null ? Promise.resolve([]) : core.listProjects({ kind: "vault", vault: vault.id })),
-    [core, vault, key, revision],
+    [core, vault, key, projectsRev],
   );
   const title = projects.status === "ready" ? (projects.value.find((p) => p.key === key)?.title ?? key) : key;
   const parts = [

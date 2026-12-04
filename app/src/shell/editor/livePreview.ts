@@ -2,7 +2,7 @@
 // CodeMirror 6 live preview built only from the core's spans (./specs.ts). Markdown is never
 // parsed here (E12). The line(s) the cursor is on show their raw syntax; elsewhere checkboxes are
 // clickable, tokens are chips, `@id` is hidden and `query` blocks render as live task lists.
-import { type EditorState, type Extension, RangeSetBuilder, StateField } from "@codemirror/state";
+import { type EditorState, type Extension, RangeSetBuilder, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import type { LinkRef, LinkState, StatsBlock, Token } from "../../core/types";
 import { LinkChipWidget, linkKey, linkStatesField, setLinkStates, type ChipView, type LinkSpecData } from "./linkChips";
@@ -556,6 +556,8 @@ export function decorate(state: EditorState, specs: readonly DecoSpec[], raw: bo
 interface PreviewState {
   readonly specs: readonly DecoSpec[];
   readonly raw: boolean;
+  /** What else the decorations were drawn for (cursorKey). */
+  readonly cursor: string;
   readonly decorations: DecorationSet;
 }
 
@@ -584,23 +586,99 @@ export function linkAt(state: EditorState, pos: number): LinkSpec | null {
 /** The live-preview extension. */
 export function livePreview(hooks: LivePreviewHooks, initial: readonly DecoSpec[]): Extension {
   const field = StateField.define<PreviewState>({
-    create: (state) => ({ specs: initial, raw: false, decorations: decorate(state, initial, false, hooks) }),
+    create: (state) => ({ specs: initial, raw: false, cursor: cursorKey(state, initial), decorations: decorate(state, initial, false, hooks) }),
     update(value, tr) {
-      let { specs, raw } = value;
-      specs = mapSpecs(specs, tr);
+      let { raw } = value;
+      const mapped = mapSpecs(value.specs, tr);
+      let specs = mapped;
+      let parsed = false;
       let states = false;
       for (const effect of tr.effects) {
-        if (effect.is(setSpecs)) specs = effect.value;
+        if (effect.is(setSpecs)) {
+          specs = effect.value;
+          parsed = true;
+        }
         if (effect.is(setRaw)) raw = effect.value;
         // New link states, or a table switched to or from "Edit as text" (R-3.6.65), draw again.
         if (effect.is(setLinkStates) || effect.is(setAsText)) states = true;
       }
       if (specs === value.specs && raw === value.raw && !tr.selection && !states) return value;
-      return { specs, raw, decorations: decorate(tr.state, specs, raw, hooks) };
+      // R-3.6.154: the parse of every edit (R-3.6.49) mostly says what the kept specs already
+      // say (plain text typed); then nothing is drawn again for it.
+      if (parsed && sameSpecs(mapped, specs)) {
+        specs = mapped;
+        parsed = false;
+      }
+      const cursor = cursorKey(tr.state, specs);
+      if (!parsed && !states && raw === value.raw && cursor === value.cursor) {
+        // The same lines active and the same links and formulas at the cursor: what is drawn
+        // depends on nothing that changed. A cursor move keeps it; an edit within the active lines
+        // moves it with the text (the next parse draws anything new).
+        if (!tr.docChanged) return { ...value, specs };
+        if (editsWithinActive(tr)) return { specs, raw, cursor, decorations: value.decorations.map(tr.changes) };
+      }
+      return { specs, raw, cursor, decorations: decorate(tr.state, specs, raw, hooks) };
     },
     provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
   });
   return [field, linkSpecsField.init(() => linksOf(initial)), specsField.init(() => initial), hooks.table === undefined ? [] : tableGrid(hooks.table, (specs) => livePreview(withoutTables(hooks), specs))];
+}
+
+/**
+ * What the drawn decorations depend on besides the specs and the text: the active lines (the
+ * syntax shown on them), and which links and inline formulas the cursor is in or beside (only
+ * those unfold, R-3.6.96). Such a spec is on an active line, so only those are looked at.
+ */
+export function cursorKey(state: EditorState, specs: readonly DecoSpec[]): string {
+  const active = [...activeLines(state)].sort((a, b) => a - b);
+  const bounds = active.map((n) => state.doc.line(n));
+  const at: number[] = [];
+  specs.forEach((spec, i) => {
+    if (spec.type !== "link" && !(spec.type === "math" && !spec.block)) return;
+    if (!bounds.some((line) => spec.to >= line.from && spec.from <= line.to)) return;
+    if (cursorAt(state, spec.from, spec.to)) at.push(i);
+  });
+  return `${active.join(",")}|${at.join(",")}`;
+}
+
+/** Whether every change of `tr` lies on lines active before it and after it. */
+function editsWithinActive(tr: Transaction): boolean {
+  const before = activeLines(tr.startState);
+  const after = activeLines(tr.state);
+  let inside = true;
+  tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    if (!inside) return;
+    const a1 = tr.startState.doc.lineAt(fromA).number;
+    const a2 = tr.startState.doc.lineAt(toA).number;
+    const b1 = tr.state.doc.lineAt(fromB).number;
+    const b2 = tr.state.doc.lineAt(toB).number;
+    for (let n = a1; n <= a2; n += 1) if (!before.has(n)) inside = false;
+    for (let n = b1; n <= b2; n += 1) if (!after.has(n)) inside = false;
+    // A new line, or one removed, moves the lines below: drawn again.
+    if (a2 - a1 !== b2 - b1) inside = false;
+  });
+  return inside;
+}
+
+/** Whether two spec lists say the same (same order, same fields). */
+export function sameSpecs(a: readonly DecoSpec[], b: readonly DecoSpec[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i] as unknown as Record<string, unknown>;
+    const y = b[i] as unknown as Record<string, unknown>;
+    if (x["type"] !== y["type"] || x["from"] !== y["from"] || x["to"] !== y["to"]) return false;
+    const keys = Object.keys(x);
+    if (keys.length !== Object.keys(y).length) return false;
+    for (const key of keys) {
+      const u = x[key];
+      const v = y[key];
+      if (u === v) continue;
+      if (typeof u !== "object" || typeof v !== "object" || u === null || v === null) return false;
+      if (JSON.stringify(u) !== JSON.stringify(v)) return false;
+    }
+  }
+  return true;
 }
 
 /** The hooks a table cell's own editor draws with: no tables in a cell (R-3.1.69). */

@@ -44,7 +44,9 @@ export function ConflictCard({ conflict, showNote }: { readonly conflict: Confli
   const report = useReportError();
   const { bump } = useAppState();
   const resolve = (keep: "mine" | "theirs" | "both") => {
-    core.applyOps(conflict.vault, [{ kind: "resolve_conflict", vault: conflict.vault, path: conflict.path, conflict: conflict.id, keep }]).then(bump, (raw: unknown) => {
+    core.applyOps(conflict.vault, [{ kind: "resolve_conflict", vault: conflict.vault, path: conflict.path, conflict: conflict.id, keep }]).then(() => {
+      bump();
+    }, (raw: unknown) => {
       report(raw);
     });
   };

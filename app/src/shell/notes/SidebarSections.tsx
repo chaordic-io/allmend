@@ -10,7 +10,7 @@ import type { NotePath, ProjectSummary, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { formatHash, type Route } from "../../routing/routes";
 import { AddButton } from "../AddButton";
-import { useAppState, useInVault } from "../AppState";
+import { useAppState, useInVault, useRevision } from "../AppState";
 import { matchesWords } from "../commands";
 import { ERROR_MESSAGES } from "../errors";
 import { go } from "../go";
@@ -170,8 +170,9 @@ function SidebarProject({
 export function SidebarProjects({ route, onNavigate, icon }: { readonly route: Route; readonly onNavigate: () => void; readonly icon: ReactNode }) {
   const t = useT();
   const core = useCore();
-  const { scope, revision, vault } = useAppState();
-  const projects = useLoad(() => core.listProjects(scope), [core, scope, revision]);
+  const { scope, vault } = useAppState();
+  const projectsRev = useRevision("projects");
+  const projects = useLoad(() => core.listProjects(scope), [core, scope, projectsRev]);
   const menu = useProjectMenu();
   const all = projects.status === "ready" ? projects.value : [];
   // R-3.6.60: active and paused projects only, with no filter; the Projects page has one
@@ -220,10 +221,11 @@ function RecentNotes({ route, filter, onNavigate }: { readonly route: Route; rea
   const intl = useIntl();
   const core = useCore();
   const inVault = useInVault();
-  const { scope, revision, vault } = useAppState();
+  const { scope, vault } = useAppState();
   const recent = useRecentNotes();
   const headingId = useId();
   const inScope = useMemo(() => recent.filter((n) => scope.kind === "all" || n.vault === scope.vault), [recent, scope]);
+  const notesRev = useRevision("notes", "files");
   const notes = useLoad(
     () =>
       Promise.all(
@@ -235,7 +237,7 @@ function RecentNotes({ route, filter, onNavigate }: { readonly route: Route; rea
           ),
         ),
       ),
-    [core, inScope, revision],
+    [core, inScope, notesRev],
   );
   const titles = useMemo(() => new Map((notes.status === "ready" ? notes.value : []).filter((e) => e !== null)), [notes]);
   const menu = useItemMenu();

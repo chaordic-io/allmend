@@ -3,6 +3,40 @@ import { createContext, use, useCallback, type ReactNode } from "react";
 import type { CoreError } from "../core/errors";
 import type { RecentVault, VaultScope, VaultSummary, WeekdayName } from "../core/types";
 
+/**
+ * What a load can read, so that it reloads only for a change of what it reads (R-3.6.154;
+ * docs/decisions/2026-12-04-loads-reload-only-for-the-changes-they-read.md):
+ * - `history`: the vault's history (every change adds to it);
+ * - `notes`: the text of notes: tasks, links, callouts, a note's own text;
+ * - `files`: which files there are and where (the notes tree, a file's page);
+ * - `projects`: the projects (a folder's `index.md`, or files that came, went or moved);
+ * - `settings`: the vault's own files under `.allmend/` (its settings, its members).
+ */
+export type Topic = "history" | "notes" | "files" | "projects" | "settings";
+export const TOPICS: readonly Topic[] = ["history", "notes", "files", "projects", "settings"];
+
+/** What changed, as far as the one who changed it knows. Nothing said: anything may have. */
+export interface VaultChange {
+  /** The vault paths written. */
+  readonly paths?: readonly string[];
+  /** Whether a file came, went or moved (not only its text changed). */
+  readonly files?: boolean;
+}
+
+/** The topics a change touches; unknown, every one. */
+export function topicsOf(change: VaultChange | undefined): ReadonlySet<Topic> {
+  const paths = change?.paths;
+  if (change === undefined || paths === undefined || paths.some((p) => p.startsWith(".allmend/"))) return new Set(TOPICS);
+  const topics = new Set<Topic>(["history", "notes"]);
+  if (change.files === true) {
+    topics.add("files");
+    topics.add("projects");
+  }
+  // A project is a folder whose index.md says so (R-3.1.36): any index note may change one.
+  if (paths.some((p) => /(^|\/)index\.md$/i.test(p))) topics.add("projects");
+  return topics;
+}
+
 /** What every view shares: the mounted vaults and a revision that changes with the vault. */
 export interface AppState {
   /** Null until the core has answered. */
@@ -12,7 +46,10 @@ export interface AppState {
   readonly scope: VaultScope;
   /** Changes whenever the core reports a change, or this app made one. */
   readonly revision: number;
-  readonly bump: () => void;
+  /** Each topic's own revision: it changes only with a change that touches the topic. */
+  readonly topics?: Readonly<Record<Topic, number>>;
+  /** Says the vault changed; with what changed, only the loads that read it load again. */
+  readonly bump: (change?: VaultChange) => void;
   readonly vaultError: CoreError | null;
   readonly openFolder: () => Promise<void>;
   /** Opens (or starts) the vault kept in the browser's own storage. */
@@ -56,6 +93,22 @@ export function useAppState(): AppState {
   const state = use(Context);
   if (state === null) throw new Error("useAppState outside AppStateProvider");
   return state;
+}
+
+/**
+ * The revision of what a load reads, for its dependencies in place of the app-wide `revision`:
+ * it changes only with a change that touches one of `topics` (R-3.6.154). Without per-topic
+ * revisions (a test's own app state), the app-wide one.
+ */
+export function useRevision(...topics: readonly Topic[]): string {
+  return revisionOf(useAppState(), ...topics);
+}
+
+/** `useRevision` for an app state at hand (the shell, which makes the state it provides). */
+export function revisionOf(state: Pick<AppState, "revision" | "topics">, ...topics: readonly Topic[]): string {
+  const at = state.topics;
+  if (at === undefined) return String(state.revision);
+  return topics.map((topic) => String(at[topic])).join(".");
 }
 
 /**

@@ -123,6 +123,15 @@ fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
         .map_err(|e| err(&ApiError::internal(e.to_string())))
 }
 
+/// `value` as JSON text parsed by the browser: for the large answers (a task list's thousands of
+/// rows), one string across and one `JSON.parse` instead of an object built field by field
+/// across the boundary (R-3.6.154: a list of 4,000 rows took tens of milliseconds that way). The
+/// same values as [`to_js`] gives for types without byte arrays, which this is used for only.
+fn to_js_json<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
+    let text = serde_json::to_string(value).map_err(|e| err(&ApiError::internal(e.to_string())))?;
+    js_sys::JSON::parse(&text).map_err(|e| err(&ApiError::internal(format!("{e:?}"))))
+}
+
 fn from_js<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
     serde_wasm_bindgen::from_value(value).map_err(|e| err(&ApiError::invalid(e.to_string())))
 }
@@ -504,7 +513,7 @@ impl WebVault {
             Some(v) if !v.is_null() && !v.is_undefined() => Some(from_js(v)?),
             _ => None,
         };
-        read_session!(self, |s| to_js(
+        read_session!(self, |s| to_js_json(
             &s.query_tasks_for(&q, status, assign.as_ref())
                 .map_err(|e| err(&e))?
         ))
@@ -514,7 +523,7 @@ impl WebVault {
     #[wasm_bindgen(js_name = listFolders)]
     #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
     pub fn list_folders(&self, root: Option<String>) -> Result<JsValue, JsValue> {
-        read_session!(self, |s| to_js(
+        read_session!(self, |s| to_js_json(
             &s.list_folders(root.as_deref()).map_err(|e| err(&e))?
         ))
     }
@@ -919,7 +928,7 @@ impl WebVault {
         } else {
             from_js(filter)?
         };
-        read_session!(self, |s| to_js(&s.history(&f).map_err(|e| err(&e))?))
+        read_session!(self, |s| to_js_json(&s.history(&f).map_err(|e| err(&e))?))
     }
 
     /// `capturePreview`; `date_order` is the user's date format (`"dmy"`, `"mdy"`, `"ymd"`), which

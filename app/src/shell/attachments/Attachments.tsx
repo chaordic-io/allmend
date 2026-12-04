@@ -136,7 +136,7 @@ export function useFileUrl(vault: VaultId, path: NotePath, revision = 0): Loaded
 export const InPrint = createContext(false);
 
 /** Calls `onVisible` once the element scrolls into view (at once where there is no observer). */
-function useVisible(onVisible: () => void): (element: HTMLElement | null) => (() => void) | undefined {
+export function useVisible(onVisible: () => void): (element: HTMLElement | null) => (() => void) | undefined {
   const atOnce = useContext(InPrint);
   const seen = useRef(false);
   const callback = useRef(onVisible);

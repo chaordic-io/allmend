@@ -8,9 +8,10 @@ import type { NotePath, Subgraph, VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { useAppState, useInVault } from "../AppState";
+import { useInVault, useRevision } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { useLoad } from "../useLoad";
+import { useVisible } from "../attachments/Attachments";
 import { nodeKey, relationsOf, type Relation } from "./graphModel";
 import { GraphSvg } from "./GraphSvg";
 
@@ -45,12 +46,21 @@ export function useNodeName(): (graph: Subgraph, index: number) => string {
 export function LocalGraph({ vault, path, title }: { readonly vault: VaultId; readonly path: NotePath; readonly title: string }) {
   const t = useT();
   const core = useCore();
-  const { revision } = useAppState();
   const inVault = useInVault();
   const headingId = useId();
   const nameOf = useNodeName();
   const [far, setFar] = useState(false);
-  const graph = useLoad(() => core.graph(vault, { centre: path, depth: far ? 2 : 1, max_nodes: LOCAL_GRAPH_MAX_NODES, tasks: true }), [core, vault, path, far, revision]);
+  // R-3.6.154: asked for, laid out and drawn once the panel is on screen (it sits below the note's
+  // text), not with every note opened; and again only for a change of the notes or files.
+  const [onScreen, setOnScreen] = useState(false);
+  const panel = useVisible(() => {
+    setOnScreen(true);
+  });
+  const linksRev = useRevision("notes", "files");
+  const graph = useLoad(
+    () => (onScreen ? core.graph(vault, { centre: path, depth: far ? 2 : 1, max_nodes: LOCAL_GRAPH_MAX_NODES, tasks: true }) : new Promise<Subgraph>(() => undefined)),
+    [core, vault, path, far, linksRev, onScreen],
+  );
   const hrefOf = (g: Subgraph) => (i: number) => formatHash({ section: "notes", path: g.nodes[i]?.path ?? path, ...inVault(vault) });
 
   let body;
@@ -92,7 +102,7 @@ export function LocalGraph({ vault, path, title }: { readonly vault: VaultId; re
     );
   }
   return (
-    <aside className="local-graph" aria-labelledby={headingId}>
+    <aside ref={panel} className="local-graph" aria-labelledby={headingId}>
       <div className="local-graph__header">
         <h2 id={headingId} className="note__side-title">
           {t("graph.local")}

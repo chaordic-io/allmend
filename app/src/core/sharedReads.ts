@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// One answer for the same question asked twice at once (R-3.6.154): after a change, several parts
+// of the screen ask the core the same thing in the same moment (the sidebar's, the notes tree's
+// and the page's project lists; a list's people and its "Assigned to" names), and each used to
+// make the core answer again. A read asked while the same read (method and arguments) is still
+// being answered gets that answer.
+//
+// Never an answer from before a change: every call that is not a read (a write, an undo, a vault
+// opened) starts a new generation when it is made and again when it is done, and so does every
+// event the core sends (a file changed outside the app); a read joins only a read of its own
+// generation. The reads that do not depend on the clock (KEPT: the project, view and people
+// lists, the notes tree, …) are also kept once answered, until the next generation; the others
+// are shared while in flight only
+// (docs/decisions/2026-12-04-loads-reload-only-for-the-changes-they-read.md, "Kept lists").
+import type { CoreApi } from "./api";
+
+/** The core's reads that the screen asks for in several places at once. */
+export const SHARED_READS = [
+  "queryTasks",
+  "listProjects",
+  "listViews",
+  "listAssignees",
+  "listAgents",
+  "people",
+  "peopleFile",
+  "backlinks",
+  "graph",
+  "linkStates",
+  "bookmarks",
+  "templates",
+  "procedures",
+  "offeredProcedures",
+  "history",
+  "listConflicts",
+  "syncConflicts",
+  "listFolders",
+  "stats",
+  "noteHealth",
+  "getTask",
+] as const satisfies readonly (keyof CoreApi)[];
+
+const READS: ReadonlySet<string> = new Set(SHARED_READS);
+
+/**
+ * The reads whose answers are also kept until the next change, not only shared in flight: a
+ * list's "Assigned to" names and people, the project and view lists, the notes tree: asked again
+ * by every list or page that opens, and the same until something changes. None depends on the
+ * clock (today, overdue), which changes with no change to the vault.
+ */
+const KEPT: ReadonlySet<string> = new Set<keyof CoreApi>([
+  "listProjects",
+  "listViews",
+  "listAssignees",
+  "people",
+  "peopleFile",
+  "bookmarks",
+  "templates",
+  "procedures",
+  "offeredProcedures",
+  "listFolders",
+]);
+
+/**
+ * Reads that are not shared but change nothing either, so they start no new generation (the
+ * editor parses on every key). The vault lists are not among them: a vault mounted meanwhile
+ * (one the app was started with) shows in them, and is a change.
+ */
+const NEUTRAL: ReadonlySet<string> = new Set<keyof CoreApi>([
+  "folderKind",
+  "getTaskContext",
+  "listNotes",
+  "readNote",
+  "parseNote",
+  "resolveLink",
+  "linkFor",
+  "linkPreview",
+  "embed",
+  "templateText",
+  "suggest",
+  "search",
+  "searchStatus",
+  "readFile",
+  "listAttachments",
+  "fileInfo",
+  "capturePreview",
+  "captureDateOrder",
+  "contextText",
+  "noteVersions",
+  "readVersion",
+  "deletedNotes",
+  "syncNotice",
+  "syncStatus",
+  "agentActivity",
+  "agentReads",
+  "readsEnabled",
+  "defaultPersonHandle",
+]);
+
+/** One sharing core per core: what keys its own memory by the core (a grammar's date order) finds it again. */
+const shared = new WeakMap<CoreApi, CoreApi>();
+
+/**
+ * `core`, with the reads above shared while in flight, and the KEPT ones also kept until the next
+ * generation; the same object for the same core.
+ */
+export function shareReads(core: CoreApi): CoreApi {
+  let made = shared.get(core);
+  if (made === undefined) {
+    made = makeShared(core);
+    shared.set(core, made);
+  }
+  return made;
+}
+
+function makeShared(core: CoreApi): CoreApi {
+  let generation = 0;
+  const inFlight = new Map<string, Promise<unknown>>();
+  // Answers kept for the current generation only (KEPT): emptied by the next change.
+  const answered = new Map<string, unknown>();
+  const next = () => {
+    generation += 1;
+    answered.clear();
+  };
+  const wrapped = new Map<PropertyKey, unknown>();
+  return new Proxy(core, {
+    get(target, property, receiver) {
+      const value: unknown = Reflect.get(target, property, receiver);
+      if (typeof value !== "function") return value;
+      const known = wrapped.get(property);
+      if (known !== undefined) return known;
+      let fn: unknown;
+      if (property === "subscribe") {
+        fn = (listener: Parameters<CoreApi["subscribe"]>[0]) =>
+          target.subscribe((event) => {
+            next();
+            listener(event);
+          });
+      } else if (typeof property === "string" && READS.has(property)) {
+        const keep = KEPT.has(property);
+        fn = (...args: unknown[]) => {
+          const key = `${String(generation)}|${property}|${JSON.stringify(args)}`;
+          if (keep && answered.has(key)) return Promise.resolve(answered.get(key));
+          const running = inFlight.get(key);
+          if (running !== undefined) return running;
+          // Looked up at call time, so a test's spy on the core sees the call.
+          const method = Reflect.get(target, property, receiver) as (...a: unknown[]) => Promise<unknown>;
+          const answer = method.apply(target, args);
+          inFlight.set(key, answer);
+          const done = () => {
+            if (inFlight.get(key) === answer) inFlight.delete(key);
+          };
+          answer.then((result) => {
+            done();
+            // Kept only while nothing changed since it was asked.
+            if (keep && key.startsWith(`${String(generation)}|`)) answered.set(key, result);
+          }, done);
+          return answer;
+        };
+      } else {
+        const neutral = typeof property === "string" && NEUTRAL.has(property);
+        fn = (...args: unknown[]) => {
+          if (!neutral) next();
+          const method = Reflect.get(target, property, receiver) as (...a: unknown[]) => unknown;
+          const result = method.apply(target, args);
+          // Once more when it is done, failed or not: a read asked while it ran may have been
+          // answered from before it (the core's calls set no order), and is neither joined nor
+          // kept after it.
+          if (!neutral && result instanceof Promise) result.then(next, next);
+          return result;
+        };
+      }
+      wrapped.set(property, fn);
+      return fn;
+    },
+  });
+}

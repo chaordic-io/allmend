@@ -16,7 +16,7 @@ export interface ConflictsState {
 const Context = createContext<ConflictsState | null>(null);
 
 /** Loads the conflicts of `scope` on every `revision`; none while no vault is open. */
-export function useConflictsSource(vault: VaultSummary | null, scope: VaultScope, revision: number): ConflictsState {
+export function useConflictsSource(vault: VaultSummary | null, scope: VaultScope, revision: number | string): ConflictsState {
   const core = useCore();
   const callouts = useLoad(() => (vault === null ? Promise.resolve([]) : core.listConflicts(scope)), [core, vault, scope, revision]);
   const synced = useLoad(() => (vault === null ? Promise.resolve([]) : core.syncConflicts(scope)), [core, vault, scope, revision]);

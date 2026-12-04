@@ -3,7 +3,7 @@ import { useId, useRef, useState } from "react";
 import { useCore } from "../../core/CoreProvider";
 import type { PlainDate, ProjectSummary } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { useAppState, useWeekStart } from "../AppState";
+import { useAppState, useWeekStart, useRevision } from "../AppState";
 import { DatePicker } from "../datepicker/DatePicker";
 import { Dialog } from "../Dialog";
 import { matchesWords } from "../commands";
@@ -108,10 +108,11 @@ export function ProjectDialog({
   const t = useT();
   const intl = useIntl();
   const core = useCore();
-  const { scope, revision } = useAppState();
+  const { scope } = useAppState();
   const titleId = useId();
   const [query, setQuery] = useState("");
-  const projects = useLoad(() => core.listProjects(scope), [core, scope, revision]);
+  const projectsRev = useRevision("projects");
+  const projects = useLoad(() => core.listProjects(scope), [core, scope, projectsRev]);
   const all = projects.status === "ready" ? pickableProjects(projects.value).filter((p) => vault === undefined || p.vault === vault) : [];
   const shown = all.filter((p) => matchesWords(p.title, query, intl.locale));
   return (

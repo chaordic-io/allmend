@@ -4,7 +4,7 @@ import { useIntl } from "react-intl";
 import type { LinkRef, PlainDate, Priority, TaskRow } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { formatDue, formatPlainDate, formatTime, GLYPHS } from "../format";
-import { addDays, dueState, localDate } from "./dates";
+import { addDays, dueState } from "./dates";
 import { describeRule } from "./recurrence";
 import { RowMenu } from "./RowMenu";
 import type { RowHold } from "./pressHold";
@@ -124,6 +124,7 @@ export function TaskRowView({
   onMoreOpenChange,
   fold,
   breadcrumb = null,
+  today,
   children,
 }: {
   readonly row: TaskRow;
@@ -152,6 +153,11 @@ export function TaskRowView({
   readonly fold?: RowFold | undefined;
   /** A subtask shown without its parent: the parent's title, shown as "in: <title>" (R-3.6.67). */
   readonly breadcrumb?: string | null;
+  /**
+   * The list's today, for the due chip and "Done today": a prop, not read here, so that the
+   * memoised rows render again once the day changes.
+   */
+  readonly today: PlainDate;
   /** More below the meta line: a search hit's snippet (R-3.6.55). */
   readonly children?: ReactNode;
 }) {
@@ -160,7 +166,6 @@ export function TaskRowView({
   const { preference: dateFormat } = useDateFormat();
   const done = row.status !== "open";
   const cancelled = row.status === "cancelled";
-  const today = localDate(new Date());
   const title = row.title;
   const openTaskNote = useOpenTaskNote();
   return (

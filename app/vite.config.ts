@@ -92,7 +92,8 @@ export default defineConfig({
     env: { ALLMEND_COVERAGE: process.argv.includes("--coverage") ? "1" : "" },
     environment: "jsdom",
     globals: true,
-    setupFiles: ["./src/test/setup.ts"],
+    // reactCommits first: its DevTools hook must be there before React DOM loads.
+    setupFiles: ["./src/test/reactCommits.ts", "./src/test/setup.ts"],
     // Mermaid goes through the app's own module graph, so the tests draw with what ships: its
     // ELK layout replaced by the stub above (R-3.6.48), not the elkjs installed beside it.
     server: { deps: { inline: ["mermaid"] } },

@@ -19,6 +19,8 @@ import { emptyPreview, okResult, task, VAULT, type FakeCore } from "../../test/f
 import { folder } from "../../test/fakeFolders";
 import { present, ready, renderApp } from "../../test/render";
 import { settle } from "../../test/settle";
+import * as L from "../layout/layout";
+import { LAYOUT_KEY } from "../layout/useLayout";
 
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 const at = (hash: string) => {
@@ -597,5 +599,53 @@ describe("R-3.6.61: a project's menus", () => {
     await waitFor(() => {
       expect(within(tree).queryByRole("treeitem", { name: /^Website relaunch/ })).toBeNull();
     });
+  });
+});
+
+describe("R-3.6.61, R-3.6.154: a project's open tasks after a tick in one of its notes", () => {
+  // Regression: the project lists reload for a change of the projects only, and a tick in a
+  // project note other than its index.md is not one, so the count they held stayed as it was.
+  const plan = "projects/Website relaunch/Plan.md" as NotePath;
+  /** Today with two of Website relaunch's open tasks, in its Plan note; the core then counts `after`. */
+  const ticking = (core: FakeCore) => {
+    core.data.tasks["today"] = [task("Draft the sitemap", { path: plan, line: 3 }), task("Pick a font", { path: plan, line: 4 })];
+  };
+  const recount = (core: FakeCore, open: number) => {
+    // As the core counts them once the tick is written (the fake does not count).
+    core.data.projects = core.data.projects.map((p) => (p.key === "website" ? { ...p, open_tasks: open } : p));
+  };
+  const tick = async (core: FakeCore, title: string, open: number) => {
+    recount(core, open);
+    await userEvent.click(screen.getByRole("checkbox", { name: `Complete “${title}”` }));
+    await waitFor(() => {
+      expect(lastOps(core)).toMatchObject([{ kind: "complete", task: { path: plan } }]);
+    });
+    await settle();
+  };
+
+  it("the sidebar's Mark project done names the open tasks there are now, and offers no completing once there are none", async () => {
+    const { core } = await sidebarProjects("#/today", ticking);
+    await tick(core, "Draft the sitemap", 1);
+    await tick(core, "Pick a font", 0);
+    await userEvent.click(screen.getByRole("button", { name: say("project.menu", { title: "Website relaunch" }) }));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["project.markDone"] }));
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: say("project.confirmDoneTitle", { title: "Website relaunch" }) });
+    expect(within(dialog).queryByText(/will be hidden/)).toBeNull();
+    expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual([en["capture.cancel"], en["project.doMarkDone"]]);
+  });
+
+  it("the Projects page beside the list says how many are open now", async () => {
+    window.localStorage.setItem(LAYOUT_KEY, L.serializeLayout(L.openBeside(L.initialLayout({ section: "projects" }), { section: "today" }, true)));
+    at("");
+    const core = createDemoCore({ conflicts: false });
+    ticking(core);
+    renderApp({ core });
+    // The page lists Website relaunch (2) and Garden (none): the count is Website relaunch's.
+    expect(await screen.findByText("2 open tasks")).toBeInTheDocument();
+    await screen.findByRole("checkbox", { name: "Complete “Draft the sitemap”" });
+    await tick(core, "Draft the sitemap", 1);
+    expect(await screen.findByText("1 open task")).toBeInTheDocument();
+    expect(screen.queryByText("2 open tasks")).toBeNull();
   });
 });

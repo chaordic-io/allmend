@@ -37,3 +37,63 @@ describe("settle: the loads a test did not wait for finish inside act", () => {
     }
   });
 });
+
+/** Updates itself `steps` times, each a macrotask after the last: a chain of loads, each starting the next. */
+function Chain({ steps }: { readonly steps: number }) {
+  const [done, setDone] = useState(0);
+  useEffect(() => {
+    if (done >= steps) return;
+    const timer = setTimeout(() => {
+      setDone((n) => n + 1);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [done, steps]);
+  return <p>{`done ${String(done)}`}</p>;
+}
+
+describe("settle: until React is quiet, not a fixed number of rounds (R-3.6.154)", () => {
+  it("waits out a chain of updates longer than a fixed few rounds, all inside act", async () => {
+    // Regression: four fixed rounds ended before the fifth step, which then landed outside act
+    // (an act warning, which fails the test through setup.ts).
+    render(<Chain steps={8} />);
+    await settle();
+    expect(screen.getByText("done 8")).toBeInTheDocument();
+  });
+
+  it("ends soon when nothing is going on", async () => {
+    render(<Chain steps={0} />);
+    const started = performance.now();
+    await settle();
+    expect(screen.getByText("done 0")).toBeInTheDocument();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  // A component that commits on every round would let settle() return with work still going on;
+  // it says so instead.
+  it("fails when React never stops committing", async () => {
+    render(<Forever />);
+    try {
+      await expect(settle()).rejects.toThrow(/still committing after 50 rounds/);
+    } finally {
+      forever.on = false;
+    }
+  });
+});
+
+/** Commits again on every macrotask, until it is told to stop (the test stops it, so cleanup can settle). */
+const forever = { on: true };
+function Forever() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!forever.on) return;
+    const timer = setTimeout(() => {
+      setN((x) => x + 1);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [n]);
+  return <p>{n}</p>;
+}

@@ -2,7 +2,7 @@
 // The two AppDriver implementations: the desktop app through tauri-driver (WebDriver) and a
 // browser page through Playwright.
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -64,8 +64,12 @@ export async function startTauriDriver(binary: string, port: number, env: NodeJS
     detached: process.platform !== "win32",
   });
   let stderr = "";
+  // E2E_DRIVER_LOG: the driver's stderr (and the app's and the webview's, which inherit it)
+  // kept in that file too, for a crash a journey only sees as "page crash or hang".
+  const logFile = process.env["E2E_DRIVER_LOG"];
   child.stderr?.on("data", (chunk: Buffer) => {
     stderr += chunk.toString();
+    if (logFile !== undefined) appendFileSync(logFile, chunk);
   });
   const url = `http://127.0.0.1:${String(port)}`;
   await poll(
@@ -141,6 +145,7 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
       await withElement(target, (element) => session.click(element));
     },
     clickAt: (x, y) => session.clickAt(x, y),
+    moveAt: (x, y) => session.moveAt(x, y),
     drag: (points, stepMs) => session.drag(points, stepMs),
     hover: (target) => withElement(target, (element) => session.moveTo(element)),
     type: async (target, text) => {
@@ -237,6 +242,7 @@ export function webApp(page: Page): AppDriver {
       await clickTarget(target);
     },
     clickAt: (x, y) => page.mouse.click(x, y),
+    moveAt: (x, y) => page.mouse.move(x, y),
     drag: async (points, stepMs) => {
       const [first, ...rest] = points;
       if (first === undefined) return;

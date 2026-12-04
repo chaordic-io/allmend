@@ -1,11 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.47: the narrow rows' layout held while the pointer is down (./pressHold.ts).
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resizeWindow } from "../../test/setup";
 import { usePressHold } from "./pressHold";
+
+// The hold is for the narrow rows only (R-3.6.154; decision
+// 2026-12-04-task-rows-are-memoised-the-list-hands-them-stable-handlers): these run at a phone's
+// width, where it applies; the setup puts a desktop's width back after each test.
+beforeEach(() => {
+  resizeWindow(390);
+});
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("R-3.6.154: usePressHold at a desktop's width", () => {
+  it("holds nothing: no row's layout moves there, so a press changes no row", () => {
+    resizeWindow(1440);
+    const { result } = renderHook(() => usePressHold());
+    const before = result.current.holdOf;
+    act(() => {
+      result.current.press(["task-a"]);
+    });
+    expect(result.current.holdOf("task-a")).toBeUndefined();
+    expect(result.current.holdOf("task-b")).toBeUndefined();
+    // Nothing set: the rows' prop stays the same function, so memoised rows don't render again.
+    expect(result.current.holdOf).toBe(before);
+  });
 });
 
 describe("R-3.6.47: usePressHold", () => {

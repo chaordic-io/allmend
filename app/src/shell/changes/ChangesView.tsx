@@ -81,7 +81,9 @@ export function ChangeItem({ entry, words, className }: { readonly entry: Change
       {entry.overwrote !== null && <OverwriteFlag entry={entry} overwrote={entry.overwrote} />}
       <div className="change__actions">
         {!entry.reviewed && (
-          <button type="button" className="button" onClick={() => void core.acknowledge(entry.vault, [entry.id]).then(bump, fail)}>
+          <button type="button" className="button" onClick={() => void core.acknowledge(entry.vault, [entry.id]).then(() => {
+                bump();
+              }, fail)}>
             {t("changes.markReviewed")}
           </button>
         )}

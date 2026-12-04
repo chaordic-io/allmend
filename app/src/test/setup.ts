@@ -2,13 +2,21 @@
 // Test setup: DOM matchers, cleanup, and quiet-log enforcement (E9: a test fails on an error or
 // warning it did not expect; a test that expects one replaces the spy itself).
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { settle } from "./settle";
 
 /** jsdom has no matchMedia; tests drive `prefers-color-scheme` and the window's width (a
  * desktop's by default; `(min-width: …)` and `(max-width: …)` read it) through this stub. */
 export const media = { dark: false, width: 1440, listeners: new Set<() => void>() };
+
+// How long a findBy* or waitFor waits: a bound, not a measurement (a failure still fails, later).
+// The default second was too short on a loaded machine for a query by role over the whole app's
+// DOM, which computes every element's role, name and visibility on each try in jsdom: LocalGraph's
+// first test failed at 1,925 ms in a full gate beside other jobs (2026-12-03), passing alone in a
+// fraction of it. Three seconds stay inside the test's own five (R-3.6.154; decision
+// 2026-12-04-timing-claims-take-the-best-run-and-run-alone).
+configure({ asyncUtilTimeout: 3_000 });
 
 /** Whether `query` matches the stub's window. */
 function matches(query: string): boolean {

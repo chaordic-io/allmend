@@ -184,7 +184,9 @@ function ClaimSetting({ entry, several }: { readonly entry: AgentSummary; readon
       <select
         value={entry.claim}
         onChange={(event) => {
-          void core.setAgent(entry.vault, entry.name, { claim: event.target.value as ClaimMode }).then(bump, fail);
+          void core.setAgent(entry.vault, entry.name, { claim: event.target.value as ClaimMode }).then(() => {
+            bump();
+          }, fail);
         }}
       >
         {(["assigned", "unassigned"] as const).map((mode) => (

@@ -3,16 +3,17 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { NotePath, Op, VaultId, VaultSummary } from "../../core/types";
+import type { NotePath, Op, PlainDate, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { cssMedia, cssRule } from "../../test/css";
 import { createDemoCore } from "../../test/demoData";
-import { okResult, vaultSummary } from "../../test/fakeCore";
-import { scrolledIntoView } from "../../test/setup";
+import { okResult, task, vaultSummary } from "../../test/fakeCore";
+import { resizeWindow, scrolledIntoView } from "../../test/setup";
+import { renderedDuring } from "../../test/reactCommits";
 import { settle } from "../../test/settle";
 import { dragData, expectNoMove } from "../../test/drag";
 import { LINK_DRAG } from "../links/copyLink";
-import { present, renderApp } from "../../test/render";
+import { present, renderApp, rowOf } from "../../test/render";
 import { TOAST_MS } from "../Toast";
 import { addDays, localDate } from "./dates";
 import { createIntl } from "react-intl";
@@ -29,6 +30,15 @@ async function openToday() {
   const view = renderApp({ core });
   const list = await screen.findByRole("tree", { name: en["nav.today"] });
   return { ...view, core, list };
+}
+
+/** Today at a phone's width, where the press hold applies (R-3.6.154): the list, its rows, and each row's `.task`. */
+async function openNarrowToday() {
+  resizeWindow(390);
+  const { list } = await openToday();
+  const rows = () => within(list).getAllByRole("treeitem");
+  const taskOf = (i: number) => present(rows()[i]?.querySelector(".task"));
+  return { list, rows, taskOf };
 }
 
 /**
@@ -159,9 +169,7 @@ describe("R-3.6.13: task rows", () => {
   // of actions went (or the pressed row's appeared) and the rows shifted under the pointer before
   // mouseup. Now each row keeps its layout while the pointer is down (./pressHold.ts).
   it("R-3.6.47: while the pointer is down, each row keeps the layout it had; it changes only after the click", async () => {
-    const { list } = await openToday();
-    const rows = () => within(list).getAllByRole("treeitem");
-    const taskOf = (i: number) => present(rows()[i]?.querySelector(".task"));
+    const { list, rows, taskOf } = await openNarrowToday();
     const titleOf = (i: number) => present(rows()[i]?.querySelector(".task__title-text"));
     act(() => {
       list.focus();
@@ -187,9 +195,7 @@ describe("R-3.6.13: task rows", () => {
   });
 
   it("R-3.6.47: after a dialog returns focus to a row's button, that row keeps its line while the pointer is down on another", async () => {
-    const { list } = await openToday();
-    const rows = () => within(list).getAllByRole("treeitem");
-    const taskOf = (i: number) => present(rows()[i]?.querySelector(".task"));
+    const { list, rows, taskOf } = await openNarrowToday();
     const row1 = present(rows()[1]);
     const title = present(row1.querySelector(".task__title-text")).textContent;
     await userEvent.click(within(row1).getByRole("button", { name: say("task.action.date", { title }) }));
@@ -964,5 +970,96 @@ describe("R-3.6.14: a long list renders only the rows in view", () => {
     expect(within(list).queryByText("Task 5")).toBeNull();
     const intl = createIntl({ locale: "en-US", messages: {} });
     expect(within(list).getByText(formatDayHeading(intl, addDays(localDate(new Date()), 27))).closest("li")).toHaveClass("task-group");
+  });
+});
+
+describe("R-3.6.154: memoised rows and a new day", () => {
+  // Regression: a row worked out today itself, so a memoised row kept yesterday's due chip and
+  // "Done today" under headings that had moved on to the new day.
+  it("the next list render after midnight shows each row's due chip and closed day for the new day", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.setSystemTime(new Date(2026, 10, 27, 23, 50));
+      const day = "2026-11-27" as PlainDate;
+      const core = createDemoCore({ conflicts: false });
+      // The key below moves the selection between the first two rows: the others' props stay the same.
+      core.data.tasks["today"] = [
+        task("First", { line: 1, due: day }),
+        task("Second", { line: 2, due: day }),
+        task("Due on the day", { line: 3, due: day }),
+        task("Ticked on the day", { line: 4, status: "done", done: day, done_time: "10:00" }),
+      ];
+      renderApp({ core });
+      await userEvent.click(within(await screen.findByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
+      const list = await screen.findByRole("tree", { name: en["nav.today"] });
+      await within(list).findByText("Ticked on the day");
+      await settle();
+      const dueChip = () => present(rowOf(list, "Due on the day").querySelector(".chip--due"));
+      expect(dueChip()).toHaveClass("chip--today");
+      expect(within(rowOf(list, "Ticked on the day")).getByText(/^Done today/)).toBeInTheDocument();
+      vi.setSystemTime(new Date(2026, 10, 28, 0, 10));
+      act(() => {
+        list.focus();
+      });
+      fireEvent.keyDown(list, { key: "ArrowDown" });
+      await settle();
+      expect(rowOf(list, "Second")).toHaveAttribute("aria-selected", "true");
+      expect(dueChip()).toHaveClass("chip--overdue");
+      expect(within(rowOf(list, "Ticked on the day")).getByText(/^Done yesterday/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("R-3.6.154: a change of selection renders the rows it moves between, not the list", () => {
+  it("by a key: the old and the new selected row render again, no other row", async () => {
+    const { list } = await openToday();
+    await settle();
+    act(() => {
+      list.focus();
+    });
+    await settle();
+    expect(within(list).getAllByRole("treeitem").length).toBeGreaterThan(3);
+    const rendered = await renderedDuring(async () => {
+      fireEvent.keyDown(list, { key: "ArrowDown" });
+      await settle();
+    });
+    expect(rendered.get("TaskListRow")).toBe(2);
+    expect(rendered.get("TaskRowView")).toBe(2);
+  });
+
+  it("by a click at a desktop's width: the same two rows, the press holding no layout", async () => {
+    const { list } = await openToday();
+    await settle();
+    const rows = within(list).getAllByRole("treeitem");
+    const rendered = await renderedDuring(async () => {
+      fireEvent.mouseDown(present(rows[2]?.querySelector(".task")));
+      fireEvent.mouseUp(present(rows[2]?.querySelector(".task")));
+      await settle();
+    });
+    expect(rows[2]).toHaveAttribute("aria-selected", "true");
+    expect(rendered.get("TaskListRow")).toBe(2);
+    expect(list.querySelector(".task--hold-line, .task--hold-off")).toBeNull();
+  });
+});
+
+describe("R-3.6.154: a write reloads the list, and only the rows it changed render again", () => {
+  it("a write whose reload changed no row renders no row again", async () => {
+    const { list, core } = await openToday();
+    await settle();
+    const rows = within(list).getAllByRole("treeitem");
+    expect(rows.length).toBeGreaterThan(3);
+    const asked = vi.spyOn(core, "queryTasks");
+    const check = present(rows[1]?.querySelector<HTMLElement>(".task__check"));
+    const rendered = await renderedDuring(async () => {
+      fireEvent.click(check);
+      await settle();
+    });
+    // The write went out and the list loaded again (the fake core answers with the same rows):
+    // before, every row rendered again; now the rows keep their objects and none does.
+    expect(core.applied).toHaveLength(1);
+    expect(asked).toHaveBeenCalled();
+    expect(rendered.get("TaskListRow") ?? 0).toBe(0);
   });
 });

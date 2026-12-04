@@ -4,7 +4,7 @@ import { useCore } from "../../core/CoreProvider";
 import type { NotePath, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import type { Route } from "../../routing/routes";
-import { useAppState } from "../AppState";
+import { useAppState, useRevision } from "../AppState";
 import { isNotePath } from "../attachments/files";
 import { fileStem } from "../notes/tree";
 import { useLoad } from "../useLoad";
@@ -15,11 +15,12 @@ import { TITLES } from "../views/Main";
 export function useTabTitle(route: Route): string {
   const t = useT();
   const core = useCore();
-  const { vault, revision, scope } = useAppState();
+  const { vault, scope } = useAppState();
   const notePath = route.section === "notes" && route.path !== undefined && isNotePath(route.path) ? route.path : null;
   const vaultId = ("vault" in route ? route.vault : undefined) ?? vault?.id;
   const projectKey = route.section === "projects" ? (route.key ?? null) : null;
   const projectVault = route.section === "projects" ? route.vault : undefined;
+  const titleRev = useRevision("notes", "files", "projects");
   const title = useLoad(() => {
     if (projectKey !== null)
       return core.listProjects(scope).then(
@@ -31,7 +32,7 @@ export function useTabTitle(route: Route): string {
       (doc) => doc.parsed.title,
       () => null,
     );
-  }, [core, notePath, vaultId, revision, projectKey, projectVault, scope]);
+  }, [core, notePath, vaultId, titleRev, projectKey, projectVault, scope]);
   if (title.status === "ready" && title.value !== null) return title.value;
   if ((route.section === "notes" || route.section === "views") && route.path !== undefined) return fileStem(route.path);
   if (route.section === "projects" && route.key !== undefined) return route.key;

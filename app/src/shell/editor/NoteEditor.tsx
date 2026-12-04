@@ -25,7 +25,7 @@ import { usePressOutside } from "../usePressOutside";
 import { formatSize, isFileTarget, kindOf, MAX_ATTACHMENT_BYTES, namesOnlyText, pastedStamp } from "../attachments/files";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { AppStateProvider, useAppState, useInVault, type AppState } from "../AppState";
+import { AppStateProvider, useAppState, useInVault, type AppState, useRevision } from "../AppState";
 import { ConflictCard } from "../ConflictCard";
 import { useConflicts } from "../SharedConflicts";
 import { SyncConflictCard, syncConflictKey } from "../SyncConflictCard";
@@ -58,7 +58,7 @@ import { LinkCard } from "../links/LinkCard";
 import { LINK_DRAG, linkSourceOf, linkTextFor, useCopyLink, vaultOf } from "../links/copyLink";
 import { minimalChange } from "./merge";
 import { editorShadow } from "./shadow";
-import { useCompletionToast } from "../tasks/useTaskActions";
+import { changeOf, useCompletionToast } from "../tasks/useTaskActions";
 import { buildSpecs, taskId } from "./specs";
 import { acquireNote, asEditorText, fromCore, fromTwin, type Member, type SharedNote } from "./sharedNote";
 import { usePane } from "../layout/pane";
@@ -267,7 +267,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const platform = usePlatform();
   const appState = useAppState();
   const inVault = useInVault();
-  const { revision, bump } = appState;
+  const { bump } = appState;
   const toast = useToast();
   const completed = useCompletionToast();
   const completeOp = useCompleteOp();
@@ -626,7 +626,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           return;
         }
         const result = await core.applyOps(vault.id, [made.op]);
-        bump();
+        bump(changeOf([made.op], result));
         made.after?.(result);
         // Typed on while the change ran: the editor keeps those keystrokes (E13).
         note.applyIfUntouched(await core.readNote(vault.id, path), editsBefore);
@@ -1274,9 +1274,10 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
 
   // A new revision of the vault may change what the chips' links point at (a task completed
   // elsewhere): ask for their states again (R-3.6.96).
+  const linksRev = useRevision("notes", "files");
   useEffect(() => {
     view.current?.dispatch({ effects: refreshLinkStates.of(null) });
-  }, [revision]);
+  }, [linksRev]);
 
   // What printing the note prints (R-3.6.52): its text as it is now, unsaved edits included, as
   // the core parses it.
@@ -1301,7 +1302,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   // "Mark as procedure", or "Start procedure…" and "Unmark as procedure" (R-3.6.117).
   const procedureItems = useProcedureItems(vault.id);
 
-  const backlinks = useLoad(() => core.backlinks(vault.id, path), [core, vault.id, path, revision]);
+  const backlinks = useLoad(() => core.backlinks(vault.id, path), [core, vault.id, path, linksRev]);
   // After a sync conflict's choice (or its undo) on this note's card, the editor reads the note
   // again: the core tells of no write of its own, and an edit typed meanwhile is kept (E13).
   const rereadNote = useCallback(() => {

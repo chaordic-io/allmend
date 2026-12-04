@@ -16,7 +16,7 @@ import type { MessageKey } from "../i18n/messages";
 import { useT } from "../i18n/useT";
 import { useKeyboardPlatform } from "../shortcuts/KeyboardPlatform";
 import type { Platform } from "../shortcuts/keymap";
-import { useAppState } from "./AppState";
+import { useAppState, useRevision } from "./AppState";
 import { insertPick, pickerAt, rankProjects, shiftIgnored, SIGIL_OF } from "./capture";
 import { GLYPHS, handle } from "./format";
 import { isClosed, pickableProjects, shownStatus } from "./notes/projectFilter";
@@ -327,7 +327,7 @@ export function CaptureInput({
   const project = preview?.project ?? null;
   // R-3.6.60: a `#Name` naming an existing closed project still resolves to it; its chip says so.
   const core = useCore();
-  const { revision } = useAppState();
+  const projectsRev = useRevision("projects");
   const projectKey = project?.exists === true ? project.key : null;
   const vaultId = state.vault?.id;
   const [closedStatus, setClosedStatus] = useState<{ readonly key: string; readonly status: ProjectStatus } | null>(null);
@@ -348,7 +348,7 @@ export function CaptureInput({
     return () => {
       current = false;
     };
-  }, [core, projectKey, vaultId, revision]);
+  }, [core, projectKey, vaultId, projectsRev]);
   const statusWord = useProjectStatusWord();
   const namedStatus = closedStatus !== null && closedStatus.key === projectKey ? statusWord(closedStatus.status) : null;
   const pickerLabel: MessageKey = picker?.kind === "assign" ? "capture.pickAssignee" : picker?.kind === "project" ? "capture.pickProject" : "capture.pickTarget";

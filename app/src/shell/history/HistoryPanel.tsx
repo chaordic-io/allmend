@@ -12,7 +12,7 @@ import { useDateFormat } from "../../i18n/I18nProvider";
 import { useT } from "../../i18n/useT";
 import { useAgents } from "../agents/SharedAgents";
 import { colorsByName } from "../agents/agents";
-import { useAppState } from "../AppState";
+import { useRevision } from "../AppState";
 import { useEventWords } from "../changes/ChangesView";
 import { ActorName, EventLines, opText, type EventWords } from "../changes/describe";
 import { CoreErrorMessage } from "../CoreErrorMessage";
@@ -125,14 +125,14 @@ function Entry({
 export function HistoryPanel({ vault, path, title, onClose }: { readonly vault: VaultId; readonly path: NotePath; readonly title: string; readonly onClose: () => void }) {
   const t = useT();
   const core = useCore();
-  const { revision } = useAppState();
   const agents = useAgents();
   const words = useEventWords(colorsByName(agents.status === "ready" ? agents.value.filter((a) => a.vault === vault) : []));
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [pages, setPages] = useState(1);
   const [viewing, setViewing] = useState<NoteVersion | null>(null);
-  const versions = useLoad(() => core.noteVersions(vault, path, pages * VERSIONS_PAGE), [core, vault, path, pages, revision]);
+  const historyRev = useRevision("history");
+  const versions = useLoad(() => core.noteVersions(vault, path, pages * VERSIONS_PAGE), [core, vault, path, pages, historyRev]);
   // "Show older versions": the list it was pressed on, and where the entries it brings start.
   const olderFrom = useRef<NoteVersions | null>(null);
   const [shownBefore, setShownBefore] = useState<number | null>(null);

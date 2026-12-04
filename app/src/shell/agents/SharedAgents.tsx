@@ -17,7 +17,7 @@ export interface AgentsState {
 const Context = createContext<AgentsState | null>(null);
 
 /** Loads the agents of `scope` on every `revision` and on `reload`; none while no vault is open. */
-export function useAgentsSource(vault: VaultSummary | null, scope: VaultScope, revision: number): AgentsState {
+export function useAgentsSource(vault: VaultSummary | null, scope: VaultScope, revision: number | string): AgentsState {
   const core = useCore();
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => {

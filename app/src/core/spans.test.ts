@@ -47,3 +47,46 @@ describe("R-3.6.19: the core's UTF-8 byte spans as UTF-16 positions", () => {
     expect(map.range({ start: 10, end: 2 })).toEqual({ from: map.toUnit(10), to: map.toUnit(10) });
   });
 });
+
+// R-3.6.154: built on every parse, the map takes a fast path for ASCII and walks code units
+// otherwise; it answers exactly as the character-by-character reading it replaced, lone
+// surrogates included (a text pasted from anywhere can hold one).
+describe("R-3.6.154: OffsetMap's fast paths answer as the reference reading", () => {
+  const reference = (s: string) => {
+    const length = (cp: number) => (cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4);
+    let bytes = 0;
+    const table = new Map<number, number>();
+    let unit = 0;
+    for (const char of s) {
+      table.set(bytes, unit);
+      bytes += length(char.codePointAt(0) ?? 0);
+      unit += char.length;
+    }
+    table.set(bytes, unit);
+    return { bytes, table };
+  };
+  const anyUnits = fc.string({ unit: "binary", maxLength: 60 });
+  const ascii = fc.string({ unit: fc.integer({ min: 0, max: 0x7f }).map((c) => String.fromCharCode(c)), maxLength: 300 });
+
+  it.each([
+    ["any code units, lone surrogates too", anyUnits],
+    ["ASCII only", ascii],
+  ])("%s", (_name, strings) => {
+    fc.assert(
+      fc.property(strings, fc.integer({ min: -3, max: 400 }), (s, probe) => {
+        const map = new OffsetMap(s);
+        const { bytes, table } = reference(s);
+        expect(map.byteLength).toBe(bytes);
+        for (const [byte, unit] of table) {
+          expect(map.toUnit(byte)).toBe(unit);
+          expect(map.toByte(unit)).toBe(byte);
+        }
+        // Any offset lands on a boundary at or before it.
+        const clamped = Math.max(0, Math.min(probe, bytes));
+        let b = clamped;
+        while (!table.has(b)) b -= 1;
+        expect(map.toUnit(probe)).toBe(table.get(b));
+      }),
+    );
+  });
+});

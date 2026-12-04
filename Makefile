@@ -34,7 +34,7 @@ COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: setup setup-test tools name-check licence-check notices-check image smoke bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web wasm wasm-js-test
+.PHONY: setup setup-test tools name-check licence-check notices-check image smoke bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
 
 check: setup-test bundle-smoke-test name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
 
@@ -180,7 +180,9 @@ app-test: $(APP_DEPS) wasm
 	cd app && npx vitest run --coverage
 	# The timing claims a coverage run can't measure, again without it: every *.timing.test.ts
 	# (app/src/test/timing.ts; app/src/test/timingFiles.test.ts keeps them named so).
-	cd app && npx vitest run .timing.test.
+	# One file at a time (--no-file-parallelism): a timing taken while another file runs measures
+	# the machine, not the code (R-3.6.154; decision 2026-12-04-timing-claims-take-the-best-run-and-run-alone).
+	cd app && npx vitest run .timing.test. --no-file-parallelism
 
 # Known vulnerabilities in what ships (dev tools excluded).
 app-audit: $(APP_DEPS)
@@ -223,6 +225,19 @@ app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER) wasm
 app-e2e-web: $(APP_DEPS) wasm
 	cd app && npx playwright install chromium webkit && npm run build
 	E2E_WEB=1 sh -c '$(E2E) --project=web-chromium --project=web-webkit'
+
+# The rendering budgets (R-3.6.154): every place and interaction timed from its input to the
+# frame after the page settled, in the release builds (the desktop app through tauri-driver, the
+# web build in Chromium and WebKit), on the large vault app/scripts/perfVault.ts writes; a case
+# over its budget fails (app/src/test/e2e/perf.e2e.ts; PERF_ASSERT=0 reports only). A slow suite
+# the main session runs on an otherwise idle machine, like the scale benchmarks. Results:
+# test-results/perf/<target>.jsonl. The desktop binary is read where `tauri build` wrote it: under
+# CARGO_TARGET_DIR when one is set (agents use their own), else target/, as the e2e fixtures do.
+perf: $(APP_DEPS) $(TAURI_DRIVER) wasm
+	cd app && npx tauri build --no-bundle
+	cd app && npx playwright install chromium webkit && npm run build
+	PERF=1 TAURI_DRIVER=$(TAURI_DRIVER) E2E_APP="$${CARGO_TARGET_DIR:-$(CURDIR)/target}/release/allmend-app" $(XVFB) sh -c '$(E2E) perf --project=desktop'
+	PERF=1 E2E_WEB=1 sh -c '$(E2E) perf --project=web-chromium --project=web-webkit'
 
 # --- Packaging and slow suites (not part of `check`; the main session runs them) -----------------
 
@@ -272,4 +287,4 @@ wasm-js-test: wasm
 	cd crates/vault-wasm/js && npx tsc --noEmit && npx vitest run --coverage
 	# The frame budgets a coverage run can't measure, again without it: every *.timing.test.ts
 	# (decision 2026-11-30-timing-claims-…; app/src/test/timingFiles.test.ts keeps them named so).
-	cd crates/vault-wasm/js && npx vitest run .timing.test.
+	cd crates/vault-wasm/js && npx vitest run .timing.test. --no-file-parallelism

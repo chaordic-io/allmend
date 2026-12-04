@@ -69,8 +69,16 @@ describe("R-3.1.62: a row's time follows the device's zone", () => {
   });
 });
 
+/**
+ * A row by its title's text: a query by role and name would compute the name of all 200 rows
+ * in jsdom, which took this test past five seconds on a loaded machine (2026-12-03; R-3.6.154).
+ */
+const rowOf = (list: HTMLElement, title: string) => present(within(list).getByText(title).closest<HTMLElement>('[role="treeitem"]') ?? undefined);
+
 describe("R-3.6.67: whether a list is long is decided when it is shown", () => {
-  it("keeps the folds when only the list's key changes and the same request reloads", async () => {
+  // Its own bound (a bound, not a measurement): 200 rows drawn three times is the most any test
+  // here draws; alone it takes about a second (decision 2026-12-04-timing-claims-take-the-best-run-and-run-alone).
+  it("keeps the folds when only the list's key changes and the same request reloads", { timeout: 15_000 }, async () => {
     // Regression: the list's key changed alone (a project page's route naming the vault the app's
     // scope already is) loads nothing, so the rows' start must not name the list, or the next
     // reload of the same request would decide again whether the list is long.
@@ -95,12 +103,12 @@ describe("R-3.6.67: whether a list is long is decided when it is shown", () => {
     const list = await screen.findByRole("tree", { name: "Website" });
     await within(list).findByText("Step 1");
     shown.rerender(view(0, named, `project:${VAULT.id}:website`));
-    expect(within(list).getByRole("treeitem", { name: /Step 0/ })).toHaveAttribute("aria-expanded", "true");
+    expect(rowOf(list, "Step 0")).toHaveAttribute("aria-expanded", "true");
     // One task more makes the list long, but it was shown short: nothing folds.
     core.data.tasks["project:website"] = [task("One more", { path: "Long.md" as NotePath, line: LONG_LIST + 2 }), ...present(core.data.tasks["project:website"])];
     shown.rerender(view(1, named, `project:${VAULT.id}:website`));
     await within(list).findByText("One more");
-    expect(within(list).getByRole("treeitem", { name: /Step 0/ })).toHaveAttribute("aria-expanded", "true");
+    expect(rowOf(list, "Step 0")).toHaveAttribute("aria-expanded", "true");
     expect(within(list).getByText("Step 1")).toBeInTheDocument();
   });
 });

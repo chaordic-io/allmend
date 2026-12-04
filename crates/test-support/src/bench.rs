@@ -81,9 +81,78 @@ fn timed<I: ?Sized, R: std::borrow::Borrow<I>, T: PartialEq + Debug>(
     worst
 }
 
+/// [`first_and_warm_of`] with the warm time the fastest of `runs` warm runs of each input, for an
+/// operation that reads only (each run does the same work and answers the same). On a machine
+/// busy with other jobs one warm run measures the machine as much as the code: a 100,000-note
+/// neighbourhood took about 260 ms against its 200 ms bound beside other jobs, well under it
+/// alone. Interference only ever adds time, so the fastest run is nearest the code's own cost
+/// (SPEC R-3.6.154; decision 2026-12-04-timing-claims-take-the-best-run-and-run-alone).
+///
+/// # Panics
+/// When a warm run answers otherwise than the first run of the same input, or `runs` is 0.
+pub fn first_and_best_of<I: Debug, T: PartialEq + Debug>(
+    what: &str,
+    inputs: &[I],
+    runs: usize,
+    mut op: impl FnMut(&I) -> T,
+) -> Timings {
+    assert!(runs > 0, "{what}: at least one warm run");
+    let mut worst = Timings {
+        first: Duration::ZERO,
+        warm: Duration::ZERO,
+    };
+    for input in inputs {
+        let start = Instant::now();
+        let answer = op(input);
+        let cold = start.elapsed();
+        let mut best = Duration::MAX;
+        for _ in 0..runs {
+            let start = Instant::now();
+            let again = op(input);
+            best = best.min(start.elapsed());
+            assert_eq!(
+                again, answer,
+                "{what} {input:?}: the warm run answers otherwise"
+            );
+        }
+        eprintln!(
+            "perf: {what} {input:?} first {cold:?}, best of {runs} warm {best:?} ({answer:?})"
+        );
+        worst.first = worst.first.max(cold);
+        worst.warm = worst.warm.max(best);
+    }
+    worst
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_best_warm_run_is_the_warm_time() {
+        // The first run slow; of the warm runs, only the second is quick.
+        let mut n = 0;
+        let t = first_and_best_of("op", &["a"], 3, |input| {
+            n += 1;
+            if n != 3 {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            input.len()
+        });
+        assert_eq!(n, 4);
+        assert!(t.first >= Duration::from_millis(30), "{t:?}");
+        assert!(t.warm < Duration::from_millis(30), "{t:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "op \"a\": the warm run answers otherwise")]
+    fn a_best_of_warm_run_must_answer_as_the_first() {
+        let mut n = 0;
+        first_and_best_of("op", &["a"], 2, |_| {
+            n += 1;
+            n
+        });
+    }
 
     #[test]
     fn the_warm_time_is_the_second_run_s() {

@@ -7,7 +7,7 @@ import { toCoreError, type CoreError } from "../core/errors";
 import type { NewVault, RecentVault, VaultScope, VaultSummary } from "../core/types";
 import { BROWSER_VAULT } from "../core/webStorage";
 import { usePlatform } from "../platform/PlatformProvider";
-import type { AppState, MakeVault } from "./AppState";
+import { topicsOf, TOPICS, type AppState, type MakeVault, type Topic, type VaultChange } from "./AppState";
 import { useReportError } from "./CoreErrorMessage";
 import type { MessageKey } from "../i18n/messages";
 import { useT } from "../i18n/useT";
@@ -45,7 +45,14 @@ export function useVaultState(): AppState {
   // A picked plain folder the user is asked about before it becomes a vault (R-3.6.149).
   const [asking, setAsking] = useState<string | null>(null);
   const [vaultError, setError] = useState<CoreError | null>(null);
-  const [revision, setRevision] = useState(0);
+  // The app-wide revision and each topic's own (R-3.6.154): a change names what it touched, and
+  // only the loads that read that load again.
+  const [changes, setChanges] = useState<{ readonly revision: number; readonly topics: Readonly<Record<Topic, number>> }>(() => ({
+    revision: 0,
+    topics: { history: 0, notes: 0, files: 0, projects: 0, settings: 0 },
+  }));
+  const revision = changes.revision;
+  const topics = changes.topics;
   const report = useReportError();
   const t = useT();
   const intl = useIntl();
@@ -56,16 +63,20 @@ export function useVaultState(): AppState {
   useEffect(() => {
     mounted.current = (vaults?.length ?? 0) > 0;
   }, [vaults]);
-  const bump = useCallback(() => {
-    setRevision((n) => n + 1);
+  const bump = useCallback((change?: VaultChange) => {
+    const touched = topicsOf(change);
+    setChanges((c) => ({
+      revision: c.revision + 1,
+      topics: Object.fromEntries(TOPICS.map((t) => [t, c.topics[t] + (touched.has(t) ? 1 : 0)])) as Record<Topic, number>,
+    }));
   }, []);
   // A vault mounted or closed changes what every list over the mounted vaults holds: the
   // revision moves with it, in the same render, so a list loaded before (the sidebar's Projects,
   // shown before the first vault opens) is loaded again, and one mounted with it loads once.
   const setVaults = useCallback((update: SetStateAction<readonly VaultSummary[] | null>) => {
     setVaultList(update);
-    setRevision((n) => n + 1);
-  }, []);
+    bump();
+  }, [bump]);
 
   useEffect(() => {
     let current = true;
@@ -104,7 +115,9 @@ export function useVaultState(): AppState {
     () =>
       core.subscribe((event) => {
         // A new time zone moves today and overdue (R-3.6.32): the lists are loaded again.
-        if (event.kind === "vaultChanged" || event.kind === "timeZoneChanged") bump();
+        // Files changed outside the app: their paths are known, not whether they came or went.
+        if (event.kind === "vaultChanged") bump(event.paths.length === 0 ? undefined : { paths: event.paths, files: true });
+        if (event.kind === "timeZoneChanged") bump();
       }),
     [core, bump],
   );
@@ -266,7 +279,7 @@ export function useVaultState(): AppState {
   );
 
   return useMemo(
-    () => ({ vaults, vault: vaults?.[0] ?? null, scope: ALL_VAULTS, revision, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, refreshRecent: loadRecent, makeVault }),
-    [vaults, revision, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, loadRecent, makeVault],
+    () => ({ vaults, vault: vaults?.[0] ?? null, scope: ALL_VAULTS, revision, topics, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, refreshRecent: loadRecent, makeVault }),
+    [vaults, revision, topics, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, loadRecent, makeVault],
   );
 }

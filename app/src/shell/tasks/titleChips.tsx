@@ -6,9 +6,10 @@
 import { createContext, use, useMemo, type ReactNode } from "react";
 import { useCore } from "../../core/CoreProvider";
 import type { LinkQuery, LinkState, NotePath, TaskRow, TitleMark, VaultId } from "../../core/types";
-import { useAppState } from "../AppState";
+import { useRevision } from "../AppState";
 import { linkKey } from "../editor/linkChips";
 import { useLoad } from "../useLoad";
+import { useKept } from "./stableRows";
 
 /** The question for a title mark's link, or null for a tag. */
 export function markQuery(from: NotePath, mark: TitleMark): LinkQuery | null {
@@ -43,7 +44,7 @@ export function titleQueries(rows: readonly Titled[]): ReadonlyMap<VaultId, Read
 /** The states of `rows`' title links: one `linkStates` call per vault for all of them (R-3.6.96). */
 export function useTitleLinkStates(rows: readonly Titled[]): ReadonlyMap<string, LinkState> {
   const core = useCore();
-  const { revision } = useAppState();
+  const linksRev = useRevision("notes", "files");
   const queries = useMemo(() => titleQueries(rows), [rows]);
   // Asked again only when the links asked about, or the vault's revision, change.
   const signature = [...queries.values()].flatMap((m) => [...m.keys()]).join("\n");
@@ -60,10 +61,15 @@ export function useTitleLinkStates(rows: readonly Titled[]): ReadonlyMap<string,
         }),
       ).then((pairs) => new Map<string, LinkState>(pairs.flat())),
     // `queries` follows `signature`: the rows' other changes ask nothing (R-3.6.96).
-    [core, signature, revision],
+    [core, signature, linksRev],
   );
   // Without states (asking, or the core failed), chips show the links' own words: never an error in a title.
-  return states.status === "ready" ? states.value : EMPTY;
+  const next = states.status === "ready" ? states.value : EMPTY;
+  // R-3.6.154: an answer equal to the one shown is that one, so the titles that read it (every
+  // row's) don't render again after a reload that changed none of them.
+  return useKept(next, (shown, input) =>
+    shown.size === input.size && [...input].every(([key, state]) => JSON.stringify(shown.get(key)) === JSON.stringify(state)) ? shown : input,
+  );
 }
 
 const EMPTY: ReadonlyMap<string, LinkState> = new Map();

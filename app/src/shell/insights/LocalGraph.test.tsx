@@ -171,3 +171,36 @@ describe("R-3.6.125: the local graph", () => {
     expect(STYLES).toContain(".graph-node--dim");
   });
 });
+
+describe("R-3.6.154: the local graph is asked for once its panel is on screen", () => {
+  it("asks the core nothing while the panel is out of view, and draws it when it comes in", async () => {
+    const watched: { readonly element: Element; readonly callback: IntersectionObserverCallback }[] = [];
+    class Observer {
+      private readonly callback: IntersectionObserverCallback;
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback;
+      }
+      observe(element: Element) {
+        watched.push({ element, callback: this.callback });
+      }
+      disconnect() {
+        // Nothing to let go of.
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", Observer);
+    try {
+      const { asked } = open();
+      const aside = await panel();
+      expect(asked).not.toHaveBeenCalled();
+      const entry = watched.find((w) => w.element === aside);
+      expect(entry).toBeDefined();
+      act(() => {
+        entry?.callback([{ isIntersecting: true, target: aside } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+      });
+      expect(await within(aside).findByRole("group", { name: "Links of Website relaunch" })).toBeInTheDocument();
+      expect(asked).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

@@ -39,6 +39,11 @@ const MAX_FRAME_MS = 50;
 /** …and half of them no longer than this. */
 const MEDIAN_FRAME_MS = 20;
 
+/** Scrolls every pane's local graph section into view, where it is drawn (R-3.6.125). */
+const SHOW_GRAPHS = "for (const g of document.querySelectorAll('.local-graph')) g.scrollIntoView({ block: 'nearest' }); return true;";
+/** Scrolls everything back to its top (the graphs stay drawn), so the drag starts where it did. */
+const SCROLL_BACK = "window.scrollTo(0, 0); for (const e of document.querySelectorAll('*')) if (e.scrollTop > 0) e.scrollTop = 0; return true;";
+
 /** Starts timing every animation frame of the page. */
 const START_FRAMES = `
   window.__frames = [];
@@ -80,12 +85,17 @@ test("R-3.6.107: the divider follows a drag across a long note and its local gra
   // Room for two panes: 1,100 px beside the sidebar.
   await app.resize(1440, 900);
   await openNote(app, TITLE);
+  // The local graph is drawn once its section is on screen (R-3.6.125, R-3.6.154): scrolled to,
+  // as a person scrolls down to it.
+  await app.evaluate(SHOW_GRAPHS);
   await app.waitFor({ role: "group", name: `Links of ${TITLE}` }, 15_000);
   // The same note beside: the long note and its local graph in both panes.
   await app.press(`${MOD}+\\`);
   const right = { role: "region", name: "Right pane" } as const;
   await app.waitFor({ role: "textbox", name: `Text of ${TITLE}`, within: right }, 15_000);
+  await app.evaluate(SHOW_GRAPHS);
   await app.waitFor({ role: "group", name: `Links of ${TITLE}`, within: right }, 15_000);
+  await app.evaluate(SCROLL_BACK);
   const divider = { role: "separator", name: "Resize panes" } as const;
   await app.waitFor(divider);
   const start = await app.evaluate<{ x: number; y: number; left: number; width: number }>(centreOf(".pane-divider"));

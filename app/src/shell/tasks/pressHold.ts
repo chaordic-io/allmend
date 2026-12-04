@@ -9,6 +9,9 @@
 // (docs/decisions/2026-11-29-narrow-task-rows-keep-their-layout-while-the-pointer-is-down.md).
 import { useCallback, useEffect, useRef, useState } from "react";
 
+/** Where the rows' actions move onto a line of their own on selection and focus (styles.css, R-3.6.47). */
+export const HOLD_MEDIA = "(max-width: 767px) and (hover: hover)";
+
 /** How a row's actions lie while the pointer is down: on their line, or not (hidden, or over the row's end). */
 export type RowHold = "line" | "off";
 
@@ -29,6 +32,13 @@ export function usePressHold(): { readonly press: (lines: readonly string[]) => 
   );
   const press = useCallback((lines: readonly string[]) => {
     stop.current?.();
+    // Only the narrow rows' layout moves (styles.css, the same query): elsewhere a hold would
+    // change no layout, and marking every row twice per click re-rendered them all (R-3.6.154).
+    if (!window.matchMedia(HOLD_MEDIA).matches) {
+      stop.current = null;
+      setHeld(null);
+      return;
+    }
     setHeld(new Set(lines));
     let timer: number | undefined;
     const events = ["mouseup", "dragend", "pointercancel", "blur"] as const;
