@@ -2962,7 +2962,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   how it joins them (`Sat, 28.11.2026, 3:00 PM`), with the year also for a date this year
  ; day headings keep the language's written form (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
 - **R-3.6.8** The theme follows the system's light or dark setting unless the user picks light or
-  dark (in Settings or the palette); the choice is remembered on the device.
+  dark (in Settings or the palette); the choice is remembered on the device. Its colours come from
+  the colour scheme (R-3.6.155).
 - **R-3.6.9** The sync indicator shows the core's state: on this device only (no server), synced,
   syncing, offline with the number of changes waiting, or error. Only error is styled as a problem.
 - **R-3.6.10** Empty states: with no vault open, the main area says what a vault is and, where the
@@ -3106,7 +3107,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   then the agents (R-3.6.78), Search (R-3.6.135), the language (R-3.6.5), the date format ("Follow language", the default, or one of
   `27.11.2026`, `27/11/2026`, `11/27/2026`, `2026-11-27`, each option showing today's date in it;
   remembered on the device and applied at once, R-3.6.7; quick capture reads numeric dates in its
-  order, sent to the core as `date_order`, R-3.7.12; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md), the theme (R-3.6.8), says that connecting to a sync server comes
+  order, sent to the core as `date_order`, R-3.7.12; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md), the appearance (the colour scheme and the mode, R-3.6.155, R-3.6.8), says that connecting to a sync server comes
   in a later version, and ends with About (R-3.6.145). It is reachable from
   the sidebar and the palette, with or without a vault.
 - **R-3.6.26** A query the core can't parse (a view's or a `query` block's) is reported in the UI's
@@ -3468,7 +3469,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   another way (Mod+O, the sidebar's field, Mod+K elsewhere) (§Q1 (a)). (2) A tip: once a selection
   (not a bare cursor *(convention)*) that takes in at least one item that would become a task has been
   still for 400 ms with the text focused (no typing, no pointer held down in the text, a touch
-  screen's selection handle let go) *(convention for the delay)*, a non-modal popover (visual tables'
+  screen's selection handle let go) *(convention for the delay; kept at 400 ms, step 12k question 3: assumed 2026-12-04, not confirmed)*, a non-modal popover (visual tables'
   anchored popover) shows one button, "Make into tasks (3)", counting nested items, below the
   selection's last line or, where only there it fits, above its first, never over it; it does not take
   the focus (Tab in the text still indents), is announced politely ("Make into tasks available,
@@ -3538,7 +3539,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   pane, made where the window has room for two, else in a new tab (R-3.6.107). On a phone the open tabs come
   first while the field is empty (R-3.6.111). Nothing matching says so, above the search row.
 - **R-3.6.55** Search (`Mod+Shift+F`, the one field's last row "Search everywhere" with the field's text (R-3.6.54), the Search command) is a page
-  whose field searches as you type (R-3.2.29): hits grouped Notes, Tasks, Files, each with its snippet and
+  whose field searches as you type (R-3.2.29), with no pause after the typing: a text is searched
+  at once when no search is running, and while one runs the field waits for it and then searches
+  the text as it is then, as the one field, the link picker and "Add blocker…" do (assumed
+  2026-12-04, not confirmed; step 12k question 2, R-3.6.154; it waited 120 ms after the last key):
+  hits grouped Notes, Tasks, Files, each with its snippet and
   the matched words highlighted, a task with its checkbox and chips, a PDF (R-3.2.48) with a "PDF"
   mark, its file's name opening its best page, "Page 12", and "and 4 more pages", which lists the
   other matching pages, each opening its page (§Q3 (a), §Q4 (a) (assumed 2026-12-02, not confirmed)); while PDFs are being
@@ -3981,32 +3986,96 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (product owner 2026-12-03, step 12n).
 - **R-3.6.154** Rendering budgets (product owner 2026-12-03, step 12k: "rather would not" live with
   the small lags; decision 2026-12-04-rendering-budgets-and-what-meets-them): an interaction is timed
-  from its input to the frame after the page stopped changing for it, in the release builds on the
-  desktop and in Chromium and WebKit, on the large vault of app/scripts/perfVault.ts (about 2,000
-  notes in deep folders, 5,600 tasks, 2,000-line notes), and stays within:
-  - hover feedback and a moved highlight (a row selected by click or key, a menu opened by key):
-    the next frame, 33 ms at the 95th percentile;
-  - a click, a view or filter switch, a page opened, a dialog or panel opened: 50 ms median and
-    100 ms at the 95th percentile;
-  - a write the list shows (a tick, a priority, a status): 150 ms median and 250 ms at the 95th
-    percentile until the list shows it (assumed 2026-12-04, not confirmed: the change is not
-    shown before the write completes until the owner decides on showing it at once);
-  - opening or switching to a 2,000-line note, a tab or the split view on one: 250 ms median;
-  - typing in a 2,000-line note: the change on the next frame or the one after, 33 ms a key median, 50 ms p95 (assumed 2026-12-04, not confirmed; review question app-ui#2);
-  - scrolling a long list or note, and every drag (resize handles, a row): no frame over 50 ms,
-    half of them within 20 ms (as R-3.6.107).
+  from its input to the frame after the page stopped changing for it ("settled"; for a write shown
+  at once, also to the frame after its first change), in the release builds on the desktop and in
+  Chromium and WebKit, on the large vault of app/scripts/perfVault.ts (about 2,000 notes in deep
+  folders, 5,600 tasks, 2,000-line notes). The targets, median and 95th percentile:
+  - hover feedback, a moved highlight, a menu or dialog opened by key: the next frame, the one after
+    at p95 (40 / 60 ms: the desktop's frames under Xvfb carry about one frame more, its 95th
+    percentile 5–10 ms apart from run to run);
+  - a click, a page opened, a dialog or panel opened: 50 / 100 ms;
+  - a write the list shows (a tick, a priority, an in-between status, a cancel, a due date): shown
+    on the row at once, its first frame 70 / 120 ms (the web 5–15 ms; the desktop about 50–60 ms,
+    its list rendering again under Xvfb), and the list as the core has it 250 / 400 ms
+    (assumed 2026-12-04, not confirmed; step 12k question 5: shown before the write is done, taken
+    back with the error's message when it fails, never undone by a reload that raced it; in the
+    web build the write goes once the frame with the change is painted, its core working on the
+    page's thread; a recurring task's tick, whose next instance takes its line (R-3.1.47), shows
+    once written; a timed task's new due day shows with its time kept, R-3.6.14);
+  - opening or switching to a 2,000-line note, a tab or the split view on one: 250 / 400 ms;
+  - typing in a 2,000-line note: the change on the next frame or the one after, 40 / 60 ms
+    (assumed 2026-12-04, not confirmed; review question app-ui#2); a new line 50 / 70 ms: on the
+    desktop it measures 31–45 ms median and 51–55 ms at p95 across runs, the core's parse of the
+    whole text on every edit (R-3.6.49) crossing the desktop's IPC;
+  - searching as it is typed: 100 / 350 ms (no pause after the typing: R-3.6.55); a link's card:
+    350 / 400 ms with its 250 ms delay (R-3.6.97);
+  - scrolling a long list or note, and every drag: half the frames within 20 ms, none over 50 ms.
+  Over the targets, with what they measured on 2026-12-04 and why, so their budgets are wider:
+  - a list of thousands of rows shown or filtered, and a fold that mounts a parent's subtasks
+    (150 / 250 ms; the By project view's 4,500 rows 65–135 ms, a status filter 73–124 ms, a fold
+    on the desktop 71 ms): the core's query takes 4–26 ms natively, but each row carries about
+    1 KB (its path, its note's title, its heading path, its title's links), so an answer of 4,500
+    rows is about 4 MB to cross from the core and take apart, and the list's first window renders
+    after it; next steps: a leaner row, or the first window asked for and drawn first;
+  - the detail panel on the desktop (120 / 150 ms; 96 ms, the web 7–24 ms): the panel's loads cross
+    the desktop's IPC one after another; a task's details are asked for ahead once the pointer
+    has rested 100 ms on what opens them (the row's details action or its meta line, R-3.6.14),
+    and kept 10 s, which helps only the mouse;
+  - frames while typing in bursts with saves between, in the web build (none over 150 ms; up to
+    114 ms): a save of a 2,000-line note runs in the core on the page's thread there, once per pause
+    in the typing; next step: the web core in a worker;
+  - a drag's first frame (none over 80 ms; up to 67 ms): the drag's start (the dragged row, the
+    handle's state) is drawn in one frame;
+  - a page opened from the sidebar in WebKit (200 ms at p95; 12–25 ms most of the time, 100–162 ms
+    in some samples): the web build's look for outside changes every 3 s (the stats of
+    every file in the browser's storage) runs on the page's thread, slowly in WebKit, and some
+    openings land during it; next step: that look in a worker, or fewer files read each time;
   The timing journeys (app/src/test/e2e/perf.e2e.ts, `make perf`, a slow suite the main session
-  runs) assert these. What meets them: a task row renders again only when what it shows changes
-  (the list hands every row the same handlers; a reload's unchanged rows keep their objects); the
-  narrow rows' layout hold (R-3.6.47) only where the actions move; a change says what it touched
-  (the history, the notes' text, the files there are, the projects, the vault's own settings) and
-  a list or page loads again only for a change of what it reads; the same read asked in several
-  places at once is answered once, and a list of names, projects, views or the notes tree is kept
-  until the next change; the editor draws again only what an edit or a cursor move changed
-  (R-3.6.49's parse on every edit stays); the local graph is asked for once its panel is on screen
-  (R-3.6.125); the web build takes a task list from its core as one JSON text.
+  runs on an otherwise idle machine) assert these budgets. What meets them: a task row renders
+  again only when what it shows changes (the list hands every row the same handlers; a reload's
+  unchanged rows keep their objects, compared field by field); the narrow rows' layout hold
+  (R-3.6.47) only where the actions move; a change says what it touched (the history, the notes'
+  text, the files there are, the projects, the vault's own settings) and a list or page loads again
+  only for a change of what it reads; the same read asked in several places at once is answered
+  once, a list of names, projects, views or the notes tree kept until the next change; the editor
+  draws again only what an edit or a cursor move changed (R-3.6.49's parse on every edit stays);
+  the local graph is drawn at once, and asked for only while it is in view (R-3.6.125); a pane
+  keeps its last tabs drawn (R-3.6.109), a hidden one loading again only once it is shown; the web build takes a task list from its core as one JSON
+  text, a single vault's list without merging it again.
+  Choices taken for the owner, each assumed 2026-12-04, not confirmed (decision
+  2026-12-04-step-12k-owner-questions-taken-as-recommended): a link's card after 250 ms (was 400;
+  closing still 300 ms); searching without the 120 ms pause; the "Make into tasks" tip still at
+  400 ms; the animations kept (the fold chevron 120 ms, a link card and table handles 120 ms, the
+  narrow drawer 160 ms, a new agent timeline entry 240 ms); writes shown at once (above); the
+  local graph without its settling animation; a pane's last 4 tabs kept drawn.
   Timing claims in the tests are judged by the best of their runs, run one file at a time
   (decision 2026-12-04-timing-claims-take-the-best-run-and-run-alone).
+- **R-3.6.155** Colour schemes (product owner 2026-12-03: "The colour scheme of the app is a bit meh
+  … Perhaps even giving the user a selection of colour schemes?", then "agree to all."; decision
+  2026-12-04-colour-schemes-as-token-sets-meadow-the-default-and-a-refres): Settings → Appearance
+  offers a **colour scheme** beside the **mode** (System, Light or Dark, R-3.6.8): Meadow (an alpine
+  meadow's green), Lake (blue), Slate (neutral graphite), Heather (purple), Clay (warm, an
+  orange-brown) and High contrast, each with a light and a dark version, each shown as a small
+  picture of the app in its own colours in the mode shown now. Meadow is the default for a device
+  that has picked none, and all six are kept (assumed 2026-12-04, not confirmed); the owner has not
+  yet picked from the screenshots, and changing the default is the one line `DEFAULT_SCHEME` in
+  app/src/theme/theme.ts. The pick
+  applies at once, is remembered on the device as the theme is (never in a vault), and is kept
+  through a change of mode, the system's included. A scheme is data: a light and a dark token set
+  over the same custom properties (the page, surfaces, sidebar, text, muted text, borders, accent,
+  focus, the sidebar's hover and current fills and its icons), so a scheme changes no screen and a
+  new one is two token blocks. Every scheme, in both modes, meets WCAG 2.2: text, muted text and the
+  accent at 4.5:1 on every ground they are drawn on (SC 1.4.3; body text at 7:1 in High contrast),
+  the focus ring, the sidebar's icons and the current item's bar at 3:1 (SC 1.4.11; High contrast's
+  borders too). The priority (R-3.6.59), overdue, status and agent (R-3.6.82) colours are the same
+  in every scheme and stay meaningful in each: legible or visible on its grounds as those rules
+  require, and overdue (and a missing link, R-3.6.96) and the three priority rings at least ΔE 25
+  (CIE76) from the accent and from each other. app/src/theme/schemes.test.ts checks this for every
+  scheme and mode and fails the gate.
+- **R-3.6.156** The sidebar has its own surface, apart from the page in every scheme: small, muted
+  upper-case section labels; places in regular weight with icons in the scheme's icon colour; the
+  current place, project, note or tree row marked by a 3 px accent bar on its leading edge with a
+  soft fill and bold text (so it is shown by more than colour, WCAG 1.4.1), its icon in the accent.
 - **R-3.6.142** The conflict card for a sync tool's copy or git's markers (§3.3, step 5): on the
   original note, and with the other conflicts, the two versions side by side (this note and the
   copy from <tool>; with markers, this side and the other side with git's labels) and what differs
@@ -4429,7 +4498,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   show the same chips, a list sending one `link_states` for all its titles. The editor asks for the
   states only when the set of targets changed or the vault's revision did. Source mode shows the raw
   text.
-- **R-3.6.97** The preview card (friendlier-linking §3.3): after 400 ms of hover on a chip, or of the
+- **R-3.6.97** The preview card (friendlier-linking §3.3): after 250 ms (assumed 2026-12-04, not confirmed; was 400 ms, R-3.6.154) of hover on a chip, or of the
   cursor resting in or beside a link, and on focus of a title link in the detail panel: a note's
   title, folder and first lines (R-3.10.38) with "Open"; a task's state, title, due, priority,
   status, assignees, "Blocked by …" and note, with "Open" and "Open note"; a web address with "Open
@@ -4685,10 +4754,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (docs/decisions/2026-11-30-the-tab-layout-is-per-device-ui-state-in-local-storage.md).
 - **R-3.6.109** One document per note: the same note shown in two panes is one document with one
   save path and one version, so the two never save over each other; what is typed in one shows in
-  the other at once and is saved once; each keeps its own cursor, scroll and undo. Only the shown
-  tab of each pane is drawn: an inactive tab keeps no editor, only its place and its cursor's line,
-  and opens again from the files at that line. When a tab's editor goes (another tab shown, the tab
-  closed, its pane joined) its unsaved text is saved first; if that fails it is kept and comes
+  the other at once and is saved once; each keeps its own cursor, scroll and undo. A pane draws its
+  shown tab and keeps the last three tabs shown before it drawn, hidden, so going back to one shows
+  it at once as it was (assumed 2026-12-04, not confirmed; step 12k question 7, R-3.6.154); a kept
+  tab is never the active pane and never printed. A kept tab shown again comes back at its own scroll
+  position when its pane has the scroller to itself; in a split the panes share one, so showing a
+  tab in one pane never moves the other's place. An inactive tab beyond those keeps no editor,
+  only its place and its cursor's line, and opens again from the files at that line. When a tab's
+  editor goes (a fifth tab shown, the tab closed, its pane joined) its unsaved text is saved first; if that fails it is kept and comes
   back when the note is opened again (R-3.6.20, E13). Kept text is tried again, as an open
   editor's text is saved, before the notes tree renames, moves or deletes its note (a failure
   refuses the change), so it is never written to a path the note has left; and before its vault
@@ -4905,9 +4978,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   2026-12-01-graphs-are-drawn-with-d3-force-in-a-worker-svg-locally-and-c) is a "Local graph"
   section of a note's side panel, below "Linked from": the note's neighbourhood (R-3.2.37, depth 1,
   "Two links away" a toggle for depth 2, its tasks as small nodes, at most 300 nodes) drawn as SVG,
-  laid out by d3-force in a worker of the app's own (in the page where no worker can run), frames
-  drawn as they come and a changed answer starting from where its nodes were. It is asked for once
-  the section is on screen, and again for a change of the notes or files only (R-3.6.154). The note is pinned
+  laid out by d3-force in a worker of the app's own (in the page where no worker can run), drawn
+  at once where the layout settles, with no frames on the way (assumed 2026-12-04, not confirmed;
+  step 12k question 6; the Insights page's graph still draws its frames as they come), a changed
+  answer starting from where its nodes were. It is asked for only while its section is in view, a
+  change of the notes or files while it is out of view asked for when it comes back (R-3.6.154). The note is pinned
   in the middle and drawn larger, a note's size grows with its links in, a done task is faded, and
   a pointed-at or focused node lights its neighbours and dims the rest; every colour has a light and
   a dark value. Each node is a link with a name ("Ideas, 3 links in", "Done task: Write copy"): the

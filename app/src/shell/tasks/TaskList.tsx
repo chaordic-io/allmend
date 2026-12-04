@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
+import { useCore } from "../../core/CoreProvider";
 import { useAppState, useInVault } from "../AppState";
 import type { CaptureDefaults, NotePath, PlainDate, TaskRef, TaskRow, VaultId, VaultSummary } from "../../core/types";
 import { PdfViewer } from "../attachments/Attachments";
@@ -19,6 +20,7 @@ import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { matchTaskKey, nextPriority } from "./taskKeys";
 import { firstLink, useOpenTitleLink } from "./titleLinks";
 import { TaskListRow, type RowHandlers } from "./TaskListRow";
+import { OptimismContext, useOptimisticRows } from "./optimistic";
 import { keepSameRows, keepSameTree, useKept } from "./stableRows";
 import { TitleLinkStates, useTitleLinkStates } from "./titleChips";
 import { rememberedFolds, rememberFolds } from "./statusMemory";
@@ -151,7 +153,7 @@ const TASK_DRAG_TYPE = "application/x-vault-task";
  * when `reorderable`: the list shows file order, so a drop changes what the user sees (R-3.6.16).
  */
 export function TaskList({
-  rows: rowsIn,
+  rows: rowsFromCore,
   label,
   reorderable = false,
   reschedule = false,
@@ -182,11 +184,14 @@ export function TaskList({
   readonly below?: ((row: TaskRow, index: number) => ReactNode) | undefined;
 }) {
   const inVault = useInVault();
+  const core = useCore();
   const { vaults } = useAppState();
   const t = useT();
   const copyLink = useCopyLink();
   const intl = useIntl();
   const today = localDate(new Date());
+  // The writes in flight shown on their rows at once (./optimistic.ts, R-3.6.154).
+  const { rows: rowsIn, optimism } = useOptimisticRows(rowsFromCore);
   // R-3.6.67: the parents folded in this list, as the user chose them on this device; the others
   // are open, or folded in a long list. Whether the list is long is decided when it is shown, not
   // on every change: a task completed or added near the limit must not fold or unfold them all.
@@ -232,8 +237,8 @@ export function TaskList({
   }, [shown, today]);
   const estimate = useCallback((i: number) => (items.list[i]?.kind === "heading" ? ESTIMATE.heading : ESTIMATE.row), [items]);
   const headingText = useHeadingText(today);
-  const { apply, toggle } = useTaskActions();
-  const chooseStatus = useChooseStatus();
+  const { apply, toggle } = useTaskActions(optimism);
+  const chooseStatus = useChooseStatus(optimism);
   /** The row whose status menu `s` opened (R-3.6.57), by its key. */
   const [statusMenu, setStatusMenu] = useState<string | null>(null);
   // The row whose "…" menu is open (its button, a right-click or the menu key, R-3.6.148), and
@@ -425,6 +430,12 @@ export function TaskList({
         setSelected(i);
         setFolded(row, expanded);
       },
+      // The details the panel will ask for, asked while the pointer is on what opens it: kept for a
+      // moment (core/sharedReads.ts), so the panel has them at once (R-3.6.154). A failure is the
+      // panel's to say, when it asks.
+      prefetch: (row) => {
+        core.getTask(refOf(row)).catch(() => undefined);
+      },
       open: (row, i) => {
         setSelected(i);
         setDetail(openedOf(row));
@@ -535,6 +546,7 @@ export function TaskList({
 
   return (
     // One `linkStates` for all the titles' links (R-3.6.96), not one per row.
+    <OptimismContext value={optimism}>
     <TitleLinkStates states={titleStates}>
       <div className={`tasks${detail === null ? "" : " tasks--detail"}`}>
         {/* A tree for assistive technology (R-3.6.67): each row's level, place among its siblings
@@ -695,5 +707,6 @@ export function TaskList({
         )}
       </div>
     </TitleLinkStates>
+    </OptimismContext>
   );
 }

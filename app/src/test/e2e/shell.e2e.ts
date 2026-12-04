@@ -141,6 +141,36 @@ test("R-3.6.5, R-3.6.25: German picked in Settings applies at once and is kept a
   expect(await app.evaluate<string>("return document.documentElement.lang;")).toBe("de-DE");
 });
 
+// docs/decisions/2026-12-04-colour-schemes-as-token-sets-meadow-the-default-and-a-refres.md
+test("R-3.6.155, R-3.6.156: a colour scheme picked in Settings applies at once, follows the mode and is kept after a reload", async ({ launch }) => {
+  const { app } = await launch();
+  const css = (name: string) => `return getComputedStyle(document.documentElement).getPropertyValue("--${name}").trim();`;
+  const looks = async () => ({
+    scheme: await app.evaluate<string>("return document.documentElement.dataset.scheme;"),
+    bg: await app.evaluate<string>(css("bg")),
+    accent: await app.evaluate<string>(css("accent")),
+    sidebar: await app.evaluate<string>('return getComputedStyle(document.querySelector("#sidebar")).backgroundColor;'),
+    page: await app.evaluate<string>("return getComputedStyle(document.body).backgroundColor;"),
+  });
+  await app.waitFor({ role: "heading", name: "Today" });
+  // The default: Meadow, with the sidebar on its own surface.
+  const meadow = await looks();
+  expect(meadow).toMatchObject({ scheme: "meadow", accent: "#136b51" });
+  expect(meadow.sidebar).not.toBe(meadow.page);
+  await app.click({ role: "link", name: "Settings" });
+  // Appearance is below the fold of the Settings page, which scrolls inside the main pane; the
+  // desktop's WebDriver clicks there without scrolling it into view, so the journey scrolls, as a user does.
+  await app.waitFor({ role: "radio", name: "Heather" });
+  await app.evaluate('document.querySelector(".schemes").scrollIntoView({ block: "center" }); return true;');
+  await app.click({ role: "radio", name: "Heather" });
+  await expect.poll(looks).toMatchObject({ scheme: "heather", bg: "#faf9fc", accent: "#6a3aa2" });
+  await app.click({ role: "radio", name: "Dark" });
+  await expect.poll(looks).toMatchObject({ scheme: "heather", bg: "#18151f", accent: "#c9a9f5" });
+  await app.reload();
+  await app.waitFor({ role: "heading", name: "Settings" });
+  await expect.poll(looks).toMatchObject({ scheme: "heather", bg: "#18151f" });
+});
+
 test("R-3.6.5: Swiss Standard German names the key Ctrl", async ({ launch }) => {
   const { app } = await launch({ locale: "de-CH" });
   await app.waitFor({ role: "link", name: "Eingang" });

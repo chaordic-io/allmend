@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The main area's panes and tabs (R-3.6.107): one pane, or two side by side with a divider; each
 // pane's tab strip (the WAI-ARIA tabs pattern, manual activation) shows once two tabs are open,
-// and scrolls sideways when the tabs don't fit (no limit, §Q25); only the shown tab of each pane is drawn, so an inactive tab keeps no editor (R-3.6.109).
+// and scrolls sideways when the tabs don't fit (no limit, §Q25); the shown tab of each pane is drawn, and the last ones shown before it kept drawn, hidden (keptTabs, R-3.6.109).
 // Below 768 px only the active pane's shown tab is drawn, without a strip (R-3.6.111).
-import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "../../i18n/useT";
 import { formatHash, type Route } from "../../routing/routes";
 import { setPrintPane } from "../print/printing";
@@ -147,31 +147,110 @@ function TabStrip({ pane, label, model }: { readonly pane: L.Pane; readonly labe
   );
 }
 
-/** What a tab's place knows of its pane. */
-function usePaneInfo(pane: string, index: number, active: boolean, tab: L.Tab, remember: LayoutModel["remember"]): PaneInfo {
+/**
+ * How many tabs a pane keeps drawn: the shown one and the ones shown last before it, hidden, so
+ * going back to one shows it at once, its editor as it was (R-3.6.154; step 12k, the owner's
+ * question 7 taken as recommended: assumed 2026-12-04, not confirmed; decision
+ * 2026-12-04-step-12k-owner-questions-taken-as-recommended). Four: with three 2,000-line notes and
+ * the tables note kept beside the shown one, the desktop web process's resident memory grew by up
+ * to about 90 MB (954 MB before, 1,040 MB after; perf.e2e.ts measures it, 2026-12-04).
+ * To go back to drawing the shown tab only: 1. A test of a tab whose editor goes sets 1 (`keptTabs.count`).
+ */
+export const keptTabs = { count: 4 };
+
+/** What a tab's place knows of its pane; a kept, hidden tab is never the active pane, never printed, and has its own heading id. */
+function usePaneInfo(pane: string, index: number, active: boolean, tab: L.Tab, remember: LayoutModel["remember"], shown: boolean): PaneInfo {
   const hash = formatHash(tab.route);
   return useMemo(
     () => ({
-      id: pane,
-      headingId: index === 0 ? MAIN_HEADING_ID : `${MAIN_HEADING_ID}-${String(index + 1)}`,
-      active,
+      id: shown ? pane : `${pane}~kept~${tab.id}`,
+      headingId: `${index === 0 ? MAIN_HEADING_ID : `${MAIN_HEADING_ID}-${String(index + 1)}`}${shown ? "" : `-kept-${tab.id}`}`,
+      active: shown && active,
+      shown,
       leave: (line: number) => {
         remember(tab.id, hash, line);
       },
     }),
-    [pane, index, active, tab.id, hash, remember],
+    [pane, index, active, tab.id, hash, remember, shown],
   );
 }
 
-/** A pane's shown tab, drawn. */
-function TabContent({ pane, index, active, tab, remember }: { readonly pane: string; readonly index: number; readonly active: boolean; readonly tab: L.Tab; readonly remember: LayoutModel["remember"] }) {
-  const info = usePaneInfo(pane, index, active, tab, remember);
+/** A pane's tab, drawn: the shown one, or a kept one hidden. */
+function TabContent({
+  pane,
+  index,
+  active,
+  tab,
+  remember,
+  shown = true,
+}: {
+  readonly pane: string;
+  readonly index: number;
+  readonly active: boolean;
+  readonly tab: L.Tab;
+  readonly remember: LayoutModel["remember"];
+  readonly shown?: boolean;
+}) {
+  const info = usePaneInfo(pane, index, active, tab, remember, shown);
   const route = shownRoute(tab);
   return (
     <PaneProvider value={info}>
       <Main key={`${tab.id}|${placeKey(route)}`} route={route} />
     </PaneProvider>
   );
+}
+
+/** The element the shown pages scroll in (Shell's `<main>`); the panes of a split share it. */
+function scroller(): HTMLElement | null {
+  return document.getElementById("main");
+}
+
+/**
+ * Each kept tab's scroll (R-3.6.109): where the page was scrolled while the tab was shown, put
+ * back when it is shown again, as its cursor and undo history are; the tabs share one scroller,
+ * which a shorter page shown meanwhile scrolls back. A tab drawn afresh scrolls as its page says
+ * (a note to its line).
+ */
+function useKeptScroll(shown: string, kept: readonly string[], split: boolean): void {
+  const scrolls = useRef(new Map<string, number>());
+  const current = useRef(shown);
+  useEffect(() => {
+    // In a split both panes share the one scroller: it is neither pane's own, so no pane records
+    // it or moves it (a tab switched in one pane never moves the other's reading position).
+    if (split) {
+      scrolls.current.clear();
+      return;
+    }
+    const main = scroller();
+    if (main === null) return;
+    // The tab shown as the split joins (or as the pane first draws) is read where it is now,
+    // though it may not scroll again before another tab is shown.
+    scrolls.current.set(current.current, main.scrollTop);
+    const onScroll = () => {
+      scrolls.current.set(current.current, main.scrollTop);
+    };
+    main.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      main.removeEventListener("scroll", onScroll);
+    };
+  }, [split]);
+  const keptKey = kept.join(" ");
+  // The tabs kept before this render: one of them shown again comes back where it was.
+  const wasKept = useRef(new Set([shown]));
+  useLayoutEffect(() => {
+    // A tab no longer kept is drawn afresh when shown again.
+    const keep = new Set(keptKey.split(" "));
+    const before = wasKept.current;
+    wasKept.current = keep;
+    for (const id of scrolls.current.keys()) if (!keep.has(id)) scrolls.current.delete(id);
+    if (current.current === shown) return;
+    current.current = shown;
+    const main = scroller();
+    if (split || main === null || !before.has(shown)) return;
+    // A kept tab never scrolled while shown was at the top: the shared scroller still holds the
+    // last tab's offset, so it goes back there.
+    main.scrollTop = scrolls.current.get(shown) ?? 0;
+  }, [shown, keptKey, split]);
 }
 
 function PaneView({ pane, index, model, strip, split }: { readonly pane: L.Pane; readonly index: number; readonly model: LayoutModel; readonly strip: boolean; readonly split: boolean }) {
@@ -182,7 +261,23 @@ function PaneView({ pane, index, model, strip, split }: { readonly pane: L.Pane;
   const focus = () => {
     model.focusPane(pane.id);
   };
-  const content = <TabContent pane={pane.id} index={index} active={active || !split} tab={tab} remember={model.remember} />;
+  // The tabs kept drawn (keptTabs): the shown one first, then the ones shown last, while they are open.
+  const [recent, setRecent] = useState<readonly string[]>([tab.id]);
+  const open = new Set(pane.tabs.map((t) => t.id));
+  const kept = [tab.id, ...recent.filter((id) => id !== tab.id && open.has(id))].slice(0, keptTabs.count);
+  if (kept.length !== recent.length || kept.some((id, i) => id !== recent[i])) setRecent(kept);
+  useKeptScroll(tab.id, kept, split);
+  const content = kept.map((id) => {
+    const one = id === tab.id ? tab : pane.tabs.find((t) => t.id === id);
+    if (one === undefined) return null;
+    const shown = id === tab.id;
+    return (
+      // `display: contents` for the shown one: the page lays out as if its wrapper were not there.
+      <div key={id} style={shown ? { display: "contents" } : { display: "none" }} hidden={!shown}>
+        <TabContent pane={pane.id} index={index} active={active || !split} tab={one} remember={model.remember} shown={shown} />
+      </div>
+    );
+  });
   // One element tree in every layout (strip or none, one pane or two), so a split, a join or the
   // strip coming and going never remounts the shown tab's editor: its cursor, scroll and undo
   // history stay (R-3.6.109). Only the attributes change.

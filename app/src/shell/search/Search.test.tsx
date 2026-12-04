@@ -9,6 +9,7 @@ import en from "../../i18n/locales/en-US.json";
 import { createFakeCore, detailOf, keyOf, refOf, task, VAULT, type FakeInit, vaultSummary } from "../../test/fakeCore";
 import { folder } from "../../test/fakeFolders";
 import { present, ready, renderApp } from "../../test/render";
+import { settle } from "../../test/settle";
 import { RECENT_LIMIT, rememberNote } from "../notes/recent";
 import { publishContextCommands } from "../contextCommands";
 import { NOTE_LIMIT, TASK_LIMIT } from "./SearchOrCommand";
@@ -436,6 +437,38 @@ describe("R-3.6.55: the search page", () => {
     });
   });
 
+  it("R-3.6.154: while a search runs, the keys typed wait for it, after the page's first answer too", async () => {
+    const { core, field } = await openSearch();
+    // A first search has answered: a later one runs while that answer still shows.
+    fireEvent.change(field, { target: { value: "g" } });
+    await waitFor(() => {
+      expect(core.searched.at(-1)?.request.text).toBe("g");
+    });
+    await settle();
+    const search = core.search.bind(core);
+    const releases: (() => void)[] = [];
+    const spy = vi.spyOn(core, "search").mockImplementation(async (scope, request) => {
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return search(scope, request);
+    });
+    fireEvent.change(field, { target: { value: "gr" } });
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.change(field, { target: { value: "grö" } });
+    fireEvent.change(field, { target: { value: "größ" } });
+    await settle();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.[1].text).toBe("gr");
+    releases[0]?.();
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
+    expect(spy.mock.calls[1]?.[1].text).toBe("größ");
+    releases[1]?.();
+    await settle();
+  });
+
   it("R-3.6.67: keeps the task hits in rank order, never nested, each subtask naming its parent", async () => {
     const trip = { path: "Trip.md" as NotePath };
     const plan = task("Plan the offsite", { ...trip, line: 3, progress: { done: 0, total: 1 } });
@@ -664,8 +697,9 @@ describe("R-3.6.55: the search page", () => {
       });
       // A task hit's checkbox makes a change, which reloads the app's lists.
       await userEvent.click(await screen.findByRole("checkbox", { name: en["task.complete"].replace("{title}", "Pick a CMS") }));
+      // The row shows the tick at once (R-3.6.154, assumed 2026-12-04, not confirmed).
       await waitFor(() => {
-        expect(screen.getByRole("checkbox", { name: en["task.complete"].replace("{title}", "Pick a CMS") })).toBeInTheDocument();
+        expect(screen.getByRole("checkbox", { name: en["task.reopen"].replace("{title}", "Pick a CMS") })).toBeInTheDocument();
       });
       expect(pageField()).toHaveValue("größe café ");
     });

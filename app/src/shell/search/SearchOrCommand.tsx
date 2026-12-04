@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
-import { toCoreError, type CoreError } from "../../core/errors";
+import type { CoreError } from "../../core/errors";
 import type { NotePath, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { useAppState, useRevision } from "../AppState";
@@ -21,6 +21,7 @@ import { groupChoices, GroupedList, ListOption, type Indexed } from "../GroupedL
 import { useLoad, type Load } from "../useLoad";
 import type { Route } from "../../routing/routes";
 import { useTabTitle } from "../layout/tabTitle";
+import { answer, answered, useSearchAsTyped, type Answer } from "./searchAsTyped";
 
 /** How many notes the field lists. */
 export const NOTE_LIMIT = 10;
@@ -28,8 +29,6 @@ export const NOTE_LIMIT = 10;
 export const TASK_LIMIT = 5;
 /** How many PDF hits it lists, after the tasks (R-3.6.54; §Q3 of docs/proposals/pdf-search.md). */
 export const FILE_LIMIT = 3;
-/** How long typing pauses before the field is searched. */
-export const SEARCH_DELAY_MS = 120;
 /** What makes the rest of the text a command filter only. */
 export const COMMANDS_ONLY = ">";
 
@@ -42,36 +41,6 @@ type Choice =
   | { readonly kind: "file"; readonly vault: VaultId; readonly path: NotePath; readonly page: number; readonly title: string }
   | { readonly kind: "command"; readonly command: Command }
   | { readonly kind: "search"; readonly text: string };
-
-/** What a load answered, or the error it failed with, and the `key` it answers. */
-type Answer<T> = { readonly key: string } & ({ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: CoreError });
-
-/** `load`, tagged with the `key` it answers, its failure an answer too. */
-function answer<T>(key: string, load: Promise<T>): Promise<Answer<T>> {
-  return load.then(
-    (value) => ({ key, ok: true as const, value }),
-    (raw: unknown) => ({ key, ok: false as const, error: toCoreError(raw) }),
-  );
-}
-
-/** Whether `load` has answered `key`: a reload keeps the earlier answer until the new one arrives. */
-function answered<T>(load: Load<Answer<T>>, key: string): boolean {
-  return load.status === "ready" && load.value.key === key;
-}
-
-/** `text`, once it has stayed the same for `delay` ms. */
-export function useSettled(text: string, delay: number): string {
-  const [settled, setSettled] = useState(text);
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setSettled(text);
-    }, delay);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [text, delay]);
-  return settled;
-}
 
 /** The field's text read: whether it asks for commands only, and the words to match. */
 export function readField(text: string): { readonly commandsOnly: boolean; readonly query: string } {
@@ -122,7 +91,8 @@ export function SearchOrCommand({
   // With no vault open there is nothing to find: commands only, and no search row.
   const findable = (vaults?.length ?? 0) > 0;
   const wanted = findable && !commandsOnly;
-  const settled = useSettled(query, SEARCH_DELAY_MS);
+  const asTyped = useSearchAsTyped(query);
+  const settled = asTyped.settled;
   const recent = useRecentNotes();
   const several = (vaults?.length ?? 0) > 1;
 
@@ -230,6 +200,12 @@ export function SearchOrCommand({
     [onClose, onOpen, onOpenBeside, onSearch, onTab],
   );
   // Until the settled text's own answer arrives; the list meanwhile shows the earlier one.
+  // The field's search has answered (or there is none): the next text may be searched (./searchAsTyped.ts).
+  const searched = !wanted || empty || answered(found, foundKey);
+  const tellSearched = asTyped.answered;
+  useEffect(() => {
+    tellSearched(searched);
+  }, [tellSearched, searched]);
   const searching = wanted && (settled !== query || (empty ? !answered(notes, emptyKey) || !answered(recentNotes, emptyKey) : !answered(found, foundKey)));
   useEffect(() => {
     // Once the answer for the text Enter was pressed on is in, the Enter is spent: it runs the

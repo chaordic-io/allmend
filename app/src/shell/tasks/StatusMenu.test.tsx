@@ -309,7 +309,10 @@ describe("R-3.6.59: priority", () => {
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: "high" });
     await userEvent.keyboard("2");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: "medium" });
-    // Water the plants is Low already: 3 clears it.
+    // The row shows each write at once (R-3.6.154, assumed 2026-12-04, not confirmed), so it is
+    // Medium now, not the Low the fake core still answers with: 3 sets Low, and 3 again clears it.
+    await userEvent.keyboard("3");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: "low" });
     await userEvent.keyboard("3");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: null });
     await userEvent.keyboard("kkk");

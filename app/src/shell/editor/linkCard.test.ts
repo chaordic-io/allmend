@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// R-3.6.97: the preview card's triggers in the editor: 400 ms of hover on a chip or of the cursor
+// R-3.6.97: the preview card's triggers in the editor: 250 ms of hover on a chip or of the cursor
 // resting in or beside a link asks for it, leaving says so, Escape closes it, Mod+Enter opens the
 // link at the cursor and does what it did elsewhere.
 import { EditorSelection } from "@codemirror/state";
@@ -43,7 +43,11 @@ describe("R-3.6.97: the card's triggers", () => {
     expect(linkAt(view.state, at("and"))).toBeNull();
   });
 
-  it("asks for the card after the cursor rests 400 ms on a link, once per link, and says when it leaves", () => {
+  it("waits 250 ms before a card (R-3.6.97, assumed 2026-12-04, not confirmed; was 400 ms)", () => {
+    expect(CARD_DELAY_MS).toBe(250);
+  });
+
+  it("asks for the card after the cursor rests CARD_DELAY_MS on a link, once per link, and says when it leaves", () => {
     const { view, hooks } = setup();
     view.dispatch({ selection: EditorSelection.cursor(at("[[Plan]]") + 2) });
     vi.advanceTimersByTime(CARD_DELAY_MS - 1);

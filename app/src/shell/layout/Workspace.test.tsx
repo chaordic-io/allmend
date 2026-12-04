@@ -4,7 +4,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { undo } from "@codemirror/commands";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import de from "../../i18n/locales/de-DE.json";
 import en from "../../i18n/locales/en-US.json";
 import { LOCALE_NAMES } from "../../i18n/locales";
@@ -19,6 +19,11 @@ import type { NotePath, VaultId } from "../../core/types";
 import { formatHash, type Route } from "../../routing/routes";
 import * as L from "./layout";
 import { LAYOUT_KEY } from "./useLayout";
+import { MAIN_HEADING_ID } from "./pane";
+import { keptTabs } from "./Workspace";
+import { coreParse } from "../../test/coreParse";
+import { contextCommands } from "../contextCommands";
+import { VAULT } from "../../test/fakeCore";
 
 const note = (path: string): Route => ({ section: "notes", path });
 
@@ -73,10 +78,10 @@ async function shown(): Promise<void> {
   await settle();
 }
 
-async function start(layout: L.Layout | null, options: { readonly web?: boolean; readonly hash?: string } = {}) {
+async function start(layout: L.Layout | null, options: { readonly web?: boolean; readonly hash?: string; readonly core?: ReturnType<typeof createDemoCore> } = {}) {
   if (layout !== null) store(layout);
   window.location.hash = options.hash ?? "";
-  const view = renderApp({ core: createDemoCore(), ...(options.web === true ? { platform: createFakePlatform("web") } : {}) });
+  const view = renderApp({ core: options.core ?? createDemoCore(), ...(options.web === true ? { platform: createFakePlatform("web") } : {}) });
   await shown();
   return view;
 }
@@ -770,7 +775,8 @@ describe("R-3.6.108, R-3.6.109: a note tab opens again at its cursor's line", ()
   const LINE = 6;
   const cursorLine = (view: { state: { doc: { lineAt: (at: number) => { number: number } }; selection: { main: { head: number } } } }) => view.state.doc.lineAt(view.state.selection.main.head).number;
 
-  it("comes back at the line its cursor was left on after another tab was shown", async () => {
+  /** The note opened with its cursor on LINE, then Today's tab shown: the note's editor, as it was then. */
+  const noteLeftForToday = async () => {
     await start(L.openTab(L.initialLayout({ section: "today" }), note(PROJECT_PATH)));
     const [view] = await noteEditors(1);
     if (view === undefined) throw new Error("an editor");
@@ -780,6 +786,131 @@ describe("R-3.6.108, R-3.6.109: a note tab opens again at its cursor's line", ()
     });
     await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
     await settle();
+    return view;
+  };
+
+  it("keeps a tab's editor drawn while another is shown, and shows it again as it was (R-3.6.154)", async () => {
+    const view = await noteLeftForToday();
+    // Kept, hidden: not on screen, not in the accessibility tree, and not the pane's (its heading id is its own).
+    const kept = present(document.querySelector<HTMLElement>(".note__editor")?.closest<HTMLElement>("[hidden]") ?? undefined);
+    expect(kept).not.toBeVisible();
+    expect(screen.queryByRole("textbox", { name: /^Text of/ })).toBeNull();
+    expect(document.querySelectorAll(`#${MAIN_HEADING_ID}`)).toHaveLength(1);
+    await userEvent.click(within(strip()).getByRole("tab", { name: "Website relaunch" }));
+    const [again] = await noteEditors(1);
+    // The same editor: no note read again, the cursor, scroll and undo history as they were.
+    expect(again).toBe(view);
+    expect(cursorLine(view)).toBe(LINE);
+    await settle();
+  });
+
+  it("remembers a kept tab's line as it is hidden, so a restart opens it there (R-3.6.108)", async () => {
+    await noteLeftForToday();
+    // Its editor is still drawn, and the layout already has its line.
+    expect(document.querySelector(".note__editor")).not.toBeNull();
+    expect(stored()?.panes[0]?.tabs.find((tab) => tab.route.section === "notes")?.line).toBe(LINE);
+  });
+
+  /** The note shown again after Today and scrolled to 1234 in the shared scroller: that scroller. */
+  const noteScrolledAfterToday = async () => {
+    await noteLeftForToday();
+    await userEvent.click(within(strip()).getByRole("tab", { name: "Website relaunch" }));
+    await noteEditors(1);
+    await settle();
+    const main = present(document.getElementById("main") ?? undefined);
+    main.scrollTop = 1234;
+    fireEvent.scroll(main);
+    return main;
+  };
+
+  it("shows a kept tab again at its own scroll, not the one the page shown meanwhile left", async () => {
+    const main = await noteScrolledAfterToday();
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
+    // Today's shorter page scrolls the shared scroller back.
+    main.scrollTop = 0;
+    fireEvent.scroll(main);
+    await settle();
+    await userEvent.click(within(strip()).getByRole("tab", { name: "Website relaunch" }));
+    expect(main.scrollTop).toBe(1234);
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
+    expect(main.scrollTop).toBe(0);
+    await settle();
+  });
+
+  it("shows a kept tab never scrolled again at the top, though the page shown meanwhile left the scroller lower", async () => {
+    const main = await noteScrolledAfterToday();
+    // Today was never scrolled; nothing scrolls the shared scroller back for it.
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
+    expect(main.scrollTop).toBe(0);
+    await settle();
+  });
+
+  it("leaves the shared scroller alone in a split: a kept tab shown again in one pane never moves the other's place", async () => {
+    // Today on the left; on the right the note, kept, behind Inbox.
+    await start(L.openTab(L.openBeside(L.initialLayout({ section: "today" }), note(PROJECT_PATH), true), { section: "inbox" }));
+    const right = screen.getByRole("region", { name: en["pane.right"] });
+    // The note shown once, so it is kept, then Inbox again.
+    await userEvent.click(within(right).getByRole("tab", { name: "Website relaunch" }));
+    await noteEditors(1);
+    await userEvent.click(within(right).getByRole("tab", { name: en["nav.inbox"] }));
+    await settle();
+    expect(document.querySelector(".note__editor")).not.toBeNull();
+    const main = present(document.getElementById("main") ?? undefined);
+    // The left pane is read further down.
+    main.scrollTop = 1234;
+    fireEvent.scroll(main);
+    await userEvent.click(within(right).getByRole("tab", { name: "Website relaunch" }));
+    await settle();
+    expect(main.scrollTop).toBe(1234);
+  });
+
+  it("keeps the remaining pane's place once a split is joined: its tab comes back there after another is shown", async () => {
+    // On the left Inbox shown, then Today, so both are kept; Upcoming on the right.
+    await start(L.openBeside(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }), { section: "upcoming" }, true));
+    const left = screen.getByRole("region", { name: en["pane.left"] });
+    await userEvent.click(within(left).getByRole("tab", { name: en["nav.today"] }));
+    await settle();
+    // Today read further down while split, then the right pane closed.
+    const main = present(document.getElementById("main") ?? undefined);
+    main.scrollTop = 2000;
+    const right = screen.getByRole("region", { name: en["pane.right"] });
+    await userEvent.click(within(right).getByRole("button", { name: en["tabs.close"].replace("{title}", en["nav.upcoming"]) }));
+    await settle();
+    expect(screen.queryByRole("region", { name: en["pane.right"] })).toBeNull();
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.inbox"] }));
+    await settle();
+    expect(main.scrollTop).toBe(0);
+    fireEvent.scroll(main);
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
+    expect(main.scrollTop).toBe(2000);
+    await settle();
+  });
+
+  it("keeps at most KEPT tabs drawn: the one shown longest ago goes (R-3.6.154)", async () => {
+    const sections = ["inbox", "upcoming", "views", "projects"] as const;
+    let layout = L.initialLayout({ section: "today" });
+    for (const section of sections) layout = L.openTab(layout, { section });
+    // The note last: the tab shown at the start.
+    await start(L.openTab(layout, note(PROJECT_PATH)));
+    await noteEditors(1);
+    await settle();
+    expect(keptTabs.count).toBe(4);
+    const names = { inbox: en["nav.inbox"], upcoming: en["nav.upcoming"], views: en["nav.views"], projects: en["nav.projects"] };
+    for (const [i, section] of sections.entries()) {
+      await userEvent.click(within(strip()).getByRole("tab", { name: names[section] }));
+      await settle();
+      // Shown with up to three before it: the note is kept until the fourth other tab is shown.
+      expect(document.querySelector(".note__editor") === null).toBe(i >= 3);
+    }
+  });
+
+  it("comes back at the line its cursor was left on after another tab was shown, once its editor went", async () => {
+    // A pane that keeps only the shown tab drawn: the note's editor goes when Today is shown (R-3.6.109).
+    keptTabs.count = 1;
+    onTestFinished(() => {
+      keptTabs.count = 4;
+    });
+    const view = await noteLeftForToday();
     expect(document.querySelector(".note__editor")).toBeNull();
     expect(stored()?.panes[0]?.tabs.find((tab) => tab.route.section === "notes")?.line).toBe(LINE);
     await userEvent.click(within(strip()).getByRole("tab", { name: "Website relaunch" }));
@@ -800,6 +931,94 @@ describe("R-3.6.108, R-3.6.109: a note tab opens again at its cursor's line", ()
     if (view === undefined) throw new Error("an editor");
     await waitFor(() => {
       expect(cursorLine(view)).toBe(LINE);
+    });
+    await settle();
+  });
+});
+
+/** A note `path` with `text` in `core`'s vault, for a tab to show. */
+function withNote(core: ReturnType<typeof createDemoCore>, path: string, text: string): string {
+  const at = path as NotePath;
+  core.data.notes[at] = { text, parsed: coreParse(at, text), hash: `h-${path}` };
+  core.data.noteList = [...core.data.noteList, { vault: VAULT.id, path: at, title: path.replace(/\.md$/, "") }];
+  return path;
+}
+
+describe("R-3.6.109, R-3.6.154: a kept tab, hidden", () => {
+  it("withdraws its note's table commands from the one field", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const path = withNote(core, "Prices.md", "# Prices\n\n| Item | Cost |\n| ---- | ---- |\n| Tea  | 3    |\n");
+    await start(L.openTab(L.initialLayout({ section: "today" }), note(path)), { core });
+    const [view] = await noteEditors(1);
+    await settle();
+    const cell = await waitFor(() => present(view?.dom.querySelector<HTMLElement>('.cm-table [data-row="1"][data-cell="0"]') ?? undefined));
+    act(() => {
+      fireEvent.mouseDown(cell);
+    });
+    const tableCommands = () => contextCommands().filter((c) => c.id.startsWith("table-"));
+    await waitFor(() => {
+      expect(tableCommands()).not.toEqual([]);
+    });
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
+    await settle();
+    // Kept, hidden: its editor is there, its table commands are not.
+    expect(document.querySelector(".note__editor")).not.toBeNull();
+    expect(tableCommands()).toEqual([]);
+    await userEvent.click(within(strip()).getByRole("tab", { name: "Prices" }));
+    await waitFor(() => {
+      expect(tableCommands()).not.toEqual([]);
+    });
+    await settle();
+  });
+
+  it("loads nothing while hidden, and catches up once shown again", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const path = withNote(core, "Plain.md", "# Plain\n\nWords.\n");
+    await start(L.openTab(L.initialLayout({ section: "today" }), note(path)), { core });
+    await noteEditors(1);
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
+    await settle();
+    await userEvent.click(within(strip()).getByRole("tab", { name: "Plain" }));
+    await settle();
+    const asked = vi.spyOn(core, "queryTasks");
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: ["Inbox.md" as NotePath] });
+    });
+    await settle();
+    // Today, kept hidden, asks for nothing.
+    expect(document.querySelector(".tasks")).not.toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+    await userEvent.click(within(strip()).getByRole("tab", { name: en["nav.today"] }));
+    await waitFor(() => {
+      expect(asked).toHaveBeenCalled();
+    });
+    await settle();
+  });
+
+  it("loads nothing for a kept note's query block while hidden, and catches up once shown again", async () => {
+    const core = createDemoCore({ conflicts: false });
+    const listed = withNote(core, "Listed.md", "# Listed\n\n```query\nis:open\n```\n");
+    const plain = withNote(core, "Plain.md", "# Plain\n\nWords.\n");
+    const asked = vi.spyOn(core, "queryTasks");
+    await start(L.openTab(L.openTab(L.initialLayout({ section: "today" }), note(plain)), note(listed)), { core });
+    await noteEditors(1);
+    // The block's list asks for its tasks once drawn.
+    await waitFor(() => {
+      expect(asked).toHaveBeenCalled();
+    });
+    await userEvent.click(within(strip()).getByRole("tab", { name: "Plain" }));
+    await noteEditors(2);
+    await settle();
+    asked.mockClear();
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: ["Inbox.md" as NotePath] });
+    });
+    await settle();
+    // The note with the query block, kept hidden, asks for nothing.
+    expect(asked).not.toHaveBeenCalled();
+    await userEvent.click(within(strip()).getByRole("tab", { name: "Listed" }));
+    await waitFor(() => {
+      expect(asked).toHaveBeenCalled();
     });
     await settle();
   });

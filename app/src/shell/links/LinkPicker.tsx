@@ -18,7 +18,7 @@ import type { CardAnchor } from "../editor/linkCard";
 import { statusWords } from "../editor/linkChips";
 import { groupChoices, GroupedList, ListOption, type Indexed } from "../GroupedList";
 import { MenuList } from "../Menu";
-import { SEARCH_DELAY_MS, useSettled } from "../search/SearchOrCommand";
+import { useSearchAsTyped } from "../search/searchAsTyped";
 import { useLoad } from "../useLoad";
 import { cardPosition, type CardPlace } from "./LinkCard";
 import { type Viewport, windowViewport } from "../ui/AnchoredPopover";
@@ -130,13 +130,20 @@ function Picker({ vault, from, text, inTableCell, onInsert, onClose, place }: Li
   const [failed, setFailed] = useState<CoreError | null>(null);
   const [busy, setBusy] = useState(false);
   const enterPending = useRef(false);
-  const settled = useSettled(query.trim(), SEARCH_DELAY_MS);
+  const asTyped = useSearchAsTyped(query.trim());
+  const settled = asTyped.settled;
   const own = inTableCell ? null : linkText(text);
   const refused = useLoad(() => textRefused(core, vault, from, own), [core, vault, from, own]);
   const badText = refused.status === "ready" && refused.value;
   const loaded = useLoad(() => loadPickerRows(core, vault, settled, intl.locale).then((rows) => ({ key: settled, rows })), [core, vault, settled, intl.locale, revision]);
   const rows = loaded.status === "ready" ? loaded.value.rows : [];
   const searching = settled !== query.trim() || loaded.status !== "ready" || loaded.value.key !== settled;
+  // The picker's search has answered: the next text may be searched (../search/searchAsTyped.ts).
+  const searched = loaded.status !== "loading" && (loaded.status !== "ready" || loaded.value.key === settled);
+  const tellSearched = asTyped.answered;
+  useEffect(() => {
+    tellSearched(searched);
+  }, [tellSearched, searched]);
   const selected = Math.min(active, Math.max(rows.length - 1, 0));
   const current = rows[selected];
   const optionId = (i: number) => `${listId}-${String(i)}`;

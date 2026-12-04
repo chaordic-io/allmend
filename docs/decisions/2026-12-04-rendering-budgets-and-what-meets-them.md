@@ -66,3 +66,28 @@ slow suite.
 - The detail panel on the desktop (100 ms; web 13–31 ms): its round trips over IPC.
 - Desktop highlights at 29–38 ms on the By project view: the desktop measurements under Xvfb's
   software rendering carry about a frame more than the browsers'.
+
+## Phase 3 (2026-12-04, after the owner's questions were taken as recommended)
+
+Built on decision 2026-12-04-step-12k-owner-questions-taken-as-recommended, with these technical
+choices:
+
+- **A write shown at once waits for its frame on the web only.** The web build's core runs on the
+  page's thread, so a write called in the same event held the row's change back until it was done
+  (its first frame 64–81 ms); it now goes once the frame after it has begun, two frames, as WebKit
+  may run a task before a frame is on screen (first frame 5–15 ms in Chromium). The
+  desktop's core answers over IPC off the page's thread; waiting there gained about 10 ms and cost
+  every write a frame, so it doesn't wait.
+- **One vault's task list is not merged again on the web.** `mergeTaskResults` took every answer
+  back into WebAssembly and out again; with one vault that answered, its list is the merge's answer
+  (its rows already in order, each with its group), so it is handed on as it is.
+- **Rows are compared field by field**, not as JSON text (`sameData`): 10 ms a reload for 4,500 rows.
+- **A task's details are asked for ahead and kept 10 s** (`KEPT_BRIEFLY` in core/sharedReads.ts),
+  when the pointer comes to a row's meta line or Details action. Not until the next change only: a
+  row is made with the current time (a held task's "stale" chip).
+- **The core's query was profiled natively** on the large vault (a scratch benchmark, not kept):
+  4–26 ms; an answer of 4,500 rows is about 4 MB of JSON (about 1 KB a row: path, note title,
+  heading path, title and its links). Turned down for now: a windowed query (the first window
+  first), which needs a limit on every kind of list in the core's API and a new rule for when a
+  list counts as long (R-3.6.67 decides it from the first answer's rows); a leaner row, which
+  changes the API every client reads.

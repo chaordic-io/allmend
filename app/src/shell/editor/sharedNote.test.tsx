@@ -6,7 +6,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { undo } from "@codemirror/commands";
 import type { EditorView } from "@codemirror/view";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { Op } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
@@ -20,6 +20,17 @@ import { LAYOUT_KEY } from "../layout/useLayout";
 import { freshModel } from "./editorFormat";
 import { searchPanelOpen } from "./findPanel";
 import { SAVE_DELAY_MS } from "./sharedNote";
+import { keptTabs } from "../layout/Workspace";
+
+// These pin what happens when a tab's editor goes (R-3.6.109): a tab shown no longer unmounts the
+// ones before it (R-3.6.154, kept tabs), so here a pane keeps only the shown tab drawn, as it
+// does once more tabs were shown than it keeps.
+beforeEach(() => {
+  keptTabs.count = 1;
+});
+afterEach(() => {
+  keptTabs.count = 4;
+});
 
 const NOTE: L.Tab["route"] = { section: "notes", path: PROJECT_PATH };
 
@@ -154,6 +165,64 @@ async function leaveUnsaved(core: FakeCore, view: EditorView, text: string) {
   await userEvent.click(screen.getByRole("tab", { name: en["nav.today"] }));
   expect(await screen.findByText(en["editor.leftUnsaved"].replace("{title}", "Website relaunch").replace("{reason}", en["error.io"]))).toBeInTheDocument();
 }
+
+describe("R-3.6.109, R-3.6.154: a kept tab's unsaved text (the pane keeps its last tabs drawn)", () => {
+  /** The note shown after Today, typed in, with the pane keeping its default number of tabs. */
+  async function typedInKept() {
+    keptTabs.count = 4;
+    const sections = ["inbox", "upcoming", "views", "projects"] as const;
+    let layout = L.initialLayout({ section: "today" });
+    for (const section of sections) layout = L.openTab(layout, { section });
+    const core = await start(L.openTab(layout, NOTE));
+    const [view] = await editors(1);
+    if (view === undefined) throw new Error("an editor");
+    // When each write was asked for.
+    const at: number[] = [];
+    const apply = core.applyOps.bind(core);
+    core.applyOps = async (vault, ops) => {
+      at.push(Date.now());
+      return apply(vault, ops);
+    };
+    const typed = Date.now();
+    type(view, "Typed ");
+    await settle();
+    return { core, at, typed };
+  }
+  const show = async (name: string) => {
+    await userEvent.click(screen.getByRole("tab", { name }));
+  };
+
+  it("saves it from the hidden, kept editor after the pause in the typing", async () => {
+    const { core } = await typedInKept();
+    await show(en["nav.today"]);
+    // Kept, hidden: the editor is still there, and its save still goes.
+    expect(document.querySelector(".note__editor")).not.toBeNull();
+    await waitFor(
+      () => {
+        expect(writes(core).map((w) => w.text)).toEqual([`Typed ${websiteNote().text}`]);
+      },
+      { timeout: SAVE_DELAY_MS + 2000 },
+    );
+    await settle();
+  });
+
+  it("saves it at once when a fifth tab shown drops the kept editor before its save", async () => {
+    const { core, at, typed } = await typedInKept();
+    for (const name of [en["nav.inbox"], en["nav.upcoming"], en["nav.views"], en["nav.projects"]]) fireEvent.click(screen.getByRole("tab", { name }));
+    const dropped = Date.now();
+    expect(document.querySelector(".note__editor")).toBeNull();
+    await waitFor(
+      () => {
+        expect(writes(core).map((w) => w.text)).toEqual([`Typed ${websiteNote().text}`]);
+      },
+      { timeout: SAVE_DELAY_MS + 2000 },
+    );
+    // Written as the editor went, not by the pause's timer (which would wait SAVE_DELAY_MS from the typing).
+    expect(dropped - typed).toBeLessThan(SAVE_DELAY_MS);
+    expect((at[0] ?? Infinity) - typed).toBeLessThan(SAVE_DELAY_MS);
+    await settle();
+  });
+});
 
 describe("R-3.6.109: an inactive tab's unsaved text is saved, not lost", () => {
   it.each(LEAVINGS)("when its editor goes by %s", async (_name, leave) => {

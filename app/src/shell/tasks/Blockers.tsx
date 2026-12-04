@@ -3,7 +3,7 @@
 // "Blocked by" (with "Add blocker…") and "Blocks" lists. Blocked is the core's (R-3.2.34): the UI
 // only shows `TaskRow.blocked`, `blocked_by` and `TaskDetail.blocks`, and writes through the
 // `add_blocker` and `remove_blocker` ops (R-3.10.29).
-import { useCallback, useId, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import type { Answer, LinkedTask, Op, TaskDetail, TaskRef, TaskRow, TaskStatus, VaultId } from "../../core/types";
@@ -13,7 +13,7 @@ import { useInVault, useRevision } from "../AppState";
 import { arrowStep } from "../commands";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { GLYPHS } from "../format";
-import { SEARCH_DELAY_MS, useSettled } from "../search/SearchOrCommand";
+import { useSearchAsTyped } from "../search/searchAsTyped";
 import { useLoad } from "../useLoad";
 import { refOf, type OpenedTask } from "./useTaskActions";
 
@@ -99,9 +99,11 @@ function AddBlocker({ row, onAdd }: { readonly row: TaskRow; readonly onAdd: (bl
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
   const query = text.trim();
-  // The core is asked once the typing settles, for no more than the list shows plus what it
-  // leaves out (the task itself and its blockers), so a short word in a large vault stays cheap.
-  const settled = useSettled(query, SEARCH_DELAY_MS);
+  // The core is asked as the text is typed, one search at a time (../search/searchAsTyped.ts), for
+  // no more than the list shows plus what it leaves out (the task itself and its blockers), so a
+  // short word in a large vault stays cheap.
+  const asTyped = useSearchAsTyped(query);
+  const settled = asTyped.settled;
   const asked = BLOCKER_MATCHES + row.blocked_by.length + 1;
   const tasksRev = useRevision("notes", "files");
   const found = useLoad(
@@ -116,6 +118,11 @@ function AddBlocker({ row, onAdd }: { readonly row: TaskRow; readonly onAdd: (bl
   // Only the answer for the text in the field counts: an earlier word's matches are never
   // offered, nor added by Enter or a click, while the new ones are on their way.
   const answered = found.status === "ready" && found.value.query === query;
+  const searched = found.status !== "loading" && (found.status !== "ready" || found.value.query === settled);
+  const tellSearched = asTyped.answered;
+  useEffect(() => {
+    tellSearched(searched);
+  }, [tellSearched, searched]);
   // The task itself and the tasks it already waits on (R-3.6.69).
   const ids = new Set(row.blocked_by.map((b) => b.id));
   const places = new Set([`${row.path}:${String(row.line)}`, ...row.blocked_by.flatMap((b) => (b.task === null ? [] : [`${b.task.path}:${String(b.task.line)}`]))]);

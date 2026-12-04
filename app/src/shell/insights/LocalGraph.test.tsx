@@ -199,6 +199,16 @@ describe("R-3.6.154: the local graph is asked for once its panel is on screen", 
       });
       expect(await within(aside).findByRole("group", { name: "Links of Website relaunch" })).toBeInTheDocument();
       expect(asked).toHaveBeenCalledTimes(1);
+      // Out of view and back with nothing changed meanwhile: the drawing stays, nothing is asked
+      // again (R-3.6.125, assumed 2026-12-04, not confirmed: only while the panel is in view).
+      for (const isIntersecting of [false, true]) {
+        act(() => {
+          entry?.callback([{ isIntersecting, target: aside } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+        });
+      }
+      await settle();
+      expect(within(aside).getByRole("group", { name: "Links of Website relaunch" })).toBeInTheDocument();
+      expect(asked).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }

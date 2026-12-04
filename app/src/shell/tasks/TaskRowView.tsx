@@ -18,6 +18,7 @@ import { BlockedChip } from "./Blockers";
 import { HoldChip } from "./Hold";
 import { canRelease, canTake } from "./claims";
 import { useDateFormat } from "../../i18n/I18nProvider";
+import { useRest } from "./rest";
 import { isAgent, shownName } from "./assignees";
 import { AgentGlyph } from "../agents/AgentMark";
 import { inEditableText } from "../ui/contextMenu";
@@ -112,6 +113,7 @@ export function TaskRowView({
   editing,
   onToggle,
   onOpen,
+  onPrefetch,
   onSelect,
   onEdit,
   onRename,
@@ -135,6 +137,8 @@ export function TaskRowView({
   readonly onToggle: () => void;
   /** Opens the detail panel. */
   readonly onOpen: () => void;
+  /** The pointer rests on what opens the detail panel: its details may be asked for ahead (R-3.6.154). */
+  readonly onPrefetch?: (() => void) | undefined;
   readonly onSelect: () => void;
   /** Starts editing the title in place. */
   readonly onEdit: () => void;
@@ -168,6 +172,8 @@ export function TaskRowView({
   const cancelled = row.status === "cancelled";
   const title = row.title;
   const openTaskNote = useOpenTaskNote();
+  // Asked ahead only once the pointer rests on what opens the details (R-3.6.154).
+  const prefetch = useRest(onPrefetch);
   return (
     <div
       className={`task${selected ? " task--selected" : ""}${hold === undefined ? "" : ` task--hold-${hold}`}${done ? " task--done" : ""}${cancelled ? " task--cancelled" : ""}`}
@@ -230,7 +236,7 @@ export function TaskRowView({
           </div>
         )}
         {/* The meta line opens the details, as Enter does: the title edits on click. */}
-        <div className="task__meta" onClick={onOpen}>
+        <div className="task__meta" onClick={onOpen} {...prefetch}>
           {row.due !== null && <span className={`chip chip--due chip--${done ? "future" : dueState(row.due, today)}`}>{formatDue(intl, row.due, row.due_time, dateFormat)}</span>}
           <RecurrenceChip row={row} />
           <ProgressChip row={row} />
@@ -288,7 +294,7 @@ export function TaskRowView({
             <path d="M3 7h7l2 2h9v10H3z" />
           </svg>
         </button>
-        <button type="button" tabIndex={-1} className="icon-button" aria-label={t("task.openDetails", { title })} title={t("task.openDetailsShort")} onClick={onOpen}>
+        <button type="button" tabIndex={-1} className="icon-button" aria-label={t("task.openDetails", { title })} title={t("task.openDetailsShort")} onClick={onOpen} {...prefetch}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 6h16M4 12h16M4 18h10" />
           </svg>

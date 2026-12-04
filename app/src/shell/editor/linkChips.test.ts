@@ -10,7 +10,8 @@ import { intlFor } from "../../test/intl";
 import en from "../../i18n/locales/en-US.json";
 import deDE from "../../i18n/locales/de-DE.json";
 import { coreParse } from "../../test/coreParse";
-import { contrast, cssRule, token } from "../../test/css";
+import { contrast, cssRule, schemeTokens, token } from "../../test/css";
+import { SCHEMES } from "../../theme/theme";
 import { parseField, setParse } from "./editorFormat";
 import { chipLinks, chipView, linkKey, statusWords, linkStatesField, linkStatesSync, refreshLinkStates, type LinkSpecData } from "./linkChips";
 
@@ -91,12 +92,10 @@ describe("R-3.6.96: which links get chips, and when their states are asked for",
 });
 
 describe("R-3.6.96: a chip's colours, from theme tokens, at 4.5:1 in both themes", () => {
-  for (const [theme, selector] of [
-    ["light", ":root"],
-    ["dark", ':root[data-theme="dark"]'],
-  ] as const) {
-    it(theme, () => {
-      const rule = cssRule(selector);
+  // In every colour scheme (R-3.6.155), whose tokens these are.
+  for (const [scheme, theme] of SCHEMES.flatMap((s) => (["light", "dark"] as const).map((m) => [s, m] as const))) {
+    it(`${scheme} ${theme}`, () => {
+      const rule = schemeTokens(scheme, theme);
       const pairs: readonly (readonly [string, string, string])[] = [
         ["a chip's text", "text", "accent-soft"],
         ["a done or cancelled task's text", "muted", "accent-soft"],

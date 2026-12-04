@@ -8,7 +8,7 @@ import { paneScopedId, usePane } from "../layout/pane";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
-import type { ProjectStatus, RankedHit, SearchScope, StatusChoice, TaskRow, VaultId, VaultScope } from "../../core/types";
+import type { ProjectStatus, RankedHit, SearchResult, SearchScope, StatusChoice, TaskRow, VaultId, VaultScope } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
@@ -23,12 +23,12 @@ import { rememberedStatus, rememberStatus } from "../tasks/statusMemory";
 import { StatusToggle } from "../tasks/StatusToggle";
 import { TaskList } from "../tasks/TaskList";
 import { useToast } from "../Toast";
-import { useLoad } from "../useLoad";
+import { useLoad, type Load } from "../useLoad";
 import { Highlighted } from "./highlight";
 import { isClosed, shownStatus } from "../notes/projectFilter";
 import { ProjectStatusLabel } from "../notes/ProjectStatus";
 import { isWithin } from "../notes/tree";
-import { SEARCH_DELAY_MS, useSettled } from "./SearchOrCommand";
+import { answer, answered, useSearchAsTyped } from "./searchAsTyped";
 import { pdfsRead, useSearchStatus } from "../views/SearchSetting";
 
 /** A PDF hit (R-3.2.48): a PDF mark, the file's name opening its best page, the page, the snippet, and its other matching pages behind "and N more pages". */
@@ -122,7 +122,8 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
   const ids = { kind: useId(), vault: useId(), place: useId(), notes: useId(), tasks: useId(), files: useId() };
 
   const [text, setText] = useState(q ?? "");
-  const words = useSettled(text.trim(), SEARCH_DELAY_MS);
+  const asTyped = useSearchAsTyped(text.trim());
+  const words = asTyped.settled;
   // The address can change from elsewhere (the sidebar's field, going back): the field follows
   // it. What the page wrote itself (`words`, trimmed) comes back as `q` too and leaves the field.
   const [seen, setSeen] = useState(q);
@@ -182,21 +183,36 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
     if (pdfSeen !== null && progress !== null) setPdfRound((n) => n + 1);
   }
 
-  const result = useLoad(
+  const loaded = useLoad(
     () =>
-      words === ""
-        ? Promise.resolve(null)
-        : core.search(scope, {
-            text: words,
-            kind,
-            status: kind === "notes" || kind === "files" ? null : status,
-            folder: place.kind === "folder" ? place.path : null,
-            project: place.kind === "project" ? place.key : null,
-            limit: SEARCH_LIMIT,
-            locale: intl.locale,
-          }),
+      answer(
+        words,
+        words === ""
+          ? Promise.resolve(null)
+          : core.search(scope, {
+              text: words,
+              kind,
+              status: kind === "notes" || kind === "files" ? null : status,
+              folder: place.kind === "folder" ? place.path : null,
+              project: place.kind === "project" ? place.key : null,
+              limit: SEARCH_LIMIT,
+              locale: intl.locale,
+            }),
+      ),
     [core, scopeKey, words, kind, status, placeValue(place), intl.locale, revision, pdfRound],
   );
+  const result = useMemo<Load<SearchResult | null>>(
+    () => (loaded.status !== "ready" ? loaded : loaded.value.ok ? { status: "ready", value: loaded.value.value } : { status: "error", error: loaded.value.error }),
+    [loaded],
+  );
+
+  // The page's search has answered the text it searches now (a reload keeps the earlier answer
+  // until the new one arrives): the next text may be searched (./searchAsTyped.ts).
+  const searched = answered(loaded, words);
+  const tellSearched = asTyped.answered;
+  useEffect(() => {
+    tellSearched(searched);
+  }, [tellSearched, searched]);
 
   const { hits, noteHits, taskHits, taskRows, fileHits } = useMemo(() => {
     const all = result.status === "ready" && result.value !== null ? result.value.hits : [];

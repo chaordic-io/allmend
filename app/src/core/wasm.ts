@@ -454,6 +454,11 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
       call(async () => {
         // With each vault's id, so a vault whose query fails is named beside the others' tasks (R-3.6.31).
         const results = await Promise.all(scoped(scope).map(async (vault) => ({ vault: vault.summary.id, result: await read<unknown>(vault, (w) => w.queryTasks(query, status ?? null, assign ?? null)) })));
+        // One vault's list that answered is the merge's answer as it is (its rows already in its
+        // order, each with its group): it is not handed back into WebAssembly and out again,
+        // which for a list of thousands of rows took tens of milliseconds (R-3.6.154).
+        const [only] = results;
+        if (results.length === 1 && only !== undefined && (only.result as { ok?: boolean }).ok === true) return only.result as never;
         return (await wasm()).merge.taskResults(results) as never;
       }),
     getTask: (task) => call(() => read(get(task.vault), (v) => v.getTask(task))),

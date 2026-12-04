@@ -23,6 +23,7 @@ export function GraphSvg({
   label,
   hrefOf,
   nameOf,
+  atOnce = false,
 }: {
   readonly graph: Subgraph;
   /** The layout's seed text (the centre's path): the same graph lays out the same way. */
@@ -33,6 +34,12 @@ export function GraphSvg({
   readonly hrefOf: (index: number) => string;
   /** A node's accessible name. */
   readonly nameOf: (index: number) => string;
+  /**
+   * Drawn once, where the layout settles, with no frames on the way (the local graph, R-3.6.125:
+   * step 12k, the owner's question 6 taken as recommended, assumed 2026-12-04, not confirmed):
+   * hidden until the layout's last frame. Without it, every frame is drawn as it comes.
+   */
+  readonly atOnce?: boolean;
 }) {
   // A new answer equal to the last (a save elsewhere) draws nothing again.
   const graph = useStableGraph(answer);
@@ -90,11 +97,16 @@ export function GraphSvg({
     };
     const keys = graph.nodes.map(nodeKey);
     const input = { ...layoutInput(graph, true, seedOf(seed)), start: startFrom(keys, drawn.current) };
+    // Drawn at once: hidden (set on the element, not by React, so a re-render never shows it
+    // early) until the last frame is in place.
+    if (atOnce) svg.current?.setAttribute("visibility", "hidden");
     const run = startLayout(
       input,
-      (frame) => {
+      (frame, done) => {
         positions.current = frame;
+        if (atOnce && !done) return;
         apply();
+        if (atOnce) svg.current?.removeAttribute("visibility");
         keys.forEach((key, i) => drawn.current.set(key, [frame[i * 2] ?? 0, frame[i * 2 + 1] ?? 0]));
       },
       (error, operation) => {
@@ -104,7 +116,7 @@ export function GraphSvg({
     return () => {
       run.cancel();
     };
-  }, [graph, seed, platform]);
+  }, [graph, seed, platform, atOnce]);
 
   const onKeyDown = (event: KeyboardEvent) => {
     const direction = arrowDirection(event.key);

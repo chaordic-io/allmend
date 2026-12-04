@@ -146,6 +146,12 @@ describe("R-3.6.71: completing a task others wait on", () => {
     await waitFor(() => {
       expect(lastOps(core)[0]).toEqual({ kind: "complete", task: expect.anything() as unknown });
     });
+  });
+
+  it("sends line breaks, tabs and runs of spaces in an Outcome as one line (R-3.1.71)", async () => {
+    // A fresh list: the one above shows its ticked task done at once (R-3.6.154, assumed
+    // 2026-12-04, not confirmed), so ticking it again there would reopen it.
+    const { core, list } = await openHandoff();
     // A pasted or programmatic value with a line break, a tab and a run of spaces: one line.
     await tick(list, "Which CMS should we use?");
     const again = await screen.findByRole("dialog", { name: en["outcome.title"] });

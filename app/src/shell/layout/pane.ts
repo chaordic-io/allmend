@@ -11,6 +11,11 @@ export interface PaneInfo {
   readonly headingId: string;
   /** Whether this is the active pane (the only one outside a split). */
   readonly active: boolean;
+  /**
+   * Whether the tab is shown; false for a tab kept drawn but hidden (R-3.6.109), whose loads wait
+   * until it is shown again (R-3.6.154).
+   */
+  readonly shown: boolean;
   /** The note shown closes with its cursor on `line`: the tab opens there again. */
   readonly leave: (line: number) => void;
 }
@@ -18,7 +23,7 @@ export interface PaneInfo {
 /** The first pane's heading id, as the app has always had it. */
 export const MAIN_HEADING_ID = "section-title";
 
-const PaneContext = createContext<PaneInfo>({ id: "main", headingId: MAIN_HEADING_ID, active: true, leave: () => undefined });
+const PaneContext = createContext<PaneInfo>({ id: "main", headingId: MAIN_HEADING_ID, active: true, shown: true, leave: () => undefined });
 
 export const PaneProvider = PaneContext.Provider;
 

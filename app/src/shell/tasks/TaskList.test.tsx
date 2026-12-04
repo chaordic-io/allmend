@@ -13,12 +13,13 @@ import { renderedDuring } from "../../test/reactCommits";
 import { settle } from "../../test/settle";
 import { dragData, expectNoMove } from "../../test/drag";
 import { LINK_DRAG } from "../links/copyLink";
-import { present, renderApp, rowOf } from "../../test/render";
+import { createFakePlatform, present, renderApp, rowOf } from "../../test/render";
 import { TOAST_MS } from "../Toast";
 import { addDays, localDate } from "./dates";
 import { createIntl } from "react-intl";
 import { formatDayHeading } from "../format";
 import type { PdfDocument } from "../attachments/pdf";
+import { REST_MS } from "./rest";
 
 // pdf.js needs a worker and a canvas, which jsdom lacks (its own tests: attachments/pdf.test.ts).
 vi.mock("../attachments/pdf", () => ({
@@ -265,9 +266,13 @@ describe("R-3.6.14: keyboard", () => {
     await userEvent.keyboard("m");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: addDays(today, 1) });
     // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md: three named levels.
-    // R-3.6.59: 3 sets Low; 2 on a task of Medium priority clears it.
+    // R-3.6.59: 3 sets Low; 2 on a task of Medium priority clears it. The row shows each write at
+    // once (R-3.6.154, assumed 2026-12-04, not confirmed): Low after 3, so 2 sets Medium, and 2
+    // again clears it (the fake core keeps answering with the row as it was).
     await userEvent.keyboard("3");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: "low" });
+    await userEvent.keyboard("2");
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: "medium" });
     await userEvent.keyboard("2");
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_priority", priority: null });
     await userEvent.keyboard("kkkk");
@@ -742,7 +747,9 @@ describe("R-3.6.17: the task detail panel", () => {
     expect(within(panel).getByRole("link", { name: "Daily" })).toBeInTheDocument();
     expect(within(panel).getByText(en["detail.noHistory"])).toBeInTheDocument();
     await userEvent.click(within(panel).getByRole("button", { name: en["detail.close"] }));
-    core.failNext("getTask", new CoreError("notFound"));
+    // A task the core can't find, however often it is asked: the pointer on the button asks ahead
+    // too (R-3.6.154), and the panel's own ask must fail as well to be said in words.
+    vi.spyOn(core, "getTask").mockRejectedValue(new CoreError("notFound"));
     await userEvent.click(screen.getByRole("button", { name: details("Water the plants") }));
     expect(await screen.findByRole("alert")).toHaveTextContent(en["error.notFound"]);
   });
@@ -1057,9 +1064,114 @@ describe("R-3.6.154: a write reloads the list, and only the rows it changed rend
       await settle();
     });
     // The write went out and the list loaded again (the fake core answers with the same rows):
-    // before, every row rendered again; now the rows keep their objects and none does.
+    // before, every row rendered again; now only the ticked row does, which shows its write at
+    // once (R-3.6.154, assumed 2026-12-04, not confirmed); the others keep their objects.
     expect(core.applied).toHaveLength(1);
     expect(asked).toHaveBeenCalled();
-    expect(rendered.get("TaskListRow") ?? 0).toBe(0);
+    expect(rendered.get("TaskListRow") ?? 0).toBe(1);
+  });
+});
+
+describe("R-3.6.154: a write the list shows at once (assumed 2026-12-04, not confirmed)", () => {
+  it("shows a tick before the core answers, and keeps it after", async () => {
+    const { list, core } = await openToday();
+    await settle();
+    let answer: (() => void) | null = null;
+    const applyOps = core.applyOps.bind(core);
+    core.applyOps = (vault, ops) =>
+      new Promise((resolve, reject) => {
+        answer = () => {
+          applyOps(vault, ops).then(resolve, reject);
+        };
+      });
+    const row = present(within(list).getAllByRole("treeitem")[1]);
+    fireEvent.click(present(row.querySelector<HTMLElement>(".task__check")));
+    // Before the core has been asked, even.
+    expect(present(row.querySelector(".task"))).toHaveClass("task--done");
+    // The write is out, not answered: still shown.
+    await waitFor(() => {
+      expect(answer).not.toBeNull();
+    });
+    expect(present(row.querySelector(".task"))).toHaveClass("task--done");
+    await act(async () => {
+      answer?.();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(present(within(list).getAllByRole("treeitem")[1]?.querySelector(".task"))).toHaveClass("task--done");
+    expect(core.applied).toHaveLength(1);
+  });
+
+  it("takes a failed tick back and says why; the file was never changed", async () => {
+    const { list, core } = await openToday();
+    await settle();
+    const row = present(within(list).getAllByRole("treeitem")[1]);
+    core.failNext("applyOps", new CoreError("io"));
+    fireEvent.click(present(row.querySelector<HTMLElement>(".task__check")));
+    expect(present(row.querySelector(".task"))).toHaveClass("task--done");
+    expect(await screen.findByText(en["error.io"])).toBeInTheDocument();
+    await settle();
+    expect(present(within(list).getAllByRole("treeitem")[1]?.querySelector(".task"))).not.toHaveClass("task--done");
+    expect(core.applied).toHaveLength(0);
+  });
+});
+
+describe("R-3.6.154: in the web build the row shows the change before the core works on it", () => {
+  it("asks the core (on the page's thread there) only after the frame that shows the tick", async () => {
+    window.location.hash = "#/today";
+    const core = createDemoCore({ conflicts: false });
+    const asked: number[] = [];
+    const applyOps = core.applyOps.bind(core);
+    core.applyOps = (vault, ops) => {
+      asked.push(performance.now());
+      return applyOps(vault, ops);
+    };
+    renderApp({ core, platform: createFakePlatform("web") });
+    const list = await screen.findByRole("tree", { name: en["nav.today"] });
+    await settle();
+    const row = present(within(list).getAllByRole("treeitem")[1]);
+    fireEvent.click(present(row.querySelector<HTMLElement>(".task__check")));
+    expect(present(row.querySelector(".task"))).toHaveClass("task--done");
+    expect(asked).toHaveLength(0);
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    await settle();
+  });
+});
+
+describe("R-3.6.154: a task's details asked for ahead", () => {
+  it("asks for them when the pointer rests on the details action, and the panel opened then asks nothing more", async () => {
+    const { list, core } = await openToday();
+    await settle();
+    const asked = vi.spyOn(core, "getTask");
+    const row = present(within(list).getAllByRole("treeitem")[1]);
+    const title = present(row.querySelector(".task__title-text")).textContent;
+    const button = within(row).getByRole("button", { name: details(title) });
+    fireEvent.pointerEnter(button);
+    // Asked once the pointer rests there (REST_MS), not as it comes.
+    expect(asked).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(asked).toHaveBeenCalledTimes(1);
+    });
+    await settle();
+    await userEvent.click(button);
+    await screen.findByRole("complementary", { name: title });
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing of a row the pointer only crosses", async () => {
+    const { list, core } = await openToday();
+    await settle();
+    const asked = vi.spyOn(core, "getTask");
+    for (const row of within(list).getAllByRole("treeitem")) {
+      const meta = row.querySelector<HTMLElement>(".task__meta");
+      if (meta === null) continue;
+      fireEvent.pointerEnter(meta);
+      fireEvent.pointerLeave(meta);
+    }
+    await new Promise((resolve) => setTimeout(resolve, REST_MS * 2));
+    expect(asked).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { parsePreference, resolveTheme, THEME_PREFERENCES } from "./theme";
+import { DEFAULT_SCHEME, parsePreference, parseScheme, resolveTheme, SCHEMES, THEME_PREFERENCES } from "./theme";
 
 describe("R-3.6.8: theme", () => {
   it("follows the system unless light or dark is picked", () => {
@@ -24,5 +24,21 @@ describe("R-3.6.8: theme", () => {
     );
     expect(parsePreference(null)).toBe("system");
     expect(parsePreference("purple")).toBe("system");
+  });
+
+});
+
+describe("R-3.6.155: scheme", () => {
+  it("reads a stored scheme, and anything unknown as the default", () => {
+    for (const scheme of SCHEMES) expect(parseScheme(scheme)).toBe(scheme);
+    fc.assert(
+      fc.property(fc.option(fc.string()), (stored) => {
+        const parsed = parseScheme(stored);
+        expect(SCHEMES).toContain(parsed);
+        if (!(SCHEMES as readonly (string | null)[]).includes(stored)) expect(parsed).toBe(DEFAULT_SCHEME);
+      }),
+    );
+    expect(parseScheme(null)).toBe(DEFAULT_SCHEME);
+    expect(parseScheme("purple")).toBe(DEFAULT_SCHEME);
   });
 });

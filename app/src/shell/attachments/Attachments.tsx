@@ -171,7 +171,7 @@ export function useVisible(onVisible: () => void): (element: HTMLElement | null)
  * Calls `onChange` each time the element comes into or goes out of view, within `margin` of it
  * (at once, as in view, where there is no observer).
  */
-function useInView(onChange: (inView: boolean) => void, margin: string): (element: HTMLElement | null) => (() => void) | undefined {
+export function useInView(onChange: (inView: boolean) => void, margin: string): (element: HTMLElement | null) => (() => void) | undefined {
   const atOnce = useContext(InPrint);
   const callback = useRef(onChange);
   useEffect(() => {

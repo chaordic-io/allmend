@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { createContext, use, useCallback, type ReactNode } from "react";
+import { createContext, use, useCallback, useState, type ReactNode } from "react";
 import type { CoreError } from "../core/errors";
+import { usePane } from "./layout/pane";
 import type { RecentVault, VaultScope, VaultSummary, WeekdayName } from "../core/types";
 
 /**
@@ -98,10 +99,16 @@ export function useAppState(): AppState {
 /**
  * The revision of what a load reads, for its dependencies in place of the app-wide `revision`:
  * it changes only with a change that touches one of `topics` (R-3.6.154). Without per-topic
- * revisions (a test's own app state), the app-wide one.
+ * revisions (a test's own app state), the app-wide one. In a tab kept drawn but hidden
+ * (R-3.6.109) it holds still, so the hidden page loads nothing, and catches up once the tab is
+ * shown again (R-3.6.154).
  */
 export function useRevision(...topics: readonly Topic[]): string {
-  return revisionOf(useAppState(), ...topics);
+  const now = revisionOf(useAppState(), ...topics);
+  const { shown } = usePane();
+  const [held, setHeld] = useState(now);
+  if (shown && held !== now) setHeld(now);
+  return shown ? now : held;
 }
 
 /** `useRevision` for an app state at hand (the shell, which makes the state it provides). */

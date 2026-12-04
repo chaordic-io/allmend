@@ -171,6 +171,23 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     ]);
   });
 
+  it("hands one vault's task list back as it is, without merging it in WebAssembly (R-3.6.154)", async () => {
+    const fake = fakeModule();
+    const merged = vi.spyOn(fake.module.merge, "taskResults");
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    await core.openVault(BROWSER_VAULT);
+    const vault = fake.vaults[0];
+    if (vault === undefined) throw new Error("no vault opened");
+    const answer = { ok: true, tasks: [{ title: "b" }, { title: "a" }], group: "project" };
+    vault.queryTasks = () => answer;
+    expect(await core.queryTasks(all, { kind: "builtin", view: "today" })).toEqual(answer);
+    expect(merged).not.toHaveBeenCalled();
+    // A list that failed is still the merge's to say (it names the vault).
+    vault.queryTasks = () => ({ ok: false, error: { kind: "unknownKey" } });
+    await core.queryTasks(all, { kind: "builtin", view: "today" });
+    expect(merged).toHaveBeenCalledTimes(1);
+  });
+
   it("maps every read to the vault, across the scope", async () => {
     const fake = fakeModule();
     const core = createWasmCore(() => Promise.resolve(fake.module));

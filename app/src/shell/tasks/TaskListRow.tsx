@@ -21,6 +21,8 @@ export interface RowHandlers {
   readonly toggle: (row: TaskRow) => void;
   readonly fold: (row: TaskRow, index: number, expanded: boolean) => void;
   readonly open: (row: TaskRow, index: number) => void;
+  /** Asks for the row's details ahead of opening them (R-3.6.154). */
+  readonly prefetch: (row: TaskRow) => void;
   readonly rename: (row: TaskRow, title: string) => void;
   readonly cancelEdit: () => void;
   readonly openLink: (row: TaskRow, index: number, link: LinkRef) => void;
@@ -182,6 +184,9 @@ export const TaskListRow = memo(function TaskListRow({
         }}
         onToggle={() => {
           h().toggle(row);
+        }}
+        onPrefetch={() => {
+          h().prefetch(row);
         }}
         onOpen={() => {
           h().open(row, i);

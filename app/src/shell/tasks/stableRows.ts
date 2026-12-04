@@ -7,15 +7,26 @@ import { useState } from "react";
 import type { TaskRow } from "../../core/types";
 import { rowKey, type TreeRow } from "./tree";
 
-/** Each row's fields as text, once per row object: rows are compared by them. */
-const textOf = new WeakMap<TaskRow, string>();
-function fieldsOf(row: TaskRow): string {
-  let text = textOf.get(row);
-  if (text === undefined) {
-    text = JSON.stringify(row);
-    textOf.set(row, text);
+/**
+ * Whether two values from the core are the same: plain data (strings, numbers, booleans, null,
+ * arrays, objects), compared field by field without building text. Writing each row out as JSON
+ * to compare them cost about 10 ms a reload for a list of 4,500 rows (R-3.6.154).
+ */
+export function sameData(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!sameData(a[i], b[i])) return false;
+    return true;
   }
-  return text;
+  if (Array.isArray(b)) return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const keys = Object.keys(x);
+  if (keys.length !== Object.keys(y).length) return false;
+  for (const key of keys) if (!Object.hasOwn(y, key) || !sameData(x[key], y[key])) return false;
+  return true;
 }
 
 /**
@@ -43,7 +54,7 @@ export function keepSame<T>(previous: readonly T[] | null, next: readonly T[], k
  * `previous` itself when nothing changed at all.
  */
 export function keepSameRows(previous: readonly TaskRow[] | null, next: readonly TaskRow[]): readonly TaskRow[] {
-  return keepSame(previous, next, rowKey, (a, b) => fieldsOf(a) === fieldsOf(b));
+  return keepSame(previous, next, rowKey, sameData);
 }
 
 const sameTreeRow = (a: TreeRow, b: TreeRow): boolean =>

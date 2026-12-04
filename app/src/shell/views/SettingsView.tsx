@@ -8,12 +8,11 @@ import { localDate } from "../tasks/dates";
 import { LANGUAGE_PREFERENCES, LOCALE_NAMES, parseLanguagePreference } from "../../i18n/locales";
 import { useT } from "../../i18n/useT";
 import { usePlatform } from "../../platform/PlatformProvider";
-import { THEME_PREFERENCES, type ThemePreference } from "../../theme/theme";
-import { useTheme } from "../../theme/ThemeProvider";
 import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { AboutSection } from "./AboutSection";
 import { AgentsSection } from "./AgentsSection";
+import { AppearanceSetting } from "./AppearanceSetting";
 import { GitMergeSetting } from "./GitMergeSetting";
 import { HistorySetting } from "./HistorySetting";
 import { SearchSetting } from "./SearchSetting";
@@ -34,15 +33,12 @@ const DATE_FORMAT_LABELS: Readonly<Record<DateFormat, MessageKey>> = {
   ymd: "dateFormat.ymd",
 };
 
-const THEME_LABELS = { system: "theme.system", light: "theme.light", dark: "theme.dark" } as const;
-
 /** Settings: the mounted vaults (each with "Add starter templates", R-3.6.146), the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, the sync server (phase 2), and About: the licence, the source and the third-party licences (R-3.6.145). */
 export function SettingsView() {
   const t = useT();
   const platform = usePlatform();
   const { vaults, vaultError, openFolder, closeVault, unavailable, retryVault, forgetVault } = useAppState();
   const addStarters = useAddStarterTemplates();
-  const { preference, setPreference } = useTheme();
   const language = useLanguage();
   const intl = useIntl();
   const dates = useDateFormat();
@@ -50,7 +46,6 @@ export function SettingsView() {
   const dateFormatId = useId();
   const vaultsId = useId();
   const languageId = useId();
-  const themeId = useId();
   const serverId = useId();
   return (
     <div className="settings">
@@ -143,25 +138,7 @@ export function SettingsView() {
           ))}
         </select>
       </section>
-      <section className="settings__section" aria-labelledby={themeId}>
-        <h2 id={themeId}>{t("theme.label")}</h2>
-        <div className="segmented" role="radiogroup" aria-labelledby={themeId}>
-          {THEME_PREFERENCES.map((option: ThemePreference) => (
-            <label key={option} className="segmented__option">
-              <input
-                type="radio"
-                name="theme"
-                value={option}
-                checked={preference === option}
-                onChange={() => {
-                  setPreference(option);
-                }}
-              />
-              <span>{t(THEME_LABELS[option])}</span>
-            </label>
-          ))}
-        </div>
-      </section>
+      <AppearanceSetting />
       <section className="settings__section" aria-labelledby={serverId}>
         <h2 id={serverId}>{t("settings.server")}</h2>
         <p className="detail__empty">{t("settings.serverLater")}</p>

@@ -1,21 +1,13 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Theme tokens. Light is the default; dark applies through data-theme (set by ThemeProvider from
-   the user's choice or the system). System fonts only: nothing is fetched from elsewhere (E7). */
+   the user's choice or the system). The colour scheme's own tokens (the page, the surfaces, the
+   sidebar, text, accent and focus) come from the scheme blocks below, chosen by data-scheme.
+   System fonts only: nothing is fetched from elsewhere (E7). */
 :root {
   color-scheme: light;
-  --bg: #fbfaf8;
-  --surface: #ffffff;
-  --sidebar: #f3f1ed;
-  --text: #1f1d1a;
-  --muted: #67625a;
-  --border: #e2ded7;
-  --accent: #2f5fd0;
-  --accent-text: #ffffff;
-  --accent-soft: #e6ecfb;
   --danger: #b3261e;
-  --ok: #2e7d4f;
-  --warn: #9a6700;
-  --focus: #2f5fd0;
+  --ok: #276b44;
+  --warn: #835700;
   /* Priority rings (R-3.6.59): high red, medium orange, low blue; --check is the ring of none. */
   --p-high: #c62828;
   --p-medium: #d97706;
@@ -69,19 +61,9 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #171615;
-  --surface: #201f1d;
-  --sidebar: #1c1b19;
-  --text: #ece9e4;
-  --muted: #a39d93;
-  --border: #34322e;
-  --accent: #8aa9f5;
-  --accent-text: #10131a;
-  --accent-soft: #263049;
   --danger: #f2b8b5;
   --ok: #8fd3a8;
   --warn: #e6c36a;
-  --focus: #8aa9f5;
   --p-high: #f28b82;
   --p-medium: #fbbf24;
   --p-low: #8aa9f5;
@@ -115,6 +97,208 @@
   --graph-edge: #55514a;
   --graph-lit: #fdba74;
   --shadow: 0 12px 40px rgb(0 0 0 / 55%);
+}
+
+/* Colour schemes (R-3.6.155): each a token set for light and dark over the same custom properties,
+   chosen by data-scheme on the root (ThemeProvider sets it, the default included: theme.ts
+   DEFAULT_SCHEME) or on a preview swatch. Each scheme sets every token of every other one, and
+   meets the contrast its test checks (src/theme/schemes.test.ts). */
+/* Meadow: an alpine meadow's green. */
+[data-scheme="meadow"] {
+  --bg: #f8faf9;
+  --surface: #ffffff;
+  --sidebar: #e6efea;
+  --text: #17201b;
+  --muted: #56635c;
+  --border: #d6e0da;
+  --accent: #136b51;
+  --accent-text: #ffffff;
+  --accent-soft: #dcefe6;
+  --focus: #136b51;
+  --sidebar-hover: #d8e6df;
+  --sidebar-current: #cce3d8;
+  --nav-icon: #3f6e5c;
+}
+
+[data-scheme="meadow"][data-theme="dark"] {
+  --bg: #131c18;
+  --surface: #17201c;
+  --sidebar: #0b110e;
+  --text: #e3ece7;
+  --muted: #9bada4;
+  --border: #28352f;
+  --accent: #5ccfa4;
+  --accent-text: #0a1a13;
+  --accent-soft: #1a3a2d;
+  --focus: #5ccfa4;
+  --sidebar-hover: #16211c;
+  --sidebar-current: #1a3a2d;
+  --nav-icon: #86b8a4;
+}
+
+/* Lake: a mountain lake's blue. */
+[data-scheme="lake"] {
+  --bg: #f8f9fc;
+  --surface: #ffffff;
+  --sidebar: #e7ecf5;
+  --text: #161b24;
+  --muted: #566070;
+  --border: #d7dde8;
+  --accent: #2152c4;
+  --accent-text: #ffffff;
+  --accent-soft: #e0e8fa;
+  --focus: #2152c4;
+  --sidebar-hover: #d9e1ef;
+  --sidebar-current: #cfdcf5;
+  --nav-icon: #4a6290;
+}
+
+[data-scheme="lake"][data-theme="dark"] {
+  --bg: #121925;
+  --surface: #161d29;
+  --sidebar: #0a0f17;
+  --text: #e4e9f2;
+  --muted: #9ba7ba;
+  --border: #273142;
+  --accent: #8db0ff;
+  --accent-text: #0c1424;
+  --accent-soft: #1f2f4f;
+  --focus: #8db0ff;
+  --sidebar-hover: #151d2b;
+  --sidebar-current: #1f2f4f;
+  --nav-icon: #8fa3c6;
+}
+
+/* Slate: neutral graphite. */
+[data-scheme="slate"] {
+  --bg: #f9f9fa;
+  --surface: #ffffff;
+  --sidebar: #e9eaed;
+  --text: #18191c;
+  --muted: #575b63;
+  --border: #dadce0;
+  --accent: #3c4453;
+  --accent-text: #ffffff;
+  --accent-soft: #e3e5ea;
+  --focus: #3c4453;
+  --sidebar-hover: #dcdee3;
+  --sidebar-current: #d2d5dc;
+  --nav-icon: #5b616d;
+}
+
+[data-scheme="slate"][data-theme="dark"] {
+  --bg: #17181c;
+  --surface: #1b1d21;
+  --sidebar: #0e0f11;
+  --text: #e8e9ec;
+  --muted: #a0a4ac;
+  --border: #2e3137;
+  --accent: #c5ccd8;
+  --accent-text: #15171b;
+  --accent-soft: #2b2f37;
+  --focus: #c5ccd8;
+  --sidebar-hover: #1a1c20;
+  --sidebar-current: #2b2f37;
+  --nav-icon: #a3a9b4;
+}
+
+/* Heather: purple. */
+[data-scheme="heather"] {
+  --bg: #faf9fc;
+  --surface: #ffffff;
+  --sidebar: #eee8f5;
+  --text: #1c1823;
+  --muted: #5e5669;
+  --border: #e0d9ea;
+  --accent: #6a3aa2;
+  --accent-text: #ffffff;
+  --accent-soft: #ece3f7;
+  --focus: #6a3aa2;
+  --sidebar-hover: #e3dbee;
+  --sidebar-current: #dfd0f1;
+  --nav-icon: #6f5a8c;
+}
+
+[data-scheme="heather"][data-theme="dark"] {
+  --bg: #18151f;
+  --surface: #1d1925;
+  --sidebar: #0f0c14;
+  --text: #ebe6f2;
+  --muted: #aba1b9;
+  --border: #322b3d;
+  --accent: #c9a9f5;
+  --accent-text: #1a1024;
+  --accent-soft: #33264a;
+  --focus: #c9a9f5;
+  --sidebar-hover: #1c1724;
+  --sidebar-current: #33264a;
+  --nav-icon: #ad9bc9;
+}
+
+/* Clay: warm terracotta. */
+[data-scheme="clay"] {
+  --bg: #fcfaf8;
+  --surface: #ffffff;
+  --sidebar: #f3e8e0;
+  --text: #201a16;
+  --muted: #69594f;
+  --border: #e7dbd2;
+  --accent: #8f4b1a;
+  --accent-text: #ffffff;
+  --accent-soft: #f6e6d6;
+  --focus: #8f4b1a;
+  --sidebar-hover: #ecdcd1;
+  --sidebar-current: #efd9c3;
+  --nav-icon: #8a5a44;
+}
+
+[data-scheme="clay"][data-theme="dark"] {
+  --bg: #1c1714;
+  --surface: #221b18;
+  --sidebar: #120e0c;
+  --text: #efe7e2;
+  --muted: #b3a399;
+  --border: #382e29;
+  --accent: #ebab6f;
+  --accent-text: #24160a;
+  --accent-soft: #442c18;
+  --focus: #ebab6f;
+  --sidebar-hover: #211915;
+  --sidebar-current: #442c18;
+  --nav-icon: #c99f8a;
+}
+
+/* High contrast: black and white, text at 7:1 or more. */
+[data-scheme="contrast"] {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --sidebar: #eeeeee;
+  --text: #000000;
+  --muted: #333333;
+  --border: #767676;
+  --accent: #0037a8;
+  --accent-text: #ffffff;
+  --accent-soft: #dde6fb;
+  --focus: #0037a8;
+  --sidebar-hover: #dddddd;
+  --sidebar-current: #d4def6;
+  --nav-icon: #1a1a1a;
+}
+
+[data-scheme="contrast"][data-theme="dark"] {
+  --bg: #000000;
+  --surface: #161616;
+  --sidebar: #0a0a0a;
+  --text: #ffffff;
+  --muted: #d6d6d6;
+  --border: #8a8a8a;
+  --accent: #ffd84d;
+  --accent-text: #000000;
+  --accent-soft: #3a3000;
+  --focus: #ffd84d;
+  --sidebar-hover: #262626;
+  --sidebar-current: #3a3000;
+  --nav-icon: #f0f0f0;
 }
 
 *,
@@ -349,13 +533,29 @@ svg {
 }
 
 .nav__item:hover {
-  background: var(--border);
+  background: var(--sidebar-hover);
 }
 
+/* The current item: a soft fill and an accent bar on its leading edge, so it is marked by more than
+   colour (WCAG 1.4.1); its icon takes the accent. */
 .nav__item[aria-current="page"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  position: relative;
+  background: var(--sidebar-current);
   font-weight: 600;
+}
+
+.nav__item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.nav__item[aria-current="page"] .nav__icon {
+  color: var(--accent);
 }
 
 .nav__item--capture {
@@ -371,6 +571,7 @@ svg {
   flex: none;
   width: 20px;
   height: 20px;
+  color: var(--nav-icon);
 }
 
 .sidebar__footer {
@@ -1481,6 +1682,108 @@ svg {
 /* Settings. */
 .settings__section {
   margin-bottom: 24px;
+}
+
+.settings__subheading {
+  margin: 12px 0 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* Settings → Appearance: each colour scheme as a small picture of the app drawn in its own tokens
+   (data-scheme on the swatch), in the mode shown now. */
+.schemes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.schemes__option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.schemes__swatch {
+  display: flex;
+  width: 96px;
+  height: 64px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+.schemes__option:has(input:checked) .schemes__swatch {
+  outline-color: var(--text);
+}
+
+.schemes__option:has(input:focus-visible) .schemes__swatch {
+  outline-color: var(--focus);
+}
+
+.schemes__name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.schemes__name input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.schemes__option:has(input:checked) .schemes__name {
+  font-weight: 600;
+}
+
+.schemes__sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 30%;
+  padding: 10px 0;
+  background: var(--sidebar);
+}
+
+.schemes__bar {
+  height: 8px;
+  margin-inline-end: 4px;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--sidebar-current);
+}
+
+.schemes__page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px;
+}
+
+.schemes__line {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text);
+  opacity: 0.7;
+}
+
+.schemes__line--short {
+  width: 60%;
+  background: var(--muted);
+}
+
+.schemes__button {
+  width: 40%;
+  height: 10px;
+  margin-top: auto;
+  border-radius: 3px;
+  background: var(--accent);
 }
 
 /* Settings → About (R-3.6.145): the source link and the third-party licences' button, wrapping. */
@@ -3573,12 +3876,23 @@ svg {
 }
 
 .nav__subitem:hover {
-  background: var(--border);
+  background: var(--sidebar-hover);
 }
 
 .nav__subitem[aria-current="page"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  position: relative;
+  background: var(--sidebar-current);
+  font-weight: 600;
+}
+
+.nav__subitem[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 5px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 
 .nav__vault {
@@ -3708,15 +4022,30 @@ svg {
   user-select: none;
 }
 
-.tree__row:hover,
+.tree__row:hover {
+  background: var(--sidebar-hover);
+}
+
 .tree__row:focus-visible {
-  background: var(--border);
-  outline: none;
+  background: var(--sidebar-hover);
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .tree__row[aria-current="page"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  position: relative;
+  background: var(--sidebar-current);
+  font-weight: 600;
+}
+
+.tree__row[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 5px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 
 .tree__row--drop {
@@ -4742,9 +5071,8 @@ svg {
 .sidebar__tabs {
   display: flex;
   padding: 2px;
-  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--sidebar-hover);
 }
 
 /* Each tab as wide as its word (the longest, fi "Muistiinpanot", fits the narrowest sidebar), never
@@ -4785,6 +5113,12 @@ svg {
   color: var(--text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+/* In dark, --surface is all but the track's colour and a shadow doesn't show on it: the selected tab
+   takes the current item's fill instead, so the pill still stands apart (R-3.6.156; schemes.test.ts). */
+[data-theme="dark"] .sidebar__tab[aria-selected="true"] {
+  background: var(--sidebar-current);
 }
 
 .sidebar__panel {
@@ -4834,9 +5168,9 @@ svg {
 .section-head__title {
   margin: 0;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
@@ -4994,7 +5328,7 @@ svg {
 }
 
 .datepicker__step:hover {
-  background: var(--border);
+  background: var(--accent-soft);
 }
 
 .datepicker__step svg {
@@ -5024,7 +5358,7 @@ svg {
 }
 
 .datepicker__day:hover {
-  background: var(--border);
+  background: var(--accent-soft);
 }
 
 .datepicker__day--outside {

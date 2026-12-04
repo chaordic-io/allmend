@@ -8,8 +8,13 @@ import { type EditorView, keymap, ViewPlugin, type ViewUpdate } from "@codemirro
 import type { LinkRef } from "../../core/types";
 import { linkAt, linkOf, type LinkSpec } from "./livePreview";
 
-/** How long a hover or a resting cursor waits before the card shows (proposal §3.3, convention). */
-export const CARD_DELAY_MS = 400;
+/**
+ * How long a hover or a resting cursor waits before the card shows: 250 ms (R-3.6.97; step 12k,
+ * the owner's question 1 on the earlier 400 ms, taken as recommended: assumed 2026-12-04, not
+ * confirmed; decision 2026-12-04-step-12k-owner-questions-taken-as-recommended). Closing still
+ * waits CARD_LEAVE_MS. To go back: set 400 here and in the spec.
+ */
+export const CARD_DELAY_MS = 250;
 
 /** Where the card goes: below this box, in the viewport's coordinates. */
 export interface CardAnchor {

@@ -61,7 +61,7 @@ import { editorShadow } from "./shadow";
 import { changeOf, useCompletionToast } from "../tasks/useTaskActions";
 import { buildSpecs, taskId } from "./specs";
 import { acquireNote, asEditorText, fromCore, fromTwin, type Member, type SharedNote } from "./sharedNote";
-import { usePane } from "../layout/pane";
+import { PaneProvider, usePane, type PaneInfo } from "../layout/pane";
 import { NoteSideHandle } from "../layout/PanelHandles";
 import { DateFormatBridge, useDateFormat, type DateFormatState } from "../../i18n/I18nProvider";
 import { GLYPHS } from "../format";
@@ -80,6 +80,7 @@ import { useBookmarkItem } from "../notes/bookmarks";
 import { useProcedureItems } from "../notes/procedures";
 import { currentHeading, onGoToHeadingRequest, sameOutline } from "./outline";
 import { publishContextCommands } from "../contextCommands";
+import type { Command } from "../commands";
 import type { MenuItem } from "../Menu";
 import { AnchoredMenu, anchorOf, type Anchor } from "../ui/AnchoredPopover";
 import { focusEditor, insertTable, pasteAsTable, type TableHooks } from "./tableGrid";
@@ -136,6 +137,8 @@ interface WidgetContext {
   readonly toast: (message: ToastMessage) => void;
   /** The app's Outcome dialog (R-3.6.71), for a task completed in a query block's list. */
   readonly askOutcome: ReturnType<typeof useAskOutcome>;
+  /** The note's tab (R-3.6.109): a widget in a kept, hidden note loads nothing until it is shown (R-3.6.154). */
+  readonly pane: PaneInfo;
 }
 
 interface StatsWidgetRoot {
@@ -187,7 +190,9 @@ function renderInWidget(root: Root, context: WidgetContext, content: ReactNode) 
       <IntlProvider locale={context.intl.locale} defaultLocale="en-US" messages={context.intl.messages}>
         <CoreProvider core={context.core}>
           <PlatformProvider platform={context.platform}>
-            <ToastBridge show={context.toast}>{content}</ToastBridge>
+            <PaneProvider value={context.pane}>
+              <ToastBridge show={context.toast}>{content}</ToastBridge>
+            </PaneProvider>
           </PlatformProvider>
         </CoreProvider>
       </IntlProvider>
@@ -240,11 +245,13 @@ function renderQueryWidget(widget: QueryWidgetRoot, context: WidgetContext, labe
         {/* The platform opens a link in a task's title (R-3.6.13). */}
         <PlatformProvider platform={context.platform}>
           <AppStateProvider value={context.state}>
-            <ToastBridge show={context.toast}>
-              <OutcomeBridge ask={context.askOutcome}>
-                <TaskQueryView query={{ kind: "query", text: widget.query }} label={labels.label} emptyTitle="editor.queryEmpty" emptyBody="editor.queryEmptyBody" listKey={listKey} />
-              </OutcomeBridge>
-            </ToastBridge>
+            <PaneProvider value={context.pane}>
+              <ToastBridge show={context.toast}>
+                <OutcomeBridge ask={context.askOutcome}>
+                  <TaskQueryView query={{ kind: "query", text: widget.query }} label={labels.label} emptyTitle="editor.queryEmpty" emptyBody="editor.queryEmptyBody" listKey={listKey} />
+                </OutcomeBridge>
+              </ToastBridge>
+            </PaneProvider>
           </AppStateProvider>
         </PlatformProvider>
       </CoreProvider>
@@ -281,6 +288,19 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const shared = useRef<SharedNote | null>(null);
   /** The tab this editor is shown in, which remembers its cursor's line when it closes (R-3.6.107). */
   const pane = usePane();
+  /**
+   * The app state the note's widgets are drawn with: held while the tab is kept hidden, so its
+   * query, stats and embed widgets load nothing then, and caught up once it is shown (R-3.6.154).
+   */
+  const [heldState, setHeldState] = useState(appState);
+  if (pane.shown && heldState !== appState) setHeldState(appState);
+  const widgetState = pane.shown ? appState : heldState;
+  /**
+   * The tab as the widgets see it: they read only whether it is shown, so it changes only when
+   * that does, not as the focus moves between panes (which would draw every widget again).
+   */
+  const [widgetPane, setWidgetPane] = useState(pane);
+  if (widgetPane.shown !== pane.shown) setWidgetPane(pane);
   /** Whether this editor's pane is the active one: page-wide keys and commands act on its note only. */
   const paneActive = useRef(pane.active);
   useEffect(() => {
@@ -330,7 +350,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const statsWidgets = useRef(new Map<number, StatsWidgetRoot>());
   const embeds = useRef(new Map<number, EmbedWidgetRoot>());
   const noteEmbeds = useRef(new Map<number, NoteEmbedWidgetRoot>());
-  const widgetContext = useRef<WidgetContext>({ core, platform, state: appState, intl, dates, toast, askOutcome });
+  const widgetContext = useRef<WidgetContext>({ core, platform, state: widgetState, intl, dates, toast, askOutcome, pane: widgetPane });
   /** The PDF open in the viewer (R-3.6.37). */
   const [viewing, setViewing] = useState<NotePath | null>(null);
   /** The preview card (R-3.6.97): its link, where it goes, and what asked for it. */
@@ -428,6 +448,26 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   const titleRef = useRef("");
   /** The palette's table commands are this editor's own (R-3.6.54). */
   const commandsOwner = useId();
+  /**
+   * The table commands for the cell the cursor is in, listed in the palette for the active pane's
+   * note only, as its link commands are: a hidden kept tab's (R-3.6.109) never edit a table no
+   * one sees.
+   */
+  const tableCommands = useRef<readonly Command[] | null>(null);
+  useEffect(() => {
+    publishContextCommands(commandsOwner, state === "ready" && pane.active ? tableCommands.current : null);
+  }, [state, pane.active, commandsOwner]);
+  // A tab that goes out of view with its editor kept (R-3.6.109) remembers its cursor's line now,
+  // so a restart opens it there (R-3.6.108); a tab whose editor goes does so as it goes.
+  const leaveRef = useRef(pane.leave);
+  useEffect(() => {
+    leaveRef.current = pane.leave;
+  });
+  useEffect(() => {
+    const left = view.current;
+    if (pane.shown || left === null) return;
+    leaveRef.current(left.state.doc.lineAt(left.state.selection.main.head).number);
+  }, [pane.shown]);
   /** Mod+Shift+V was pressed: the paste that follows keeps its text as it is (R-3.6.65 paste). */
   const plainPaste = useRef(false);
   /** "/" Template (R-3.6.104): where the picked template's text goes, while its picker is open. */
@@ -866,7 +906,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           },
           noteTitle: () => titleRef.current,
           onCommands: (_view, commands) => {
-            publishContextCommands(commandsOwner, commands);
+            tableCommands.current = commands;
+            publishContextCommands(commandsOwner, paneActive.current ? commands : null);
           },
           report: (raw) => {
             reportErrorRef.current(raw);
@@ -1264,13 +1305,13 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
 
   // Query widgets follow the app: new revision, locale or theme of answers.
   useEffect(() => {
-    widgetContext.current = { core, platform, state: appState, intl, dates, toast, askOutcome };
+    widgetContext.current = { core, platform, state: widgetState, intl, dates, toast, askOutcome, pane: widgetPane };
     for (const widget of widgets.current.values()) renderQueryWidget(widget, widgetContext.current, { label: t("editor.queryLabel") }, embedNote.current);
     for (const widget of statsWidgets.current.values()) renderStatsWidget(widget, widgetContext.current, embedNote.current);
     for (const widget of embeds.current.values()) renderEmbedWidget(widget, widgetContext.current, embedNote.current);
     // Embedded notes too: a new revision asks for them again, so they follow their notes (R-3.6.106).
     for (const widget of noteEmbeds.current.values()) renderNoteEmbedWidget(widget, widgetContext.current, embedNote.current, embedOpenersRef.current);
-  }, [core, platform, appState, intl, dates, toast, askOutcome, t]);
+  }, [core, platform, widgetState, intl, dates, toast, askOutcome, widgetPane, t]);
 
   // A new revision of the vault may change what the chips' links point at (a task completed
   // elsewhere): ask for their states again (R-3.6.96).

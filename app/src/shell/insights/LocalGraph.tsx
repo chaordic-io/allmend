@@ -11,7 +11,7 @@ import { formatHash } from "../../routing/routes";
 import { useInVault, useRevision } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { useLoad } from "../useLoad";
-import { useVisible } from "../attachments/Attachments";
+import { useInView } from "../attachments/Attachments";
 import { nodeKey, relationsOf, type Relation } from "./graphModel";
 import { GraphSvg } from "./GraphSvg";
 
@@ -50,16 +50,18 @@ export function LocalGraph({ vault, path, title }: { readonly vault: VaultId; re
   const headingId = useId();
   const nameOf = useNodeName();
   const [far, setFar] = useState(false);
-  // R-3.6.154: asked for, laid out and drawn once the panel is on screen (it sits below the note's
-  // text), not with every note opened; and again only for a change of the notes or files.
+  // R-3.6.154: asked for, laid out and drawn only while the panel is in view (it sits below the
+  // note's text), not with every note opened; a change of the notes or files while it is out of
+  // view is asked for when it comes back (R-3.6.125; step 12k, the owner's question 6 taken as
+  // recommended, assumed 2026-12-04, not confirmed). `seen` is the revision last asked for.
   const [onScreen, setOnScreen] = useState(false);
-  const panel = useVisible(() => {
-    setOnScreen(true);
-  });
+  const panel = useInView(setOnScreen, "0px");
   const linksRev = useRevision("notes", "files");
+  const [seen, setSeen] = useState<string | null>(null);
+  if (onScreen && seen !== linksRev) setSeen(linksRev);
   const graph = useLoad(
-    () => (onScreen ? core.graph(vault, { centre: path, depth: far ? 2 : 1, max_nodes: LOCAL_GRAPH_MAX_NODES, tasks: true }) : new Promise<Subgraph>(() => undefined)),
-    [core, vault, path, far, linksRev, onScreen],
+    () => (seen !== null ? core.graph(vault, { centre: path, depth: far ? 2 : 1, max_nodes: LOCAL_GRAPH_MAX_NODES, tasks: true }) : new Promise<Subgraph>(() => undefined)),
+    [core, vault, path, far, seen],
   );
   const hrefOf = (g: Subgraph) => (i: number) => formatHash({ section: "notes", path: g.nodes[i]?.path ?? path, ...inVault(vault) });
 
@@ -81,6 +83,7 @@ export function LocalGraph({ vault, path, title }: { readonly vault: VaultId; re
           label={t("graph.localLabel", { title })}
           hrefOf={hrefOf(g)}
           nameOf={(i) => nameOf(g, i)}
+          atOnce
         />
         <p className="local-graph__summary">
           {g.truncated ? [t("graph.localSummary", { notes, tasks }), t("graph.truncated", { shown: g.nodes.length, matched: g.matched })].join(" ") : t("graph.localSummary", { notes, tasks })}

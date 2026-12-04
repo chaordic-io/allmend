@@ -154,3 +154,20 @@ describe("R-3.6.154: shareReads", () => {
     expect(shareReads(createFakeCore())).not.toBe(shareReads(core));
   });
 });
+
+describe("R-3.6.154: a task's details kept briefly", () => {
+  it("answers the same task's details again for 10 s, then asks the core again", async () => {
+    const core = createFakeCore();
+    const spy = vi.spyOn(core, "getTask").mockResolvedValue({} as never);
+    const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const shared = shareReads(core);
+    const address = { vault: VAULT.id, path: "Inbox.md", line: 3, id: null } as never;
+    await shared.getTask(address);
+    now.mockReturnValue(10_999);
+    await shared.getTask(address);
+    expect(spy).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(11_000);
+    await shared.getTask(address);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+});

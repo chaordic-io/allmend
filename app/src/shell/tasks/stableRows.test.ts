@@ -4,7 +4,7 @@ import { renderHook } from "@testing-library/react";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { task } from "../../test/fakeCore";
-import { keepSame, keepSameRows, keepSameTree, useKept } from "./stableRows";
+import { keepSame, keepSameRows, keepSameTree, sameData, useKept } from "./stableRows";
 import { taskTree } from "./tree";
 
 const a = task("A");
@@ -90,5 +90,24 @@ describe("R-3.6.154: useKept", () => {
     expect(result.current).toBe(other);
     rerender({ input: other });
     expect(result.current).toBe(other);
+  });
+});
+
+describe("R-3.6.154: sameData", () => {
+  // Keys in one order: JSON's text then says the same exactly when the data is the same.
+  const sorted = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(sorted) : typeof v === "object" && v !== null ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])])) : v;
+  it("says two values from the core are the same exactly when their JSON is", () => {
+    fc.assert(
+      fc.property(fc.jsonValue(), fc.jsonValue(), (a, b) => {
+        expect(sameData(a, b)).toBe(JSON.stringify(sorted(a)) === JSON.stringify(sorted(b)));
+        expect(sameData(a, structuredClone(a))).toBe(true);
+      }),
+    );
+  });
+
+  it("tells an array from an object with the same entries, and a missing key from an undefined one", () => {
+    expect(sameData([1], { 0: 1 })).toBe(false);
+    expect(sameData({ a: undefined }, { b: undefined })).toBe(false);
   });
 });

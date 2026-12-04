@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useCallback } from "react";
+import { use, useCallback } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
+import { usePlatform } from "../../platform/PlatformProvider";
 import type { ApplyResult, Op, TaskId, TaskRef, TaskRow, VaultId } from "../../core/types";
 import { useList, useT } from "../../i18n/useT";
 import { useAppState, type VaultChange } from "../AppState";
@@ -12,6 +13,7 @@ import { useDateFormat } from "../../i18n/I18nProvider";
 import { currentPick, statusOp, type StatusPick } from "./statusMenu";
 import { holderNames, movedUnderneath } from "./claims";
 import { useCompleteOp } from "./Outcome";
+import { afterPaint, OptimismContext, type Optimism } from "./optimistic";
 
 export const refOf = (row: TaskRow): TaskRef => ({ vault: row.vault, path: row.path, line: row.line, id: row.id });
 
@@ -59,11 +61,16 @@ export function changeOf(ops: readonly Op[], result: Pick<ApplyResult, "files" |
   return { paths: result.files.map((f) => f.path), files: result.created !== null || ops.some((op) => !LINES_ONLY.has(op.kind)) };
 }
 
-export function useTaskActions(): {
+export function useTaskActions(own?: Optimism | null): {
   apply: (row: TaskRow, ops: readonly Op[]) => Promise<ApplyResult | null>;
   toggle: (row: TaskRow) => Promise<void>;
 } {
+  // The list the row is shown in shows the write at once (./optimistic.ts): the list's own
+  // (`own`, for the list's handlers) or the one around this component.
+  const around = use(OptimismContext);
+  const optimism = own ?? around;
   const core = useCore();
+  const platform = usePlatform();
   const report = useReportError();
   const { bump } = useAppState();
   const t = useT();
@@ -72,8 +79,14 @@ export function useTaskActions(): {
 
   const apply = useCallback(
     async (row: TaskRow, ops: readonly Op[]) => {
+      const end = optimism?.begin(row, ops);
       try {
+        // The row shows the change first (R-3.6.154): where the core works on the page's thread
+        // (the web build's WebAssembly), the write goes once that frame is painted, so it never
+        // holds the change back; the desktop's core answers over IPC, off the page's thread.
+        if (end !== undefined && end !== null && platform.kind === "web") await afterPaint();
         const result = await core.applyOps(row.vault, ops);
+        end?.(true);
         bump(changeOf(ops, result));
         const holder = movedUnderneath(row, ops, result);
         if (holder !== null) {
@@ -83,11 +96,13 @@ export function useTaskActions(): {
         }
         return result;
       } catch (raw: unknown) {
+        // Taken back from the row: the file never changed (nothing to lose), the toast says why.
+        end?.(false);
         report(raw);
         return null;
       }
     },
-    [core, bump, report, t, list, undoToast],
+    [core, bump, report, t, list, undoToast, optimism, platform],
   );
 
   const completed = useCompletionToast();
@@ -96,22 +111,32 @@ export function useTaskActions(): {
     async (row: TaskRow) => {
       const completing = row.status === "open";
       let op: Op | null = { kind: "reopen", task: refOf(row) };
+      // Shown on the row at once (R-3.6.154) when the tick can't ask for an Outcome (nothing waits
+      // on the task, it has no subtasks: R-3.6.71, R-3.6.121); the write itself shows it from then
+      // on (apply). One that may ask shows once it is written, so a second click while it asks
+      // still asks again rather than reopening (R-3.6.71: a double click completes once).
+      const mayAsk = completing && (row.blocking || row.progress !== null);
+      const early = mayAsk ? undefined : optimism?.begin(row, [completing ? { kind: "complete", task: refOf(row) } : op]);
       if (completing) {
         // A task others wait on asks for an Outcome first (R-3.6.71); Cancel completes nothing.
         try {
           // A row with subtasks may be a decision (R-3.6.121): the core says.
           op = await completeOp(refOf(row), row.progress === null ? row.blocking : null);
         } catch (raw: unknown) {
+          early?.(false);
           report(raw);
           return;
         }
       }
-      if (op === null) return;
+      if (op === null) {
+        early?.(false);
+        return;
+      }
       const result = await apply(row, [op]);
       if (result === null || !completing) return;
       completed(row.vault, result);
     },
-    [apply, completed, completeOp, report],
+    [apply, completed, completeOp, report, optimism],
   );
 
   return { apply, toggle };
@@ -203,9 +228,9 @@ export const isOpened = (opened: OpenedTask, row: TaskRow) =>
  * (`set_status` null, which reopens a cancelled task) with no toast, and Cancelled cancels it with
  * an Undo toast (the task leaves a To do list).
  */
-export function useChooseStatus(): (row: TaskRow, pick: StatusPick) => Promise<void> {
+export function useChooseStatus(own?: Optimism | null): (row: TaskRow, pick: StatusPick) => Promise<void> {
   const t = useT();
-  const { apply } = useTaskActions();
+  const { apply } = useTaskActions(own);
   const undoToast = useUndoToast();
   return useCallback(
     async (row: TaskRow, pick: StatusPick) => {

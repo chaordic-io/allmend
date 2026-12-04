@@ -10,8 +10,10 @@
 // event the core sends (a file changed outside the app); a read joins only a read of its own
 // generation. The reads that do not depend on the clock (KEPT: the project, view and people
 // lists, the notes tree, …) are also kept once answered, until the next generation; the others
-// are shared while in flight only
-// (docs/decisions/2026-12-04-loads-reload-only-for-the-changes-they-read.md, "Kept lists").
+// are shared while in flight only, except a task's details (KEPT_BRIEFLY), which are kept for 10 s
+// and never past the next generation, so a getTask within 10 s of another may not see the clock
+// move (a claim gone stale) (R-3.6.154;
+// docs/decisions/2026-12-04-loads-reload-only-for-the-changes-they-read.md, "Kept lists").
 import type { CoreApi } from "./api";
 
 /** The core's reads that the screen asks for in several places at once. */
@@ -61,6 +63,13 @@ const KEPT: ReadonlySet<string> = new Set<keyof CoreApi>([
 ]);
 
 /**
+ * Reads kept briefly as well (ms), until the next change at the latest: a task's details, which
+ * a pointer resting on a row's details action asks for ahead (R-3.6.154), so the panel opened a
+ * moment later has them at once. Only briefly: a held task's "stale" chip follows the clock.
+ */
+const KEPT_BRIEFLY: ReadonlyMap<string, number> = new Map<keyof CoreApi, number>([["getTask", 10_000]]);
+
+/**
  * Reads that are not shared but change nothing either, so they start no new generation (the
  * editor parses on every key). The vault lists are not among them: a vault mounted meanwhile
  * (one the app was started with) shows in them, and is a change.
@@ -100,8 +109,9 @@ const NEUTRAL: ReadonlySet<string> = new Set<keyof CoreApi>([
 const shared = new WeakMap<CoreApi, CoreApi>();
 
 /**
- * `core`, with the reads above shared while in flight, and the KEPT ones also kept until the next
- * generation; the same object for the same core.
+ * `core`, with the reads above shared while in flight, the KEPT ones also kept until the next
+ * generation, and the KEPT_BRIEFLY ones (a task's details) kept for their time, never past the
+ * next generation; the same object for the same core.
  */
 export function shareReads(core: CoreApi): CoreApi {
   let made = shared.get(core);
@@ -115,8 +125,8 @@ export function shareReads(core: CoreApi): CoreApi {
 function makeShared(core: CoreApi): CoreApi {
   let generation = 0;
   const inFlight = new Map<string, Promise<unknown>>();
-  // Answers kept for the current generation only (KEPT): emptied by the next change.
-  const answered = new Map<string, unknown>();
+  // Answers kept for the current generation only (KEPT, KEPT_BRIEFLY): emptied by the next change.
+  const answered = new Map<string, { readonly value: unknown; readonly at: number }>();
   const next = () => {
     generation += 1;
     answered.clear();
@@ -136,10 +146,12 @@ function makeShared(core: CoreApi): CoreApi {
             listener(event);
           });
       } else if (typeof property === "string" && READS.has(property)) {
-        const keep = KEPT.has(property);
+        const brief = KEPT_BRIEFLY.get(property);
+        const keep = KEPT.has(property) || brief !== undefined;
         fn = (...args: unknown[]) => {
           const key = `${String(generation)}|${property}|${JSON.stringify(args)}`;
-          if (keep && answered.has(key)) return Promise.resolve(answered.get(key));
+          const kept = keep ? answered.get(key) : undefined;
+          if (kept !== undefined && (brief === undefined || performance.now() - kept.at < brief)) return Promise.resolve(kept.value);
           const running = inFlight.get(key);
           if (running !== undefined) return running;
           // Looked up at call time, so a test's spy on the core sees the call.
@@ -152,7 +164,7 @@ function makeShared(core: CoreApi): CoreApi {
           answer.then((result) => {
             done();
             // Kept only while nothing changed since it was asked.
-            if (keep && key.startsWith(`${String(generation)}|`)) answered.set(key, result);
+            if (keep && key.startsWith(`${String(generation)}|`)) answered.set(key, { value: result, at: performance.now() });
           }, done);
           return answer;
         };
