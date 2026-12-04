@@ -151,6 +151,24 @@ export async function ready(): Promise<void> {
   await settle();
 }
 
+/** An element's text as it is read out: without what is hidden from assistive technology. */
+export function spokenText(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return copy.textContent;
+}
+
+/** The app at the notes page with `core`, once ready; the sidebar notes tree's row named `name`. */
+export async function notesTreeRow(core: FakeCore, name: string): Promise<HTMLElement> {
+  window.location.hash = "#/notes";
+  renderApp({ core });
+  await ready();
+  const sidebar = document.getElementById("sidebar");
+  if (sidebar === null) throw new Error("no sidebar");
+  const tree = await within(sidebar).findByRole("tree", { name: en["nav.notes"] });
+  return await within(tree).findByRole("treeitem", { name });
+}
+
 /** The value, or a test failure when it is missing. */
 export function present<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("expected a value");

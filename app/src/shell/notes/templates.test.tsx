@@ -11,7 +11,7 @@ import { okResult, VAULT, vaultSummary } from "../../test/fakeCore";
 import { folder } from "../../test/fakeFolders";
 import { renderApp } from "../../test/render";
 import { settle } from "../../test/settle";
-import { isTemplatesFolder, matchTemplates } from "./templates";
+import { isTemplateNote, isTemplatesFolder, matchTemplates } from "./templates";
 
 // R-3.6.104: the app's template UI (docs/proposals/notes-round.md §3.1), on the core's templates,
 // their expansion and the template ops (R-3.10.39).
@@ -269,5 +269,15 @@ describe("R-3.6.146: Add starter templates", () => {
     expect(isTemplatesFolder(VAULT, "templates/sub")).toBe(false);
     expect(isTemplatesFolder({ ...VAULT, templates: "Blueprints/" }, "blueprints")).toBe(true);
     expect(isTemplatesFolder({ ...VAULT, templates: "" }, "")).toBe(false);
+  });
+
+  it("knows a template note by the templates folder, at any depth, letter case ignored (R-3.1.75)", () => {
+    expect(isTemplateNote(VAULT, "templates/Weekly review.md")).toBe(true);
+    expect(isTemplateNote(VAULT, "Templates/sub/1-1.md")).toBe(true);
+    expect(isTemplateNote(VAULT, "templates.md")).toBe(false);
+    expect(isTemplateNote(VAULT, "templatesX/a.md")).toBe(false);
+    expect(isTemplateNote(VAULT, "notes/templates/a.md")).toBe(false);
+    expect(isTemplateNote({ ...VAULT, templates: "Blueprints/" }, "blueprints/a.md")).toBe(true);
+    expect(isTemplateNote({ ...VAULT, templates: "" }, "a.md")).toBe(false);
   });
 });

@@ -44,6 +44,14 @@ fn fields(c: &Capture) -> Vec<String> {
     out
 }
 
+/// Each chip's words in `input`, with the field it set.
+fn chip_words<'a>(input: &'a str, c: &Capture) -> Vec<(&'a str, Field)> {
+    c.chips
+        .iter()
+        .map(|chip| (&input[chip.span.clone()], chip.field))
+        .collect()
+}
+
 /// Runs a table of `(input, title, fields)` against both English grammars.
 fn table(rows: &[(&str, &str, &[&str])]) {
     for grammar in [Grammar::en_gb(), Grammar::en_us()] {
@@ -165,6 +173,8 @@ fn numeric_dates_follow_the_grammar_order() {
 fn grammars_differ_only_by_data() {
     let mut us_like = Grammar::en_gb();
     us_like.numeric_date_order = DateOrder::Mdy;
+    // R-3.7.7: "fortnightly" is en-GB's own word (docs/proposals/recurrence-phrases.md).
+    us_like.adverbs.retain(|a| a.word != "fortnightly");
     assert_eq!(us_like, Grammar::en_us());
     assert_eq!(Grammar::for_locale("en-GB"), Some(Grammar::en_gb()));
     assert_eq!(Grammar::for_locale("en_us"), Some(Grammar::en_us()));
@@ -542,28 +552,38 @@ fn recurrence() {
         ("Review every month", "Review", &["every=1m"]),
         ("Review every year", "Review", &["every=1y"]),
         ("Review every 3d", "Review", &["every=3d"]),
-        ("Rent every month on 1", "Rent", &["every=month on 1"]),
+        // A rule placed in its period gets its first day from today as the due date (R-3.7.5,
+        // R-3.7.8; docs/proposals/recurrence-phrases.md: before it these rows had no due date).
+        (
+            "Rent every month on 1",
+            "Rent",
+            &["due=2026-12-01", "every=month on 1"],
+        ),
         (
             "Rent every month on the 15th",
             "Rent",
-            &["every=month on 15"],
+            &["due=2026-12-15", "every=month on 15"],
         ),
         (
             "Gifts every year on 12-24",
             "Gifts",
-            &["every=year on 12-24"],
+            &["due=2026-12-24", "every=year on 12-24"],
         ),
         (
             "Gifts every year on 24 dec",
             "Gifts",
-            &["every=year on 12-24"],
+            &["due=2026-12-24", "every=year on 12-24"],
         ),
         (
             "Gifts every year on december 24th",
             "Gifts",
-            &["every=year on 12-24"],
+            &["due=2026-12-24", "every=year on 12-24"],
         ),
-        ("Leap every year on 02-29", "Leap", &["every=year on 02-29"]),
+        (
+            "Leap every year on 02-29",
+            "Leap",
+            &["due=2027-02-28", "every=year on 02-29"],
+        ),
         // From the completion date.
         ("Haircut every 6 weeks!", "Haircut", &["every=6w!"]),
         ("Sync every monday!", "Sync", &["every=monday!"]),
@@ -816,13 +836,8 @@ fn the_first_phrase_of_a_field_wins() {
 fn chips_have_spans_and_fields() {
     let input = "Call Bob tomorrow 3pm #work p1 every friday @sam >Home";
     let c = gb(input);
-    let chips: Vec<(&str, Field)> = c
-        .chips
-        .iter()
-        .map(|chip| (&input[chip.span.clone()], chip.field))
-        .collect();
     assert_eq!(
-        chips,
+        chip_words(input, &c),
         vec![
             ("tomorrow 3pm", Field::Due),
             // R-3.7.15 (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md): `#work` is a project chip now.
@@ -1054,6 +1069,18 @@ const VOCAB: &[&str] = &[
     "03-04-2027",
     "10-12",
     "every",
+    "monthly",
+    "quarterly",
+    "weekly",
+    "daily",
+    "fortnightly",
+    "first",
+    "2nd",
+    "last",
+    "of",
+    "month",
+    "quarter",
+    "on",
     "day",
     "weekday",
     "other",
@@ -1702,4 +1729,422 @@ proptest! {
             );
         }
     }
+}
+
+// R-3.7.7 (docs/proposals/recurrence-phrases.md): repeat words, each the rule of "every …".
+#[test]
+fn repeat_words() {
+    table(&[
+        ("Water plants daily", "Water plants", &["every=day"]),
+        ("Review backups weekly", "Review backups", &["every=1w"]),
+        ("Pay rent monthly", "Pay rent", &["every=1m"]),
+        ("Pay VAT quarterly", "Pay VAT", &["every=3m"]),
+        ("Renew domain yearly", "Renew domain", &["every=1y"]),
+        ("Renew domain annually", "Renew domain", &["every=1y"]),
+        ("Pay rent Monthly.", "Pay rent.", &["every=1m"]),
+        ("Pay rent monthly!", "Pay rent", &["every=1m!"]),
+        ("Haircut monthly from completion", "Haircut", &["every=1m!"]),
+        ("Pay rent monthly p1", "Pay rent", &["every=1m", "p=high"]),
+        (
+            "Pay rent monthly @sam",
+            "Pay rent",
+            &["every=1m", "assign=sam"],
+        ),
+        ("Report weekly @p(high)", "Report @p(high)", &["every=1w"]),
+        // R-3.7.2: a repeat word before title text is an adjective there, so it stays text.
+        ("Write weekly report", "Write weekly report", &[]),
+        ("Daily standup", "Daily standup", &[]),
+        (
+            "Quarterly review tomorrow",
+            "Quarterly review",
+            &["due=2026-11-26"],
+        ),
+        // The first rule wins (R-3.7.10).
+        (
+            "Sync weekly every monday",
+            "Sync every monday",
+            &["every=1w"],
+        ),
+    ]);
+    // en-GB's own word.
+    assert_eq!(gb("Water plants fortnightly").every.as_deref(), Some("2w"));
+    assert_eq!(gb("Water plants fortnightly").title, "Water plants");
+    assert_eq!(us("Water plants fortnightly").every, None);
+    assert_eq!(
+        us("Water plants fortnightly").title,
+        "Water plants fortnightly"
+    );
+}
+
+// R-3.7.7 R-3.7.8 R-3.7.5 (docs/proposals/recurrence-phrases.md): positions in the period, and
+// the first due date: today is Wednesday 2026-11-25, 10:00, the week starts on Monday.
+#[test]
+fn positions_in_the_period() {
+    table(&[
+        (
+            "Pay rent monthly on the last day",
+            "Pay rent",
+            &["due=2026-11-30", "every=month on last"],
+        ),
+        (
+            "Pay rent monthly last day of the month",
+            "Pay rent",
+            &["due=2026-11-30", "every=month on last"],
+        ),
+        (
+            "Pay rent every month on the last day",
+            "Pay rent",
+            &["due=2026-11-30", "every=month on last"],
+        ),
+        (
+            "Pay rent monthly on the first day",
+            "Pay rent",
+            &["due=2026-12-01", "every=month on 1"],
+        ),
+        (
+            "Pay rent monthly on the 15th",
+            "Pay rent",
+            &["due=2026-12-15", "every=month on 15"],
+        ),
+        (
+            "Pay rent every 2 months on the 15th",
+            "Pay rent",
+            &["due=2026-12-15", "every=2m on 15"],
+        ),
+        (
+            "Invoice monthly on the first monday",
+            "Invoice",
+            &["due=2026-12-07", "every=month on first monday"],
+        ),
+        (
+            "Invoice monthly on the 2nd tuesday of the month",
+            "Invoice",
+            &["due=2026-12-08", "every=month on second tuesday"],
+        ),
+        (
+            "Team lunch every month on the last friday",
+            "Team lunch",
+            &["due=2026-11-27", "every=month on last friday"],
+        ),
+        (
+            "Pay VAT quarterly on the last day of the quarter",
+            "Pay VAT",
+            &["due=2026-11-30", "every=3m on last"],
+        ),
+        (
+            "Backup weekly on the first day",
+            "Backup",
+            &["due=2026-11-30", "every=monday"],
+        ),
+        (
+            "Backup weekly on the last day of the week",
+            "Backup",
+            &["due=2026-11-29", "every=sunday"],
+        ),
+        (
+            "Accounts yearly on the last day",
+            "Accounts",
+            &["due=2026-12-31", "every=year on 12-31"],
+        ),
+        (
+            "Plan annually on the first day of the year",
+            "Plan",
+            &["due=2027-01-01", "every=year on 01-01"],
+        ),
+        // A position away from its rule places it, as its own chip.
+        (
+            "Team lunch on the last friday of the month monthly",
+            "Team lunch",
+            &["due=2026-11-27", "every=month on last friday"],
+        ),
+    ]);
+}
+
+// R-3.7.2 R-3.7.4 (review finding vault-core-capture#1): "on <day>" followed by a month is a
+// date phrase, never a position, so the due date stays read and nothing is left in the title.
+#[test]
+fn a_date_after_a_rule_is_no_position() {
+    table(&[
+        (
+            "Gym every week on 1 dec",
+            "Gym",
+            &["due=2026-12-01", "every=1w"],
+        ),
+        (
+            "Gym weekly on 1 dec",
+            "Gym",
+            &["due=2026-12-01", "every=1w"],
+        ),
+        (
+            "Sync every monday on 28 nov",
+            "Sync",
+            &["due=2026-11-28", "every=monday"],
+        ),
+        // As without "on": the date is kept as typed.
+        (
+            "Sync every monday 28 nov",
+            "Sync",
+            &["due=2026-11-28", "every=monday"],
+        ),
+        (
+            "Rent monthly on 5 jan",
+            "Rent",
+            &["due=2027-01-05", "every=1m"],
+        ),
+        (
+            "Rent every month on 5 jan",
+            "Rent",
+            &["due=2027-01-05", "every=1m"],
+        ),
+    ]);
+}
+
+// R-3.7.7 R-3.7.2 (docs/proposals/recurrence-phrases.md): positions that do not place a rule.
+#[test]
+fn positions_that_do_not_fit_stay_text() {
+    table(&[
+        // A position that does not fit the rule or its period stays text.
+        (
+            "Pay rent monthly on the last day of the week",
+            "Pay rent on the last day of the week",
+            &["every=1m"],
+        ),
+        (
+            "Gym weekly on the first monday",
+            "Gym on the first monday",
+            &["every=1w"],
+        ),
+        (
+            "Gym every 2 weeks on the first day",
+            "Gym on the first day",
+            &["every=2w"],
+        ),
+        (
+            "Gym every monday on the last day",
+            "Gym on the last day",
+            &["every=monday"],
+        ),
+        // No position at all: "monthly" is then before title text, and stays text.
+        (
+            "Pay rent monthly on the fifth monday",
+            "Pay rent monthly on the fifth",
+            &["due=2026-11-30"],
+        ),
+        (
+            "Pay rent monthly on the third day",
+            "Pay rent monthly on the third day",
+            &[],
+        ),
+        // A repeat word with its position is a repeat before title text too.
+        (
+            "Monthly on the last day pay rent",
+            "pay rent",
+            &["due=2026-11-30", "every=month on last"],
+        ),
+        // Away from its rule a position needs its "on" or its period: "the first day" in a
+        // title stays text.
+        (
+            "Prepare the first day of school weekly",
+            "Prepare the first day of school",
+            &["every=1w"],
+        ),
+        // Without a rule, positions are not read: "monday" is a date, as before.
+        (
+            "Meet on the first monday",
+            "Meet on the first",
+            &["due=2026-11-30"],
+        ),
+        (
+            "Plan the last day of the month",
+            "Plan the last day of the month",
+            &[],
+        ),
+    ]);
+}
+
+// R-3.7.5 (docs/proposals/recurrence-phrases.md): a lone time and a first due date.
+#[test]
+fn a_lone_time_joins_a_first_due_date() {
+    table(&[
+        // A lone time joins a first due date; found from today, it moves to the rule's next
+        // day once the time has passed (now is 10:00).
+        (
+            "Pay rent monthly on the last day 9am",
+            "Pay rent",
+            &["due=2026-11-30T09:00", "every=month on last"],
+        ),
+        (
+            "Report monthly on the 25th 9am",
+            "Report",
+            &["due=2026-12-25T09:00", "every=month on 25"],
+        ),
+        (
+            "Report every 3 months on the 25th 9am",
+            "Report",
+            &["due=2026-12-25T09:00", "every=3m on 25"],
+        ),
+        (
+            "Report monthly on the 25th 11am",
+            "Report",
+            &["due=2026-11-25T11:00", "every=month on 25"],
+        ),
+        // A rule without a position gets no first due date (R-3.7.5).
+        ("Stand-up daily 9am", "Stand-up 9am", &["every=day"]),
+    ]);
+}
+
+// R-3.7.8 (docs/proposals/recurrence-phrases.md): with a repeat, "starting <date>" is the first
+// due date, the first day the rule falls on from that date; without one it stays the start.
+#[test]
+fn starting_is_the_first_due_date_of_a_repeat() {
+    table(&[
+        (
+            "Pay rent quarterly on the last day starting 30th of Jan",
+            "Pay rent",
+            &["due=2027-01-31", "every=3m on last"],
+        ),
+        (
+            "Pay rent monthly starting 30 jan",
+            "Pay rent",
+            &["due=2027-01-30", "every=1m"],
+        ),
+        (
+            "Pay rent every month from 1 dec",
+            "Pay rent",
+            &["due=2026-12-01", "every=1m"],
+        ),
+        (
+            "Sync every monday starting 1 dec",
+            "Sync",
+            &["due=2026-12-07", "every=monday"],
+        ),
+        (
+            "Pay VAT quarterly first day of the month starting 30th of Jan",
+            "Pay VAT",
+            &["due=2027-02-01", "every=3m on 1"],
+        ),
+        (
+            "Pay VAT quarterly on the last day of the quarter starting 30 jan",
+            "Pay VAT",
+            &["due=2027-01-31", "every=3m on last"],
+        ),
+        (
+            "Backup weekly on the last day starting 1 dec",
+            "Backup",
+            &["due=2026-12-06", "every=sunday"],
+        ),
+        // A time joins the first due date.
+        (
+            "Pay rent monthly starting 30 jan 9am",
+            "Pay rent",
+            &["due=2027-01-30T09:00", "every=1m"],
+        ),
+        // A typed rule counts as the repeat.
+        (
+            "Rent @every(month on last) starting 30 jan",
+            "Rent @every(month on last)",
+            &["due=2027-01-31"],
+        ),
+        // With a due date as well, "starting" stays the start.
+        (
+            "Rent monthly starting 30 jan due 5 feb",
+            "Rent",
+            &["due=2027-02-05", "start=2027-01-30", "every=1m"],
+        ),
+        (
+            "Rent @due(2027-02-05) monthly starting 30 jan",
+            "Rent @due(2027-02-05)",
+            &["start=2027-01-30", "every=1m"],
+        ),
+        // Without a repeat it is the start date (R-3.7.8 unchanged).
+        (
+            "Draft talk starting 30 jan",
+            "Draft talk",
+            &["start=2027-01-30"],
+        ),
+    ]);
+    // The start phrase's chip is a due chip.
+    let input = "Pay rent monthly starting 30 jan";
+    let c = gb(input);
+    assert_eq!(
+        chip_words(input, &c),
+        vec![("monthly", Field::Every), ("starting 30 jan", Field::Due)]
+    );
+}
+
+// R-3.7.7: the week's first and last day follow the vault's `week_start`.
+#[test]
+fn week_positions_follow_the_week_start() {
+    let sunday = CaptureContext::new(now(), Weekday::Sunday, Grammar::en_gb());
+    let c = parse("Backup weekly on the first day", &sunday);
+    assert_eq!(c.every.as_deref(), Some("sunday"));
+    assert_eq!(c.due.as_deref(), Some("2026-11-29"));
+    let c = parse("Backup weekly on the last day of the week", &sunday);
+    assert_eq!(c.every.as_deref(), Some("saturday"));
+    assert_eq!(c.due.as_deref(), Some("2026-11-28"));
+}
+
+// R-3.7.7 R-3.7.11: a position away from its rule is its own chip; turning it back leaves the
+// rule without it.
+#[test]
+fn a_position_away_from_its_rule_is_a_chip_of_its_own() {
+    let ctx = ctx(Grammar::en_gb());
+    let input = "Pay rent on the last day monthly";
+    let c = parse(input, &ctx);
+    assert_eq!(
+        chip_words(input, &c),
+        vec![("on the last day", Field::Every), ("monthly", Field::Every)]
+    );
+    let back = c.without_chip(input, &ctx, 0);
+    assert_eq!(back.title, "Pay rent on the last day");
+    assert_eq!(back.every.as_deref(), Some("1m"));
+    assert_eq!(back.due, None);
+}
+
+/// The parts of "pay rent monthly on the last day starting 30 jan", for the word-order tests.
+const ORDER_PARTS: [&str; 4] = ["pay rent", "monthly", "on the last day", "starting 30 jan"];
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    // R-3.7.7 R-3.7.8 (docs/proposals/recurrence-phrases.md): rule, position and "starting" are
+    // read in any order, before or after the title. A repeat word right before title text is
+    // that text's adjective (R-3.7.2), so those orders use "every month".
+    #[test]
+    fn phrases_are_read_in_any_order(
+        order in Just((0..4).collect::<Vec<usize>>()).prop_shuffle(),
+        quarterly in any::<bool>(),
+        ctx in any_english_ctx(),
+    ) {
+        let parts: Vec<&str> = order.iter().map(|i| ORDER_PARTS[*i]).collect();
+        // "monthly" right before the title, its position not after it.
+        let before_title = parts.windows(2).any(|w| w[0] == "monthly" && w[1] == "pay rent");
+        let (word, rule) = match (quarterly, before_title) {
+            (false, false) => ("monthly", "month on last"),
+            (false, true) => ("every month", "month on last"),
+            (true, false) => ("quarterly", "3m on last"),
+            (true, true) => ("every 3 months", "3m on last"),
+        };
+        let input = parts.join(" ").replace("monthly", word);
+        let c = parse(&input, &ctx);
+        prop_assert_eq!(&c.title, "pay rent", "{}", input);
+        prop_assert_eq!(c.every.as_deref(), Some(rule), "{}", input);
+        prop_assert_eq!(c.due.as_deref(), Some("2027-01-31"), "{}", input);
+        prop_assert_eq!(c.start, None, "{}", input);
+    }
+}
+
+/// A context on 2026-11-25 in either English grammar, with any week start.
+fn any_english_ctx() -> impl Strategy<Value = CaptureContext> {
+    (any::<bool>(), 0i8..7).prop_map(|(gb, start)| {
+        CaptureContext::new(
+            now(),
+            Weekday::from_monday_zero_offset(start).unwrap(),
+            if gb {
+                Grammar::en_gb()
+            } else {
+                Grammar::en_us()
+            },
+        )
+    })
 }

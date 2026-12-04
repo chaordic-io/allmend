@@ -14,6 +14,7 @@ import type { StatusPick } from "./statusMenu";
 import type { RowHold } from "./pressHold";
 import { TaskRowView, type RowActions, type RowFold } from "./TaskRowView";
 import { rowKey, type TreeRow } from "./tree";
+import type { Point } from "../ui/AnchoredPopover";
 
 /** What a row's events do, given the row and its index among the shown rows. */
 export interface RowHandlers {
@@ -27,7 +28,8 @@ export interface RowHandlers {
   readonly cancelEdit: () => void;
   readonly openLink: (row: TaskRow, index: number, link: LinkRef) => void;
   readonly edit: (row: TaskRow, index: number) => void;
-  readonly moreOpenChange: (row: TaskRow, open: boolean) => void;
+  /** Its "…" menu opens or closes; `at` where a right-click opened it (R-3.6.157). */
+  readonly moreOpenChange: (row: TaskRow, open: boolean, at?: Point) => void;
   readonly statusOpenChange: (row: TaskRow, open: boolean) => void;
   readonly date: (row: TaskRow, index: number) => void;
   readonly status: (row: TaskRow, index: number, pick: StatusPick) => void;
@@ -40,6 +42,8 @@ export interface RowHandlers {
   readonly release: (row: TaskRow) => void;
   readonly give: (row: TaskRow, index: number) => void;
   readonly completeSubtasks: (row: TaskRow) => void;
+  /** Opens the "Add subtask" field under the row (R-3.6.158). */
+  readonly addSubtask: (row: TaskRow, index: number) => void;
   readonly remove: (row: TaskRow) => void;
   readonly dragStart: (row: TaskRow, event: DragEvent) => void;
   readonly dragEnd: () => void;
@@ -59,6 +63,8 @@ export interface TaskListRowProps {
   readonly hold: RowHold | undefined;
   readonly editing: boolean;
   readonly moreOpen: boolean;
+  /** Where the right-click that opened its "…" menu was (R-3.6.157); null when none did. */
+  readonly moreAt: Point | null;
   readonly statusOpen: boolean;
   /** "task-drop", "task-drop-day" or "". */
   readonly dropClass: string;
@@ -81,6 +87,7 @@ export const TaskListRow = memo(function TaskListRow({
   hold,
   editing,
   moreOpen,
+  moreAt,
   statusOpen,
   dropClass,
   measure,
@@ -138,6 +145,9 @@ export const TaskListRow = memo(function TaskListRow({
     },
     onCompleteSubtasks: () => {
       h().completeSubtasks(row);
+    },
+    onAddSubtask: () => {
+      h().addSubtask(row, i);
     },
     onDelete: () => {
       h().remove(row);
@@ -204,8 +214,9 @@ export const TaskListRow = memo(function TaskListRow({
           h().edit(row, i);
         }}
         moreOpen={moreOpen}
-        onMoreOpenChange={(open) => {
-          h().moreOpenChange(row, open);
+        moreAt={moreAt}
+        onMoreOpenChange={(open, at) => {
+          h().moreOpenChange(row, open, at);
         }}
         statusOpen={statusOpen}
         onStatusOpenChange={(open) => {

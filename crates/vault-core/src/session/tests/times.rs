@@ -31,6 +31,7 @@ fn capture(s: &mut Session, text: &str) {
             date_order: None,
             defaults: None,
             project_folder: String::new(),
+            parent: None,
         },
         &APP,
     )

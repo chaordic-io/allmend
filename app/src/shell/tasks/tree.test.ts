@@ -3,7 +3,13 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { NotePath, TaskRow } from "../../core/types";
 import { task } from "../../test/fakeCore";
-import { rowKey, subtreeKeys, taskTree } from "./tree";
+import { rowKey, subtaskFieldAfter, subtreeKeys, taskTree } from "./tree";
+
+/** The value, which the test knows is there. */
+function present<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("missing");
+  return value;
+}
 
 /** A note's tasks at the given depths (each at most one deeper than the one before), in file order. */
 function note(depths: readonly number[], path = "n.md"): TaskRow[] {
@@ -82,6 +88,30 @@ describe("R-3.6.67: subtasks nest under their parents in a list", () => {
     if (top === undefined) throw new Error("rows");
     expect([...subtreeKeys(tree, rowKey(top))]).toEqual(rows.slice(0, 3).map(rowKey));
     expect(subtreeKeys(tree, "nowhere").size).toBe(0);
+  });
+
+  it("puts \"Add subtask\"'s field after the last shown row of the row's subtree (R-3.6.158)", () => {
+    const rows = note([0, 1, 2, 1, 0]);
+    const tree = taskTree(rows);
+    const at = (i: number) => subtaskFieldAfter(tree, rowKey(present(rows[i])));
+    expect([at(0), at(1), at(2), at(3), at(4)]).toEqual([3, 2, 2, 3, 4]);
+    expect(subtaskFieldAfter(tree, "nowhere")).toBe(-1);
+    // Any nesting and folds: the row after the field (if any) is outside the subtree, at the
+    // row's level or above; every row between the row and the field is in it.
+    fc.assert(
+      fc.property(fc.array(fc.nat(4), { minLength: 1, maxLength: 30 }), fc.array(fc.boolean(), { minLength: 30, maxLength: 30 }), fc.nat(29), (depths, folds, pick) => {
+        const all = note(depths);
+        const folded = new Set(all.filter((_, i) => folds[i] === true).map(rowKey));
+        const shown = taskTree(all, { collapsed: (row) => folded.has(rowKey(row)) });
+        const start = pick % shown.length;
+        const top = present(shown[start]);
+        const end = subtaskFieldAfter(shown, top.key);
+        expect(end).toBeGreaterThanOrEqual(start);
+        for (let i = start + 1; i <= end; i += 1) expect(present(shown[i]).level).toBeGreaterThan(top.level);
+        const after = shown[end + 1];
+        if (after !== undefined) expect(after.level).toBeLessThanOrEqual(top.level);
+      }),
+    );
   });
 
   it("never shows a row twice, keeps every row it does not fold, and shows each subtask under its parent or with a breadcrumb", () => {

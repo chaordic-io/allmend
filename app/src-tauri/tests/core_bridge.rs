@@ -809,6 +809,32 @@ fn empty_folders_and_the_date_order_cross_the_bridge() -> TestResult {
     Ok(())
 }
 
+// R-3.6.158: "Add subtask" saves a capture under a task with the `parent` the UI sends (its
+// `TaskRef`): the new line is the parent's last subtask, and `>Name` stays title text.
+#[test]
+fn r_3_6_158_a_subtask_capture_crosses_the_bridge() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let parent = f.invoke(
+        "core_capture",
+        json!({ "request": { "vault": id, "text": "Plan party", "ignored": [], "locale": "en-US" } }),
+    )?;
+    let saved = f.invoke(
+        "core_capture",
+        json!({ "request": { "vault": id, "text": "Order cake p1 >website", "ignored": [], "locale": "en-US", "parent": parent["task"] } }),
+    )?;
+    assert_eq!(saved["task"]["path"], "Inbox.md");
+    assert_eq!(saved["inbox"], false);
+    let inbox = std::fs::read_to_string(f.root.join("Inbox.md"))?;
+    let at = inbox.find("- [ ] Plan party").ok_or("no parent")?;
+    let lines: Vec<&str> = inbox[at..].lines().take(2).collect();
+    assert!(
+        lines[1].starts_with("  - [ ] Order cake >website @p(high) @id("),
+        "{inbox}"
+    );
+    Ok(())
+}
+
 // R-3.10.22, R-3.3.58, R-3.7.15: Mark and Unmark as project, a new project in a folder, and a
 // capture's new `#Name` project in the folder asked for cross the bridge as the UI sends them
 // (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).

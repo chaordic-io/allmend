@@ -63,7 +63,8 @@ pub struct IndexConfig {
     /// The vault's in-between statuses, in order (`config.toml` `statuses`, R-3.1.65).
     pub statuses: Vec<String>,
     /// The folder whose notes are templates (`config.toml` `templates`, R-3.1.75): their tasks
-    /// are no tasks of the vault; their links still count.
+    /// are no tasks of the vault; their links still backlink, but no template is part of the
+    /// link graph (R-3.2.36).
     #[serde(default = "default_templates_dir")]
     pub templates_dir: String,
     /// The bookmarks note (`config.toml` `bookmarks`, R-3.3.99): its links are no edges of the
@@ -234,7 +235,7 @@ impl Index {
 
     /// Whether `path` is a template (R-3.1.75): a note in the templates folder, at any depth,
     /// letter case ignored. Its tasks are left out of every task list, query and lookup by id;
-    /// its links still count.
+    /// its links still backlink, but it is no part of the link graph (R-3.2.36).
     #[must_use]
     pub fn is_template(&self, path: &VaultPath) -> bool {
         is_template_in(&self.config.templates_dir, path)

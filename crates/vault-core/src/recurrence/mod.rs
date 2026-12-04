@@ -3,7 +3,8 @@
 //!
 //! [`Rule`] parses every form in `docs/spec/01-vault-format.md` "Recurrence"; [`next_due`]
 //! computes the next date from the due date, or from the completion date for rules ending in
-//! `!`. Month and year steps clamp to the last day of a shorter month (R-3.1.34).
+//! `!`. Month and year steps clamp to the last day of a shorter month (R-3.1.34); a month rule
+//! may fall on a day, the last day or an ordinal weekday (`month on last`, `3m on first monday`).
 
 use std::fmt;
 use std::str::FromStr;
@@ -43,8 +44,13 @@ pub enum Repeat {
         /// The unit.
         unit: Unit,
     },
-    /// `month on 15`: that day of every month, clamped to the month's last day.
-    MonthOn(u8),
+    /// `month on 15`, `3m on last`, `month on first monday`: a day of every `every`th month.
+    MonthOn {
+        /// Every how many months: 1 for `month on …`, `N` for `Nm on …` (1 to 9999).
+        every: u32,
+        /// The day it falls on in that month.
+        on: MonthDay,
+    },
     /// `year on 03-14`: that date every year, `02-29` clamped to `02-28` in common years.
     YearOn {
         /// 1 to 12.
@@ -52,6 +58,64 @@ pub enum Repeat {
         /// 1 to the month's longest length.
         day: u8,
     },
+}
+
+/// Which of a month's weekdays a rule falls on: `first` to `fourth` (every month has them) or
+/// `last`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Nth {
+    /// The first.
+    First,
+    /// The second.
+    Second,
+    /// The third.
+    Third,
+    /// The fourth.
+    Fourth,
+    /// The last (the fourth or fifth).
+    Last,
+}
+
+impl Nth {
+    /// Every ordinal, first to last.
+    pub const ALL: [Self; 5] = [
+        Self::First,
+        Self::Second,
+        Self::Third,
+        Self::Fourth,
+        Self::Last,
+    ];
+
+    /// The rule's word: `first` … `fourth`, `last`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Second => "second",
+            Self::Third => "third",
+            Self::Fourth => "fourth",
+            Self::Last => "last",
+        }
+    }
+
+    /// The ordinal a rule's word names.
+    #[must_use]
+    pub fn from_word(w: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|n| n.as_str().eq_ignore_ascii_case(w))
+    }
+}
+
+/// The day a month rule falls on (R-3.1.32).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MonthDay {
+    /// `15`: that day, clamped to the month's last day (R-3.1.34). 1 to 31.
+    Day(u8),
+    /// `last`: the month's last day.
+    Last,
+    /// `first monday` … `fourth monday`, `last friday`.
+    Weekday(Nth, Weekday),
 }
 
 /// A parsed `@every` rule (R-3.1.32). Serialised as its canonical text.
@@ -66,7 +130,7 @@ pub struct Rule {
 /// Why a string is not an `@every` rule.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "`{0}` is not a recurrence rule (day, weekday, monday[,friday…], 2d/2w/2m/2y, month on 15, year on 03-14, optionally ending in !)"
+    "`{0}` is not a recurrence rule (day, weekday, monday[,friday…], 2d/2w/2m/2y, month on 15|last|first monday, 3m on 15|last|last friday, year on 03-14, optionally ending in !)"
 )]
 pub struct RuleError(pub String);
 
@@ -105,6 +169,27 @@ fn days_in(year: i16, month: i8) -> i8 {
     Date::new(year, month, 1).map_or(28, Date::days_in_month)
 }
 
+/// `month` (1) or `Nm` (`N` from 1 to 9999): how many months a month rule steps.
+fn months(word: &str) -> Option<u32> {
+    if word == "month" {
+        return Some(1);
+    }
+    number(word.strip_suffix('m')?).filter(|n| *n >= 1)
+}
+
+/// `15`, `last`, `first monday`: the day after `on` in a month rule.
+fn month_day(words: &[String]) -> Option<MonthDay> {
+    match words {
+        [w] if w == "last" => Some(MonthDay::Last),
+        [d] => {
+            let d = u8::try_from(number(d)?).ok()?;
+            (1..=31).contains(&d).then_some(MonthDay::Day(d))
+        }
+        [nth, day] => Some(MonthDay::Weekday(Nth::from_word(nth)?, weekday(day)?)),
+        _ => None,
+    }
+}
+
 fn parse_repeat(body: &str) -> Option<Repeat> {
     let words: Vec<String> = body
         .split_whitespace()
@@ -113,9 +198,12 @@ fn parse_repeat(body: &str) -> Option<Repeat> {
     match words.as_slice() {
         [w] if w == "day" => return Some(Repeat::Day),
         [w] if w == "weekday" => return Some(Repeat::Weekday),
-        [m, on, d] if m == "month" && on == "on" => {
-            let d = u8::try_from(number(d)?).ok()?;
-            return (1..=31).contains(&d).then_some(Repeat::MonthOn(d));
+        [m, on, rest @ ..] if on == "on" && months(m).is_some() => {
+            let every = months(m)?;
+            return Some(Repeat::MonthOn {
+                every,
+                on: month_day(rest)?,
+            });
         }
         [y, on, md] if y == "year" && on == "on" => {
             let (m, d) = md.split_once('-')?;
@@ -194,7 +282,20 @@ impl fmt::Display for Rule {
                 };
                 write!(f, "{n}{u}")?;
             }
-            Repeat::MonthOn(d) => write!(f, "month on {d}")?,
+            Repeat::MonthOn { every, on } => {
+                if *every == 1 {
+                    f.write_str("month on ")?;
+                } else {
+                    write!(f, "{every}m on ")?;
+                }
+                match on {
+                    MonthDay::Day(d) => write!(f, "{d}")?,
+                    MonthDay::Last => f.write_str("last")?,
+                    MonthDay::Weekday(nth, day) => {
+                        write!(f, "{} {}", nth.as_str(), weekday_name(*day))?;
+                    }
+                }
+            }
             Repeat::YearOn { month, day } => write!(f, "year on {month:02}-{day:02}")?,
         }
         if self.from_completion {
@@ -229,6 +330,45 @@ fn clamped(year: i16, month: i8, day: u8) -> Date {
     Date::new(year, month, day).unwrap_or(Date::MAX)
 }
 
+/// The day `on` names in `year`/`month`: a day clamped to the month's last day (R-3.1.34), the
+/// last day, or an ordinal weekday (the fourth always exists; the last is the fourth or fifth).
+fn in_month(year: i16, month: i8, on: MonthDay) -> Date {
+    let Ok(first) = Date::new(year, month, 1) else {
+        return Date::MAX;
+    };
+    let nth = |n: i8, day: Weekday| first.nth_weekday_of_month(n, day).unwrap_or(Date::MAX);
+    match on {
+        MonthDay::Day(day) => clamped(year, month, day),
+        MonthDay::Last => first.last_of_month(),
+        MonthDay::Weekday(Nth::First, day) => nth(1, day),
+        MonthDay::Weekday(Nth::Second, day) => nth(2, day),
+        MonthDay::Weekday(Nth::Third, day) => nth(3, day),
+        MonthDay::Weekday(Nth::Fourth, day) => nth(4, day),
+        MonthDay::Weekday(Nth::Last, day) => nth(-1, day),
+    }
+}
+
+/// The first day on or after `from` that `repeat` falls on (R-3.7.8: a capture's first due
+/// date from its "starting" date): `from` itself for a rule that names no day (`day`, an
+/// interval), else the first such day in any month (an `Nm on …` rule's months count from that
+/// first due date), else the next date after the day before.
+#[must_use]
+pub fn first_on_or_after(repeat: &Repeat, from: Date) -> Date {
+    let every_month;
+    let repeat = match repeat {
+        Repeat::Day | Repeat::Interval { .. } => return from,
+        Repeat::MonthOn { on, .. } => {
+            every_month = Repeat::MonthOn { every: 1, on: *on };
+            &every_month
+        }
+        other => other,
+    };
+    match from.yesterday() {
+        Ok(before) => next_after(repeat, before),
+        Err(_) => from,
+    }
+}
+
 /// The next date strictly after `base` for `rule` (R-3.1.33, R-3.1.34). `base` is the due date,
 /// or the completion date for a `!` rule or a task without a due date: see [`next_due`].
 #[must_use]
@@ -246,13 +386,14 @@ pub fn next_after(repeat: &Repeat, base: Date) -> Date {
                 Unit::Year => add_months(base, 12 * n),
             }
         }
-        Repeat::MonthOn(day) => {
-            let this = clamped(base.year(), base.month(), *day);
+        Repeat::MonthOn { every, on } => {
+            // The base's own month first, then every `every`th month after it (R-3.1.33).
+            let this = in_month(base.year(), base.month(), *on);
             if this > base {
                 this
             } else {
-                let next = add_months(base.first_of_month(), 1);
-                clamped(next.year(), next.month(), *day)
+                let next = add_months(base.first_of_month(), i64::from(*every));
+                in_month(next.year(), next.month(), *on)
             }
         }
         Repeat::YearOn { month, day } => {

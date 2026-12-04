@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NotePath, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
-import { present, ready, renderApp, rowOf, showInbox } from "../../test/render";
+import { notesTreeRow, present, ready, renderApp, rowOf, showInbox } from "../../test/render";
 import { settle } from "../../test/settle";
 import { rememberNote, recentNotes } from "../notes/recent";
 import { asksForMenu, inEditableText, installContextMenuRule, onNativeContextMenu } from "./contextMenu";
@@ -291,11 +291,7 @@ describe("R-3.6.148: right-click in the app", () => {
 
 describe("R-3.6.148: the context menus the app had keep opening as they did", () => {
   it("the notes tree's row menu, by right-click and by Shift+F10 (R-3.6.41)", async () => {
-    at("#/notes");
-    renderApp({ core: createDemoCore({ conflicts: false }) });
-    await ready();
-    const tree = await within(sidebar()).findByRole("tree", { name: en["nav.notes"] });
-    const row = await within(tree).findByRole("treeitem", { name: "Landing page" });
+    const row = await notesTreeRow(createDemoCore({ conflicts: false }), "Landing page");
     expect(rightClick(row)).toBe(false);
     expect(menuItems(say(en["notes.actions"], { name: "Landing page" }))).toEqual(expect.arrayContaining([en["notes.rename"], en["notes.moveTo"], en["link.copy"], en["notes.delete"]]));
     await userEvent.keyboard("{Escape}");

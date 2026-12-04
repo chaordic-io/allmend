@@ -305,16 +305,23 @@ The rules below are the binding form of the parts built in `vault-core` (`paths`
 
 - **R-3.1.32** An `@every` rule is one of: `day`; `weekday`; one or more weekday names separated by
   commas (`monday,thursday`); `N` followed by `d`, `w`, `m` or `y` with `N` from 1 to 9999 (`2w`);
-  `month on D` with `D` from 1 to 31; `year on MM-DD` with a date that exists in a leap year
-  (`year on 02-29`); each optionally followed by `!`. Words are case-insensitive, spaces around and
+  `month on P` and, every N months, `Nm on P` (N from 1 to 9999; `1m on P` is written `month on
+  P`), where `P` is a day `D` from 1 to 31, `last` (the month's last day), or an ordinal `first`,
+  `second`, `third`, `fourth` or `last` and a weekday (`month on first monday`, `3m on last`,
+  `2m on last friday`; there is no `fifth`, which not every month has); `year on MM-DD` with a
+  date that exists in a leap year (`year on 02-29`); each optionally followed by `!`
+  (docs/proposals/recurrence-phrases.md; docs/decisions/2026-12-04-capture-reads-repeat-words-and-positions-and-starting-is-a-r.md). Words are case-insensitive, spaces around and
   between words are ignored, and weekday names may be shortened to their first three letters. The canonical text is lowercase with full weekday names in
-  week order (`Friday, mon` → `monday,friday`). `0d`, `every monday`, `month on 32`, `year on 02-30`
-  are invalid.
+  week order (`Friday, mon` → `monday,friday`). `0d`, `every monday`, `month on 32`, `year on 02-30`,
+  `month on fifth monday`, `month on last day`, `0m on 1` and `3w on 1` are invalid.
 - **R-3.1.33** The next due date counts from the task's `@due` date, or from the completion date
   when the rule ends in `!` or the task has no valid `@due`, and is strictly after it: `day` +1
   day; `weekday` the next Monday–Friday; weekday names the next
-  listed day; `Nd`/`Nw` +N days/weeks; `Nm`/`Ny` +N months/years (R-3.1.34); `month on D` the next
-  day `D`; `year on MM-DD` the next such date. A date from `@due` stays on its schedule even if it
+  listed day; `Nd`/`Nw` +N days/weeks; `Nm`/`Ny` +N months/years (R-3.1.34); `month on P` the next
+  such day (the next day `D`, the next month's end, the next first Monday); `Nm on P` that day in
+  the month it counts from when it is still to come there, else in the month N months on
+  (`3m on last` from 31 January is 30 April; from 15 January it is 31 January); `year on MM-DD`
+  the next such date. A date from `@due` stays on its schedule even if it
   is still in the past (`@due(2026-01-05) @every(1w)` completed on 2026-11-25 → `2026-01-12`). A
   `@due` with a time keeps its time of day: a floating time as written; a time in UTC or with an
   offset its local time in the completer's zone, its date there being the date counted from, and
@@ -322,7 +329,8 @@ The rules below are the binding form of the parts built in `vault-core` (`paths`
 - **R-3.1.34** Month and year steps clamp the day to the last day of a shorter month: 31 January
   `+1m` is 28 February (29 in a leap year), 29 February `+1y` is 28 February. The next step counts
   from the clamped date (28 February `+1m` is 28 March);
-  `month on 31` keeps the 31st where it exists. `year on 02-29` falls on 28 February in common
+  `month on 31` and `Nm on 31` keep the 31st where it exists. `month on last` is each month's
+  own last day (28 February, 29 in a leap year). `year on 02-29` falls on 28 February in common
   years.
 - **R-3.1.35** When a next instance is made, `@start` and `@remind` values move by the same number
   of days as `@due` (from the old `@due`, or from the completion date without one), keeping their
@@ -764,8 +772,9 @@ them)
   runs none of its task checks on them (tokens, statuses, ids, recurrence, blockers), and a link with
   a `{{…}}` in it is no broken link there. Its other links count as any note's: they backlink, are
   linted and are rewritten on renames (R-3.1.49) (assumed 2026-11-30, not confirmed: notes-round
-  §Q2 (a)). A changed `templates` setting takes effect without parsing a note again (the index
-  rebuilds its derived tables).
+  §Q2 (a)), but a template is no part of the link graph, its counts or its health lists (R-3.2.36).
+  A changed `templates` setting takes effect without parsing a note again (the index
+  rebuilds its derived tables and the link graph).
 - **R-3.1.76** Expanding a template (`vault_core::format::template`, pure): `{{title}}` (the new
   note's name, or the title of the note the text goes into), `{{date}}` (ISO `YYYY-MM-DD`, today as
   the session sees it, R-3.1.62, or the daily note's day), `{{time}}` (`HH:MM`, 24 h),
@@ -1228,13 +1237,23 @@ from the files and history and can be rebuilt; nothing new is written into the v
   then in path order; *untouched* notes, whose last change in history is older than `months`
   months of 30 days (default 6), or that history has no change of, those first, then the longest
   untouched (assumed 2026-12-01, not confirmed: a month is 30 days, and the default 6). The
-  starter notes (`AGENTS.md`, `Inbox.md`, the views) are notes like any other.
-- **R-3.2.37** The graph is asked for in bounded parts. A *neighbourhood*: the notes within
+  starter notes (`AGENTS.md`, `Inbox.md`, the views) are notes like any other. Templates are the
+  exception (product owner, 2026-12-04; docs/decisions/2026-12-04-templates-are-no-part-of-the-link-graph-and-its-note-stats.md): a note in the templates
+  folder (R-3.1.75, any depth, the starter templates of R-3.1.88 or any other) is no part of the
+  graph: no node, its links no edges and never broken, a link to it neither an edge nor broken,
+  and it is in none of the counts (notes, links, broken links, orphans) or health lists (orphans,
+  broken links, hubs, untouched) (assumed 2026-12-04, not confirmed: these details). Its links
+  still backlink (R-3.1.75); a procedure (R-3.1.77) is a note of the graph like any other. A note
+  moved into or out of the templates folder, or a changed `templates` setting, takes it out of the
+  graph or puts it back at once.
+- **R-3.2.37** The graph is asked for in bounded parts, over its notes (no template, R-3.2.36).
+  A *neighbourhood*: the notes within
   `depth` links of a centre note (1 to 3, default 1), in or out, at most `max_nodes` nodes (default
   and most 2,000), the most linked first at each depth, then path order, the centre first; with
   `tasks`, the centre's tasks are nodes too, a link written in one of them starts at it, a task
   link to one ends at it, and its `@blocked-by` blockers are edges to the blocker (its note when
-  that is another note in the answer). An *overview* of the notes a filter covers (`folder`,
+  that is another note in the answer). A template's neighbourhood is the template alone, with
+  no edges (assumed 2026-12-04, not confirmed). An *overview* of the notes a filter covers (`folder`,
   letter case ignored; `tag`, nested tags included as `#` terms match them): every note and the
   links between them when there are at most `max_nodes` (default 2,000, at most 10,000); else one
   cluster per folder directly under the filter's folder, with its note count and its links in from
@@ -3033,7 +3052,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   priority (high, medium, low or none, `set_priority`),
   project (the triage picker, `set_project`; it offers no "None"), assignees (added through the
   assignee combobox over the vault's people list, R-3.6.122, removed one by one), repeat (doesn't repeat, every day, every weekday, weekly on chosen days, every
-  N days, weeks, months or years, monthly on a day, yearly on a date, optionally counted from
+  N days, weeks, months or years, monthly or every few months (every how many months, and on a
+  day of the month, on the last day, or on the first to fourth or last of a weekday), yearly on a date, optionally counted from
   completion; written as the canonical `@every` value, with the rule in words below) and reminders
   (a date and time each, `@remind`) through `update_task`, and the description (saved when the field
   is left, trailing empty lines dropped; `set_description`). It shows where the task is written (a
@@ -3437,8 +3457,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   cursor moves to it. Enter on an empty item removes its marker (and checkbox), leaving a plain line,
   which ends the list. Enter pressed before the core has parsed the latest edit puts the line break in
   at once and makes it what it would have been once the parse arrives, keeping what was typed after it.
-  Tab moves a list item, with the lines under it, in under the item before it (to that item's text
-  column, or one more tab where the note indents with tabs); Shift+Tab moves it out to its parent's
+  Tab moves a list item, with the lines under it, in under the item before it (to the column after
+  that item's marker, "- " or "1. ", never after a task's "[ ] ", which would make the line text
+  rather than a nested item: so under `- [ ] a` it indents two spaces, as typing them does, product
+  owner 2026-12-04; or one more tab where the note indents with tabs); Shift+Tab moves it out to its parent's
   indentation; where it can't move, the key does nothing, and off a list item Tab moves the focus as
   usual (docs/decisions/2026-11-27-a-formatting-toolbar-styling-on-every-edit-and-lists-that-co.md).
   In the live view a numbered item's marker shows as written (`1.`, `2)`), never as a bullet; only
@@ -3597,7 +3619,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   A list default (`defaults.priority`) and a chip name the level ("Priority: High").
 - **R-3.6.60** The sidebar's Projects list (in its Tasks tab, R-3.6.1) lists the active and paused
   projects (paused counts as active, docs/proposals/project-archiving.md), with no filter: no
-  stored choice changes it; a paused one is named so ("Paused"). The Projects page has a status
+  stored choice changes it; a paused one is named so ("Paused"). Each row ends with the number of
+  its open tasks (`ProjectSummary.open_tasks`, sub-projects included), muted, none when there are
+  none; a screen reader hears it as the row's description ("3 open tasks") (product owner
+  2026-12-04: "an indicator of how many open tasks each project has"; the placement, the muted
+  number and nothing at zero assumed 2026-12-04, not confirmed). The Projects page has a status
   filter above its list, "Active · Done · Archived · All", a segmented control as R-3.6.45's (a
   radio group; arrow keys move and choose), the page's own choice: default Active, remembered on
   the device (storage that refuses means Active). Active lists active and paused projects, Done
@@ -3632,7 +3658,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   The `>` picker leaves out a closed project's own `index.md` and offers the other notes in its
   folder; the labels "Done" and "Archived" are on the search page, not in quick open (R-3.6.54),
   whose list stays as it is (product owner, 2026-11-28).
-- **R-3.6.61** A project's menus (the "…" and right-click of its row in the sidebar, where right-click adds Open, Open in new tab and Open to the side first, R-3.6.148, the "…" on its
+- **R-3.6.61** A project's menus (the "…" and right-click of its row in the sidebar, where right-click adds Open, Open in new tab and Open to the side first, R-3.6.148; with a pointer that "…" sits inside the row's end, shown on hover and focus, so a sidebar project row is as high as its name, as a bookmark's is, product owner 2026-12-04; the "…" on its
   page, its folder's menu in the notes tree, R-3.6.42, shown there for a closed project when the
   Notes menu shows closed projects, R-3.6.60) offer, by its shown status (its own, or
   closed through a project it rolls up into, R-3.1.67; a project closed only through an outer one
@@ -3808,6 +3834,45 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   on a parent, whether its subtasks are shown. Dragging a parent moves its subtree (R-3.1.44); the
   rows of its own subtree are no drop target (the core refuses that move too). Printing prints the
   rows nested, every parent unfolded (docs/decisions/2026-11-29-task-lists-are-an-aria-tree-and-the-index-keeps-each-note-s-.md).
+- **R-3.6.158** "Add subtask" (product owner, 2026-12-04: "it would be good to have an "add
+  sub-task" selection in the context menu for tasks";
+  docs/decisions/2026-12-04-add-subtask-in-a-task-s-menu-an-inline-field-under-the-task.md): a task
+  row's "…" menu, and so its right-click menu (R-3.6.148), offers **Add subtask**, first, on a task
+  that counts as open: its own checkbox open and not closed with a done or cancelled task above it
+  (R-3.2.41; a subtask under a closed task would count as closed at once, so a done or cancelled
+  task offers none; assumed 2026-12-04, not confirmed). It opens an inline capture field in the
+  list under the task, after the last row of its subtree as shown (so each new subtask, which goes
+  last, shows right above the field), indented one level deeper than the task as its subtasks are,
+  with the task's subtasks unfolded (R-3.6.67) (placement after the subtree: assumed 2026-12-04,
+  not confirmed). The field is read as an "Add task" row's (R-3.6.44, R-3.6.18): dates, times,
+  priority, recurrence and `@` assignees become chips and tokens, and the status button sets a
+  status (R-3.6.57); but `>Name` and `#Name`, which would put the task in another note or project
+  or make a project, stay title text (their chips are turned back into text, `#Name` saved as
+  `\#Name`, R-3.7.14) and their pickers are not offered. The list's defaults for the task's group
+  (R-3.6.44: Today's due today, a day's date in Upcoming) apply as on that group's "Add task" row,
+  without the project (the subtask goes under its parent) (assumed 2026-12-04, not confirmed), and
+  the field says what they give. Enter saves it through the core's `capture` with `parent` (the
+  task's address, `CaptureRequest.parent`) as the task's last subtask, keeps the field open and
+  empty for the next one, and the list shows it; Escape, Cancel or Enter on an empty field closes
+  the field, selects the task's row and gives the list the focus back; the list's keys never act
+  on what is typed or pressed there, its buttons included. The field stays with its task while it
+  is open (by the task's `@id`, so a line added above it in the note doesn't move it to another
+  task; a task without one closes it if another task takes its line), and closes when the task is
+  completed or cancelled, or leaves the list, for the reason the menu offers none then; but never
+  with text typed in it, which is never thrown away unasked: the field stays (under the task, or
+  at the list's top when the task has left it), says "“<title>” is closed now, so it can't take a
+  subtask. Your text is still here." for a task seen completed or cancelled, or "“<title>” is no
+  longer in this list, so the subtask can't be added here. Your text is still here." for one that
+  only left the list (rescheduled out of the view, folded away, or completed elsewhere: the list
+  can't tell which, so it never claims the task closed; review question app-ui-tasks#2), adds
+  nothing, and goes only on Escape or Cancel (review
+  question delta2#1, answered by the main session on the owner's standing rule "no data loss,
+  ever"; assumed 2026-12-04, not confirmed). The core writes only the new line, after the task's subtree, at its
+  subtasks' indentation (the canonical two spaces under a `- [ ]` task, 01 "Structure";
+  R-3.1.43's "last subtask of a task"), with a new `@id`; the task's own line is untouched. With
+  `parent`, the core reads `>Name` and `#Name` as text whatever the request's chips say, ignores
+  the defaults' project, and refuses a parent it can't find (`notFound`, another vault included).
+  No key opens the field (none is added to the list's keys, R-3.6.14).
 - **R-3.6.68** Every task list's bar has "Assigned to" beside "To do · Done · All" (R-3.6.45): a
   select of Anyone (the default), Me, Unassigned, then everyone assigned in the list's vaults
   (`listAssignees`, R-3.2.33), each named from the people list (R-3.10.45): a display name
@@ -4056,10 +4121,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   offers a **colour scheme** beside the **mode** (System, Light or Dark, R-3.6.8): Meadow (an alpine
   meadow's green), Lake (blue), Slate (neutral graphite), Heather (purple), Clay (warm, an
   orange-brown) and High contrast, each with a light and a dark version, each shown as a small
-  picture of the app in its own colours in the mode shown now. Meadow is the default for a device
-  that has picked none, and all six are kept (assumed 2026-12-04, not confirmed); the owner has not
-  yet picked from the screenshots, and changing the default is the one line `DEFAULT_SCHEME` in
-  app/src/theme/theme.ts. The pick
+  picture of the app in its own colours in the mode shown now. Lake is the default for a device
+  that has picked none (product owner 2026-12-04: "Let's make Lake the default theme."; decision
+  2026-12-04-lake-is-the-default-colour-scheme), and all six are kept (assumed 2026-12-04, not
+  confirmed). The default is the one line `DEFAULT_SCHEME` in app/src/theme/theme.ts. The pick
   applies at once, is remembered on the device as the theme is (never in a vault), and is kept
   through a change of mode, the system's included. A scheme is data: a light and a dark token set
   over the same custom properties (the page, surfaces, sidebar, text, muted text, borders, accent,
@@ -4137,7 +4202,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   can be typed in, and the note editor's text, not its widgets), where the system's menu stays: it
   alone offers spelling suggestions and Paste (no API gives the page either). Right-click, the menu
   key and Shift+F10 on the focused item open the app's own menu (the app's one menu: the arrows
-  move, Escape closes it and gives the item the focus back):
+  move, Escape closes it and gives the item the focus back; a right-click opens it where the
+  pointer was, R-3.6.157):
   - a place in the sidebar (Inbox, Today, Upcoming, Views, Projects, Agents, Changes, Insights,
     Settings, Recently deleted): **Open** (as a click), **Open in new tab** and **Open to the
     side** (R-3.6.107);
@@ -4154,6 +4220,22 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   opened (a table cell's row menu, R-3.6.65) and keeps the system's own long-press menu back. Every
   context action the app had keeps working as it did (product owner: "as long as we do not remove
   context actions where we have intentionally added them").
+- **R-3.6.157** A menu opened by a right-click opens where the pointer was (product owner,
+  2026-12-04: "in the task view, the context menu always pops up at the far end of the task, not
+  where the cursor is"; docs/decisions/2026-12-04-a-right-click-s-menu-opens-where-the-pointer-was.md):
+  on a task row, a sidebar place, project or recent note, a notes-tree row: every place
+  R-3.6.148 gives the app's own menu. Its top-left corner is at the pointer, the menu below and to
+  the right of it; where that would cross the window's right edge it moves left until it fits,
+  where it would cross the bottom edge it opens above the pointer instead (its bottom at the
+  pointer), and where neither below nor above has room for all of it, its bottom is at the
+  window's bottom edge, its top never above the window's top edge. It is placed by the size it is
+  drawn at, so longer labels (a German menu) never push it past an edge (assumed 2026-12-04, not
+  confirmed: shift left at the right edge rather than open to the pointer's left). Opened by the
+  menu key, Shift+F10 or its "…" button, a menu stays where it opened before: below its button or
+  its row. The arrows, Escape, choices and where the focus goes back are as R-3.6.148 says,
+  whichever way it was opened (a task row's menu opened by a right-click gives its "…" the focus
+  back, as before). One component places every menu (`AnchoredMenu`): a task row's and a project's
+  "…" menu (`RowMenu`) take the pointer's point when a right-click opened them.
 - **R-3.6.149** The vault menu (docs/proposals/vault-menu.md;
   docs/decisions/2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.md): the
   vault's name at the sidebar's top (R-3.6.1) is a menu button (the WAI-ARIA menu button pattern,
@@ -4976,7 +5058,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.125** The local graph (docs/proposals/insights.md §3.2, step 2; every §Q answer the
   recommendation, product owner 2026-11-28; decision
   2026-12-01-graphs-are-drawn-with-d3-force-in-a-worker-svg-locally-and-c) is a "Local graph"
-  section of a note's side panel, below "Linked from": the note's neighbourhood (R-3.2.37, depth 1,
+  section of a note's side panel, below "Linked from" (for a template, which is no part of the
+  link graph, R-3.2.36, it says "Templates aren't part of the link graph." and asks for nothing;
+  assumed 2026-12-04, not confirmed): the note's neighbourhood (R-3.2.37, depth 1,
   "Two links away" a toggle for depth 2, its tasks as small nodes, at most 300 nodes) drawn as SVG,
   laid out by d3-force in a worker of the app's own (in the page where no worker can run), drawn
   at once where the layout settles, with no frames on the way (assumed 2026-12-04, not confirmed;
@@ -5013,7 +5097,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   move between nodes as in R-3.6.125, each node's name read out as it is reached, a ring marking
   it, Enter opens or expands, + and − zoom. "Show as list" lists its nodes, folders first then the
   most linked, 100 at a time ("Show more"), each a link or an "Open folder" button.
-- **R-3.6.128** The Notes tab: the notes stats (R-3.2.36: notes, links, broken links, orphans) and
+- **R-3.6.128** The Notes tab: the notes stats (R-3.2.36: notes, links, broken links, orphans;
+  templates left out) and
   the note health lists, each with a line saying what it holds: Broken links (each note at the
   link's line, "Gone on line 7"), Orphans, Hubs ("42 links in") and Untouched (an "Untouched for"
   choice of 1, 3, 6, 12 or 24 months, default 6; "Last changed <date>" or "No change
@@ -5138,7 +5223,10 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   is text), "noon", "midday", each optionally after "at". A time next to a date (either side) is
   that date's time. A time elsewhere sets the time of a due date that has none. A time with no date
   is today, or tomorrow once that time has passed; but with an `every` phrase and no date it stays
-  text, and no first occurrence is computed; likewise with a
+  text, and no first occurrence is computed, unless the rule gets a first due date (R-3.7.8): the
+  time then joins it, and a first due date found from today moves to the rule's next day once
+  that time has passed today ("pay rent monthly on the 25th 9am" on the 25th at 10:00 is due the
+  next month's 25th at 09:00); likewise with a
   start phrase ("starting monday 9am", "from friday 3pm") and no due date it stays text, so no due
   date before the start is made up.
 - **R-3.7.6** Priority: `p1`, `p2`, `p3` and `!1`, `!2`, `!3` set `@p(high)`, `@p(medium)` and
@@ -5148,7 +5236,37 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   [N|other] day|week|month|year" (`Nd`/`Nw`/`Nm`/`Ny`, 1 when no number), the format's own `2w`,
   "every month on [the] 1[st]" (`month on 1`), "every year on 12-24|24 dec|dec 24" (`year on 12-24`).
   A `!` right after the rule, or "from completion" / "after completion", adds the `!` suffix.
-- **R-3.7.8** "from <date>" and "starting <date>" set `@start`. "remind me <when>" and "remind
+  Repeat words are the same rules: "daily" (`day`), "weekly" (`1w`), "monthly" (`1m`),
+  "quarterly" (`3m`), "yearly" and "annually" (`1y`), and in en-GB "fortnightly" (`2w`). A repeat
+  word is a repeat only where its position, its completion suffix, another phrase, punctuation
+  or the end of the line follows it; before title text it is that text's adjective and stays text
+  ("Write weekly report", "Quarterly review"; R-3.7.2). A position places a month, weekly or yearly
+  rule in its period: "[on] [the] first|last day", "[on] [the] first|second|third|fourth|last
+  <weekday>" (`1st` to `4th` too) or "on [the] <day>", each optionally followed by "of [the]
+  month|quarter|week|year". Every N months it gives `Nm on …` ("quarterly on the last day" is
+  `3m on last`, "monthly on the first monday" `month on first monday`, "every 2 months on the
+  15th" `2m on 15`; the first day is `1`); weekly, the first and last day are the vault's
+  `week_start` and the day before it (Monday: `monday` and `sunday`); yearly, `year on 01-01` and
+  `year on 12-31`. "of the quarter" fits only a rule of three months, "of the week" only a weekly
+  one, and so on; a position that does not fit its rule, or "every 2 weeks" with a day, stays
+  text. Right after its rule the "on" may be left out ("quarterly first day of the month");
+  elsewhere in the line a position needs its "on" or its period, and is its own chip (field
+  `every`). Positions are read only in a line with a rule, so "Meet on the first monday" keeps
+  its due date. Rule, position and "starting" may come in any order, before or after the title
+  ("starting 30 jan pay rent monthly on the last day" is "pay rent monthly on the last day
+  starting 30 jan") (docs/proposals/recurrence-phrases.md; docs/decisions/2026-12-04-capture-reads-repeat-words-and-positions-and-starting-is-a-r.md).
+- **R-3.7.8** "from <date>" and "starting <date>" set `@start`, except in a line with a repeat (a
+  rule phrase, or a typed `@every`) and no due date (a phrase or a typed `@due`): there they set
+  the first due date, the first day the rule falls on from that date, and their chip is a due
+  chip ("Pay rent quarterly on the last day starting 30th of Jan" is `@every(3m on last)
+  @due(2027-01-31)`; `day` and an interval fall on the date itself; an `Nm on …` rule on its first
+  such day in any month, its months counted from there). A rule a position placed in its period
+  ("on the last day", "on the 15th", "on 24 dec"), with no due date and no start date, gets its
+  first day from today as the due date ("Pay rent monthly on the last day" on 25 November is due
+  30 November); a rule without a position ("every monday", "daily", "every 2 weeks") gets none,
+  as before (assumed 2026-12-04, not confirmed: the product owner's "important recurring tasks
+  get a first due date" read as the rules that name their day in the period; docs/decisions/2026-12-04-capture-reads-repeat-words-and-positions-and-starting-is-a-r.md).
+  "remind me <when>" and "remind
   <when>" add an `@remind` (repeatable); a reminder with a day and no time gets the context's default
   time, 09:00, and one with a time and no day is today, or
   tomorrow once it has passed.
@@ -5167,7 +5285,7 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   may then take the field. Turning every chip back, repeatedly, gives the input as the title.
 - **R-3.7.12** One parser for every locale; the words are per-locale grammar data
   (docs/decisions/2026-11-25-locale-variants-register-and-capture-parsing.md). en-US and en-GB ship
-  at launch and differ only in the numeric date order. Which grammar a locale without one uses is
+  at launch and differ only in the numeric date order and en-GB's "fortnightly" (R-3.7.7). Which grammar a locale without one uses is
   the caller's choice. The app chooses it from a table of UI locales (app/src/i18n/locales.ts):
   en-US and en-GB use their own, every other launch locale uses day-first en-GB. A capture preview
   and save take an optional `date_order` (`dmy`, `mdy`, `ymd`; null or absent: the grammar's own),
@@ -5452,7 +5570,10 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   naming the project the `#Name` creates (its title, folder name or key, as it will have them)
   is that project, not `notFound`. A refused capture creates no project. A project task
   goes into the project's `index.md` (R-3.1.43). The result lists every history change it made,
-  in order (`changes`).
+  in order (`changes`). With `parent` (a task's address, "Add subtask", R-3.6.158) the task goes
+  under that task as its last subtask: `>Name` and `#Name` are read as title text (never a
+  target, never a new project), the default project is not used, and an address naming no task, or
+  a task of another vault, is `notFound`.
 - **R-3.10.9** Replaying note changes that may not have reached the storage (each a note's text
   before and after) as the caller: a note that already has the intended text is left alone; one
   that still has the text before gets the intended text; one changed since gets the change merged
@@ -5577,7 +5698,9 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
 - **R-3.10.21** A task row gives `cancelled` (the `@cancelled` date) and `recurrence`: for an
   `@every` rule that reads, its canonical text (`rule`), what it repeats on (`repeat`: `day`,
   `weekday`, `weekdays` with `days` as `mon` … `sun`, `interval` with `n` and `unit` `day` … `year`,
-  `month_on` with `day`, `year_on` with `month` and `day`), `from_completion` (`!`) and `next`, the
+  `month_on` with `every` and `day`, `month_last` with `every`, `month_weekday` with `every`, `nth`
+  (`first` … `fourth`, `last`) and `day` (`mon` … `sun`), `year_on` with `month` and `day`; a month
+  rule's `every` is 1 when absent), `from_completion` (`!`) and `next`, the
   due date completing the task today would give the next instance (R-3.1.33); null otherwise, while
   `recurring` still says the task has an `@every`. `set_repeat { task, repeat, from_completion }`
   takes the same parts (`repeat` null removes the rule) and writes the canonical `@every` text, so

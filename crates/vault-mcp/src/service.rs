@@ -1200,6 +1200,7 @@ fn capture(s: &mut Session, a: &args::Capture, actor: &Actor) -> Result<Value, T
         date_order: None, // agents write ISO dates; the locale's order reads any other
         defaults: None,
         project_folder: String::new(), // a new `#Name` project is made at the vault's root (R-3.3.58)
+        parent: None,
     };
     let prepared = s.prepare_capture(&request, actor)?;
     let (task, target) = (&prepared.task, &prepared.target);

@@ -607,7 +607,7 @@ fn steal_if_armed(root: &Path) {
 fn r_3_3_7_lost_lock_is_a_conflict_and_retried() {
     // R-3.3.7, R-3.3.6
     let dir = tempfile::tempdir().unwrap();
-    let mut seams = across_kernels(150, 30);
+    let mut seams = across_kernels(HOOKED_LEASE_MS, 50);
     seams.before_write = Some(steal_if_armed);
     let fs: Arc<dyn Fs> = Arc::new(NativeFs::portable(dir.path()).with_seams(seams));
     let vault = Vault::init(
@@ -674,10 +674,16 @@ fn steal_other_if_armed(root: &Path) {
     }
 }
 
+/// The lease of the tests whose lock is taken over by a hook, not by time: long enough that a
+/// heartbeat held up by a loaded machine (more than half a lease without a beat counts as lost,
+/// `Shared::check`) never loses it on its own, short enough that a retry waits out the other
+/// folder's lease quickly. 150 ms once failed a retried folder rename under load (2026-12-04).
+const HOOKED_LEASE_MS: u64 = 1_000;
+
 /// A test vault on real folders whose kernel lock does not reach other writers, with `hook`
 /// run before every checked write.
 fn vault_with_hook(dir: &Path, hook: fn(&Path)) -> Vault {
-    let mut seams = across_kernels(150, 30);
+    let mut seams = across_kernels(HOOKED_LEASE_MS, 50);
     seams.before_write = Some(hook);
     let fs: Arc<dyn Fs> = Arc::new(NativeFs::portable(dir).with_seams(seams));
     Vault::init(

@@ -3568,9 +3568,12 @@ fn r_3_3_108_stats_and_graph_from_the_command_line() {
     std::fs::write(d.join("a/One.md"), "# One\n\n[[Hub]] and [[Nowhere]].\n").unwrap();
     std::fs::write(d.join("a/Two.md"), "# Two\n\n[[Hub]]\n").unwrap();
     let both = ok(d, &["stats"]);
-    // Init writes eight starter templates (R-3.3.3, R-3.1.88): notes, and orphans, too.
+    // Init writes eight starter templates (R-3.3.3, R-3.1.88), which are no notes of the graph
+    // (R-3.2.36; decision 2026-12-04-templates-are-no-part-of-the-link-graph-and-its-note-stats,
+    // which changed this from 16 notes and 13 orphans): AGENTS.md, Inbox.md, the three views and
+    // the three notes above.
     assert!(
-        both.starts_with("Notes: 16, links: 2, broken links: 1, orphans: 13\n"),
+        both.starts_with("Notes: 8, links: 2, broken links: 1, orphans: 5\n"),
         "{both}"
     );
     assert!(both.contains("Tasks: "), "{both}");

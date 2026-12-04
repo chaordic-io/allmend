@@ -323,11 +323,12 @@ Any other `@key(value)` is kept as a custom field and can be queried with `field
 ## Recurrence
 
 `@every(...)` takes `day`, `weekday`, weekdays (`monday,thursday`), an interval (`3d`, `2w`,
-`6m`, `1y`), `month on 1` or `year on 12-24`. A trailing `!` counts from the completion date
-instead of the due date (`@every(2w!)`). Completing the task inserts the next instance directly
-above it, with a new `@id` and `@prev(...)` pointing at the done one; a done recurring task that
-nothing points at with `@prev` gets its next instance when the vault is next read. Don't delete
-done instances that a `@prev(...)` points at.
+`6m`, `1y`), `month on 1`, `month on last`, `month on first monday` (`first` to `fourth`, or
+`last`), the same every N months (`3m on last`, `2m on 15`) or `year on 12-24`. A trailing `!`
+counts from the completion date instead of the due date (`@every(2w!)`). Completing the task
+inserts the next instance directly above it, with a new `@id` and `@prev(...)` pointing at the
+done one; a done recurring task that nothing points at with `@prev` gets its next instance when
+the vault is next read. Don't delete done instances that a `@prev(...)` points at.
 
 ## Links
 
@@ -667,6 +668,50 @@ mod tests {
                 "{query}"
             );
             crate::query::parse(query).unwrap_or_else(|e| panic!("`{query}`: {e:?}"));
+        }
+    }
+
+    #[test]
+    fn the_guide_s_recurrence_rules_parse() {
+        // CLAUDE.md "Claims match the code" (review finding vault-core-vault-history#1, second
+        // run): every `@every` rule the guide's Recurrence section teaches is one the recurrence
+        // parser reads; the words between (`first`, `last`, `!`, `@id`, `@prev`) are not rules.
+        let section = GUIDE_REFERENCE
+            .split("## Recurrence\n\n")
+            .nth(1)
+            .unwrap()
+            .split("\n## ")
+            .next()
+            .unwrap();
+        let words = [
+            "first",
+            "fourth",
+            "last",
+            "!",
+            "@id",
+            "@prev",
+            "@every(...)",
+            "@prev(...)",
+        ];
+        let mut rules = 0;
+        for code in backticked(section) {
+            if words.contains(&code) {
+                continue;
+            }
+            let rule = code
+                .strip_prefix("@every(")
+                .and_then(|r| r.strip_suffix(')'))
+                .unwrap_or(code);
+            rule.parse::<crate::recurrence::Rule>()
+                .unwrap_or_else(|e| panic!("`{rule}`: {e:?}"));
+            rules += 1;
+        }
+        assert!(rules >= 14, "{rules}");
+        // `first` to `fourth`, and `last`, each name a weekday of the month.
+        for nth in ["first", "second", "third", "fourth", "last"] {
+            let rule = format!("month on {nth} monday");
+            rule.parse::<crate::recurrence::Rule>()
+                .unwrap_or_else(|e| panic!("`{rule}`: {e:?}"));
         }
     }
 

@@ -375,8 +375,9 @@ describe("06 \"Task views\": row actions and editing the title in place", () => 
     const menu = screen.getByRole("menu");
     // Take this (R-3.6.70: an open task nobody holds), Give this to an agent (an open task,
     // R-3.6.85 adds it to the menu), Open note, Promote to note, Delete.
-    // "Copy link" (R-3.6.100) is one more item before Delete, which stays last.
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    // "Copy link" (R-3.6.100) is one more item before Delete, which stays last, and "Add subtask"
+    // (R-3.6.158, an open task) one more, first.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(within(menu).getByRole("menuitem", { name: en["task.delete"] })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(lastOps(core)[0]).toMatchObject({ kind: "delete_task" });
@@ -597,7 +598,7 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     const { core, panel, repeat } = await panelFor("Pick a CMS #web");
     const d = new Date(`${today()}T00:00:00Z`);
     await userEvent.selectOptions(within(panel).getByLabelText(en["detail.repeat"]), "month_on");
-    expect(repeat()).toEqual({ repeat: { kind: "month_on", day: d.getUTCDate() }, from_completion: false });
+    expect(repeat()).toEqual({ repeat: { kind: "month_on", every: 1, day: d.getUTCDate() }, from_completion: false });
     await userEvent.selectOptions(within(panel).getByLabelText(en["detail.repeat"]), "year_on");
     expect(repeat()).toEqual({ repeat: { kind: "year_on", month: d.getUTCMonth() + 1, day: d.getUTCDate() }, from_completion: false });
     await userEvent.selectOptions(within(panel).getByLabelText(en["detail.repeat"]), "day");
@@ -614,12 +615,41 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
       const detail = present(core.data.details[key]);
       core.data.details[key] = { ...detail, task: { ...detail.task, recurring: true, recurrence: recurrence(repeat) } };
     };
-    const monthly = await panelFor("Water the plants", withRule({ kind: "month_on", day: 5 }));
+    const monthly = await panelFor("Water the plants", withRule({ kind: "month_on", every: 1, day: 5 }));
     const day = within(monthly.panel).getByLabelText(en["detail.repeat.monthDay"]);
     fireEvent.change(day, { target: { value: "12" } });
     fireEvent.blur(day);
-    expect(monthly.repeat()).toEqual({ repeat: { kind: "month_on", day: 12 }, from_completion: false });
+    expect(monthly.repeat()).toEqual({ repeat: { kind: "month_on", every: 1, day: 12 }, from_completion: false });
     monthly.unmount();
+    // docs/proposals/recurrence-phrases.md: every N months, on the last day or an ordinal weekday.
+    const quarterly = await panelFor("Water the plants", withRule({ kind: "month_on", every: 1, day: 5 }));
+    expect(within(quarterly.panel).getByLabelText(en["detail.repeat"])).toHaveValue("month_on");
+    const months = within(quarterly.panel).getByLabelText(en["detail.repeat.monthEvery"]);
+    fireEvent.change(months, { target: { value: "3" } });
+    fireEvent.blur(months);
+    expect(quarterly.repeat()).toEqual({ repeat: { kind: "month_on", every: 3, day: 5 }, from_completion: false });
+    quarterly.unmount();
+    const last = await panelFor("Water the plants", withRule({ kind: "month_on", every: 3, day: 5 }));
+    await userEvent.selectOptions(within(last.panel).getByLabelText(en["detail.repeat.monthPosition"]), "last");
+    expect(last.repeat()).toEqual({ repeat: { kind: "month_last", every: 3 }, from_completion: false });
+    last.unmount();
+    const weekday = await panelFor("Water the plants", withRule({ kind: "month_last", every: 3 }));
+    expect(within(weekday.panel).getByLabelText(en["detail.repeat"])).toHaveValue("month_on");
+    expect(within(weekday.panel).getByText("every 3 months on the last day")).toBeInTheDocument();
+    await userEvent.selectOptions(within(weekday.panel).getByLabelText(en["detail.repeat.monthPosition"]), "weekday");
+    const picked = weekday.repeat() as { repeat: { kind: string; every: number } };
+    expect(picked.repeat.kind).toBe("month_weekday");
+    expect(picked.repeat.every).toBe(3);
+    weekday.unmount();
+    const nth = await panelFor("Water the plants", withRule({ kind: "month_weekday", every: 1, nth: "first", day: "mon" }));
+    expect(within(nth.panel).getByText("every month on the first Monday")).toBeInTheDocument();
+    await userEvent.selectOptions(within(nth.panel).getByLabelText(en["detail.repeat.nth"]), "last");
+    expect(nth.repeat()).toEqual({ repeat: { kind: "month_weekday", every: 1, nth: "last", day: "mon" }, from_completion: false });
+    nth.unmount();
+    const fri = await panelFor("Water the plants", withRule({ kind: "month_weekday", every: 1, nth: "last", day: "mon" }));
+    await userEvent.selectOptions(within(fri.panel).getByLabelText(en["detail.repeat.weekdayLabel"]), "fri");
+    expect(fri.repeat()).toEqual({ repeat: { kind: "month_weekday", every: 1, nth: "last", day: "fri" }, from_completion: false });
+    fri.unmount();
     const yearly = await panelFor("Water the plants", withRule({ kind: "year_on", month: 3, day: 1 }));
     typeDate(within(yearly.panel).getByLabelText(en["detail.repeat.yearDate"]), "2024-12-24");
     expect(yearly.repeat()).toEqual({ repeat: { kind: "year_on", month: 12, day: 24 }, from_completion: false });

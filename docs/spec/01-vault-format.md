@@ -277,8 +277,14 @@ Unknown `@key(value)` tokens are preserved and indexed as custom fields, so they
 ### Recurrence
 
 `@every` rules: `day`, `weekday`, `<weekday>[,<weekday>…]`, `Nd`/`Nw`/`Nm`/`Ny`,
-`month on <day>`, `year on <MM-DD>`. The suffix `!` means "from the completion date"
-rather than "from the due date" (`@every(2w!)`).
+`month on <day>`, `month on last`, `month on <nth> <weekday>` (`nth` is `first`, `second`,
+`third`, `fourth` or `last`: `month on first monday`, `month on last friday`), the same every
+N months as `Nm on <day|last|<nth> <weekday>>` (quarterly on the last day is `3m on last`),
+and `year on <MM-DD>`. The suffix `!` means "from the completion date" rather than "from the
+due date" (`@every(2w!)`). A month rule's day clamps to a shorter month's last day (`month on
+31` is 30 April); `last` is each month's own last day (28 or 29 February); the next date of an
+`Nm on …` rule is in the month it counts from if still to come there, else N months on
+(SPEC R-3.1.32 to R-3.1.34; docs/proposals/recurrence-phrases.md).
 
 On completion:
 
@@ -451,7 +457,8 @@ template is used when the templates folder has it under its name (`Daily note.md
 A template is a normal note in the templates folder (`templates/` unless `templates` in
 `config.toml` says otherwise). Its tasks are not tasks: they are in no list, query or reminder,
 and lint leaves them alone; its links count as any note's (SPEC R-3.1.75; assumed 2026-11-30, not
-confirmed). When a note, text or tasks are made from it, `{{title}}`, `{{date}}`, `{{time}}`,
+confirmed), but templates are left out of the link graph and its stats (SPEC R-3.2.36; assumed
+2026-12-04, not confirmed). When a note, text or tasks are made from it, `{{title}}`, `{{date}}`, `{{time}}`,
 `{{date+3d}}`/`{{date-1w}}`/`{{date+2m}}` and `{{cursor}}` are filled in (ISO dates, 24-hour
 times), any other `{{…}}` stays as written, and the template's `id:` and `@id(…)` are left out of
 the copy (SPEC R-3.1.76):

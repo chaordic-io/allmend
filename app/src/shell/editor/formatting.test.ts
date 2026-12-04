@@ -210,6 +210,10 @@ describe("R-3.6.51: Tab and Shift+Tab indent list items", () => {
   it("moves an item in under the item before it, with the lines under it", () => {
     expect(run("- a\n- b‸\n  - c\n", (s, m) => indentItem(s, m, false))).toBe("- a\n  - b‸\n    - c\n");
     expect(run("1. a\n2. b‸\n", (s, m) => indentItem(s, m, false))).toBe("1. a\n   2. b‸\n");
+    // A task goes under the task's marker, not after its "[ ] " (product owner 2026-12-04: Tab
+    // under a task made text, not a subtask).
+    expect(run("- [ ] a\n- [ ] b‸\n", (s, m) => indentItem(s, m, false))).toBe("- [ ] a\n  - [ ] b‸\n");
+    expect(run("1. [ ] a\n2. [ ] b‸\n", (s, m) => indentItem(s, m, false))).toBe("1. [ ] a\n   2. [ ] b‸\n");
   });
 
   it("moves an item out to its parent's indentation", () => {

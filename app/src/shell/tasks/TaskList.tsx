@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { useAppState, useInVault } from "../AppState";
@@ -10,6 +10,7 @@ import { formatHash } from "../../routing/routes";
 import { formatDayHeading, GLYPHS } from "../format";
 import { addDays, localDate } from "./dates";
 import { AddTaskRow } from "./AddTaskRow";
+import { AddSubtaskRow, subtaskDefaults } from "./AddSubtaskRow";
 import { groupHeading, groupKey, headingsFor, type GroupHeading } from "./groups";
 import { useHeadingText } from "./headingText";
 import { TaskDetailPanel } from "./TaskDetailPanel";
@@ -24,12 +25,14 @@ import { OptimismContext, useOptimisticRows } from "./optimistic";
 import { keepSameRows, keepSameTree, useKept } from "./stableRows";
 import { TitleLinkStates, useTitleLinkStates } from "./titleChips";
 import { rememberedFolds, rememberFolds } from "./statusMemory";
-import { rowKey, subtreeKeys, taskTree, type TreeRow } from "./tree";
+import { rowKey, subtaskFieldAfter, subtreeKeys, taskTree, type TreeRow } from "./tree";
+import { countsOpen } from "./TaskRowView";
 import { useVirtualList } from "./useVirtualList";
 import { usePressHold } from "./pressHold";
 import { offerLink, useCopyLink } from "../links/copyLink";
 import { isOpened, openedOf, refOf, useChooseStatus, useTaskActions, useUndoToast, type OpenedTask } from "./useTaskActions";
 import { asksForMenu } from "../ui/contextMenu";
+import type { Point } from "../ui/AnchoredPopover";
 
 type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage" | "give"; readonly row: TaskRow };
 
@@ -136,10 +139,11 @@ interface Folds {
 /** What a parent's fold is remembered by: its `@id`, else its note and line. */
 const foldKey = (row: TaskRow) => (row.id === null ? rowKey(row) : `${row.vault}:${row.id}`);
 
-/** What the list shows, in order: each group's heading (R-3.6.30), then its rows. */
+/** What the list shows, in order: each group's heading (R-3.6.30), then its rows, and "Add subtask"'s field under its row's subtree (R-3.6.158). */
 type Item =
   | { readonly kind: "heading"; readonly heading: GroupHeading; readonly key: string; /** The group's first row. */ readonly row: number }
-  | { readonly kind: "row"; readonly index: number; readonly key: string };
+  | { readonly kind: "row"; readonly index: number; readonly key: string }
+  | { readonly kind: "subtask"; /** The parent's index among the shown rows. */ readonly parent: number; readonly key: string };
 
 /** Estimated heights until an item is rendered and measured: a row with its meta line, a heading. */
 const ESTIMATE = { row: 58, heading: 36 } as const;
@@ -201,6 +205,23 @@ export function TaskList({
   const [folds, setFolds] = useState<Folds>(startFolds);
   if (folds.list !== listKey || folds.start !== startKey) setFolds(startFolds());
   const long = folds.long;
+  /**
+   * The task whose "Add subtask" field is open (R-3.6.158): by its `@id` where it has one, as its
+   * fold is, so a line added above it in its note (an agent, a sync) leaves the field under it;
+   * a task without one by its line and its title, so the field closes rather than move to another.
+   */
+  // The task whose Add subtask field is open, as it was when opened: the field stays with it even
+  // should the task leave the list while text is typed there (R-3.6.158).
+  const [subtaskOf, setSubtaskOf] = useState<{ readonly key: string; readonly title: string; readonly row: TaskRow; readonly level: number } | null>(null);
+  // Whether the field holds typed text, which nothing but the user may throw away.
+  const [subtaskTyped, setSubtaskTyped] = useState(false);
+  // Whether the field was kept for its typed text after its task closed: then it goes only on
+  // Escape or Cancel, even once the text is cleared (R-3.6.158).
+  const [subtaskKept, setSubtaskKept] = useState(false);
+  // Whether this list last showed the field's task completed or cancelled: then the note keeps saying so
+  // after the task leaves the list (completed in the Open filter), never the vaguer "no longer in
+  // this list" (R-3.6.158: "closed now" is for a task seen completed or cancelled).
+  const [subtaskSeenClosed, setSubtaskSeenClosed] = useState(false);
   // R-3.6.154: a reload's unchanged rows keep the objects shown before (./stableRows.ts), so the
   // memoised rows render again only where something changed.
   const rows = useKept(rowsIn, keepSameRows);
@@ -221,20 +242,44 @@ export function TaskList({
     setFolds({ list: listKey, start: startKey, map, long });
     if (listKey !== undefined) rememberFolds(listKey, map);
   };
+  const subtaskParent = subtaskOf === null ? undefined : tree.find((t) => foldKey(t.row) === subtaskOf.key && (t.row.id !== null || t.row.title === subtaskOf.title));
+  // R-3.6.158: a subtask under a closed task would count as closed at once, so the field closes
+  // when its task is completed or cancelled while it is open, or leaves the list (completed in the
+  // Open filter; an Undo that brings it back does not open the field again). Never with typed text
+  // in it, which is never thrown away unasked: the field stays, says why it can't add, and keeps
+  // the text until Escape or Cancel (no data loss; review question delta2#1, 2026-12-04).
+  const subtaskClosed = subtaskParent === undefined || !countsOpen(subtaskParent.row);
+  if (subtaskOf !== null && subtaskClosed && subtaskTyped && !subtaskKept) setSubtaskKept(true);
+  // The parent's latest state as shown: reopened (Undo, another device), it is no longer "closed",
+  // so a later departure says only that it left the list (review question app-ui-tasks#2).
+  const subtaskSeenNow = subtaskParent === undefined ? subtaskSeenClosed : !countsOpen(subtaskParent.row);
+  if (subtaskOf !== null && subtaskSeenNow !== subtaskSeenClosed) setSubtaskSeenClosed(subtaskSeenNow);
+  const subtaskGone = subtaskClosed && !subtaskTyped && !subtaskKept;
+  if (subtaskOf !== null && subtaskGone) setSubtaskOf(null);
+  const subtaskKey = subtaskOf === null || subtaskGone ? null : (subtaskParent?.key ?? "");
+  // The field's own key stays as the task's subtree changes (its first subtask, a line added
+  // above), so what is typed there, and the focus, stay.
+  const fieldKey = subtaskOf === null ? "" : `s:${subtaskOf.key}`;
   const items = useMemo(() => {
     const headings = headingsFor(shown, today);
     const out: Item[] = [];
     const rowItem: number[] = [];
+    const parent = subtaskKey === null ? -1 : tree.findIndex((t) => t.key === subtaskKey);
+    // Under its task's subtree; at the top when the task has left the list (its text kept).
+    const fieldAfter = subtaskKey === null ? -1 : parent === -1 ? -2 : subtaskFieldAfter(tree, subtaskKey);
+    if (fieldAfter === -2) out.push({ kind: "subtask", parent, key: fieldKey });
     shown.forEach((row, index) => {
       const heading = headings[index] ?? null;
       if (heading !== null) out.push({ kind: "heading", heading, key: `g:${rowKey(row)}`, row: index });
       rowItem.push(out.length);
       out.push({ kind: "row", index, key: rowKey(row) });
+      if (index === fieldAfter) out.push({ kind: "subtask", parent, key: fieldKey });
     });
     // Each row's group, for a drop on it (R-3.6.46).
     const groupOf = shown.map((row) => groupHeading(row, today));
-    return { list: out, keys: out.map((item) => item.key), rowItem, groupOf };
-  }, [shown, today]);
+    const field = out.findIndex((item) => item.kind === "subtask");
+    return { list: out, keys: out.map((item) => item.key), rowItem, groupOf, field };
+  }, [shown, today, tree, subtaskKey, fieldKey]);
   const estimate = useCallback((i: number) => (items.list[i]?.kind === "heading" ? ESTIMATE.heading : ESTIMATE.row), [items]);
   const headingText = useHeadingText(today);
   const { apply, toggle } = useTaskActions(optimism);
@@ -243,7 +288,8 @@ export function TaskList({
   const [statusMenu, setStatusMenu] = useState<string | null>(null);
   // The row whose "…" menu is open (its button, a right-click or the menu key, R-3.6.148), and
   // whether a key opened it: then closing it gives the list the focus back, as `s` does.
-  const [moreMenu, setMoreMenu] = useState<{ readonly row: string; readonly byKey: boolean } | null>(null);
+  // A right-click gives where the pointer was: the menu opens there (R-3.6.157).
+  const [moreMenu, setMoreMenu] = useState<{ readonly row: string; readonly byKey: boolean; readonly at: Point | null } | null>(null);
   const undoToast = useUndoToast();
   /** The heading whose own "Add task" row is open, by its item key. */
   const [adding, setAdding] = useState<string | null>(null);
@@ -278,7 +324,8 @@ export function TaskList({
   // A parent dragged onto a row of its own subtree moves nowhere (R-3.1.44): those rows are no target.
   const draggedTree = useMemo(() => (dragging === null ? new Set<string>() : subtreeKeys(tree, rowKey(dragging))), [dragging, tree]);
   const draggedItem = draggedIndex < 0 ? undefined : items.rowItem[draggedIndex];
-  const pinned = [selectedItem, draggedItem].filter((i): i is number => i !== undefined);
+  // The open "Add subtask" field stays rendered too, so what is typed in it is never lost to the window.
+  const pinned = [selectedItem, draggedItem, items.field < 0 ? undefined : items.field].filter((i): i is number => i !== undefined);
   const virtual = useVirtualList(list, items.keys, estimate, pinned);
   const activeId = current === undefined ? undefined : `task-${rowKey(current)}`;
   // The selected row stays in the DOM (it is pinned), so a key move can bring it into view. Only
@@ -293,6 +340,9 @@ export function TaskList({
   const onKeyDown = (event: React.KeyboardEvent) => {
     // Keys act on the selection unless the user is typing in the row's title field.
     if (event.target instanceof HTMLInputElement || current === undefined) return;
+    // The list's keys never act on an "Add task" or "Add subtask" row's buttons; the window's
+    // listeners (F6, the app's shortcuts) still see them.
+    if (event.target instanceof Element && event.target.closest(".add-task") !== null) return;
     // Mod+Enter opens the first link in the title (R-3.6.14); a title without one leaves the
     // chord to the app.
     const chord = { key: event.key, code: event.code, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, inEditable: false };
@@ -308,7 +358,7 @@ export function TaskList({
     if (asksForMenu(event)) {
       event.preventDefault();
       event.stopPropagation();
-      setMoreMenu({ row: rowKey(current), byKey: true });
+      setMoreMenu({ row: rowKey(current), byKey: true, at: null });
       return;
     }
     const action = matchTaskKey(event);
@@ -463,8 +513,8 @@ export function TaskList({
         setSelected(i);
         setEditing(refOf(row));
       },
-      moreOpenChange: (row, open) => {
-        setMoreMenu(open ? { row: rowKey(row), byKey: false } : null);
+      moreOpenChange: (row, open, at) => {
+        setMoreMenu(open ? { row: rowKey(row), byKey: false, at: at ?? null } : null);
         if (!open && moreMenu?.row === rowKey(row) && moreMenu.byKey) list.current?.focus();
       },
       statusOpenChange: (row, open) => {
@@ -509,6 +559,17 @@ export function TaskList({
         void apply(row, [{ kind: "complete_subtasks", task: refOf(row) }]).then((result) => {
           if (result !== null) undoToast(row.vault, result, t("task.subtasksCompleted"));
         }),
+      // R-3.6.158: the field under the row's subtree, the row's subtasks shown.
+      addSubtask: (row, i) => {
+        setSelected(i);
+        // Unfolded by choice even while it has no subtasks yet: in a long list, where parents start
+        // folded, the first one added would otherwise be hidden at once.
+        if (folds.map.get(foldKey(row)) !== false) setFolded(row, false);
+        setSubtaskTyped(false);
+        setSubtaskKept(false);
+        setSubtaskSeenClosed(false);
+        setSubtaskOf({ key: foldKey(row), title: row.title, row, level: tree[i]?.level ?? 0 });
+      },
       // Undoable through history: the toast's Undo restores the line (06 "Task views").
       remove: (row) =>
         void apply(row, [{ kind: "delete_task", task: refOf(row) }]).then((result) => {
@@ -630,6 +691,46 @@ export function TaskList({
                   </li>
                 );
               }
+              if (item.kind === "subtask") {
+                if (subtaskOf === null) return null;
+                // The task as shown now, or as it was when the field opened, should it have left the list.
+                const parentRow = shown[item.parent] ?? subtaskOf.row;
+                const parentPlace = tree[item.parent];
+                // The parent group's defaults, as its "Add task" row has them, the project left out.
+                const group = items.groupOf[item.parent];
+                const closeField = () => {
+                  setSubtaskOf(null);
+                  setSubtaskTyped(false);
+                  setSubtaskKept(false);
+                  setSubtaskSeenClosed(false);
+                  if (item.parent >= 0) setSelected(item.parent);
+                  list.current?.focus();
+                };
+                return (
+                  // Under its parent, indented as its subtasks are: presentation, so the tree's rows stay its only items.
+                  <li
+                    key={item.key}
+                    ref={virtual.enabled ? virtual.measure : undefined}
+                    data-vkey={item.key}
+                    role="presentation"
+                    className="task-row--sub add-subtask-row"
+                    style={{ "--task-level": String(parentPlace?.level ?? subtaskOf.level) } as CSSProperties}
+                  >
+                    <AddSubtaskRow
+                      vault={vaults?.find((v) => v.id === parentRow.vault) ?? null}
+                      parent={refOf(parentRow)}
+                      parentTitle={parentRow.title}
+                      defaults={addTo === undefined ? null : subtaskDefaults(group === null || group === undefined ? addTo.defaults : headingDefaults(group, addTo.defaults, today))}
+                      onAdded={() => {
+                        if (parentPlace !== undefined && parentPlace.children > 0 && !parentPlace.expanded) setFolded(parentRow, false);
+                      }}
+                      closed={!subtaskClosed ? undefined : subtaskParent === undefined && !subtaskSeenClosed ? "gone" : "closed"}
+                      onTyped={setSubtaskTyped}
+                      onClose={closeField}
+                    />
+                  </li>
+                );
+              }
               const i = item.index;
               const row = shown[i];
               const place = tree[i];
@@ -647,6 +748,7 @@ export function TaskList({
                   hold={hold.holdOf(`task-${key}`)}
                   editing={editing !== null && sameRef(editing, refOf(row))}
                   moreOpen={moreMenu?.row === key}
+                  moreAt={moreMenu?.row === key ? moreMenu.at : null}
                   statusOpen={statusMenu === key}
                   dropClass={canMove(row) ? "task-drop" : canDrop(row, i) ? "task-drop-day" : ""}
                   measure={virtual.enabled ? virtual.measure : undefined}

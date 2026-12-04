@@ -91,8 +91,18 @@ export interface CaptureState {
   readonly clear: () => void;
 }
 
-/** The state behind a capture field, previewed by the core in `vault` (whose projects `#` names). */
-export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDraft, onDraft?: (draft: CaptureDraft) => void): CaptureState {
+/**
+ * The state behind a capture field, previewed by the core in `vault` (whose projects `#` names).
+ * With `placement` false ("Add subtask", R-3.6.158: the task goes under its parent), `>Name` and
+ * `#Name` are kept as text: their chips are turned back into text as the core reads them, and
+ * their pickers are not offered, as the core reads them on save.
+ */
+export function useCaptureState(
+  vault: VaultSummary | null,
+  initial?: CaptureDraft,
+  onDraft?: (draft: CaptureDraft) => void,
+  { placement = true }: { readonly placement?: boolean } = {},
+): CaptureState {
   const core = useCore();
   const intl = useIntl();
   const t = useT();
@@ -125,6 +135,14 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
     core.capturePreview(text, ignored, grammar, vault.id, dateOrder).then(
       (next) => {
         if (id !== request.current) return;
+        // Words that would place the task elsewhere are text here: asked again with them so.
+        const placing = placement
+          ? []
+          : next.chips.filter((c) => (c.field === "target" || c.field === "project") && !ignored.some((s) => s.start === c.span.start && s.end === c.span.end)).map((c) => c.span);
+        if (placing.length > 0) {
+          setIgnored([...ignored, ...placing]);
+          return;
+        }
         answered.current = { id, preview: next };
         setPreview(next);
       },
@@ -135,9 +153,11 @@ export function useCaptureState(vault: VaultSummary | null, initial?: CaptureDra
         setPreview(null);
       },
     );
-  }, [core, vault, text, ignored, grammar, dateOrder]);
+  }, [core, vault, text, ignored, grammar, dateOrder, placement]);
 
-  const picker = pickerAt(text, caret);
+  const typed = pickerAt(text, caret);
+  // No `>` or `#` picker where the task's place is given (R-3.6.158).
+  const picker = typed === null || placement || typed.kind === "assign" ? typed : null;
   const pickerKey = picker === null ? "" : `${picker.kind}:${picker.query}`;
   useEffect(() => {
     if (picker === null || vault === null) return;

@@ -21,8 +21,8 @@ export function parsePreference(stored: string | null): ThemePreference {
 export const SCHEMES = ["meadow", "lake", "slate", "heather", "clay", "contrast"] as const;
 export type Scheme = (typeof SCHEMES)[number];
 
-/** The scheme of a device that has picked none (assumed 2026-12-04, not confirmed; R-3.6.155): the one place the default is set. */
-export const DEFAULT_SCHEME: Scheme = "meadow";
+/** The scheme of a device that has picked none: Lake, the product owner's pick (2026-12-04; decision 2026-12-04-lake-is-the-default-colour-scheme; R-3.6.155). The one place the default is set. */
+export const DEFAULT_SCHEME: Scheme = "lake";
 
 export const SCHEME_STORAGE_KEY = "scheme";
 

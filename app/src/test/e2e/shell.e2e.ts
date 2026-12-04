@@ -141,7 +141,8 @@ test("R-3.6.5, R-3.6.25: German picked in Settings applies at once and is kept a
   expect(await app.evaluate<string>("return document.documentElement.lang;")).toBe("de-DE");
 });
 
-// docs/decisions/2026-12-04-colour-schemes-as-token-sets-meadow-the-default-and-a-refres.md
+// docs/decisions/2026-12-04-colour-schemes-as-token-sets-meadow-the-default-and-a-refres.md (the schemes)
+// docs/decisions/2026-12-04-lake-is-the-default-colour-scheme.md (Lake the default)
 test("R-3.6.155, R-3.6.156: a colour scheme picked in Settings applies at once, follows the mode and is kept after a reload", async ({ launch }) => {
   const { app } = await launch();
   const css = (name: string) => `return getComputedStyle(document.documentElement).getPropertyValue("--${name}").trim();`;
@@ -153,10 +154,10 @@ test("R-3.6.155, R-3.6.156: a colour scheme picked in Settings applies at once, 
     page: await app.evaluate<string>("return getComputedStyle(document.body).backgroundColor;"),
   });
   await app.waitFor({ role: "heading", name: "Today" });
-  // The default: Meadow, with the sidebar on its own surface.
-  const meadow = await looks();
-  expect(meadow).toMatchObject({ scheme: "meadow", accent: "#136b51" });
-  expect(meadow.sidebar).not.toBe(meadow.page);
+  // The default: Lake (product owner 2026-12-04), with the sidebar on its own surface.
+  const lake = await looks();
+  expect(lake).toMatchObject({ scheme: "lake", accent: "#2152c4" });
+  expect(lake.sidebar).not.toBe(lake.page);
   await app.click({ role: "link", name: "Settings" });
   // Appearance is below the fold of the Settings page, which scrolls inside the main pane; the
   // desktop's WebDriver clicks there without scrolling it into view, so the journey scrolls, as a user does.

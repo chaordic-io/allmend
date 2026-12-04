@@ -24,7 +24,8 @@ use jiff::civil::{Date, DateTime, Time, Weekday};
 use crate::format::parse_task_line;
 use crate::model::{DateValue, KnownKey, Priority};
 use crate::ops::NewTask;
-use crate::recurrence::{Repeat, Rule, Unit};
+use crate::recurrence::{MonthDay, Nth, Repeat, Rule, Unit, first_on_or_after};
+use grammar::Period;
 pub use grammar::{DateOrder, Grammar};
 
 /// What the parser needs besides the text: the current civil time, the week start and the grammar.
@@ -314,7 +315,17 @@ pub fn parse_with_ignored(input: &str, ctx: &CaptureContext, ignored: &[Range<us
         ctx,
         today: ctx.now.date(),
     };
-    let mut capture = parser.resolve(parser.scan(), &typed);
+    let hits = parser.scan(false);
+    // A line with a rule is read again with positions away from it (R-3.7.7), unless that
+    // loses the rule.
+    let has_rule = |hits: &[Hit]| hits.iter().any(|h| matches!(h.kind, Kind::Every(..)));
+    let hits = if has_rule(&hits) {
+        let again = parser.scan(true);
+        if has_rule(&again) { again } else { hits }
+    } else {
+        hits
+    };
+    let mut capture = parser.resolve(hits, &typed);
     capture.title = build_title(input, &capture.chips);
     capture.ignored = ignored.to_vec();
     capture
@@ -449,11 +460,25 @@ enum Kind {
     TimeOnly(Time),
     Start(Date),
     Remind(DateTime),
-    Every(Rule),
+    /// A rule, and whether a phrase placed it in its period ("on the last day", "on 15").
+    Every(Rule, bool),
+    /// A position away from its rule ("on the last day of the month"): it places a rule that
+    /// has none (R-3.7.7).
+    Position(Pos, Option<Period>),
     Priority(String),
     Assign(String),
     Target(String),
     Project(String),
+}
+
+/// Where in its period a rule falls: "on 15", "on the first day", "on the last day", "on the
+/// second tuesday".
+#[derive(Clone, Copy)]
+enum Pos {
+    Day(u8),
+    FirstDay,
+    LastDay,
+    Weekday(Nth, Weekday),
 }
 
 /// A phrase found by the scan: the next token index, the span and what it means.
@@ -921,17 +946,42 @@ impl Parser<'_> {
 
     // ---- recurrence (R-3.7.7) ----
 
+    /// A repeat: "every <body>" or a repeat word ("monthly"), with a position right after it
+    /// ("on the last day") and a completion suffix ("!", "from completion"). A repeat word
+    /// without either is a repeat only where a phrase, punctuation or the end follows it, so
+    /// "weekly report" stays text (R-3.7.2).
     fn every(&self, i: usize) -> Option<Hit> {
-        if !has(&self.g.every, self.word(i)?) {
-            return None;
-        }
-        let (next, repeat) = self.every_body(self.cont(i)?)?;
+        let hit = self.rule(i)?;
+        let adverb = !has(&self.g.every, self.word(i)?);
+        let qualified =
+            matches!(&hit.kind, Kind::Every(rule, placed) if *placed || rule.from_completion);
+        (!adverb || qualified || self.ends_phrase(hit.next)).then_some(hit)
+    }
+
+    /// [`Parser::every`] without the check on what follows a repeat word.
+    fn rule(&self, i: usize) -> Option<Hit> {
+        let w = self.word(i)?;
+        let (next, repeat) = if has(&self.g.every, w) {
+            self.every_body(self.cont(i)?)?
+        } else {
+            let a = self.g.adverbs.iter().find(|a| a.word == w)?;
+            let repeat = if a.n == 1 && a.unit == Unit::Day {
+                Repeat::Day
+            } else {
+                Repeat::Interval {
+                    n: a.n,
+                    unit: a.unit,
+                }
+            };
+            (i + 1, repeat)
+        };
+        let (next, repeat, placed) = self.attach_position(next, repeat);
         let last = next - 1;
         let rule = Rule {
             repeat,
             from_completion: false,
         };
-        let mut hit = self.hit(i, next, Kind::Every(rule));
+        let mut hit = self.hit(i, next, Kind::Every(rule, placed));
         let from_completion = if self.tail(last).starts_with('!') {
             hit.span.end += 1;
             true
@@ -946,10 +996,29 @@ impl Parser<'_> {
         } else {
             false
         };
-        if from_completion && let Kind::Every(rule) = &mut hit.kind {
+        if from_completion && let Kind::Every(rule, _) = &mut hit.kind {
             rule.from_completion = true;
         }
         Some(hit)
+    }
+
+    /// Whether token `k` may follow a repeat word: the end, punctuation before it, a typed
+    /// token, or the start of another phrase.
+    fn ends_phrase(&self, k: usize) -> bool {
+        let Some(tok) = self.toks.get(k) else {
+            return true;
+        };
+        !self.tail(k - 1).is_empty()
+            || (tok.blocked && self.input[tok.start..].starts_with('@'))
+            || self.target(k).is_some()
+            || self.project(k).is_some()
+            || self.assign(k).is_some()
+            || self.priority(k).is_some()
+            || self.rule(k).is_some()
+            || self.position(k, false).is_some()
+            || self.remind(k).is_some()
+            || self.start(k).is_some()
+            || self.due(k).is_some()
     }
 
     fn every_body(&self, j: usize) -> Option<(usize, Repeat)> {
@@ -971,17 +1040,14 @@ impl Parser<'_> {
         {
             return Some((j + 1, rule.repeat));
         }
-        let (n, k, counted) = if has(&self.g.every_other, w) {
-            (2, self.cont(j)?, true)
+        let (n, k) = if has(&self.g.every_other, w) {
+            (2, self.cont(j)?)
         } else if let Some(n) = self.number(w).filter(|n| *n >= 1) {
-            (n, self.cont(j)?, true)
+            (n, self.cont(j)?)
         } else {
-            (1, j, false)
+            (1, j)
         };
         let unit = self.unit(self.word(k)?)?;
-        if !counted && let Some(found) = self.on_day(k, unit) {
-            return Some(found);
-        }
         Some((k + 1, Repeat::Interval { n, unit }))
     }
 
@@ -1010,8 +1076,30 @@ impl Parser<'_> {
         Some((n, self.weekday(self.word(n)?)?))
     }
 
-    /// "month on 1", "month on the 1st", "year on 12-24", "year on 24 dec".
-    fn on_day(&self, k: usize, unit: Unit) -> Option<(usize, Repeat)> {
+    /// The rule ending before token `next` with the position right after it, if one places it:
+    /// "year on 12-24|24 dec" for a yearly rule, else "on 1", "on the 15th", "[on] the last
+    /// day [of the month]", "[on] the first monday" (R-3.7.7). Also whether one did.
+    fn attach_position(&self, next: usize, repeat: Repeat) -> (usize, Repeat, bool) {
+        let last = next - 1;
+        let yearly = repeat
+            == Repeat::Interval {
+                n: 1,
+                unit: Unit::Year,
+            };
+        if yearly && let Some((n, on)) = self.on_year(last) {
+            return (n, on, true);
+        }
+        if let Some(k) = self.cont(last)
+            && let Some((n, pos, period)) = self.position(k, true)
+            && let Some(placed) = self.place(&repeat, pos, period)
+        {
+            return (n, placed, true);
+        }
+        (next, repeat, false)
+    }
+
+    /// "on 12-24", "on 24 dec", "on december 24th" after a yearly rule ending at token `k`.
+    fn on_year(&self, k: usize) -> Option<(usize, Repeat)> {
         let on = self.cont(k)?;
         if !has(&self.g.on, self.word(on)?) {
             return None;
@@ -1020,21 +1108,129 @@ impl Parser<'_> {
         if self.word(m).is_some_and(|w| has(&self.g.the, w)) {
             m = self.cont(m)?;
         }
-        let w = self.word(m)?;
-        match unit {
-            Unit::Month => Some((
-                m + 1,
-                Repeat::MonthOn(u8::try_from(self.day_number(w)?).ok()?),
-            )),
-            Unit::Year => {
-                let (next, month, day) = self.month_and_day(m)?;
-                // Validated against a leap year, so 02-29 is allowed.
-                date_of(2024, month, day)?;
-                let (month, day) = (u8::try_from(month).ok()?, u8::try_from(day).ok()?);
-                Some((next, Repeat::YearOn { month, day }))
-            }
-            Unit::Day | Unit::Week => None,
+        let (next, month, day) = self.month_and_day(m)?;
+        // Validated against a leap year, so 02-29 is allowed.
+        date_of(2024, month, day)?;
+        let (month, day) = (u8::try_from(month).ok()?, u8::try_from(day).ok()?);
+        Some((next, Repeat::YearOn { month, day }))
+    }
+
+    /// A position from token `i`: "[on] [the] first|last day", "[on] [the] first … fourth|last
+    /// <weekday>" or "on [the] <day>", then optionally "of [the] <period>". Away from its rule
+    /// (`adjacent` false) it needs its "on" or its period, so that "the first day" in a title
+    /// stays text. A day that begins a longer date phrase ("on 1 dec") is none.
+    fn position(&self, i: usize, adjacent: bool) -> Option<(usize, Pos, Option<Period>)> {
+        let mut k = i;
+        let on = has(&self.g.on, self.word(k)?);
+        if on {
+            k = self.cont(k)?;
         }
+        if self.word(k).is_some_and(|w| has(&self.g.the, w)) {
+            k = self.cont(k)?;
+        }
+        let (end, pos) = self.ordinal_position(k).or_else(|| {
+            let day = u8::try_from(self.day_number(self.word(k)?)?).ok()?;
+            on.then_some((k + 1, Pos::Day(day)))
+        })?;
+        let (end, period) = self
+            .of_period(end)
+            .map_or((end, None), |(e, p)| (e, Some(p)));
+        // "on 1 dec" is a date (R-3.7.4), never "on 1" with "dec" left over (R-3.7.2): a day
+        // that a date phrase from here reads on past is no position.
+        if matches!(pos, Pos::Day(_)) && self.due(i).is_some_and(|hit| hit.next > end) {
+            return None;
+        }
+        (adjacent || on || period.is_some()).then_some((end, pos, period))
+    }
+
+    /// "first day", "last day", "second tuesday", "2nd tuesday" at token `k`.
+    fn ordinal_position(&self, k: usize) -> Option<(usize, Pos)> {
+        let nth = self.ordinal(self.word(k)?)?;
+        let j = self.cont(k)?;
+        let w = self.word(j)?;
+        if has(&self.g.positions.day, w) {
+            return match nth {
+                Nth::First => Some((j + 1, Pos::FirstDay)),
+                Nth::Last => Some((j + 1, Pos::LastDay)),
+                _ => None,
+            };
+        }
+        let day = Self::weekday_value(self.weekday(w)?)?;
+        Some((j + 1, Pos::Weekday(nth, day)))
+    }
+
+    /// An ordinal word ("second"), or `1st` to `4th` with the grammar's ordinal suffix.
+    fn ordinal(&self, w: &str) -> Option<Nth> {
+        if let Some((_, nth)) = self.g.positions.ordinals.iter().find(|(x, _)| x == w) {
+            return Some(*nth);
+        }
+        let n = self
+            .g
+            .ordinal_suffixes
+            .iter()
+            .find_map(|s| w.strip_suffix(s.as_str()))
+            .and_then(|n| digits(n, 1, 1))?;
+        Nth::ALL
+            .get(usize::try_from(n.checked_sub(1)?).ok()?)
+            .copied()
+            .filter(|nth| *nth != Nth::Last)
+    }
+
+    /// "of [the] month|quarter|week|year" after the token before `end`.
+    fn of_period(&self, end: usize) -> Option<(usize, Period)> {
+        let o = self.cont(end - 1)?;
+        if !has(&self.g.positions.of, self.word(o)?) {
+            return None;
+        }
+        let mut p = self.cont(o)?;
+        if self.word(p).is_some_and(|w| has(&self.g.the, w)) {
+            p = self.cont(p)?;
+        }
+        let w = self.word(p)?;
+        let (_, period) = self.g.positions.periods.iter().find(|(x, _)| x == w)?;
+        Some((p + 1, *period))
+    }
+
+    /// `repeat` placed at `pos` (R-3.7.7): every N months on a day, the last day or an
+    /// ordinal weekday (a quarter is three months); weekly on the week's first or last day,
+    /// by the vault's `week_start`; yearly on its first or last day. `None` when the position
+    /// does not fit the rule or its period.
+    fn place(&self, repeat: &Repeat, pos: Pos, period: Option<Period>) -> Option<Repeat> {
+        let Repeat::Interval { n, unit } = *repeat else {
+            return None;
+        };
+        match (unit, n, period) {
+            (Unit::Month, _, None | Some(Period::Month))
+            | (Unit::Month, 3, Some(Period::Quarter)) => {
+                let on = match pos {
+                    Pos::Day(d) => MonthDay::Day(d),
+                    Pos::FirstDay => MonthDay::Day(1),
+                    Pos::LastDay => MonthDay::Last,
+                    Pos::Weekday(nth, day) => MonthDay::Weekday(nth, day),
+                };
+                Some(Repeat::MonthOn { every: n, on })
+            }
+            (Unit::Week, 1, None | Some(Period::Week)) => {
+                let day = match pos {
+                    Pos::FirstDay => self.ctx.week_start,
+                    Pos::LastDay => self.ctx.week_start.wrapping_sub(1),
+                    _ => return None,
+                };
+                Some(Repeat::Weekdays(vec![day]))
+            }
+            (Unit::Year, 1, None | Some(Period::Year)) => match pos {
+                Pos::FirstDay => Some(Repeat::YearOn { month: 1, day: 1 }),
+                Pos::LastDay => Some(Repeat::YearOn { month: 12, day: 31 }),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A position away from its rule, as a phrase of its own (R-3.7.7).
+    fn standalone_position(&self, i: usize) -> Option<Hit> {
+        let (next, pos, period) = self.position(i, false)?;
+        Some(self.hit(i, next, Kind::Position(pos, period)))
     }
 
     /// `12-24`, `24 dec` or `dec 24`, without a year.
@@ -1141,8 +1337,10 @@ impl Parser<'_> {
 
     // ---- scan and resolve ----
 
-    /// Finds the phrases from left to right; the first matcher that matches at a word wins.
-    fn scan(&self) -> Vec<Hit> {
+    /// Finds the phrases from left to right; the first matcher that matches at a word wins. A
+    /// position away from its rule is looked for only in a line with a rule (`positions`), so
+    /// that a line without one reads as before ("meet on the first monday": a due date).
+    fn scan(&self, positions: bool) -> Vec<Hit> {
         let mut hits = Vec::new();
         let mut i = 0;
         while i < self.toks.len() {
@@ -1152,6 +1350,7 @@ impl Parser<'_> {
                 .or_else(|| self.assign(i))
                 .or_else(|| self.priority(i))
                 .or_else(|| self.every(i))
+                .or_else(|| positions.then(|| self.standalone_position(i)).flatten())
                 .or_else(|| self.remind(i))
                 .or_else(|| self.start(i))
                 .or_else(|| self.due(i))
@@ -1174,14 +1373,18 @@ impl Parser<'_> {
         let mut c = Capture::default();
         let mut due: Option<(Date, Option<Time>)> = None;
         let mut times = Vec::new();
+        // The rule recognised, and whether a phrase placed it in its period.
+        let mut rule: Option<(Rule, bool)> = None;
+        let mut start: Option<Date> = None;
+        let mut positions = Vec::new();
         for h in hits {
             let field = match h.kind {
                 Kind::Due(d, t) if due.is_none() && !typed.sets("due") => {
                     due = Some((d, t));
                     Field::Due
                 }
-                Kind::Start(d) if c.start.is_none() && !typed.sets("start") => {
-                    c.start = Some(fmt_date(d));
+                Kind::Start(d) if start.is_none() && !typed.sets("start") => {
+                    start = Some(d);
                     Field::Start
                 }
                 Kind::Remind(at) => {
@@ -1191,9 +1394,13 @@ impl Parser<'_> {
                     }
                     Field::Remind
                 }
-                Kind::Every(rule) if c.every.is_none() && !typed.sets("every") => {
-                    c.every = Some(rule.to_string());
+                Kind::Every(r, placed) if rule.is_none() && !typed.sets("every") => {
+                    rule = Some((r, placed));
                     Field::Every
+                }
+                Kind::Position(pos, period) => {
+                    positions.push((h.span, pos, period));
+                    continue;
                 }
                 Kind::Priority(p) if c.p.is_none() && !typed.sets("p") => {
                     c.p = Some(p);
@@ -1228,15 +1435,20 @@ impl Parser<'_> {
                 field,
             });
         }
+        self.place_away(&mut c, &mut rule, positions);
+        let from_today = self.first_due(&mut c, &mut due, &mut start, rule.as_ref(), typed);
+        c.every = rule.map(|(r, _)| r.to_string());
+        c.start = start.map(fmt_date);
         if let Some((span, t)) = times.into_iter().next() {
             // With no due date, a time is today's or tomorrow's, unless a recurrence, a start
             // date or a typed `@due`, `@start` or `@every` makes that a guess (R-3.7.5).
             let alone = c.every.is_none()
                 && c.start.is_none()
                 && !["due", "start", "every"].iter().any(|k| typed.sets(k));
-            let placed = match due {
-                Some((d, None)) => Some(d),
-                None if alone => self.today_or_tomorrow(t),
+            let placed = match (due, &from_today) {
+                (Some((d, None)), Some(repeat)) => self.first_due_at(repeat, d, t),
+                (Some((d, None)), None) => Some(d),
+                (None, _) if alone => self.today_or_tomorrow(t),
                 _ => None,
             };
             if let Some(d) = placed {
@@ -1248,8 +1460,89 @@ impl Parser<'_> {
                 c.chips.sort_by_key(|chip| chip.span.start);
             }
         }
+        c.chips.sort_by_key(|chip| chip.span.start);
         c.due = due.map(|(d, t)| t.map_or_else(|| fmt_date(d), |t| fmt_datetime(d, t)));
         c
+    }
+
+    /// A position away from the rule places a rule that has none, as its own chip (R-3.7.7).
+    fn place_away(
+        &self,
+        c: &mut Capture,
+        rule: &mut Option<(Rule, bool)>,
+        positions: Vec<(Range<usize>, Pos, Option<Period>)>,
+    ) {
+        let Some((r, placed)) = rule.as_mut() else {
+            return;
+        };
+        if *placed {
+            return;
+        }
+        if let Some((span, repeat)) = positions
+            .into_iter()
+            .find_map(|(span, pos, period)| Some((span, self.place(&r.repeat, pos, period)?)))
+        {
+            r.repeat = repeat;
+            *placed = true;
+            c.chips.push(Chip {
+                span,
+                field: Field::Every,
+            });
+        }
+    }
+
+    /// The first due date `first`, found from today for `repeat`, at time `t`: on a later day
+    /// the rule falls on once `t` has passed today (R-3.7.5).
+    fn first_due_at(&self, repeat: &Repeat, first: Date, t: Time) -> Option<Date> {
+        if first != self.today || self.today_or_tomorrow(t) == Some(first) {
+            return Some(first);
+        }
+        first
+            .tomorrow()
+            .ok()
+            .and_then(|next| writable(first_on_or_after(repeat, next)))
+    }
+
+    /// The first due date of a repeating task without one (R-3.7.8, R-3.7.5): with a repeat
+    /// (recognised or typed), "starting <date>" is the first day the rule falls on from that
+    /// date, and the start chip becomes a due chip; without a starting date, a rule a phrase
+    /// placed in its period ("on the last day") gets its first day from today. Returns the
+    /// rule when the date was found from today.
+    fn first_due(
+        &self,
+        c: &mut Capture,
+        due: &mut Option<(Date, Option<Time>)>,
+        start: &mut Option<Date>,
+        rule: Option<&(Rule, bool)>,
+        typed: &Typed,
+    ) -> Option<Repeat> {
+        if due.is_some() || typed.sets("due") {
+            return None;
+        }
+        let typed_rule = || {
+            typed
+                .0
+                .iter()
+                .find(|t| t.key == "every")
+                .and_then(|t| t.value.as_deref()?.parse::<Rule>().ok())
+                .map(|r| r.repeat)
+        };
+        let repeat = rule.map(|(r, _)| r.repeat.clone()).or_else(typed_rule)?;
+        if let Some(from) = *start {
+            let first = writable(first_on_or_after(&repeat, from))?;
+            *due = Some((first, None));
+            *start = None;
+            for chip in c.chips.iter_mut().filter(|chip| chip.field == Field::Start) {
+                chip.field = Field::Due;
+            }
+            return None;
+        }
+        let placed = rule.is_some_and(|(_, placed)| *placed);
+        if !placed || typed.sets("start") {
+            return None;
+        }
+        *due = Some((writable(first_on_or_after(&repeat, self.today))?, None));
+        Some(repeat)
     }
 }
 

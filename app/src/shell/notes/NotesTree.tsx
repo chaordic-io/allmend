@@ -18,7 +18,8 @@ import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
 import { openEditorPaths, saveOpenEditor } from "../editor/openEditor";
 import { unsavedPaths } from "../editor/unsaved";
-import { MenuList, type MenuItem } from "../Menu";
+import type { MenuItem } from "../Menu";
+import { AnchoredMenu, anchorAt, anchorOf, type Anchor } from "../ui/AnchoredPopover";
 import { AddButton } from "../AddButton";
 import { DeleteDialog, MoveDialog, NameDialog } from "./NotesDialogs";
 import { useOpenVaultFile } from "../attachments/Attachments";
@@ -51,8 +52,8 @@ interface Menu {
   /** The row the menu is for; null for the tree's own "+" (new things at the top). */
   readonly target: Target | null;
   readonly folder: string;
-  readonly x: number;
-  readonly y: number;
+  /** Where it hangs from: the pointer's point for a right-click (R-3.6.157), else below the row or the "+". */
+  readonly anchor: Anchor;
 }
 
 /** The MIME type a dragged note or file carries (06: drag a note onto a folder to move it). */
@@ -596,17 +597,13 @@ export function NotesTree({
       case "F10":
         if (event.key === "F10" && !event.shiftKey) return;
         handled();
-        openMenu(targetOf(active), active.kind === "folder" ? active.path : (active.parent ?? root), menuAt(items.current.get(active.path) ?? document.body));
+        openMenu(targetOf(active), active.kind === "folder" ? active.path : (active.parent ?? root), anchorOf(items.current.get(active.path) ?? document.body));
         return;
     }
   };
 
-  const openMenu = (target: Target | null, folder: string, at: { x: number; y: number }) => {
-    setMenu({ target, folder, ...at });
-  };
-  const menuAt = (element: Element) => {
-    const box = element.getBoundingClientRect();
-    return { x: box.left, y: box.bottom };
+  const openMenu = (target: Target | null, folder: string, anchor: Anchor) => {
+    setMenu({ target, folder, anchor });
   };
 
   // A row dragged onto a folder moves there; files dragged from the file manager are added to it
@@ -753,7 +750,7 @@ export function NotesTree({
             menu
             onClick={(event) => {
               event.stopPropagation();
-              openMenu(null, root, menuAt(event.currentTarget));
+              openMenu(null, root, anchorOf(event.currentTarget));
             }}
           />
         </span>
@@ -809,7 +806,7 @@ export function NotesTree({
                 onContextMenu={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  openMenu(target, row.kind === "folder" ? row.path : (row.parent ?? root), { x: event.clientX, y: event.clientY });
+                  openMenu(target, row.kind === "folder" ? row.path : (row.parent ?? root), anchorAt({ x: event.clientX, y: event.clientY }));
                 }}
                 onDragStart={(event) => {
                   setDragged(row.path);
@@ -854,7 +851,7 @@ export function NotesTree({
                   aria-haspopup="menu"
                   onClick={(event) => {
                     event.stopPropagation();
-                    openMenu(target, row.kind === "folder" ? row.path : (row.parent ?? root), menuAt(event.currentTarget));
+                    openMenu(target, row.kind === "folder" ? row.path : (row.parent ?? root), anchorOf(event.currentTarget));
                   }}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -867,12 +864,10 @@ export function NotesTree({
         </ul>
       )}
       {menu !== null && (
-        <MenuList
+        <AnchoredMenu
+          anchor={menu.anchor}
           label={menu.target === null ? t("notes.new") : t("notes.actions", { name: menu.target.name })}
           items={menuItems(menu).map((item) => ("key" in item ? item : { key: item[0], label: item[0], onSelect: item[1] }))}
-          className="menu"
-          itemClassName="menu__item"
-          style={{ left: menu.x, top: menu.y }}
           onClose={(refocus) => {
             const from = menu.target?.path;
             setMenu(null);

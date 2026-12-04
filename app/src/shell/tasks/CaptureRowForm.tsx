@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { useState, type KeyboardEvent } from "react";
+import { useIntl } from "react-intl";
+import { useCore } from "../../core/CoreProvider";
+import { toCoreError, type CoreError } from "../../core/errors";
+import type { CaptureDefaults, CaptureRequest, CaptureResult, VaultSummary } from "../../core/types";
+import { useDateFormat } from "../../i18n/I18nProvider";
+import { useT } from "../../i18n/useT";
+import { useAppState, useRevision } from "../AppState";
+import { CaptureInput, useCaptureState, type CaptureState } from "../CaptureField";
+import { ERROR_MESSAGES } from "../errors";
+import { formatPlainDate } from "../format";
+import { useLoad } from "../useLoad";
+import { withStatus } from "./statusMenu";
+import { CaptureStatusButton } from "./StatusMenu";
+
+/** What a list's defaults give a new task, in words ("due Sat 28 Nov, project Website"). */
+export function DefaultsNote({ vault, defaults }: { readonly vault: VaultSummary | null; readonly defaults: CaptureDefaults }) {
+  const t = useT();
+  const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
+  const core = useCore();
+  const key = defaults.project;
+  const projectsRev = useRevision("projects");
+  const projects = useLoad(
+    () => (key === undefined || vault === null ? Promise.resolve([]) : core.listProjects({ kind: "vault", vault: vault.id })),
+    [core, vault, key, projectsRev],
+  );
+  const title = projects.status === "ready" ? (projects.value.find((p) => p.key === key)?.title ?? key) : key;
+  const parts = [
+    ...(defaults.due === undefined ? [] : [t("addTask.due", { date: formatPlainDate(intl, defaults.due, dateFormat) })]),
+    ...(title === undefined ? [] : [t("addTask.project", { name: title })]),
+    ...(defaults.tag === undefined ? [] : [t("addTask.tag", { tag: defaults.tag })]),
+    // R-3.6.59: the level by name. The status is on the field's own button (R-3.6.57).
+    ...(defaults.priority === undefined ? [] : [t("addTask.priority", { p: defaults.priority })]),
+  ];
+  if (parts.length === 0) return null;
+  return <p className="add-task__gets">{t("addTask.gets", { fields: intl.formatList(parts, { type: "conjunction" }) })}</p>;
+}
+
+/** An inline capture row's state and save ("Add task", "Add subtask"): {@link useCaptureRow}. */
+export interface CaptureRow {
+  readonly vault: VaultSummary | null;
+  readonly defaults: CaptureDefaults | null;
+  readonly state: CaptureState;
+  /** The status button's choice (R-3.6.57), starting at the list's. */
+  readonly status: string | null;
+  readonly setStatus: (status: string | null) => void;
+  readonly error: CoreError | null;
+  readonly saving: boolean;
+  /** Whether there is something to save, and nothing being saved. */
+  readonly ready: boolean;
+  /** The text, status and error back to how the row opened. */
+  readonly reset: () => void;
+  /**
+   * Saves what is typed with the list's defaults and `extra` (a parent, a project's folder). On
+   * success the row is emptied for the next one, the lists reload and `after` runs; a failure
+   * (of the save or of `after`) is shown on the row, its text kept.
+   */
+  readonly send: (extra: Pick<CaptureRequest, "parent" | "project_folder">, after?: (result: CaptureResult) => Promise<void> | void) => Promise<void>;
+}
+
+export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefaults | null, options?: { readonly placement?: boolean }): CaptureRow {
+  const core = useCore();
+  const { bump } = useAppState();
+  const [error, setError] = useState<CoreError | null>(null);
+  const [saving, setSaving] = useState(false);
+  const state = useCaptureState(vault, undefined, undefined, options);
+  // R-3.6.57: the status button starts at the list's (a status group's, a `status:` view's), else none.
+  const [status, setStatus] = useState<string | null>(defaults?.status ?? null);
+  const ready = vault !== null && !saving && state.text.trim() !== "";
+  const reset = () => {
+    state.clear();
+    setStatus(defaults?.status ?? null);
+    setError(null);
+  };
+  const send: CaptureRow["send"] = async (extra, after) => {
+    if (vault === null || !ready) return;
+    const sent = withStatus(defaults, status);
+    setSaving(true);
+    try {
+      const result = await core.capture({
+        vault: vault.id,
+        text: state.text,
+        ignored: state.ignored,
+        locale: state.grammar,
+        date_order: state.dateOrder,
+        ...(sent === null ? {} : { defaults: sent }),
+        ...extra,
+      });
+      reset();
+      bump();
+      await after?.(result);
+    } catch (raw: unknown) {
+      setError(toCoreError(raw));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return { vault, defaults, state, status, setStatus, error, saving, ready, reset, send };
+}
+
+/**
+ * The form of an inline capture row: the field, its status button, what the list's defaults give,
+ * the error, and Cancel and Add. The list's keys never act from anywhere in it (R-3.6.158), its
+ * buttons included: a key pressed here stays here.
+ */
+export function CaptureRowForm({
+  row,
+  label,
+  className,
+  onSubmit,
+  onCancel,
+  onFieldKey,
+  note,
+}: {
+  readonly row: CaptureRow;
+  readonly label: string;
+  readonly className?: string;
+  /** Why the row adds nothing now (its text is kept): said above the buttons, which then add nothing. */
+  readonly note?: string | undefined;
+  readonly onSubmit: () => void;
+  readonly onCancel: () => void;
+  /** A key in the field, before the list could see it (Escape closes the row). */
+  readonly onFieldKey: (event: KeyboardEvent<HTMLInputElement>) => void;
+}) {
+  const t = useT();
+  return (
+    <form
+      className={className === undefined ? "add-task" : `add-task ${className}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      <div className="capture__row">
+        <div className="capture__main">
+          <CaptureInput state={row.state} label={label} placeholder={t("capture.placeholder")} autoFocus
+            onKeyDown={(event) => {
+              onFieldKey(event);
+              // Nothing else acts on what is typed here. The row's buttons let keys through to the
+              // window (F6, the app's shortcuts); the list skips keys from inside the row itself.
+              event.stopPropagation();
+            }}
+          />
+        </div>
+        <CaptureStatusButton vault={row.vault?.id} value={row.status} onChange={row.setStatus} />
+      </div>
+      {row.defaults !== null && <DefaultsNote vault={row.vault} defaults={row.defaults} />}
+      {row.error !== null && (
+        <p className="dialog__note dialog__note--error" role="alert">
+          {t(ERROR_MESSAGES[row.error.code])}
+        </p>
+      )}
+      {note !== undefined && (
+        <p className="dialog__note dialog__note--error" role="alert">
+          {note}
+        </p>
+      )}
+      <div className="add-task__actions">
+        <button type="button" className="button" onClick={onCancel}>
+          {t("capture.cancel")}
+        </button>
+        <button type="submit" className="button button--primary" disabled={!row.ready || note !== undefined}>
+          {t("addTask.save")}
+        </button>
+      </div>
+    </form>
+  );
+}

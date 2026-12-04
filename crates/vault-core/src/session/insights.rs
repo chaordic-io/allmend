@@ -219,7 +219,7 @@ impl Session {
 
     /// Notes whose last change in history is older than `months` months (30 days each), or
     /// that history has no change of; never-changed first, then the longest untouched, then
-    /// path order (R-3.2.36).
+    /// path order (R-3.2.36). Templates are none (R-3.2.36: no part of the graph).
     fn untouched(
         &self,
         request: &HealthRequest,
@@ -245,7 +245,7 @@ impl Session {
             .transpose()?;
         let mut found: Vec<(i64, &VaultPath, Option<Timestamp>)> = self
             .index
-            .paths()
+            .graph_notes()
             .filter_map(|p| {
                 let last = history.last_touching_time(p);
                 match last {

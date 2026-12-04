@@ -296,9 +296,16 @@ export function useSetDailyTemplate(): (vault: VaultId, template: NoteSummary) =
 }
 
 /** Whether `folder` (a notes tree path) is `vault`'s templates folder (R-3.6.146): the config's name, letter case ignored. */
+const plainFolder = (path: string) => path.replace(/^\/+|\/+$/g, "").toLowerCase();
+
 export function isTemplatesFolder(vault: VaultSummary, folder: string): boolean {
-  const plain = (path: string) => path.replace(/^\/+|\/+$/g, "").toLowerCase();
-  return plain(vault.templates) !== "" && plain(folder) === plain(vault.templates);
+  return plainFolder(vault.templates) !== "" && plainFolder(folder) === plainFolder(vault.templates);
+}
+
+/** Whether a note is a template: in the templates folder, at any depth (R-3.1.75). */
+export function isTemplateNote(vault: VaultSummary, path: string): boolean {
+  const folder = plainFolder(vault.templates);
+  return folder !== "" && plainFolder(path).startsWith(`${folder}/`);
 }
 
 /**

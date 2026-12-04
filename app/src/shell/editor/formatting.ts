@@ -727,8 +727,9 @@ function columns(text: string): number {
 
 /**
  * Tab and Shift+Tab on a list item (R-3.6.51): the item and the lines under it move in under
- * the item before it (to its text's column), or out to its parent's indentation. A note
- * indented with tabs gets tabs. Null when the cursor's line is not a list item.
+ * the item before it (to the column after that item's marker, "- " or "1. ", never after a
+ * task's "[ ] "), or out to its parent's indentation. A note indented with tabs gets tabs. Null
+ * when the cursor's line is not a list item.
  */
 export function indentItem(state: EditorState, model: ParseModel, out: boolean): TransactionSpec | null {
   const line = state.doc.lineAt(state.selection.main.head);
@@ -744,7 +745,11 @@ export function indentItem(state: EditorState, model: ParseModel, out: boolean):
     if (sibling !== undefined) {
       const siblingLine = state.doc.line(sibling.line);
       const own = indentation(state, model, siblingLine).text;
-      const width = columns(state.doc.sliceString(model.quoteEnd(siblingLine), sibling.contentFrom));
+      // Under the sibling's marker's content (after "- ", "1. "), never after a task's "[ ] ": that
+      // would be four columns past where the item's content starts, which Markdown reads as text
+      // in the item, not a nested item (the subtask the key was pressed for, R-3.6.51).
+      const markerEnd = state.doc.sliceString(sibling.markerTo, sibling.markerTo + 1) === " " ? sibling.markerTo + 1 : sibling.markerTo;
+      const width = columns(state.doc.sliceString(model.quoteEnd(siblingLine), markerEnd));
       target = own.includes("\t") || current.text.includes("\t") ? `${own}\t` : " ".repeat(width);
     }
   }

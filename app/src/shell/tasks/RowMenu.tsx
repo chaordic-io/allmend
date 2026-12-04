@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useId, useRef, useState, type ReactNode } from "react";
 import { MenuList, type MenuItem } from "../Menu";
+import { AnchoredMenu, anchorAt, type Point } from "../ui/AnchoredPopover";
 
 export type { MenuItem } from "../Menu";
 
 /**
  * A button that opens a short menu (a task row's priority, status and "…" menus, 06 "Task views"),
  * the app's one popup menu (../Menu.tsx). Its keys never reach the task list around it. It opens
- * on its own, or as its owner says (`open`): the status menu a list's `s` opens (R-3.6.57).
+ * on its own, or as its owner says (`open`): the status menu a list's `s` opens (R-3.6.57). Opened
+ * by a right-click, its owner gives the pointer's point (`at`) and the menu opens there, kept inside
+ * the window (R-3.6.157); opened by its button or a key, it hangs below the button.
  */
 export function RowMenu({
   label,
@@ -19,6 +22,7 @@ export function RowMenu({
   open: controlled,
   onOpenChange,
   title,
+  at = null,
 }: {
   readonly label: string;
   readonly items: readonly MenuItem[];
@@ -33,6 +37,8 @@ export function RowMenu({
   readonly onOpenChange?: (open: boolean) => void;
   /** The button's tooltip. */
   readonly title?: string;
+  /** Where the pointer was when a right-click opened it (R-3.6.157); null: below its button. */
+  readonly at?: Point | null;
 }) {
   const [own, setOwn] = useState(false);
   const open = controlled ?? own;
@@ -43,6 +49,12 @@ export function RowMenu({
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const close = (refocus: boolean) => {
+    // The button first, then the owner is told: an owner that moves the focus on (the task list,
+    // back to its rows) has the last word (R-3.6.57).
+    if (refocus) button.current?.focus();
+    setOpen(false);
+  };
   return (
     <div
       ref={root}
@@ -70,7 +82,19 @@ export function RowMenu({
       >
         {children}
       </button>
-      {open && (
+      {open && at !== null && (
+        <AnchoredMenu
+          id={menuId}
+          anchor={anchorAt(at)}
+          label={label}
+          items={items}
+          inside={root}
+          className="row-menu__list row-menu__list--at"
+          itemClassName="row-menu__item"
+          onClose={close}
+        />
+      )}
+      {open && at === null && (
         <MenuList
           id={menuId}
           label={label}
@@ -78,12 +102,7 @@ export function RowMenu({
           inside={root}
           className="row-menu__list"
           itemClassName="row-menu__item"
-          onClose={(refocus) => {
-            // The button first, then the owner is told: an owner that moves the focus on (the
-            // task list, back to its rows) has the last word (R-3.6.57).
-            if (refocus) button.current?.focus();
-            setOpen(false);
-          }}
+          onClose={close}
         />
       )}
     </div>

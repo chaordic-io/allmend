@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
+import { createIntl } from "react-intl";
 import { describe, expect, it } from "vitest";
 import { LOCALES, SOURCE_LOCALE } from "./locales";
 
@@ -86,6 +87,23 @@ describe("R-3.6.6: message catalogues", () => {
       expect(message, key).not.toMatch(/[ \u202f]:/);
       expect(message, key).not.toMatch(/[ \u00a0][?!;]/);
     }
+  });
+
+  it("Swedish says every other one, and writes 2:a, 21:a but 11:e, 12:e", () => {
+    const intl = createIntl({ locale: "sv", messages: read("sv") });
+    const say = (id: string, values: Record<string, string | number>) => intl.formatMessage({ id }, values);
+    expect(say("rule.interval", { unit: "day", n: 2 })).toBe("varannan dag");
+    expect(say("rule.interval", { unit: "week", n: 2 })).toBe("varannan vecka");
+    expect(say("rule.interval", { unit: "year", n: 2 })).toBe("vartannat år");
+    expect(say("rule.interval", { unit: "month", n: 1 })).toBe("varje månad");
+    expect(say("rule.interval", { unit: "month", n: 3 })).toBe("var 3:e månad");
+    expect(say("rule.interval", { unit: "day", n: 22 })).toBe("var 22:a dag");
+    expect(say("rule.interval", { unit: "day", n: 12 })).toBe("var 12:e dag");
+    expect(say("rule.monthOn", { n: 2, day: 15 })).toBe("varannan månad den 15:e");
+    expect(say("rule.monthLast", { n: 1 })).toBe("sista dagen i varje månad");
+    expect(say("rule.monthLast", { n: 2 })).toBe("sista dagen varannan månad");
+    expect(say("rule.monthWeekday", { n: 2, nth: "first", day: "mon" })).toBe("första måndagen varannan månad");
+    expect(say("rule.monthWeekday", { n: 1, nth: "last", day: "fri" })).toBe("sista fredagen i varje månad");
   });
 
   it("German declines Agent as a German noun, never the English plural (product owner, 2026-11-30)", () => {

@@ -595,8 +595,13 @@ export type RuleRepeat =
   | { readonly kind: "weekday" }
   | { readonly kind: "weekdays"; readonly days: readonly RuleWeekday[] }
   | { readonly kind: "interval"; readonly n: number; readonly unit: "day" | "week" | "month" | "year" }
-  | { readonly kind: "month_on"; readonly day: number }
+  | { readonly kind: "month_on"; readonly every: number; readonly day: number }
+  | { readonly kind: "month_last"; readonly every: number }
+  | { readonly kind: "month_weekday"; readonly every: number; readonly nth: RuleNth; readonly day: RuleWeekday }
   | { readonly kind: "year_on"; readonly month: number; readonly day: number };
+
+/** session::api (recurrence `Nth`): which of a month's weekdays a rule falls on. */
+export type RuleNth = "first" | "second" | "third" | "fourth" | "last";
 
 /** session::api (recurrence `Rule`): a task's `@every` rule, with the next instance's date. */
 export interface Recurrence {
@@ -1400,6 +1405,12 @@ export interface CaptureRequest {
   readonly date_order?: DateOrder | null;
   /** The folder a new `#Name` project is made in (R-3.7.15, R-3.6.43); absent or "": the vault's root. */
   readonly project_folder?: string;
+  /**
+   * "Add subtask" (R-3.6.158): the task the new one goes under, as its last subtask; `>Name` and
+   * `#Name` are then title text and the defaults' project is not used. Absent or null: where the
+   * text and the defaults say.
+   */
+  readonly parent?: TaskRef | null;
 }
 
 /** The order of day, month and year in a numeric date (`27.11.2026` is `dmy`). */

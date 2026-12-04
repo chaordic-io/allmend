@@ -16,6 +16,10 @@ fn d(s: &str) -> Date {
     s.parse().unwrap()
 }
 
+fn month(every: u32, on: MonthDay) -> Repeat {
+    Repeat::MonthOn { every, on }
+}
+
 #[test]
 fn r_3_1_32_parses_every_form() {
     // R-3.1.32
@@ -54,8 +58,8 @@ fn r_3_1_32_parses_every_form() {
             unit: Unit::Year
         }
     );
-    assert_eq!(r("month on 1").repeat, Repeat::MonthOn(1));
-    assert_eq!(r("Month  On 31").repeat, Repeat::MonthOn(31));
+    assert_eq!(r("month on 1").repeat, month(1, MonthDay::Day(1)));
+    assert_eq!(r("Month  On 31").repeat, month(1, MonthDay::Day(31)));
     assert_eq!(
         r("year on 02-29").repeat,
         Repeat::YearOn { month: 2, day: 29 }
@@ -308,6 +312,19 @@ fn any_date() -> impl Strategy<Value = Date> {
     (1900i16..2200, 1i8..=12, 1i8..=31).prop_map(|(y, m, day)| date(y, m, day.min(days_in(y, m))))
 }
 
+fn any_weekday() -> impl Strategy<Value = Weekday> {
+    (0i8..7).prop_map(|o| Weekday::from_monday_zero_offset(o).unwrap())
+}
+
+fn any_month_day() -> impl Strategy<Value = MonthDay> {
+    prop_oneof![
+        (1u8..=31).prop_map(MonthDay::Day),
+        Just(MonthDay::Last),
+        (prop::sample::select(Nth::ALL.to_vec()), any_weekday())
+            .prop_map(|(nth, day)| MonthDay::Weekday(nth, day)),
+    ]
+}
+
 fn any_rule() -> impl Strategy<Value = Rule> {
     let weekday = (0i8..7).prop_map(|o| Weekday::from_monday_zero_offset(o).unwrap());
     let repeat = prop_oneof![
@@ -324,7 +341,7 @@ fn any_rule() -> impl Strategy<Value = Rule> {
             prop::sample::select(vec![Unit::Day, Unit::Week, Unit::Month, Unit::Year])
         )
             .prop_map(|(n, unit)| Repeat::Interval { n, unit }),
-        (1u8..=31).prop_map(Repeat::MonthOn),
+        (1u32..40, any_month_day()).prop_map(|(every, on)| Repeat::MonthOn { every, on }),
         (1u8..=12, 1u8..=31)
             .prop_filter("real date", |(m, d)| i8::try_from(*d).unwrap()
                 <= days_in(2024, i8::try_from(*m).unwrap()))
@@ -351,9 +368,7 @@ proptest! {
                 prop_assert!(days_between(base, next) <= 7);
             }
             Repeat::Weekday => prop_assert!(next.weekday().to_monday_zero_offset() < 5),
-            Repeat::MonthOn(day) => {
-                prop_assert_eq!(i32::from(next.day()), i32::from(*day).min(i32::from(next.days_in_month())));
-            }
+            Repeat::MonthOn { on, .. } => prop_assert_eq!(in_month(next.year(), next.month(), *on), next),
             Repeat::YearOn { month, .. } => prop_assert_eq!(i32::from(next.month()), i32::from(*month)),
             _ => {}
         }
@@ -377,5 +392,182 @@ proptest! {
         let next = next_due(&rule, due.map(DateValue::Date), done, &UTC);
         let base = if rule.from_completion { done } else { due.unwrap_or(done) };
         prop_assert!(next.date() > base);
+    }
+}
+
+#[test]
+fn r_3_1_32_month_rules_on_a_position_and_every_n_months() {
+    // R-3.1.32 (docs/proposals/recurrence-phrases.md)
+    assert_eq!(r("month on last").repeat, month(1, MonthDay::Last));
+    assert_eq!(
+        r("Month on First MON").repeat,
+        month(1, MonthDay::Weekday(Nth::First, Weekday::Monday))
+    );
+    assert_eq!(
+        r("month on last friday").repeat,
+        month(1, MonthDay::Weekday(Nth::Last, Weekday::Friday))
+    );
+    assert_eq!(r("3m on last").repeat, month(3, MonthDay::Last));
+    assert_eq!(r("2m on 15").repeat, month(2, MonthDay::Day(15)));
+    assert_eq!(
+        r("12m on fourth sunday").repeat,
+        month(12, MonthDay::Weekday(Nth::Fourth, Weekday::Sunday))
+    );
+    assert!(r("3m on last!").from_completion);
+    for (input, canonical) in [
+        ("1m on 15", "month on 15"),
+        ("1M ON LAST", "month on last"),
+        ("3m  on  last", "3m on last"),
+        ("month on second tue", "month on second tuesday"),
+        ("6m on third wed !", "6m on third wednesday!"),
+    ] {
+        assert_eq!(r(input).to_string(), canonical);
+    }
+    for bad in [
+        "month on fifth monday",
+        "month on first",
+        "month on last day",
+        "month on monday",
+        "0m on 1",
+        "3m on 0",
+        "3m on 32",
+        "3m on",
+        "99999m on 1",
+        "3w on 1",
+        "3 m on 1",
+        "month on first monday tuesday",
+        "year on last",
+    ] {
+        assert!(bad.parse::<Rule>().is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn r_3_1_33_month_positions_find_the_next_day() {
+    // R-3.1.33, R-3.1.34: the last day follows each month's length and leap years.
+    let last = r("month on last").repeat;
+    assert_eq!(next_after(&last, d("2027-01-15")), d("2027-01-31"));
+    assert_eq!(next_after(&last, d("2027-01-31")), d("2027-02-28"));
+    assert_eq!(next_after(&last, d("2028-01-31")), d("2028-02-29"));
+    assert_eq!(next_after(&last, d("2028-02-29")), d("2028-03-31"));
+    assert_eq!(next_after(&last, d("2026-12-31")), d("2027-01-31"));
+    // Every three months from the base's month: the quarterly rent.
+    let quarterly = r("3m on last").repeat;
+    assert_eq!(next_after(&quarterly, d("2027-01-29")), d("2027-01-31"));
+    assert_eq!(next_after(&quarterly, d("2027-01-31")), d("2027-04-30"));
+    assert_eq!(next_after(&quarterly, d("2027-04-30")), d("2027-07-31"));
+    assert_eq!(next_after(&quarterly, d("2027-11-30")), d("2028-02-29"));
+    // `Nm on 31` keeps the 31st where it exists, as `month on 31` does.
+    let thirty_first = r("2m on 31").repeat;
+    assert_eq!(next_after(&thirty_first, d("2027-02-28")), d("2027-04-30"));
+    assert_eq!(next_after(&thirty_first, d("2027-04-30")), d("2027-06-30"));
+    assert_eq!(next_after(&thirty_first, d("2027-06-30")), d("2027-08-31"));
+    // Ordinal weekdays: December 2026 starts on a Tuesday.
+    let first_monday = r("month on first monday").repeat;
+    assert_eq!(next_after(&first_monday, d("2026-12-01")), d("2026-12-07"));
+    assert_eq!(next_after(&first_monday, d("2026-12-07")), d("2027-01-04"));
+    let second_tuesday = r("month on second tuesday").repeat;
+    assert_eq!(
+        next_after(&second_tuesday, d("2026-12-01")),
+        d("2026-12-08")
+    );
+    let fourth_thursday = r("month on fourth thursday").repeat;
+    assert_eq!(
+        next_after(&fourth_thursday, d("2026-11-01")),
+        d("2026-11-26")
+    );
+    // The last Friday is the fifth in a month with five, the fourth otherwise.
+    let last_friday = r("month on last friday").repeat;
+    assert_eq!(next_after(&last_friday, d("2027-01-01")), d("2027-01-29"));
+    assert_eq!(next_after(&last_friday, d("2027-01-29")), d("2027-02-26"));
+    assert_eq!(next_after(&last_friday, d("2027-04-01")), d("2027-04-30"));
+    // Every other month on the third Wednesday.
+    let other = r("2m on third wednesday").repeat;
+    assert_eq!(next_after(&other, d("2027-01-20")), d("2027-03-17"));
+    // The extremes never panic.
+    let _ = next_after(&last, Date::MAX);
+    let _ = next_after(&first_monday, Date::MAX);
+}
+
+#[test]
+fn r_3_7_8_first_on_or_after_a_date() {
+    // R-3.7.8: the first day the rule falls on, the date itself included.
+    assert_eq!(
+        first_on_or_after(&r("3m on last").repeat, d("2027-01-30")),
+        d("2027-01-31")
+    );
+    assert_eq!(
+        first_on_or_after(&r("month on last").repeat, d("2027-01-31")),
+        d("2027-01-31")
+    );
+    assert_eq!(
+        first_on_or_after(&r("month on 1").repeat, d("2027-01-30")),
+        d("2027-02-01")
+    );
+    // Every N months: the first such day in any month; the months count from it.
+    assert_eq!(
+        first_on_or_after(&r("3m on 1").repeat, d("2027-01-30")),
+        d("2027-02-01")
+    );
+    assert_eq!(
+        first_on_or_after(&r("2m on 15").repeat, d("2026-11-25")),
+        d("2026-12-15")
+    );
+    assert_eq!(
+        first_on_or_after(&r("monday").repeat, d("2026-11-30")),
+        d("2026-11-30")
+    );
+    assert_eq!(
+        first_on_or_after(&r("1m").repeat, d("2027-01-30")),
+        d("2027-01-30")
+    );
+    assert_eq!(
+        first_on_or_after(&r("day").repeat, d("2027-01-30")),
+        d("2027-01-30")
+    );
+    assert_eq!(first_on_or_after(&r("monday").repeat, Date::MIN), Date::MIN);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+    /// R-3.1.33: a month position falls in the month it names, on the right weekday, and its
+    /// next date is in the base's month or `every` months on.
+    #[test]
+    fn r_3_1_33_month_positions_hold(every in 1u32..13, on in any_month_day(), base in any_date()) {
+        let next = next_after(&Repeat::MonthOn { every, on }, base);
+        prop_assert!(next > base);
+        let months_on = (i32::from(next.year()) * 12 + i32::from(next.month()))
+            - (i32::from(base.year()) * 12 + i32::from(base.month()));
+        prop_assert!(months_on == 0 || months_on == i32::try_from(every).unwrap(), "{base} -> {next}");
+        match on {
+            MonthDay::Last => prop_assert_eq!(next, next.last_of_month()),
+            MonthDay::Day(day) => prop_assert_eq!(i32::from(next.day()), i32::from(day).min(i32::from(next.days_in_month()))),
+            MonthDay::Weekday(nth, day) => {
+                prop_assert_eq!(next.weekday(), day);
+                let week = usize::try_from((next.day() - 1) / 7).unwrap();
+                if nth == Nth::Last {
+                    prop_assert!(i32::from(next.day()) + 7 > i32::from(next.days_in_month()));
+                } else {
+                    prop_assert_eq!(Some(week), Nth::ALL.iter().position(|n| *n == nth));
+                }
+            }
+        }
+    }
+
+    /// R-3.7.8: the first day on or after a date is that date or later, and the rule falls on
+    /// it (for rules that name a day).
+    #[test]
+    fn r_3_7_8_first_on_or_after_is_a_hit(rule in any_rule(), from in any_date()) {
+        let first = first_on_or_after(&rule.repeat, from);
+        prop_assert!(first >= from);
+        let before = from.yesterday().unwrap();
+        match rule.repeat {
+            Repeat::Day | Repeat::Interval { .. } => prop_assert_eq!(first, from),
+            Repeat::MonthOn { on, .. } => {
+                prop_assert_eq!(next_after(&Repeat::MonthOn { every: 1, on }, before), first);
+            }
+            ref repeat => prop_assert_eq!(next_after(repeat, before), first),
+        }
     }
 }

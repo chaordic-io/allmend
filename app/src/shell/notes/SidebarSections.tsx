@@ -29,6 +29,7 @@ import { pickableProjects, shownStatus } from "./projectFilter";
 import { ProjectStatusLabel, useProjectMenu } from "./ProjectStatus";
 import { FilterChip, focusTreeIn, useTreeFilter } from "./TreeFilter";
 import { asksForMenu, useItemMenu, usePlaceItems } from "../ui/contextMenu";
+import type { Point } from "../ui/AnchoredPopover";
 import { forgetNote } from "./recent";
 import { revealInTree } from "./reveal";
 import { useCopyLink } from "../links/copyLink";
@@ -115,7 +116,10 @@ function SidebarProject({
   const placeItems = usePlaceItems();
   // Closed, opened by its "…", or opened by a right-click or the menu key (with the place's items).
   const [open, setOpen] = useState<"closed" | "button" | "context">("closed");
+  // Where a right-click was: the menu opens there (R-3.6.157); null when a key opened it.
+  const [at, setAt] = useState<Point | null>(null);
   const link = useRef<HTMLAnchorElement>(null);
+  const countId = useId();
   const route: Route = { section: "projects", key: project.key, ...inVault(project.vault) };
   const own = menuItems(project, all);
   const items = open === "context" ? [...placeItems(route, onNavigate), ...own.map((item, i) => (i === 0 ? { ...item, separator: true } : item))] : own;
@@ -124,6 +128,7 @@ function SidebarProject({
       className="nav__project"
       onContextMenu={(event) => {
         event.preventDefault();
+        setAt({ x: event.clientX, y: event.clientY });
         setOpen("context");
       }}
     >
@@ -132,13 +137,21 @@ function SidebarProject({
         className="nav__subitem"
         href={formatHash(route)}
         aria-current={current ? "page" : undefined}
+        aria-describedby={project.open_tasks > 0 ? countId : undefined}
         onClick={onNavigate}
         onKeyDown={(event) => {
           if (!asksForMenu(event)) return;
           event.preventDefault();
+          setAt(null);
           setOpen("context");
         }}
       >
+        {/* Its open tasks, sub-projects included (R-3.6.60): a number to see, a sentence to hear. */}
+        {project.open_tasks > 0 && (
+          <span className="nav__count" aria-hidden="true">
+            {project.open_tasks}
+          </span>
+        )}
         {project.title}
         {shownStatus(project, all) !== "active" && (
           <>
@@ -147,12 +160,19 @@ function SidebarProject({
           </>
         )}
       </a>
+      {/* Only the link's description: hidden, so a screen reader in browse mode doesn't read it again after the link. */}
+      {project.open_tasks > 0 && (
+        <span id={countId} hidden>
+          {t("project.openTasks", { count: project.open_tasks })}
+        </span>
+      )}
       <RowMenu
         label={t("project.menu", { title: project.title })}
         items={items}
         className="nav__project-menu"
         tabbable
         open={open !== "closed"}
+        at={open === "context" ? at : null}
         onOpenChange={(next) => {
           setOpen(next ? "button" : "closed");
           // Opened on the project itself (right-click, the menu key, Shift+F10): Escape gives the
@@ -171,7 +191,8 @@ export function SidebarProjects({ route, onNavigate, icon }: { readonly route: R
   const t = useT();
   const core = useCore();
   const { scope, vault } = useAppState();
-  const projectsRev = useRevision("projects");
+  // Each row ends with its open tasks (R-3.6.60), which a tick in any of the project's notes changes.
+  const projectsRev = useRevision("projects", "notes");
   const projects = useLoad(() => core.listProjects(scope), [core, scope, projectsRev]);
   const menu = useProjectMenu();
   const all = projects.status === "ready" ? projects.value : [];

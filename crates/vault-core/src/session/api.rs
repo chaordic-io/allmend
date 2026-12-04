@@ -235,6 +235,11 @@ pub struct Recurrence {
     pub next: Option<Date>,
 }
 
+/// The default of a month rule's `every`: each month.
+fn one() -> u32 {
+    1
+}
+
 /// What a rule repeats on ([`crate::recurrence::Repeat`]), for clients.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -255,10 +260,29 @@ pub enum RepeatData {
         /// `day`, `week`, `month` or `year`.
         unit: String,
     },
-    /// That day of every month.
+    /// That day of every `every`th month (`month on 15`, `3m on 15`).
     MonthOn {
+        /// Every how many months, 1 or more; 1 when absent.
+        #[serde(default = "one")]
+        every: u32,
         /// 1 to 31.
         day: u8,
+    },
+    /// The last day of every `every`th month (`month on last`, `3m on last`).
+    MonthLast {
+        /// Every how many months, 1 or more; 1 when absent.
+        #[serde(default = "one")]
+        every: u32,
+    },
+    /// An ordinal weekday of every `every`th month (`month on first monday`).
+    MonthWeekday {
+        /// Every how many months, 1 or more; 1 when absent.
+        #[serde(default = "one")]
+        every: u32,
+        /// `first`, `second`, `third`, `fourth` or `last`.
+        nth: String,
+        /// `mon` … `sun`.
+        day: String,
     },
     /// That date every year.
     YearOn {
@@ -1667,6 +1691,11 @@ pub struct CaptureRequest {
     /// R-3.7.15, R-3.6.43).
     #[serde(default)]
     pub project_folder: String,
+    /// The task the new one goes under, as its last subtask ("Add subtask", R-3.6.158): then
+    /// `>Name` and `#Name` are read as title text, never as where it goes, and the defaults'
+    /// project is not used. Absent or null: where the text and the defaults say.
+    #[serde(default)]
+    pub parent: Option<TaskAddress>,
 }
 
 /// A saved capture.

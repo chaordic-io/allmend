@@ -6,7 +6,7 @@
 // anchor (above it when it fits only there, moved left to stay in the window), closes on Escape
 // (the opener gets the focus back) and on a press anywhere else (the focus stays where the press
 // puts it). A press is read by the event's path, so a press in the editor's shadow root counts.
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { MenuList, type MenuItem } from "../Menu";
 
@@ -46,6 +46,28 @@ export function anchoredPlace(anchor: Anchor, viewport: Viewport, width: number,
   const above = anchor.top - GAP;
   if (below < height && above > below) return { left, bottom: viewport.height - anchor.top + GAP };
   return { left, top: anchor.bottom + GAP };
+}
+
+/** A point of the window, in viewport pixels: where the pointer was (a right-click). */
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** A point as an anchor: a menu opened there hangs from it (R-3.6.157). */
+export const anchorAt = (point: Point): Anchor => ({ left: point.x, top: point.y, bottom: point.y });
+
+/**
+ * Where a menu of `width` × `height` goes (R-3.6.157): as {@link anchoredPlace} says, then moved
+ * to lie wholly inside the window where neither below nor above the anchor has room for all of
+ * it (a long menu in a short window): its bottom at the window's bottom edge, its top never above
+ * the window's top edge.
+ */
+export function menuPlace(anchor: Anchor, viewport: Viewport, width: number, height: number): Place {
+  const place = anchoredPlace(anchor, viewport, width, height);
+  const top = "top" in place ? place.top : viewport.height - place.bottom - height;
+  if (top >= GAP && top + height <= viewport.height - GAP) return place;
+  return { left: place.left, top: Math.max(GAP, viewport.height - height - GAP) };
 }
 
 /** The window's size now. */
@@ -149,7 +171,9 @@ const MENU_WIDTH = 220;
 
 /**
  * The app's one menu (../Menu.tsx) at an anchor: its keys, focus, Escape and press-outside are the
- * menu's own; this only places it.
+ * menu's own; this only places it. It is placed by the size it is expected to take, then again by
+ * the size it was drawn at, so it lies inside the window (R-3.6.157) even where its labels are
+ * longer than expected (a German one).
  */
 export function AnchoredMenu({
   anchor,
@@ -158,6 +182,8 @@ export function AnchoredMenu({
   onClose,
   id,
   inside,
+  className = "menu anchored-menu",
+  itemClassName = "menu__item",
 }: {
   readonly anchor: Anchor;
   readonly label: string;
@@ -167,17 +193,34 @@ export function AnchoredMenu({
   readonly id?: string;
   /** What a press does not close the menu in: the button that toggles it. */
   readonly inside?: RefObject<HTMLElement | null>;
+  /** Its look: the app's menu, or a row's (a task row's "…" opened by a right-click). */
+  readonly className?: string;
+  readonly itemClassName?: string;
 }) {
+  const ownId = useId();
+  const menuId = id ?? ownId;
+  // Placed again by the size it was drawn at, before it is painted, after every render (its items
+  // can change while it is open). The box is moved directly: no second render.
+  useLayoutEffect(() => {
+    const element = document.getElementById(menuId);
+    const box = element?.getBoundingClientRect();
+    // A box with no size (nothing laid out: a test's DOM) keeps the expected place.
+    if (element === null || box === undefined || box.width <= 0 || box.height <= 0) return;
+    const place = menuPlace(anchor, windowViewport(), box.width, box.height);
+    element.style.left = `${String(place.left)}px`;
+    element.style.top = "top" in place ? `${String(place.top)}px` : "";
+    element.style.bottom = "bottom" in place ? `${String(place.bottom)}px` : "";
+  });
   return createPortal(
     <MenuList
-      {...(id === undefined ? {} : { id })}
+      id={menuId}
       {...(inside === undefined ? {} : { inside })}
       label={label}
       items={items}
       onClose={onClose}
-      className="menu anchored-menu"
-      itemClassName="menu__item"
-      style={anchoredPlace(anchor, windowViewport(), MENU_WIDTH, menuHeight(items))}
+      className={className}
+      itemClassName={itemClassName}
+      style={menuPlace(anchor, windowViewport(), MENU_WIDTH, menuHeight(items))}
     />,
     document.body,
   );

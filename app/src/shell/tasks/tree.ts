@@ -107,3 +107,14 @@ export function subtreeKeys(tree: readonly TreeRow[], key: string): ReadonlySet<
   }
   return out;
 }
+
+/**
+ * Where "Add subtask"'s field goes under the row `key` (R-3.6.158): after the last row of its
+ * subtree as shown, so a new subtask, which goes last, shows right above the field. -1 when the
+ * row is not in the list.
+ */
+export function subtaskFieldAfter(tree: readonly TreeRow[], key: string): number {
+  const start = tree.findIndex((t) => t.key === key);
+  if (start < 0) return -1;
+  return start + subtreeKeys(tree, key).size - 1;
+}

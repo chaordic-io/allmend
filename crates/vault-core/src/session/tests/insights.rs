@@ -614,6 +614,78 @@ fn r_3_2_37_an_overview_by_tag_and_hubs_by_page() {
 }
 
 #[test]
+fn r_3_2_36_the_starter_templates_are_in_no_graph_count_or_health_list() {
+    // R-3.2.36, R-3.1.88 (product owner, 2026-12-04; the details assumed 2026-12-04, not
+    // confirmed): a new vault's eight starter templates are no notes of the graph: not counted,
+    // in no health list (orphans, broken, hubs, untouched), in no overview; a link to one is
+    // neither an edge nor broken, and a template's own links count for nothing.
+    let fs = Arc::new(MemoryFs::new());
+    let mut s = Session::init_with_starters(
+        "v1",
+        fs.clone(),
+        VaultConfig::new("Personal", "UTC"),
+        "en-US",
+        &APP,
+        env(),
+    )
+    .unwrap()
+    .with_now(now());
+    let templates: Vec<VaultPath> = s.templates().into_iter().map(|t| t.path).collect();
+    assert_eq!(templates.len(), crate::vault::starter::STARTER_COUNT);
+    write_text_as(&mut s, "Plan.md", "# Plan\n\n[[Meeting notes]]\n", &APP);
+    write_text_as(
+        &mut s,
+        "templates/Mine.md",
+        "# Mine\n\n[[Plan]] [[Nowhere]]\n",
+        &APP,
+    );
+    // One history has no change of, which would head the untouched list.
+    fs.write_atomic(&vp("templates/Bare.md"), b"# Bare\n")
+        .unwrap();
+    s.file_changed(&[vp("templates/Bare.md")]).unwrap();
+    let in_templates = |p: &VaultPath| p.as_str().starts_with("templates/");
+    let Stats::Notes { counts } = stats(&s, StatsKind::Notes) else {
+        panic!()
+    };
+    assert_eq!(
+        counts,
+        crate::index::GraphCounts {
+            notes: STARTER.len() + 1,
+            orphans: starter().orphans + 1,
+            ..starter()
+        }
+    );
+    for kind in [
+        HealthKind::Orphans,
+        HealthKind::Broken,
+        HealthKind::Hubs,
+        HealthKind::Untouched,
+    ] {
+        let page = health(&s, kind, 500, None);
+        assert!(
+            page.items.iter().all(|i| !in_templates(&i.path)),
+            "{kind:?}: {:?}",
+            paths(&page)
+        );
+    }
+    assert!(paths(&health(&s, HealthKind::Orphans, 500, None)).contains(&"Plan.md"));
+    let all = s.graph(&GraphRequest::default()).unwrap();
+    assert!(all.nodes.iter().all(|n| !in_templates(&n.path)));
+    assert_eq!(all.matched, STARTER.len() + 1);
+    // A template's neighbourhood is the template alone.
+    let one = s
+        .graph(&GraphRequest {
+            centre: Some(vp("templates/Mine.md")),
+            depth: Some(3),
+            tasks: true,
+            ..GraphRequest::default()
+        })
+        .unwrap();
+    assert_eq!(one.nodes.len(), 1);
+    assert_eq!(one.edges, Vec::<crate::index::GraphEdge>::new());
+}
+
+#[test]
 fn r_3_1_85_a_stats_blocks_request_is_answered_by_stats() {
     // R-3.1.85, R-3.2.38: a project's index.md shows its stats through a `stats` block; the
     // block's request, read by the format, is the session's request.

@@ -23,7 +23,7 @@ default, all six kept (assumed 2026-12-04, not confirmed).
 
 ## Decision
 
-- **Six schemes**, each light and dark: Meadow (green, the default), Lake (blue), Slate (graphite),
+- **Six schemes**, each light and dark: Meadow (green; the default until the owner chose Lake, decision 2026-12-04-lake-is-the-default-colour-scheme), Lake (blue), Slate (graphite),
   Heather (purple), Clay (orange-brown) and High contrast (black and white; yellow accent in dark).
   Settings → Appearance shows them as swatches drawn in each scheme's own tokens, beside the mode
   (System / Light / Dark, unchanged). The pick is per device (local storage key `scheme`, as

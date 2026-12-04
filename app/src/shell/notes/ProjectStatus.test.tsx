@@ -8,16 +8,16 @@
 // (docs/decisions/2026-11-29-the-sidebar-lists-active-projects-the-notes-menu-shows-close.md,
 // which replaces the sidebar's menu button of
 // docs/decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md).
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, isInaccessible, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { cssRule } from "../../test/css";
+import { cssMedia, cssRule } from "../../test/css";
 import type { NotePath, ProjectSummary, RankedHit } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, project, withClosed } from "../../test/demoData";
 import { emptyPreview, okResult, task, VAULT, type FakeCore } from "../../test/fakeCore";
 import { folder } from "../../test/fakeFolders";
-import { present, ready, renderApp } from "../../test/render";
+import { present, ready, renderApp, spokenText } from "../../test/render";
 import { settle } from "../../test/settle";
 import * as L from "../layout/layout";
 import { LAYOUT_KEY } from "../layout/useLayout";
@@ -71,7 +71,8 @@ async function notesTree() {
   return { ...view, core, tree };
 }
 const optionsButton = () => within(sidebar()).getByRole("button", { name: say("notes.options", { name: en["nav.notes"] }) });
-const titles = (list: HTMLElement) => within(list).getAllByRole("link").map((l) => l.textContent);
+/** The sidebar list's project titles, without each row's count of open tasks (R-3.6.60). */
+const titles = (list: HTMLElement) => within(list).getAllByRole("link").map(spokenText);
 const lastOps = (core: FakeCore) => core.applied.at(-1)?.ops ?? [];
 
 afterEach(() => {
@@ -102,6 +103,16 @@ describe("R-3.6.60: the sidebar's Projects list", () => {
     await ready();
     expect(within(sidebar()).queryByRole("list", { name: en["nav.projects"] })).toBeNull();
     expect(within(sidebar()).queryByText(en["projects.filterEmptyBody"])).toBeNull();
+  });
+
+  it("R-3.6.61: with a pointer a project's row is as high as its name: its \"…\" sits inside the row's end, not beside it at the 44 px touch size", () => {
+    // Three projects stood a button's height apart (product owner 2026-12-04: "far too much space
+    // between the project names vertically"); bookmarks place their "…" the same way.
+    const pointer = cssMedia("(hover: hover)", ".nav__project-menu");
+    expect(cssRule(".nav__project", pointer)).toContain("position: relative;");
+    expect(cssRule(".nav__project-menu", pointer)).toContain("position: absolute;");
+    expect(cssRule(".nav__project .nav__subitem", pointer)).toContain("padding-inline-end: 36px;");
+    expect(cssRule(".nav__project-menu .row-menu__button", pointer)).toContain("height: 28px;");
   });
 });
 
@@ -641,11 +652,33 @@ describe("R-3.6.61, R-3.6.154: a project's open tasks after a tick in one of its
     const core = createDemoCore({ conflicts: false });
     ticking(core);
     renderApp({ core });
-    // The page lists Website relaunch (2) and Garden (none): the count is Website relaunch's.
-    expect(await screen.findByText("2 open tasks")).toBeInTheDocument();
+    // The page lists Website relaunch (2) and Garden (none): the count is Website relaunch's. The
+    // page's own words, not the sidebar row's description of its count (R-3.6.60).
+    const page = () => within(screen.getByRole("main"));
+    expect(await page().findByText("2 open tasks")).toBeInTheDocument();
     await screen.findByRole("checkbox", { name: "Complete “Draft the sitemap”" });
     await tick(core, "Draft the sitemap", 1);
-    expect(await screen.findByText("1 open task")).toBeInTheDocument();
-    expect(screen.queryByText("2 open tasks")).toBeNull();
+    expect(await page().findByText("1 open task")).toBeInTheDocument();
+    expect(page().queryByText("2 open tasks")).toBeNull();
+  });
+
+  it("R-3.6.60: each sidebar row ends with its open tasks, none at zero, read out as the row's description, and follows a tick", async () => {
+    // Product owner 2026-12-04: "an indicator of how many open tasks each project has".
+    const { core, list } = await sidebarProjects("#/today", ticking);
+    const row = (title: string) => within(list).getByRole("link", { name: title });
+    expect(present(row("Website relaunch").querySelector(".nav__count")).textContent).toBe("2");
+    expect(row("Website relaunch")).toHaveAccessibleDescription("2 open tasks");
+    // Heard once, as the description: the sentence it comes from is not read again after the link.
+    const sentence = present(document.getElementById(present(row("Website relaunch").getAttribute("aria-describedby"))));
+    expect(isInaccessible(sentence)).toBe(true);
+    expect(row("Garden").querySelector(".nav__count")).toBeNull();
+    expect(row("Garden")).not.toHaveAttribute("aria-describedby");
+    // Regression: the sidebar's list reloaded for a change of the projects only, so its counts
+    // stayed as they were after a tick in a project note other than its index.md.
+    await tick(core, "Draft the sitemap", 1);
+    await waitFor(() => {
+      expect(row("Website relaunch")).toHaveAccessibleDescription("1 open task");
+    });
+    expect(present(row("Website relaunch").querySelector(".nav__count")).textContent).toBe("1");
   });
 });

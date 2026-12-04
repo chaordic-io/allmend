@@ -7,7 +7,7 @@ import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { contextCommands, publishContextCommands, useContextCommands } from "../contextCommands";
 import { MenuList } from "../Menu";
-import { AnchoredMenu, AnchoredPopover, anchoredPlace, anchorOf, menuHeight } from "./AnchoredPopover";
+import { AnchoredMenu, AnchoredPopover, anchorAt, anchoredPlace, anchorOf, menuHeight, menuPlace } from "./AnchoredPopover";
 import { isTouch, LONG_PRESS_MS, onLongPress, TOUCH_MEDIA, useTouch } from "./touch";
 
 describe("an anchored popover", () => {
@@ -63,6 +63,31 @@ describe("an anchored popover", () => {
     expect(menu.style.top).toBe("24px");
     fireEvent.click(screen.getByRole("menuitem", { name: "Insert row above" }));
     expect(onSelect).toHaveBeenCalled();
+  });
+
+  it("places a menu at a point inside the window: shifted left at the right edge, above at the bottom, at the top edge where neither fits (R-3.6.157)", () => {
+    const viewport = { width: 800, height: 600 };
+    const at = (x: number, y: number) => anchorAt({ x, y });
+    expect(menuPlace(at(100, 100), viewport, 200, 150)).toEqual({ left: 100, top: 104 });
+    expect(menuPlace(at(790, 100), viewport, 200, 150)).toEqual({ left: 596, top: 104 });
+    expect(menuPlace(at(100, 590), viewport, 200, 150)).toEqual({ left: 100, bottom: 14 });
+    // 500 px tall at the window's middle: neither below (296 px) nor above (296 px) holds it.
+    expect(menuPlace(at(100, 300), viewport, 200, 500)).toEqual({ left: 100, top: 96 });
+    // Taller than the window: its top at the window's top edge.
+    expect(menuPlace(at(100, 300), viewport, 200, 900)).toEqual({ left: 100, top: 4 });
+  });
+
+  it("is placed again by the size it was drawn at, so a menu wider or taller than expected stays in the window", () => {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "menu" ? ({ width: 400, height: 300, top: 0, left: 0, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) : new DOMRect();
+    });
+    const x = window.innerWidth - 300;
+    render(<AnchoredMenu anchor={anchorAt({ x, y: 20 })} label="Wide" items={[{ key: "a", label: "Quite a long label", onSelect: () => undefined }]} onClose={() => undefined} />);
+    const menu = screen.getByRole("menu", { name: "Wide" });
+    // By the expected 220 px it fitted at the pointer; drawn 400 px wide it is moved left.
+    expect(menu.style.left).toBe(`${String(window.innerWidth - 400 - 4)}px`);
+    expect(menu.style.top).toBe("24px");
+    rect.mockRestore();
   });
 
   it("counts a menu's separators in its height, so near the window's bottom it goes above", () => {

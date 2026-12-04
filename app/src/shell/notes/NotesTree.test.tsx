@@ -11,7 +11,7 @@ import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { vaultSummary } from "../../test/fakeCore";
 import { folder } from "../../test/fakeFolders";
 import { NoteBuilder } from "../../test/noteBuilder";
-import { createFakePlatform, present, renderApp, toggleOf } from "../../test/render";
+import { createFakePlatform, present, renderApp, spokenText, toggleOf } from "../../test/render";
 import { settle } from "../../test/settle";
 import { saveOpenEditors } from "../editor/openEditor";
 import { revealInTree } from "./reveal";
@@ -794,7 +794,8 @@ describe("R-3.6.1, R-3.6.43: projects in the sidebar and on their page", () => {
     at("#/projects");
     const { core } = renderApp({ core: createDemoCore({ conflicts: false }) });
     const list = await screen.findByRole("list", { name: en["nav.projects"] });
-    expect(within(list).getAllByRole("link").map((l) => l.textContent)).toEqual(["Website relaunch", "Garden"]);
+    // The titles, without each row's count of open tasks (R-3.6.60).
+    expect(within(list).getAllByRole("link").map(spokenText)).toEqual(["Website relaunch", "Garden"]);
     // The list's only buttons are each project's "…" menu (R-3.6.61,
     // docs/decisions/2026-11-28-done-and-archived-projects-leave-the-lists-behind-a-status-f.md); "+" is beside the heading.
     expect(within(list).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Website relaunch", "Garden"].map((title) => en["project.menu"].replace("{title}", title)));

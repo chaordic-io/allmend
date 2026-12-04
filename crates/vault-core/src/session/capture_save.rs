@@ -4,7 +4,9 @@
 
 use super::api::{ApplyResult, CapturePreview, CaptureRequest, CaptureResult, TaskDefaults};
 use super::{ApiError, Session};
+use crate::capture::{DateOrder, Field};
 use crate::history::{Actor, ChangeId};
+use crate::model::Span;
 use crate::model::fold::eq_loose;
 use crate::ops::{self, NewTask, OpError, Target};
 use crate::paths::VaultPath;
@@ -124,6 +126,27 @@ impl Session {
     ) -> Result<PreparedCapture, ApiError> {
         let text = request.text.as_str();
         let project_folder = request.project_folder.as_str();
+        if let Some(parent) = &request.parent {
+            // A subtask (R-3.6.158): it goes under its parent whatever was typed.
+            let parent = self.locate(parent)?;
+            let preview = self.capture_preview_in_place(
+                text,
+                &request.ignored,
+                &request.locale,
+                request.date_order,
+            )?;
+            let mut task = preview.to_new_task(text);
+            self.store_times(&mut task);
+            let mut defaults = request.defaults.clone().unwrap_or_default();
+            defaults.project = None;
+            apply_defaults(&mut task, &defaults, &self.vault.config().statuses())?;
+            return Ok(PreparedCapture {
+                task,
+                target: Target::Under { parent },
+                created_project: None,
+                changes: Vec::new(),
+            });
+        }
         let preview =
             self.capture_preview(text, &request.ignored, &request.locale, request.date_order)?;
         let mut task = preview.to_new_task(text);
@@ -199,6 +222,38 @@ impl Session {
             created_project,
             changes: result.changes,
         })
+    }
+
+    /// A capture read for a task that goes under another (R-3.6.158): its `>Name` and `#Name`
+    /// phrases are kept as title text, as though their chips had been clicked back to text, so
+    /// nothing typed moves it elsewhere or makes a project. Dates, priority, recurrence and
+    /// assignees are read as always. Each round turns at least one more phrase into text, so it
+    /// ends.
+    ///
+    /// # Errors
+    /// As [`Session::capture_preview`].
+    pub(crate) fn capture_preview_in_place(
+        &self,
+        text: &str,
+        ignored: &[Span],
+        locale: &str,
+        date_order: Option<DateOrder>,
+    ) -> Result<CapturePreview, ApiError> {
+        let mut ignored = ignored.to_vec();
+        loop {
+            let preview = self.capture_preview(text, &ignored, locale, date_order)?;
+            let placing: Vec<Span> = preview
+                .chips
+                .iter()
+                .filter(|c| matches!(c.field, Field::Target | Field::Project))
+                .map(|c| Span::new(c.span.start, c.span.end))
+                .filter(|span| !ignored.contains(span))
+                .collect();
+            if placing.is_empty() {
+                return Ok(preview);
+            }
+            ignored.extend(placing);
+        }
     }
 
     /// Saves a capture as `actor` (R-3.10.8, R-3.7.15).

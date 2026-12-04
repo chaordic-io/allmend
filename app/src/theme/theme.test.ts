@@ -41,4 +41,9 @@ describe("R-3.6.155: scheme", () => {
     expect(parseScheme(null)).toBe(DEFAULT_SCHEME);
     expect(parseScheme("purple")).toBe(DEFAULT_SCHEME);
   });
+
+  // docs/decisions/2026-12-04-lake-is-the-default-colour-scheme.md: the product owner chose Lake.
+  it("defaults to Lake", () => {
+    expect(DEFAULT_SCHEME).toBe("lake");
+  });
 });

@@ -392,6 +392,7 @@ function bookmarkOp(data: FakeData, vault: VaultId, op: Extract<Op, { kind: "boo
 /** Whether a `set_repeat` op's parts make a rule, as session `rule_text` checks them (R-3.10.21). */
 function isRule(repeat: RuleRepeat): boolean {
   const days = (month: number) => new Date(Date.UTC(2024, month, 0)).getUTCDate();
+  const months = (every: number) => Number.isInteger(every) && every >= 1 && every <= 9999;
   switch (repeat.kind) {
     case "day":
     case "weekday":
@@ -401,7 +402,10 @@ function isRule(repeat: RuleRepeat): boolean {
     case "interval":
       return Number.isInteger(repeat.n) && repeat.n >= 1;
     case "month_on":
-      return Number.isInteger(repeat.day) && repeat.day >= 1 && repeat.day <= 31;
+      return months(repeat.every) && Number.isInteger(repeat.day) && repeat.day >= 1 && repeat.day <= 31;
+    case "month_last":
+    case "month_weekday":
+      return months(repeat.every);
     case "year_on":
       return Number.isInteger(repeat.month) && repeat.month >= 1 && repeat.month <= 12 && Number.isInteger(repeat.day) && repeat.day >= 1 && repeat.day <= days(repeat.month);
   }
@@ -1150,8 +1154,10 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         core.captured.push(request);
         refuseWithoutGrammar(request.locale);
         // A `#Name` the preview says is new becomes a project, as the core creates it (R-3.7.15).
+        // Under a parent (R-3.6.158), `>Name` and `#Name` are text: nothing places it elsewhere.
+        const under = request.parent !== undefined && request.parent !== null;
         const parsed = core.preview(request.text, request.ignored);
-        const project = parsed.project ?? null;
+        const project = under ? null : (parsed.project ?? null);
         const created = project !== null && !project.exists ? project.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-") : null;
         if (project !== null && created !== null) {
           // In the folder the save was asked for, the vault's root by default (R-3.7.15, R-3.6.43).
@@ -1159,8 +1165,9 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           data.projects.push({ vault: request.vault, key: created, title: project.name, path: `${folder}/index.md` as NotePath, open_tasks: 1, status: "active", folder, index: `${folder}/index.md` as NotePath });
         }
         // Where it went, as the core decides it from what was saved: a `>` target, a `#` project, or a list's project.
-        const placed = parsed.target !== null || project !== null || (request.defaults?.project ?? null) !== null;
-        return { task: { vault: request.vault, path: "Inbox.md" as NotePath, line: 1, id: "t-new" as TaskId }, created_project: created, inbox: !placed, changes: ["c-captured"] };
+        const placed = under || parsed.target !== null || project !== null || (request.defaults?.project ?? null) !== null;
+        const path = under ? request.parent.path : ("Inbox.md" as NotePath);
+        return { task: { vault: request.vault, path, line: 1, id: "t-new" as TaskId }, created_project: created, inbox: !placed, changes: ["c-captured"] };
       }),
     history: (_scope, filter) =>
       answer("history", () =>

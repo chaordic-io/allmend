@@ -33,7 +33,14 @@ export function describeRule(t: T, intl: IntlShape, recurrence: Recurrence): str
       rule = t("rule.interval", { n: repeat.n, unit: repeat.unit });
       break;
     case "month_on":
-      rule = t("rule.monthOn", { day: repeat.day });
+      rule = t("rule.monthOn", { n: repeat.every, day: repeat.day });
+      break;
+    case "month_last":
+      rule = t("rule.monthLast", { n: repeat.every });
+      break;
+    case "month_weekday":
+      // The catalogue names the weekday itself: languages decline it, or agree the ordinal with it.
+      rule = t("rule.monthWeekday", { n: repeat.every, nth: repeat.nth, day: repeat.day });
       break;
     case "year_on":
       // A leap year, so 29 February is a date.

@@ -988,6 +988,7 @@ fn capture_preview_and_commit() {
                 date_order: None,
                 defaults: None,
                 project_folder: String::new(),
+                parent: None,
             },
             &APP,
         )
@@ -1008,6 +1009,7 @@ fn capture_preview_and_commit() {
                 date_order: None,
                 defaults: None,
                 project_folder: String::new(),
+                parent: None,
             },
             &APP,
         )
@@ -1022,6 +1024,7 @@ fn capture_preview_and_commit() {
             date_order: None,
             defaults: None,
             project_folder: String::new(),
+            parent: None,
         },
         &APP,
     );
@@ -1035,6 +1038,7 @@ fn capture_preview_and_commit() {
             date_order: None,
             defaults: None,
             project_folder: String::new(),
+            parent: None,
         },
         &APP,
     );
@@ -2613,6 +2617,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
                 date_order: None,
                 defaults: None,
                 project_folder: String::new(),
+                parent: None,
             },
             &APP,
         )
@@ -2664,6 +2669,7 @@ mod reads;
 mod scorecards;
 mod starter;
 mod statuses;
+mod subtask_capture;
 mod subtrees;
 mod sync_conflicts;
 mod templates;
@@ -2671,23 +2677,26 @@ mod times;
 mod versions;
 mod views;
 
+/// A capture of `text` in vault `v1`, read in en-GB, with `defaults`.
+fn capture_request(text: &str, defaults: Option<TaskDefaults>) -> CaptureRequest {
+    CaptureRequest {
+        vault: "v1".into(),
+        text: text.into(),
+        ignored: vec![],
+        locale: "en-GB".into(),
+        date_order: None,
+        defaults,
+        project_folder: String::new(),
+        parent: None,
+    }
+}
+
 fn save(
     s: &mut Session,
     text: &str,
     defaults: Option<TaskDefaults>,
 ) -> Result<CaptureResult, super::ApiError> {
-    s.capture(
-        &CaptureRequest {
-            vault: "v1".into(),
-            text: text.into(),
-            ignored: vec![],
-            locale: "en-GB".into(),
-            date_order: None,
-            defaults,
-            project_folder: String::new(),
-        },
-        &APP,
-    )
+    s.capture(&capture_request(text, defaults), &APP)
 }
 
 #[test]

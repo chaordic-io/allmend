@@ -4,6 +4,12 @@
 //! (links in and out per note, broken links, orphans, hubs), and the bounded answers the graph
 //! views draw: a note's neighbourhood and a filtered overview that clusters by folder.
 //!
+//! Templates (R-3.1.75) are no part of it (R-3.2.36; assumed 2026-12-04, not confirmed): a
+//! template is no node, its links are no edges, and a link to one is neither an edge nor broken.
+//! Whether a note is a template follows from its path and the `templates` setting alone, so a
+//! note moved in or out of the templates folder is one removal and one addition here, and a
+//! changed setting rebuilds the graph.
+//!
 //! A link's resolution depends on other notes (a new note `Plan` makes `[[Plan]]` resolve), so a
 //! change to one file re-resolves only the links filed under the keys that file is found by
 //! (its path, names and title, and its tasks' ids, the keys of [`super::derived::link_key`]):
@@ -34,7 +40,8 @@ pub const GRAPH_MAX_DEPTH: u8 = 3;
 /// What one link counts as in the graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Resolved {
-    /// Not counted: an external link, or a link in the bookmarks note (R-3.3.99).
+    /// Not counted: an external link, a link in the bookmarks note (R-3.3.99), or a link to a
+    /// template (R-3.2.36).
     Skip,
     /// Names nothing in the vault's notes (the session also checks attachments, R-3.1.59).
     Broken,
@@ -63,7 +70,8 @@ fn note_of(target: &LinkTarget) -> &VaultPath {
 /// The resolved graph and its counters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LinkGraph {
-    /// Each note's links, resolved, in written order. Every indexed note has an entry.
+    /// Each note's links, resolved, in written order. Every indexed note but the templates has
+    /// an entry (R-3.2.36), so its keys are the graph's notes.
     out: BTreeMap<VaultPath, Vec<Resolved>>,
     /// Per note, the links from other notes pointing at it or one of its tasks (only non-zero).
     inbound: BTreeMap<VaultPath, u32>,
@@ -173,14 +181,14 @@ fn task_ids(e: &FileEntry, hidden: bool) -> Vec<(&TaskId, usize)> {
 /// Counts over the whole graph (R-3.2.36).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphCounts {
-    /// Notes in the vault.
+    /// Notes in the graph: every note but the templates (R-3.2.36).
     pub notes: usize,
     /// Links between two different notes (a link to a task counts for its note).
     pub links: usize,
     /// Links naming no note or task (links to attachments included; the session leaves those
     /// out, R-3.1.59).
     pub broken: usize,
-    /// Notes with no link in or out.
+    /// Notes of the graph (no templates) with no link in or out.
     pub orphans: usize,
 }
 
@@ -274,13 +282,21 @@ impl Index {
         self.config.bookmarks.as_ref().map(VaultPath::case_key)
     }
 
-    /// What link `i` of `from` counts as.
+    /// What link `i` of `from` counts as. A link to a template counts for nothing: the
+    /// template is no node, and the link names something, so it is not broken (R-3.2.36).
     fn resolution(&self, from: &VaultPath, link: &LinkRecord, skip_all: bool) -> Resolved {
         if skip_all || link.kind == LinkKind::External {
             return Resolved::Skip;
         }
-        self.resolve(from, link)
-            .map_or(Resolved::Broken, Resolved::To)
+        match self.resolve(from, link) {
+            None => Resolved::Broken,
+            Some(t @ (LinkTarget::Note(_) | LinkTarget::Task(..)))
+                if self.is_template(note_of(&t)) =>
+            {
+                Resolved::Skip
+            }
+            Some(t) => Resolved::To(t),
+        }
     }
 
     fn resolutions(&self, e: &FileEntry, bookmarks: Option<&str>) -> Vec<Resolved> {
@@ -300,7 +316,7 @@ impl Index {
         // markdown link's and an empty target's depend on where they are written), so each is
         // resolved once.
         let mut known: HashMap<(bool, &str), Resolved> = HashMap::new();
-        for e in self.files.values() {
+        for e in self.files.values().filter(|e| !self.is_template(&e.path)) {
             let skip = bookmarks.as_deref().is_some_and(|b| e.path.case_key() == b);
             let res: Vec<Resolved> = e
                 .links
@@ -351,7 +367,8 @@ impl Index {
             }
         }
         let new = self.files.get(path);
-        if let Some(e) = new {
+        // A template has no entry: its links count for nothing (R-3.2.36).
+        if let Some(e) = new.filter(|e| !self.is_template(&e.path)) {
             let res = self.resolutions(e, bookmarks.as_deref());
             for (i, r) in res.iter().enumerate() {
                 if let Some(to) = r.other_note(path) {
@@ -420,11 +437,17 @@ impl Index {
     #[must_use]
     pub fn graph_counts(&self) -> GraphCounts {
         GraphCounts {
-            notes: self.files.len(),
+            notes: self.graph.out.len(),
             links: self.graph.edges,
             broken: self.graph.broken.len(),
             orphans: self.graph.orphans.len(),
         }
+    }
+
+    /// The notes of the graph, in path order: every indexed note but the templates
+    /// (R-3.2.36).
+    pub fn graph_notes(&self) -> impl Iterator<Item = &VaultPath> {
+        self.graph.out.keys()
     }
 
     /// Links from other notes into `path` (or its tasks), and its links to other notes.
@@ -568,7 +591,7 @@ impl Index {
     /// Whether [`Index::next_ring`] should scan every link for `ring`: when the ring is more
     /// than a sixteenth of the vault, a backlink lookup per note costs more than one pass.
     fn scan_for(&self, ring: &[&VaultPath]) -> bool {
-        ring.len().saturating_mul(16) > self.files.len()
+        ring.len().saturating_mul(16) > self.graph.out.len()
     }
 
     /// The links from other notes pointing at `path` or one of its tasks, with their
@@ -608,7 +631,8 @@ impl Index {
     /// The neighbourhood of `centre` (R-3.2.37): the notes within `depth` links of it (1 to
     /// [`GRAPH_MAX_DEPTH`]), in or out, at most `max_nodes` nodes in all; at each depth the
     /// most linked notes come first. With `tasks`, the centre's tasks are nodes too, with the
-    /// links written in them and to them, and their blockers. `None` when `centre` is no note.
+    /// links written in them and to them, and their blockers. A template centre is the one node,
+    /// with no edges (R-3.2.36: its links count for nothing). `None` when `centre` is no note.
     #[must_use]
     pub fn neighbourhood(
         &self,
@@ -757,7 +781,8 @@ impl Index {
         }
     }
 
-    /// The notes an overview covers, in path order.
+    /// The notes an overview covers, in path order: the graph's notes (no template, R-3.2.36)
+    /// the filter takes.
     fn filtered(&self, filter: &GraphFilter) -> Vec<&VaultPath> {
         let folder = filter
             .folder
@@ -767,6 +792,7 @@ impl Index {
         let tag = filter.tag.as_deref().map(fold);
         self.files
             .values()
+            .filter(|e| self.graph.out.contains_key(&e.path))
             .filter(|e| folder.is_none_or(|f| super::is_template_in(f, &e.path)))
             .filter(|e| {
                 tag.as_deref().is_none_or(|q| {

@@ -4489,6 +4489,15 @@ svg {
   min-width: 0;
 }
 
+/* A sidebar project's open tasks (R-3.6.60): a quiet number at the row's end, before its "…". */
+.nav__count {
+  float: inline-end;
+  margin-inline-start: 8px;
+  color: var(--muted);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+
 .nav__project-menu .row-menu__button {
   opacity: 0;
 }
@@ -6915,18 +6924,22 @@ svg {
 }
 
 /* With a pointer the row's "…" sits inside the row's end, as the notes tree's does, so a
-   bookmark's highlight is as wide as Recent's beside it; on touch screens it stays beside the
-   row, shown, at its full size. */
+   bookmark's highlight is as wide as Recent's beside it and a project's row is as high as its
+   name (R-3.6.61), not as the 44 px button; on touch screens it stays beside the row, shown, at
+   its full size. */
 @media (hover: hover) {
-  .nav__bookmark {
+  .nav__bookmark,
+  .nav__project {
     position: relative;
   }
 
-  .nav__bookmark .nav__subitem {
+  .nav__bookmark .nav__subitem,
+  .nav__project .nav__subitem {
     padding-inline-end: 36px;
   }
 
-  .nav__bookmark-menu {
+  .nav__bookmark-menu,
+  .nav__project-menu {
     position: absolute;
     inset-block: 0;
     inset-inline-end: 2px;
@@ -6934,7 +6947,8 @@ svg {
     align-items: center;
   }
 
-  .nav__bookmark-menu .row-menu__button {
+  .nav__bookmark-menu .row-menu__button,
+  .nav__project-menu .row-menu__button {
     width: 32px;
     height: 28px;
     color: var(--muted);
@@ -7347,5 +7361,14 @@ svg {
 }
 
 .health-list .section__subtitle {
+  margin: 0;
+}
+
+/* R-3.6.157: a row's menu opened by a right-click, at the pointer (placed fixed, inside the window,
+   by AnchoredMenu), not at the row's end. */
+.row-menu__list--at {
+  position: fixed;
+  inset: auto;
+  z-index: 30;
   margin: 0;
 }

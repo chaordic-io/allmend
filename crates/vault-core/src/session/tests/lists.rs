@@ -200,7 +200,7 @@ fn r_3_10_20_a_project_page_lists_index_md_first() {
 fn r_3_10_21_rows_carry_the_rule_as_data_with_the_next_date() {
     let (s, _) = session(&[(
         "Inbox.md",
-        "- [ ] a @every(monday,friday) @due(2026-11-27)\n- [ ] b @every(2w!)\n- [ ] c @every(month on 15)\n- [ ] d @every(year on 03-14)\n- [ ] e @every(bogus)\n- [ ] f\n- [ ] g @every(weekday)\n- [ ] h @every(day)\n",
+        "- [ ] a @every(monday,friday) @due(2026-11-27)\n- [ ] b @every(2w!)\n- [ ] c @every(month on 15)\n- [ ] d @every(year on 03-14)\n- [ ] e @every(bogus)\n- [ ] f\n- [ ] g @every(weekday)\n- [ ] h @every(day)\n- [ ] i @every(3m on last)\n- [ ] j @every(month on last friday)\n",
     )]);
     let rows = s
         .query_tasks(&builtin(BuiltinView::Inbox))
@@ -232,7 +232,7 @@ fn r_3_10_21_rows_carry_the_rule_as_data_with_the_next_date() {
     );
     assert_eq!(
         r[2].clone().unwrap().repeat,
-        RepeatData::MonthOn { day: 15 }
+        RepeatData::MonthOn { every: 1, day: 15 }
     );
     assert_eq!(
         r[3].clone().unwrap().repeat,
@@ -243,10 +243,33 @@ fn r_3_10_21_rows_carry_the_rule_as_data_with_the_next_date() {
     assert_eq!(r[5], None);
     assert_eq!(r[6].clone().unwrap().repeat, RepeatData::Weekday);
     assert_eq!(r[7].clone().unwrap().repeat, RepeatData::Day);
+    // docs/proposals/recurrence-phrases.md: the month positions and every N months.
+    assert_eq!(
+        r[8].clone().unwrap().repeat,
+        RepeatData::MonthLast { every: 3 }
+    );
+    assert_eq!(
+        r[9].clone().unwrap().repeat,
+        RepeatData::MonthWeekday {
+            every: 1,
+            nth: "last".into(),
+            day: "fri".into()
+        }
+    );
     let json = serde_json::to_value(&rows[0]).unwrap();
     assert_eq!(
         json["recurrence"],
         serde_json::json!({"rule": "monday,friday", "repeat": {"kind": "weekdays", "days": ["mon", "fri"]}, "from_completion": false, "next": "2026-11-30"})
+    );
+    // The app's `RepeatData` (app/src/core/types.ts) reads the month rules by these names.
+    let repeat = |i: usize| serde_json::to_value(&rows[i]).unwrap()["recurrence"]["repeat"].clone();
+    assert_eq!(
+        repeat(8),
+        serde_json::json!({"kind": "month_last", "every": 3})
+    );
+    assert_eq!(
+        repeat(9),
+        serde_json::json!({"kind": "month_weekday", "every": 1, "nth": "last", "day": "fri"})
     );
     let detail = s.get_task(&at("Inbox.md", 1)).unwrap();
     assert_eq!(detail.reminders, Vec::<String>::new());
@@ -328,7 +351,18 @@ fn arb_repeat() -> impl proptest::strategy::Strategy<Value = RepeatData> {
                 n,
                 unit: u.to_owned()
             }),
-        (1u8..=31).prop_map(|day| RepeatData::MonthOn { day }),
+        (1u32..=9999, 1u8..=31).prop_map(|(every, day)| RepeatData::MonthOn { every, day }),
+        (1u32..=9999).prop_map(|every| RepeatData::MonthLast { every }),
+        (
+            1u32..=9999,
+            proptest::sample::select(vec!["first", "second", "third", "fourth", "last"]),
+            proptest::sample::select(DAYS.to_vec())
+        )
+            .prop_map(|(every, nth, day)| RepeatData::MonthWeekday {
+                every,
+                nth: nth.to_owned(),
+                day: day.to_owned()
+            }),
         (1u8..=12, 1u8..=28).prop_map(|(month, day)| RepeatData::YearOn { month, day }),
     ]
 }
@@ -396,6 +430,22 @@ fn r_3_10_21_set_repeat_writes_the_canonical_rule() {
             .text
             .contains("@every(month on 15)")
     );
+    set(
+        &mut s,
+        Some(RepeatData::MonthWeekday {
+            every: 3,
+            nth: "last".into(),
+            day: "fri".into(),
+        }),
+        false,
+    )
+    .unwrap();
+    assert!(
+        s.read_note(&vp("Inbox.md"))
+            .unwrap()
+            .text
+            .contains("@every(3m on last friday)")
+    );
     for bad in [
         RepeatData::Interval {
             n: 0,
@@ -409,7 +459,20 @@ fn r_3_10_21_set_repeat_writes_the_canonical_rule() {
         RepeatData::Weekdays {
             days: vec!["monday".into()],
         },
-        RepeatData::MonthOn { day: 40 },
+        RepeatData::MonthOn { every: 1, day: 40 },
+        RepeatData::MonthOn { every: 0, day: 1 },
+        RepeatData::MonthLast { every: 0 },
+        RepeatData::MonthLast { every: 10_000 },
+        RepeatData::MonthWeekday {
+            every: 1,
+            nth: "fifth".into(),
+            day: "mon".into(),
+        },
+        RepeatData::MonthWeekday {
+            every: 1,
+            nth: "first".into(),
+            day: "monday".into(),
+        },
         RepeatData::YearOn { month: 13, day: 1 },
     ] {
         let e = set(&mut s, Some(bad.clone()), false).unwrap_err();

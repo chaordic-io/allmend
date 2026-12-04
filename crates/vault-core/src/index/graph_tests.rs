@@ -48,10 +48,12 @@ struct Recount {
     edges: usize,
 }
 
+/// Templates are no part of the graph (R-3.2.36): no node, their links no edges, a link to one
+/// neither an edge nor broken.
 fn recount(ix: &Index) -> Recount {
     let bookmarks = ix.config().bookmarks.as_ref().map(VaultPath::case_key);
     let mut r = Recount::default();
-    for p in ix.paths() {
+    for p in ix.paths().filter(|p| !ix.is_template(p)) {
         if bookmarks.as_deref() == Some(p.case_key().as_str()) {
             continue;
         }
@@ -64,7 +66,7 @@ fn recount(ix: &Index) -> Recount {
                     r.broken.insert((p.clone(), i));
                 }
                 Some(LinkTarget::Note(q) | LinkTarget::Task(q, _) | LinkTarget::File(q)) => {
-                    if &q != p {
+                    if &q != p && !ix.is_template(&q) {
                         *r.inbound.entry(q).or_default() += 1;
                         *r.outbound.entry(p.clone()).or_default() += 1;
                         r.edges += 1;
@@ -73,7 +75,7 @@ fn recount(ix: &Index) -> Recount {
             }
         }
     }
-    for p in ix.paths() {
+    for p in ix.paths().filter(|p| !ix.is_template(p)) {
         let linked = r.inbound.contains_key(p) || r.outbound.contains_key(p);
         if !linked && bookmarks.as_deref() != Some(p.case_key().as_str()) {
             r.orphans.insert(p.clone());
@@ -97,6 +99,11 @@ fn counted(ix: &Index) -> Recount {
     r.broken = ix.broken_after(None).map(|b| (b.source, b.link)).collect();
     r.orphans = ix.orphans_after(None).cloned().collect();
     r.edges = ix.graph_counts().links;
+    // The graph's notes are exactly the notes that are no template.
+    let notes: Vec<&VaultPath> = ix.graph_notes().collect();
+    let expected: Vec<&VaultPath> = ix.paths().filter(|p| !ix.is_template(p)).collect();
+    assert_eq!(notes, expected, "the graph's notes");
+    assert_eq!(ix.graph_counts().notes, expected.len());
     r
 }
 
@@ -263,6 +270,14 @@ proptest! {
             let g = ix.neighbourhood(centre, depth, max_nodes, tasks).unwrap();
             prop_assert!(g.nodes.len() <= max_nodes);
             prop_assert_eq!(&g.nodes[0].path, centre);
+            // R-3.2.36: no template but a template centre is a node, and a template centre is
+            // the only one, with no edges.
+            if ix.is_template(centre) {
+                prop_assert_eq!(g.nodes.len(), 1);
+                prop_assert!(g.edges.is_empty());
+                prop_assert_eq!(g.matched, 1);
+            }
+            prop_assert!(g.nodes.iter().skip(1).all(|n| !ix.is_template(&n.path)));
             prop_assert!(g.nodes.iter().all(|n| n.depth <= depth));
             // `matched` is the reach before any bound: the same with no bound at all.
             let whole = ix.neighbourhood(centre, depth, usize::MAX, false).unwrap();
@@ -289,7 +304,9 @@ proptest! {
             for (p, &from) in &notes {
                 for l in ix.links_from(p) {
                     let Some(LinkTarget::Note(q) | LinkTarget::Task(q, _)) = l.resolved else { continue };
-                    if ix.config().bookmarks.as_ref().is_some_and(|b| b.case_key() == p.case_key()) {
+                    if ix.config().bookmarks.as_ref().is_some_and(|b| b.case_key() == p.case_key())
+                        || ix.is_template(p)
+                    {
                         continue;
                     }
                     if let Some(&to) = notes.get(&q).filter(|_| &q != *p) {
@@ -315,7 +332,11 @@ proptest! {
         } else {
             prop_assert_eq!(covered, o.matched);
         }
-        let expected = ix.paths().filter(|p| folder.is_none_or(|f| is_template_in(f, p))).count();
+        prop_assert!(o.nodes.iter().all(|n| n.kind == GraphNodeKind::Cluster || !ix.is_template(&n.path)));
+        let expected = ix
+            .paths()
+            .filter(|p| !ix.is_template(p) && folder.is_none_or(|f| is_template_in(f, p)))
+            .count();
         prop_assert_eq!(o.matched, expected);
     }
 }
@@ -371,6 +392,140 @@ fn r_3_2_36_self_links_external_links_and_the_bookmarks_note_count_for_nothing()
         }
     );
     assert_eq!(ix.link_degree(&vp("A.md")), (0, 0));
+}
+
+#[test]
+fn r_3_2_36_templates_are_no_part_of_the_graph() {
+    // R-3.2.36 (product owner, 2026-12-04; the details assumed 2026-12-04, not confirmed): a
+    // template is no node, its links are no edges and never broken, a link to one is neither an
+    // edge nor broken, and it is no orphan, hub or note of the counts.
+    let ix = index(&[
+        ("A.md", "# A\n\n[[Meeting notes]] [[B]]\n"),
+        ("B.md", "# B\n"),
+        ("C.md", "# C\n\n[[Daily note]]\n"),
+        (
+            "templates/Meeting notes.md",
+            "# Meeting notes\n\n[[A]] [[B]] [[Nowhere]] [[{{date}}]]\n",
+        ),
+        ("templates/deep/Daily note.md", "# Daily note\n"),
+        ("templates/Lonely.md", "# Lonely\n"),
+    ]);
+    assert_eq!(
+        ix.graph_counts(),
+        GraphCounts {
+            notes: 3,
+            links: 1,
+            broken: 0,
+            orphans: 1
+        }
+    );
+    assert_eq!(ix.link_degree(&vp("A.md")), (0, 1));
+    assert_eq!(ix.link_degree(&vp("B.md")), (1, 0));
+    assert_eq!(ix.link_degree(&vp("templates/Meeting notes.md")), (0, 0));
+    // C links only to a template: an orphan of the graph.
+    assert_eq!(
+        ix.orphans_after(None).cloned().collect::<Vec<_>>(),
+        [vp("C.md")]
+    );
+    let hubs: Vec<&VaultPath> = ix.hubs_after(None).map(|(p, _)| p).collect();
+    assert_eq!(hubs, [&vp("B.md")]);
+    assert_eq!(ix.broken_after(None).count(), 0);
+    assert_eq!(
+        ix.graph_notes().cloned().collect::<Vec<_>>(),
+        [vp("A.md"), vp("B.md"), vp("C.md")]
+    );
+    // The overview leaves them out, with or without a filter naming their folder.
+    let all = ix.graph_overview(&GraphFilter::default(), 10);
+    let paths: Vec<&str> = all.nodes.iter().map(|n| n.path.as_str()).collect();
+    assert_eq!(paths, ["A.md", "B.md", "C.md"]);
+    assert_eq!(all.matched, 3);
+    assert_eq!(all.edges.len(), 1);
+    let only = ix.graph_overview(
+        &GraphFilter {
+            folder: Some("templates".into()),
+            tag: None,
+        },
+        10,
+    );
+    assert!(only.nodes.is_empty() && only.edges.is_empty());
+    assert_eq!(only.matched, 0);
+    // A's neighbourhood reaches B, not the template it links to, nor (at depth 2) the notes
+    // the template links to.
+    let g = ix.neighbourhood(&vp("A.md"), 3, 10, false).unwrap();
+    let names: Vec<&str> = g.nodes.iter().map(|n| n.title.as_str()).collect();
+    assert_eq!(names, ["A", "B"]);
+    assert_eq!(g.matched, 2);
+    // Centred on a template: the template alone, with no edges.
+    let t = ix
+        .neighbourhood(&vp("templates/Meeting notes.md"), 3, 10, true)
+        .unwrap();
+    assert_eq!(t.nodes.len(), 1);
+    assert_eq!(t.nodes[0].path, vp("templates/Meeting notes.md"));
+    assert_eq!(t.nodes[0].backlinks, 0);
+    assert_eq!(t.edges, Vec::<GraphEdge>::new());
+    assert_eq!(t.matched, 1);
+    assert!(!t.truncated);
+}
+
+#[test]
+fn r_3_2_36_the_graph_follows_notes_moved_into_and_out_of_the_templates_folder() {
+    // R-3.2.36, R-3.1.75: moving a note into the templates folder takes it and its links out
+    // of the graph; moving it back puts them in again; a changed `templates` setting does the
+    // same. Each step equals a fresh build.
+    let mut ix = index(&[
+        ("A.md", "# A\n\n[[Meeting]]\n"),
+        ("Meeting.md", "# Meeting\n\n[[B]] [[Nowhere]]\n"),
+        ("B.md", "# B\n"),
+    ]);
+    let fresh = |ix: &Index| {
+        let files: Vec<(VaultPath, String)> = ix
+            .paths()
+            .map(|p| (p.clone(), ix.files[p].source.clone()))
+            .collect();
+        Index::build(ix.config().clone(), files)
+    };
+    assert_eq!(
+        ix.graph_counts(),
+        GraphCounts {
+            notes: 3,
+            links: 2,
+            broken: 1,
+            orphans: 0
+        }
+    );
+    ix.rename(&vp("Meeting.md"), vp("templates/Meeting.md"));
+    assert_eq!(
+        ix.graph_counts(),
+        GraphCounts {
+            notes: 2,
+            links: 0,
+            broken: 0,
+            orphans: 2
+        }
+    );
+    assert_eq!(ix, fresh(&ix));
+    ix.rename(&vp("templates/Meeting.md"), vp("Meeting.md"));
+    assert_eq!(ix.graph_counts().links, 2);
+    assert_eq!(ix.graph_counts().broken, 1);
+    assert_eq!(ix, fresh(&ix));
+    // The setting: move it under `meetings/`, then make that folder the templates folder.
+    ix.rename(&vp("Meeting.md"), vp("meetings/Meeting.md"));
+    assert_eq!(ix.graph_counts().notes, 3);
+    ix.set_config(IndexConfig {
+        templates_dir: "Meetings".into(),
+        ..ix.config().clone()
+    });
+    assert_eq!(ix.graph_counts().notes, 2);
+    assert_eq!(ix.graph_counts().links, 0);
+    assert_eq!(ix.graph_counts().broken, 0);
+    assert_eq!(ix, fresh(&ix));
+    ix.set_config(IndexConfig {
+        templates_dir: "templates".into(),
+        ..ix.config().clone()
+    });
+    assert_eq!(ix.graph_counts().notes, 3);
+    assert_eq!(ix.graph_counts().links, 2);
+    assert_eq!(ix, fresh(&ix));
 }
 
 #[test]

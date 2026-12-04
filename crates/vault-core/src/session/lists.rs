@@ -15,7 +15,7 @@ use crate::query::{
     Assignee, Comparison, DateAnchor, DateField, DateSpec, Expr, FieldValue, Group, ProjectSpec,
     Query, SortKey, StatusSpec, Term, parse as parse_query,
 };
-use crate::recurrence::{Repeat, Rule, Unit};
+use crate::recurrence::{MonthDay, Nth, Repeat, Rule, Unit};
 use crate::vault::{TODAY_MD, UPCOMING_MD};
 
 /// The top-level conjuncts of a filter: its operands when it is an `And`, else itself.
@@ -210,12 +210,7 @@ pub(crate) fn repeat_data(repeat: &Repeat) -> RepeatData {
         Repeat::Day => RepeatData::Day,
         Repeat::Weekday => RepeatData::Weekday,
         Repeat::Weekdays(days) => RepeatData::Weekdays {
-            days: days
-                .iter()
-                .map(|d| {
-                    DAY_NAMES[usize::from(d.to_monday_zero_offset().unsigned_abs())].to_owned()
-                })
-                .collect(),
+            days: days.iter().map(|d| day_name(*d).to_owned()).collect(),
         },
         Repeat::Interval { n, unit } => RepeatData::Interval {
             n: *n,
@@ -227,7 +222,18 @@ pub(crate) fn repeat_data(repeat: &Repeat) -> RepeatData {
             }
             .to_owned(),
         },
-        Repeat::MonthOn(day) => RepeatData::MonthOn { day: *day },
+        Repeat::MonthOn { every, on } => match on {
+            MonthDay::Day(day) => RepeatData::MonthOn {
+                every: *every,
+                day: *day,
+            },
+            MonthDay::Last => RepeatData::MonthLast { every: *every },
+            MonthDay::Weekday(nth, day) => RepeatData::MonthWeekday {
+                every: *every,
+                nth: nth.as_str().to_owned(),
+                day: day_name(*day).to_owned(),
+            },
+        },
         Repeat::YearOn { month, day } => RepeatData::YearOn {
             month: *month,
             day: *day,
@@ -237,6 +243,17 @@ pub(crate) fn repeat_data(repeat: &Repeat) -> RepeatData {
 
 /// The day names of [`RepeatData::Weekdays`], Monday first.
 const DAY_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/// A weekday's name in [`RepeatData`]: `mon` … `sun`.
+fn day_name(d: jiff::civil::Weekday) -> &'static str {
+    DAY_NAMES[usize::from(d.to_monday_zero_offset().unsigned_abs())]
+}
+
+/// The weekday a [`RepeatData`] day name names.
+fn day_of(name: &str) -> Option<jiff::civil::Weekday> {
+    let i = DAY_NAMES.iter().position(|n| *n == name)?;
+    jiff::civil::Weekday::from_monday_zero_offset(i8::try_from(i).ok()?).ok()
+}
 
 /// The canonical `@every` text of a rule given by its parts (R-3.10.21): the inverse of
 /// [`repeat_data`], checked by parsing the text back.
@@ -251,14 +268,7 @@ pub(crate) fn rule_text(repeat: &RepeatData, from_completion: bool) -> Result<St
         RepeatData::Weekdays { days } => {
             let mut list = Vec::new();
             for d in days {
-                let i = DAY_NAMES
-                    .iter()
-                    .position(|n| n == d)
-                    .ok_or_else(|| bad(&format!("day `{d}`")))?;
-                let day = jiff::civil::Weekday::from_monday_zero_offset(
-                    i8::try_from(i).unwrap_or_default(),
-                )
-                .map_err(|_| bad(&format!("day `{d}`")))?;
+                let day = day_of(d).ok_or_else(|| bad(&format!("day `{d}`")))?;
                 if !list.contains(&day) {
                     list.push(day);
                 }
@@ -279,7 +289,21 @@ pub(crate) fn rule_text(repeat: &RepeatData, from_completion: bool) -> Result<St
                 other => return Err(bad(&format!("unit `{other}`"))),
             },
         },
-        RepeatData::MonthOn { day } => Repeat::MonthOn(*day),
+        RepeatData::MonthOn { every, day } => Repeat::MonthOn {
+            every: *every,
+            on: MonthDay::Day(*day),
+        },
+        RepeatData::MonthLast { every } => Repeat::MonthOn {
+            every: *every,
+            on: MonthDay::Last,
+        },
+        RepeatData::MonthWeekday { every, nth, day } => Repeat::MonthOn {
+            every: *every,
+            on: MonthDay::Weekday(
+                Nth::from_word(nth).ok_or_else(|| bad(&format!("ordinal `{nth}`")))?,
+                day_of(day).ok_or_else(|| bad(&format!("day `{day}`")))?,
+            ),
+        },
         RepeatData::YearOn { month, day } => Repeat::YearOn {
             month: *month,
             day: *day,

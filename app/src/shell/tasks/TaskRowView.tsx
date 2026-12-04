@@ -22,6 +22,7 @@ import { useRest } from "./rest";
 import { isAgent, shownName } from "./assignees";
 import { AgentGlyph } from "../agents/AgentMark";
 import { inEditableText } from "../ui/contextMenu";
+import type { Point } from "../ui/AnchoredPopover";
 
 function initials(handle: string): string {
   return handle.slice(0, 2).toLocaleUpperCase();
@@ -70,7 +71,15 @@ export interface RowActions {
   readonly onCompleteSubtasks?: (() => void) | undefined;
   /** "Give this to an agent" (R-3.6.85): offered on an open task. */
   readonly onGive?: (() => void) | undefined;
+  /** "Add subtask" (R-3.6.158): offered on a task that counts as open (R-3.2.41). */
+  readonly onAddSubtask?: (() => void) | undefined;
 }
+
+/**
+ * Whether a row counts as open (R-3.2.41): its own checkbox open, and not closed with a done or
+ * cancelled task above it (then it carries that task's completion, R-3.10.28).
+ */
+export const countsOpen = (row: TaskRow): boolean => row.status === "open" && row.done === null && row.cancelled === null;
 
 /** R-3.6.13: a recurring task's chip: "↻ every Monday", the next instance's date in its tooltip. */
 export function RecurrenceChip({ row }: { readonly row: TaskRow }) {
@@ -123,6 +132,7 @@ export function TaskRowView({
   statusOpen,
   onStatusOpenChange,
   moreOpen,
+  moreAt = null,
   onMoreOpenChange,
   fold,
   breadcrumb = null,
@@ -152,7 +162,10 @@ export function TaskRowView({
   readonly onStatusOpenChange?: (open: boolean) => void;
   /** The row's "…" menu is open (a right-click on the row, or the menu key in the list, R-3.6.148). */
   readonly moreOpen: boolean;
-  readonly onMoreOpenChange: (open: boolean) => void;
+  /** Where the right-click that opened it was: the menu opens there (R-3.6.157); null below its "…". */
+  readonly moreAt?: Point | null;
+  /** Its "…" menu opens or closes; `at`, the pointer's point, when a right-click opens it. */
+  readonly onMoreOpenChange: (open: boolean, at?: Point) => void;
   /** In a list that shows nesting (R-3.6.67): the row's chevron, or its place; none elsewhere. */
   readonly fold?: RowFold | undefined;
   /** A subtask shown without its parent: the parent's title, shown as "in: <title>" (R-3.6.67). */
@@ -185,10 +198,10 @@ export function TaskRowView({
         // menu's focused item) must not turn a key-opened menu into a mouse-opened one, or Escape
         // would leave the focus on the row's "…" instead of the list.
         if (moreOpen) return;
-        // A right-click on the row opens its "…" menu (R-3.6.148); in its title being edited, the
-        // text field's own menu stays.
+        // A right-click on the row opens its "…" menu (R-3.6.148), where the pointer is
+        // (R-3.6.157); in its title being edited, the text field's own menu stays.
         onSelect();
-        onMoreOpenChange(true);
+        onMoreOpenChange(true, { x: event.clientX, y: event.clientY });
       }}
     >
       {fold?.kind === "parent" && (
@@ -301,9 +314,13 @@ export function TaskRowView({
         </button>
         <RowMenu
           open={moreOpen}
-          onOpenChange={onMoreOpenChange}
+          at={moreAt}
+          onOpenChange={(open) => {
+            onMoreOpenChange(open);
+          }}
           label={t("task.action.more", { title })}
           items={[
+            ...(actions.onAddSubtask !== undefined && countsOpen(row) ? [{ key: "addSubtask", label: t("task.addSubtask"), onSelect: actions.onAddSubtask }] : []),
             ...(canTake(row) ? [{ key: "take", label: t("task.take"), onSelect: actions.onTake }] : []),
             ...(canRelease(row) ? [{ key: "release", label: t("task.releaseClaim"), onSelect: actions.onRelease }] : []),
             ...(actions.onGive !== undefined && row.status === "open" ? [{ key: "give", label: t("give.action"), onSelect: actions.onGive }] : []),

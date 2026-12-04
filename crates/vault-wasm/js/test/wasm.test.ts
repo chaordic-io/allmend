@@ -692,6 +692,27 @@ describe("vault-wasm in Node", () => {
     expect(saved.result).toMatchObject({ task: { path: "Areas/Roof/index.md" }, created_project: "roof" });
   });
 
+  it("saves a capture under a task, as its last subtask, with the parent the app sends (R-3.6.158)", async () => {
+    const { storage, client } = await fresh();
+    await storage.write("Plan.md", new TextEncoder().encode("# Plan\n- [ ] Party\n  - [ ] Guests\n- [ ] Later\n"));
+    await client.refresh();
+    const parent = { vault: "v1", path: "Plan.md", line: 2, id: null };
+    const saved = await client.write((v) => v.capture({ vault: "v1", text: "Cake tomorrow #Bakery", ignored: [], locale: "en-GB", parent }));
+    expect(saved.result).toMatchObject({ task: { path: "Plan.md", line: 4 }, created_project: null, inbox: false });
+    expect(text(storage.files.get("Plan.md")?.data)).toMatch(/^# Plan\n- \[ \] Party\n {2}- \[ \] Guests\n {2}- \[ \] Cake \\#Bakery @due\(\d{4}-\d{2}-\d{2}\) @id\(t-[a-z0-9]+\)\n- \[ \] Later\n$/);
+  });
+
+  it("refuses a capture under a parent that names no task, or a task of another vault, as notFound (R-3.10.8)", async () => {
+    const { storage, client } = await fresh();
+    const plan = "# Plan\n- [ ] Party\n";
+    await storage.write("Plan.md", new TextEncoder().encode(plan));
+    await client.refresh();
+    const under = (parent: { vault: string; path: string; line: number; id: string | null }) => client.write((v) => v.capture({ vault: "v1", text: "x", ignored: [], locale: "en-GB", parent }));
+    await expect(under({ vault: "v1", path: "Plan.md", line: 9, id: "t-gone" })).rejects.toMatchObject({ code: "notFound" });
+    await expect(under({ vault: "v2", path: "Plan.md", line: 2, id: null })).rejects.toMatchObject({ code: "notFound" });
+    expect(text(storage.files.get("Plan.md")?.data)).toBe(plan);
+  });
+
   it("makes a saved view from a query, refusing one that does not parse (R-3.10.23)", async () => {
     const { vault, storage, client } = await fresh();
     const made = await client.write((v) => v.applyOps([{ kind: "create_view", name: "Invoices", query: "invoice #work" }]));

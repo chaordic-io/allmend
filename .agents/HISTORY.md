@@ -188,3 +188,10 @@ end-to-end and smoke numbers). Example:
 - 12l: six colour schemes as token data (R-3.6.155), refreshed sidebar (R-3.6.156); Meadow default assumed.
 - 12f: main's history rewritten without the removed commercial-notes file; tree unchanged; the owner
   force-pushes. Agent worktrees removed; backup bundle kept in the git-ignored private folder.
+
+## 2026-12-04: the owner's pre-0.1.0 requests
+- Lake the default colour scheme; sidebar project rows as high as their names, with each project's
+  open tasks; Tab under a task indents two spaces; templates out of the link graph and its stats;
+  recurrence phrases (daily…quarterly, first/last day, "starting" as a repeat's first due date;
+  proposals/recurrence-phrases.md); right-click menus at the pointer (R-3.6.157); Add subtask
+  (R-3.6.158), its field never dropping typed text. Lease tests' hooked lease 1 s (flake root cause).

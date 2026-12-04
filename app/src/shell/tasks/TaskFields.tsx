@@ -4,7 +4,7 @@
 // `set_description`), so nothing here writes markdown. Undo is the Changes feed's.
 import { useId, useState } from "react";
 import { useIntl } from "react-intl";
-import type { DateValueText, FieldChange, Op, PlainDate, RuleRepeat, RuleWeekday, TaskDetail, TaskRow } from "../../core/types";
+import type { DateValueText, FieldChange, Op, PlainDate, RuleNth, RuleRepeat, RuleWeekday, TaskDetail, TaskRow } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { useWeekStart } from "../AppState";
 import { DatePicker } from "../datepicker/DatePicker";
@@ -67,6 +67,33 @@ const replaceAll = (key: string, values: readonly string[]): FieldChange[] => [{
 
 const WEEKDAY_OF_DATE: readonly RuleWeekday[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
+const NTHS: readonly RuleNth[] = ["first", "second", "third", "fourth", "last"];
+
+/** A month rule: on a day, the last day or an ordinal weekday of every `every`th month (R-3.1.32). */
+type MonthRepeat = Extract<RuleRepeat, { kind: "month_on" | "month_last" | "month_weekday" }>;
+type MonthPosition = "day" | "last" | "weekday";
+
+const isMonthly = (repeat: RuleRepeat): repeat is MonthRepeat => repeat.kind === "month_on" || repeat.kind === "month_last" || repeat.kind === "month_weekday";
+
+/** The repeat control's choice for a rule: the month rules share one ("Monthly or every few months"). */
+const choiceOf = (repeat: RuleRepeat): RuleRepeat["kind"] => (isMonthly(repeat) ? "month_on" : repeat.kind);
+
+const positionOf = (repeat: MonthRepeat): MonthPosition => (repeat.kind === "month_on" ? "day" : repeat.kind === "month_last" ? "last" : "weekday");
+
+/** A month rule at `position`, every `every` months, taken from the task's due date (or today). */
+function monthRule(position: MonthPosition, every: number, from: PlainDate): MonthRepeat {
+  const d = new Date(`${from}T00:00:00Z`);
+  switch (position) {
+    case "day":
+      return { kind: "month_on", every, day: d.getUTCDate() };
+    case "last":
+      return { kind: "month_last", every };
+    case "weekday":
+      // The date's own place among the month's weekdays: the 5th is the last.
+      return { kind: "month_weekday", every, nth: NTHS[Math.min(Math.floor((d.getUTCDate() - 1) / 7), 4)] ?? "first", day: WEEKDAY_OF_DATE[d.getUTCDay()] ?? "mon" };
+  }
+}
+
 /** A first rule of a kind picked in the repeat control, taken from the task's due date (or today). */
 function startRule(kind: RuleRepeat["kind"], from: PlainDate): RuleRepeat {
   const d = new Date(`${from}T00:00:00Z`);
@@ -79,7 +106,11 @@ function startRule(kind: RuleRepeat["kind"], from: PlainDate): RuleRepeat {
     case "interval":
       return { kind, n: 2, unit: "week" };
     case "month_on":
-      return { kind, day: d.getUTCDate() };
+      return monthRule("day", 1, from);
+    case "month_last":
+      return monthRule("last", 1, from);
+    case "month_weekday":
+      return monthRule("weekday", 1, from);
     case "year_on":
       return { kind, month: d.getUTCMonth() + 1, day: d.getUTCDate() };
   }
@@ -93,6 +124,7 @@ function RepeatField({ row, apply }: { readonly row: TaskRow; readonly apply: Ap
   const from = row.due ?? localDate(new Date());
   const [count, setCount] = useSynced(recurrence?.repeat.kind === "interval" ? recurrence.repeat.n : 2);
   const [monthDay, setMonthDay] = useSynced(recurrence?.repeat.kind === "month_on" ? recurrence.repeat.day : 1);
+  const [months, setMonths] = useSynced(recurrence !== null && isMonthly(recurrence.repeat) ? recurrence.repeat.every : 1);
   const save = (repeat: RuleRepeat | null, fromCompletion = recurrence?.from_completion ?? false) =>
     void apply(row, [{ kind: "set_repeat", task: refOf(row), repeat, from_completion: fromCompletion }]);
   const repeat = recurrence?.repeat ?? null;
@@ -101,7 +133,7 @@ function RepeatField({ row, apply }: { readonly row: TaskRow; readonly apply: Ap
       <select
         id={id}
         aria-label={t("detail.repeat")}
-        value={repeat?.kind ?? "none"}
+        value={repeat === null ? "none" : choiceOf(repeat)}
         onChange={(event) => {
           const kind = event.target.value;
           save(kind === "none" ? null : startRule(kind as RuleRepeat["kind"], from));
@@ -169,6 +201,40 @@ function RepeatField({ row, apply }: { readonly row: TaskRow; readonly apply: Ap
           </select>
         </div>
       )}
+      {repeat !== null && isMonthly(repeat) && (
+        <>
+          <div className="field-row">
+            <input
+              type="number"
+              min={1}
+              max={9999}
+              className="field-number"
+              aria-label={t("detail.repeat.monthEvery")}
+              value={months}
+              onChange={(event) => {
+                setMonths(Number(event.target.value));
+              }}
+              onBlur={() => {
+                if (Number.isInteger(months) && months >= 1 && months <= 9999 && months !== repeat.every) save({ ...repeat, every: months });
+              }}
+            />
+            <span>{t("detail.repeat.unit", { unit: "month", n: months })}</span>
+          </div>
+          <select
+            aria-label={t("detail.repeat.monthPosition")}
+            value={positionOf(repeat)}
+            onChange={(event) => {
+              save(monthRule(event.target.value as MonthPosition, repeat.every, from));
+            }}
+          >
+            {(["day", "last", "weekday"] as const).map((position) => (
+              <option key={position} value={position}>
+                {t("detail.repeat.position", { position })}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
       {repeat?.kind === "month_on" && (
         <input
           type="number"
@@ -181,9 +247,39 @@ function RepeatField({ row, apply }: { readonly row: TaskRow; readonly apply: Ap
             setMonthDay(Number(event.target.value));
           }}
           onBlur={() => {
-            if (Number.isInteger(monthDay) && monthDay >= 1 && monthDay <= 31 && monthDay !== repeat.day) save({ kind: "month_on", day: monthDay });
+            if (Number.isInteger(monthDay) && monthDay >= 1 && monthDay <= 31 && monthDay !== repeat.day) save({ ...repeat, day: monthDay });
           }}
         />
+      )}
+      {repeat?.kind === "month_weekday" && (
+        <div className="field-row">
+          <select
+            aria-label={t("detail.repeat.nth")}
+            value={repeat.nth}
+            onChange={(event) => {
+              save({ ...repeat, nth: event.target.value as RuleNth });
+            }}
+          >
+            {NTHS.map((nth) => (
+              <option key={nth} value={nth}>
+                {t("detail.repeat.nthOption", { nth })}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t("detail.repeat.weekdayLabel")}
+            value={repeat.day}
+            onChange={(event) => {
+              save({ ...repeat, day: event.target.value as RuleWeekday });
+            }}
+          >
+            {RULE_WEEK.map((day) => (
+              <option key={day} value={day}>
+                {weekdayName(intl, day)}
+              </option>
+            ))}
+          </select>
+        </div>
       )}
       {repeat?.kind === "year_on" && (
         <DateField

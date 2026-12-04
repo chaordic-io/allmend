@@ -152,6 +152,20 @@ describe("R-3.6.125: the local graph", () => {
     expect(await within(await panel()).findByText(en["graph.localEmpty"])).toBeInTheDocument();
   });
 
+  it("says a template is no part of the link graph, and asks the core for none (R-3.2.36)", async () => {
+    // Product owner 2026-12-04: templates are not part of the insight graphs. The note is made a
+    // template by the vault's templates folder setting.
+    window.location.hash = `#/notes/${encodeURI(PROJECT_PATH)}`;
+    const core = createDemoCore({ conflicts: false });
+    core.data.graphs[`${VAULT.id}|${PROJECT_PATH}`] = GRAPH;
+    core.data.vaults = [{ ...VAULT, templates: "projects" }];
+    const asked = vi.spyOn(core, "graph");
+    renderApp({ core });
+    expect(await within(await panel()).findByText(en["graph.localTemplate"])).toBeInTheDocument();
+    expect(within(await panel()).queryByRole("group")).toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   it("says so too when the core doesn't know the note yet", async () => {
     open(null);
     expect(await within(await panel()).findByText(en["graph.localEmpty"])).toBeInTheDocument();

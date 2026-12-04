@@ -320,14 +320,21 @@ fn r_3_1_88_missing_starters_skips_names_a_template_has_at_any_depth() {
     );
 }
 
+/// Paths matching `pattern` that are vault paths. Three letters can spell a name Windows reserves
+/// (`nUL`, `con`, `Aux`), which no vault path is (docs/spec/01-vault-format.md, portable paths);
+/// the test once failed on `nUL`.
+fn portable(pattern: &'static str) -> impl Strategy<Value = String> {
+    pattern.prop_filter("a portable vault path", |p| VaultPath::new(p).is_ok())
+}
+
 proptest! {
     /// R-3.10.50: whatever the vault holds, the folder chosen differs from the configured one at
     /// most in letter case, and is the configured one when nothing spells it otherwise.
     #[test]
     fn r_3_10_50_the_spelt_folder_differs_only_in_case(
-        files in proptest::collection::vec("[a-zA-Z]{1,3}(/[a-zA-Z]{1,3}){0,2}", 0..6),
-        folders in proptest::collection::vec("[a-zA-Z]{1,3}(/[a-zA-Z]{1,3}){0,1}", 0..4),
-        configured in "[a-zA-Z]{1,3}",
+        files in proptest::collection::vec(portable("[a-zA-Z]{1,3}(/[a-zA-Z]{1,3}){0,2}"), 0..6),
+        folders in proptest::collection::vec(portable("[a-zA-Z]{1,3}(/[a-zA-Z]{1,3}){0,1}"), 0..4),
+        configured in portable("[a-zA-Z]{1,3}"),
     ) {
         let folder = vp(&configured);
         let files: Vec<VaultPath> = files.iter().map(|f| vp(f)).collect();

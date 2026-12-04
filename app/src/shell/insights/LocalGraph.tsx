@@ -8,7 +8,8 @@ import type { NotePath, Subgraph, VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { useInVault, useRevision } from "../AppState";
+import { useAppState, useInVault, useRevision } from "../AppState";
+import { isTemplateNote } from "../notes/templates";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { useLoad } from "../useLoad";
 import { useInView } from "../attachments/Attachments";
@@ -59,14 +60,18 @@ export function LocalGraph({ vault, path, title }: { readonly vault: VaultId; re
   const linksRev = useRevision("notes", "files");
   const [seen, setSeen] = useState<string | null>(null);
   if (onScreen && seen !== linksRev) setSeen(linksRev);
+  // A template is no part of the link graph (R-3.2.36): its panel says so, and asks for nothing.
+  const summary = useAppState().vaults?.find((v) => v.id === vault);
+  const template = summary !== undefined && isTemplateNote(summary, path);
   const graph = useLoad(
-    () => (seen !== null ? core.graph(vault, { centre: path, depth: far ? 2 : 1, max_nodes: LOCAL_GRAPH_MAX_NODES, tasks: true }) : new Promise<Subgraph>(() => undefined)),
-    [core, vault, path, far, seen],
+    () => (seen !== null && !template ? core.graph(vault, { centre: path, depth: far ? 2 : 1, max_nodes: LOCAL_GRAPH_MAX_NODES, tasks: true }) : new Promise<Subgraph>(() => undefined)),
+    [core, vault, path, far, seen, template],
   );
   const hrefOf = (g: Subgraph) => (i: number) => formatHash({ section: "notes", path: g.nodes[i]?.path ?? path, ...inVault(vault) });
 
   let body;
-  if (graph.status === "loading") body = <p className="section__status">{t("list.loading")}</p>;
+  if (template) body = <p className="detail__empty">{t("graph.localTemplate")}</p>;
+  else if (graph.status === "loading") body = <p className="section__status">{t("list.loading")}</p>;
   // A note not in the index yet (just made) has no links: nothing to draw.
   else if (graph.status === "error") body = graph.error.code === "notFound" ? <p className="detail__empty">{t("graph.localEmpty")}</p> : <CoreErrorMessage error={graph.error} />;
   else if (graph.value.nodes.length <= 1) body = <p className="detail__empty">{t("graph.localEmpty")}</p>;

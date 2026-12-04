@@ -232,6 +232,7 @@ fn r_3_7_15_a_new_hash_project_goes_to_the_folder_asked_for() {
         date_order: None,
         defaults: None,
         project_folder: "Home".into(),
+        parent: None,
     };
     let done = s.capture(&request, &APP).unwrap();
     assert_eq!(done.created_project.as_deref(), Some("garden"));
@@ -283,6 +284,7 @@ fn r_3_10_16_a_project_or_note_made_in_another_spelling_of_a_folder_is_refused_w
         date_order: None,
         defaults: None,
         project_folder: "work".into(),
+        parent: None,
     };
     assert_eq!(s.capture(&request, &APP).unwrap_err().code, "invalid");
     let work: Vec<String> = fs

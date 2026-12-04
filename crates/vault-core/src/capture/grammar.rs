@@ -41,8 +41,42 @@ impl DateOrder {
     }
 }
 
+/// An ordinal in "on the first monday" or "on the last day": the format's own.
+pub(crate) use crate::recurrence::Nth;
 /// A calendar unit in "in 3 weeks" or "every 2 months": the format's own recurrence unit.
 pub(crate) use crate::recurrence::Unit;
+
+/// The period a position names in "on the last day of the month|quarter|week|year".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Period {
+    Week,
+    Month,
+    /// Three months: the period of a quarterly rule.
+    Quarter,
+    Year,
+}
+
+/// The words of a position in its period: "[on] [the] first|last day", "[on] [the] second
+/// tuesday", then "of [the] month" (R-3.7.7). "on" and "the" are the grammar's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PositionWords {
+    /// "first" … "fourth", "last".
+    pub(crate) ordinals: Vec<(String, Nth)>,
+    /// The word for a day ("the last day").
+    pub(crate) day: Vec<String>,
+    /// The word before a period ("of the month").
+    pub(crate) of: Vec<String>,
+    /// The periods a position may name.
+    pub(crate) periods: Vec<(String, Period)>,
+}
+
+/// A repeat named by one word ("monthly"): every `n` `unit`s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Adverb {
+    pub(crate) word: String,
+    pub(crate) n: u32,
+    pub(crate) unit: Unit,
+}
 
 /// A word for a day relative to today ("tomorrow"), with the time it implies, if any ("tonight").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +125,11 @@ pub struct Grammar {
     pub(crate) every_day: Vec<String>,
     pub(crate) every_weekday: Vec<String>,
     pub(crate) every_other: Vec<String>,
+    /// Words that are a repeat on their own ("monthly", "quarterly"): the same rule as "every
+    /// <n> <unit>".
+    pub(crate) adverbs: Vec<Adverb>,
+    /// The words of a position in the period ("on the last day of the month").
+    pub(crate) positions: PositionWords,
     pub(crate) list_joiners: Vec<String>,
     /// The word in "every month on 1" and "every year on 12-24".
     pub(crate) on: Vec<String>,
@@ -108,17 +147,63 @@ fn phrases(list: &[&[&str]]) -> Vec<Vec<String>> {
     list.iter().map(|p| words(p)).collect()
 }
 
+fn pairs<T: Copy>(list: &[(&str, T)]) -> Vec<(String, T)> {
+    list.iter().map(|(w, v)| ((*w).to_owned(), *v)).collect()
+}
+
+/// The English words of a position in its period (R-3.7.7).
+fn english_positions() -> PositionWords {
+    PositionWords {
+        ordinals: pairs(&[
+            ("first", Nth::First),
+            ("second", Nth::Second),
+            ("third", Nth::Third),
+            ("fourth", Nth::Fourth),
+            ("last", Nth::Last),
+        ]),
+        day: words(&["day"]),
+        of: words(&["of"]),
+        periods: pairs(&[
+            ("week", Period::Week),
+            ("month", Period::Month),
+            ("quarter", Period::Quarter),
+            ("year", Period::Year),
+        ]),
+    }
+}
+
+/// The repeat words every English variant has, then the variant's own (R-3.7.7).
+fn english_adverbs(own: &[(&str, u32, Unit)]) -> Vec<Adverb> {
+    [
+        ("daily", 1, Unit::Day),
+        ("weekly", 1, Unit::Week),
+        ("monthly", 1, Unit::Month),
+        ("quarterly", 3, Unit::Month),
+        ("yearly", 1, Unit::Year),
+        ("annually", 1, Unit::Year),
+    ]
+    .iter()
+    .chain(own)
+    .map(|(word, n, unit)| Adverb {
+        word: (*word).to_owned(),
+        n: *n,
+        unit: *unit,
+    })
+    .collect()
+}
+
 impl Grammar {
     /// The US English grammar: numeric dates are month first (`11/28`).
     #[must_use]
     pub fn en_us() -> Self {
-        Self::english(DateOrder::Mdy)
+        Self::english(DateOrder::Mdy, &[])
     }
 
-    /// The British English grammar: numeric dates are day first (`28/11`).
+    /// The British English grammar: numeric dates are day first (`28/11`), and "fortnightly" is
+    /// every two weeks.
     #[must_use]
     pub fn en_gb() -> Self {
-        Self::english(DateOrder::Dmy)
+        Self::english(DateOrder::Dmy, &[("fortnightly", 2, Unit::Week)])
     }
 
     /// The grammar for a BCP 47 language tag (`en-US`, `en-GB`; case-insensitive), or `None` when
@@ -153,8 +238,8 @@ impl Grammar {
     }
 
     /// The English words, shared by every English variant; the variants differ only in the data
-    /// passed in.
-    fn english(numeric_date_order: DateOrder) -> Self {
+    /// passed in: the numeric date order and the variant's own repeat words.
+    fn english(numeric_date_order: DateOrder, own_adverbs: &[(&str, u32, Unit)]) -> Self {
         Self {
             relative_days: vec![
                 RelativeDay {
@@ -199,7 +284,7 @@ impl Grammar {
             ],
             ordinal_suffixes: words(&["st", "nd", "rd", "th"]),
             day_month_joiners: words(&["of"]),
-            numbers: [
+            numbers: pairs(&[
                 ("a", 1),
                 ("an", 1),
                 ("one", 1),
@@ -214,16 +299,13 @@ impl Grammar {
                 ("ten", 10),
                 ("eleven", 11),
                 ("twelve", 12),
-            ]
-            .iter()
-            .map(|(w, n)| ((*w).to_owned(), *n))
-            .collect(),
+            ]),
             numeric_date_order,
             numeric_date_separators: vec!['/'],
             next: words(&["next"]),
             week: words(&["week"]),
             in_words: words(&["in"]),
-            units: [
+            units: pairs(&[
                 ("day", Unit::Day),
                 ("days", Unit::Day),
                 ("week", Unit::Week),
@@ -232,10 +314,7 @@ impl Grammar {
                 ("months", Unit::Month),
                 ("year", Unit::Year),
                 ("years", Unit::Year),
-            ]
-            .iter()
-            .map(|(w, u)| ((*w).to_owned(), *u))
-            .collect(),
+            ]),
             date_prefixes: words(&["on", "by", "due"]),
             time_prefixes: words(&["at"]),
             named_times: vec![
@@ -250,6 +329,8 @@ impl Grammar {
             every_day: words(&["day"]),
             every_weekday: words(&["weekday"]),
             every_other: words(&["other"]),
+            adverbs: english_adverbs(own_adverbs),
+            positions: english_positions(),
             list_joiners: words(&["and"]),
             on: words(&["on"]),
             the: words(&["the"]),
