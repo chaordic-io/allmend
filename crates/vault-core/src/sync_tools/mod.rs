@@ -12,16 +12,23 @@ mod copies;
 mod detect;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod git;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod git_index;
 pub mod markers;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use copies::{COPY_PATTERNS, CopyContext, CopyOf, CopyPattern, conflict_copies, copy_of};
 #[cfg(not(target_arch = "wasm32"))]
 pub use detect::{Detected, detect, dropbox_excluded, exclude_from_dropbox, stignore_line};
 
 use serde::{Deserialize, Serialize};
+
+/// git's one-time fix when git tracks a vault's per-computer state (R-3.3.122), run in the vault's
+/// folder: git keeps the files, only no longer tracks them, and `.allmend/.gitignore` keeps them
+/// out from then on. Allmend shows it and never runs it.
+pub const UNTRACK_LOCAL: &str = concat!("git rm -r --cached ", vault_dir!(), "/local");
 
 /// A file sync tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

@@ -1499,6 +1499,8 @@
   "syncNotice.cancel": "Annulla",
   "syncNotice.syncthing": "Syncthing può ignorare i file propri di questo computer per questo vault (la cartella .allmend/local). Aggiungi questa riga al file .stignore della cartella sincronizzata, su ogni computer: il file .stignore non viene sincronizzato.",
   "syncNotice.stignoreLabel": "Riga per .stignore",
+  "syncNotice.gitTracked": "git tiene traccia dei file propri di questo computer per questo vault (la cartella .allmend/local), quindi ogni commit li manda anche agli altri tuoi cloni. Esegui questo comando una volta nella cartella del vault e poi fai un commit: git smette di tracciarli e i file restano su questo computer.",
+  "syncNotice.gitCommandLabel": "Comando per la cartella del vault",
   "syncNotice.cannotExclude": "{count, plural, one {Non si può chiedere a {tools} di ignorare una cartella, quindi vengono sincronizzati anche i file propri di ogni computer. Allmend se ne accorge e si regola di conseguenza. Con due computer, Syncthing o git sono la scelta più sicura.} other {Non si può chiedere a {tools} di ignorare una cartella, quindi vengono sincronizzati anche i file propri di ogni computer. Allmend se ne accorge e si regola di conseguenza. Con due computer, Syncthing o git sono la scelta più sicura.}}",
   "syncNotice.help": "Usare Allmend con i servizi di sincronizzazione",
   "syncNotice.dismiss": "Ho capito",

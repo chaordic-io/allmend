@@ -4513,14 +4513,15 @@ fn r_3_6_143_git_merge_is_shown_then_written_with_the_apps_cli() -> TestResult {
         Some(json!("unavailable"))
     );
     close_every_vault(&f)?;
-    let status = std::process::Command::new("git")
+    let base = f.root.parent().ok_or("a fixture folder")?;
+    let home = base.join("git-home");
+    std::fs::create_dir_all(&home)?;
+    let status = test_support::git_command(&home, &f.root)
         .args(["init", "--quiet"])
-        .current_dir(&f.root)
         .status()?;
     assert!(status.success());
     let id = f.open()?;
     // No CLI: the repository, and nothing to write with.
-    let base = f.root.parent().ok_or("a fixture folder")?;
     f.app.state::<vault_app::connect::Connect>().isolate(
         vault_app::connect::engine::Env::isolated(
             vault_app::connect::targets::Os::current(),

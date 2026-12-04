@@ -270,3 +270,9 @@ Conventions:
 - MCP gets a `lint` tool (the CLI's diagnostics), so agents see copies and markers (R-3.3.40).
 - The notice's dismissals are per device, in `.allmend/local/sync-notice.json` (R-3.6.141).
 - The help page is in English in the repository, as R-3.6.140's (R-3.6.144).
+
+Step 12n, 2026-12-04 (product owner 2026-12-03: "as you recommend"): git already tracking
+`.allmend/local` (which `.allmend/.gitignore` can't undo) is read from the index file, reported
+by `lint` as the warning `git-tracks-local-state` and told once in the notice with the one-time fix
+`git rm -r --cached .allmend/local`, never run by Allmend (R-3.3.122, R-3.6.153; decision
+2026-12-04-whether-git-tracks-allmend-local-is-read-from-git-s-index-fi).

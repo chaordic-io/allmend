@@ -457,7 +457,8 @@ them)
   `blocker-cycle` (a task whose blockers lead back to it, R-3.1.70), `daily-note-pattern` (on
   `.allmend/config.toml`: its `daily_note` names no note, R-3.1.74), `procedure-unknown-input`,
   `procedure-invalid-inputs`, `unknown-procedure`, `procedure-branch-pending` and `procedure-loop`
-  (R-3.1.80); `procedure-missing-section` is an error. Info: `non-canonical-task`, `unused-attachment`, `status-on-closed-task` (a done
+  (R-3.1.80), `git-tracks-local-state` (on `.allmend/local`: the git repository the vault is in
+  tracks this computer's state, R-3.3.122); `procedure-missing-section` is an error. Info: `non-canonical-task`, `unused-attachment`, `status-on-closed-task` (a done
   or cancelled task that still has `@status`, R-3.1.65),
   `floating-time` (a `@start`,
   `@due` or `@remind` time without a zone, R-3.1.62), `agents-md-unmanaged` (the root `AGENTS.md`
@@ -1709,7 +1710,22 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   (as R-3.3.72's refresh), write `.allmend/.gitignore` as `system` when it is missing: two comment
   lines and `/local/`, so git leaves this computer's state alone (gitignore(5); spike §2). An
   existing file is left as it is, whatever it says. Storage that is no local folder (the
-  server's store, the browser) gets none at open.
+  server's store, the browser) gets none at open. An ignore rule does not untrack what git already
+  tracks (gitignore(5)): that case is R-3.3.122.
+- **R-3.3.122** When the vault's folder is in a git repository (R-3.3.120's nearest `.git`) whose
+  index already tracks files under the vault's `.allmend/local/` (committed before
+  `.allmend/.gitignore` was there, or added with `git add -f`), so each commit carries this
+  computer's state to the other clones, `allmend lint` and MCP's `lint` report
+  `git-tracks-local-state` on `.allmend/local`, a warning ("git tracks <n> files of this
+  computer's own state, which `.allmend/.gitignore` can't untrack: run `git rm -r --cached
+  .allmend/local` once in the vault's folder, then commit"), and the app tells the person once
+  (R-3.6.153). The fix leaves the files on disk and only untracks them; nothing in Allmend runs it,
+  nor any other git command (product owner 2026-12-03, step 12n). Whether git tracks them is read
+  from the work tree's own index file (gitformat-index(5): versions 2 to 4, SHA-1 or SHA-256 ids
+  as the config's `extensions.objectFormat` says), never by running git, so it costs no process and
+  works without git installed; an index this cannot read (a split index, `core.splitIndex`; an
+  unknown version) counts as tracking nothing, logged at debug level only (decision
+  2026-12-04-whether-git-tracks-allmend-local-is-read-from-git-s-index-fi).
 - **R-3.3.118** The sync tools a vault's folder is in (§3.1) are found from data
   (`vault-core::sync_tools::TOOLS`, E4): names in the folder or one above it (git `.git`,
   Syncthing `.stfolder`, Dropbox `.dropbox` or `.dropbox.cache`, Google Drive
@@ -3949,8 +3965,18 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   and the other computers, where Allmend starts a new one; iCloud Drive, OneDrive and Google
   Drive, that they can't skip a folder, that Allmend notices it and copes, and that Syncthing or
   git are the safer choice for two computers (§Q1 (a), product owner 2026-12-03; decision
-  2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed); and a
-  link to the help page (R-3.6.144).
+  2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed); git's one-time fix
+  when git already tracks `.allmend/local` (R-3.6.153); and a link to the help page (R-3.6.144).
+- **R-3.6.153** When git already tracks files under the vault's `.allmend/local/` (R-3.3.122),
+  the sync-tool notice of R-3.6.141 shows once per device (dismissed as R-3.6.141 says; a
+  dismissal when git no longer tracks them forgets it, so tracking them again is told again): its
+  title names git with any other tool it names ("<vault> is in a folder synced by git"), one
+  sentence says what is wrong and one the fix ("git tracks this computer's own files for this
+  vault (the folder .allmend/local), so every commit sends them to your other clones. Run this
+  once in the vault's folder, then commit: git stops tracking them, and they stay on this
+  computer."), then `git rm -r --cached .allmend/local` with Copy, and the help page's link (its
+  git section says the same, R-3.6.144). The app never runs the command
+  (product owner 2026-12-03, step 12n).
 - **R-3.6.142** The conflict card for a sync tool's copy or git's markers (§3.3, step 5): on the
   original note, and with the other conflicts, the two versions side by side (this note and the
   copy from <tool>; with markers, this side and the other side with git's labels) and what differs

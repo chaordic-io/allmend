@@ -224,7 +224,7 @@ export function demoSyncMarkers(): SyncConflict {
 
 /** R-3.6.141: the notice for the demo vault, nothing to say unless `extra` says it. */
 export function demoSyncNotice(extra: Partial<SyncNotice> = {}): SyncNotice {
-  return { vault: VAULT.id, tools: [], cannot_exclude: [], dropbox_excluded: false, dropbox_excluded_now: false, stignore_line: null, foreign: null, ...extra };
+  return { vault: VAULT.id, tools: [], cannot_exclude: [], dropbox_excluded: false, dropbox_excluded_now: false, stignore_line: null, foreign: null, git_untrack: null, ...extra };
 }
 
 /**

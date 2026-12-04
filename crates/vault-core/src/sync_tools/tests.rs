@@ -978,3 +978,134 @@ proptest! {
         }
     }
 }
+
+// ---- git tracking `.allmend/local` (R-3.3.122), against real repositories -----------------------
+
+/// `git` in `cwd` with a home of its own, so the person's git config is never read.
+pub(crate) fn git_in(home: &std::path::Path, cwd: &std::path::Path, args: &[&str]) {
+    let out = test_support::git_command(home, cwd)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A repository at `repo` (made with `init_args`) whose folder `vault` (relative, may be empty)
+/// has a note and `.allmend/local/` with two files, all committed as `git add -f` would before
+/// `.allmend/.gitignore` existed.
+fn repo_with_local(
+    home: &std::path::Path,
+    repo: &std::path::Path,
+    vault: &str,
+    init_args: &[&str],
+) -> std::path::PathBuf {
+    std::fs::create_dir_all(repo).unwrap();
+    let mut init = vec!["init", "-q"];
+    init.extend_from_slice(init_args);
+    git_in(home, repo, &init);
+    let root = repo.join(vault);
+    let local = root.join(".allmend").join("local");
+    std::fs::create_dir_all(local.join("history")).unwrap();
+    std::fs::write(root.join("Plan.md"), "# Plan\n").unwrap();
+    std::fs::write(local.join("device.json"), "{}\n").unwrap();
+    std::fs::write(local.join("history").join("2026-12.log"), "x\n").unwrap();
+    std::fs::write(root.join(".allmend").join("localx.md"), "not local\n").unwrap();
+    git_in(home, repo, &["add", "-A"]);
+    git_in(home, repo, &["commit", "-q", "-m", "first"]);
+    root
+}
+
+#[test]
+fn r_3_3_122_tracked_local_state_is_read_from_the_index_and_gone_after_the_fix() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for (vault, version) in [("", "2"), ("notes/my vault", "3"), ("notes", "4")] {
+        let repo = dir.path().join(format!("v{version}"));
+        let root = repo_with_local(home.path(), &repo, vault, &[]);
+        git_in(
+            home.path(),
+            &repo,
+            &["update-index", "--index-version", version],
+        );
+        assert_eq!(git::tracked_local_files(&root), 2, "{vault:?} v{version}");
+        // The one-time fix, as the notice gives it: in the vault's folder.
+        let fix: Vec<&str> = git::UNTRACK_LOCAL.split(' ').skip(1).collect();
+        git_in(home.path(), &root, &fix);
+        assert_eq!(
+            git::tracked_local_files(&root),
+            0,
+            "{vault:?} v{version} after the fix"
+        );
+        // The files stay on disk.
+        assert!(root.join(".allmend/local/device.json").exists());
+    }
+}
+
+#[test]
+fn r_3_3_122_sha256_and_linked_work_trees_are_read_and_a_split_index_says_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let sha = dir.path().join("sha256");
+    let root = repo_with_local(home.path(), &sha, "", &["--object-format=sha256"]);
+    assert_eq!(git::tracked_local_files(&root), 2);
+
+    // A linked work tree has an index of its own: untracking there leaves the main one's.
+    let main = dir.path().join("main");
+    let root = repo_with_local(home.path(), &main, "vault", &[]);
+    let linked = dir.path().join("linked");
+    git_in(
+        home.path(),
+        &main,
+        &["worktree", "add", "-q", linked.to_str().unwrap()],
+    );
+    let linked_root = linked.join("vault");
+    assert_eq!(git::tracked_local_files(&linked_root), 2);
+    git_in(
+        home.path(),
+        &linked_root,
+        &["rm", "-r", "-q", "--cached", ".allmend/local"],
+    );
+    assert_eq!(git::tracked_local_files(&linked_root), 0);
+    assert_eq!(git::tracked_local_files(&root), 2);
+
+    // `core.splitIndex`: the entries are in a shared index this file only amends.
+    git_in(home.path(), &main, &["update-index", "--split-index"]);
+    assert_eq!(git::tracked_local_files(&root), 0);
+}
+
+#[test]
+fn r_3_3_122_outside_a_repository_or_before_anything_is_added_nothing_is_tracked() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(plain.join(".allmend/local")).unwrap();
+    assert_eq!(git::tracked_local_files(&plain), 0);
+    let fresh = dir.path().join("fresh");
+    std::fs::create_dir_all(fresh.join(".allmend/local")).unwrap();
+    git_in(home.path(), &fresh, &["init", "-q"]);
+    assert!(!fresh.join(".git/index").exists());
+    assert_eq!(git::tracked_local_files(&fresh), 0);
+}
+
+#[test]
+fn r_3_3_122_the_object_format_comes_from_the_config() {
+    assert_eq!(git::object_id_len("[core]\n\tbare = false\n"), 20);
+    assert_eq!(
+        git::object_id_len("[extensions]\n\tobjectformat = sha256\n"),
+        32
+    );
+    assert_eq!(
+        git::object_id_len("[Extensions]\n\tobjectFormat = \"SHA256\" # comment\n"),
+        32
+    );
+    assert_eq!(git::object_id_len("[core]\n\tobjectformat = sha256\n"), 20);
+    assert_eq!(
+        git::object_id_len("[extensions]\n\tobjectformat = sha1\n"),
+        20
+    );
+}

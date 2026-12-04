@@ -34,6 +34,10 @@ struct Seen {
     tools: Vec<SyncTool>,
     #[serde(default)]
     foreign: bool,
+    /// Whether it was told that git tracks `.allmend/local` (R-3.3.122); false again once a
+    /// dismissal finds git no longer does, so a later tracking is told anew.
+    #[serde(default)]
+    git_tracked: bool,
 }
 
 /// The device a notice is dismissed for when the storage has none (it never shows then).
@@ -280,9 +284,10 @@ impl Session {
 
     /// The notice about the sync tools this vault's folder is in (R-3.6.141), or `None` when
     /// there is nothing new to say on this device: shown once per tool this device has not been
-    /// told about (git needs none: `.allmend/.gitignore` covers it, R-3.3.117), and once when
-    /// an open finds another computer's state in `.allmend/local` (R-3.3.116), until
-    /// [`Session::dismiss_sync_notice`].
+    /// told about (git needs none: `.allmend/.gitignore` covers it, R-3.3.117), once when
+    /// an open finds another computer's state in `.allmend/local` (R-3.3.116), and once when
+    /// git already tracks files there, which no `.gitignore` untracks (R-3.3.122, R-3.6.153),
+    /// until [`Session::dismiss_sync_notice`].
     #[must_use]
     pub fn sync_notice(&self) -> Option<SyncNotice> {
         let tools: Vec<SyncTool> = self
@@ -296,12 +301,14 @@ impl Session {
         let seen = self.seen();
         let new_tool = tools.iter().any(|t| !seen.tools.contains(t));
         let new_foreign = foreign.is_some() && !seen.foreign;
+        let git_tracked = self.git_tracked_local() > 0;
+        let new_git_tracked = git_tracked && !seen.git_tracked;
         // Told until dismissed, like the rest (R-3.6.141); the next open has not done it.
         let dropbox_excluded_now = self.vault.dropbox_excluded_now()
             && !self
                 .notice_dismissed
                 .load(std::sync::atomic::Ordering::SeqCst);
-        if !new_tool && !new_foreign && !dropbox_excluded_now {
+        if !new_tool && !new_foreign && !dropbox_excluded_now && !new_git_tracked {
             return None;
         }
         let local = self.vault.fs().local_dir();
@@ -318,6 +325,7 @@ impl Session {
             stignore_line: self.syncthing_line(),
             tools,
             foreign,
+            git_untrack: git_tracked.then(|| crate::sync_tools::UNTRACK_LOCAL.to_owned()),
         })
     }
 
@@ -332,6 +340,7 @@ impl Session {
         let entry = all.entry(self.device_key()).or_default();
         entry.tools = self.vault.sync_tools().to_vec();
         entry.foreign |= self.vault.foreign().is_some();
+        entry.git_tracked = self.git_tracked_local() > 0;
         let mut bytes = serde_json::to_vec(&all).map_err(|e| ApiError::internal(e.to_string()))?;
         bytes.push(b'\n');
         self.vault.fs().write_atomic(&seen_path(), &bytes)?;
@@ -473,9 +482,26 @@ impl Session {
         None
     }
 
+    /// How many files under `.allmend/local/` the git repository the vault's folder is in
+    /// tracks (R-3.3.122); 0 for storage that is no folder on this computer.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn git_tracked_local(&self) -> usize {
+        self.vault
+            .fs()
+            .root_dir()
+            .map_or(0, |root| crate::sync_tools::git::tracked_local_files(&root))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[allow(clippy::unused_self)] // the native build reads the repository's index
+    fn git_tracked_local(&self) -> usize {
+        0
+    }
+
     /// `allmend lint` for the CLI and MCP (R-3.1.54): every note's diagnostics, the settings'
-    /// and the collaborators file's, and the conflicts sync tools and git left
-    /// (`sync-conflict-copy`, `git-conflict-markers`, R-3.1.86, R-3.1.87).
+    /// and the collaborators file's, the conflicts sync tools and git left
+    /// (`sync-conflict-copy`, `git-conflict-markers`, R-3.1.86, R-3.1.87), and git tracking
+    /// this computer's state (`git-tracks-local-state`, R-3.3.122).
     ///
     /// # Errors
     /// Storage errors.
@@ -504,6 +530,8 @@ impl Session {
         out.extend(lint::lint_config(&config));
         // The collaborators file's (R-3.1.84).
         out.extend(self.members_diagnostics()?);
+        #[cfg(not(target_arch = "wasm32"))]
+        out.extend(lint::lint_git_tracked_local(self.git_tracked_local()));
         Ok(out)
     }
 }

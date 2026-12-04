@@ -102,6 +102,19 @@ describe("the sync-tools help page claims what is built", () => {
     expect(help).toContain("`git-conflict-markers`");
   });
 
+  it("R-3.3.122, R-3.6.153: git tracking .allmend/local is noticed, linted and its fix shown, never run", () => {
+    expect(tools).toContain('pub const UNTRACK_LOCAL: &str = concat!("git rm -r --cached ", vault_dir!(), "/local");');
+    expect(help).toContain("\n```\ngit rm -r --cached .allmend/local\n```\n");
+    expect(help).toContain("run once in the vault's folder, then committed");
+    expect(lint).toContain('Self::GitTracksLocalState => "git-tracks-local-state"');
+    expect(help).toContain("`allmend lint` reports it as `git-tracks-local-state`");
+    // Read from the index file: nothing in vault-core runs git, so nothing runs the fix.
+    const index = read("crates/vault-core/src/sync_tools/git_index.rs");
+    for (const source of [git, index, read("crates/vault-core/src/session/sync_conflicts.rs")]) expect(source).not.toMatch(/Command::new/);
+    expect(help).toContain("Allmend shows the command but never runs it for you.");
+    expect(help).toContain("or finds git already tracking that folder");
+  });
+
   it("R-3.3.116: another computer's state is never moved or deleted", () => {
     expect(device).toContain("Nothing is moved");
     expect(device).not.toMatch(/fn set_aside|remove_dir_all/);

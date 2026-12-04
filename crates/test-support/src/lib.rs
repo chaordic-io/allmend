@@ -202,9 +202,81 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
+/// `git` in `cwd` with `home` as its home, no system or global config of the person's and no
+/// inherited `GIT_*` variable, so the person's git config is never read, no other repository
+/// (an inherited `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE`) is touched, and commits need no
+/// identity of theirs (the git tests of R-3.3.119 to R-3.3.122).
+#[must_use]
+pub fn git_command(home: &std::path::Path, cwd: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    isolate_git(&mut cmd, home, cwd, std::env::vars_os().map(|(key, _)| key));
+    cmd
+}
+
+/// Removes every `inherited` variable whose name starts with `GIT_` from `cmd`, then sets the
+/// home, config and identity `git_command` documents.
+fn isolate_git(
+    cmd: &mut std::process::Command,
+    home: &std::path::Path,
+    cwd: &std::path::Path,
+    inherited: impl IntoIterator<Item = std::ffi::OsString>,
+) {
+    for key in inherited {
+        if key.to_string_lossy().starts_with("GIT_") {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.current_dir(cwd)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com");
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{LogBuffer, assert_one_warning, error_log_lines, json_fields, warn_log_lines};
+    use super::{
+        LogBuffer, assert_one_warning, error_log_lines, isolate_git, json_fields, warn_log_lines,
+    };
+
+    // The git tests of R-3.3.119 to R-3.3.122: an inherited `GIT_DIR` would point `git init` at
+    // another repository, an inherited `GIT_CONFIG_GLOBAL` would read the person's config.
+    #[test]
+    fn git_ignores_inherited_git_variables() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        let elsewhere = dir.path().join("elsewhere");
+        for d in [&home, &repo, &elsewhere] {
+            std::fs::create_dir_all(d).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let leaked = dir.path().join("leaked.gitconfig");
+        std::fs::write(&leaked, "[user]\n\tname = Leaked\n").unwrap_or_else(|e| panic!("{e}"));
+        let inherited = [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_CONFIG_GLOBAL",
+        ];
+        let git = |args: &[&str]| {
+            let mut cmd = std::process::Command::new("git");
+            cmd.env("GIT_DIR", elsewhere.join(".git"))
+                .env("GIT_WORK_TREE", &elsewhere)
+                .env("GIT_INDEX_FILE", elsewhere.join("index"))
+                .env("GIT_CONFIG_GLOBAL", &leaked);
+            isolate_git(&mut cmd, &home, &repo, inherited.map(Into::into));
+            cmd.args(args).output().unwrap_or_else(|e| panic!("{e}"))
+        };
+        assert!(git(&["init", "--quiet"]).status.success());
+        assert!(repo.join(".git").is_dir());
+        assert!(!elsewhere.join(".git").exists());
+        let name = git(&["config", "--global", "user.name"]);
+        assert!(!name.status.success(), "{name:?}");
+    }
 
     #[test]
     fn a_log_buffer_shares_what_its_clones_write_without_colours() {

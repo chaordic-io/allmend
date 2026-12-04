@@ -1499,6 +1499,8 @@
   "syncNotice.cancel": "Peruuta",
   "syncNotice.syncthing": "Syncthing voi ohittaa tämän tietokoneen omat tiedostot tässä vaultissa (kansio .allmend/local). Lisää tämä rivi synkronoidun kansion .stignore-tiedostoon jokaisella tietokoneella – itse .stignore-tiedostoa ei synkronoida.",
   "syncNotice.stignoreLabel": "Rivi .stignore-tiedostoon",
+  "syncNotice.gitTracked": "git seuraa tämän tietokoneen omia tiedostoja tässä vaultissa (kansio .allmend/local), joten jokainen commit vie ne myös muihin klooneihisi. Suorita tämä komento kerran vaultin kansiossa ja tee sen jälkeen commit – git lakkaa seuraamasta tiedostoja, ja ne jäävät tälle tietokoneelle.",
+  "syncNotice.gitCommandLabel": "Komento suoritettavaksi vaultin kansiossa",
   "syncNotice.cannotExclude": "{count, plural, one {Kansion ohittamista ei voi pyytää seuraavilta: {tools}. Siksi jokaisen tietokoneen omat tiedostot synkronoidaan myös. Allmend huomaa tämän ja pärjää sen kanssa. Kahdelle tietokoneelle Syncthing tai git on turvallisempi valinta.} other {Kansion ohittamista ei voi pyytää seuraavilta: {tools}. Siksi jokaisen tietokoneen omat tiedostot synkronoidaan myös. Allmend huomaa tämän ja pärjää sen kanssa. Kahdelle tietokoneelle Syncthing tai git on turvallisempi valinta.}}",
   "syncNotice.help": "Allmendin käyttö synkronointipalvelujen kanssa",
   "syncNotice.dismiss": "Selvä",

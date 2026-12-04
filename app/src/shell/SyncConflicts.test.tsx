@@ -214,6 +214,12 @@ describe("R-3.6.142: a choice made on the open note", () => {
 
 describe("R-3.6.141: the sync-tool notice", () => {
   const region = () => screen.findByRole("region", { name: fill(en["syncNotice.label"], { vault: VAULT.name }) });
+  const dismiss = async (notice: HTMLElement) => {
+    await userEvent.click(within(notice).getByRole("button", { name: en["syncNotice.dismiss"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: fill(en["syncNotice.label"], { vault: VAULT.name }) })).toBeNull();
+    });
+  };
 
   it("says what Allmend did for Dropbox and how Syncthing skips the folder, with Copy and the help page", async () => {
     const core = demo("#/inbox");
@@ -274,10 +280,7 @@ describe("R-3.6.141: the sync-tool notice", () => {
     renderApp({ core });
     const notice = await region();
     expect(within(notice).getByText(english.t("syncNotice.cannotExclude", { tools: "iCloud Drive and OneDrive", count: 2 }))).toBeInTheDocument();
-    await userEvent.click(within(notice).getByRole("button", { name: en["syncNotice.dismiss"] }));
-    await waitFor(() => {
-      expect(screen.queryByRole("region", { name: fill(en["syncNotice.label"], { vault: VAULT.name }) })).toBeNull();
-    });
+    await dismiss(notice);
     expect(core.data.syncNotices).toEqual({});
     await settle();
   });
@@ -289,6 +292,46 @@ describe("R-3.6.141: the sync-tool notice", () => {
     const notice = await region();
     expect(within(notice).getByRole("heading", { name: fill(en["syncNotice.titleOther"], { vault: VAULT.name }) })).toBeInTheDocument();
     expect(within(notice).getByText(en["syncNotice.foreign"])).toBeInTheDocument();
+    await settle();
+  });
+
+  it("R-3.6.153: git tracking .allmend/local: what is wrong, the one-time fix with Copy, the help page", async () => {
+    const core = demo("#/inbox");
+    core.data.syncNotices = { [VAULT.id]: demoSyncNotice({ git_untrack: "git rm -r --cached .allmend/local" }) };
+    const platform = createFakePlatform();
+    renderApp({ core, platform });
+    const notice = await region();
+    expect(within(notice).getByRole("heading", { name: english.t("syncNotice.title", { vault: VAULT.name, tools: "git", count: 1 }) })).toBeInTheDocument();
+    expect(within(notice).getByText(en["syncNotice.gitTracked"])).toBeInTheDocument();
+    expect(within(notice).getByText(en["syncNotice.gitCommandLabel"])).toBeInTheDocument();
+    expect(within(notice).getByText("git rm -r --cached .allmend/local")).toBeInTheDocument();
+    expect(within(notice).getByRole("button", { name: en["connect.copy"] })).toBeInTheDocument();
+    await userEvent.click(within(notice).getByRole("link", { name: en["syncNotice.help"] }));
+    expect(platform.openedLinks).toEqual([SYNC_HELP_URL]);
+    // Dismissed for this device; nothing was run for the person.
+    await dismiss(notice);
+    expect(core.data.syncNotices).toEqual({});
+    expect(core.dropboxExcluded).toEqual([]);
+    await settle();
+  });
+
+  it("R-3.6.153: git is named with the other tools, and only when it tracks .allmend/local", async () => {
+    const core = demo("#/inbox");
+    core.data.syncNotices = { [VAULT.id]: demoSyncNotice({ tools: ["dropbox"], dropbox_excluded: true, git_untrack: "git rm -r --cached .allmend/local" }) };
+    renderApp({ core });
+    const notice = await region();
+    expect(within(notice).getByRole("heading", { name: english.t("syncNotice.title", { vault: VAULT.name, tools: "git and Dropbox", count: 2 }) })).toBeInTheDocument();
+    expect(within(notice).getByText(en["syncNotice.gitTracked"])).toBeInTheDocument();
+    await settle();
+  });
+
+  it("R-3.6.153: without git_untrack there is no git step", async () => {
+    const core = demo("#/inbox");
+    core.data.syncNotices = { [VAULT.id]: demoSyncNotice({ tools: ["dropbox"], dropbox_excluded: true }) };
+    renderApp({ core });
+    const notice = await region();
+    expect(within(notice).getByRole("heading", { name: english.t("syncNotice.title", { vault: VAULT.name, tools: "Dropbox", count: 1 }) })).toBeInTheDocument();
+    expect(within(notice).queryByText(en["syncNotice.gitTracked"])).toBeNull();
     await settle();
   });
 

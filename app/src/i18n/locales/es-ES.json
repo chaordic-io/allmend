@@ -1499,6 +1499,8 @@
   "syncNotice.cancel": "Cancelar",
   "syncNotice.syncthing": "Syncthing puede dejar fuera los archivos propios de este ordenador para este vault (la carpeta .allmend/local). Añade esta línea al archivo .stignore de la carpeta sincronizada en cada ordenador: el propio .stignore no se sincroniza.",
   "syncNotice.stignoreLabel": "Línea para .stignore",
+  "syncNotice.gitTracked": "git está siguiendo los archivos propios de este ordenador para este vault (la carpeta .allmend/local), así que cada commit los envía a tus otros clones. Ejecuta este comando una vez en la carpeta del vault y luego haz commit: git dejará de seguirlos y se quedarán en este ordenador.",
+  "syncNotice.gitCommandLabel": "Comando para la carpeta del vault",
   "syncNotice.cannotExclude": "{count, plural, one {A {tools} no se le puede pedir que deje fuera una carpeta, así que los archivos propios de cada ordenador también se sincronizan. Allmend se da cuenta y se las arregla. Para dos ordenadores, Syncthing o git son la opción más segura.} other {A {tools} no se les puede pedir que dejen fuera una carpeta, así que los archivos propios de cada ordenador también se sincronizan. Allmend se da cuenta y se las arregla. Para dos ordenadores, Syncthing o git son la opción más segura.}}",
   "syncNotice.help": "Usar Allmend con servicios de sincronización",
   "syncNotice.dismiss": "Entendido",

@@ -1499,6 +1499,8 @@
   "syncNotice.cancel": "Avbryt",
   "syncNotice.syncthing": "Syncthing kan hoppa över den här datorns egna filer för den här vaulten (mappen .allmend/local). Lägg till den här raden i .stignore-filen i den synkade mappen på varje dator – själva .stignore synkas inte.",
   "syncNotice.stignoreLabel": "Rad för .stignore",
+  "syncNotice.gitTracked": "git spårar den här datorns egna filer för den här vaulten (mappen .allmend/local), så varje commit skickar dem vidare till dina andra kloner. Kör kommandot en gång i vaultens mapp och committa sedan – då slutar git spåra filerna, och de ligger kvar på den här datorn.",
+  "syncNotice.gitCommandLabel": "Kommando för vaultens mapp",
   "syncNotice.cannotExclude": "{count, plural, one {{tools} kan inte hoppa över en mapp, så varje dators egna filer synkas också. Allmend märker det och klarar det. För två datorer är Syncthing eller git ett säkrare val.} other {{tools} kan inte hoppa över en mapp, så varje dators egna filer synkas också. Allmend märker det och klarar det. För två datorer är Syncthing eller git ett säkrare val.}}",
   "syncNotice.help": "Använda Allmend med synktjänster",
   "syncNotice.dismiss": "Uppfattat",

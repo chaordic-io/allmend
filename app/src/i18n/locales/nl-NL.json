@@ -1499,6 +1499,8 @@
   "syncNotice.cancel": "Annuleren",
   "syncNotice.syncthing": "Syncthing kan de eigen bestanden van deze computer voor deze vault overslaan (de map .allmend/local). Zet deze regel op elke computer in het .stignore-bestand van de gesynchroniseerde map: .stignore zelf wordt niet gesynchroniseerd.",
   "syncNotice.stignoreLabel": "Regel voor .stignore",
+  "syncNotice.gitTracked": "git houdt de eigen bestanden van deze computer voor deze vault bij (de map .allmend/local), dus elke commit stuurt ze mee naar je andere clones. Voer deze opdracht één keer uit in de map van de vault en commit daarna: git volgt ze dan niet meer, en ze blijven gewoon op deze computer staan.",
+  "syncNotice.gitCommandLabel": "Opdracht voor de map van de vault",
   "syncNotice.cannotExclude": "{count, plural, one {{tools} kan geen map overslaan, dus de eigen bestanden van elke computer worden ook gesynchroniseerd. Allmend merkt dat en kan ermee omgaan. Voor twee computers zijn Syncthing of git een veiligere keuze.} other {{tools} kunnen geen map overslaan, dus de eigen bestanden van elke computer worden ook gesynchroniseerd. Allmend merkt dat en kan ermee omgaan. Voor twee computers zijn Syncthing of git een veiligere keuze.}}",
   "syncNotice.help": "Allmend gebruiken met synchronisatiediensten",
   "syncNotice.dismiss": "Begrepen",

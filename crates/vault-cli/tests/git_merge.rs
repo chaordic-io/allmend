@@ -33,16 +33,7 @@ fn home() -> tempfile::TempDir {
 }
 
 fn git(home: &Path, cwd: &Path, args: &[&str]) -> Run {
-    run(Command::new("git")
-        .current_dir(cwd)
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "Test")
-        .env("GIT_AUTHOR_EMAIL", "test@example.com")
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.com")
-        .args(args))
+    run(test_support::git_command(home, cwd).args(args))
 }
 
 fn git_ok(home: &Path, cwd: &Path, args: &[&str]) -> String {
@@ -502,4 +493,80 @@ fn r_3_3_120_init_git_repairs_a_driver_of_an_allmend_that_moved() {
     );
     let r = allmend(home.path(), &vault, &["init", "--git"]);
     assert!(r.out.contains("already merges"), "{}", r.out);
+}
+
+/// R-3.3.122: `allmend lint` says when the repository already tracks this computer's state, until
+/// the one-time fix is run (by the person: lint never runs it); a vault in no repository has
+/// nothing to say.
+#[test]
+fn r_3_3_122_lint_reports_tracked_local_state_until_it_is_untracked() {
+    let home = home();
+    let base = tempfile::tempdir().unwrap();
+    let (_, a) = origin_and_first(home.path(), base.path());
+    let lint = |dir: &Path| {
+        allmend(
+            home.path(),
+            dir,
+            &["--vault", dir.to_str().unwrap(), "lint"],
+        )
+    };
+    // Nothing tracked there: clean of it (the note's own info aside).
+    let clean = |r: &Run| {
+        assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+        assert!(r.out.ends_with("0 problem(s)\n"), "{}", r.out);
+        assert!(!r.out.contains("git-tracks-local-state"), "{}", r.out);
+    };
+    clean(&lint(&a));
+    // History committed before `.allmend/.gitignore` was there (here forced past it).
+    let history = a.join(".allmend").join("local").join("history");
+    std::fs::create_dir_all(&history).unwrap();
+    std::fs::write(history.join("2026-12.log"), "x\n").unwrap();
+    git_ok(home.path(), &a, &["add", "-f", ".allmend/local/history"]);
+    git_ok(home.path(), &a, &["commit", "-qm", "history"]);
+    let r = lint(&a);
+    assert_eq!(r.code, 5, "{}{}", r.out, r.err);
+    // Every file of the folder `git add` took (the history logs this vault wrote, and ours).
+    let added = git_ok(home.path(), &a, &["ls-files", ".allmend/local"])
+        .lines()
+        .count();
+    assert!(added > 1);
+    assert!(
+        r.out.contains(&format!(
+            ".allmend/local: warning git-tracks-local-state: git tracks {added} files of this computer's own state, which `.allmend/.gitignore` can't untrack: run `git rm -r --cached .allmend/local` once in the vault's folder, then commit\n"
+        )),
+        "{}",
+        r.out
+    );
+    let r = allmend(
+        home.path(),
+        &a,
+        &["--vault", a.to_str().unwrap(), "--json", "lint"],
+    );
+    let v: serde_json::Value = serde_json::from_str(&r.out).unwrap();
+    assert_eq!(v["problems"], 1, "{v}");
+    let codes: Vec<&str> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["severity"] != "info")
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, ["git-tracks-local-state"], "{v}");
+    // Lint ran no git: the file is still tracked.
+    assert!(git_ok(home.path(), &a, &["ls-files", ".allmend/local"]).contains("2026-12.log"));
+    git_ok(
+        home.path(),
+        &a,
+        &["rm", "-r", "-q", "--cached", ".allmend/local"],
+    );
+    clean(&lint(&a));
+    assert!(history.join("2026-12.log").exists());
+    // The same files in a folder that is no repository: nothing.
+    let plain = base.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let r = allmend(home.path(), &plain, &["init", plain.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    std::fs::create_dir_all(plain.join(".allmend/local/history")).unwrap();
+    std::fs::write(plain.join(".allmend/local/history/2026-12.log"), "x\n").unwrap();
+    clean(&lint(&plain));
 }

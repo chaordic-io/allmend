@@ -136,11 +136,15 @@ pub enum Code {
     /// `git-conflict-markers`: a note with git's `<<<<<<<` … `>>>>>>>` conflict markers
     /// (R-3.1.87).
     GitConflictMarkers,
+    /// `git-tracks-local-state`: the git repository the vault is in tracks files under
+    /// `.allmend/local/`, this computer's own state, which `.allmend/.gitignore` can't untrack
+    /// (R-3.3.122); a person runs the one-time fix.
+    GitTracksLocalState,
 }
 
 impl Code {
     /// Every code.
-    pub const ALL: [Code; 40] = [
+    pub const ALL: [Code; 41] = [
         Self::InvalidFrontmatter,
         Self::MalformedToken,
         Self::InvalidDate,
@@ -181,6 +185,7 @@ impl Code {
         Self::SyncConflictCopy,
         Self::PossibleSyncConflictCopy,
         Self::GitConflictMarkers,
+        Self::GitTracksLocalState,
     ];
 
     /// The stable code string.
@@ -227,6 +232,7 @@ impl Code {
             Self::SyncConflictCopy => "sync-conflict-copy",
             Self::PossibleSyncConflictCopy => "possible-sync-conflict-copy",
             Self::GitConflictMarkers => "git-conflict-markers",
+            Self::GitTracksLocalState => "git-tracks-local-state",
         }
     }
 
@@ -403,6 +409,30 @@ pub fn lint_sync_conflicts(
         ));
     }
     out
+}
+
+/// `git-tracks-local-state` when the git repository the vault is in tracks `files` files under
+/// `.allmend/local/` (R-3.3.122), with the one-time fix; `None` for none.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn lint_git_tracked_local(files: usize) -> Option<Diagnostic> {
+    (files > 0).then(|| {
+        let what = if files == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{files} files")
+        };
+        diag(
+            Code::GitTracksLocalState,
+            concat!(vault_dir!(), "/local"),
+            None,
+            None,
+            format!(
+                "git tracks {what} of this computer's own state, which `.allmend/.gitignore` can't untrack: run `{}` once in the vault's folder, then commit",
+                crate::sync_tools::git::UNTRACK_LOCAL
+            ),
+        )
+    })
 }
 
 /// Whether `n` has a whole block of git's conflict markers (R-3.1.87).

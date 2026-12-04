@@ -29,8 +29,8 @@ folder alone:
 ## What Allmend does with any tool
 
 - **It notices.** When a vault opens and Allmend finds it is in one of these tools, or finds
-  another computer's state in `.allmend/local/`, it tells you once, names the tool and shows the
-  fix for it.
+  another computer's state in `.allmend/local/`, or finds git already tracking that folder, it
+  tells you once, names the tool and shows the fix for it.
 - **It never stalls on another computer's lock.** A write lock that a sync tool carried over from
   another computer is cleared at once: no computer elsewhere can be holding it.
 - **It never moves or deletes another computer's files.** A sync tool would carry the move to the
@@ -76,8 +76,8 @@ copy.
    git never copies that section between clones, so do it **in every clone**. `allmend init --git
    --dry-run` shows it without writing.
 2. Commit as usual. Allmend writes `.allmend/.gitignore` with `/local/` for you, so the computer's
-   own state stays out of git. If you committed `.allmend/local/` before, remove it from git once:
-   `git rm -r --cached .allmend/local`.
+   own state stays out of git. If you committed `.allmend/local/` before, see
+   [If git already tracks `.allmend/local`](#if-git-already-tracks-allmendlocal).
 
 With the merge set up, `git pull` merges notes the way Allmend's own sync will: a task changed on
 both sides is merged field by field, and where both changed the same lines, your side stays and
@@ -87,6 +87,21 @@ conflict card (**Merge**, **Keep this**, **Keep the other side**).
 
 **Avoid:** resolving a note's conflict in a text editor by deleting one side; use the card, which
 keeps what you didn't choose in history.
+
+### If git already tracks `.allmend/local`
+
+A `.gitignore` only keeps out files git doesn't track yet. If `.allmend/local/` was committed
+before Allmend wrote its `.gitignore` (or added with `git add -f`), every commit still sends this
+computer's state to your other clones. Allmend notices: the app tells you once, and
+`allmend lint` reports it as `git-tracks-local-state` until it is fixed. The fix is one command,
+run once in the vault's folder, then committed:
+
+```
+git rm -r --cached .allmend/local
+```
+
+git stops tracking the files and leaves them on this computer; the `.gitignore` keeps them out
+from then on. Allmend shows the command but never runs it for you.
 
 ## Syncthing
 

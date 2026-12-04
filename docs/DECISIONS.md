@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-04 | [Whether git tracks .allmend/local is read from git's index file, and linted as a warning](decisions/2026-12-04-whether-git-tracks-allmend-local-is-read-from-git-s-index-fi.md) | technical | agent | sync, format |  |
 | 2026-12-03 | [The vault menu: open recent, open folder, ask before making a vault](decisions/2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.md) | product | agent | ux |  |
 | 2026-12-03 | [The start-failure test answers the native box with a real key press through x11rb's XTEST](decisions/2026-12-03-the-start-failure-test-answers-the-native-box-with-a-real-ke.md) | technical | agent | infra, ux |  |
 | 2026-12-03 | [The publishing pass's assumed answers are confirmed: holder, SPDX lines, trademarks, crate names, CLA, repository URL, old vault token deleted](decisions/2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s.md) | product | people (product owner) | release, security |  |

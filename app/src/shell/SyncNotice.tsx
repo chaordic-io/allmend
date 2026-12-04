@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The sync-tool notice (R-3.6.141): when a vault opens (or another becomes the current one) and
 // the core has something new to tell this device (R-3.3.118: a sync tool it was not told about;
-// R-3.3.116: another computer's per-computer state in `.allmend/local`), it names the tool, what
-// Allmend did and the fix for that tool, with a link to the help page (R-3.6.144). Dismissed per
-// device by the core (`.allmend/local/sync-notice.json`).
+// R-3.3.116: another computer's per-computer state in `.allmend/local`; R-3.6.153: git already
+// tracking that folder), it names the tool, what Allmend did and the fix for that tool, with a
+// link to the help page (R-3.6.144). Dismissed per device by the core
+// (`.allmend/local/sync-notice.json`). No fix is ever run for the person but Dropbox's, at their word.
 import { useState } from "react";
 import { useCore } from "../core/CoreProvider";
 import type { SyncNotice as Notice, VaultSummary } from "../core/types";
@@ -78,10 +79,18 @@ export function SyncNoticeCard({ notice, vaultName, onDismiss, onExcluded }: { r
   const openWebLink = useOpenWebLink();
   // The verb agrees with how many tools the list names, where the language's does (`count`).
   const names = (tools: Notice["tools"]) => list(tools.map((tool) => SYNC_TOOL_NAMES[tool]));
+  // git is named only when it tracks `.allmend/local` (R-3.6.153): its `.gitignore` covers the rest.
+  const titled: Notice["tools"] = notice.git_untrack === null ? notice.tools : ["git", ...notice.tools];
   return (
     <section className="sync-notice" aria-label={t("syncNotice.label", { vault: vaultName })}>
-      <h2 className="sync-notice__title">{notice.tools.length > 0 ? t("syncNotice.title", { vault: vaultName, tools: names(notice.tools), count: notice.tools.length }) : t("syncNotice.titleOther", { vault: vaultName })}</h2>
+      <h2 className="sync-notice__title">{titled.length > 0 ? t("syncNotice.title", { vault: vaultName, tools: names(titled), count: titled.length }) : t("syncNotice.titleOther", { vault: vaultName })}</h2>
       {notice.foreign !== null && <p>{t("syncNotice.foreign")}</p>}
+      {notice.git_untrack !== null && (
+        <div className="sync-notice__step">
+          <p>{t("syncNotice.gitTracked")}</p>
+          <Copyable label={t("syncNotice.gitCommandLabel")} text={notice.git_untrack} />
+        </div>
+      )}
       <DropboxStep notice={notice} onExcluded={onExcluded} />
       {notice.stignore_line !== null && (
         <div className="sync-notice__step">

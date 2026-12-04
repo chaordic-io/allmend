@@ -1774,6 +1774,8 @@ export interface SyncNotice {
   readonly stignore_line: string | null;
   /** Another computer's state this open found (R-3.3.116). */
   readonly foreign: { readonly from_device: string } | null;
+  /** The one-time fix, to run in the vault's folder, when git already tracks `.allmend/local` (R-3.3.122, R-3.6.153); never run by the app. */
+  readonly git_untrack: string | null;
 }
 
 /** session::api `GitSetup` (R-3.3.120). */

@@ -107,6 +107,8 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
             "sync-conflict-copy",
             "possible-sync-conflict-copy",
             "git-conflict-markers",
+            // Added by R-3.3.122 (step 12n).
+            "git-tracks-local-state",
         ]
     );
     for c in Code::ALL {
@@ -137,6 +139,8 @@ fn r_3_1_54_codes_are_stable_and_have_severities() {
     assert_eq!(Code::GitConflictMarkers.severity(), Severity::Warning);
     // A possible OneDrive copy is a note: said, not counted as a problem.
     assert_eq!(Code::PossibleSyncConflictCopy.severity(), Severity::Info);
+    // R-3.3.122: git tracking this computer's state is a warning: it needs a person's fix.
+    assert_eq!(Code::GitTracksLocalState.severity(), Severity::Warning);
 }
 
 #[test]

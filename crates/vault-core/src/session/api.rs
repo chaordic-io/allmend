@@ -2670,6 +2670,9 @@ pub struct SyncNotice {
     pub stignore_line: Option<String>,
     /// Another computer's state this open found in `.allmend/local` (R-3.3.116).
     pub foreign: Option<crate::vault::Foreign>,
+    /// The one-time fix, to run in the vault's folder, when the git repository the vault is in
+    /// already tracks files under `.allmend/local/` (R-3.3.122, R-3.6.153); Allmend never runs it.
+    pub git_untrack: Option<String>,
 }
 
 /// What setting up git's merge for a vault writes (R-3.3.120), shown before it is written.

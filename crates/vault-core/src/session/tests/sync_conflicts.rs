@@ -720,3 +720,70 @@ fn r_3_1_86_in_onedrive_only_a_known_computer_s_copy_is_hidden() {
     let cards = copy_cards(&s);
     assert_eq!(cards, ["Project-LAPTOP-7Q2.md", "Project-desktop-9.md"]);
 }
+
+#[test]
+fn r_3_6_153_git_tracking_local_state_is_told_once_and_linted_until_fixed() {
+    use crate::sync_tools::git::UNTRACK_LOCAL;
+    use crate::sync_tools::tests::git_in;
+    use crate::vault::NativeFs;
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    std::fs::create_dir_all(&root).unwrap();
+    git_in(home.path(), &root, &["init", "-q"]);
+    let open = || open_or_init(Arc::new(NativeFs::new(&root)));
+    let tracked = |s: &Session| {
+        s.lint()
+            .unwrap()
+            .into_iter()
+            .filter(|d| d.code == Code::GitTracksLocalState)
+            .map(|d| (d.path, d.message))
+            .collect::<Vec<_>>()
+    };
+    let s = open();
+    // A vault in git that tracks nothing of `.allmend/local`: nothing to say (R-3.3.117 covers it).
+    git_in(home.path(), &root, &["add", "-A"]);
+    git_in(home.path(), &root, &["commit", "-q", "-m", "vault"]);
+    assert_eq!(s.sync_notice(), None);
+    assert_eq!(tracked(&s), Vec::<(String, String)>::new());
+    // Committed before the `.gitignore` (here forced past it).
+    std::fs::write(root.join(".allmend/local/history.log"), "x\n").unwrap();
+    git_in(
+        home.path(),
+        &root,
+        &["add", "-f", ".allmend/local/history.log"],
+    );
+    git_in(home.path(), &root, &["commit", "-q", "-m", "local"]);
+    let notice = s.sync_notice().unwrap();
+    assert_eq!(notice.git_untrack.as_deref(), Some(UNTRACK_LOCAL));
+    assert!(notice.tools.is_empty() && notice.foreign.is_none());
+    assert_eq!(
+        tracked(&s),
+        [(
+            ".allmend/local".to_owned(),
+            format!(
+                "git tracks 1 file of this computer's own state, which `.allmend/.gitignore` can't untrack: run `{UNTRACK_LOCAL}` once in the vault's folder, then commit"
+            )
+        )]
+    );
+    // Told once per device: dismissed, it stays away, also on the next open; lint goes on.
+    s.dismiss_sync_notice().unwrap();
+    assert_eq!(s.sync_notice(), None);
+    assert_eq!(open().sync_notice(), None);
+    assert_eq!(tracked(&open()).len(), 1);
+    // Never run for the person: the index still has it.
+    assert_eq!(crate::sync_tools::git::tracked_local_files(&root), 1);
+    // The fix, as the notice gives it, in the vault's folder: lint is clean of it.
+    let fix: Vec<&str> = UNTRACK_LOCAL.split(' ').skip(1).collect();
+    git_in(home.path(), &root, &fix);
+    assert_eq!(tracked(&s), Vec::<(String, String)>::new());
+    assert_eq!(s.sync_notice(), None);
+    // A dismissal with nothing tracked forgets it, so tracking it again is told again.
+    s.dismiss_sync_notice().unwrap();
+    git_in(
+        home.path(),
+        &root,
+        &["add", "-f", ".allmend/local/history.log"],
+    );
+    assert!(s.sync_notice().unwrap().git_untrack.is_some());
+}

@@ -1499,6 +1499,8 @@
   "syncNotice.cancel": "Abbrechen",
   "syncNotice.syncthing": "Syncthing kann die eigenen Dateien dieses Computers für diesen Vault auslassen (den Ordner .allmend/local). Trag dazu diese Zeile auf jedem Computer in die Datei .stignore des synchronisierten Ordners ein – .stignore selbst wird nicht synchronisiert.",
   "syncNotice.stignoreLabel": "Zeile für .stignore",
+  "syncNotice.gitTracked": "git versioniert die eigenen Dateien dieses Computers für diesen Vault (den Ordner .allmend/local) – mit jedem Commit landen sie also auch in deinen anderen Klonen. Führe diesen Befehl einmal im Ordner des Vaults aus und committe danach: git versioniert die Dateien dann nicht mehr, auf diesem Computer bleiben sie aber erhalten.",
+  "syncNotice.gitCommandLabel": "Befehl für den Ordner des Vaults",
   "syncNotice.cannotExclude": "{count, plural, one {{tools} kann keinen Ordner auslassen, deshalb werden auch die eigenen Dateien jedes Computers synchronisiert. Allmend bemerkt das und kommt damit zurecht. Für zwei Computer sind Syncthing oder git die sicherere Wahl.} other {{tools} können keinen Ordner auslassen, deshalb werden auch die eigenen Dateien jedes Computers synchronisiert. Allmend bemerkt das und kommt damit zurecht. Für zwei Computer sind Syncthing oder git die sicherere Wahl.}}",
   "syncNotice.help": "Allmend mit Sync-Diensten nutzen",
   "syncNotice.dismiss": "Verstanden",

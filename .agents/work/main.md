@@ -15,7 +15,7 @@ Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (
 Committed through agent scorecards = TEST BUILD 5 (verified 2026-12-01; §Q1–6 and review Qs assumed).
 Then model in agent identity (verified 2026-12-02; Q1–5 + 2 review Qs assumed), then PDF search (verified
 2026-12-02; always on per owner), then visual table editing (verified 2026-12-02; §Q1–9 + 2 paste Qs assumed).
-Then lists → tasks (verified 2026-12-02; owner's answers; macOS Option+Return assumed). Then the publishing pass (verified 2026-12-03; Q1–6, Q12 assumed). Then (2026-12-03) business-model remnants removed, `make setup` + build self-install, empty table rows one line high. Then starts everywhere 12b, then BYO sync 12c (verified 2026-12-03; Dropbox/iCloud/OneDrive/Google Drive from docs only: owner's checklist in spikes/2026-12-03-…). Then 12d link cards (df718fa), then 12e licence line + notices + confirmations and 12h starter templates (one commit, verified 2026-12-03), then 12m context menus + 12g vault menu + 12i/12j resize handles (one commit, verified 2026-12-03). Then commercial notes removed from tracked files (owner 2026-12-03; not committed yet). STOPPED at the stop point: before app sync.
+Then lists → tasks (verified 2026-12-02; owner's answers; macOS Option+Return assumed). Then the publishing pass (verified 2026-12-03; Q1–6, Q12 assumed). Then (2026-12-03) business-model remnants removed, `make setup` + build self-install, empty table rows one line high. Then starts everywhere 12b, then BYO sync 12c (verified 2026-12-03; Dropbox/iCloud/OneDrive/Google Drive from docs only: owner's checklist in spikes/2026-12-03-…). Then 12d link cards (df718fa), then 12e licence line + notices + confirmations and 12h starter templates (one commit, verified 2026-12-03), then 12m context menus + 12g vault menu + 12i/12j resize handles (one commit, verified 2026-12-03), then 12n git-tracked state notice (verified 2026-12-04). Then commercial notes removed from tracked files (owner 2026-12-03; not committed yet). STOPPED at the stop point: before app sync.
 Next only when the owner says: owner's Qs below, then app sync (proposals/app-sync.md); owner 12-03: 0.1.0 = desktop + BYO-sync safety, 0.2.0 = mobile + app sync (decision 2026-12-03-release-plan-…). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
 diagrams instead; decision). Cmd+W built (macOS unverified: menu, labels); embeds ≤ 50 notes; §Q of
 notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source" wraps.
@@ -41,7 +41,6 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 | 12c | Bring your own sync, made safe (owner 2026-12-03: in 0.1.0; §Q1–3 open, recs) | ~1.5 days | proposals/bring-your-own-sync.md |
 | 12f | Q8 + history: rewrite history without business-model.md, delete 6 refs/review/trees snapshots, reflog expire, gc; owner force-pushes main | ~1 h | proposals/publishing-pass.md Q-a |
 | 12l | Colour schemes (owner 2026-12-03 "agree to all"): refreshed default (distinct sidebar surface, hierarchy, accent bar; Meadow green default), schemes Meadow/Lake/Slate/Heather/Clay/High contrast × light/dark/system as token data, contrast tests per scheme, fixed colours distinct; real-app screenshots for the owner to pick BEFORE finishing | ~1 day | before 12k |
-| 12n | Notice when .allmend/local is already tracked in git (owner 12-03: as recommended): one-time fix `git rm -r --cached .allmend/local`, help link | ~0.5 h | with 12m/12g merge |
 | 12k | Rendering performance pass, COMPREHENSIVE (owner 2026-12-03: "do the comprehensive version"): every place and interactive component measured (release build, desktop + web, large vault), every interaction over budget fixed, budgets enforced in the slow suites; first known: task-row highlight (no React.memo: selection re-renders every row), view/filter switches; absorbs 12i/12j fluency; also root-cause the load-flaky LocalGraph findByRole + TaskSection 5 s timeout tests (seen 12-03 at load ~20) and LocalGraph.timing "300 nodes within 200 ms" (1.9 s in a parallel run) and TaskList "carries its link too" act warning (failed gate 12-03 16:35; settle added by pattern, not reproduced in 40 runs); user-visible delay changes asked first | ~2–2.5 days | after 12h |
 | | **STOP**: then 0.2.0 = Android + iOS/iPadOS + app sync (decision 2026-12-03-release-plan-…) | | |
 
@@ -65,8 +64,9 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 
 ## In progress
 
+- 12l colour schemes: agent in a worktree (base 7bbb58d); phase 1 done: screenshots at https://claude.ai/artifact/QmWDNHuyRhP5UNcBi9itbW; WAITING for the owner to pick the default (Meadow recommended) and drop any; then phase 2.
 - Lesson: never symlink node_modules/pkg into worktrees (npm ci through it wiped main's, 12-03 21:56).
-- Then 12n, 12l (screenshots first), 12k.
+- Then 12k comprehensive performance pass; then final review/verify/commit; then 12f.
 
 ## State
 

@@ -1499,6 +1499,8 @@
   "syncNotice.cancel": "Cancel",
   "syncNotice.syncthing": "Syncthing can skip this computer’s own files for this vault (the folder .allmend/local). Add this line to the synced folder’s .stignore file on each computer: .stignore itself isn’t synced.",
   "syncNotice.stignoreLabel": "Line for .stignore",
+  "syncNotice.gitTracked": "git tracks this computer’s own files for this vault (the folder .allmend/local), so every commit sends them to your other clones. Run this once in the vault’s folder, then commit: git stops tracking them, and they stay on this computer.",
+  "syncNotice.gitCommandLabel": "Command for the vault’s folder",
   "syncNotice.cannotExclude": "{count, plural, one {{tools} can’t be told to skip a folder, so Allmend’s own files for each computer are synced too. Allmend notices and copes. For two computers, Syncthing or git is the safer choice.} other {{tools} can’t be told to skip a folder, so Allmend’s own files for each computer are synced too. Allmend notices and copes. For two computers, Syncthing or git is the safer choice.}}",
   "syncNotice.help": "Using Allmend with sync tools",
   "syncNotice.dismiss": "Got it",

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use super::UNTRACK_LOCAL;
+
 /// The driver's name in `.gitattributes` and the config.
 pub const DRIVER: &str = "allmend";
 
@@ -25,6 +27,8 @@ pub struct Repository {
     pub work_tree: PathBuf,
     /// The config file the driver goes in (the common one of a linked work tree).
     pub config: PathBuf,
+    /// The work tree's own index file (a linked work tree has one of its own).
+    pub index: PathBuf,
 }
 
 /// The repository whose work tree holds `root`: the nearest `.git` folder, or `.git` file
@@ -48,6 +52,7 @@ pub fn repository(root: &Path) -> Option<Repository> {
                 dir.join(target)
             }
         };
+        let index = git_dir.join("index");
         // A linked work tree keeps its config in the common folder `commondir` names.
         let common = std::fs::read_to_string(git_dir.join("commondir"))
             .ok()
@@ -59,6 +64,7 @@ pub fn repository(root: &Path) -> Option<Repository> {
         return Some(Repository {
             work_tree: dir.to_path_buf(),
             config: common.join("config"),
+            index,
         });
     }
     None
@@ -148,6 +154,69 @@ fn read_value(raw: &str) -> String {
     }
     out.truncate(kept);
     out
+}
+
+/// The length of the repository's object ids its config gives (`extensions.objectFormat`):
+/// 32 bytes for `sha256`, else SHA-1's 20.
+#[must_use]
+pub fn object_id_len(config: &str) -> usize {
+    let mut inside = false;
+    let mut sha256 = false;
+    for line in config.lines() {
+        if is_any_header(line) {
+            inside = line
+                .trim()
+                .strip_prefix('[')
+                .and_then(|r| r.strip_suffix(']'))
+                .is_some_and(|name| name.trim().eq_ignore_ascii_case("extensions"));
+            continue;
+        }
+        if inside
+            && let Some((key, value)) = key_value(line)
+            && key.eq_ignore_ascii_case("objectformat")
+        {
+            sha256 = read_value(value).eq_ignore_ascii_case("sha256");
+        }
+    }
+    if sha256 { 32 } else { 20 }
+}
+
+/// How many files under the vault's `.allmend/local/` the index of the repository it is in
+/// tracks (R-3.3.122): those `.allmend/.gitignore` (R-3.3.117) can't keep out, since git ignores
+/// only what it does not track yet. Read from the index file (gitformat-index(5)), never by
+/// running git; 0 outside a repository, without an index, and for an index this can't read (a
+/// split index, another format), which is logged at debug level only: the notice and lint then
+/// say nothing rather than something wrong.
+#[must_use]
+pub fn tracked_local_files(root: &Path) -> usize {
+    let Some(repo) = repository(root) else {
+        return 0;
+    };
+    let Ok(rel) = root.strip_prefix(&repo.work_tree) else {
+        return 0;
+    };
+    let mut prefix = String::new();
+    for c in rel.components() {
+        if let std::path::Component::Normal(name) = c {
+            let Some(name) = name.to_str() else {
+                return 0; // git's paths are bytes, but a name that isn't UTF-8 here is rare enough
+            };
+            prefix.push_str(name);
+            prefix.push('/');
+        }
+    }
+    prefix.push_str(concat!(vault_dir!(), "/local/"));
+    let Ok(bytes) = std::fs::read(&repo.index) else {
+        return 0;
+    };
+    let id_len = std::fs::read_to_string(&repo.config).map_or(20, |c| object_id_len(&c));
+    match super::git_index::count_under(&bytes, id_len, prefix.as_bytes()) {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::debug!(error = ?e, "git's index can't say what it tracks under .allmend/local");
+            0
+        }
+    }
 }
 
 /// What the config says of the driver: `None` without the driver's section, else the command

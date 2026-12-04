@@ -44,7 +44,7 @@ a `[[link]]` names it.
 | `allmend index rebuild [--pdfs]` | rebuild the search index from the notes and the PDF text already read; `--pdfs` reads every PDF again |
 | `allmend index update [--retry]` | read the vault's PDFs now, to the end; `--retry` tries those too large to open again |
 | `allmend daily [--date YYYY-MM-DD]` | print the path of today's daily note (`daily_note` in the config), creating the note when it is missing |
-| `allmend lint [--fix]` | check the vault; `--fix` writes the canonical forms; it lists sync tools' conflict copies (`sync-conflict-copy`) and git's markers (`git-conflict-markers`), which a person resolves in the app, and notes that may be copies (`possible-sync-conflict-copy`), which may be ordinary notes: leave them all |
+| `allmend lint [--fix]` | check the vault; `--fix` writes the canonical forms; it lists sync tools' conflict copies (`sync-conflict-copy`) and git's markers (`git-conflict-markers`), which a person resolves in the app, and notes that may be copies (`possible-sync-conflict-copy`), which may be ordinary notes: leave them all; `git-tracks-local-state` (on `.allmend/local`) means the git repository the vault is in tracks this computer's own state: tell the person its one-time fix, `git rm -r --cached .allmend/local` in the vault's folder, then a commit; don't run it yourself |
 | `allmend attach <file> --note <note>` | copy a file into the attachments folder and link it from the note |
 | `allmend attachments [--note <note>]` | the files that are not notes, with the notes linking to them |
 | `allmend note new <title> [--template <name>]` | create a note, from a template with `--template` |
@@ -164,6 +164,23 @@ mod tests {
         for (name, _, _) in &PROMPTS {
             assert!(guide.contains(&format!("`{name}`")), "{name}");
         }
+    }
+
+    // R-3.3.122: an agent on the command line reads the same rule for `git-tracks-local-state`
+    // as one on MCP: tell the person the one-time fix, don't run it.
+    #[test]
+    fn r_3_3_122_the_cli_lint_row_says_not_to_run_the_git_fix() {
+        let rule = "`git-tracks-local-state` (on `.allmend/local`) means the git repository the vault is in tracks this computer's own state: tell the person its one-time fix, `git rm -r --cached .allmend/local` in the vault's folder, then a commit; don't run it yourself";
+        let lint = TOOLS
+            .iter()
+            .find(|t| t.name == "lint")
+            .unwrap_or_else(|| panic!("the lint tool"));
+        assert!(lint.description.contains(rule));
+        let row = GUIDE_CLI
+            .lines()
+            .find(|l| l.starts_with("| `allmend lint"))
+            .unwrap_or_else(|| panic!("the lint row"));
+        assert!(row.contains(rule), "{row}");
     }
 
     #[test]
