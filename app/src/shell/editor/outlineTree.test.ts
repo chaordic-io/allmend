@@ -3,7 +3,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Heading } from "../../core/types";
 import { coreParse } from "../../test/coreParse";
-import { currentHeading, outlineTree, sameOutline, type OutlineItem } from "./outline";
+import { currentHeading, outlineTree, sameOutline, type OutlineItem } from "./outlineTree";
 
 const headings = (text: string): readonly Heading[] => coreParse("a.md", text).headings;
 

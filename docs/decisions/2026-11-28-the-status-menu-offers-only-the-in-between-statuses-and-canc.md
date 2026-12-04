@@ -6,7 +6,7 @@ decided-by: people           # agent | together | people
 people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [ux]                   # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.6.57, R-3.1.66, R-3.2.25]
-tests: [app/src/shell/tasks/statusMenu.test.ts, app/src/shell/tasks/StatusMenu.test.tsx]
+tests: [app/src/shell/tasks/statusPicks.test.ts, app/src/shell/tasks/StatusMenu.test.tsx]
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 

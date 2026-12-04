@@ -515,7 +515,6 @@
   "notes.deleteFileBody": "Tiedosto poistetaan, eivätkä siihen osoittavat linkit sen jälkeen vie minnekään. Voit kumota poiston heti tai palauttaa sen myöhemmin Muutokset-näkymästä.",
   "file.linkedFrom": "Linkitetty muistiinpanoista",
   "file.noLinks": "Mikään muistiinpano ei linkitä tähän tiedostoon.",
-  "project.folder": "Kansio",
   "capture.projectFolder": "Luo projekti ”{name}” kansioon:",
   "search.title": "Haku",
   "search.field": "Hae muistiinpanoista ja tehtävistä",

@@ -515,7 +515,6 @@
   "notes.deleteFileBody": "Le fichier sera supprimé et les liens vers ce fichier ne mèneront plus nulle part. Tu pourras annuler, ou le récupérer plus tard dans Modifications.",
   "file.linkedFrom": "Liens entrants",
   "file.noLinks": "Aucune note ne renvoie à ce fichier.",
-  "project.folder": "Dossier",
   "capture.projectFolder": "Créer le projet « {name} » dans :",
   "search.title": "Recherche",
   "search.field": "Rechercher dans les notes et les tâches",

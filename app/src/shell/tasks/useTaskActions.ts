@@ -10,7 +10,7 @@ import { formatPlainDate } from "../format";
 import { useReportError } from "../CoreErrorMessage";
 import { useToast } from "../Toast";
 import { useDateFormat } from "../../i18n/I18nProvider";
-import { currentPick, statusOp, type StatusPick } from "./statusMenu";
+import { currentPick, statusOp, type StatusPick } from "./statusPicks";
 import { holderNames, movedUnderneath } from "./claims";
 import { useCompleteOp } from "./Outcome";
 import { afterPaint, OptimismContext, type Optimism } from "./optimistic";

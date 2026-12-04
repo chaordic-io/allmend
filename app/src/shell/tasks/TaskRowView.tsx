@@ -9,7 +9,7 @@ import { describeRule } from "./recurrence";
 import { RowMenu } from "./RowMenu";
 import type { RowHold } from "./pressHold";
 import { PRIORITIES, priorityClass } from "./priority";
-import type { StatusPick } from "./statusMenu";
+import type { StatusPick } from "./statusPicks";
 import { StatusChip, TaskStatusMenu } from "./StatusMenu";
 import { TitleText } from "./TitleText";
 import { TitleInput } from "./TitleInput";

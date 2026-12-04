@@ -928,7 +928,9 @@ fn sync_without_keyring(dir: &Path, config: &Path) -> Run {
 }
 
 /// A vault whose remote is the unreachable `http://127.0.0.1:9`, with a temporary folder for
-/// `XDG_CONFIG_HOME`.
+/// `XDG_CONFIG_HOME`. Only the Unix tests below use it (a read-only folder, a symbolic link), so
+/// it is built only there: on Windows it was dead code, a warning in the CLI's CI job.
+#[cfg(unix)]
 fn vault_with_unreachable_remote() -> (tempfile::TempDir, tempfile::TempDir) {
     let tmp = init();
     std::fs::write(

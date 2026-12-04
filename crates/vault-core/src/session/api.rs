@@ -644,7 +644,9 @@ pub struct ProjectSummary {
     pub folder: String,
     /// Its `index.md`, when it exists.
     pub index: Option<VaultPath>,
-    /// Open tasks in it and its sub-projects.
+    /// Open tasks in it and its sub-projects: a subtask is part of its parent's work and is not
+    /// counted where its parent task is in the project too, while one filed into another project
+    /// by its own `@project` counts there (product owner 2026-12-04; R-3.6.60, R-3.6.61).
     pub open_tasks: usize,
     /// Its own status, the `status:` of its `index.md` (R-3.1.67, R-3.10.24); a project inside a
     /// closed one keeps its own here, and the app works out that it is closed (R-3.6.60).

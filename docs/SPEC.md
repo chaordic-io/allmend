@@ -1965,7 +1965,11 @@ routes write the same way. Text output is English.
   trailing `/`) in the OS keychain (service `allmend`, account the server URL). Without a
   keychain (or with `ALLMEND_KEYRING=off`) they go to a credentials file only its owner can read
   (mode 0600 on Unix; on Windows an access list with only the current user, set with `icacls
-  /inheritance:r /grant:r` before the token is written, and nothing is written if that fails), with
+  /inheritance:r /grant:r`, then `/remove:g` of SYSTEM, Administrators, Users, Authenticated Users
+  and Everyone by their SIDs (a new file can carry them as explicit entries of its own), and read
+  back: any other entry left is an error, before the token is written; nothing is written if any
+  of it fails, the read-back included; the user is named by their SID from `whoami /user` and
+  the list is read back as SDDL with `icacls /save`, never by account names), with
   a warning on stderr: the user's file `$XDG_CONFIG_HOME/allmend/credentials`, else
   `%APPDATA%\allmend\credentials` on Windows, else `~/.config/allmend/credentials` (an empty variable
   counts as unset). Never in a vault folder, where agents work, inside a vault or not. Lookup tries
@@ -3345,8 +3349,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   <reason>" in the UI's words for the core's error (docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
 - **R-3.6.43** "New project" (the "+" beside Projects in the sidebar's Tasks tab, R-3.6.1, and a
   button above the list on the Projects page, never a row of a project list; docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md) asks for a
-  name and the folder to make it in (any folder of the vault, the vault's root selected), has the
-  core make the project folder with its `index.md` (`create_project`, R-3.1.36) in the vault new
+  name only (product owner 2026-12-04; docs/decisions/2026-12-04-new-project-asks-only-for-a-name.md:
+  the folder choice crowded the name field, and a project deeper down is a folder marked as one,
+  below), has the core make the project folder at the vault's top level with its `index.md`
+  (`create_project`, R-3.1.36) in the vault new
   things go to, and opens the new project's page (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md). Every folder's menu in the notes tree
   (right-click or "…", R-3.6.42) offers "Mark as project" on a folder that is not a project and
   "Unmark as project" on one that is (R-3.10.22); the vault's root offers neither. A project page has two tabs: Tasks (its
@@ -3620,7 +3626,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.60** The sidebar's Projects list (in its Tasks tab, R-3.6.1) lists the active and paused
   projects (paused counts as active, docs/proposals/project-archiving.md), with no filter: no
   stored choice changes it; a paused one is named so ("Paused"). Each row ends with the number of
-  its open tasks (`ProjectSummary.open_tasks`, sub-projects included), muted, none when there are
+  its top-level open tasks (`ProjectSummary.open_tasks`, sub-projects included; a subtask is part
+  of its parent's work and is not counted where its parent task is in the project too, while one
+  filed into another project by its own `@project` counts there, so every open task the project
+  lists is covered by exactly one counted task; product owner 2026-12-04, the same number on the
+  Projects page and in R-3.6.61's dialog), muted, none when there are
   none; a screen reader hears it as the row's description ("3 open tasks") (product owner
   2026-12-04: "an indicator of how many open tasks each project has"; the placement, the muted
   number and nothing at zero assumed 2026-12-04, not confirmed). The Projects page has a status
@@ -3667,7 +3677,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   done one; "Unarchive project" on an archived one (it becomes active) (product owner, 2026-11-28). Each sends `set_project_status` (R-3.1.67). Marking done or
   archiving (here or in the Projects page's status menu, R-3.6.60) is always confirmed first, in a dialog titled "Mark “<title>” done?" or "Archive
   “<title>”?" that says the project leaves the lists and the Projects page's filter brings it back; when the
-  project has open tasks (`ProjectSummary.open_tasks`, sub-projects included) it also says "3 open
+  project has open tasks (`ProjectSummary.open_tasks`: its top-level open tasks, sub-projects
+  included, as the sidebar counts them, R-3.6.60) it also says "3 open
   tasks will be hidden" (plural forms from the catalogue) and offers "Complete them" (completing
   them first, `complete_open`) and "Keep them open", else the action itself ("Mark done",
   "Archive"); Cancel and Escape change nothing. Reopening and unarchiving ask nothing
@@ -5330,8 +5341,8 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   typed in capture: they are added in the detail panel or the editor, and `#tag` in note text stays
   a tag (R-3.1.21). The preview says whether a project of that name exists (its title, folder name
   or key, ignoring case and accents) and gives its key; a new name is created on save (R-3.3.58,
-  R-3.10.8), in a folder asked for as R-3.6.43 asks: saving with a new project's chip asks "New
-  project “<name>” in:" with the vault's root selected, and Enter keeps it; it asks when the core's reading of the text as saved names a new
+  R-3.10.8), in a folder asked for on save: saving with a new project's chip asks "New
+  project “<name>” in:", offering every folder of the notes tree with the vault's root selected, and Enter keeps it; it asks when the core's reading of the text as saved names a new
   project, and a save whose reading has not come back yet makes it at the root. Also `>Name` finds a project by title, folder name or key that way
   (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
 
@@ -5536,7 +5547,8 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
 - **R-3.10.5** Lists: the Inbox per R-3.2.26; Today and Upcoming are the first `query` block of
   `views/Today.md` and `views/Upcoming.md`, or the defaults `allmend init` writes when the note is
   missing; a project's list is `project:<key>` (sub-projects included); any query text. A project's
-  open-task count uses the same query. `[[` search offers notes (by title and text), headings
+  open-task count counts that query's open tasks that are no task's subtask (R-3.6.60,
+  docs/decisions/2026-12-04-a-project-s-open-task-count-counts-top-level-tasks-only.md). `[[` search offers notes (by title and text), headings
   (`Note#Heading`) and only tasks with an `@id` (`@t-…`), since only those can be linked (the
   `suggest` request, R-3.2.24). The `search` request is ranked search (R-3.2.29); over several open
   vaults the hits merge by score, best first, equal scores in vault order, cut to the limit, totals
@@ -5745,8 +5757,9 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `medium`, `low` or `null`; `TaskDefaults.status` is a status a task added to the list takes (a
   name the vault defines; another is `invalid` on save). `ProjectSummary.status` is `active`,
   `paused`, `done` or `archived` (R-3.1.67) and `list_projects` lists every project whatever its
-  status, so the app filters (R-3.6.60); `open_tasks` counts as the project's own list does
-  (R-3.2.31). The ops are `set_status { task, status }` (R-3.1.66) and `set_project_status { folder,
+  status, so the app filters (R-3.6.60); `open_tasks` counts the open tasks of the project's own
+  list (R-3.2.31, sub-projects included) that are no task's subtask (depth 0 in their note's tree;
+  R-3.6.60, docs/decisions/2026-12-04-a-project-s-open-task-count-counts-top-level-tasks-only.md). The ops are `set_status { task, status }` (R-3.1.66) and `set_project_status { folder,
   status, complete_open }` (R-3.1.67); the latter's result lists every change it made, so one undo
   takes all of them back.
 - **R-3.10.25** File ops in the notes tree (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md), each through `applyOps` as the caller,

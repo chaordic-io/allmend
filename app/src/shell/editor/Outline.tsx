@@ -7,7 +7,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Heading } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { outlineTree, type OutlineItem } from "./outline";
+import { outlineTree, type OutlineItem } from "./outlineTree";
 
 export function Outline({
   headings,

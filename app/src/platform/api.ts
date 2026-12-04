@@ -88,7 +88,7 @@ export interface ShellMenu {
   onOpenRecent(listener: (folder: string) => void): () => void;
   /** Closes the window, as its close button does. */
   closeWindow(): Promise<void>;
-  /** The menu's labels in the user's language, by item (app/src/shell/menu.ts). */
+  /** The menu's labels in the user's language, by item (app/src/shell/appMenu.ts). */
   setLabels(labels: Readonly<Record<string, string>>): Promise<void>;
 }
 

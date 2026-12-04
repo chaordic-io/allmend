@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build:wasm": "cd ../../.. && cargo build -p vault-wasm -p pdf-wasm --profile wasm-release --target wasm32-unknown-unknown && wasm-bindgen --target web --out-dir crates/vault-wasm/pkg ${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm-release/vault_wasm.wasm && wasm-bindgen --target web --out-dir crates/pdf-wasm/pkg ${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm-release/pdf_wasm.wasm"
+    "build:wasm": "make -C ../../.. wasm"
   },
   "devDependencies": {
     "@types/node": "26.6.10",

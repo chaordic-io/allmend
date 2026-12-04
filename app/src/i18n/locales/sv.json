@@ -515,7 +515,6 @@
   "notes.deleteFileBody": "Filen raderas, och länkar till den leder sedan ingenstans. Du kan ångra det direkt eller ta tillbaka den senare under Ändringar.",
   "file.linkedFrom": "Länkad från",
   "file.noLinks": "Ingen anteckning länkar till den här filen.",
-  "project.folder": "Mapp",
   "capture.projectFolder": "Skapa projektet ”{name}” i:",
   "search.title": "Sök",
   "search.field": "Sök i anteckningar och uppgifter",

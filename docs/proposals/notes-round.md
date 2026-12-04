@@ -719,7 +719,7 @@ in a shared `Bookmarks.md`), Q16 and Q17 (math changes how `$…$` parses), Q19 
 
 <!-- Conventions taken during the build, so they can be revisited. -->
 
-**Step 1, Outline (2026-11-30).** Built as §3.4 and §Q12 (a): `app/src/shell/editor/outline.ts`
+**Step 1, Outline (2026-11-30).** Built as §3.4 and §Q12 (a): `app/src/shell/editor/outline.ts` (since 2026-12-04 `outlineTree.ts`)
 (the tree and the current heading, pure) and `Outline.tsx`; spec R-3.6.101. Conventions:
 - The side panel became two landmarks: the outline's `nav` named "Outline", then "Linked from"
   as its own `complementary` (it keeps its name, so nothing that finds it changed).

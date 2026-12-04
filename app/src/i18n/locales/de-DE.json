@@ -515,7 +515,6 @@
   "notes.deleteFileBody": "Die Datei wird gelöscht, Links darauf führen dann ins Leere. Du kannst das rückgängig machen oder sie später unter Änderungen zurückholen.",
   "file.linkedFrom": "Verlinkt in",
   "file.noLinks": "Keine Notiz verlinkt auf diese Datei.",
-  "project.folder": "Ordner",
   "capture.projectFolder": "Neues Projekt „{name}“ anlegen in:",
   "search.title": "Suche",
   "search.field": "Notizen und Aufgaben durchsuchen",

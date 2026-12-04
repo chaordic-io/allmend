@@ -6,7 +6,7 @@
 // (docs/decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md).
 import type { PlainDate, TaskRow } from "../../core/types";
 import { addDays } from "./dates";
-import { sameStatus } from "./statusMenu";
+import { sameStatus } from "./statusPicks";
 
 /** The group a row is headed by. */
 export type GroupHeading =

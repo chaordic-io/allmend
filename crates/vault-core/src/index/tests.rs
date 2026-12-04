@@ -300,17 +300,64 @@ fn project_membership_agrees_with_the_project_resolver() {
 
 #[test]
 fn open_task_counts_equal_the_project_query() {
-    // R-3.10.5, R-3.2.11: the sidebar's counts are what `project:<key>` lists.
-    let ix = vault();
+    // R-3.10.5, R-3.2.11: the sidebar's counts are what `project:<key>` lists, less each listed
+    // subtask whose parent task is listed too: that subtask is part of its parent's work, while
+    // one filed into another project by its own @project counts there (product owner 2026-12-04,
+    // R-3.6.60).
+    let ix = index(&[
+        (
+            "projects/web/index.md",
+            "---\ntype: project\nkey: web\n---\n# Website relaunch\n\n- [ ] Pick a CMS\n  - [ ] Compare three\n    - [ ] Read reviews\n- [ ] Draft copy\n- [x] Old task\n  - [ ] Under a done task\n",
+        ),
+        (
+            "projects/web/Plan.md",
+            "- [ ] Sitemap\n  - [ ] Pages\n  - [ ] Ask legal @project(legal)\n  - [ ] Sub page @project(sub)\n",
+        ),
+        (
+            "projects/legal/index.md",
+            "---\ntype: project\nkey: legal\n---\n# Legal\n",
+        ),
+        (
+            "Inbox.md",
+            "- [ ] Plan the party\n  - [ ] Book the hall @project(legal)\n",
+        ),
+        (
+            "projects/web/sub/index.md",
+            "---\ntype: project\nkey: sub\n---\n- [ ] In the sub-project\n",
+        ),
+    ]);
     let mut keys: Vec<String> = ix.projects().into_iter().map(|p| p.key).collect();
     keys.push("Website relaunch".into());
     keys.push("nope".into());
     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
     let counts = ix.open_task_counts(&refs);
     for (k, n) in keys.iter().zip(&counts) {
-        let q = format!("project:\"{k}\"");
-        assert_eq!(titles(&ix, &q).len(), *n, "{k}");
+        let q = format!("project:\"{k}\" is:open");
+        // A listed task whose parent task is listed too is part of the parent's work.
+        let listed = ix.query(&rq(&q), "sam", &UTC);
+        let top = listed
+            .iter()
+            .filter(|h| {
+                ix.task(&h.path, h.task)
+                    .and_then(|t| t.parent_task())
+                    .is_none_or(|p| !listed.iter().any(|o| o.path == h.path && o.line == p.line))
+            })
+            .count();
+        assert_eq!(top, *n, "{k}");
     }
+    // Website relaunch: Pick a CMS, Draft copy, Sitemap and the sub-project's task; none of its
+    // four subtasks, nor "Ask legal", filed into Legal by its own @project.
+    let web = keys.iter().position(|k| k == "web").unwrap();
+    assert_eq!(counts[web], 4);
+    // Legal: the two subtasks filed into it from other projects' notes and the Inbox, whose
+    // parents are not Legal's work (review questions vault-core-session#1,
+    // vault-core-query-index#1).
+    let legal = keys.iter().position(|k| k == "legal").unwrap();
+    assert_eq!(counts[legal], 2);
+    // Sub: its own task and "Sub page", filed into it under Sitemap. Its chain is [sub, web] and
+    // its parent's [web], so it counts for sub but not again for web (R-3.6.60).
+    let sub = keys.iter().position(|k| k == "sub").unwrap();
+    assert_eq!(counts[sub], 2);
     assert!(counts.iter().any(|n| *n > 1));
 }
 
@@ -1887,7 +1934,9 @@ fn r_3_2_41_a_closed_task_s_subtree_counts_as_closed() {
     let ix = index(&[("projects/trees/index.md", &project)]);
     let totals = ix.task_totals(TODAY, &UTC);
     assert_eq!((totals.open, totals.done, totals.cancelled), (4, 7, 2));
-    assert_eq!(ix.open_task_counts(&["trees"]), [4]);
+    // A project's count is its top-level open tasks (Open parent, Blocker, Waits), not "Open
+    // under open" (product owner 2026-12-04, R-3.6.60).
+    assert_eq!(ix.open_task_counts(&["trees"]), [3]);
     let per_day: BTreeMap<Date, u32> = ix
         .done_per_day(date(2026, 11, 20), date(2026, 11, 24), &UTC)
         .into_iter()

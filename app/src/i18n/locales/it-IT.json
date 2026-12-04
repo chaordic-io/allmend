@@ -515,7 +515,6 @@
   "notes.deleteFileBody": "Il file verrà eliminato e i link a questo file non porteranno più da nessuna parte. Puoi annullare subito o recuperarlo in seguito da Modifiche.",
   "file.linkedFrom": "Citato in",
   "file.noLinks": "Nessuna nota rimanda a questo file.",
-  "project.folder": "Cartella",
   "capture.projectFolder": "Crea il progetto «{name}» in:",
   "search.title": "Cerca",
   "search.field": "Cerca in note e attività",

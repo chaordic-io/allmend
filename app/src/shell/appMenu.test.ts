@@ -4,7 +4,7 @@
 // the shell ignores leaves an item in English.
 import { describe, expect, it } from "vitest";
 import en from "../i18n/locales/en-US.json";
-import { MENU_LABELS } from "./menu";
+import { MENU_LABELS } from "./appMenu";
 
 /** The About box's credits (R-3.6.145): Settings → About's own texts, not `menu.*` keys. */
 const CREDITS = { aboutLicence: "about.licence", aboutSource: "about.sourceAt", aboutNotices: "about.noticesInSettings" };

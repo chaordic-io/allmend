@@ -82,8 +82,17 @@ for os_release in "$dir/os-release-known" "$dir/os-release-unknown"; do
     fail "--ensure in CI passed with tools missing"
   fi
   echo "$out" | grep -q "CI is set, so nothing was installed" || fail "--ensure in CI does not say it installed nothing: $out"
-  echo "$out" | grep "==> " | grep -qv "==> Unknown Linux distribution" && fail "--ensure in CI started installing: $out"
+  echo "$out" | grep "==> " | grep -v "==> Unknown Linux distribution" | grep -qv "==> Windows: install" && fail "--ensure in CI started installing: $out"
 done
+
+# On Windows (Git Bash) it names Windows' own prerequisites, not an unknown Linux (the Windows
+# desktop job said "Unknown Linux distribution", 2026-12-04).
+mkdir -p "$dir/winbin"
+printf '#!/bin/sh\necho MINGW64_NT-10.0-26100\n' > "$dir/winbin/uname"
+chmod +x "$dir/winbin/uname"
+out=$(CI=true ALLMEND_AUTO_SETUP=1 PATH="$dir/winbin:$dir/bin" sh "$setup" --ensure 2>&1 </dev/null) || true
+echo "$out" | grep -q "==> Windows: install Tauri 2's prerequisites by hand" || fail "--ensure on Windows does not name Windows: $out"
+echo "$out" | grep -q "Unknown Linux distribution" && fail "--ensure on Windows calls it an unknown Linux: $out"
 
 # In a terminal it asks, and "n" installs nothing and fails (util-linux `script` gives the terminal).
 if [ "$(uname -s)" = Linux ] && command -v script >/dev/null 2>&1; then

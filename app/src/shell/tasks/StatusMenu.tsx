@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The status menu (R-3.6.57): one menu for `s` on a selected task, a row's status action, the
 // detail panel's status and the status button beside quick capture's and the "Add task" rows'
-// field. Its choices come from ./statusMenu.ts; the menu is the app's one popup menu (./RowMenu).
+// field. Its choices come from ./statusPicks.ts; the menu is the app's one popup menu (./RowMenu).
 import type { ReactNode } from "react";
 import type { TaskRow } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";
 import { RowMenu } from "./RowMenu";
-import { currentPick, pickKey, samePick, statusPicks, type StatusPick } from "./statusMenu";
+import { currentPick, pickKey, samePick, statusPicks, type StatusPick } from "./statusPicks";
 
 /** The default statuses, while a vault is not known (R-3.1.65): a config without the key has them. */
 const DEFAULT_STATUSES: readonly string[] = ["In progress", "Blocked", "Waiting"];

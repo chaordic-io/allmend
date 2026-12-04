@@ -515,7 +515,6 @@
   "notes.deleteFileBody": "The file is deleted, and links to it will lead nowhere. You can undo this, or bring it back later from Changes.",
   "file.linkedFrom": "Linked from",
   "file.noLinks": "No note links to this file.",
-  "project.folder": "Folder",
   "capture.projectFolder": "New project “{name}” in:",
   "search.title": "Search",
   "search.field": "Search notes and tasks",

@@ -62,6 +62,7 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 ## In progress
 
 - nothing
+- Follow-up (security review 12-04, predates): Windows credentials file restricted just after creation; write a temp file with share_mode(0) and rename (decision 2026-11-27-the-cli-credentials-file-… amended).
 - Lesson: never symlink node_modules/pkg into worktrees (npm ci through it wiped main's, 12-03 21:56).
 
 ## State

@@ -155,7 +155,7 @@ test("R-3.6.43: a new project from the sidebar opens its page; its Notes tab is 
   await app.type({ role: "textbox", name: "Name" }, "Kitchen");
   await app.press("Enter");
   await app.waitFor({ role: "heading", name: "Kitchen" });
-  // At the vault's root, which the dialog has selected, marked (R-3.6.43; in projects/ before
+  // At the vault's root, the dialog asking only for a name, marked (R-3.6.43; in projects/ before
   // docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
   await expect.poll(() => vault.readIfThere("Kitchen/index.md")).toMatch(/^---\ntype: project\n---\n# Kitchen/);
   // The tab shares its name with the sidebar's Notes: go by its address.

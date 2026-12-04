@@ -198,3 +198,8 @@ end-to-end and smoke numbers). Example:
 - (same day, later) Every repeat gets a first due date from today unless one is given; a list's
   day wins, a typed time joins it in local time, a time already past on Today moves to the rule's
   next day (R-3.7.5, R-3.7.8; decision 2026-12-04-every-repeat-gets-a-first-due-date-unless-one-is-given).
+- (same day, evening) CI fixes after the owner's push: modules that differed only in letter case
+  renamed and `make case-check` added (macOS/Windows builds); rustfmt/clippy installed on CI;
+  `make wasm` runs the WebAssembly build itself (npm used cmd.exe on Windows); the Windows
+  credentials file restricted by SID and read back. A project's open-task count counts top-level
+  work only; New project asks only for a name.

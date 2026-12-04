@@ -34,8 +34,9 @@ import { forgetNote } from "./recent";
 import { revealInTree } from "./reveal";
 import { useCopyLink } from "../links/copyLink";
 
-/** "New project": asks for a name and a folder (the vault's root selected, R-3.6.43), has the
- * core make the project's folder in it, and opens the project. In the
+/** "New project": asks for a name only, has the core make the project's folder at the vault's
+ * top level (R-3.6.43, docs/decisions/2026-12-04-new-project-asks-only-for-a-name.md), and opens
+ * the project. In the
  * sidebar it is the "+" beside Projects (`add`), on the Projects page a button with its name. */
 export function NewProjectButton({ onNavigate, add = false }: { readonly onNavigate?: () => void; readonly add?: boolean }) {
   const t = useT();
@@ -70,13 +71,12 @@ export function NewProjectButton({ onNavigate, add = false }: { readonly onNavig
       )}
       {asking && (
         <NewProjectDialog
-          vault={vault.id}
           onClose={() => {
             setAsking(false);
           }}
-          onSave={(name, folder) => {
+          onSave={(name) => {
             setAsking(false);
-            createProject(core, vault.id, name, folder).then(
+            createProject(core, vault.id, name).then(
               (project) => {
                 bump();
                 if (project !== null) {

@@ -158,7 +158,7 @@ impl Label {
     /// The About box's credits, in order (R-3.6.145).
     pub const CREDITS: [Self; 3] = [Self::AboutLicence, Self::AboutSource, Self::AboutNotices];
 
-    /// Its id in what the UI sends (`app/src/shell/menu.ts`).
+    /// Its id in what the UI sends (`app/src/shell/appMenu.ts`).
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -819,7 +819,7 @@ mod tests {
 
     #[test]
     fn r_3_6_107_the_english_labels_are_the_source_catalogue_s() -> Result<(), serde_json::Error> {
-        // The UI sends `menu.<id>` from its catalogues (app/src/shell/menu.ts); until it has, the
+        // The UI sends `menu.<id>` from its catalogues (app/src/shell/appMenu.ts); until it has, the
         // menu shows these, which must say the same.
         let catalogue: HashMap<String, String> =
             serde_json::from_str(include_str!("../../src/i18n/locales/en-US.json"))?;

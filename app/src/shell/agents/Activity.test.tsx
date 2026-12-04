@@ -12,7 +12,7 @@ import { createDemoCore, withAgents } from "../../test/demoData";
 import type { FakeCore } from "../../test/fakeCore";
 import { present } from "../../test/render";
 import { AGENTS_REFRESH_MS, AgentsView } from "./AgentsView";
-import { LIVE_EVERY_MS } from "./activity";
+import { LIVE_EVERY_MS } from "./activityCounts";
 
 function wrap(core: FakeCore, children: ReactNode, locale?: { readonly tag: string; readonly messages: Record<string, string> }) {
   return agentsPage(core, children, locale === undefined ? {} : { locale });

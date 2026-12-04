@@ -515,7 +515,6 @@
   "notes.deleteFileBody": "Filen blir slettet, og lenker til den fører da ingen steder. Du kan angre med en gang eller hente den tilbake senere under Endringer.",
   "file.linkedFrom": "Lenket fra",
   "file.noLinks": "Ingen notater lenker til denne filen.",
-  "project.folder": "Mappe",
   "capture.projectFolder": "Opprett prosjektet «{name}» i:",
   "search.title": "Søk",
   "search.field": "Søk i notater og oppgaver",

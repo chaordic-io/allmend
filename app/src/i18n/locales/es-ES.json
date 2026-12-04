@@ -515,7 +515,6 @@
   "notes.deleteFileBody": "Se eliminará el archivo y los enlaces que apuntan a él ya no llevarán a ninguna parte. Puedes deshacerlo ahora o recuperarlo más tarde desde Cambios.",
   "file.linkedFrom": "Enlazado desde",
   "file.noLinks": "Ninguna nota enlaza a este archivo.",
-  "project.folder": "Carpeta",
   "capture.projectFolder": "Crear el proyecto «{name}» en:",
   "search.title": "Buscar",
   "search.field": "Buscar en notas y tareas",

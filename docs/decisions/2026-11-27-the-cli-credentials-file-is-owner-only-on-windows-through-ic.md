@@ -38,3 +38,30 @@ not have, and runs in the gate. R-3.3.61.
 - The file is now opened without truncating, restricted, then emptied and written, so a failed
   restriction never leaves a token in a file others can read, nor loses the tokens already in it.
 - The CI job uses `windows-2025` (pinned like the other jobs) rather than `windows-latest`.
+
+## Amended 2026-12-04
+
+On GitHub's windows-2025 image a new file got explicit (not inherited) entries for SYSTEM and
+Administrators from the process's default access list, which `/inheritance:r` leaves, and the CI
+test failed. The CLI now also runs `icacls <file> /remove:g *S-1-5-18 *S-1-5-32-544 *S-1-5-32-545
+*S-1-5-11 *S-1-1-0` (SIDs, so it works in every Windows language) and reads the access list back:
+any entry but the user's full control is an error before the token is written (security review
+2026-12-04; `others_with_access`, tested on Linux with the runner's listing). Follow-up, not built:
+the file is restricted after it is created, so on a shared, writable `XDG_CONFIG_HOME` another
+user could open it in between; writing a new file with no sharing and renaming it over the old
+one would close that gap.
+
+## Amended 2026-12-04 (review of the read-back)
+
+The review found three gaps in the read-back of `icacls <file>`'s printed listing: a failed
+listing printed no entry and passed as owner-only; names were compared without their domain, so
+a same-named account of another domain passed as the user; and the listing is printed in the
+console's OEM code page, so a non-ASCII user name (`Jürgen`, `Åsa`) never matched and login with
+the credentials file always failed. Decided by an agent (technical, reversible, invisible to
+users): the CLI takes the user's SID from `whoami /user /fo csv /nh`, grants `*<SID>:F`, and reads
+the list back with `icacls <file> /save` (UTF-16LE SDDL, no names, no code page); the check
+(`read_back`, tested on Linux) passes only when the call succeeded and the DACL holds the user's
+own full control and no other entry. Turned down: the Win32 security API (`unsafe_code` is
+forbidden in the workspace, and a Windows ACL crate was turned down above); decoding the printed
+listing with the OEM code page (still matches by name and domain).
+

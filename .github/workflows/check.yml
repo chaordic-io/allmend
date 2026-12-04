@@ -27,6 +27,9 @@ jobs:
       # set up (rust-toolchain.toml): `make tools` never installs anything on CI (CI=true), so a
       # missing prerequisite fails the job instead of being fetched (E6).
       - run: rustup target add wasm32-unknown-unknown
+      # The toolchain's components the gate runs (rust-toolchain.toml): mise installs the toolchain
+      # without them, so `cargo fmt` was missing once Rust moved to 1.100.1 (2026-12-04).
+      - run: rustup component add rustfmt clippy llvm-tools-preview
       - run: make check
 
   # The desktop shell must build on every OS the product supports

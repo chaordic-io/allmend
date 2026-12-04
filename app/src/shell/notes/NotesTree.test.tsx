@@ -802,35 +802,14 @@ describe("R-3.6.1, R-3.6.43: projects in the sidebar and on their page", () => {
     const add = within(present(document.getElementById("sidebar"))).getByRole("button", { name: en["project.new"] });
     expect(add).toHaveAttribute("title", en["project.new"]);
     await userEvent.click(add);
-    // R-3.6.43: a name and a folder, the vault's root selected (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+    // R-3.6.43: a name only, the project made at the vault's top level; no folder to choose
+    // (product owner 2026-12-04, docs/decisions/2026-12-04-new-project-asks-only-for-a-name.md).
     const dialog = screen.getByRole("dialog");
-    const folder = within(dialog).getByRole("combobox", { name: en["project.folder"] });
-    await within(folder).findByRole("option", { name: "Work" });
-    expect(folder).toHaveValue("");
-    expect(within(folder).getAllByRole("option").map((o) => o.textContent)).toEqual([en["notes.topLevel"], "Work", "daily", "projects", "projects/Website relaunch", "projects/Website relaunch/Research"]);
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
     await userEvent.type(within(dialog).getByRole("textbox", { name: en["notes.name"] }), "Kitchen{Enter}");
     expect(core.applied.at(-1)?.ops).toEqual([{ kind: "create_project", name: "Kitchen", folder: "" }]);
     await waitFor(() => {
       expect(window.location.hash).toBe("#/projects/kitchen");
-    });
-  });
-
-  it("makes a new project in the folder picked instead of the root (R-3.6.43)", async () => {
-    at("#/projects");
-    const { core } = renderApp({ core: createDemoCore({ conflicts: false }) });
-    await screen.findByRole("list", { name: en["nav.projects"] });
-    await userEvent.click(within(present(document.getElementById("sidebar"))).getByRole("button", { name: en["project.new"] }));
-    const dialog = screen.getByRole("dialog");
-    const folder = within(dialog).getByRole("combobox", { name: en["project.folder"] });
-    await within(folder).findByRole("option", { name: "Work" });
-    await userEvent.selectOptions(folder, "Work");
-    const save = within(dialog).getByRole("button", { name: en["notes.save"] });
-    expect(save).toBeDisabled();
-    await userEvent.type(within(dialog).getByRole("textbox", { name: en["notes.name"] }), "Shed");
-    await userEvent.click(save);
-    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "create_project", name: "Shed", folder: "Work" }]);
-    await waitFor(() => {
-      expect(window.location.hash).toBe("#/projects/shed");
     });
   });
 

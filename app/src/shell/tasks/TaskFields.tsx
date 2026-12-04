@@ -14,7 +14,7 @@ import { describeRule, RULE_WEEK, weekdayName } from "./recurrence";
 import { ProjectDialog } from "./TaskDialogs";
 import { refOf, useChooseStatus } from "./useTaskActions";
 import { PRIORITIES, priorityOf } from "./priority";
-import { currentPick } from "./statusMenu";
+import { currentPick } from "./statusPicks";
 import { TaskStatusMenu, useStatusLabel } from "./StatusMenu";
 import { TitleInput } from "./TitleInput";
 import { AssigneePicker } from "../people/AssigneePicker";

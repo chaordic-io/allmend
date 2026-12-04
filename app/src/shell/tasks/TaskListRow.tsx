@@ -10,7 +10,7 @@
 // an event fires (never while rendering), so a handler always sees the list's latest state.
 import { memo, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from "react";
 import type { LinkRef, PlainDate, Priority, TaskRow } from "../../core/types";
-import type { StatusPick } from "./statusMenu";
+import type { StatusPick } from "./statusPicks";
 import type { RowHold } from "./pressHold";
 import { TaskRowView, type RowActions, type RowFold } from "./TaskRowView";
 import { rowKey, type TreeRow } from "./tree";

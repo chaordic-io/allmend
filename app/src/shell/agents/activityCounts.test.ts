@@ -2,7 +2,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { ActivityCounts, AgentActivity, VaultId } from "../../core/types";
-import { NO_COUNTS, activityByAgent, addCounts, anyCount, grownCounts, todayOf } from "./activity";
+import { NO_COUNTS, activityByAgent, addCounts, anyCount, grownCounts, todayOf } from "./activityCounts";
 
 const counts = fc.record({ completed: fc.nat(50), created: fc.nat(50), edited: fc.nat(50), asked: fc.nat(5) });
 const DAYS = ["2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25"];

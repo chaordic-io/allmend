@@ -16,6 +16,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-12-04 | [Sidebar projects show their open tasks](decisions/2026-12-04-sidebar-projects-show-their-open-tasks.md) | product | together (product owner) | ux |  |
 | 2026-12-04 | [Sidebar project rows are as high as their names](decisions/2026-12-04-sidebar-project-rows-are-as-high-as-their-names.md) | product | people (product owner) | ux |  |
 | 2026-12-04 | [Rendering budgets, measured in the release builds on a large vault, and what meets them](decisions/2026-12-04-rendering-budgets-and-what-meets-them.md) | technical | agent | ux |  |
+| 2026-12-04 | [Paths and modules must differ in more than letter case](decisions/2026-12-04-paths-and-modules-must-differ-in-more-than-letter-case.md) | technical | agent | infra |  |
+| 2026-12-04 | [New project asks only for a name](decisions/2026-12-04-new-project-asks-only-for-a-name.md) | product | people (product owner) | ux |  |
 | 2026-12-04 | [Loads reload only for the changes they read; the same read in flight is shared, lists kept until the next change](decisions/2026-12-04-loads-reload-only-for-the-changes-they-read.md) | technical | agent | ux |  |
 | 2026-12-04 | [Lake is the default colour scheme](decisions/2026-12-04-lake-is-the-default-colour-scheme.md) | product | people (product owner) | ux |  |
 | 2026-12-04 | [Every repeat gets a first due date unless one is given](decisions/2026-12-04-every-repeat-gets-a-first-due-date-unless-one-is-given.md) | product | people (product owner) | capture |  |
@@ -24,6 +26,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-12-04 | [Capture reads repeat words and positions, and starting is a repeat's first due date](decisions/2026-12-04-capture-reads-repeat-words-and-positions-and-starting-is-a-r.md) | product | together (product owner) | capture, format |  |
 | 2026-12-04 | [Add subtask in a task's menu: an inline field under the task](decisions/2026-12-04-add-subtask-in-a-task-s-menu-an-inline-field-under-the-task.md) | product | together (product owner) | ux, format |  |
 | 2026-12-04 | [A right-click's menu opens where the pointer was](decisions/2026-12-04-a-right-click-s-menu-opens-where-the-pointer-was.md) | product | together (product owner) | ux |  |
+| 2026-12-04 | [A project's open-task count counts top-level tasks only](decisions/2026-12-04-a-project-s-open-task-count-counts-top-level-tasks-only.md) | product | people (product owner) | ux |  |
 | 2026-12-03 | [The vault menu: open recent, open folder, ask before making a vault](decisions/2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.md) | product | agent | ux |  |
 | 2026-12-03 | [The start-failure test answers the native box with a real key press through x11rb's XTEST](decisions/2026-12-03-the-start-failure-test-answers-the-native-box-with-a-real-ke.md) | technical | agent | infra, ux |  |
 | 2026-12-03 | [The publishing pass's assumed answers are confirmed: holder, SPDX lines, trademarks, crate names, CLA, repository URL, old vault token deleted](decisions/2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s.md) | product | people (product owner) | release, security |  |

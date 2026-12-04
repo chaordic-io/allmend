@@ -6,7 +6,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { CaptureDefaults, NotePath, PlainDate, TaskRef, VaultId } from "../../core/types";
-import { currentPick, pickKey, samePick, sameStatus, statusOp, statusPicks, withStatus, type StatusPick } from "./statusMenu";
+import { currentPick, pickKey, samePick, sameStatus, statusOp, statusPicks, withStatus, type StatusPick } from "./statusPicks";
 
 const STATUSES = ["In progress", "Blocked", "Waiting"];
 const REF: TaskRef = { vault: "v" as VaultId, path: "Inbox.md" as NotePath, line: 3, id: null };

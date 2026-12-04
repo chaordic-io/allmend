@@ -11,7 +11,7 @@ import { createDemoCore } from "../test/demoData";
 import { createFakeCore, task, VAULT } from "../test/fakeCore";
 import { createFakePlatform, ready, renderApp } from "../test/render";
 import { onAttachRequest } from "./attachments/attach";
-import { SIDEBAR_ITEMS, SIDEBAR_LABELS } from "./sidebar";
+import { SIDEBAR_ITEMS, SIDEBAR_LABELS } from "./sidebarItems";
 
 function present<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("element not found");

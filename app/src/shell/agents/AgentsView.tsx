@@ -22,7 +22,7 @@ import { StarterTasks } from "./StarterTasks";
 import { useNow } from "./useNow";
 import { useAgents } from "./SharedAgents";
 import { agentHandle, agentKey, groupAgents, shownAgentName, type AgentCard } from "./agents";
-import type { CardActivity } from "./activity";
+import type { CardActivity } from "./activityCounts";
 import { CardActivitySection, TodayBand, useAgentActivity, useLiveNotice } from "./Activity";
 import { lastCheck } from "./sandboxChecks";
 import { TrackRecord, useAgentRecords, type AgentRecords } from "../insights/Scorecards";

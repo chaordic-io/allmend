@@ -14,7 +14,7 @@ import { CoreErrorMessage } from "../CoreErrorMessage";
 import { formatDayHeading } from "../format";
 import { localDate } from "../tasks/dates";
 import { useLoad } from "../useLoad";
-import { COUNT_PARTS, LIVE_EVERY_MS, activityByAgent, anyCount, grownCounts, todayOf, type CardActivity } from "./activity";
+import { COUNT_PARTS, LIVE_EVERY_MS, activityByAgent, anyCount, grownCounts, todayOf, type CardActivity } from "./activityCounts";
 import { agentKey, colorsByName, shownAgentName, type AgentCard } from "./agents";
 import { useAgents } from "./SharedAgents";
 

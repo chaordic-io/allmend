@@ -82,6 +82,15 @@ impl<'a> TaskRef<'a> {
         }
     }
 
+    /// The task this one is a subtask of, as a task of the index (R-3.2.32).
+    pub(super) fn parent(&self) -> Option<Self> {
+        let position = self.task.parent?;
+        let task = self.entry.tasks.get(position)?;
+        Some(Self::in_tree(
+            self.index, self.entry, self.tree, position, task,
+        ))
+    }
+
     /// The index the task is in.
     pub(super) fn index(&self) -> &'a Index {
         self.index
@@ -762,9 +771,13 @@ impl Index {
         self.task(p, *i)
     }
 
-    /// For each name in `keys`, how many open tasks `project:<name>` matches (R-3.2.11: a task
-    /// counts for its project and every ancestor; a name matches a project's key or title,
-    /// ignoring case), in one pass over the tasks instead of one query per project.
+    /// For each name in `keys`, how many open tasks `project:<name>` matches, less those that are
+    /// part of a matched parent's work (R-3.2.11: a task counts for its project and every
+    /// ancestor; a name matches a project's key or title, ignoring case): a subtask is part of its parent's work and is not counted for a
+    /// project its parent task is in too (product owner 2026-12-04; R-3.6.60); one filed into
+    /// another project by its own `@project` counts there (review questions
+    /// vault-core-session#1, vault-core-query-index#1), so every open task a project lists is
+    /// covered by exactly one counted task. In one pass over the tasks.
     #[must_use]
     pub fn open_task_counts(&self, keys: &[&str]) -> Vec<usize> {
         let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
@@ -775,7 +788,11 @@ impl Index {
         let mut hit = BTreeSet::new();
         for t in self.tasks().filter(|t| t.status() == TaskStatus::Open) {
             hit.clear();
-            for p in t.projects() {
+            let parent = t.parent();
+            let parents: Vec<&str> = parent
+                .as_ref()
+                .map_or_else(Vec::new, |p| p.projects().map(|p| p.key).collect());
+            for p in t.projects().filter(|p| !parents.contains(&p.key)) {
                 for name in [p.key, p.title] {
                     hit.extend(by_name.get(&fold(name)).into_iter().flatten().copied());
                 }

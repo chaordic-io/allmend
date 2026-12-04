@@ -50,10 +50,12 @@ note_missing() { missing="$missing
   - $1"; }
 say() { printf '==> %s\n' "$*"; }
 
-# The package manager: apt, dnf, pacman, brew (macOS) or "" (unknown).
+# The package manager: apt, dnf, pacman, brew (macOS), windows (Git Bash, MSYS, Cygwin: no
+# package manager this script drives) or "" (an unknown Linux).
 package_manager() {
   case "$(uname -s)" in
     Darwin) echo brew; return ;;
+    MINGW* | MSYS* | CYGWIN*) echo windows; return ;;
   esac
   ids=""
   if [ -r "$OS_RELEASE" ]; then
@@ -155,6 +157,7 @@ check() { # check build|all
       for p in $missing_pkgs; do note_missing "system package $p"; done
       ;;
     brew) xcode-select -p >/dev/null 2>&1 || note_missing "Xcode command line tools (xcode-select --install)" ;;
+    windows) say "Windows: install Tauri 2's prerequisites by hand, the Microsoft C++ Build Tools and WebView2 (https://v2.tauri.app/start/prerequisites/)" ;;
     *) say "Unknown Linux distribution: install Tauri 2's prerequisites by hand (https://v2.tauri.app/start/prerequisites/)" ;;
   esac
 }
@@ -230,6 +233,7 @@ install() {
     brew)
       xcode-select -p >/dev/null 2>&1 || { say "Xcode command line tools"; xcode-select --install || true; }
       ;;
+    windows) say "Windows: install Tauri 2's prerequisites by hand, the Microsoft C++ Build Tools and WebView2 (https://v2.tauri.app/start/prerequisites/)" ;;
     *) say "Unknown Linux distribution: install Tauri 2's prerequisites by hand (https://v2.tauri.app/start/prerequisites/)" ;;
   esac
 

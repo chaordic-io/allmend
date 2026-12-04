@@ -7,7 +7,7 @@ import en from "../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH, withAgents } from "../test/demoData";
 import { present, ready, renderApp, toggleOf } from "../test/render";
 import { RECENT_LIMIT, rememberNote } from "./notes/recent";
-import { initialTab, SIDEBAR_TAB_KEY, tabOfRoute } from "./sidebar";
+import { initialTab, SIDEBAR_TAB_KEY, tabOfRoute } from "./sidebarItems";
 
 // R-3.6.1, R-3.6.3, R-3.6.11, R-3.6.41 (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
 

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The folder a new project is made in (R-3.6.43, R-3.7.15): "New project" asks for a name and
-// a folder, and saving a capture whose `#Name` is a new project asks for the folder; both offer
-// every folder of the vault's notes tree with the vault's root selected
-// (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+// The folder a new project is made in (R-3.7.15): saving a capture whose `#Name` is a new project
+// asks for the folder, offering every folder of the vault's notes tree with the vault's root
+// selected (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+// "New project" asks for a name only and makes it at the vault's top level (R-3.6.43,
+// docs/decisions/2026-12-04-new-project-asks-only-for-a-name.md).
 import { useEffect, useId, useRef, useState } from "react";
 import { useCore } from "../../core/CoreProvider";
 import type { VaultId } from "../../core/types";
@@ -43,29 +44,14 @@ function FolderSelect({ vault, label, value, onChange }: { readonly vault: Vault
   );
 }
 
-/** "New project" (R-3.6.43): a name and the folder to make it in, the vault's root selected. */
-export function NewProjectDialog({
-  vault,
-  onSave,
-  onClose,
-}: {
-  readonly vault: VaultId;
-  readonly onSave: (name: string, folder: string) => void;
-  readonly onClose: () => void;
-}) {
+/**
+ * "New project" (R-3.6.43): a name only; the project is made at the vault's top level. A project
+ * deeper down is a folder marked as one in the notes tree (product owner 2026-12-04: the folder
+ * choice crowded the name field, and "Mark as project" covers the rest).
+ */
+export function NewProjectDialog({ onSave, onClose }: { readonly onSave: (name: string) => void; readonly onClose: () => void }) {
   const t = useT();
-  const [folder, setFolder] = useState("");
-  return (
-    <NameDialog
-      title={t("project.new")}
-      onSave={(name) => {
-        onSave(name, folder);
-      }}
-      onClose={onClose}
-    >
-      <FolderSelect vault={vault} label={t("project.folder")} value={folder} onChange={setFolder} />
-    </NameDialog>
-  );
+  return <NameDialog title={t("project.new")} onSave={onSave} onClose={onClose} />;
 }
 
 /**

@@ -34,9 +34,9 @@ COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: setup setup-test tools name-check licence-check notices-check image smoke bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
+.PHONY: setup setup-test tools case-check name-check licence-check notices-check image smoke bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
 
-check: setup-test bundle-smoke-test name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
+check: setup-test bundle-smoke-test case-check name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
 
 # Everything building and testing needs, in one command: the pinned tools (mise), the Rust
 # components and targets, the system libraries (sudo), npm packages, Playwright browsers and
@@ -59,6 +59,11 @@ setup-test:
 # Docker and the bundles: `make bundle-smoke`.
 bundle-smoke-test:
 	sh scripts/bundle-smoke.test.sh
+
+# Paths, folders and modules that differ only in letter case (macOS, Windows). Its own test runs first.
+case-check:
+	sh scripts/case-check.test.sh
+	sh scripts/case-check.sh
 
 # The product's earlier name appears nowhere outside history (allow-list in the script; decision
 # 2026-11-29-the-product-is-renamed-to-allmend). Its own test runs first.
@@ -279,8 +284,15 @@ bundle-smoke:
 $(WASM_JS_DEPS): crates/vault-wasm/js/package.json crates/vault-wasm/js/package-lock.json | tools
 	cd crates/vault-wasm/js && npm ci
 
+# The web build's WebAssembly modules, here rather than in an npm script: npm runs its scripts
+# with cmd.exe on Windows, which leaves a POSIX default expansion of CARGO_TARGET_DIR as it is (the
+# Windows desktop build failed on it, 2026-12-04); make's shell is a POSIX sh on every OS. The
+# adapters' `npm run build:wasm` runs this target.
+WASM_OUT = $${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm-release
 wasm: tools $(WASM_JS_DEPS)
-	npm --prefix crates/vault-wasm/js run build:wasm
+	cargo build -p vault-wasm -p pdf-wasm --profile wasm-release --target wasm32-unknown-unknown --locked
+	wasm-bindgen --target web --out-dir crates/vault-wasm/pkg "$(WASM_OUT)/vault_wasm.wasm"
+	wasm-bindgen --target web --out-dir crates/pdf-wasm/pkg "$(WASM_OUT)/pdf_wasm.wasm"
 
 # Type checks, the adapters' tests with coverage, and the Node test that drives the built .wasm.
 wasm-js-test: wasm

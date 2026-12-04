@@ -515,7 +515,6 @@
   "notes.deleteFileBody": "Het bestand wordt verwijderd; links ernaar leiden daarna nergens meer heen. Je kunt dit ongedaan maken of het later terugzetten via Wijzigingen.",
   "file.linkedFrom": "Gelinkt vanuit",
   "file.noLinks": "Geen enkele notitie linkt naar dit bestand.",
-  "project.folder": "Map",
   "capture.projectFolder": "Project ‘{name}’ maken in:",
   "search.title": "Zoeken",
   "search.field": "Zoeken in notities en taken",

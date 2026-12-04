@@ -11,7 +11,7 @@ import { CaptureInput, useCaptureState, type CaptureState } from "../CaptureFiel
 import { ERROR_MESSAGES } from "../errors";
 import { formatPlainDate } from "../format";
 import { useLoad } from "../useLoad";
-import { withStatus } from "./statusMenu";
+import { withStatus } from "./statusPicks";
 import { CaptureStatusButton } from "./StatusMenu";
 
 /** What a list's defaults give a new task, in words ("due Sat 28 Nov, project Website"). */

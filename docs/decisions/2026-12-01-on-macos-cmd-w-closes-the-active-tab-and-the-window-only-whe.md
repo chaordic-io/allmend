@@ -39,7 +39,7 @@ Today): closing the only window there quits the app, which this answer did not c
 ## Where
 
 R-3.6.107 (tab shortcuts) and R-3.6.3; app/src-tauri/src/menu.rs (the macOS menu, built 2026-12-01),
-app/src/shell/menu.ts (the page's side).
+app/src/shell/appMenu.ts (the page's side).
 
 ## Conventions taken during the build
 

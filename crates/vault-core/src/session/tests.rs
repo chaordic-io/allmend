@@ -320,9 +320,11 @@ fn lists_follow_the_built_in_views() {
     assert_eq!(json["status"], "open");
 
     let projects = s.list_projects();
+    // Pick a CMS; its subtask "Ask Sam" is part of its work, not counted (product owner
+    // 2026-12-04, R-3.6.60).
     assert_eq!(
         (projects[0].key.as_str(), projects[0].open_tasks),
-        ("web", 2)
+        ("web", 1)
     );
     assert_eq!(s.list_assignees(), ["sam"]);
     // Today, Upcoming and By project (decision 2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view).

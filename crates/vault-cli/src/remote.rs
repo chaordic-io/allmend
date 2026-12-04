@@ -154,46 +154,174 @@ fn write_file(path: &Path, all: &BTreeMap<String, Credentials>) -> Result<(), Fa
     Ok(())
 }
 
+/// The groups a new file can carry as explicit entries of its own (from the process's default
+/// access list, not inherited from the folder, so `/inheritance:r` leaves them): SYSTEM,
+/// Administrators, Users, Authenticated Users and Everyone, named by their well-known SIDs so the
+/// removal works in every Windows language. On GitHub's windows-2025 image a new file in the temp
+/// folder got SYSTEM and Administrators that way (2026-12-04).
+#[cfg(windows)]
+const OTHERS: [&str; 5] = [
+    "*S-1-5-18",
+    "*S-1-5-32-544",
+    "*S-1-5-32-545",
+    "*S-1-5-11",
+    "*S-1-1-0",
+];
+
 /// Gives the current user, and no one else, access to `path` on Windows (R-3.3.61): `icacls`
-/// removes the inherited entries and grants the user full control.
+/// removes the inherited entries and grants the user full control, then removes the entries of
+/// the well-known groups a new file is given explicitly ([`OTHERS`]), then saves the access list
+/// and [`read_back`] checks it. The user is named by their SID (from `whoami /user`) throughout:
+/// a name printed by `icacls` or `whoami` is in the console's OEM code page, which garbles
+/// non-ASCII names, and a bare name matches a same-named account of another domain.
 #[cfg(windows)]
 fn owner_only(path: &Path) -> Result<(), Failure> {
-    let user = std::env::var("USERNAME")
-        .ok()
-        .filter(|u| !u.trim().is_empty())
-        .ok_or_else(|| {
-            fail(
-                1,
-                "cannot restrict the credentials file: USERNAME is not set",
-            )
-        })?;
-    let user = match std::env::var("USERDOMAIN") {
-        Ok(domain) if !domain.trim().is_empty() => format!("{domain}\\{user}"),
-        _ => user,
+    let run = |program: &str, args: &[std::ffi::OsString]| {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|e| {
+                fail(
+                    1,
+                    format!("cannot restrict the credentials file: {program}: {e}"),
+                )
+            })
     };
-    let out = std::process::Command::new("icacls")
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("{user}:F"))
-        .output()
-        .map_err(|e| {
-            fail(
-                1,
-                format!("cannot restrict the credentials file: icacls: {e}"),
-            )
-        })?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(fail(
+    let refused = |stderr: &[u8]| {
+        fail(
             1,
             format!(
-                "cannot restrict {} to {user}: {}",
+                "cannot restrict {} to the current user: {}",
                 path.display(),
-                String::from_utf8_lossy(&out.stderr).trim()
+                String::from_utf8_lossy(stderr).trim()
             ),
-        ))
+        )
+    };
+    let who = run(
+        "whoami",
+        &["/user".into(), "/fo".into(), "csv".into(), "/nh".into()],
+    )?;
+    let sid = sid_from_whoami(&who.stdout)
+        .filter(|_| who.status.success())
+        .ok_or_else(|| refused(&who.stderr))?;
+    let grant = [
+        path.into(),
+        "/inheritance:r".into(),
+        "/grant:r".into(),
+        format!("*{sid}:F").into(),
+    ];
+    let remove = std::iter::once(path.into())
+        .chain(std::iter::once("/remove:g".into()))
+        .chain(OTHERS.iter().map(Into::into))
+        .collect::<Vec<std::ffi::OsString>>();
+    for args in [Vec::from(grant), remove] {
+        let out = run("icacls", &args)?;
+        if !out.status.success() {
+            return Err(refused(&out.stderr));
+        }
     }
+    // Read back: any entry left that is not the user's (a group outside OTHERS, a logon-session
+    // SID, a folder's own explicit entry), or a list that cannot be read, is an error before
+    // anything is written, never a token others can read (security review, 2026-12-04).
+    let saved = std::env::temp_dir().join(format!("allmend-acl-{}", std::process::id()));
+    let _ = std::fs::remove_file(&saved); // A stale file from an earlier process with this id.
+    let out = run(
+        "icacls",
+        &[path.into(), "/save".into(), saved.clone().into()],
+    );
+    let bytes = std::fs::read(&saved).unwrap_or_default();
+    let _ = std::fs::remove_file(&saved); // Best effort: the saved list holds no secret.
+    let out = out?;
+    read_back(out.status.success(), &out.stderr, &bytes, &sid).map_err(|reason| {
+        fail(
+            1,
+            format!(
+                "cannot restrict {} to the current user: {reason}",
+                path.display()
+            ),
+        )
+    })
+}
+
+/// The current user's SID from `whoami /user /fo csv /nh` (`"host\name","S-1-5-21-…"`): the
+/// last field of the last line, which is ASCII whatever code page the name is printed in. `None`
+/// when the output holds no SID.
+#[cfg(any(windows, test))]
+fn sid_from_whoami(stdout: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stdout);
+    let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    let sid = line.rsplit(',').next()?.trim().trim_matches('"');
+    let valid = sid.strip_prefix("S-1-").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .split('-')
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    });
+    valid.then(|| sid.to_owned())
+}
+
+/// Checks the access list `icacls <path> /save` wrote (R-3.3.61): the call succeeded, the saved
+/// file (UTF-16LE, a line with the file name, then its SDDL) has a DACL, and that DACL holds the
+/// user's own full control (`A`, no flags, `FA`, `sid`) and no other entry, whether an allow or
+/// a deny, inherited or not. The error names the reason: the call's stderr, an unreadable list,
+/// no entry for the user, or the other entries.
+#[cfg(any(windows, test))]
+fn read_back(success: bool, stderr: &[u8], saved: &[u8], sid: &str) -> Result<(), String> {
+    if !success {
+        return Err(String::from_utf8_lossy(stderr).trim().to_owned());
+    }
+    let unreadable = || "cannot read back the access list".to_owned();
+    let units: Vec<u16> = saved
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
+        .collect();
+    let text = String::from_utf16(&units).map_err(|_| unreadable())?;
+    // The SDDL follows the file name, which may hold a `D:` of its own (a drive).
+    let aces = text
+        .lines()
+        .map(|l| l.trim_start_matches('\u{feff}').trim())
+        .rfind(|l| !l.is_empty())
+        .and_then(dacl_entries)
+        .ok_or_else(unreadable)?;
+    let own = |ace: &str| {
+        let fields: Vec<&str> = ace.split(';').collect();
+        matches!(
+            fields.as_slice(),
+            ["A", "", rights, "", "", who]
+                if (rights.eq_ignore_ascii_case("FA") || rights.eq_ignore_ascii_case("0x1f01ff"))
+                    && who.eq_ignore_ascii_case(sid)
+        )
+    };
+    let others: Vec<String> = aces
+        .iter()
+        .filter(|a| !own(a))
+        .map(|a| format!("({a})"))
+        .collect();
+    if !others.is_empty() {
+        Err(format!("others still have access ({})", others.join(", ")))
+    } else if aces.iter().any(|a| own(a)) {
+        Ok(())
+    } else {
+        Err("the access list has no entry for the current user".to_owned())
+    }
+}
+
+/// The entries of the DACL in an SDDL string (`O:…G:…D:PAI(A;;FA;;;S-1-…)(…)S:…`), without
+/// their parentheses; `None` when the string has no DACL or its entries are not closed.
+#[cfg(any(windows, test))]
+fn dacl_entries(sddl: &str) -> Option<Vec<&str>> {
+    let start = sddl.find("D:")? + 2;
+    let mut rest = &sddl[start..];
+    rest = &rest[rest.find(['(', 'S']).unwrap_or(rest.len())..];
+    let mut aces = Vec::new();
+    while let Some(inner) = rest.strip_prefix('(') {
+        let end = inner.find(')')?;
+        aces.push(&inner[..end]);
+        rest = &inner[end + 1..];
+    }
+    Some(aces)
 }
 
 /// Where [`store_credentials`] put a login.
@@ -1000,7 +1128,8 @@ mod tests {
         #[cfg(windows)]
         {
             // Before the fix the file kept the folder's inherited entries (`(I)`), such as
-            // BUILTIN\Users or the Administrators group.
+            // BUILTIN\Users or the Administrators group; and, on windows-2025 (2026-12-04),
+            // explicit entries for SYSTEM and Administrators that a new file is given.
             let out = std::process::Command::new("icacls")
                 .arg(&path)
                 .output()
@@ -1018,6 +1147,125 @@ mod tests {
                 entries[0].contains("(F)") && !entries[0].contains("(I)"),
                 "{acl}"
             );
+        }
+    }
+
+    /// The bytes `icacls <path> /save` writes for `sddl`: UTF-16LE, the file name, then the SDDL.
+    fn saved_acl(sddl: &str) -> Vec<u8> {
+        format!("D:\\Jürgen\\allmend\\credentials\r\n{sddl}\r\n")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
+    const ME: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";
+
+    /// R-3.3.61: the read-back finds anyone but the user, as the windows-2025 runner's file
+    /// carried SYSTEM and Administrators before they were removed (2026-12-04).
+    #[test]
+    fn r_3_3_61_the_read_back_names_everyone_but_the_user() {
+        let runner = saved_acl(&format!("D:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{ME})"));
+        assert_eq!(
+            read_back(true, b"", &runner, ME),
+            Err("others still have access ((A;;FA;;;SY), (A;;FA;;;BA))".to_owned())
+        );
+        let fixed = saved_acl(&format!("D:PAI(A;;FA;;;{ME})"));
+        assert_eq!(read_back(true, b"", &fixed, ME), Ok(()));
+        assert_eq!(read_back(true, b"", &fixed, &ME.to_lowercase()), Ok(()));
+        let hex = saved_acl(&format!("O:{ME}D:P(A;;0x1F01FF;;;{ME})S:AI"));
+        assert_eq!(read_back(true, b"", &hex, ME), Ok(()));
+        // Inherited, or less than full control, or a deny is not the user's own entry.
+        for ace in [
+            format!("(A;ID;FA;;;{ME})"),
+            format!("(A;;FR;;;{ME})"),
+            format!("(D;;FA;;;{ME})"),
+        ] {
+            let saved = saved_acl(&format!("D:PAI{ace}(A;;FA;;;{ME})"));
+            assert!(read_back(true, b"", &saved, ME).is_err(), "{ace}");
+        }
+        // A same-named account of another domain has another SID: before the fix names were
+        // compared without their domain, so `CORP\\runneradmin` passed as the user, though
+        // R-3.3.61 says any other entry left is an error.
+        let corp = saved_acl(&format!("D:PAI(A;;FA;;;S-1-5-21-9-9-9-1001)(A;;FA;;;{ME})"));
+        assert_eq!(
+            read_back(true, b"", &corp, ME),
+            Err("others still have access ((A;;FA;;;S-1-5-21-9-9-9-1001))".to_owned())
+        );
+    }
+
+    /// R-3.3.61: a read-back that cannot read the list fails, never passes as owner-only. Before
+    /// the fix a failed `icacls <path>` printed no entry, and no entry counted as no one else.
+    #[test]
+    fn r_3_3_61_a_read_back_that_cannot_read_the_list_fails() {
+        let fixed = saved_acl(&format!("D:PAI(A;;FA;;;{ME})"));
+        assert_eq!(
+            read_back(false, b"Access is denied.\r\n", &fixed, ME),
+            Err("Access is denied.".to_owned())
+        );
+        let unreadable = Err("cannot read back the access list".to_owned());
+        assert_eq!(read_back(true, b"", b"", ME), unreadable);
+        assert_eq!(
+            read_back(true, b"", &[0x00, 0xd8, 0x41, 0x00], ME),
+            unreadable
+        );
+        assert_eq!(read_back(true, b"", &saved_acl("O:BAG:SY"), ME), unreadable);
+        assert_eq!(
+            read_back(true, b"", &saved_acl("D:PAI(A;;FA;;;SY"), ME),
+            unreadable
+        );
+        let nobody = Err("the access list has no entry for the current user".to_owned());
+        assert_eq!(read_back(true, b"", &saved_acl("D:PAI"), ME), nobody);
+        assert_eq!(
+            read_back(true, b"", &saved_acl("D:NO_ACCESS_CONTROL"), ME),
+            nobody
+        );
+    }
+
+    /// R-3.3.61: the user's SID comes from `whoami /user /fo csv /nh` whatever the code page of
+    /// the name: `Jürgen` in CP850 (0x81) is not UTF-8, and before the fix the user's own entry,
+    /// matched by that name, was reported as someone else's.
+    #[test]
+    fn r_3_3_61_the_user_is_known_by_their_sid_whatever_their_name() {
+        let mut out = b"\"DESKTOP-1\\J".to_vec();
+        out.extend([0x81]);
+        out.extend(format!("rgen\",\"{ME}\"\r\n").as_bytes());
+        assert_eq!(sid_from_whoami(&out).as_deref(), Some(ME));
+        let saved = saved_acl(&format!("D:PAI(A;;FA;;;{ME})"));
+        assert_eq!(
+            read_back(true, b"", &saved, &sid_from_whoami(&out).unwrap()),
+            Ok(())
+        );
+        for bad in [
+            "",
+            "\"a\",\"b\"",
+            "\"a\",\"S-1-\"",
+            "\"a\",\"S-1-5--1\"",
+            "\"a\",\"S-1-5-x\"",
+        ] {
+            assert_eq!(sid_from_whoami(bad.as_bytes()), None, "{bad}");
+        }
+    }
+
+    proptest::proptest! {
+        /// R-3.3.61: whatever entries the DACL holds, the read-back passes only when the user's
+        /// own full control is among them and nothing else is; and never when `icacls` failed.
+        #[test]
+        fn r_3_3_61_the_read_back_passes_only_the_user(
+            picks in proptest::collection::vec(0..6usize, 0..6),
+        ) {
+            let entries = [
+                format!("(A;;FA;;;{ME})"),
+                format!("(A;ID;FA;;;{ME})"),
+                format!("(A;;FR;;;{ME})"),
+                "(A;;FA;;;SY)".to_owned(),
+                "(D;;FA;;;WD)".to_owned(),
+                format!("(A;;FA;;;{ME}-5)"),
+            ];
+            let dacl: String = picks.iter().map(|&i| entries[i].as_str()).collect();
+            let saved = saved_acl(&format!("D:PAI{dacl}"));
+            let only_mine = !picks.is_empty() && picks.iter().all(|&i| i == 0);
+            proptest::prop_assert_eq!(read_back(true, b"", &saved, ME).is_ok(), only_mine);
+            proptest::prop_assert!(read_back(false, b"", &saved, ME).is_err());
         }
     }
 

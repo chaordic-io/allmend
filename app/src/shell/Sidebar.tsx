@@ -5,7 +5,7 @@ import { formatHash, type Route } from "../routing/routes";
 import { PRODUCT_NAME } from "../product";
 import { useId, useRef, type KeyboardEvent } from "react";
 import { SidebarNotes, SidebarProjects } from "./notes/SidebarSections";
-import { SIDEBAR_ITEMS, SIDEBAR_LABELS, SIDEBAR_TAB_LABELS, SIDEBAR_TABS, type SidebarItem, type SidebarTab } from "./sidebar";
+import { SIDEBAR_ITEMS, SIDEBAR_LABELS, SIDEBAR_TAB_LABELS, SIDEBAR_TABS, type SidebarItem, type SidebarTab } from "./sidebarItems";
 import { SyncStatusIndicator } from "./SyncStatusIndicator";
 import { AgentGlyph } from "./agents/AgentMark";
 import { VaultMenu } from "./VaultMenu";

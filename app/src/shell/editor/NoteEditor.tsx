@@ -78,7 +78,7 @@ import { OutcomeBridge, useAskOutcome, useCompleteOp } from "../tasks/Outcome";
 import { Outline } from "./Outline";
 import { useBookmarkItem } from "../notes/bookmarks";
 import { useProcedureItems } from "../notes/procedures";
-import { currentHeading, onGoToHeadingRequest, sameOutline } from "./outline";
+import { currentHeading, onGoToHeadingRequest, sameOutline } from "./outlineTree";
 import { publishContextCommands } from "../contextCommands";
 import type { Command } from "../commands";
 import type { MenuItem } from "../Menu";

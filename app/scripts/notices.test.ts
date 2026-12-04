@@ -62,11 +62,11 @@ describe("the configuration", () => {
     expect(PROGRAMS).toContainEqual({ manifest: "crates/vault-cli/Cargo.toml", name: "vault-cli", build: "native" });
     // Each program's name is its manifest's package name.
     for (const p of PROGRAMS) expect(read(`../${p.manifest}`)).toMatch(new RegExp(`^name = "${p.name}"$`, "m"));
-    // The WebAssembly modules are resolved for the target their build compiles them for (the
-    // `build:wasm` script `make wasm` runs).
+    // The WebAssembly modules are resolved for the target their build compiles them for (`make
+    // wasm`, which the adapters' `build:wasm` script runs).
     const wasmPkg = JSON.parse(read("../crates/vault-wasm/js/package.json")) as { scripts: Record<string, string> };
-    expect(wasmPkg.scripts["build:wasm"]).toContain(`--target ${WASM_TARGET} `);
-    expect(read("../Makefile")).toMatch(/^wasm:[^\n]*\n\tnpm --prefix crates\/vault-wasm\/js run build:wasm$/m);
+    expect(wasmPkg.scripts["build:wasm"]).toBe("make -C ../../.. wasm");
+    expect(read("../Makefile")).toContain(`\nwasm: tools $(WASM_JS_DEPS)\n\tcargo build -p vault-wasm -p pdf-wasm --profile wasm-release --target ${WASM_TARGET} --locked\n`);
   });
 
   it("resolves native programs for the bundles' platforms and the WebAssembly modules for wasm32", () => {
