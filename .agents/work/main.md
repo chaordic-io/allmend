@@ -15,7 +15,7 @@ Moved to another computer on 2026-11-30 after step 7 (a320ad8); machine set up (
 Committed through agent scorecards = TEST BUILD 5 (verified 2026-12-01; §Q1–6 and review Qs assumed).
 Then model in agent identity (verified 2026-12-02; Q1–5 + 2 review Qs assumed), then PDF search (verified
 2026-12-02; always on per owner), then visual table editing (verified 2026-12-02; §Q1–9 + 2 paste Qs assumed).
-Then lists → tasks (verified 2026-12-02; owner's answers; macOS Option+Return assumed). Then the publishing pass (verified 2026-12-03; Q1–6, Q12 assumed). Then (2026-12-03) commercial-notes remnants removed, `make setup` + build self-install, empty table rows one line high. Then starts everywhere 12b, then BYO sync 12c (verified 2026-12-03; Dropbox/iCloud/OneDrive/Google Drive from docs only: owner's checklist in spikes/2026-12-03-…). Then 12d link cards (df718fa), then 12e licence line + notices + confirmations and 12h starter templates (one commit, verified 2026-12-03), then 12m context menus + 12g vault menu + 12i/12j resize handles (one commit, verified 2026-12-03), then 12n git-tracked state notice (verified 2026-12-04). Then commercial notes removed from tracked files (owner 2026-12-03; not committed yet). STOPPED at the stop point: before app sync.
+Then lists → tasks (verified 2026-12-02; owner's answers; macOS Option+Return assumed). Then the publishing pass (verified 2026-12-03; Q1–6, Q12 assumed). Then (2026-12-03) commercial-notes remnants removed, `make setup` + build self-install, empty table rows one line high. Then starts everywhere 12b, then BYO sync 12c (verified 2026-12-03; Dropbox/iCloud/OneDrive/Google Drive from docs only: owner's checklist in spikes/2026-12-03-…). Then 12d link cards (df718fa), then 12e licence line + notices + confirmations and 12h starter templates (one commit, verified 2026-12-03), then 12m context menus + 12g vault menu + 12i/12j resize handles (one commit, verified 2026-12-03), then 12n git-tracked state notice (verified 2026-12-04), then 12k rendering performance (c24fdc3 + phase 3) and 12l colour schemes (one commit, verified 2026-12-04; Meadow default, Q1–7 and the typing budget assumed), then 12f: main's history rewritten without the removed commercial-notes file (2026-12-04, tree unchanged; backup bundle in the git-ignored private folder). STOPPED at the stop point: the owner force-pushes main (`git push --force-with-lease origin main`), then 0.1.0; after the push, `git fetch && git reflog expire --expire=now --all && git gc --prune=now` drops the old objects. Then app sync only when the owner says.
 Next only when the owner says: owner's Qs below, then app sync (proposals/app-sync.md); owner 12-03: 0.1.0 = desktop + BYO-sync safety, 0.2.0 = mobile + app sync (decision 2026-12-03-release-plan-…). LikeC4 dropped (owner 2026-12-01: Mermaid's C4
 diagrams instead; decision). Cmd+W built (macOS unverified: menu, labels); embeds ≤ 50 notes; §Q of
 notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source" wraps.
@@ -38,10 +38,6 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 
 | # | Step | Est. | Where |
 |---|---|---|---|
-| 12c | Bring your own sync, made safe (owner 2026-12-03: in 0.1.0; §Q1–3 open, recs) | ~1.5 days | proposals/bring-your-own-sync.md |
-| 12f | Q8 + history: rewrite history without the removed commercial-notes file, delete 6 refs/review/trees snapshots, reflog expire, gc; owner force-pushes main | ~1 h | proposals/publishing-pass.md Q-a |
-| 12l | Colour schemes (owner 2026-12-03 "agree to all"): refreshed default (distinct sidebar surface, hierarchy, accent bar; Meadow green default), schemes Meadow/Lake/Slate/Heather/Clay/High contrast × light/dark/system as token data, contrast tests per scheme, fixed colours distinct; real-app screenshots for the owner to pick BEFORE finishing | ~1 day | before 12k |
-| 12k | Rendering performance pass, COMPREHENSIVE (owner 2026-12-03: "do the comprehensive version"): every place and interactive component measured (release build, desktop + web, large vault), every interaction over budget fixed, budgets enforced in the slow suites; first known: task-row highlight (no React.memo: selection re-renders every row), view/filter switches; absorbs 12i/12j fluency; also root-cause the load-flaky LocalGraph findByRole + TaskSection 5 s timeout tests (seen 12-03 at load ~20) and LocalGraph.timing "300 nodes within 200 ms" (1.9 s in a parallel run) and TaskList "carries its link too" act warning (failed gate 12-03 16:35; settle added by pattern, not reproduced in 40 runs); user-visible delay changes asked first | ~2–2.5 days | after 12h |
 | | **STOP**: then 0.2.0 = Android + iOS/iPadOS + app sync (decision 2026-12-03-release-plan-…) | | |
 
 ## Open for the owner (none blocking; report at check-in)
@@ -55,6 +51,7 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
   lazy description vs Outcome; handoff follow-ups; app sync's 13. Unverified on real machines: Docker Desktop lock (R-3.3.7), Windows Give line. Rig row in Connect's sandbox choices once Rig has `mounts:`/`mcp:`.
 - New, assumed (2026-12-01): a closed editor's kept text is saved first (R-3.6.109); Cmd+W keeps the window open when notes can't be saved (R-3.6.107); the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
   outline 1–4 and split-pane Cmd+W (decision 2026-12-01-the-outline-is-in-the-formatting-toolbar-…).
+- New, assumed (2026-12-04): Meadow the default scheme, all six kept (R-3.6.155); step 12k Q1–7 (decision 2026-12-04-step-12k-owner-questions-taken-as-recommended); typing budget 33/50 (R-3.6.154, review Q app-ui#2). cross-spawn → 7.1 by override from 2026-12-12 (decision 2026-12-04-dompurify-…).
 - Publishing pass: all Qs answered 2026-12-03 ("your recommendation on all", proposal Q-a) → steps 12e, 12f.
 - New, assumed (2026-12-02): lists → tasks 10 build conventions (proposal Built) + macOS Option+Return; visual tables §Q1–9, paste (layout-table HTML pastes as text; text-shown table
   takes plain text), 7 build conventions (proposal Built). PDF search §Q1–7,9 + agent's 2–8 (owner agreed 2–8), capped pages `too-much-text`,
@@ -64,10 +61,9 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 
 ## In progress
 
-- 12l + 12k phase 3 COMMITTED 12-04 11:32 (verified: check, web 203, desktop 113, smoke, bundles, bundle-smoke, AppImage). Meadow default + Q1–7 + typing budget ASSUMED. NEXT: 12f history rewrite (backup bundle first), then STOP for owner force-push + 0.1.0.
+- nothing
 - Lesson: never symlink node_modules/pkg into worktrees (npm ci through it wiped main's, 12-03 21:56).
-- Then final review/verify/commit; then 12f.
 
 ## State
 
-- Last commits: df718fa link cards, 35a0964 BYO sync, 2296cfa starts everywhere, 182c81c make setup + cleanup, 1d6ff1b publishing pass; origin/main = 6a1cb0d.
+- History rewritten 2026-12-04 (all hashes changed): last commits = colour schemes + performance phase 3, performance phases 1–2; origin/main still the old c24fdc3 until the owner's force-push. Agent worktrees and their branches removed (all merged; kept in the backup bundle). Review snapshot refs reaching the old file deleted (52; 26 kept).

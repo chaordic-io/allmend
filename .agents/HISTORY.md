@@ -180,3 +180,11 @@ end-to-end and smoke numbers). Example:
   To try: connect an agent, let it work, watch Agents (band, bars, timeline) and Changes (task
   lines); Settings → Agents → "What agents read"; "Why a sandbox?". macOS/Windows desktop e2e run
   in CI after the owner's push.
+
+## 2026-12-04: rendering performance, colour schemes, history rewrite (steps 12k, 12l, 12f)
+- 12k: timing harness and large-vault perf suite (`make perf`), memoised task rows, reloads by topic,
+  incremental editor decorations, instant ticks with rollback, kept tabs, search as typed; budgets in
+  R-3.6.154 (owner Q1–7 assumed, decision 2026-12-04-step-12k-owner-questions-taken-as-recommended).
+- 12l: six colour schemes as token data (R-3.6.155), refreshed sidebar (R-3.6.156); Meadow default assumed.
+- 12f: main's history rewritten without the removed commercial-notes file; tree unchanged; the owner
+  force-pushes. Agent worktrees removed; backup bundle kept in the git-ignored private folder.
