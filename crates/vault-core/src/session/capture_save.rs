@@ -108,6 +108,61 @@ impl Session {
         )
     }
 
+    /// A repeat's first due date found from today gives way to the list's day (R-3.7.8), in local
+    /// time, before the times are stored: without a time the list's due default takes its place;
+    /// a typed time joins the list's day ("stand-up daily 9am" in Saturday's list is due Saturday
+    /// at 09:00), except a time already past on a list whose day is today: there the date found
+    /// from today stands (the rule's next day), so the new task is not overdue at once (R-3.7.5;
+    /// review questions vault-core-session#1, #2).
+    fn list_day_for_first_due(
+        &self,
+        task: &mut NewTask,
+        preview: &CapturePreview,
+        defaults: &TaskDefaults,
+    ) {
+        let Some(day) = defaults.due else { return };
+        if !preview.due_from_today {
+            return;
+        }
+        let time = task
+            .tokens
+            .iter()
+            .find(|(k, _)| k == "due")
+            .and_then(|(_, v)| Some(v.as_deref()?.split_once('T')?.1.to_owned()));
+        // On a list whose day is today, a time already past keeps the date found from today (the
+        // rule's next day); a time still to come joins today, as on any other list's day.
+        let passed_today = |time: &str| {
+            day == self.today()
+                && format!("{day}T{time}")
+                    .parse::<jiff::civil::DateTime>()
+                    .is_ok_and(|at| at < self.now())
+        };
+        match time {
+            Some(time) if passed_today(&time) => {}
+            Some(time) => {
+                task.tokens.retain(|(k, _)| k != "due");
+                task.tokens
+                    .push(("due".to_owned(), Some(format!("{day}T{time}"))));
+            }
+            None => task.tokens.retain(|(k, _)| k != "due"),
+        }
+    }
+
+    /// The task the capture `preview` of `text` saves as, its times stored and the list's
+    /// `defaults` added (R-3.7.14, R-3.10.8).
+    fn captured_task(
+        &self,
+        preview: &CapturePreview,
+        text: &str,
+        defaults: &TaskDefaults,
+    ) -> Result<NewTask, ApiError> {
+        let mut task = preview.to_new_task(text);
+        self.list_day_for_first_due(&mut task, preview, defaults);
+        self.store_times(&mut task);
+        apply_defaults(&mut task, defaults, &self.vault.config().statuses())?;
+        Ok(task)
+    }
+
     /// The task a capture `request` stands for and where it goes (R-3.7.15, R-3.10.8), creating
     /// the project a new `#Name` names in its `project_folder` (`""`: the vault's root;
     /// R-3.6.43), as `actor`; its `vault` is not checked here. What was typed wins over its
@@ -135,11 +190,9 @@ impl Session {
                 &request.locale,
                 request.date_order,
             )?;
-            let mut task = preview.to_new_task(text);
-            self.store_times(&mut task);
             let mut defaults = request.defaults.clone().unwrap_or_default();
             defaults.project = None;
-            apply_defaults(&mut task, &defaults, &self.vault.config().statuses())?;
+            let task = self.captured_task(&preview, text, &defaults)?;
             return Ok(PreparedCapture {
                 task,
                 target: Target::Under { parent },
@@ -149,10 +202,8 @@ impl Session {
         }
         let preview =
             self.capture_preview(text, &request.ignored, &request.locale, request.date_order)?;
-        let mut task = preview.to_new_task(text);
-        self.store_times(&mut task);
         let defaults = request.defaults.clone().unwrap_or_default();
-        apply_defaults(&mut task, &defaults, &self.vault.config().statuses())?;
+        let mut task = self.captured_task(&preview, text, &defaults)?;
         // Every lookup that can fail runs before a new project is written, so a refused capture
         // leaves nothing behind. A `>Name` naming the project this `#Name` creates is looked up
         // once that project exists.
@@ -298,7 +349,8 @@ fn refusal(e: OpError) -> ApiError {
     }
 }
 
-/// Adds the list's fields the capture did not type (R-3.10.8): `@due`, `@p`, `@status` (a status
+/// Adds the list's fields the capture did not type (R-3.10.8): `@due` (a repeat's first due
+/// date found from today has given way already, [`Session::list_day_for_first_due`]), `@p`, `@status` (a status
 /// of the vault, `statuses`, written as it spells it, R-3.6.57), and a `#tag` at
 /// the end of the title unless the title has it (typed `#tag`, which capture saves as `\#tag`,
 /// becomes the tag where it is).

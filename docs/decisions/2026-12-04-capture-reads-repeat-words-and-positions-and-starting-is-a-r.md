@@ -64,9 +64,11 @@ works."), §Q1 to §Q5 each as recommended.
 
 ## Conventions taken during the build
 
-- (assumed 2026-12-04, not confirmed) Only a rule a position placed in its period ("on the last
-  day", "on the 15th", "on 24 dec", "weekly on the first day") gets a first due date from today;
-  "every monday", "daily" and plain intervals get none, as R-3.7.5 had it. This changed the
+- (Replaced the same day by the owner's answer, decision
+  2026-12-04-every-repeat-gets-a-first-due-date-unless-one-is-given: every repeat gets one.) Only a
+  rule a position placed in its period ("on the last day", "on the 15th", "on 24 dec", "weekly on
+  the first day") got a first due date from today; "every monday", "daily" and plain intervals
+  got none, as R-3.7.5 had it. This changed the
   expected values of the existing capture rows "every month on 1", "every month on the 15th" and
   "every year on …", which now carry a due date (capture/tests.rs, citing this decision).
 - A repeat word right before title text is text even in the any-order reading ("monthly pay rent"

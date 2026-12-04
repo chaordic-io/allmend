@@ -5222,11 +5222,11 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
 - **R-3.7.5** Times: "3pm", "3 pm", "3:30pm", "15:00" (24-hour needs a two-digit hour, so "9:30"
   is text), "noon", "midday", each optionally after "at". A time next to a date (either side) is
   that date's time. A time elsewhere sets the time of a due date that has none. A time with no date
-  is today, or tomorrow once that time has passed; but with an `every` phrase and no date it stays
-  text, and no first occurrence is computed, unless the rule gets a first due date (R-3.7.8): the
-  time then joins it, and a first due date found from today moves to the rule's next day once
-  that time has passed today ("pay rent monthly on the 25th 9am" on the 25th at 10:00 is due the
-  next month's 25th at 09:00); likewise with a
+  is today, or tomorrow once that time has passed; with a repeat and no date it joins the
+  repeat's first due date (R-3.7.8), and a first due date found from today moves to the rule's
+  next day once that time has passed today ("stand-up daily 9am" at 10:00 is due tomorrow at
+  09:00; "pay rent monthly on the 25th 9am" on the 25th at 10:00 is due the next month's 25th at
+  09:00); with a
   start phrase ("starting monday 9am", "from friday 3pm") and no due date it stays text, so no due
   date before the start is made up.
 - **R-3.7.6** Priority: `p1`, `p2`, `p3` and `!1`, `!2`, `!3` set `@p(high)`, `@p(medium)` and
@@ -5261,11 +5261,18 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   chip ("Pay rent quarterly on the last day starting 30th of Jan" is `@every(3m on last)
   @due(2027-01-31)`; `day` and an interval fall on the date itself; an `Nm on …` rule on its first
   such day in any month, its months counted from there). A rule a position placed in its period
-  ("on the last day", "on the 15th", "on 24 dec"), with no due date and no start date, gets its
-  first day from today as the due date ("Pay rent monthly on the last day" on 25 November is due
-  30 November); a rule without a position ("every monday", "daily", "every 2 weeks") gets none,
-  as before (assumed 2026-12-04, not confirmed: the product owner's "important recurring tasks
-  get a first due date" read as the rules that name their day in the period; docs/decisions/2026-12-04-capture-reads-repeat-words-and-positions-and-starting-is-a-r.md).
+  ("on the last day", "on the 15th", "on 24 dec") or not, with no due date and no start date,
+  gets its first day from today as the due date: "Pay rent monthly on the last day" on Wednesday
+  25 November is due 30 November, "every monday" Monday 30 November (today, on a Monday), "daily",
+  "every 2 weeks" and "monthly" today (product owner 2026-12-04: "Every repeat should get a
+  default first due date, unless we give it an explicit due date"; docs/decisions/2026-12-04-every-repeat-gets-a-first-due-date-unless-one-is-given.md).
+  A due date given wins: a phrase, a typed `@due`, or the defaults of the list it is added in
+  (Today's add row gives today; a time typed with no date joins the list's day, in the viewer's
+  zone, "stand-up daily 9am" in Saturday's list is due Saturday at 09:00, review question
+  delta1#1; except a time already past in a list whose day is today: there the date found from
+  today stands, the rule's next day, so the task is not overdue as it is added, while a time
+  still to come joins today, review questions vault-core-session#1 and #2). A typed `@start` without a due date gets none, so no due date
+  before the start is made up.
   "remind me <when>" and "remind
   <when>" add an `@remind` (repeatable); a reminder with a day and no time gets the context's default
   time, 09:00, and one with a time and no day is today, or

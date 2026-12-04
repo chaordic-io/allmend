@@ -195,3 +195,6 @@ end-to-end and smoke numbers). Example:
   recurrence phrases (daily…quarterly, first/last day, "starting" as a repeat's first due date;
   proposals/recurrence-phrases.md); right-click menus at the pointer (R-3.6.157); Add subtask
   (R-3.6.158), its field never dropping typed text. Lease tests' hooked lease 1 s (flake root cause).
+- (same day, later) Every repeat gets a first due date from today unless one is given; a list's
+  day wins, a typed time joins it in local time, a time already past on Today moves to the rule's
+  next day (R-3.7.5, R-3.7.8; decision 2026-12-04-every-repeat-gets-a-first-due-date-unless-one-is-given).

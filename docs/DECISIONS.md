@@ -18,6 +18,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-12-04 | [Rendering budgets, measured in the release builds on a large vault, and what meets them](decisions/2026-12-04-rendering-budgets-and-what-meets-them.md) | technical | agent | ux |  |
 | 2026-12-04 | [Loads reload only for the changes they read; the same read in flight is shared, lists kept until the next change](decisions/2026-12-04-loads-reload-only-for-the-changes-they-read.md) | technical | agent | ux |  |
 | 2026-12-04 | [Lake is the default colour scheme](decisions/2026-12-04-lake-is-the-default-colour-scheme.md) | product | people (product owner) | ux |  |
+| 2026-12-04 | [Every repeat gets a first due date unless one is given](decisions/2026-12-04-every-repeat-gets-a-first-due-date-unless-one-is-given.md) | product | people (product owner) | capture |  |
 | 2026-12-04 | [DOMPurify held at 3.5.0 through an override; cross-spawn 7.1 waits](decisions/2026-12-04-dompurify-held-at-3-5-0-through-an-override-cross-spawn-7-1-.md) | technical | agent | supply-chain |  |
 | 2026-12-04 | [Colour schemes as token sets, Meadow the default, and a refreshed sidebar](decisions/2026-12-04-colour-schemes-as-token-sets-meadow-the-default-and-a-refres.md) | product | together (product-owner) | ux |  |
 | 2026-12-04 | [Capture reads repeat words and positions, and starting is a repeat's first due date](decisions/2026-12-04-capture-reads-repeat-words-and-positions-and-starting-is-a-r.md) | product | together (product owner) | capture, format |  |

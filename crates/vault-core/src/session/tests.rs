@@ -3152,3 +3152,68 @@ fn r_3_6_20_a_held_version_that_cannot_be_kept_is_reported() {
         );
     }
 }
+
+#[test]
+fn r_3_7_8_the_lists_due_date_replaces_a_repeats_first_due_date_from_today() {
+    // R-3.7.8 (docs/decisions/2026-12-04-every-repeat-gets-a-first-due-date-unless-one-is-given.md):
+    // the list's default due date wins over a repeat's first due date found from today, and a
+    // time typed with no date joins the list's day (review question delta1#1, 2026-12-04); a date
+    // phrase or a typed `@due` still wins over the list's.
+    let today = Some(TaskDefaults {
+        due: Some(date(2026, 11, 25)),
+        ..TaskDefaults::default()
+    });
+    let saturday = Some(TaskDefaults {
+        due: Some(date(2026, 11, 28)),
+        ..TaskDefaults::default()
+    });
+    for (text, defaults, due) in [
+        ("Sync every monday", today.clone(), "@due(2026-11-25)"),
+        ("Water plants daily", saturday.clone(), "@due(2026-11-28)"),
+        (
+            "Stand-up daily 9am",
+            saturday.clone(),
+            "@due(2026-11-28T09:00",
+        ),
+        ("Stand-up daily 9am", None, "@due(2026-11-26T09:00"),
+        // Today's list at 10:00: 09:00 has passed, so the date found from today stands
+        // (tomorrow), rather than a task overdue as it is added (review question
+        // vault-core-session#1); a time still to come today stays today.
+        ("Stand-up daily 9am", today.clone(), "@due(2026-11-26T09:00"),
+        (
+            "Stand-up daily 11am",
+            today.clone(),
+            "@due(2026-11-25T11:00",
+        ),
+        // Any rule: a time still to come joins Today's day; one already past keeps the date
+        // found from today, the rule's next day (Monday 30 November).
+        (
+            "Sync every monday 11am",
+            today.clone(),
+            "@due(2026-11-25T11:00",
+        ),
+        (
+            "Sync every monday 9am",
+            today.clone(),
+            "@due(2026-11-30T09:00",
+        ),
+        ("Sync every monday", None, "@due(2026-11-30)"),
+        (
+            "Sync every monday tomorrow",
+            today.clone(),
+            "@due(2026-11-26)",
+        ),
+        (
+            "Gym @every(friday) @due(2026-12-01)",
+            saturday,
+            "@due(2026-12-01)",
+        ),
+    ] {
+        let (mut s, _) = session(&[]);
+        let r = save(&mut s, text, defaults).unwrap();
+        let note = s.read_note(&r.task.path).unwrap().text;
+        let saved = note.lines().find(|l| l.starts_with("- [ ]")).unwrap();
+        assert!(saved.contains(due), "{text}: {saved}");
+        assert_eq!(saved.matches("@due(").count(), 1, "{text}: {saved}");
+    }
+}

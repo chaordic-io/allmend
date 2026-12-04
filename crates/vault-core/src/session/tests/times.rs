@@ -2,7 +2,7 @@
 //! Task times stored in UTC and read in the viewer's zone (R-3.1.62, R-3.2.5, R-3.6.14,
 //! docs/decisions/2026-11-27-task-times-are-stored-in-utc-and-shown-in-the-viewer-s-zone.md).
 
-use jiff::civil::DateTime;
+use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 
 use super::*;
@@ -379,4 +379,29 @@ fn r_3_1_46_a_completion_is_stamped_in_utc_to_the_minute() {
         matches!(stamp, crate::model::DateValue::Date(d) if d == early.date()),
         "{stamp:?}"
     );
+}
+
+/// R-3.7.8, R-3.7.5: a repeat's time typed with no date joins the list's day in the viewer's
+/// zone, then is stored in UTC: in Sydney (UTC+11), "Stand-up daily 9am" added in Saturday 28
+/// November's list is due Saturday at 09:00 there, Friday 22:00 in UTC. On Today's list, after
+/// 09:00, it is due tomorrow at 09:00, not overdue as it is added.
+#[test]
+fn r_3_7_8_a_repeats_time_joins_the_lists_day_in_the_viewers_zone() {
+    let at = jiff::civil::date(2026, 11, 25).at(10, 0, 0, 0);
+    let list = |day: Date| {
+        Some(TaskDefaults {
+            due: Some(day),
+            ..TaskDefaults::default()
+        })
+    };
+    for (defaults, stored) in [
+        (list(date(2026, 11, 28)), "@due(2026-11-27T22:00Z)"),
+        (list(date(2026, 11, 25)), "@due(2026-11-25T22:00Z)"),
+    ] {
+        let mut s = in_zone(&[], at, "Australia/Sydney");
+        s.capture(&capture_request("Stand-up daily 9am", defaults), &APP)
+            .unwrap();
+        let text = inbox(&s);
+        assert!(text.contains(stored), "{stored}: {text}");
+    }
 }

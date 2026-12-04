@@ -64,6 +64,10 @@ fn table(rows: &[(&str, &str, &[&str])]) {
     }
 }
 
+// The rows with a repeat and no date expect a first due date from today (2026-11-25, a
+// Wednesday, at 10:00): the product owner, 2026-12-04, "Every repeat should get a default first
+// due date, unless we give it an explicit due date" (R-3.7.5, R-3.7.8).
+
 // R-3.7.1 R-3.7.3
 #[test]
 fn relative_days_and_weekdays() {
@@ -214,8 +218,13 @@ fn times() {
             "Call or 4pm",
             &["due=2026-11-26T15:00"],
         ),
-        // With a recurrence and no date, a time is text (no first occurrence is invented).
-        ("Stand-up every day 9am", "Stand-up 9am", &["every=day"]),
+        // With a recurrence and no date, a time joins the repeat's first due date, moved to the
+        // rule's next day once it has passed today (R-3.7.5; product owner 2026-12-04).
+        (
+            "Stand-up every day 9am",
+            "Stand-up",
+            &["due=2026-11-26T09:00", "every=day"],
+        ),
         // Not times: a one-digit hour with minutes, scores, bare numbers, bad values.
         ("Call 9:30", "Call 9:30", &[]),
         ("Won 3:1", "Won 3:1", &[]),
@@ -272,12 +281,24 @@ fn a_typed_token_sets_its_field_so_phrases_for_it_stay_text() {
         (
             "Gym @every(friday) every monday",
             "Gym @every(friday) every monday",
-            &[],
+            &["due=2026-11-27"],
         ),
         (
             "Draft @start(2026-12-01) from friday",
             "Draft @start(2026-12-01) from friday",
             &[],
+        ),
+        // A typed `@start` with a repeat and no due date gets no first due date, so none is made
+        // up before the start (R-3.7.8; product owner 2026-12-04).
+        (
+            "Water plants daily @start(2026-12-10)",
+            "Water plants @start(2026-12-10)",
+            &["every=day"],
+        ),
+        (
+            "Pay rent monthly on the last day @start(2026-12-10)",
+            "Pay rent @start(2026-12-10)",
+            &["every=month on last"],
         ),
         // A lone time cannot be placed against a typed due date.
         (
@@ -527,31 +548,90 @@ fn priority() {
 #[test]
 fn recurrence() {
     table(&[
-        ("Water plants every day", "Water plants", &["every=day"]),
-        ("Stand-up every weekday", "Stand-up", &["every=weekday"]),
-        ("Sync every monday", "Sync", &["every=monday"]),
-        ("Gym every monday, friday", "Gym", &["every=monday,friday"]),
-        ("Gym every mon and fri", "Gym", &["every=monday,friday"]),
+        (
+            "Water plants every day",
+            "Water plants",
+            &["due=2026-11-25", "every=day"],
+        ),
+        (
+            "Stand-up every weekday",
+            "Stand-up",
+            &["due=2026-11-25", "every=weekday"],
+        ),
+        (
+            "Sync every monday",
+            "Sync",
+            &["due=2026-11-30", "every=monday"],
+        ),
+        (
+            "Gym every monday, friday",
+            "Gym",
+            &["due=2026-11-27", "every=monday,friday"],
+        ),
+        (
+            "Gym every mon and fri",
+            "Gym",
+            &["due=2026-11-27", "every=monday,friday"],
+        ),
         (
             "Gym every monday, wednesday and friday",
             "Gym",
-            &["every=monday,wednesday,friday"],
+            &["due=2026-11-25", "every=monday,wednesday,friday"],
         ),
-        ("Gym every monday, monday", "Gym", &["every=monday"]),
+        (
+            "Gym every monday, monday",
+            "Gym",
+            &["due=2026-11-30", "every=monday"],
+        ),
         // R-3.1.32: the canonical text lists the days in week order, Monday first.
         (
             "Gym every friday and monday",
             "Gym",
-            &["every=monday,friday"],
+            &["due=2026-11-27", "every=monday,friday"],
         ),
-        ("Review every 2 weeks", "Review", &["every=2w"]),
-        ("Review every two weeks", "Review", &["every=2w"]),
-        ("Review every other week", "Review", &["every=2w"]),
-        ("Review every week", "Review", &["every=1w"]),
-        ("Review every 3 days", "Review", &["every=3d"]),
-        ("Review every month", "Review", &["every=1m"]),
-        ("Review every year", "Review", &["every=1y"]),
-        ("Review every 3d", "Review", &["every=3d"]),
+        (
+            "Review every 2 weeks",
+            "Review",
+            &["due=2026-11-25", "every=2w"],
+        ),
+        (
+            "Review every two weeks",
+            "Review",
+            &["due=2026-11-25", "every=2w"],
+        ),
+        (
+            "Review every other week",
+            "Review",
+            &["due=2026-11-25", "every=2w"],
+        ),
+        (
+            "Review every week",
+            "Review",
+            &["due=2026-11-25", "every=1w"],
+        ),
+        (
+            "Review every 3 days",
+            "Review",
+            &["due=2026-11-25", "every=3d"],
+        ),
+        (
+            "Review every month",
+            "Review",
+            &["due=2026-11-25", "every=1m"],
+        ),
+        (
+            "Review every year",
+            "Review",
+            &["due=2026-11-25", "every=1y"],
+        ),
+        ("Review every 3d", "Review", &["due=2026-11-25", "every=3d"]),
+    ]);
+}
+
+// R-3.7.7
+#[test]
+fn recurrence_placed_in_its_period() {
+    table(&[
         // A rule placed in its period gets its first day from today as the due date (R-3.7.5,
         // R-3.7.8; docs/proposals/recurrence-phrases.md: before it these rows had no due date).
         (
@@ -584,18 +664,45 @@ fn recurrence() {
             "Leap",
             &["due=2027-02-28", "every=year on 02-29"],
         ),
+    ]);
+}
+
+// R-3.7.7
+#[test]
+fn recurrence_from_completion_and_beside_other_fields() {
+    table(&[
         // From the completion date.
-        ("Haircut every 6 weeks!", "Haircut", &["every=6w!"]),
-        ("Sync every monday!", "Sync", &["every=monday!"]),
+        (
+            "Haircut every 6 weeks!",
+            "Haircut",
+            &["due=2026-11-25", "every=6w!"],
+        ),
+        (
+            "Sync every monday!",
+            "Sync",
+            &["due=2026-11-30", "every=monday!"],
+        ),
         (
             "Haircut every 6 weeks from completion",
             "Haircut",
-            &["every=6w!"],
+            &["due=2026-11-25", "every=6w!"],
         ),
-        ("Water every day after completion", "Water", &["every=day!"]),
+        (
+            "Water every day after completion",
+            "Water",
+            &["due=2026-11-25", "every=day!"],
+        ),
         // What does not complete a rule stays text.
-        ("Rent every month on", "Rent on", &["every=1m"]),
-        ("Gifts every year on 13-40", "Gifts on 13-40", &["every=1y"]),
+        (
+            "Rent every month on",
+            "Rent on",
+            &["due=2026-11-25", "every=1m"],
+        ),
+        (
+            "Gifts every year on 13-40",
+            "Gifts on 13-40",
+            &["due=2026-11-25", "every=1y"],
+        ),
         ("Do it every time", "Do it every time", &[]),
         ("Review every 0 days", "Review every 0 days", &[]),
         // The 06 example: recurrence next to a due date, priority and a project (`#work`
@@ -821,7 +928,7 @@ fn the_first_phrase_of_a_field_wins() {
         (
             "Gym every monday every friday",
             "Gym every friday",
-            &["every=monday"],
+            &["due=2026-11-30", "every=monday"],
         ),
         (
             "Draft from friday from monday",
@@ -913,7 +1020,10 @@ fn extreme_dates_are_not_recognised_instead_of_failing() {
         "Call tomorrow 9am in 2 years next week friday every day p1",
         &end,
     );
-    assert_eq!(c.due, None);
+    // None of the dates past the last day is recognised; the repeat's first due date, today
+    // (product owner 2026-12-04), is that last day itself, and the time that has passed today
+    // can't move it to a day after (R-3.7.5).
+    assert_eq!(c.due.as_deref(), Some("9999-12-31"));
     assert_eq!(c.every.as_deref(), Some("day"));
     assert_eq!(c.p.as_deref(), Some("high"));
 }
@@ -1735,22 +1845,66 @@ proptest! {
 #[test]
 fn repeat_words() {
     table(&[
-        ("Water plants daily", "Water plants", &["every=day"]),
-        ("Review backups weekly", "Review backups", &["every=1w"]),
-        ("Pay rent monthly", "Pay rent", &["every=1m"]),
-        ("Pay VAT quarterly", "Pay VAT", &["every=3m"]),
-        ("Renew domain yearly", "Renew domain", &["every=1y"]),
-        ("Renew domain annually", "Renew domain", &["every=1y"]),
-        ("Pay rent Monthly.", "Pay rent.", &["every=1m"]),
-        ("Pay rent monthly!", "Pay rent", &["every=1m!"]),
-        ("Haircut monthly from completion", "Haircut", &["every=1m!"]),
-        ("Pay rent monthly p1", "Pay rent", &["every=1m", "p=high"]),
+        (
+            "Water plants daily",
+            "Water plants",
+            &["due=2026-11-25", "every=day"],
+        ),
+        (
+            "Review backups weekly",
+            "Review backups",
+            &["due=2026-11-25", "every=1w"],
+        ),
+        (
+            "Pay rent monthly",
+            "Pay rent",
+            &["due=2026-11-25", "every=1m"],
+        ),
+        (
+            "Pay VAT quarterly",
+            "Pay VAT",
+            &["due=2026-11-25", "every=3m"],
+        ),
+        (
+            "Renew domain yearly",
+            "Renew domain",
+            &["due=2026-11-25", "every=1y"],
+        ),
+        (
+            "Renew domain annually",
+            "Renew domain",
+            &["due=2026-11-25", "every=1y"],
+        ),
+        (
+            "Pay rent Monthly.",
+            "Pay rent.",
+            &["due=2026-11-25", "every=1m"],
+        ),
+        (
+            "Pay rent monthly!",
+            "Pay rent",
+            &["due=2026-11-25", "every=1m!"],
+        ),
+        (
+            "Haircut monthly from completion",
+            "Haircut",
+            &["due=2026-11-25", "every=1m!"],
+        ),
+        (
+            "Pay rent monthly p1",
+            "Pay rent",
+            &["due=2026-11-25", "every=1m", "p=high"],
+        ),
         (
             "Pay rent monthly @sam",
             "Pay rent",
-            &["every=1m", "assign=sam"],
+            &["due=2026-11-25", "every=1m", "assign=sam"],
         ),
-        ("Report weekly @p(high)", "Report @p(high)", &["every=1w"]),
+        (
+            "Report weekly @p(high)",
+            "Report @p(high)",
+            &["due=2026-11-25", "every=1w"],
+        ),
         // R-3.7.2: a repeat word before title text is an adjective there, so it stays text.
         ("Write weekly report", "Write weekly report", &[]),
         ("Daily standup", "Daily standup", &[]),
@@ -1763,7 +1917,7 @@ fn repeat_words() {
         (
             "Sync weekly every monday",
             "Sync every monday",
-            &["every=1w"],
+            &["due=2026-11-25", "every=1w"],
         ),
     ]);
     // en-GB's own word.
@@ -1907,22 +2061,22 @@ fn positions_that_do_not_fit_stay_text() {
         (
             "Pay rent monthly on the last day of the week",
             "Pay rent on the last day of the week",
-            &["every=1m"],
+            &["due=2026-11-25", "every=1m"],
         ),
         (
             "Gym weekly on the first monday",
             "Gym on the first monday",
-            &["every=1w"],
+            &["due=2026-11-25", "every=1w"],
         ),
         (
             "Gym every 2 weeks on the first day",
             "Gym on the first day",
-            &["every=2w"],
+            &["due=2026-11-25", "every=2w"],
         ),
         (
             "Gym every monday on the last day",
             "Gym on the last day",
-            &["every=monday"],
+            &["due=2026-11-30", "every=monday"],
         ),
         // No position at all: "monthly" is then before title text, and stays text.
         (
@@ -1946,7 +2100,7 @@ fn positions_that_do_not_fit_stay_text() {
         (
             "Prepare the first day of school weekly",
             "Prepare the first day of school",
-            &["every=1w"],
+            &["due=2026-11-25", "every=1w"],
         ),
         // Without a rule, positions are not read: "monday" is a date, as before.
         (
@@ -1988,8 +2142,13 @@ fn a_lone_time_joins_a_first_due_date() {
             "Report",
             &["due=2026-11-25T11:00", "every=month on 25"],
         ),
-        // A rule without a position gets no first due date (R-3.7.5).
-        ("Stand-up daily 9am", "Stand-up 9am", &["every=day"]),
+        // A rule without a position gets its first due date from today too, and the time joins
+        // it (R-3.7.5, R-3.7.8; product owner 2026-12-04).
+        (
+            "Stand-up daily 9am",
+            "Stand-up",
+            &["due=2026-11-26T09:00", "every=day"],
+        ),
     ]);
 }
 
@@ -2098,7 +2257,8 @@ fn a_position_away_from_its_rule_is_a_chip_of_its_own() {
     let back = c.without_chip(input, &ctx, 0);
     assert_eq!(back.title, "Pay rent on the last day");
     assert_eq!(back.every.as_deref(), Some("1m"));
-    assert_eq!(back.due, None);
+    // Every repeat gets a first due date from today, placed or not (product owner 2026-12-04).
+    assert_eq!(back.due.as_deref(), Some("2026-11-25"));
 }
 
 /// The parts of "pay rent monthly on the last day starting 30 jan", for the word-order tests.
@@ -2147,4 +2307,24 @@ fn any_english_ctx() -> impl Strategy<Value = CaptureContext> {
             },
         )
     })
+}
+
+// R-3.7.8: only a repeat's first due date found from today gives way to the list's default.
+#[test]
+fn a_first_due_date_from_today_is_marked_as_one() {
+    for (input, from_today) in [
+        ("Sync every monday", true),
+        ("Water plants daily", true),
+        ("Pay rent monthly on the last day", true),
+        // A time joins the date found from today; the list's day still replaces that date.
+        ("Stand-up every day 9am", true),
+        ("Sync every monday starting friday", false),
+        ("Sync every monday tomorrow", false),
+        ("Call tomorrow", false),
+        ("Water plants daily @start(2026-12-10)", false),
+        ("Gym @every(friday)", true),
+        ("Gym @every(friday) @due(2026-12-01)", false),
+    ] {
+        assert_eq!(gb(input).due_from_today, from_today, "{input}");
+    }
 }

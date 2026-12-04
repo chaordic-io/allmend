@@ -123,6 +123,11 @@ pub struct Capture {
     pub chips: Vec<Chip>,
     /// The spans that were left as plain text on request ([`parse_with_ignored`]).
     pub ignored: Vec<Range<usize>>,
+    /// Whether `due`'s date is a repeat's first due date found from today, with no phrase or
+    /// typed token that set it (a time may have joined it, R-3.7.5): the list's default due
+    /// date replaces that date on saving, the time kept (R-3.7.8).
+    #[serde(skip)]
+    pub due_from_today: bool,
 }
 
 impl Capture {
@@ -1440,8 +1445,11 @@ impl Parser<'_> {
         c.every = rule.map(|(r, _)| r.to_string());
         c.start = start.map(fmt_date);
         if let Some((span, t)) = times.into_iter().next() {
-            // With no due date, a time is today's or tomorrow's, unless a recurrence, a start
-            // date or a typed `@due`, `@start` or `@every` makes that a guess (R-3.7.5).
+            // A time joins a due date found here, a repeat's first due date included (moved to
+            // the rule's next day once the time has passed today). With no due date, a lone time
+            // is today's or tomorrow's, unless a recurrence, a start date or a typed `@due`,
+            // `@start` or `@every` makes that a guess: only a repeat whose first due date was
+            // not found (a typed `@start`, a typed `@due`) keeps the time as text (R-3.7.5).
             let alone = c.every.is_none()
                 && c.start.is_none()
                 && !["due", "start", "every"].iter().any(|k| typed.sets(k));
@@ -1461,6 +1469,9 @@ impl Parser<'_> {
             }
         }
         c.chips.sort_by_key(|chip| chip.span.start);
+        // The date found from today gives way to the list's day, with or without a time joined
+        // (the list's day is a due date given, R-3.7.8; product owner's rule 2026-12-04).
+        c.due_from_today = from_today.is_some() && due.is_some();
         c.due = due.map(|(d, t)| t.map_or_else(|| fmt_date(d), |t| fmt_datetime(d, t)));
         c
     }
@@ -1505,9 +1516,11 @@ impl Parser<'_> {
 
     /// The first due date of a repeating task without one (R-3.7.8, R-3.7.5): with a repeat
     /// (recognised or typed), "starting <date>" is the first day the rule falls on from that
-    /// date, and the start chip becomes a due chip; without a starting date, a rule a phrase
-    /// placed in its period ("on the last day") gets its first day from today. Returns the
-    /// rule when the date was found from today.
+    /// date, and the start chip becomes a due chip; without a starting date, every rule gets its
+    /// first day from today ("daily" today, "every monday" the next Monday, today on a Monday;
+    /// product owner 2026-12-04: "Every repeat should get a default first due date, unless we
+    /// give it an explicit due date"). A typed `@start` without a due date makes none up before
+    /// it. Returns the rule when the date was found from today.
     fn first_due(
         &self,
         c: &mut Capture,
@@ -1537,8 +1550,7 @@ impl Parser<'_> {
             }
             return None;
         }
-        let placed = rule.is_some_and(|(_, placed)| *placed);
-        if !placed || typed.sets("start") {
+        if typed.sets("start") {
             return None;
         }
         *due = Some((writable(first_on_or_after(&repeat, self.today))?, None));
